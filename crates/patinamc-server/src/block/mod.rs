@@ -16,7 +16,7 @@ mod vanilla;
 
 pub use behaviour::{Behaviour, ItemPlacement, NeighbourChange, Rules};
 pub use interact::{Actor, UseResult, bounding_box, player_break, use_item_on};
-pub use level::{BlockWorld, Changes, Effect};
+pub use level::{BlockWorld, Changes, Effect, flags};
 pub use place::Placing;
 pub use shape::Support;
 

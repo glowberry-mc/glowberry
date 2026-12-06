@@ -7,32 +7,64 @@ use crate::{Clientbound, Text, WriteExt};
 
 #[derive(Clone, Copy)]
 pub enum CommandArgument {
+    Bool,
+    Float { min: Option<f32>, max: Option<f32> },
+    Integer { min: Option<i32>, max: Option<i32> },
     Word,
     GreedyString,
     Entity { single: bool, players_only: bool },
     GameProfile,
-    Message,
+    BlockPos,
     Vec3,
+    BlockState,
+    BlockPredicate,
+    Message,
     Rotation,
     EntityAnchor,
+    Time { min: i32 },
 }
 
 impl CommandArgument {
     fn write(self, out: &mut BytesMut) {
         let name = match self {
+            Self::Bool => "brigadier:bool",
+            Self::Float { .. } => "brigadier:float",
+            Self::Integer { .. } => "brigadier:integer",
             Self::Word | Self::GreedyString => "brigadier:string",
             Self::Entity { .. } => "minecraft:entity",
             Self::GameProfile => "minecraft:game_profile",
-            Self::Message => "minecraft:message",
+            Self::BlockPos => "minecraft:block_pos",
             Self::Vec3 => "minecraft:vec3",
+            Self::BlockState => "minecraft:block_state",
+            Self::BlockPredicate => "minecraft:block_predicate",
+            Self::Message => "minecraft:message",
             Self::Rotation => "minecraft:rotation",
             Self::EntityAnchor => "minecraft:entity_anchor",
+            Self::Time { .. } => "minecraft:time",
         };
         let id = StaticRegistry::get("minecraft:command_argument_type")
             .and_then(|registry| registry.id_of(name))
             .expect("vanilla command argument type");
         out.put_varint(id as i32);
         match self {
+            Self::Float { min, max } => {
+                out.put_u8(u8::from(min.is_some()) | (u8::from(max.is_some()) << 1));
+                if let Some(min) = min {
+                    out.put_f32(min);
+                }
+                if let Some(max) = max {
+                    out.put_f32(max);
+                }
+            }
+            Self::Integer { min, max } => {
+                out.put_u8(u8::from(min.is_some()) | (u8::from(max.is_some()) << 1));
+                if let Some(min) = min {
+                    out.put_i32(min);
+                }
+                if let Some(max) = max {
+                    out.put_i32(max);
+                }
+            }
             Self::Word => out.put_varint(0),
             Self::GreedyString => out.put_varint(2),
             Self::Entity {
@@ -41,6 +73,7 @@ impl CommandArgument {
             } => {
                 out.put_u8(u8::from(single) | (u8::from(players_only) << 1));
             }
+            Self::Time { min } => out.put_i32(min),
             _ => {}
         }
     }
@@ -290,6 +323,84 @@ mod tests {
                 "21010409706172646f6e2d6970",
                 "0600077461726765747307",
                 "0600067461726765740500",
+                "00",
+            )
+        );
+    }
+
+    #[test]
+    fn world_command_arguments_match_vanilla_wire_format() {
+        use NodeKind::{Argument, Literal, Root};
+        // block_pos (8), block_state (12), time (43) with min=0, integer (3) with min=1 (flags=1).
+        let nodes = [
+            CommandNode {
+                kind: Root,
+                children: vec![1],
+                redirect: None,
+                executable: false,
+                restricted: false,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Literal("t"),
+                children: vec![2, 3, 4, 5],
+                redirect: None,
+                executable: false,
+                restricted: false,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Argument("p", CommandArgument::BlockPos),
+                children: vec![],
+                redirect: None,
+                executable: true,
+                restricted: false,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Argument("b", CommandArgument::BlockState),
+                children: vec![],
+                redirect: None,
+                executable: true,
+                restricted: false,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Argument("d", CommandArgument::Time { min: 1 }),
+                children: vec![],
+                redirect: None,
+                executable: true,
+                restricted: false,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Argument(
+                    "n",
+                    CommandArgument::Integer {
+                        min: Some(1),
+                        max: None,
+                    },
+                ),
+                children: vec![],
+                redirect: None,
+                executable: true,
+                restricted: false,
+                asks_server: false,
+            },
+        ];
+        assert_eq!(
+            payload(&DeclareCommands {
+                nodes: &nodes,
+                root: 0,
+            }),
+            concat!(
+                "06",
+                "000101",
+                "0104020304050174",
+                "0600017008",
+                "060001620c",
+                "060001642b00000001",
+                "0600016e030100000001",
                 "00",
             )
         );

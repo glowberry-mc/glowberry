@@ -29,7 +29,7 @@ use std::{
     fs::{self, File, OpenOptions},
     hash::{BuildHasherDefault, Hasher},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -39,7 +39,10 @@ use flat::FlatGenerator;
 use generation::Terrain;
 pub use io::PlayerRead;
 use io::{Io, Request};
-use patinamc_anvil::{Difficulty, LevelData, PlayerData, WorldGenSettings, level::Spawn};
+use patinamc_anvil::{
+    Difficulty, GameRules, LevelData, PlayerData, RuleDef, RuleValue, WeatherData, WorldClocks,
+    WorldGenSettings, level::Spawn,
+};
 use patinamc_data::{BlockState, block};
 use patinamc_data::{VERSION_NAME, WORLD_VERSION};
 use patinamc_protocol::{
@@ -88,7 +91,17 @@ impl LightWorld for Loaded<'_> {
     }
 }
 
+/// Changes produced by ticking world time and weather for one game tick.
+#[derive(Default)]
+pub struct TimeWeatherStep {
+    pub sync_time: bool,
+    pub raining_changed: Option<bool>,
+    pub rain_level: Option<f32>,
+    pub thunder_level: Option<f32>,
+}
+
 pub struct World {
+    dir: PathBuf,
     /// Asked of the IO thread and not back yet.
     loading: HashSet<ChunkPos>,
     /// On disk but unreadable. Shown as empty and never saved, so the stored
@@ -101,6 +114,11 @@ pub struct World {
     seed: i64,
     spawn: Spawn,
     flat: bool,
+    game_rules: GameRules,
+    clocks: WorldClocks,
+    weather: WeatherData,
+    rain_level: f32,
+    thunder_level: f32,
     /// Player files read since the game thread last asked.
     players_read: Vec<PlayerRead>,
     /// Held for as long as the world is open.
@@ -141,7 +159,34 @@ impl World {
             yaw: 0.0,
             pitch: 0.0,
         });
+        let game_rules = match GameRules::read(dir) {
+            Ok(Some(rules)) => rules,
+            Ok(None) => GameRules::new(WORLD_VERSION),
+            Err(e) => {
+                tracing::warn!("can't read game_rules.dat ({e}); using defaults");
+                GameRules::new(WORLD_VERSION)
+            }
+        };
+        let clocks = match WorldClocks::read(dir) {
+            Ok(Some(clocks)) => clocks,
+            Ok(None) => WorldClocks::new(WORLD_VERSION),
+            Err(e) => {
+                tracing::warn!("can't read world_clocks.dat ({e}); starting at 0");
+                WorldClocks::new(WORLD_VERSION)
+            }
+        };
+        let weather = match WeatherData::read(dir) {
+            Ok(Some(weather)) => weather,
+            Ok(None) => WeatherData::new(WORLD_VERSION),
+            Err(e) => {
+                tracing::warn!("can't read weather.dat ({e}); starting clear");
+                WeatherData::new(WORLD_VERSION)
+            }
+        };
+        let rain_level = if weather.raining { 1.0 } else { 0.0 };
+        let thunder_level = if weather.thundering { 1.0 } else { 0.0 };
         Ok(Self {
+            dir: dir.to_owned(),
             loading: HashSet::new(),
             failed: HashSet::new(),
             io: Io::start(dir.to_owned(), terrain, config.worldgen_threads),
@@ -150,6 +195,11 @@ impl World {
             level,
             spawn,
             flat,
+            game_rules,
+            clocks,
+            weather,
+            rain_level,
+            thunder_level,
             players_read: Vec::new(),
             _lock: lock,
         })
@@ -159,8 +209,137 @@ impl World {
         self.spawn
     }
 
+    pub fn set_spawn(&mut self, spawn: Spawn) {
+        self.spawn = spawn;
+        self.level.set_spawn(spawn);
+        self.save_level();
+    }
+
     pub fn seed(&self) -> i64 {
         self.seed
+    }
+
+    pub fn game_time(&self) -> i64 {
+        self.time
+    }
+
+    pub fn day_time(&self) -> i64 {
+        self.clocks.overworld_ticks()
+    }
+
+    pub fn set_day_time(&mut self, ticks: i64) {
+        self.clocks.set_overworld_ticks(ticks.max(0));
+    }
+
+    pub fn add_day_time(&mut self, delta: i64) {
+        let next = self.clocks.overworld_ticks().saturating_add(delta).max(0);
+        self.clocks.set_overworld_ticks(next);
+    }
+
+    pub fn game_rules(&self) -> &GameRules {
+        &self.game_rules
+    }
+
+    pub fn set_game_rule(&mut self, rule: &RuleDef, value: RuleValue) -> bool {
+        if !self.game_rules.set(rule, value) {
+            return false;
+        }
+        if let Err(e) = self.game_rules.write(&self.dir) {
+            tracing::warn!("could not write game_rules.dat: {e}");
+        }
+        true
+    }
+
+    pub fn is_raining(&self) -> bool {
+        self.weather.raining
+    }
+
+    pub fn rain_level(&self) -> f32 {
+        self.rain_level
+    }
+
+    pub fn thunder_level(&self) -> f32 {
+        self.thunder_level
+    }
+
+    pub fn set_weather(
+        &mut self,
+        clear_time: i32,
+        rain_time: i32,
+        raining: bool,
+        thundering: bool,
+    ) -> TimeWeatherStep {
+        let was_raining = self.weather.raining;
+        self.weather.clear_weather_time = clear_time;
+        self.weather.rain_time = rain_time;
+        self.weather.thunder_time = rain_time;
+        self.weather.raining = raining;
+        self.weather.thundering = thundering;
+        if let Err(e) = self.weather.write(&self.dir) {
+            tracing::warn!("could not write weather.dat: {e}");
+        }
+        TimeWeatherStep {
+            sync_time: false,
+            raining_changed: (was_raining != raining).then_some(raining),
+            rain_level: None,
+            thunder_level: None,
+        }
+    }
+
+    /// Advances the overworld day/night clock and weather cycle by one tick.
+    pub fn step_time_and_weather(&mut self) -> TimeWeatherStep {
+        if self.game_rules.advance_time() {
+            let next = self.clocks.overworld_ticks().saturating_add(1);
+            self.clocks.set_overworld_ticks(next);
+        }
+
+        let was_raining = self.weather.raining;
+        if self.game_rules.advance_weather() {
+            if self.weather.clear_weather_time > 0 {
+                self.weather.clear_weather_time -= 1;
+                self.weather.thunder_time = if self.weather.thundering { 0 } else { 1 };
+                self.weather.rain_time = if self.weather.raining { 0 } else { 1 };
+                self.weather.thundering = false;
+                self.weather.raining = false;
+            } else {
+                if self.weather.thunder_time > 0 {
+                    self.weather.thunder_time -= 1;
+                    if self.weather.thunder_time == 0 {
+                        self.weather.thundering = !self.weather.thundering;
+                    }
+                } else if self.weather.thundering {
+                    self.weather.thunder_time = random_range(3600, 15_600);
+                } else {
+                    self.weather.thunder_time = random_range(12_000, 180_000);
+                }
+
+                if self.weather.rain_time > 0 {
+                    self.weather.rain_time -= 1;
+                    if self.weather.rain_time == 0 {
+                        self.weather.raining = !self.weather.raining;
+                    }
+                } else if self.weather.raining {
+                    self.weather.rain_time = random_range(12_000, 24_000);
+                } else {
+                    self.weather.rain_time = random_range(12_000, 180_000);
+                }
+            }
+        }
+
+        let prev_rain = self.rain_level;
+        let prev_thunder = self.thunder_level;
+        self.rain_level =
+            (self.rain_level + if self.weather.raining { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
+        self.thunder_level = (self.thunder_level
+            + if self.weather.thundering { 0.01 } else { -0.01 })
+        .clamp(0.0, 1.0);
+
+        TimeWeatherStep {
+            sync_time: self.time % 20 == 0,
+            raining_changed: (was_raining != self.weather.raining).then_some(self.weather.raining),
+            rain_level: (self.rain_level != prev_rain).then_some(self.rain_level),
+            thunder_level: (self.thunder_level != prev_thunder).then_some(self.thunder_level),
+        }
     }
 
     pub fn difficulty(&self) -> Difficulty {
@@ -341,7 +520,20 @@ impl World {
             }
         }
         self.save_level();
+        self.save_world_data();
         info!(chunks = saved, "saving the world");
+    }
+
+    fn save_world_data(&self) {
+        if let Err(e) = self.game_rules.write(&self.dir) {
+            tracing::warn!("could not write game_rules.dat: {e}");
+        }
+        if let Err(e) = self.clocks.write(&self.dir) {
+            tracing::warn!("could not write world_clocks.dat: {e}");
+        }
+        if let Err(e) = self.weather.write(&self.dir) {
+            tracing::warn!("could not write weather.dat: {e}");
+        }
     }
 
     fn save_level(&mut self) {
@@ -364,6 +556,7 @@ impl World {
             }
         }
         self.save_level();
+        self.save_world_data();
         info!(chunks = saved, "saving the world before stopping");
         self.io.finish();
         if !failed.is_empty() {
@@ -377,6 +570,12 @@ impl World {
 
 /// Noted in `level.dat`'s `ServerBrands`, as vanilla does for modded servers.
 const BRAND: &str = "patinamc";
+
+fn random_range(min: i32, max: i32) -> i32 {
+    let span = (max - min).max(1) as u64;
+    let rand = getrandom::u64().unwrap_or(0) % span;
+    min + rand as i32
+}
 
 /// Takes `session.lock` so a second PatinaMC can't open the same world.
 ///

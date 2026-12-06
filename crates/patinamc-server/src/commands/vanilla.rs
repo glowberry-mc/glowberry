@@ -93,6 +93,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
     commands.register(literal("tp").requires(gamemaster).redirect(teleport_node));
     admin::register(commands);
+    world::register(commands);
 }
 
 fn help(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {

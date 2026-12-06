@@ -4,7 +4,9 @@
 mod admin;
 mod arguments;
 mod vanilla;
+mod world;
 
+use patinamc_data::BlockState;
 use patinamc_protocol::{
     Text, encode,
     packets::commands::{
@@ -17,7 +19,7 @@ use uuid::Uuid;
 use super::{ConnId, Game, Player, play};
 use crate::Shared;
 
-use arguments::{Coordinates, Cursor, SELECTORS, Selector};
+use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
 
 type Execute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandError>;
 type Suggest = fn(&Game, usize, &str) -> Vec<Suggestion>;
@@ -170,6 +172,14 @@ pub(super) fn complete(game: &Game, source: usize, id: i32, input: &str) {
                 CommandArgument::Entity { .. } | CommandArgument::GameProfile,
             ) if child.suggest.is_none() => {
                 suggestions.extend(suggest_entities(game, source, prefix));
+            }
+            NodeKind::Argument(_, CommandArgument::Bool) => {
+                suggestions.extend(
+                    ["true", "false"]
+                        .into_iter()
+                        .filter(|name| name.starts_with(&lowercase))
+                        .map(suggestion),
+                );
             }
             NodeKind::Argument(_, CommandArgument::EntityAnchor) => {
                 suggestions.extend(
@@ -426,17 +436,17 @@ impl Dispatcher {
             }
             let mut cursor = Cursor::new(input, start);
             let arg = match node.kind {
-                NodeKind::Literal(_) => {
+                NodeKind::Literal(name) => {
                     cursor.pos += word.len();
-                    Ok(None)
+                    Ok((Some(name), None))
                 }
                 NodeKind::Argument(name, kind) => {
-                    parse_arg(kind, &mut cursor, level).map(|value| Some((name, value)))
+                    parse_arg(kind, &mut cursor, level).map(|value| (None, Some((name, value))))
                 }
                 NodeKind::Root => unreachable!(),
             };
-            let arg = match arg {
-                Ok(arg) if cursor.peek().is_none_or(|ch| ch == ' ') => arg,
+            let (matched_literal, arg) = match arg {
+                Ok(pair) if cursor.peek().is_none_or(|ch| ch == ' ') => pair,
                 invalid => {
                     errors += 1;
                     error = Some(
@@ -470,6 +480,9 @@ impl Dispatcher {
             };
             if node.redirect.is_some() {
                 candidate.help_node = id;
+            }
+            if let Some(lit) = matched_literal {
+                candidate.context.literals.push(lit);
             }
             if let Some(arg) = arg {
                 candidate.context.args.push(arg);
@@ -576,6 +589,8 @@ struct Parsed<'a> {
 #[derive(Default)]
 struct Context<'a> {
     args: Vec<(&'static str, Argument<'a>)>,
+    /// Matched literal node names, innermost first.
+    literals: Vec<&'static str>,
 }
 
 impl<'a> Context<'a> {
@@ -584,15 +599,25 @@ impl<'a> Context<'a> {
             .iter()
             .find_map(|(key, value)| (*key == name).then_some(value))
     }
+
+    fn has_literal(&self, name: &str) -> bool {
+        self.literals.contains(&name)
+    }
 }
 
 enum Argument<'a> {
+    Bool(bool),
+    Int(i32),
+    #[allow(dead_code)]
+    Float(f32),
     String(&'a str),
     Message(Message<'a>),
     Entity(Selector, bool),
     GameProfile(GameProfileTarget),
     Position(Coordinates<3>),
     Rotation(Coordinates<2>),
+    BlockState(BlockState),
+    BlockPredicate(BlockPredicate),
     Eyes(bool),
 }
 
@@ -672,6 +697,13 @@ fn parse_arg<'a>(
     level: u8,
 ) -> Result<Argument<'a>, CommandError> {
     Ok(match kind {
+        CommandArgument::Bool => Argument::Bool(arguments::parse_bool(reader)?),
+        CommandArgument::Float { min, max } => {
+            Argument::Float(arguments::parse_float(reader, min, max)?)
+        }
+        CommandArgument::Integer { min, max } => {
+            Argument::Int(arguments::parse_int(reader, min, max)?)
+        }
         CommandArgument::Word => {
             let start = reader.pos;
             let text = reader.word();
@@ -710,8 +742,14 @@ fn parse_arg<'a>(
             }
         }
         CommandArgument::Message => Argument::Message(Message::parse(reader, level >= 2)?),
+        CommandArgument::BlockPos => Argument::Position(Coordinates::parse_block_pos(reader)?),
         CommandArgument::Vec3 => Argument::Position(Coordinates::parse(reader)?),
         CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader)?),
+        CommandArgument::BlockState => Argument::BlockState(arguments::parse_block_state(reader)?),
+        CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
+            Argument::String(arguments::parse_resource_location(reader)?)
+        }
+        CommandArgument::Time { min } => Argument::Int(arguments::parse_time(reader, min)?),
         CommandArgument::EntityAnchor => {
             let start = reader.pos;
             match reader.word() {
@@ -766,6 +804,9 @@ fn feedback(game: &Game, source: usize, text: Text) {
 }
 
 fn send_feedback(game: &Game, source: ConnId, sender: &Text, text: Text) {
+    if !game.world.game_rules().send_command_feedback() {
+        return;
+    }
     let admin = Text::translate(
         "chat.type.admin",
         [sender.clone().into(), text.clone().into()],

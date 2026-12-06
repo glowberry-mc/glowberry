@@ -122,6 +122,7 @@ struct Game {
     started: Instant,
     spawn: [f64; 3],
     dimension_type: i32,
+    overworld_clock_id: i32,
     player_entity_type: i32,
     chat_type: i32,
     commands: commands::Commands,
@@ -365,6 +366,9 @@ impl Game {
         let dimension_type = SyncedRegistry::get("minecraft:dimension_type")
             .and_then(|r| r.id_of("minecraft:overworld"))
             .expect("vanilla has the overworld") as i32;
+        let overworld_clock_id = SyncedRegistry::get("minecraft:world_clock")
+            .and_then(|r| r.id_of("minecraft:overworld"))
+            .expect("vanilla has the overworld clock") as i32;
         let player_entity_type = StaticRegistry::get("minecraft:entity_type")
             .and_then(|r| r.id_of("minecraft:player"))
             .expect("vanilla has players") as i32;
@@ -381,6 +385,7 @@ impl Game {
             started: Instant::now(),
             spawn,
             dimension_type,
+            overworld_clock_id,
             player_entity_type,
             chat_type,
             commands: commands::Commands::load(),
@@ -519,6 +524,7 @@ impl Game {
         };
 
         let config = &self.shared.config;
+        let game_rules = self.world.game_rules();
         player.send(&play::Login {
             entity_id,
             hardcore: false,
@@ -526,9 +532,9 @@ impl Game {
             max_players: config.max_players as i32,
             view_distance: i32::from(config.view_distance),
             simulation_distance: i32::from(config.simulation_distance),
-            reduced_debug_info: false,
-            show_death_screen: true,
-            limited_crafting: false,
+            reduced_debug_info: game_rules.reduced_debug_info(),
+            show_death_screen: !game_rules.immediate_respawn(),
+            limited_crafting: game_rules.limited_crafting(),
             spawn: play::SpawnInfo {
                 dimension_type: self.dimension_type,
                 dimension: "minecraft:overworld",
@@ -548,6 +554,28 @@ impl Game {
             difficulty: self.world.difficulty() as u8,
             locked: self.world.difficulty_locked(),
         });
+        let world_spawn = self.world.spawn();
+        player.send(&play::SetDefaultSpawnPosition {
+            dimension: player_data::OVERWORLD,
+            pos: BlockPos::new(world_spawn.pos[0], world_spawn.pos[1], world_spawn.pos[2]),
+            yaw: world_spawn.yaw,
+            pitch: world_spawn.pitch,
+        });
+        self.send_time(&player);
+        if self.world.is_raining() {
+            player.send(&play::GameEvent {
+                kind: play::GameEventKind::StartRaining,
+                param: 0.0,
+            });
+            player.send(&play::GameEvent {
+                kind: play::GameEventKind::RainLevelChange,
+                param: self.world.rain_level(),
+            });
+            player.send(&play::GameEvent {
+                kind: play::GameEventKind::ThunderLevelChange,
+                param: self.world.thunder_level(),
+            });
+        }
         player.send(&play::PlayerAbilities {
             flying: player.flying,
             fly_speed: abilities.fly_speed,
@@ -699,6 +727,59 @@ impl Game {
     fn broadcast<P: Clientbound>(&self, packet: &P) {
         let body = encode(packet);
         self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+    }
+
+    fn time_packet(&self) -> [(i32, i64, f32, f32); 1] {
+        let rate = if self.world.game_rules().advance_time() {
+            1.0
+        } else {
+            0.0
+        };
+        [(self.overworld_clock_id, self.world.day_time(), 0.0, rate)]
+    }
+
+    fn send_time(&self, player: &Player) {
+        let clocks = self.time_packet();
+        player.send(&play::SetTime {
+            game_time: self.world.game_time(),
+            clocks: &clocks,
+        });
+    }
+
+    fn broadcast_time(&self) {
+        let clocks = self.time_packet();
+        self.broadcast(&play::SetTime {
+            game_time: self.world.game_time(),
+            clocks: &clocks,
+        });
+    }
+
+    fn apply_time_weather(&self, step: crate::world::TimeWeatherStep) {
+        if step.sync_time {
+            self.broadcast_time();
+        }
+        if let Some(raining) = step.raining_changed {
+            self.broadcast(&play::GameEvent {
+                kind: if raining {
+                    play::GameEventKind::StartRaining
+                } else {
+                    play::GameEventKind::StopRaining
+                },
+                param: 0.0,
+            });
+        }
+        if let Some(level) = step.rain_level {
+            self.broadcast(&play::GameEvent {
+                kind: play::GameEventKind::RainLevelChange,
+                param: level,
+            });
+        }
+        if let Some(level) = step.thunder_level {
+            self.broadcast(&play::GameEvent {
+                kind: play::GameEventKind::ThunderLevelChange,
+                param: level,
+            });
+        }
     }
 
     fn handle_packet(&mut self, index: usize, packet: play::Serverbound) {
@@ -1111,6 +1192,8 @@ impl Game {
     fn tick(&mut self) {
         self.ticks += 1;
         self.world.tick();
+        let step = self.world.step_time_and_weather();
+        self.apply_time_weather(step);
         self.finish_joins();
         self.send_light_updates();
 

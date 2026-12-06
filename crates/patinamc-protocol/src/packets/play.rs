@@ -268,7 +268,13 @@ impl Clientbound for Brand<'_> {
 #[derive(Clone, Copy, Debug)]
 #[repr(u8)]
 pub enum GameEventKind {
+    StartRaining = 1,
+    StopRaining = 2,
     ChangeGameMode = 3,
+    RainLevelChange = 7,
+    ThunderLevelChange = 8,
+    ImmediateRespawn = 11,
+    LimitedCrafting = 12,
     /// Tells the client chunks are on their way, so it can leave the loading screen once they arrive.
     LevelChunksLoadStart = 13,
 }
@@ -283,6 +289,45 @@ impl Clientbound for GameEvent {
     fn write(&self, out: &mut BytesMut) {
         out.put_u8(self.kind as u8);
         out.put_f32(self.param);
+    }
+}
+
+/// Vanilla 26.3's `set_time`: game time plus per-clock network state.
+pub struct SetTime<'a> {
+    pub game_time: i64,
+    /// `(world_clock_id, total_ticks, partial_tick, rate)`.
+    pub clocks: &'a [(i32, i64, f32, f32)],
+}
+
+impl Clientbound for SetTime<'_> {
+    const ID: i32 = clientbound::SET_TIME;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.game_time);
+        out.put_varint(self.clocks.len() as i32);
+        for &(clock_id, total_ticks, partial_tick, rate) in self.clocks {
+            out.put_varint(clock_id);
+            out.put_varlong(total_ticks);
+            out.put_f32(partial_tick);
+            out.put_f32(rate);
+        }
+    }
+}
+
+/// Vanilla 26.3's `set_default_spawn_position`: `GlobalPos` + yaw and pitch.
+pub struct SetDefaultSpawnPosition<'a> {
+    pub dimension: &'a str,
+    pub pos: BlockPos,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl Clientbound for SetDefaultSpawnPosition<'_> {
+    const ID: i32 = clientbound::SET_DEFAULT_SPAWN_POSITION;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_string(self.dimension);
+        out.put_i64(self.pos.packed());
+        out.put_f32(self.yaw);
+        out.put_f32(self.pitch);
     }
 }
 

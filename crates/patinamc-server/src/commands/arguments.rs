@@ -1,3 +1,5 @@
+use patinamc_data::{BlockId, BlockState, TAGS};
+use patinamc_protocol::packets::block::BlockPos;
 use uuid::Uuid;
 
 use super::{CommandError, Game, Player};
@@ -172,6 +174,39 @@ impl<const N: usize> Coordinates<N> {
         Ok(Self { axes, local })
     }
 
+    pub fn parse_block_pos(reader: &mut Cursor<'_>) -> Result<Self, CommandError> {
+        let start = reader.pos;
+        let local = N == 3 && reader.peek() == Some('^');
+        let mut axes = [Axis::default(); N];
+        for (index, axis) in axes.iter_mut().enumerate() {
+            if index > 0 && !reader.eat(' ') {
+                return Err(CommandError::at("argument.pos3d.incomplete", start));
+            }
+            let Some(ch) = reader.peek() else {
+                return Err(reader.error("argument.pos.missing.int"));
+            };
+            if (ch == '^') != local {
+                return Err(CommandError::at(
+                    "argument.pos.mixed",
+                    if local { start } else { reader.pos },
+                ));
+            }
+            let relative = reader.eat(if local { '^' } else { '~' });
+            let value = match reader.peek() {
+                None | Some(' ') => 0.0,
+                Some(_) => {
+                    if relative {
+                        reader.number()?
+                    } else {
+                        f64::from(parse_int(reader, None, None)?)
+                    }
+                }
+            };
+            *axis = Axis { value, relative };
+        }
+        Ok(Self { axes, local })
+    }
+
     pub fn relative(self) -> [bool; N] {
         self.axes.map(|axis| axis.relative)
     }
@@ -204,6 +239,11 @@ impl Coordinates<3> {
         });
         let [l, u, f] = self.axes.map(|axis| axis.value);
         std::array::from_fn(|i| origin[i] + (f * forward[i] + u * up[i] + l * left[i]))
+    }
+
+    pub fn block_pos(self, origin: [f64; 3], yaw: f32, pitch: f32) -> BlockPos {
+        let [x, y, z] = self.position(origin, yaw, pitch);
+        BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32)
     }
 }
 
@@ -548,6 +588,322 @@ fn distance_range(reader: &mut Cursor<'_>) -> Result<(f64, f64), CommandError> {
     Err(CommandError::at(key, start))
 }
 
+pub(super) fn parse_bool(reader: &mut Cursor<'_>) -> Result<bool, CommandError> {
+    let start = reader.pos;
+    let word = reader.word();
+    match word {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        "" => Err(CommandError::at("parsing.bool.expected", start)),
+        other => Err(CommandError::with_args(
+            "parsing.bool.invalid",
+            [other.to_owned().into()],
+            Some(start),
+        )),
+    }
+}
+
+pub(super) fn parse_int(
+    reader: &mut Cursor<'_>,
+    min: Option<i32>,
+    max: Option<i32>,
+) -> Result<i32, CommandError> {
+    let start = reader.pos;
+    while reader
+        .peek()
+        .is_some_and(|ch| ch.is_ascii_digit() || ch == '-')
+    {
+        reader.read();
+    }
+    let raw = &reader.input[start..reader.pos];
+    if raw.is_empty() {
+        return Err(CommandError::at("parsing.int.expected", start));
+    }
+    let value: i32 = raw.parse().map_err(|_| {
+        CommandError::with_args("parsing.int.invalid", [raw.to_owned().into()], Some(start))
+    })?;
+    if let Some(min) = min
+        && value < min
+    {
+        return Err(CommandError::with_args(
+            "argument.integer.low",
+            [min.into(), value.into()],
+            Some(start),
+        ));
+    }
+    if let Some(max) = max
+        && value > max
+    {
+        return Err(CommandError::with_args(
+            "argument.integer.big",
+            [max.into(), value.into()],
+            Some(start),
+        ));
+    }
+    Ok(value)
+}
+
+pub(super) fn parse_float(
+    reader: &mut Cursor<'_>,
+    min: Option<f32>,
+    max: Option<f32>,
+) -> Result<f32, CommandError> {
+    let start = reader.pos;
+    let value = reader.number()? as f32;
+    if let Some(min) = min
+        && value < min
+    {
+        return Err(CommandError::with_args(
+            "argument.float.low",
+            [format!("{min}").into(), format!("{value}").into()],
+            Some(start),
+        ));
+    }
+    if let Some(max) = max
+        && value > max
+    {
+        return Err(CommandError::with_args(
+            "argument.float.big",
+            [format!("{max}").into(), format!("{value}").into()],
+            Some(start),
+        ));
+    }
+    Ok(value)
+}
+
+pub(super) fn parse_time(reader: &mut Cursor<'_>, min: i32) -> Result<i32, CommandError> {
+    let start = reader.pos;
+    let amount = reader.number()?;
+    let unit = match reader.peek() {
+        Some(ch) if ch.is_ascii_alphabetic() => {
+            reader.read();
+            ch
+        }
+        _ => 't',
+    };
+    let scale = match unit {
+        'd' => 24_000.0,
+        's' => 20.0,
+        't' => 1.0,
+        _ => return Err(CommandError::at("argument.time.invalid_unit", start)),
+    };
+    let ticks = (amount * scale).round() as i32;
+    if ticks < min {
+        return Err(CommandError::with_args(
+            "argument.time.tick_count_too_low",
+            [min.into(), ticks.into()],
+            Some(start),
+        ));
+    }
+    Ok(ticks)
+}
+
+pub(super) fn parse_resource_location<'a>(
+    reader: &mut Cursor<'a>,
+) -> Result<&'a str, CommandError> {
+    let start = reader.pos;
+    while reader.peek().is_some_and(|ch| {
+        ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '_' | '-' | '.' | ':' | '/')
+    }) {
+        reader.read();
+    }
+    let id = &reader.input[start..reader.pos];
+    if id.is_empty() || id.matches(':').count() > 1 {
+        return Err(CommandError::at("argument.id.invalid", start));
+    }
+    Ok(id)
+}
+
+fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
+    if raw.contains(':') {
+        std::borrow::Cow::Borrowed(raw)
+    } else {
+        std::borrow::Cow::Owned(format!("minecraft:{raw}"))
+    }
+}
+
+fn parse_block_properties(reader: &mut Cursor<'_>) -> Result<Vec<(String, String)>, CommandError> {
+    if !reader.eat('[') {
+        return Ok(Vec::new());
+    }
+    let mut props = Vec::new();
+    reader.skip_whitespace();
+    if reader.eat(']') {
+        return Ok(props);
+    }
+    loop {
+        reader.skip_whitespace();
+        let key_start = reader.pos;
+        let key = reader.string()?;
+        if key.is_empty() {
+            return Err(CommandError::at(
+                "argument.block.property.unclosed",
+                key_start,
+            ));
+        }
+        reader.skip_whitespace();
+        if !reader.eat('=') {
+            return Err(CommandError::at(
+                "argument.block.property.unclosed",
+                reader.pos,
+            ));
+        }
+        reader.skip_whitespace();
+        let val = reader.string()?;
+        props.push((key, val));
+        reader.skip_whitespace();
+        if reader.eat(']') {
+            return Ok(props);
+        }
+        if !reader.eat(',') {
+            return Err(CommandError::at(
+                "argument.block.property.unclosed",
+                reader.pos,
+            ));
+        }
+    }
+}
+
+/// Skips an optional `{...}` SNBT block entity suffix without interpreting it.
+fn skip_optional_nbt(reader: &mut Cursor<'_>) -> Result<(), CommandError> {
+    if reader.peek() != Some('{') {
+        return Ok(());
+    }
+    let start = reader.pos;
+    let mut depth = 0usize;
+    let mut in_quote: Option<char> = None;
+    while let Some(ch) = reader.read() {
+        if let Some(q) = in_quote {
+            if ch == '\\' {
+                reader.read();
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => in_quote = Some(ch),
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(());
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(CommandError::at("parsing.expected.end_of_compound", start))
+}
+
+pub(super) fn parse_block_state(reader: &mut Cursor<'_>) -> Result<BlockState, CommandError> {
+    let start = reader.pos;
+    if reader.peek() == Some('#') {
+        return Err(CommandError::at("argument.block.tag.disallowed", start));
+    }
+    let raw_id = parse_resource_location(reader)?;
+    let full_id = normalise_id(raw_id);
+    let block = BlockId::from_name(&full_id).ok_or_else(|| {
+        CommandError::with_args(
+            "argument.block.id.invalid",
+            [full_id.into_owned().into()],
+            Some(start),
+        )
+    })?;
+    let props = parse_block_properties(reader)?;
+    skip_optional_nbt(reader)?;
+    let mut state = block.default_state();
+    let mut seen: Vec<&str> = Vec::new();
+    for (key, val) in &props {
+        if seen.contains(&key.as_str()) {
+            return Err(CommandError::with_args(
+                "argument.block.property.duplicate",
+                [key.clone().into(), block.name().to_owned().into()],
+                Some(start),
+            ));
+        }
+        if state.get_str(key).is_none() {
+            return Err(CommandError::with_args(
+                "argument.block.property.unknown",
+                [block.name().to_owned().into(), key.clone().into()],
+                Some(start),
+            ));
+        }
+        state = state.with_str(key, val).ok_or_else(|| {
+            CommandError::with_args(
+                "argument.block.property.invalid",
+                [
+                    block.name().to_owned().into(),
+                    val.clone().into(),
+                    key.clone().into(),
+                ],
+                Some(start),
+            )
+        })?;
+        seen.push(key.as_str());
+    }
+    Ok(state)
+}
+
+pub(super) struct BlockPredicate {
+    target: BlockPredicateTarget,
+    properties: Vec<(String, String)>,
+}
+
+enum BlockPredicateTarget {
+    Block(BlockId),
+    Tag(&'static [u32]),
+}
+
+impl BlockPredicate {
+    pub fn parse(reader: &mut Cursor<'_>) -> Result<Self, CommandError> {
+        let start = reader.pos;
+        let target = if reader.eat('#') {
+            let raw_tag = parse_resource_location(reader)?;
+            let full_tag = normalise_id(raw_tag);
+            let ids = TAGS
+                .iter()
+                .find(|r| r.registry == "minecraft:block")
+                .and_then(|r| r.tags.iter().find(|t| t.name == full_tag.as_ref()))
+                .map(|t| t.ids)
+                .ok_or_else(|| {
+                    CommandError::with_args(
+                        "arguments.block.tag.unknown",
+                        [full_tag.into_owned().into()],
+                        Some(start),
+                    )
+                })?;
+            BlockPredicateTarget::Tag(ids)
+        } else {
+            let raw_id = parse_resource_location(reader)?;
+            let full_id = normalise_id(raw_id);
+            let block = BlockId::from_name(&full_id).ok_or_else(|| {
+                CommandError::with_args(
+                    "argument.block.id.invalid",
+                    [full_id.into_owned().into()],
+                    Some(start),
+                )
+            })?;
+            BlockPredicateTarget::Block(block)
+        };
+        let properties = parse_block_properties(reader)?;
+        skip_optional_nbt(reader)?;
+        Ok(Self { target, properties })
+    }
+
+    pub fn matches(&self, state: BlockState) -> bool {
+        let block_ok = match self.target {
+            BlockPredicateTarget::Block(id) => state.block() == id,
+            BlockPredicateTarget::Tag(ids) => ids.contains(&u32::from(state.block().0)),
+        };
+        block_ok
+            && self
+                .properties
+                .iter()
+                .all(|(k, v)| state.get_str(k).is_some_and(|actual| actual == v))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,5 +984,53 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error.key, "argument.entity.selector.not_allowed");
+    }
+
+    #[test]
+    fn block_pos_and_time_and_block_state_parse_like_vanilla() {
+        let mut cursor = Cursor::new("10 -60 ~2", 0);
+        let pos = Coordinates::<3>::parse_block_pos(&mut cursor).ok().unwrap();
+        assert_eq!(
+            pos.block_pos([0.5, 64.0, 5.5], 0.0, 0.0),
+            BlockPos::new(10, -60, 7)
+        );
+
+        assert_eq!(parse_time(&mut Cursor::new("1d", 0), 0).ok(), Some(24_000));
+        assert_eq!(parse_time(&mut Cursor::new("5s", 0), 0).ok(), Some(100));
+        assert_eq!(parse_time(&mut Cursor::new("20t", 0), 0).ok(), Some(20));
+        assert_eq!(parse_time(&mut Cursor::new("42", 0), 0).ok(), Some(42));
+        assert_eq!(
+            parse_time(&mut Cursor::new("0", 0), 1).err().unwrap().key,
+            "argument.time.tick_count_too_low"
+        );
+
+        let stone = parse_block_state(&mut Cursor::new("stone", 0))
+            .ok()
+            .unwrap();
+        assert_eq!(stone.block().name(), "minecraft:stone");
+        let stairs = parse_block_state(&mut Cursor::new(
+            "minecraft:oak_stairs[facing=north,half=top]",
+            0,
+        ))
+        .ok()
+        .unwrap();
+        assert_eq!(stairs.get_str("facing"), Some("north"));
+        assert_eq!(stairs.get_str("half"), Some("top"));
+        assert_eq!(
+            parse_block_state(&mut Cursor::new("not_a_block", 0))
+                .err()
+                .unwrap()
+                .key,
+            "argument.block.id.invalid"
+        );
+
+        let pred = BlockPredicate::parse(&mut Cursor::new("#minecraft:planks", 0))
+            .ok()
+            .unwrap();
+        let oak_planks = parse_block_state(&mut Cursor::new("oak_planks", 0))
+            .ok()
+            .unwrap();
+        assert!(pred.matches(oak_planks));
+        assert!(!pred.matches(stone));
     }
 }

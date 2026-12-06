@@ -21,6 +21,16 @@ pub struct PlayerData {
     pub data: Compound,
 }
 
+/// Vanilla 26.3's `respawn` compound on a player file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RespawnPoint {
+    pub pos: [i32; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub dimension: String,
+    pub forced: bool,
+}
+
 /// The `abilities` compound, with vanilla's defaults for missing keys.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Abilities {
@@ -149,6 +159,42 @@ impl PlayerData {
 
     pub fn set_dimension(&mut self, dimension: &str) {
         self.data.insert("Dimension", dimension);
+    }
+
+    /// Reads the player's `respawn` compound, if set.
+    pub fn respawn(&self) -> Option<RespawnPoint> {
+        let respawn = self.data.compound("respawn")?;
+        let &[x, y, z] = respawn.int_array("pos")? else {
+            return None;
+        };
+        Some(RespawnPoint {
+            pos: [x, y, z],
+            yaw: respawn.float("yaw").unwrap_or(0.0),
+            pitch: respawn.float("pitch").unwrap_or(0.0),
+            dimension: respawn
+                .str("dimension")
+                .unwrap_or("minecraft:overworld")
+                .to_owned(),
+            forced: respawn.bool("forced").unwrap_or(false),
+        })
+    }
+
+    /// Writes vanilla 26.3's `respawn` compound onto the player file.
+    pub fn set_respawn(&mut self, respawn: Option<&RespawnPoint>) {
+        match respawn {
+            Some(point) => {
+                let compound = Compound::new()
+                    .with("pos", point.pos.to_vec())
+                    .with("yaw", point.yaw)
+                    .with("pitch", point.pitch)
+                    .with("dimension", point.dimension.as_str())
+                    .with("forced", point.forced);
+                self.data.insert("respawn", compound);
+            }
+            None => {
+                self.data.remove("respawn");
+            }
+        }
     }
 
     /// `playerGameType`, as a game mode id.
