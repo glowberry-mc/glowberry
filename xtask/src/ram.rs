@@ -23,6 +23,7 @@ const VANILLA_ADDRESS: &str = "127.0.0.1:25732";
 const HEAP_STEP_MIB: u32 = 32;
 const QUIET: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(120);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(90);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
@@ -386,15 +387,16 @@ impl Benchmark {
                 return Ok(Err(error));
             }
             let mut positioned = true;
-            for (bot, path, size) in &mut bots {
+            for (bot, path, last_chunks) in &mut bots {
                 let log = fs::read_to_string(path)?;
                 if let Some(error) = workload_error(bot, &log)? {
                     return Ok(Err(error));
                 }
                 positioned &= log.contains("ram ready") && log.contains("ram view ready");
-                if log.len() != *size {
+                let received_chunks = log.lines().filter(|line| *line == "ram chunk").count();
+                if received_chunks != *last_chunks {
                     last_activity = Instant::now();
-                    *size = log.len();
+                    *last_chunks = received_chunks;
                 }
             }
             if !positioned {
@@ -406,12 +408,18 @@ impl Benchmark {
                     .then(|| patinamc_chunks(&log, count))
                     .flatten();
                 if reading.is_none() {
-                    reading = Some(Reading::read(process.0.id())?);
+                    reading = Some((Instant::now(), Reading::read(process.0.id())?));
                 }
+                let (sampled_at, mut sample) = reading.expect("sampled above");
                 if !matches!(server, Server::PatinaMC) || chunks.is_some() {
-                    let mut reading = reading.expect("sampled above");
-                    reading.chunks = chunks;
-                    return Ok(Ok(reading));
+                    sample.chunks = chunks;
+                    return Ok(Ok(sample));
+                }
+                if sampled_at.elapsed() >= STATUS_TIMEOUT {
+                    return Ok(Err(log_tail(
+                        "PatinaMC stopped reporting its chunk count",
+                        &log,
+                    )));
                 }
             } else {
                 reading = None;
@@ -419,7 +427,7 @@ impl Benchmark {
                 // old view. Use the first status after that burst.
                 stale_statuses = log.matches("status players=").count();
             }
-            if joining.elapsed() >= TIMEOUT {
+            if reading.is_none() && joining.elapsed() >= TIMEOUT {
                 return Ok(Err(log_tail(
                     "workload did not settle in 120 seconds",
                     &log,
