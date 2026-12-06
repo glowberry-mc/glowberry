@@ -7,18 +7,21 @@
 //! - [`chunk`]: chunk NBT to and from a plain data model. Anything the model
 //!   doesn't cover is kept as raw NBT and written back unchanged.
 //! - [`level`]: the world's `level.dat`.
+//! - [`gen_settings`]: `world_gen_settings.dat`, the seed and generators.
 //!
 //! The crate knows nothing about PatinaMC's server types, so block states and
 //! biomes stay as names here and the server maps them to ids.
 
 pub mod chunk;
 mod compression;
+pub mod gen_settings;
 pub mod level;
 mod lz4;
 pub mod region;
 
 pub use chunk::{BlockStateEntry, ChunkData, Paletted, SectionData};
 pub use compression::Compression;
+pub use gen_settings::WorldGenSettings;
 pub use level::LevelData;
 pub use region::{RegionFile, RegionStorage};
 
