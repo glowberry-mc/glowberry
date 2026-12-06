@@ -9,6 +9,8 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Patina is MIT. Never read, fetch or copy source from GPL or AGPL servers (Pumpkin, SteelMC, Temper and similar). Treat any copyleft Minecraft project the same way.
 - Azalea (MIT) is fine to read and adapt. Keep its copyright notice on anything substantial you adapt.
 - Mojang's code is under the Minecraft EULA. Read the decompiled server to understand behaviour, then write our own code. Never paste or line-by-line translate Mojang code.
+  - In practice: don't carry over Mojang's class, method or local variable names, or its statement-by-statement structure. Registry ids, NBT keys, translation keys and protocol field names are fine. Design the code our own way and check parity on outcomes (wire bytes, block states, light values, generated chunks), not by mirroring the source.
+  - Where vanilla's behaviour is intricate (lighting, worldgen), work clean room: the implementer doesn't read that part of the decompiled server and checks against a harness that runs vanilla as a black box.
 - Never commit Mojang's jar, data generator output or assets. `data/` is gitignored for this reason.
 
 ## Layout
