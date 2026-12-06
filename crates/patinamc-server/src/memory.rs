@@ -1,5 +1,28 @@
 //! Handing freed heap back to the operating system.
 
+/// Reduces fragmentation when worldgen scratch and chunk data share an arena.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[allow(unsafe_code)]
+pub fn configure_allocator() {
+    use std::ffi::c_int;
+
+    const M_MMAP_THRESHOLD: c_int = -3;
+    const M_ARENA_MAX: c_int = -8;
+    unsafe extern "C" {
+        fn mallopt(parameter: c_int, value: c_int) -> c_int;
+    }
+
+    // SAFETY: mallopt takes only integer parameters. We call it before
+    // starting the game, network and worldgen threads.
+    unsafe {
+        mallopt(M_ARENA_MAX, 2);
+        mallopt(M_MMAP_THRESHOLD, 16 * 1024);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+pub fn configure_allocator() {}
+
 /// Returns free heap pages to the OS.
 ///
 /// glibc keeps freed memory resident in its arenas, so a burst of large

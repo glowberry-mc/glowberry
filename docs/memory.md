@@ -214,7 +214,7 @@ Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. P
 
 Unloading happens at the end of the tick in which the last reason to stay loaded goes away: the chunk is serialised and handed to the IO task. A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
 
-**Partial chunks.** A new chunk is only finished once its eight neighbours are decorated, so generation holds a ring of partial chunks around the finished ones (see `world/pipeline.rs`). A partial chunk is kept only while some wanted chunk still needs it. Then, if nothing has written into it since its terrain was made, it is dropped, since terrain is cheap to make again and comes out the same. Otherwise it is saved at vanilla's `terrain` or `features` status and read back when needed, so vanilla can carry on with it too. Features read the surface and ocean floor heightmaps as they were when terrain finished, so a partial chunk also keeps those two (592 B, boxed). They are saved as `WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG` with a partial chunk, as vanilla does, and dropped when it is finished.
+**Partial chunks.** A new chunk is only finished once its eight neighbours are decorated, so generation holds a ring of partial chunks around the finished ones (see `world/pipeline.rs`). A partial chunk is kept only while some wanted chunk still needs it. If decoration advanced its stage or wrote into it, the pipeline saves it at vanilla's `terrain` or `features` status and reads it back when needed. Untouched terrain can be regenerated and unchanged copies of saved partials can be dropped. When the game takes a finished chunk, the pipeline keeps its position until the full save reaches disk. Features read the surface and ocean floor heightmaps as they were when terrain finished, so a partial chunk also keeps those two (592 B, boxed). They are saved as `WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG` with a partial chunk, as vanilla does, and dropped when it is finished.
 
 **Cold tier (deferred).** Chunks loaded only for viewing never tick. They could be held as one LZ4 blob and thawed on first access. With VD 10 and simulation 8 only 80 of 441 chunks per player qualify, so this waits until the simple layout has been measured. At VD 24 it would cover most loaded chunks and should be revisited.
 
@@ -229,14 +229,46 @@ Unloading happens at the end of the tick in which the last reason to stay loaded
 
 The plan is jemalloc as the global allocator. glibc malloc fragments under many 2 to 4 KB allocations and grows an arena per Tokio worker. jemalloc also supplies the statistics and heap profiling that section 4 relies on. Start with a low arena count, a short `dirty_decay_ms` and the background purge thread enabled at runtime, then tune from measurements.
 
-For now the server uses the system allocator, which on Linux is glibc. glibc keeps freed pages resident, so the server calls `malloc_trim(0)` (a no-op on other platforms) at the two points where a burst of large short-lived allocations ends:
+The server uses the system allocator. On glibc, it caps the allocator at two arenas and sets the mmap threshold to 16 KiB before starting any worker threads. This lets glibc release large allocations separately from the arenas that hold the block palettes. It calls `malloc_trim(0)` at two points where a burst of short-lived allocations ends. Other allocators use their built-in settings.
 
 - **After startup.** Building the terrain generator and finding spawn leave about 4 MB of freed heap in the main thread's arena, which chunks, allocated on worldgen threads in other arenas, never reuse.
-- **When a worldgen worker goes idle.** Each worker keeps a `Scratch` of about 2.65 MiB warm while it works, since a fresh one per chunk costs 14.0 ms against 10.8 ms. After 10 seconds with no job it drops the scratch and trims. Workers wait for the queue one at a time, so with the default two they free theirs about 10 and 20 seconds after a burst ends. Rewarming costs about 3 ms on the next chunk.
+- **When a worldgen worker goes idle.** Each worker keeps a `Scratch` of about 2.65 MiB warm while it works, since a fresh one per chunk costs 14.0 ms against 10.8 ms. After 10 seconds with no job it drops the scratch and trims. The job queue lets every worker wait with its own deadline. Rewarming costs about 3 ms on the next chunk.
 
 On normal terrain with seed 42 (median of three runs) they took an idle server from 12.1 to 8.4 MiB and a settled one-bot server with 385 chunks from 29.9 to 20.0 MiB, or from 47.6 to 30.8 KiB per chunk above idle. `cargo xtask ram --level normal --seed 42` reports both the reading as chunks settle and the settled one after the trims.
 
-Carvers and features raised that run from 22.9 to 32.7 MiB, settled from 19.9 to 29.6 MiB and peak from 26.4 to 43.4 MiB. Idle grows by 1.1 MiB, the parsed carver and feature tables. Block storage grows from 15.3 to 20.3 KiB per chunk, since ores and plants widen section palettes. The rest, about 18 KiB per settled chunk, isn't broken down yet: light for carved and shaded sections and allocator slack from decorating on the worldgen threads are the likely parts. The peak includes the partial chunks a burst holds.
+Carvers and features raised that run from 22.9 to 32.7 MiB, settled from 19.9 to 29.6 MiB and peak from 26.4 to 43.4 MiB. Idle grows by 1.1 MiB, the parsed carver and feature tables. Block storage grows from 15.3 to 20.3 KiB per chunk, since ores and plants widen section palettes. A later heap profile attributed about 4.7 MiB of the increase to live allocations, including about 2.7 MiB of block palettes, and about 4.6 MiB to glibc arena fragmentation. The peak includes the partial chunks a burst holds.
+
+The table shows medians of three fresh-world runs of
+`cargo xtask ram --patinamc-only --runs 3 --bots 1 --level normal --seed 42`
+the same workload with one worldgen worker. Generation time is the mean
+terrain job time plus the mean decoration job time within each trial. Tick
+times cover ticks with the bot connected.
+
+| Setup | Settled RSS (MiB) | Peak RSS (MiB) | Generation (ms/chunk) | Mean tick (ms) | p99 tick (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Carvers and features before the fixes | 30.0 | 43.2 | 20.48 | 0.631 | 5.46 |
+| Correctness fixes | 34.9 | 43.1 | 19.08 | 0.838 | 33.23 |
+| Independent worker idle waits | 34.3 | 42.2 | 19.21 | 0.795 | 30.72 |
+| Two arenas | 34.2 | 42.5 | 19.21 | 0.831 | 30.80 |
+| 16 KiB mmap threshold | 35.4 | 47.0 | 18.80 | 0.816 | 29.18 |
+| Two arenas and 16 KiB mmap threshold | 31.3 | 39.8 | 18.48 | 0.790 | 28.63 |
+| Built-in startup policy, confirmation run | 33.4 | 44.3 | | | |
+
+The allocator trials all include the independent idle waits. The combination
+cut 3.0 MiB of settled RSS and 2.4 MiB of peak RSS against the idle waits
+alone. The confirmation run used the compiled startup settings and started
+at a one-minute load average of 8.34, compared with 3.51 for the tunable
+combination run. With the usual two worldgen workers, mean tick time fell from 1.48 to
+1.36 ms and p99 from 70.28 to 56.40 ms in the separate timing runs.
+The correctness fixes also cut the median terrain job count from 867 to 569
+in the one-worker run. The upper tail of tick times grew after the fixes,
+even as the workload finished sooner.
+
+Deferring the two empty light layer arrays saved 832 bytes per unlit
+partial chunk. The experiment settled at 31.4 MiB and peaked at 40.0 MiB,
+so the server keeps the existing allocation. In a separate paired timing
+run, the measured one-worker generation time went from 24.61 to 26.27 ms
+per chunk.
 
 Paletted arrays land in the 3,072, 3,584 and 4,096 byte size classes with about 10% slack. A pool per bit width would recover that; only build it if the stats show it matters.
 
