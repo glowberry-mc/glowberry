@@ -122,6 +122,16 @@ impl BlockState {
         Some(entry.values()[usize::from(code)])
     }
 
+    /// Every property as name and value, in the block's declared order.
+    pub fn properties(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let block = self.block();
+        let offset = self.0 - block.info().first_state;
+        block.properties().iter().map(move |entry| {
+            let code = entry.codes()[entry.digit(offset)];
+            (entry.name(), entry.values()[usize::from(code)])
+        })
+    }
+
     pub fn with_str(self, name: &str, value: &str) -> Option<Self> {
         let block = self.block();
         let entry = block

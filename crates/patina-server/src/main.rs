@@ -12,7 +12,7 @@ use std::{
 };
 
 use config::Config;
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
@@ -50,11 +50,20 @@ fn main() -> ExitCode {
         key,
     });
 
+    // Opened before anything else so a world Patina can't use stops startup.
+    let world = match world::World::open(&shared.config.world) {
+        Ok(world) => world,
+        Err(message) => {
+            error!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     let (events, receiver) = std::sync::mpsc::channel();
     let game_shared = shared.clone();
-    std::thread::Builder::new()
+    let game = std::thread::Builder::new()
         .name("game".into())
-        .spawn(move || game::run(game_shared, receiver))
+        .spawn(move || game::run(game_shared, receiver, world))
         .expect("spawning the game thread");
 
     // Networking is light next to the game thread; a couple of workers is plenty.
@@ -63,12 +72,38 @@ fn main() -> ExitCode {
         .enable_all()
         .build()
         .expect("building the Tokio runtime");
-    match runtime.block_on(net::serve(shared, events)) {
+    let result = runtime.block_on(async {
+        tokio::select! {
+            result = net::serve(shared, events) => result,
+            () = shutdown_signal() => {
+                info!("stopping the server");
+                Ok(())
+            }
+        }
+    });
+    // Dropping the runtime drops every connection and with them the last
+    // event senders, which tells the game thread to save and stop.
+    drop(runtime);
+    if game.join().is_err() {
+        error!("the game thread panicked");
+        return ExitCode::FAILURE;
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             error!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Ctrl-C, or SIGTERM from a service manager.
+async fn shutdown_signal() {
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("installing the SIGTERM handler");
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result.expect("installing the Ctrl-C handler"),
+        _ = terminate.recv() => {}
     }
 }
 

@@ -30,7 +30,6 @@ use crate::{
     world::{
         World,
         chunk::{ChunkPacket, ChunkPos},
-        flat::FlatGenerator,
     },
 };
 
@@ -64,9 +63,11 @@ const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Vanilla stops sending chunks while this many batches are unacknowledged.
 const MAX_BATCHES_IN_FLIGHT: u32 = 10;
 const GAME_MODE: GameMode = GameMode::Creative;
+/// Vanilla saves the world every five minutes.
+const AUTOSAVE_TICKS: u64 = 6000;
 
-pub fn run(shared: Arc<Shared>, events: Receiver<Event>) {
-    let mut game = Game::new(shared);
+pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
+    let mut game = Game::new(shared, world);
     let mut next_tick = Instant::now();
     loop {
         let now = Instant::now();
@@ -82,7 +83,11 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>) {
         match events.recv_timeout(next_tick - now) {
             Ok(event) => game.handle(event),
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+            // The network side has stopped: save and stop too.
+            Err(RecvTimeoutError::Disconnected) => {
+                game.world.shutdown();
+                return;
+            }
         }
     }
 }
@@ -269,9 +274,9 @@ impl ChunkSender {
 }
 
 impl Game {
-    fn new(shared: Arc<Shared>) -> Self {
-        let generator = FlatGenerator::classic();
-        let spawn = [0.5, f64::from(generator.surface_y()), 0.5];
+    fn new(shared: Arc<Shared>, world: World) -> Self {
+        let [x, y, z] = world.spawn().pos;
+        let spawn = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
         let dimension_type = SyncedRegistry::get("minecraft:dimension_type")
             .and_then(|r| r.id_of("minecraft:overworld"))
             .expect("vanilla has the overworld") as i32;
@@ -283,7 +288,7 @@ impl Game {
             .expect("vanilla has the chat chat type") as i32;
         Self {
             shared,
-            world: World::new(generator),
+            world,
             players: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
@@ -365,9 +370,9 @@ impl Game {
                 game_mode: GAME_MODE,
                 previous_game_mode: None,
                 is_debug: false,
-                is_flat: true,
+                is_flat: self.world.is_flat(),
                 portal_cooldown: 0,
-                sea_level: -63,
+                sea_level: self.world.sea_level(),
             },
             online_mode: config.online_mode,
             enforces_secure_chat: false,
@@ -589,6 +594,7 @@ impl Game {
 
     fn tick(&mut self) {
         self.ticks += 1;
+        self.world.tick();
 
         // Others see movement once per tick, however many packets arrived.
         for i in 0..self.players.len() {
@@ -640,6 +646,9 @@ impl Game {
             self.world
                 .unload_unless(|pos| players.iter().any(|p| p.view.contains(pos)));
         }
+        if self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
+            self.world.save_all();
+        }
         if self.ticks.is_multiple_of(20 * 60) {
             info!(
                 players = self.players.len(),
@@ -650,24 +659,39 @@ impl Game {
         }
     }
 
-    /// Sends the next batch of chunks if the client is keeping up.
+    /// Sends the next batch of chunks if the client is keeping up. Chunks
+    /// still loading wait for a later tick; the nearest ready ones go first.
     fn send_chunks(&mut self, index: usize) {
         let player = &mut self.players[index];
         let Player { chunks, out, .. } = player;
         if chunks.pending.is_empty() || chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT {
             return;
         }
-        let count = (chunks.chunks_per_tick.floor() as usize).clamp(1, chunks.pending.len());
+        let count = (chunks.chunks_per_tick.floor() as usize).max(1);
+        let mut batch = Vec::with_capacity(count);
+        let mut i = chunks.pending.len();
+        while i > 0 && batch.len() < count {
+            i -= 1;
+            if self.world.chunk(chunks.pending[i]).is_some() {
+                batch.push(chunks.pending.remove(i));
+            }
+        }
+        // Ask for the rest too, so the IO thread can work ahead.
+        for &pos in &chunks.pending[..i] {
+            self.world.chunk(pos);
+        }
+        if batch.is_empty() {
+            return;
+        }
         let _ = out.send(encode(&play::ChunkBatchStart));
-        for _ in 0..count {
-            let pos = chunks.pending.pop().expect("count is within pending");
-            let chunk = self.world.chunk(pos);
+        for &pos in &batch {
+            let chunk = self.world.chunk(pos).expect("loaded above");
             let _ = out.send(encode(&ChunkPacket { pos, chunk }));
             chunks.sent.insert(pos);
         }
         chunks.batches_in_flight += 1;
         let _ = out.send(encode(&play::ChunkBatchFinished {
-            batch_size: count as i32,
+            batch_size: batch.len() as i32,
         }));
     }
 }

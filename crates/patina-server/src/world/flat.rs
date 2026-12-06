@@ -4,6 +4,7 @@ use patina_data::{BlockState, SyncedRegistry, block};
 
 use super::chunk::{Chunk, MIN_Y};
 
+#[derive(Clone)]
 pub struct FlatGenerator {
     /// Layers from the bottom of the world up.
     layers: Vec<BlockState>,

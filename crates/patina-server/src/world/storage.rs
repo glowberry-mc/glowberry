@@ -1,0 +1,415 @@
+//! Conversion between Anvil's chunk model and Patina's chunks.
+//!
+//! Palettes are mapped to ids once per section and the packed longs are kept
+//! as they are wherever Patina's in-memory width matches the disk's (see
+//! `palette.rs`). Whatever Patina doesn't model yet is carried in
+//! [`Retained`] and written back unchanged.
+
+use patina_anvil::{BlockStateEntry, ChunkData, Paletted, SectionData};
+use patina_data::{BlockId, BlockState, SyncedRegistry, VERSION_NAME, WORLD_VERSION};
+use patina_nbt::{Compound, Tag};
+
+use super::{
+    chunk::{
+        SECTIONS, Section,
+    },
+    palette::{Biomes, Blocks, DiskContainer},
+};
+
+const FULL: &str = "minecraft:full";
+/// The y of light section 0, one below the world.
+const LOWEST_LIGHT_Y: i32 = (MIN_Y >> 4) - 1;
+
+/// What a loaded chunk carries that Patina doesn't model yet.
+#[derive(Clone)]
+pub struct Retained {
+    status: Box<str>,
+    /// Heightmaps written back as they are: for a full chunk the ones Patina
+    /// doesn't keep, for a chunk still generating all of them, since vanilla
+    /// only expects the ones its status has produced.
+    heightmaps: Vec<(Box<str>, Box<[i64]>)>,
+    /// Section keys Patina doesn't read, by section y.
+    section_extra: Vec<(i8, Compound)>,
+    /// Sections outside the world's light range, which vanilla drops.
+    outside: Vec<SectionData>,
+    /// Block entities, ticks, structures and anything else at the top level.
+    extra: Compound,
+}
+
+impl Retained {
+    pub fn is_full(&self) -> bool {
+        &*self.status == FULL
+    }
+}
+
+fn biomes() -> &'static SyncedRegistry {
+    SyncedRegistry::get("minecraft:worldgen/biome").expect("vanilla has biomes")
+}
+
+fn with_namespace(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains(':') {
+        name.into()
+    } else {
+        format!("minecraft:{name}").into()
+    }
+}
+
+fn block_state(entry: &BlockStateEntry) -> Result<BlockState, String> {
+    let block =
+        BlockId::from_name(&entry.name).ok_or_else(|| format!("unknown block {:?}", entry.name))?;
+    let mut state = block.default_state();
+    for (key, value) in entry.properties.iter().flatten() {
+        state = state
+            .with_str(key, value)
+            .ok_or_else(|| format!("{} has no {key}={value}", entry.name))?;
+    }
+    Ok(state)
+}
+
+fn block_entry(state: BlockState) -> BlockStateEntry {
+    let block = state.block();
+    let mut entry = BlockStateEntry::new(block.name());
+    // Vanilla writes the default state as its bare id.
+    if state != block.default_state() {
+        entry.properties = Some(
+            state
+                .properties()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect(),
+        );
+    }
+    entry
+}
+
+fn words(data: Option<Box<[i64]>>) -> Option<Box<[u64]>> {
+    data.map(|longs| longs.iter().map(|&l| l as u64).collect())
+}
+
+fn longs(data: Option<Box<[u64]>>) -> Option<Box<[i64]>> {
+    data.map(|words| words.iter().map(|&w| w as i64).collect())
+}
+
+fn load_section(
+    blocks: Option<Paletted<BlockStateEntry>>,
+    biome_names: Option<Paletted<Box<str>>>,
+) -> Result<Section, String> {
+    let blocks = match blocks {
+        None => Blocks::Uniform(BlockState::AIR),
+        Some(container) => {
+            let palette = container
+                .palette
+                .iter()
+                .map(block_state)
+                .collect::<Result<_, _>>()?;
+            let disk = DiskContainer {
+                palette,
+                data: words(container.data),
+            };
+            Blocks::from_disk(disk).map_err(|e| e.to_string())?
+        }
+    };
+    let registry = biomes();
+    let biomes = match biome_names {
+        // Vanilla fills a missing container with plains too.
+        None => Biomes::Uniform(registry.id_of("minecraft:plains").expect("plains") as u16),
+        Some(container) => {
+            let palette = container
+                .palette
+                .iter()
+                .map(|name| {
+                    registry
+                        .id_of(&with_namespace(name))
+                        .map(|id| id as u16)
+                        .ok_or_else(|| format!("unknown biome {name:?}"))
+                })
+                .collect::<Result<_, _>>()?;
+            let disk = DiskContainer {
+                palette,
+                data: words(container.data),
+            };
+            Biomes::from_disk(disk).map_err(|e| e.to_string())?
+        }
+    };
+    Ok(Section::new(blocks, biomes))
+}
+
+/// Builds a chunk from its stored form. Anything Patina can't represent
+/// exactly is an error, so the chunk is never saved in a damaged form.
+pub fn load(data: ChunkData) -> Result<Chunk, String> {
+    if data.data_version != WORLD_VERSION {
+        return Err(format!(
+            "saved with data version {}, but Patina only reads {WORLD_VERSION} \
+             ({VERSION_NAME}). Open the world in vanilla {VERSION_NAME} once to upgrade it",
+            data.data_version
+        ));
+    }
+    let full = &*data.status == FULL;
+    let mut chunk = Chunk::empty();
+    chunk.sky_light.iter_mut().for_each(|l| *l = None);
+    // Vanilla fills sections missing from disk with air in plains.
+    chunk.fill_biome(biomes().id_of("minecraft:plains").expect("plains") as u16);
+    let mut retained = Retained {
+        status: data.status,
+        heightmaps: Vec::new(),
+        section_extra: Vec::new(),
+        outside: Vec::new(),
+        extra: data.extra,
+    };
+
+    for section in data.sections {
+        let light_index = i32::from(section.y) - LOWEST_LIGHT_Y;
+        let index = light_index - 1;
+        let in_world = (0..SECTIONS as i32).contains(&index);
+        let has_blocks = section.block_states.is_some() || section.biomes.is_some();
+        if !(0..LIGHT_SECTIONS as i32).contains(&light_index) || (has_blocks && !in_world) {
+            retained.outside.push(section);
+            continue;
+        }
+        let light_index = light_index as usize;
+        if !section.extra.is_empty() {
+            retained.section_extra.push((section.y, section.extra));
+        }
+        if in_world {
+            chunk.sections[index as usize] = load_section(section.block_states, section.biomes)
+                .map_err(|e| format!("section {}: {e}", section.y))?;
+        }
+    }
+
+    let mut missing = [true; 4];
+    for (name, longs) in data.heightmaps {
+        let known = HEIGHTMAPS.iter().position(|(n, _)| *n == &*name);
+        if let Some(kind) = known
+            && longs.len() == HEIGHTMAP_WORDS
+        {
+            let words = std::array::from_fn(|i| longs[i] as u64);
+            chunk.heightmaps[kind] = Heightmap(words);
+            missing[kind] = false;
+        }
+        // A known heightmap of the wrong size is rebuilt, as vanilla does.
+        if !full || known.is_none() {
+            retained.heightmaps.push((name, longs));
+        }
+    }
+    if missing.contains(&true) {
+        chunk.prime_heightmaps(missing);
+    }
+
+    chunk.light_on = data.light_on;
+    chunk.inhabited_time = data.inhabited_time;
+    chunk.retained = Some(Box::new(retained));
+    // Vanilla marks every full chunk it loads as unsaved, so each one is
+    // written back once it unloads or the world autosaves.
+    chunk.dirty = full;
+    Ok(chunk)
+}
+
+/// The NBT vanilla writes for a chunk it generated with nothing in it yet.
+fn new_chunk_extra() -> Compound {
+    let empty = || Tag::list(Vec::new());
+    let post_processing: Vec<Tag> = (0..SECTIONS).map(|_| empty()).collect();
+    let structures = Compound::new()
+        .with("starts", Compound::new())
+        .with("References", Compound::new());
+    Compound::new()
+        .with("block_entities", empty())
+        .with("block_ticks", empty())
+        .with("fluid_ticks", empty())
+        .with("PostProcessing", post_processing)
+        .with("structures", structures)
+}
+
+/// The stored form of a chunk, as of game time `time`.
+pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
+    let retained = chunk.retained.as_deref();
+    let biome_names = biomes().entries;
+    let mut sections = Vec::with_capacity(LIGHT_SECTIONS);
+    for light_index in 0..LIGHT_SECTIONS {
+        let y = (light_index as i32 + LOWEST_LIGHT_Y) as i8;
+        let section = light_index
+            .checked_sub(1)
+            .and_then(|index| chunk.sections.get(index));
+        let sky_light = chunk.sky_light[light_index]
+            .as_ref()
+        let block_light = chunk.block_light[light_index]
+            .as_ref()
+        if section.is_none() && sky_light.is_none() && block_light.is_none() {
+            continue;
+        }
+        let extra = retained
+            .and_then(|r| r.section_extra.iter().find(|(sy, _)| *sy == y))
+            .map(|(_, extra)| extra.clone())
+            .unwrap_or_default();
+        let block_states = section.map(|s| {
+            let disk = s.blocks.to_disk();
+            Paletted {
+                palette: disk.palette.into_iter().map(block_entry).collect(),
+                data: longs(disk.data),
+            }
+        });
+        let biomes = section.map(|s| {
+            let disk = s.biomes.to_disk();
+            Paletted {
+                palette: disk
+                    .palette
+                    .into_iter()
+                    .map(|id| biome_names[usize::from(id)].into())
+                    .collect(),
+                data: longs(disk.data),
+            }
+        });
+        sections.push(SectionData {
+            y,
+            block_states,
+            biomes,
+            block_light,
+            sky_light,
+            extra,
+        });
+    }
+
+    let full = retained.is_none_or(Retained::is_full);
+    let mut heightmaps = Vec::with_capacity(HEIGHTMAPS.len());
+    if full {
+        for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
+            heightmaps.push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
+        }
+    }
+    let (status, extra) = match retained {
+        Some(r) => {
+            heightmaps.extend(r.heightmaps.iter().cloned());
+            sections.extend(r.outside.iter().cloned());
+            (r.status.clone(), r.extra.clone())
+        }
+        None => (FULL.into(), new_chunk_extra()),
+    };
+
+    ChunkData {
+        data_version: WORLD_VERSION,
+        x: pos.x,
+        z: pos.z,
+        y: MIN_Y >> 4,
+        status,
+        last_update: time,
+        inhabited_time: chunk.inhabited_time,
+        light_on: chunk.light_on,
+        heightmaps,
+        sections,
+        extra,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use patina_data::block;
+
+    use super::*;
+    use crate::world::flat::FlatGenerator;
+
+    #[test]
+    fn block_entries_use_vanilla_forms() {
+        assert_eq!(
+            block_entry(block::STONE),
+            BlockStateEntry::new("minecraft:stone")
+        );
+        let stairs: BlockState = "minecraft:oak_stairs[facing=east,half=top]"
+            .parse()
+            .unwrap();
+        let entry = block_entry(stairs);
+        assert_eq!(&*entry.name, "minecraft:oak_stairs");
+        let properties = entry.properties.clone().unwrap();
+        // Every property is written, not only the ones off their default.
+        assert_eq!(properties.len(), 4);
+        assert!(properties.contains(&("facing".into(), "east".into())));
+        assert_eq!(block_state(&entry), Ok(stairs));
+
+        let unknown = BlockStateEntry::new("somemod:widget");
+        assert!(block_state(&unknown).is_err());
+        let bad = BlockStateEntry {
+            name: "minecraft:oak_stairs".into(),
+            properties: Some(vec![("facing".into(), "up".into())]),
+        };
+        assert!(block_state(&bad).is_err());
+    }
+
+    #[test]
+    fn generated_chunks_round_trip() {
+        let mut chunk = FlatGenerator::classic().generate();
+        chunk.set_block(
+            3,
+            10,
+            4,
+            "minecraft:oak_stairs[facing=east]".parse().unwrap(),
+        );
+        let pos = ChunkPos { x: -3, z: 7 };
+        let data = save(pos, &chunk, 99);
+        assert_eq!((data.x, data.z, data.y, data.last_update), (-3, 7, -4, 99));
+        assert_eq!(&*data.status, "minecraft:full");
+        // Vanilla's empty lists and structures are there for a new chunk.
+        assert!(data.extra.contains("block_ticks"));
+        assert_eq!(data.extra.list("PostProcessing").unwrap().len(), SECTIONS);
+
+        let bytes = data.clone().to_bytes().unwrap();
+        let mut loaded = load(ChunkData::from_bytes(&bytes).unwrap()).unwrap();
+        for (x, y, z) in [
+            (0, MIN_Y, 0),
+            (3, 10, 4),
+            (5, MIN_Y + 3, 9),
+            (5, MIN_Y + 4, 9),
+        ] {
+            assert_eq!(loaded.block(x, y, z), chunk.block(x, y, z));
+        }
+        assert!(loaded.dirty, "full chunks are written back, as in vanilla");
+        assert_eq!(loaded.heightmaps, chunk.heightmaps);
+        // Saving the loaded chunk gives the same NBT, apart from what Patina
+        // only fills in for new chunks.
+        loaded.dirty = false;
+        let again = save(pos, &loaded, 99);
+        assert!(again.into_nbt() == data.into_nbt());
+    }
+
+    #[test]
+    fn rejects_other_data_versions() {
+        let mut data = save(ChunkPos { x: 0, z: 0 }, &Chunk::empty(), 0);
+        data.data_version -= 1;
+        let Err(message) = load(data) else {
+            panic!("loaded a chunk from another version")
+        };
+        assert!(message.contains("upgrade"));
+    }
+
+    /// Blocks Patina loads from a world saved by vanilla 26.3 match what
+    /// vanilla's own codec decodes at the same positions.
+    ///
+    #[test]
+    fn blocks_match_vanilla_samples() {
+        let (Some(world), Some(samples)) = (
+            std::env::var_os("PATINA_VANILLA_WORLD"),
+            std::env::var_os("PATINA_VANILLA_SAMPLES"),
+        ) else {
+            eprintln!("PATINA_VANILLA_WORLD or PATINA_VANILLA_SAMPLES is not set, skipping");
+            return;
+        };
+        let regions = std::path::Path::new(&world).join("dimensions/minecraft/overworld/region");
+        let mut storage =
+            patina_anvil::RegionStorage::new(regions, patina_anvil::Compression::default(), 4);
+        let mut chunks = std::collections::HashMap::new();
+        let samples = std::fs::read_to_string(samples).unwrap();
+        for line in samples.lines() {
+            let mut parts = line.split(' ');
+            let mut coord = || parts.next().unwrap().parse::<i32>().unwrap();
+            let (x, y, z) = (coord(), coord(), coord());
+            let expected: BlockState = parts.next().unwrap().parse().unwrap();
+            let chunk = chunks.entry((x >> 4, z >> 4)).or_insert_with(|| {
+                let bytes = storage.read(x >> 4, z >> 4).unwrap().unwrap();
+                load(ChunkData::from_bytes(&bytes).unwrap()).unwrap()
+            });
+            let found = chunk.block((x & 15) as usize, y, (z & 15) as usize);
+            assert_eq!(found, expected, "at {x} {y} {z}");
+        }
+        eprintln!(
+            "{} samples in {} chunks match",
+            samples.lines().count(),
+            chunks.len()
+        );
+    }
+}
