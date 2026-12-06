@@ -573,12 +573,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-nbt"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "thiserror",
+]
+
+[[package]]
 name = "patina-protocol"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "flate2",
  "patina-data",
+ "patina-nbt",
  "thiserror",
  "uuid",
 ]
