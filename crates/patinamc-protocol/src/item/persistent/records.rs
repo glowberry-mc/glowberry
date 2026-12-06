@@ -576,7 +576,9 @@ fn value_list(value: &Value, persist: Persist) -> Option<Persistent> {
     let Value::List(values) = value else {
         return None;
     };
-    Some(list(values.iter().map(persist).collect::<Option<Vec<_>>>()?))
+    Some(list(
+        values.iter().map(persist).collect::<Option<Vec<_>>>()?,
+    ))
 }
 
     match value {
@@ -679,7 +681,10 @@ fn consume_effect(value: &Value) -> Option<Persistent> {
                 return None;
             };
             if *diameter != 16.0f32.to_bits() {
-                entries.push((string("diameter"), Persistent::Float(f32::from_bits(*diameter))));
+                entries.push((
+                    string("diameter"),
+                    Persistent::Float(f32::from_bits(*diameter)),
+                ));
             }
             if !particles {
                 entries.push((string("directional_particles"), boolean(false)));

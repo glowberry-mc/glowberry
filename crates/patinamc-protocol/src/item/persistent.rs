@@ -4,7 +4,10 @@ mod records;
 use super::{Component, ComponentType, ComponentValue as Value, ItemStack, registry_entries};
 use crate::nbt::{Compound, Tag};
 
-pub(in crate::item) fn component_value(ty: ComponentType, component: &Component) -> Option<Persistent> {
+pub(in crate::item) fn component_value(
+    ty: ComponentType,
+    component: &Component,
+) -> Option<Persistent> {
     Some(match component {
         Component::Integer(value) => int(*value),
         Component::Text(text) => text_value(text)?,
@@ -53,7 +56,7 @@ pub(in crate::item) fn component_value(ty: ComponentType, component: &Component)
     })
 }
 
-fn stack_template(stack: &ItemStack) -> Option<Persistent> {
+pub(super) fn stack_template(stack: &ItemStack) -> Option<Persistent> {
     if stack.is_empty() || !(1..=99).contains(&stack.count()) {
         return None;
     }
@@ -72,6 +75,9 @@ fn stack_template(stack: &ItemStack) -> Option<Persistent> {
                     entries.push((string(&format!("!{}", ty.name())), map([])));
                 }
             }
+            for (key, tag) in patch.kept().iter() {
+                entries.push((string(key), Persistent::Kept(tag.clone())));
+            }
             Some(map(entries))
         })
         .transpose_option()?;
@@ -85,7 +91,7 @@ fn stack_template(stack: &ItemStack) -> Option<Persistent> {
     ]))
 }
 
-fn transient(name: &str) -> bool {
+pub(super) fn transient(name: &str) -> bool {
     matches!(
         name,
         "minecraft:creative_slot_lock"
@@ -473,6 +479,9 @@ pub(in crate::item) enum Persistent {
     IntArray(Box<[i32]>),
     /// NBT the codec passes through as it is.
     Nbt(Tag),
+    /// A saved component PatinaMC doesn't model. It goes back to disk as it
+    /// was read, but clients never had it, so hashes leave it out.
+    Kept(Tag),
 }
 
 impl Persistent {
@@ -500,7 +509,7 @@ impl Persistent {
                 Tag::compound(compound)
             }
             Self::IntArray(values) => Tag::IntArray(values.clone()),
-            Self::Nbt(tag) => tag.clone(),
+            Self::Nbt(tag) | Self::Kept(tag) => tag.clone(),
         })
     }
 }

@@ -277,3 +277,145 @@ fn constructed_patch_shares_storage_with_vanilla_stack() {
     assert!(Arc::ptr_eq(&patch, captured.patch().unwrap()));
     assert_eq!(captured.max_stack_size(), 1);
 }
+
+/// Every captured vanilla stack survives a trip through its saved form, and
+/// the components PatinaMC models come back as the same protocol values.
+#[test]
+fn saved_stacks_round_trip() {
+    let mut modelled = 0;
+    for &(name, trusted, _) in STACKS {
+        let stack = read_stack(trusted, StackCodec::Trusted);
+        let mut skipped = Vec::new();
+        let Some(nbt) = stack.to_nbt(|ty| skipped.push(ty)) else {
+            assert!(stack.is_empty(), "{name}");
+            continue;
+        };
+        assert!(skipped.is_empty(), "{name} can't save {skipped:?}");
+        let read = ItemStack::from_nbt(&nbt).unwrap();
+        assert_eq!(read.to_nbt(|_| panic!("{name}")), Some(nbt), "{name}");
+        if read.patch().is_none_or(|patch| patch.kept().is_empty()) {
+            let mut bytes = BytesMut::new();
+            read.encode_optional(&mut bytes, StackCodec::Trusted);
+            assert_eq!(bytes.as_ref(), hex(trusted).as_slice(), "{name}");
+            modelled += 1;
+        }
+    }
+    assert!(modelled >= 8, "only {modelled} stacks were fully modelled");
+}
+
+fn compound(entries: &[(&str, Tag)]) -> Compound {
+    entries.iter().fold(Compound::new(), |c, (key, value)| {
+        c.with(*key, value.clone())
+    })
+}
+
+/// Items as vanilla 26.3 saved them in a player file.
+#[test]
+fn reads_items_vanilla_saved() {
+    let sword = compound(&[
+        ("id", "minecraft:diamond_sword".into()),
+        ("count", 1.into()),
+        (
+            "components",
+            compound(&[
+                (
+                    "minecraft:enchantments",
+                    compound(&[("minecraft:sharpness", 3.into())]).into(),
+                ),
+                ("minecraft:damage", 5.into()),
+                ("minecraft:custom_name", "Blade".into()),
+            ])
+            .into(),
+        ),
+    ]);
+    let stack = ItemStack::from_nbt(&sword).unwrap();
+    let patch = stack.patch().unwrap();
+    assert!(patch.kept().is_empty());
+    let enchantments = ComponentType::from_name("minecraft:enchantments").unwrap();
+    let Some(Some(Component::Enchantments(list))) = patch.get(enchantments) else {
+        panic!("no enchantments");
+    };
+    assert_eq!(list[0].level, 3);
+    assert_eq!(stack.to_nbt(|_| panic!()), Some(sword));
+
+    // Lore is a mixed list on disk, a plain string then a styled compound.
+    let paper = compound(&[
+        ("id", "minecraft:paper".into()),
+        ("count", 1.into()),
+        (
+            "components",
+            compound(&[
+                (
+                    "minecraft:lore",
+                    Tag::list(vec![
+                        "line one".into(),
+                        compound(&[("color", "red".into()), ("text", "two".into())]).into(),
+                    ]),
+                ),
+                (
+                    "minecraft:custom_data",
+                    compound(&[("bar", vec![1, 2].into()), ("foo", 1i8.into())]).into(),
+                ),
+            ])
+            .into(),
+        ),
+    ]);
+    let stack = ItemStack::from_nbt(&paper).unwrap();
+    assert!(stack.patch().unwrap().kept().is_empty());
+    assert_eq!(stack.to_nbt(|_| panic!()), Some(paper));
+
+    let shulker = compound(&[
+        ("id", "minecraft:shulker_box".into()),
+        ("count", 1.into()),
+        (
+            "components",
+            compound(&[(
+                "minecraft:container",
+                Tag::list(vec![
+                    compound(&[
+                        (
+                            "item",
+                            compound(&[("count", 3.into()), ("id", "minecraft:apple".into())])
+                                .into(),
+                        ),
+                        ("slot", 0.into()),
+                    ])
+                    .into(),
+                ]),
+            )])
+            .into(),
+        ),
+    ]);
+    let stack = ItemStack::from_nbt(&shulker).unwrap();
+    assert!(stack.patch().unwrap().kept().is_empty());
+    assert_eq!(stack.to_nbt(|_| panic!()), Some(shulker));
+
+    // PatinaMC has no protocol value for potion contents yet: the component
+    // is kept as saved and hidden from clients.
+    let potion = compound(&[
+        ("id", "minecraft:potion".into()),
+        ("count", 1.into()),
+        (
+            "components",
+            compound(&[(
+                "minecraft:potion_contents",
+                compound(&[("potion", "minecraft:swiftness".into())]).into(),
+            )])
+            .into(),
+        ),
+    ]);
+    let stack = ItemStack::from_nbt(&potion).unwrap();
+    assert_eq!(stack.patch().unwrap().kept().len(), 1);
+    let mut wire = BytesMut::new();
+    stack.encode_optional(&mut wire, StackCodec::Trusted);
+    assert_eq!(&wire[wire.len() - 2..], [0, 0], "no components on the wire");
+    assert_eq!(stack.to_nbt(|_| panic!()), Some(potion));
+
+    for broken in [
+        compound(&[("id", "minecraft:air".into())]),
+        compound(&[("id", "minecraft:stone".into()), ("count", 100.into())]),
+        compound(&[("id", "patinamc:unknown".into())]),
+    ] {
+        assert!(ItemStack::from_nbt(&broken).is_err(), "{broken:?}");
+    }
+}

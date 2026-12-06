@@ -57,12 +57,7 @@ impl HashedPatchMap {
         let added = patch
             .added()
             .iter()
-            .map(|(ty, value)| {
-                Ok((
-                    *ty,
-                    component_hash(*ty, value)?,
-                ))
-            })
+            .map(|(ty, value)| Ok((*ty, component_hash(*ty, value)?)))
             .collect::<Result<_, _>>()?;
         Ok(Self {
             added,
@@ -172,11 +167,14 @@ fn hash(value: &Persistent) -> u32 {
         Persistent::Double(value) => scalar(11, &value.to_bits().to_le_bytes()),
         Persistent::String(value) => string(value),
         Persistent::List(values) => list(values.iter().map(hash)),
-        Persistent::Map(entries) => map(entries.iter().map(|(k, v)| (hash(k), hash(v)))),
+        Persistent::Map(entries) => map(entries
+            .iter()
+            .filter(|(_, value)| !matches!(value, Persistent::Kept(_)))
+            .map(|(key, value)| (hash(key), hash(value)))),
         Persistent::IntArray(values) => {
             delimited(16, values.iter().map(|value| value.to_le_bytes()))
         }
-        Persistent::Nbt(tag) => nbt_hash(tag),
+        Persistent::Nbt(tag) | Persistent::Kept(tag) => nbt_hash(tag),
     }
 }
 

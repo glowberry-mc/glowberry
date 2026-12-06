@@ -3,6 +3,7 @@
 mod component;
 mod hashed;
 mod persistent;
+mod saved;
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +16,10 @@ use std::{
 use bytes::BufMut;
 use patinamc_data::{ItemId, StaticRegistry, SyncedRegistry};
 
-use crate::{DecodeError, Reader, WriteExt};
+use crate::{
+    DecodeError, Reader, WriteExt,
+    nbt::{Compound, Tag},
+};
 
 pub use component::{
     BlockStateProperty, Component, ComponentValue, CompoundData, Enchantment, EntityData,
@@ -175,12 +179,32 @@ impl ComponentType {
     fn write(self, out: &mut impl BufMut) {
         out.put_varint(i32::from(self.0));
     }
+
+    /// Checks a value against this type by reading it back the way a
+    /// client's creative slot would be read, returning what was read.
+    fn check(self, value: &Component) -> Result<Component, DecodeError> {
+        let mut bytes = Vec::new();
+        value.write(&mut bytes)?;
+        let mut reader = Reader::new(&bytes);
+        let mut context = ReadContext::new(StackCodec::Untrusted);
+        let decoded = self.read_value(&mut reader, &mut context, 0)?;
+        if reader.remaining() != 0
+            || std::mem::discriminant(value) != std::mem::discriminant(&decoded)
+        {
+            return Err(DecodeError::Invalid("item component does not match type"));
+        }
+        Ok(decoded)
+    }
 }
 
 #[derive(Debug)]
 pub struct ComponentPatch {
     added: Box<[(ComponentType, Component)]>,
     removed: Box<[ComponentType]>,
+    /// Saved components PatinaMC can't turn into protocol values, under their
+    /// saved keys. They are written back as they were read; clients never
+    /// see them.
+    kept: Compound,
 }
 
 impl ComponentPatch {
@@ -189,25 +213,23 @@ impl ComponentPatch {
     pub fn from_changes(
         changes: impl IntoIterator<Item = (ComponentType, Option<Component>)>,
     ) -> Result<Option<Arc<Self>>, DecodeError> {
+        Self::from_changes_keeping(changes, Compound::new())
+    }
+
+    /// As `from_changes`, carrying saved components that have no protocol
+    /// value.
+    fn from_changes_keeping(
+        changes: impl IntoIterator<Item = (ComponentType, Option<Component>)>,
+        kept: Compound,
+    ) -> Result<Option<Arc<Self>>, DecodeError> {
         let mut added = Vec::new();
         let mut removed = Vec::new();
-        let mut bytes = Vec::new();
-        let mut context = ReadContext::new(StackCodec::Untrusted);
         for (ty, value) in changes {
             if removed.contains(&ty) || added.iter().any(|(kind, _)| *kind == ty) {
                 return Err(DecodeError::Invalid("duplicate item component"));
             }
             if let Some(value) = value {
-                bytes.clear();
-                value.write(&mut bytes)?;
-                let mut reader = Reader::new(&bytes);
-                let decoded = ty.read_value(&mut reader, &mut context, 0)?;
-                if reader.remaining() != 0
-                    || std::mem::discriminant(&value) != std::mem::discriminant(&decoded)
-                {
-                    return Err(DecodeError::Invalid("item component does not match type"));
-                }
-                added.push((ty, decoded));
+                added.push((ty, ty.check(&value)?));
             } else {
                 removed.push(ty);
             }
@@ -215,6 +237,7 @@ impl ComponentPatch {
         Self {
             added: added.into(),
             removed: removed.into(),
+            kept,
         }
         .intern()
     }
@@ -225,6 +248,10 @@ impl ComponentPatch {
 
     pub fn removed(&self) -> &[ComponentType] {
         &self.removed
+    }
+
+    pub fn kept(&self) -> &Compound {
+        &self.kept
     }
 
     /// Outer None means the item prototype supplies the value. Inner None
@@ -293,6 +320,7 @@ impl ComponentPatch {
         Self {
             added: added.into(),
             removed: removed.into(),
+            kept: Compound::new(),
         }
         .intern()
     }
@@ -331,7 +359,7 @@ impl ComponentPatch {
     }
 
     fn intern(self) -> Result<Option<Arc<Self>>, DecodeError> {
-        if self.added.is_empty() && self.removed.is_empty() {
+        if self.added.is_empty() && self.removed.is_empty() && self.kept.is_empty() {
             return Ok(None);
         }
         struct Pool {
@@ -341,9 +369,7 @@ impl ComponentPatch {
         }
         static POOL: Mutex<Option<Pool>> = Mutex::new(None);
 
-        let mut bytes = Vec::new();
-        // Include ordering in the key so round trips preserve vanilla's bytes.
-        Self::try_encode(Some(&self), &mut bytes, StackCodec::Trusted)?;
+        let bytes = self.intern_key()?;
         let mut guard = POOL.lock().unwrap();
         let pool = guard.get_or_insert_with(|| Pool {
             hash: RandomState::new(),
@@ -362,16 +388,27 @@ impl ComponentPatch {
 
         let bucket = pool.buckets.entry(pool.hash.hash_one(&bytes)).or_default();
         let mut candidates = bucket.iter().filter_map(Weak::upgrade);
-        if let Some(candidate) = candidates.find(|candidate| {
-            let mut other = Vec::new();
-            Self::encode(Some(candidate), &mut other, StackCodec::Trusted);
-            other == bytes
-        }) {
+        if let Some(candidate) =
+            candidates.find(|candidate| candidate.intern_key().is_ok_and(|key| key == bytes))
+        {
             return Ok(Some(candidate));
         }
         let patch = Arc::new(self);
         bucket.push(Arc::downgrade(&patch));
         Ok(Some(patch))
+    }
+}
+
+impl ComponentPatch {
+    /// Bytes that identify the patch. They include ordering, so round trips
+    /// preserve vanilla's bytes.
+    fn intern_key(&self) -> Result<Vec<u8>, DecodeError> {
+        let mut bytes = Vec::new();
+        Self::try_encode(Some(self), &mut bytes, StackCodec::Trusted)?;
+        if !self.kept.is_empty() {
+            Tag::compound(self.kept.clone()).write_network(&mut bytes);
+        }
+        Ok(bytes)
     }
 }
 
