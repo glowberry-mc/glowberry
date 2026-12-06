@@ -2,6 +2,9 @@
 //!
 //! Usage: `cargo run --release -- <name> [address]`. Exits 0 once done, 1 if
 //! the server disconnects it. Azalea logs any packet it fails to parse.
+//!
+//! With `--survival` it digs the block under its feet by hand instead, then
+//! checks the drop landed in its inventory.
 use std::{
     collections::HashSet,
     sync::{
@@ -34,6 +37,7 @@ async fn main() -> AppExit {
                 };
                 state.ram_position = Some(coordinates);
             }
+            "--survival" => state.survival = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -53,6 +57,7 @@ async fn main() -> AppExit {
 
 #[derive(Clone, Component, Default)]
 pub struct State {
+    survival: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -103,6 +108,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         }
         return Ok(());
     }
+    if state.survival {
+        return survival(bot, event).await;
+    }
     match event {
         Event::Login => println!("[{}] login", bot.username()),
         Event::Spawn => {
@@ -137,6 +145,70 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         }
         Event::Disconnect(reason) => {
             println!("[{}] disconnected: {reason:?}", bot.username());
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Digs the block underfoot, waits for the drop to be picked up and reports
+/// the inventory, health and food.
+async fn survival(bot: Client, event: Event) -> eyre::Result<()> {
+    match event {
+        Event::Spawn => {
+            let feet = bot.position()?;
+            let below = azalea::BlockPos::new(
+                feet.x.floor() as i32,
+                feet.y.floor() as i32 - 1,
+                feet.z.floor() as i32,
+            );
+            println!("[{}] spawned at {feet:?}, digging {below:?}", bot.username());
+            bot.look_at(below.center());
+            // Mining aborts unless the bot already faces the block. Waiting
+            // also lets the server's digging clock run: a late stop is timed
+            // by the tick digging started, as in vanilla.
+            bot.wait_ticks(40).await;
+            let started = TICKS.load(Ordering::Relaxed);
+            bot.mine(below).await;
+            let took = TICKS.load(Ordering::Relaxed) - started;
+            println!("[{}] dug in {took} ticks", bot.username());
+            // This Azalea predates 26.x's change destroy direction action, so
+            // its stop goes out as 2, which is now abort. Id 3, its drop all,
+            // is the real stop.
+            use azalea::protocol::packets::game::s_player_action::{
+                Action, ServerboundPlayerAction,
+            };
+            bot.write_packet(ServerboundPlayerAction {
+                action: Action::DropAllItems,
+                pos: below,
+                direction: azalea::core::direction::Direction::Up,
+                seq: 100,
+            });
+        }
+        Event::Tick => {
+            let t = TICKS.fetch_add(1, Ordering::Relaxed);
+            if t == 240 {
+                let items: Vec<_> = bot
+                    .menu()?
+                    .slots()
+                    .into_iter()
+                    .filter(|stack| stack.is_present())
+                    .map(|stack| format!("{} x{}", stack.kind(), stack.count()))
+                    .collect();
+                let hunger = bot.hunger()?;
+                println!(
+                    "[{}] inventory {items:?}, health {}, food {} saturation {}",
+                    bot.username(),
+                    bot.health()?,
+                    hunger.food,
+                    hunger.saturation
+                );
+                std::process::exit(if items.is_empty() { 1 } else { 0 });
+            }
+        }
+        Event::Death(_) | Event::Disconnect(_) => {
+            println!("[{}] failed: {event:?}", bot.username());
             std::process::exit(1);
         }
         _ => {}
