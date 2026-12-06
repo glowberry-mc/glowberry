@@ -312,6 +312,8 @@ impl Benchmark {
                     .env("PATINAMC_ONLINE_MODE", "false")
                     .env("PATINAMC_VIEW_DISTANCE", "10")
                     .env("PATINAMC_WORLD", "world")
+                    // Vanilla is flat too; new PatinaMC worlds will default to normal terrain.
+                    .env("PATINAMC_LEVEL_TYPE", "flat")
                     .env("RUST_LOG", "info")
                     .env("NO_COLOR", "1");
                 "listening on 127.0.0.1:25731"
