@@ -12,6 +12,11 @@ use std::{
 
 use serde_json::Value;
 
+#[path = "build/block_data.rs"]
+mod block_data;
+#[path = "build/properties.rs"]
+mod properties;
+
 
 fn main() {
     let data_dir = env::var_os("PATINA_DATA_DIR")
@@ -29,15 +34,29 @@ fn main() {
 
     let mut out = String::new();
     gen_version(&mut out, &read_json(&version_path));
-    gen_packets(&mut out, &read_json(&data_dir.join("reports/packets.json")));
-    gen_blocks(&mut out, &read_json(&data_dir.join("reports/blocks.json")));
+    let packets_path = data_dir.join("reports/packets.json");
+    let blocks_path = data_dir.join("reports/blocks.json");
+    let registries_path = data_dir.join("reports/registries.json");
+    for path in [&packets_path, &blocks_path, &registries_path] {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    gen_packets(&mut out, &read_json(&packets_path));
+    let blocks = read_json(&blocks_path);
+    gen_blocks(&mut out, &blocks);
 
-    let static_registries = read_json(&data_dir.join("reports/registries.json"));
+    let static_registries = read_json(&registries_path);
     let mut ids = gen_static_registries(&mut out, &static_registries);
     let data_root = data_dir.join("data/minecraft");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     ids.extend(gen_synced_registries(&mut out, &data_root, &out_dir));
     gen_tags(&mut out, &data_root.join("tags"), &ids);
+    block_data::generate(
+        &data_dir.join("patina/block_data.json"),
+        &out_dir,
+        &blocks,
+        &static_registries,
+    );
+    properties::generate(&out_dir, &blocks, &static_registries);
 
     fs::write(out_dir.join("generated.rs"), out).unwrap();
 }

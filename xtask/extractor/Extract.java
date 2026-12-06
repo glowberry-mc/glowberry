@@ -1,0 +1,151 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Reads vanilla's registered data through the server API.
+ */
+
+import com.google.gson.Gson;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.StreamSupport;
+import net.minecraft.SharedConstants;
+import net.minecraft.util.Util;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponentInitializers;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.packs.PackLocationInfo;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.PathPackResources;
+import net.minecraft.server.packs.repository.PackSource;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.TagLoader;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.PowderSnowBlock;
+import net.minecraft.world.level.block.ScaffoldingBlock;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.piston.MovingPistonBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.material.FlowingFluid;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+public final class Extract {
+    // Ids in each row let the Rust build validate the reports and extraction agree.
+    record State(int id, int block, boolean dynamicShape, List<double[]> collision,
+                 List<double[]> occlusion, int lightEmission, int lightBlock, boolean skylightDown,
+                 boolean air, boolean canOcclude, boolean blocksMotion, boolean leaves,
+                 boolean oceanFloor, boolean motionBlocking, boolean motionBlockingNoLeaves,
+                 int fluid, int fluidAmount, boolean fluidFalling, boolean fluidSource,
+                 boolean replaceable, boolean randomTicks, boolean correctTool,
+                 boolean lightOcclusionShape) {}
+
+    record BlockData(int id, String name, float destroySpeed, float explosionResistance,
+                     float friction, float speedFactor, float jumpFactor, int blockEntity, int item) {}
+
+    record ItemData(int id, String name, int maxStackSize, int block) {}
+
+    record Data(List<State> states, List<BlockData> blocks, List<ItemData> items) {}
+
+    public static void main(String[] args) throws IOException {
+        Path generated = Path.of(args[0]);
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+
+        // Use the generated pack so the heightmap predicates see the vanilla block tags.
+        var pack = new PathPackResources(
+            new PackLocationInfo("generated", Component.literal("Generated vanilla data"),
+                                 PackSource.BUILT_IN, Optional.empty()), generated);
+        try (var resources = new MultiPackResourceManager(PackType.SERVER_DATA, List.of(pack))) {
+            var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+            TagLoader.loadTagsForExistingRegistries(resources, registries)
+                .forEach(Registry.PendingTags::apply);
+        }
+
+        // Stack limits and some block entity constructors need bound item components.
+        BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(VanillaRegistries.createWorldLookup())
+            .forEach(DataComponentInitializers.PendingComponents::apply);
+
+        var states = Block.BLOCK_STATE_REGISTRY;
+        var data = new Data(
+            StreamSupport.stream(states.spliterator(), false).map(Extract::state).toList(),
+            BuiltInRegistries.BLOCK.stream().map(Extract::block).toList(),
+            BuiltInRegistries.ITEM.stream().map(item -> new ItemData(
+                BuiltInRegistries.ITEM.getId(item), BuiltInRegistries.ITEM.getKey(item).toString(),
+                item.getDefaultMaxStackSize(),
+                item instanceof BlockItem blockItem ? BuiltInRegistries.BLOCK.getId(blockItem.getBlock()) : -1
+            )).toList());
+        Path output = generated.resolve("patina/block_data.json");
+        Files.createDirectories(output.getParent());
+        try (var writer = Files.newBufferedWriter(output)) {
+            new Gson().toJson(data, writer);
+        }
+        Util.shutdownExecutors();
+    }
+
+    private static State state(BlockState state) {
+        var block = state.getBlock();
+        var fluid = state.getFluidState();
+        // Some collision overrides consult the entity even with a cacheable default shape.
+        boolean dynamic = block.hasDynamicShape() || state.hasOffsetFunction()
+            || block instanceof ScaffoldingBlock || block instanceof PowderSnowBlock
+            || block instanceof LiquidBlock || block instanceof MovingPistonBlock;
+        return new State(
+            Block.getId(state), BuiltInRegistries.BLOCK.getId(block), dynamic,
+            boxes(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty())),
+            boxes(state.getOcclusionShape()), state.getLightEmission(), state.getLightDampening(),
+            state.propagatesSkylightDown(), state.isAir(), state.canOcclude(),
+            state.is(BlockTags.BLOCKS_MOTION), state.is(BlockTags.LEAVES),
+            Heightmap.Types.OCEAN_FLOOR.isOpaque().test(state),
+            Heightmap.Types.MOTION_BLOCKING.isOpaque().test(state),
+            Heightmap.Types.MOTION_BLOCKING_NO_LEAVES.isOpaque().test(state),
+            BuiltInRegistries.FLUID.getId(fluid.getType()), fluid.getAmount(),
+            fluid.getOptionalValue(FlowingFluid.FALLING).orElse(false), fluid.isSource(),
+            state.canBeReplaced(), state.isRandomlyTicking(), state.requiresCorrectToolForDrops(),
+            state.useShapeForLightOcclusion());
+    }
+
+    private static List<double[]> boxes(VoxelShape shape) {
+        return shape.toAabbs().stream()
+            .map(box -> new double[] {box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ})
+            .toList();
+    }
+
+    private static BlockData block(Block block) {
+        var state = block.defaultBlockState();
+        return new BlockData(
+            BuiltInRegistries.BLOCK.getId(block), BuiltInRegistries.BLOCK.getKey(block).toString(),
+            state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), block.getExplosionResistance(),
+            block.getFriction(), block.getSpeedFactor(), block.getJumpFactor(),
+            blockEntityType(state), BuiltInRegistries.ITEM.getId(block.asItem()));
+    }
+
+    private static int blockEntityType(BlockState state) {
+        if (!(state.getBlock() instanceof EntityBlock factory)) {
+            return -1;
+        }
+        var entity = factory.newBlockEntity(BlockPos.ZERO, state);
+        if (entity != null) {
+            return BuiltInRegistries.BLOCK_ENTITY_TYPE.getId(entity.getType());
+        }
+        // Moving pistons only create their entity as part of a piston move.
+        BlockEntityType<?> type = BuiltInRegistries.BLOCK_ENTITY_TYPE.stream()
+            .filter(candidate -> candidate.isValid(state)).reduce((first, second) -> {
+                throw new IllegalStateException("Ambiguous block entity type for " + state);
+            }).orElseThrow(() -> new IllegalStateException("No block entity type for " + state));
+        return BuiltInRegistries.BLOCK_ENTITY_TYPE.getId(type);
+    }
+}

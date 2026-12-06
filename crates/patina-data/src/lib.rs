@@ -1,8 +1,20 @@
-//! Vanilla's static data, generated at build time from Mojang's data generator
-//! (`cargo xtask datagen`). All of it is `'static`, so none of it costs heap.
+//! Vanilla's static data, built from the reports and extractor output of
+//! `cargo xtask datagen`. Tables live in static storage without heap allocation.
+
+mod block_data;
+mod properties;
+#[cfg(test)]
+mod tests;
+
+pub use block_data::{
+    Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, FluidId, FluidState, ItemData,
+    ItemId, ShapeId,
+};
+pub use properties::{ParseBlockStateError, Property, PropertyValue, property};
 
 /// A block state's global id, as used in the global palette and on the wire.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
 pub struct BlockState(pub u16);
 
 impl BlockState {
@@ -87,7 +99,7 @@ pub struct Tag {
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 
 #[cfg(test)]
-mod tests {
+mod registry_tests {
     use super::*;
 
     #[test]

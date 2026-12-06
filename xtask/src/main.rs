@@ -1,7 +1,8 @@
 //! Developer tasks. Run with `cargo xtask <task>`.
 //!
 //! `datagen` downloads Mojang's server jar for the version Patina targets, runs
-//! the vanilla data generator, and leaves the output in `data/generated`. The
+//! the vanilla data generator and the block and item extractor, and leaves
+//! their output in `data/generated`. The
 //! `patina-data` build script turns that output into Rust. None of it is ever
 //! committed: it is Mojang's data, covered by their EULA, not our MIT licence.
 
@@ -92,9 +93,64 @@ fn datagen() -> Result<()> {
     archive
         .by_name("version.json")?
         .read_to_string(&mut version)?;
+    extract_block_data(&mut archive, &work_dir, &generated)?;
     fs::write(generated.join("version.json"), version)?;
 
     println!("done: {}", generated.display());
+    Ok(())
+}
+
+fn extract_block_data(
+    archive: &mut zip::ZipArchive<fs::File>,
+    work_dir: &Path,
+    generated: &Path,
+) -> Result<()> {
+    // The bundler records the exact jars it extracted, including nested library paths.
+    let mut jars = Vec::new();
+    for directory in ["versions", "libraries"] {
+        let mut entries = String::new();
+        archive
+            .by_name(&format!("META-INF/{directory}.list"))?
+            .read_to_string(&mut entries)?;
+        for entry in entries.lines().filter(|line| !line.is_empty()) {
+            let path = entry
+                .split('\t')
+                .nth(2)
+                .ok_or_else(|| format!("invalid bundler {directory}.list entry: {entry}"))?;
+            let path = work_dir.join(directory).join(path);
+            if !path.is_file() {
+                return Err(format!("bundler did not extract {}", path.display()).into());
+            }
+            jars.push(path);
+        }
+    }
+    let classes = work_dir.join("patina-extractor");
+    fs::create_dir_all(&classes)?;
+    let source = workspace_root().join("xtask/extractor/Extract.java");
+    println!("compiling the Patina data extractor");
+    let status = Command::new("javac")
+        .arg("-cp")
+        .arg(env::join_paths(&jars)?)
+        .arg("-d")
+        .arg(&classes)
+        .arg(source)
+        .status()?;
+    if !status.success() {
+        return Err(format!("compiling the data extractor exited with {status}").into());
+    }
+
+    jars.insert(0, classes);
+    println!("extracting vanilla block and item data");
+    let status = Command::new("java")
+        .current_dir(work_dir)
+        .arg("-cp")
+        .arg(env::join_paths(&jars)?)
+        .arg("Extract")
+        .arg(generated)
+        .status()?;
+    if !status.success() {
+        return Err(format!("data extractor exited with {status}").into());
+    }
     Ok(())
 }
 
