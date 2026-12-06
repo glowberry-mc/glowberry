@@ -1,0 +1,215 @@
+use std::collections::{BTreeSet, HashMap};
+
+use patinamc_data::{BlockState, block, property::LEVEL};
+use patinamc_protocol::packets::block::{BlockPos, LevelEvent};
+
+use super::{DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
+use crate::world::{World, chunk::ChunkPos};
+
+/// What a block write does besides changing the block. Values match
+/// vanilla's, which decide what reaches neighbours.
+pub mod flags {
+    /// Tell neighbours their surroundings changed. Nothing listens yet: that is redstone.
+    pub const NOTIFY: u32 = 1;
+    /// Send the change to clients.
+    pub const SEND: u32 = 2;
+    /// Leave the neighbours' shapes alone.
+    pub const NO_RESHAPE: u32 = 16;
+    /// A neighbour that breaks because of this drops nothing.
+    pub const NO_DROPS: u32 = 32;
+    pub const DEFAULT: u32 = NOTIFY | SEND;
+}
+
+/// How far one write may ripple through neighbours before it stops, as in vanilla.
+const RIPPLE_BUDGET: u32 = 512;
+
+/// Block changes waiting for the end of the tick, which is when vanilla sends
+/// them, by chunk.
+#[derive(Default)]
+pub struct Changes {
+    /// Chunks with any change, so their light gets rebuilt, and the changes
+    /// clients need to see, as section y then section-relative position.
+    pub chunks: HashMap<ChunkPos, BTreeSet<(i32, u16)>>,
+}
+
+impl Changes {
+    fn record(&mut self, pos: BlockPos, send: bool) {
+        let changed = self.chunks.entry(ChunkPos::of_block(pos)).or_default();
+        if send {
+            let relative = ((pos.x & 15) << 8 | (pos.z & 15) << 4 | (pos.y & 15)) as u16;
+            changed.insert((pos.y >> 4, relative));
+        }
+    }
+}
+
+/// Something the game loop sends straight away rather than at the end of the tick.
+#[derive(Debug)]
+pub enum Effect {
+    /// A `level_event` for everyone within 64 blocks except `except`.
+    Event {
+        except: Option<i32>,
+        event: LevelEvent,
+    },
+}
+
+/// Somewhere blocks live: the world, or a scratch area in tests.
+pub trait Blocks {
+    /// The block at `pos`: void air outside the world or loaded chunks.
+    fn block(&self, pos: BlockPos) -> BlockState;
+    /// Sets a block and returns the old one, or `None` where blocks can't be set.
+    fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState>;
+}
+
+impl Blocks for World {
+    fn block(&self, pos: BlockPos) -> BlockState {
+        World::block(self, pos)
+    }
+
+    fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
+        World::set_block(self, pos, state)
+    }
+}
+
+/// The world as block logic sees it: reads, and writes that let the
+/// neighbours react and record what clients need to hear about.
+pub struct BlockWorld<'a> {
+    world: &'a mut dyn Blocks,
+    pub rules: &'a Rules,
+    changes: &'a mut Changes,
+    pub effects: Vec<Effect>,
+}
+
+impl<'a> BlockWorld<'a> {
+    pub fn new(world: &'a mut dyn Blocks, rules: &'a Rules, changes: &'a mut Changes) -> Self {
+        Self {
+            world,
+            rules,
+            changes,
+            effects: Vec::new(),
+        }
+    }
+
+    pub fn block(&self, pos: BlockPos) -> BlockState {
+        self.world.block(pos)
+    }
+
+    /// Whether `pos` holds still water, the only water placement fills from.
+    pub fn is_water_source(&self, pos: BlockPos) -> bool {
+        let fluid = self.block(pos).data().fluid;
+        fluid.is_source() && fluid.kind() == self.rules.vanilla.water
+    }
+
+    /// Whether `pos` holds any water, still or flowing.
+    pub fn is_water(&self, pos: BlockPos) -> bool {
+        let kind = self.block(pos).data().fluid.kind();
+        kind == self.rules.vanilla.water || kind == self.rules.vanilla.flowing_water
+    }
+
+    /// Writes a block, then lets the neighbours react. Returns whether
+    /// anything changed: not if the chunk isn't loaded or the block was
+    /// already there.
+    pub fn set_block(&mut self, pos: BlockPos, state: BlockState, flags: u32) -> bool {
+        self.write(pos, state, flags, RIPPLE_BUDGET)
+    }
+
+    fn write(&mut self, pos: BlockPos, state: BlockState, flags: u32, budget: u32) -> bool {
+        if self
+            .world
+            .set_block(pos, state)
+            .is_none_or(|old| old == state)
+        {
+            return false;
+        }
+        self.changes.record(pos, flags & flags::SEND != 0);
+        if flags & flags::NO_RESHAPE == 0 && budget > 0 {
+            // Neighbours always send their changes and drop their items.
+            self.ripple(
+                pos,
+                state,
+                flags & !(flags::NOTIFY | flags::NO_DROPS),
+                budget - 1,
+            );
+        }
+        true
+    }
+
+    /// Lets each neighbour of `pos` react to `state` arriving there, in
+    /// vanilla's order. A neighbour that turns to air breaks.
+    fn ripple(&mut self, pos: BlockPos, state: BlockState, flags: u32, budget: u32) {
+        for direction in NEIGHBOUR_ORDER {
+            let at = relative(pos, direction);
+            let before = self.block(at);
+            let change = NeighbourChange {
+                pos: at,
+                state: before,
+                direction: direction.opposite(),
+                neighbour: state,
+            };
+            let after = (self.rules.behaviour(before).reshape)(self, change);
+            if after == before {
+                continue;
+            }
+            if after.data().is_air() {
+                self.break_at(at, budget);
+            } else {
+                self.write(at, after, flags, budget);
+            }
+        }
+    }
+
+    /// Breaks a block that lost its support: everyone sees it break, and any
+    /// water it held stays. Drops wait for item entities.
+    fn break_at(&mut self, pos: BlockPos, budget: u32) -> bool {
+        let state = self.block(pos);
+        if state.data().is_air() {
+            return false;
+        }
+        // Fire goes out quietly.
+        if !self.rules.is_fire(state) {
+            self.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
+        }
+        let remains = self.fluid_left_behind(state);
+        self.write(pos, remains, flags::DEFAULT, budget)
+    }
+
+    /// Takes a block away, leaving whatever fluid it held.
+    pub fn clear_block(&mut self, pos: BlockPos) -> bool {
+        let remains = self.fluid_left_behind(self.block(pos));
+        self.set_block(pos, remains, flags::DEFAULT)
+    }
+
+    /// The fluid a block holds, as a block: air, or water or lava at the
+    /// matching `level`.
+    pub fn fluid_left_behind(&self, state: BlockState) -> BlockState {
+        let fluid = state.data().fluid;
+        if fluid.is_empty() {
+            return block::AIR;
+        }
+        let kind = fluid.kind();
+        let base = if kind == self.rules.vanilla.water || kind == self.rules.vanilla.flowing_water {
+            block::WATER
+        } else {
+            block::LAVA
+        };
+        // Sources are level 0. Flowing fluid counts down from 8 as it
+        // spreads, and falling fluid adds 8.
+        let level = match fluid.is_source() {
+            true => 0,
+            false => 8 - fluid.amount().min(8) + 8 * u8::from(fluid.is_falling()),
+        };
+        base.with(LEVEL, level).unwrap_or(base)
+    }
+
+    /// A `level_event` for players within 64 blocks.
+    pub fn level_event(&mut self, except: Option<i32>, event: i32, pos: BlockPos, data: i32) {
+        self.effects.push(Effect::Event {
+            except,
+            event: LevelEvent {
+                event,
+                pos,
+                data,
+                global: false,
+            },
+        });
+    }
+}

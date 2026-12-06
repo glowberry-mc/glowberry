@@ -1,6 +1,7 @@
 //! PatinaMC: a Minecraft Java Edition server.
 
 mod auth;
+mod block;
 mod config;
 mod game;
 mod net;

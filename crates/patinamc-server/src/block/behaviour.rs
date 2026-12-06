@@ -1,0 +1,189 @@
+use patinamc_data::{Aabb, BlockId, BlockState, ItemId, property::Direction};
+use patinamc_protocol::packets::block::BlockPos;
+
+use super::{BlockWorld, Placing, Support, interact::Actor, shape, vanilla::Vanilla};
+
+/// What a family of blocks does beyond its static data, as plain
+/// functions. A family fills in what it changes and takes the rest from
+/// [`Behaviour::DEFAULT`].
+pub struct Behaviour {
+    /// The state a player places. `None` means the block can't go here.
+    pub placement: fn(&Placing<'_, '_>, BlockId) -> Option<BlockState>,
+    /// While placing: may the new block take this one's place?
+    pub replaceable: fn(&Placing<'_, '_>, BlockState) -> bool,
+    /// Whether the block can stay where it is.
+    pub supported: fn(&BlockWorld<'_>, BlockPos, BlockState) -> bool,
+    /// The state after a neighbour changed. Air breaks the block.
+    pub reshape: fn(&BlockWorld<'_>, NeighbourChange) -> BlockState,
+    /// Runs once a player has placed the block, for the other half of doors,
+    /// beds and tall plants.
+    pub after_place: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
+    /// A player right clicked the block. Returns whether the block used the
+    /// click, as doors do by opening; if not, the held item gets it.
+    pub interact: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool,
+    /// Runs when a player breaks the block, before its break effect.
+    pub before_break: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>),
+}
+
+/// A neighbour of `pos` changed.
+#[derive(Clone, Copy, Debug)]
+pub struct NeighbourChange {
+    pub pos: BlockPos,
+    pub state: BlockState,
+    /// From this block towards the neighbour that changed.
+    pub direction: Direction,
+    pub neighbour: BlockState,
+}
+
+/// The shape other blocks rest on.
+#[derive(Clone, Copy, Debug)]
+pub enum SupportShape {
+    /// The collision shape, as for most blocks.
+    Collision,
+    /// Nothing rests on it, like leaves.
+    Empty,
+    /// A whole block, whatever it collides with, like soul sand.
+    Full,
+    /// Worked out from the state.
+    Custom(fn(BlockState) -> Vec<Aabb>),
+}
+
+/// Per-block facts beyond the generated data.
+#[derive(Clone, Copy)]
+struct BlockRules {
+    behaviour: &'static Behaviour,
+    support: SupportShape,
+    /// Whether the block counts as solid, where its shape doesn't decide it.
+    solid: Option<bool>,
+}
+
+impl Behaviour {
+    /// Places its default state, survives anywhere and ignores its neighbours.
+    pub const DEFAULT: Self = Self {
+        placement: default_placement,
+        replaceable: default_replaceable,
+        supported: |_, _, _| true,
+        reshape: |_, update| update.state,
+        after_place: |_, _, _| {},
+        interact: |_, _, _, _| false,
+        before_break: |_, _, _, _| {},
+    };
+}
+
+fn default_placement(_: &Placing<'_, '_>, block: BlockId) -> Option<BlockState> {
+    Some(block.default_state())
+}
+
+/// Replaceable blocks give way, except to more of themselves.
+pub fn default_replaceable(context: &Placing<'_, '_>, state: BlockState) -> bool {
+    state.data().is_replaceable()
+        && (context.item.is_empty() || context.item.item() != state.block().as_item())
+}
+
+/// How an item puts a block in the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemPlacement {
+    /// Not a block item, or one that only places on water.
+    None,
+    /// Places its block.
+    Block(BlockId),
+    /// Torches, signs, banners, heads and coral fans: upright on the floor
+    /// (or hanging, for hanging signs), or the wall form against a wall.
+    UprightOrWall {
+        upright: BlockId,
+        wall: BlockId,
+        /// Towards what holds the upright form: down, or up for hanging signs.
+        attachment: Direction,
+    },
+    /// Doors and tall plants clear the space above first.
+    TwoTall(BlockId),
+    /// Command and structure blocks, for operators only.
+    OperatorOnly(BlockId),
+}
+
+/// Behaviour for every block and item, indexed by id. Built once at startup.
+pub struct Rules {
+    blocks: Vec<BlockRules>,
+    items: Vec<ItemPlacement>,
+    pub vanilla: Vanilla,
+}
+
+/// Blocks nothing registered for. A static, so its address is its identity.
+static PLAIN: Behaviour = Behaviour::DEFAULT;
+
+impl Rules {
+    pub fn new(vanilla: Vanilla, block_count: usize, item_count: usize) -> Self {
+        Self {
+            blocks: vec![
+                BlockRules {
+                    behaviour: &PLAIN,
+                    support: SupportShape::Collision,
+                    solid: None,
+                };
+                block_count
+            ],
+            items: vec![ItemPlacement::None; item_count],
+            vanilla,
+        }
+    }
+
+    /// Gives `block` a behaviour, replacing whatever it had.
+    pub fn register(&mut self, block: BlockId, behaviour: &'static Behaviour) {
+        self.blocks[usize::from(block.0)].behaviour = behaviour;
+    }
+
+    /// Sets the shape other blocks rest on, if it isn't the collision shape.
+    pub fn set_support(&mut self, block: BlockId, support: SupportShape) {
+        self.blocks[usize::from(block.0)].support = support;
+    }
+
+    /// Makes `block` count as solid, or not, whatever its shape.
+    pub fn set_solid(&mut self, block: BlockId, solid: bool) {
+        self.blocks[usize::from(block.0)].solid = Some(solid);
+    }
+
+    pub fn register_item(&mut self, item: ItemId, placement: ItemPlacement) {
+        self.items[usize::from(item.0)] = placement;
+    }
+
+    pub fn behaviour(&self, state: BlockState) -> &'static Behaviour {
+        self.blocks[usize::from(state.block().0)].behaviour
+    }
+
+    /// Whether `state` belongs to the family with this behaviour.
+    pub fn is(&self, state: BlockState, behaviour: &'static Behaviour) -> bool {
+        std::ptr::eq(self.behaviour(state), behaviour)
+    }
+
+    pub fn item(&self, item: ItemId) -> ItemPlacement {
+        self.items[usize::from(item.0)]
+    }
+
+    /// Whether `face` of `state` can hold something up.
+    pub fn face_supports(&self, state: BlockState, face: Direction, support: Support) -> bool {
+        match self.blocks[usize::from(state.block().0)].support {
+            SupportShape::Collision => {
+                shape::face_supports(state.data().collision.boxes(), face, support)
+            }
+            SupportShape::Empty => false,
+            SupportShape::Full => true,
+            SupportShape::Custom(boxes) => shape::face_supports(&boxes(state), face, support),
+        }
+    }
+
+    pub fn is_fire(&self, state: BlockState) -> bool {
+        self.vanilla.fire.contains(&state.block())
+    }
+
+    /// Command, structure, jigsaw and test blocks.
+    pub fn needs_operator(&self, state: BlockState) -> bool {
+        self.vanilla.game_master.contains(&state.block())
+    }
+
+    /// Vanilla's older notion of a solid block, which signs and banners use.
+    pub fn counts_as_solid(&self, state: BlockState) -> bool {
+        self.blocks[usize::from(state.block().0)]
+            .solid
+            .unwrap_or_else(|| shape::solid_by_shape(state))
+    }
+}

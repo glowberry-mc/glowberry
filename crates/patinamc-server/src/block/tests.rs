@@ -1,0 +1,571 @@
+//! Tests for block behaviour. The ignored ones check against dumps from
+//! vanilla's own classes. The dumps come from a
+//! local harness run against Mojang's server jar, which can't be committed,
+//! so these tests are ignored and read `PATINAMC_VANILLA_DUMP` (a directory)
+//! when run by hand.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs,
+    path::PathBuf,
+};
+
+use patinamc_data::{BlockId, BlockState, ItemId, StaticRegistry, block};
+use patinamc_protocol::{
+    item::ItemStack,
+    packets::block::{BlockHit, BlockPos, DIRECTIONS_3D},
+};
+
+use patinamc_data::property::Direction;
+
+use super::{
+    Actor, Behaviour, BlockWorld, Changes, Effect, Rules, Support, UseResult, horizontal_facing,
+    level::Blocks, nearest_directions, player_break, use_item_on, vanilla::*,
+};
+
+fn dump(name: &str) -> String {
+    let dir = std::env::var("PATINAMC_VANILLA_DUMP").expect("set PATINAMC_VANILLA_DUMP");
+    fs::read_to_string(PathBuf::from(dir).join(name)).expect("readable dump")
+}
+
+/// Per state: which faces hold up what, and whether it counts as solid.
+/// Each line is `state bits solid`, with bit `face * 3 + support` set for
+/// faces in protocol order and supports full, centre, rim.
+#[test]
+#[ignore = "needs a vanilla dump"]
+fn support_matches_vanilla() {
+    let rules = Rules::vanilla();
+    let mut wrong = BTreeMap::<&str, (usize, String)>::new();
+    for line in dump("state_props.txt").lines() {
+        let [state, bits, solid] = line
+            .split_whitespace()
+            .map(|v| v.parse::<u32>().unwrap())
+            .collect::<Vec<_>>()[..]
+        else {
+            continue;
+        };
+        let state = BlockState(state as u16);
+        let mut ours = 0;
+        for (face, direction) in DIRECTIONS_3D.into_iter().enumerate() {
+            for (kind, support) in [Support::Full, Support::Centre, Support::Rim]
+                .into_iter()
+                .enumerate()
+            {
+                if rules.face_supports(state, direction, support) {
+                    ours |= 1 << (face * 3 + kind);
+                }
+            }
+        }
+        let our_solid = u32::from(rules.counts_as_solid(state));
+        if ours != bits || our_solid != solid {
+            let entry = wrong.entry(state.block().name()).or_default();
+            entry.0 += 1;
+            entry.1 = format!("{bits:018b} solid {solid}, ours {ours:018b} solid {our_solid}");
+        }
+    }
+    for (name, (count, example)) in &wrong {
+        println!("{name}: {count} states, e.g. {example}");
+    }
+    assert!(wrong.is_empty(), "{} blocks differ", wrong.len());
+}
+
+
+
+#[test]
+fn looking_order_matches_vanilla() {
+    // Straight ahead to the south, slightly down: south first, down next.
+    assert_eq!(
+        nearest_directions(0.0, 10.0),
+        [
+            Direction::South,
+            Direction::Down,
+            Direction::West,
+            Direction::East,
+            Direction::Up,
+            Direction::North
+        ]
+    );
+    // Looking steeply up while facing east.
+    assert_eq!(
+        nearest_directions(-90.0, -80.0)[..2],
+        [Direction::Up, Direction::East]
+    );
+    assert_eq!(horizontal_facing(-90.0), Direction::East);
+    assert_eq!(horizontal_facing(180.0), Direction::North);
+    assert_eq!(horizontal_facing(44.9), Direction::South);
+    assert_eq!(horizontal_facing(45.0), Direction::West);
+}
+
+/// Blocks in a map, for replaying vanilla's scenarios. Anything unset is air.
+#[derive(Default)]
+struct Scratch(HashMap<BlockPos, BlockState>);
+
+impl Blocks for Scratch {
+    fn block(&self, pos: BlockPos) -> BlockState {
+        self.0.get(&pos).copied().unwrap_or(block::AIR)
+    }
+
+    fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
+        let old = match state.data().is_air() {
+            true => self.0.remove(&pos),
+            false => self.0.insert(pos, state),
+        };
+        Some(old.unwrap_or(block::AIR))
+    }
+}
+
+/// A state as `name[key=value,...]`, for reading failures.
+fn describe(state: BlockState) -> String {
+    let props: Vec<String> = state
+        .properties()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    format!("{}[{}]", state.block().name(), props.join(","))
+}
+
+/// One click (and maybe a break) as vanilla ran it.
+#[derive(Default)]
+struct Scenario {
+    name: String,
+    before: Vec<(BlockPos, BlockState)>,
+    after: BTreeMap<(i32, i32, i32), BlockState>,
+    player: ([f64; 3], f32, f32, bool),
+    item: u16,
+    hit: Option<BlockHit>,
+    done: bool,
+    broken: Option<BlockPos>,
+}
+
+fn scenarios(text: &str) -> Vec<Scenario> {
+    let mut all = Vec::new();
+    let mut current = Scenario::default();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let tag = parts.next().unwrap_or_default();
+        let rest: Vec<&str> = parts.collect();
+        let int = |i: usize| rest[i].parse::<i32>().unwrap();
+        let pos = || BlockPos {
+            x: int(0),
+            y: int(1),
+            z: int(2),
+        };
+        match tag {
+            "S" => current.name = rest[1].to_owned(),
+            "B" => current.before.push((pos(), BlockState(int(3) as u16))),
+            "A" => {
+                current
+                    .after
+                    .insert((int(0), int(1), int(2)), BlockState(int(3) as u16));
+            }
+            "P" => {
+                let f = |i: usize| rest[i].parse::<f64>().unwrap();
+                current.player = (
+                    [f(0), f(1), f(2)],
+                    f(3) as f32,
+                    f(4) as f32,
+                    rest[5] == "true",
+                );
+            }
+            "I" => current.item = int(0) as u16,
+            "H" => {
+                let f = |i: usize| rest[i].parse::<f32>().unwrap();
+                current.hit = Some(BlockHit {
+                    pos: pos(),
+                    face: DIRECTIONS_3D[int(3) as usize],
+                    cursor: [f(4), f(5), f(6)],
+                    inside: false,
+                    world_border: false,
+                });
+            }
+            "R" => current.done = rest[0] == "done",
+            "X" => current.broken = Some(pos()),
+            "E" => all.push(std::mem::take(&mut current)),
+            _ => {}
+        }
+    }
+    all
+}
+
+/// Items whose blocks have placement rules of their own that aren't modelled
+/// yet, so the replay skips them.
+const UNMODELLED: &[&str] = &[
+    "bamboo",
+    "big_dripleaf",
+    "small_dripleaf",
+    "cactus",
+    "sugar_cane",
+    "kelp",
+    "seagrass",
+    "sea_pickle",
+    "mangrove_propagule",
+    "pink_petals",
+    "pointed_dripstone",
+    "scaffolding",
+    "crafter",
+    "vine",
+    "glow_lichen",
+    "sculk_vein",
+];
+
+/// Replays vanilla's random placements and breaks (`placement.txt`) and
+/// checks every block around them ends up the same.
+#[test]
+#[ignore = "needs a vanilla dump"]
+fn placement_matches_vanilla() {
+    let rules = Rules::vanilla();
+    let empty = ItemStack::EMPTY;
+    let mut wrong = BTreeMap::<String, (usize, String)>::new();
+    let all = scenarios(&dump("placement.txt"));
+    for scenario in all
+        .iter()
+        .filter(|s| !UNMODELLED.contains(&s.name.as_str()))
+    {
+        let mut store = Scratch::default();
+        for &(pos, state) in &scenario.before {
+            store.set_block(pos, state);
+        }
+        let mut changes = Changes::default();
+        let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+        let item = ItemStack::new(ItemId(scenario.item), 1, None);
+        let (position, yaw, pitch, sneaking) = scenario.player;
+        let actor = Actor {
+            entity_id: 1,
+            position,
+            yaw,
+            pitch,
+            sneaking,
+            crouching: sneaking,
+            main_hand: &item,
+            off_hand: &empty,
+        };
+        let result = use_item_on(&mut level, &actor, &item, scenario.hit.unwrap(), &[]);
+        let mut key = format!("place {}", scenario.name);
+        if let Some(pos) = scenario.broken {
+            key = format!("break {}", level.block(pos).block().name());
+            player_break(&mut level, &actor, pos);
+        }
+        let ours: BTreeMap<_, _> = store.0.iter().map(|(p, &s)| ((p.x, p.y, p.z), s)).collect();
+        let mut diff = Vec::new();
+        for pos in ours
+            .keys()
+            .chain(scenario.after.keys())
+            .collect::<BTreeSet<_>>()
+        {
+            let (a, b) = (scenario.after.get(pos), ours.get(pos));
+            if a != b {
+                let show = |s: Option<&BlockState>| s.map_or("air".into(), |&s| describe(s));
+                diff.push(format!("{pos:?} vanilla {} ours {}", show(a), show(b)));
+            }
+        }
+        if (result == UseResult::Done) != scenario.done && scenario.broken.is_none() {
+            diff.push(format!("vanilla done {}, ours {result:?}", scenario.done));
+        }
+        if !diff.is_empty() {
+            let entry = wrong.entry(key).or_default();
+            entry.0 += 1;
+            entry.1 = format!("scenario {}: {}", scenario.name, diff.join("; "));
+        }
+    }
+    for (key, (count, example)) in &wrong {
+        println!("{key}: {count} wrong, e.g. {example}");
+    }
+    let failures: usize = wrong.values().map(|(count, _)| count).sum();
+    assert_eq!(failures, 0, "{failures} of {} scenarios differ", all.len());
+}
+
+fn state(text: &str) -> BlockState {
+    text.parse().unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+fn at(x: i32, y: i32, z: i32) -> BlockPos {
+    BlockPos { x, y, z }
+}
+
+/// A creative player at the origin, looking along `yaw` and `pitch`.
+struct Player {
+    yaw: f32,
+    pitch: f32,
+    sneaking: bool,
+}
+
+const LOOKING_SOUTH: Player = Player {
+    yaw: 0.0,
+    pitch: 30.0,
+    sneaking: false,
+};
+const LOOKING_NORTH: Player = Player {
+    yaw: 180.0,
+    ..LOOKING_SOUTH
+};
+
+impl Player {
+    fn actor<'a>(&self, item: &'a ItemStack, empty: &'a ItemStack) -> Actor<'a> {
+        Actor {
+            entity_id: 7,
+            position: [0.5, 0.0, 3.5],
+            yaw: self.yaw,
+            pitch: self.pitch,
+            sneaking: self.sneaking,
+            crouching: self.sneaking,
+            main_hand: item,
+            off_hand: empty,
+        }
+    }
+
+    /// Clicks `face` of the block at `pos` holding `item` (empty handed if
+    /// `""`), with the cursor at `cursor` within that block.
+    fn click(
+        &self,
+        store: &mut Scratch,
+        item: &str,
+        pos: BlockPos,
+        face: Direction,
+        cursor: [f32; 3],
+    ) -> UseResult {
+        let rules = Rules::vanilla();
+        let mut changes = Changes::default();
+        let mut level = BlockWorld::new(store, &rules, &mut changes);
+        let item = match item {
+            "" => ItemStack::EMPTY,
+            name => ItemStack::new(ItemId::from_name(name).unwrap(), 1, None),
+        };
+        let empty = ItemStack::EMPTY;
+        let hit = BlockHit {
+            pos,
+            face,
+            cursor,
+            inside: false,
+            world_border: false,
+        };
+        use_item_on(&mut level, &self.actor(&item, &empty), &item, hit, &[])
+    }
+}
+
+fn world(blocks: &[(BlockPos, &str)]) -> Scratch {
+    let mut store = Scratch::default();
+    for &(pos, text) in blocks {
+        store.set_block(pos, state(text));
+    }
+    store
+}
+
+const TOP: [f32; 3] = [0.5, 1.0, 0.5];
+
+#[test]
+fn slab_placed_into_a_bottom_slab_makes_a_double() {
+    let mut store = world(&[(at(0, 0, 0), "stone_slab[type=bottom]")]);
+    let result = LOOKING_SOUTH.click(
+        &mut store,
+        "stone_slab",
+        at(0, 0, 0),
+        Direction::Up,
+        [0.5, 0.5, 0.5],
+    );
+    assert_eq!(result, UseResult::Done);
+    assert_eq!(store.block(at(0, 0, 0)), state("stone_slab[type=double]"));
+}
+
+#[test]
+fn stair_turns_an_outer_corner_against_a_sideways_stair_ahead() {
+    let mut store = world(&[
+        (at(0, -1, 0), "stone"),
+        (at(0, 0, -1), "oak_stairs[facing=east]"),
+    ]);
+    LOOKING_NORTH.click(&mut store, "oak_stairs", at(0, -1, 0), Direction::Up, TOP);
+    assert_eq!(
+        store.block(at(0, 0, 0)),
+        state("oak_stairs[facing=north,shape=outer_right]")
+    );
+    assert_eq!(store.block(at(0, 0, -1)), state("oak_stairs[facing=east]"));
+}
+
+#[test]
+fn fence_joins_stone_but_not_a_pumpkin() {
+    let mut store = world(&[
+        (at(0, -1, 0), "stone"),
+        (at(1, 0, 0), "stone"),
+        (at(-1, 0, 0), "carved_pumpkin"),
+    ]);
+    LOOKING_SOUTH.click(&mut store, "oak_fence", at(0, -1, 0), Direction::Up, TOP);
+    assert_eq!(store.block(at(0, 0, 0)), state("oak_fence[east=true]"));
+}
+
+#[test]
+fn wall_between_walls_drops_its_post_and_grows_tall_under_a_block() {
+    let walls = [
+        (at(0, -1, 0), "stone"),
+        (at(-1, 0, 0), "cobblestone_wall"),
+        (at(1, 0, 0), "cobblestone_wall"),
+    ];
+    let mut open = world(&walls);
+    LOOKING_SOUTH.click(
+        &mut open,
+        "cobblestone_wall",
+        at(0, -1, 0),
+        Direction::Up,
+        TOP,
+    );
+    assert_eq!(
+        open.block(at(0, 0, 0)),
+        state("cobblestone_wall[east=low,west=low,up=false]")
+    );
+    // The neighbours turn to meet it, keeping their posts at the ends.
+    assert_eq!(
+        open.block(at(1, 0, 0)),
+        state("cobblestone_wall[west=low,up=true]")
+    );
+
+    let mut covered = world(&walls);
+    covered.set_block(at(0, 1, 0), state("stone"));
+    LOOKING_SOUTH.click(
+        &mut covered,
+        "cobblestone_wall",
+        at(0, -1, 0),
+        Direction::Up,
+        TOP,
+    );
+    assert_eq!(
+        covered.block(at(0, 0, 0)),
+        state("cobblestone_wall[east=tall,west=tall,up=false]")
+    );
+}
+
+#[test]
+fn chest_pairs_with_a_lone_chest_alongside() {
+    let mut store = world(&[
+        (at(0, -1, 0), "stone"),
+        (at(1, 0, 0), "chest[facing=north]"),
+    ]);
+    LOOKING_SOUTH.click(&mut store, "chest", at(0, -1, 0), Direction::Up, TOP);
+    assert_eq!(
+        store.block(at(0, 0, 0)),
+        state("chest[facing=north,type=left]")
+    );
+    assert_eq!(
+        store.block(at(1, 0, 0)),
+        state("chest[facing=north,type=right]")
+    );
+}
+
+#[test]
+fn torch_clicked_on_a_side_goes_on_the_wall() {
+    let mut store = world(&[(at(0, 0, 0), "stone")]);
+    LOOKING_SOUTH.click(
+        &mut store,
+        "torch",
+        at(0, 0, 0),
+        Direction::East,
+        [1.0, 0.5, 0.5],
+    );
+    assert_eq!(store.block(at(1, 0, 0)), state("wall_torch[facing=east]"));
+}
+
+#[test]
+fn snow_needs_a_full_top() {
+    let mut store = world(&[(at(0, 0, 0), "oak_fence"), (at(2, 0, 0), "stone")]);
+    let fence = LOOKING_SOUTH.click(&mut store, "snow", at(0, 0, 0), Direction::Up, TOP);
+    assert_eq!(fence, UseResult::Refused);
+    LOOKING_SOUTH.click(&mut store, "snow", at(2, 0, 0), Direction::Up, TOP);
+    assert_eq!(store.block(at(2, 1, 0)), state("snow[layers=1]"));
+}
+
+#[test]
+fn door_places_both_halves_and_breaks_as_one() {
+    let mut store = world(&[(at(0, -1, 0), "stone")]);
+    // A click left of centre, seen from behind, hinges the door on the right.
+    LOOKING_SOUTH.click(
+        &mut store,
+        "oak_door",
+        at(0, -1, 0),
+        Direction::Up,
+        [0.25, 1.0, 0.5],
+    );
+    let lower = state("oak_door[facing=south,half=lower,hinge=right]");
+    assert_eq!(store.block(at(0, 0, 0)), lower);
+    assert_eq!(
+        store.block(at(0, 1, 0)),
+        state("oak_door[facing=south,half=upper,hinge=right]")
+    );
+
+    let rules = Rules::vanilla();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    let (hand, empty) = (ItemStack::EMPTY, ItemStack::EMPTY);
+    let actor = LOOKING_SOUTH.actor(&hand, &empty);
+    assert!(player_break(&mut level, &actor, at(0, 1, 0)));
+    // As in vanilla: the lower half goes first, without drops, which knocks
+    // out the upper half for everyone; then the breaker's own events, which
+    // their client already showed.
+    let events: Vec<_> = level
+        .effects
+        .iter()
+        .map(|Effect::Event { except, event }| (*except, event.data))
+        .collect();
+    let id = |text| i32::from(state(text).id());
+    let upper = id("oak_door[facing=south,half=upper,hinge=right]");
+    assert_eq!(
+        events,
+        [
+            (None, upper),
+            (Some(7), id("oak_door[facing=south,half=lower,hinge=right]")),
+            (Some(7), upper)
+        ]
+    );
+    assert_eq!(store.block(at(0, 0, 0)), block::AIR);
+    assert_eq!(store.block(at(0, 1, 0)), block::AIR);
+}
+
+#[test]
+fn torch_comes_away_with_the_block_under_it() {
+    let mut store = world(&[(at(0, 0, 0), "stone"), (at(0, 1, 0), "torch")]);
+    let rules = Rules::vanilla();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    let (hand, empty) = (ItemStack::EMPTY, ItemStack::EMPTY);
+    player_break(&mut level, &LOOKING_SOUTH.actor(&hand, &empty), at(0, 0, 0));
+    assert_eq!(store.block(at(0, 1, 0)), block::AIR);
+}
+
+#[test]
+fn doors_and_gates_swing_on_a_click_unless_iron_or_sneaking() {
+    let mut store = world(&[
+        (at(0, 0, 0), "oak_door[half=lower]"),
+        (at(0, 1, 0), "oak_door[half=upper]"),
+        (at(2, 0, 0), "iron_door[half=lower]"),
+        (at(2, 1, 0), "iron_door[half=upper]"),
+        (at(4, 0, 0), "oak_fence_gate[facing=north]"),
+    ]);
+    let side = [0.5, 0.5, 0.0];
+    let result = LOOKING_SOUTH.click(&mut store, "", at(0, 1, 0), Direction::North, side);
+    assert_eq!(result, UseResult::Done);
+    assert_eq!(
+        store.block(at(0, 0, 0)),
+        state("oak_door[half=lower,open=true]")
+    );
+    assert_eq!(
+        store.block(at(0, 1, 0)),
+        state("oak_door[half=upper,open=true]")
+    );
+
+    // Iron only answers to redstone, so an empty hand does nothing.
+    let result = LOOKING_SOUTH.click(&mut store, "", at(2, 0, 0), Direction::North, side);
+    assert_eq!(result, UseResult::Ignored);
+    assert_eq!(store.block(at(2, 0, 0)), state("iron_door[half=lower]"));
+
+    // A closed gate facing the player swings round to open away from them.
+    LOOKING_SOUTH.click(&mut store, "", at(4, 0, 0), Direction::North, side);
+    let gate = state("oak_fence_gate[facing=south,open=true]");
+    assert_eq!(store.block(at(4, 0, 0)), gate);
+
+    // Sneaking with something in hand skips the door and places against it.
+    let sneaking = Player {
+        sneaking: true,
+        ..LOOKING_SOUTH
+    };
+    sneaking.click(&mut store, "stone", at(0, 0, 0), Direction::North, side);
+    assert_eq!(store.block(at(0, 0, -1)), state("stone"));
+    assert_eq!(
+        store.block(at(0, 0, 0)),
+        state("oak_door[half=lower,open=true]")
+    );
+}
