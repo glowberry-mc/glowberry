@@ -12,7 +12,7 @@ use patinamc_nbt::{Compound, Tag};
 use super::{
     chunk::{
         Chunk, ChunkPos, HEIGHTMAP_WORDS, HEIGHTMAPS, Heightmap, LIGHT_HEIGHT, LIGHT_SECTIONS,
-        MIN_Y, SECTIONS, Section,
+        MIN_Y, SECTIONS, Section, WORLDGEN_HEIGHTMAPS,
     },
     palette::{Biomes, Blocks, DiskContainer},
     pipeline::Stage,
@@ -93,12 +93,26 @@ pub fn mark_generating(chunk: &mut Chunk, stage: Stage) {
 }
 
 /// Readies a partly generated chunk from disk for generation: its
-/// heightmaps are worked out afresh rather than trusted.
+/// heightmaps are worked out afresh rather than trusted, apart from the
+/// frozen worldgen ones, which can't be.
 pub fn take_up(chunk: &mut Chunk) {
+    let mut frozen = [None, None];
     if let Some(retained) = &mut chunk.retained {
+        for (name, longs) in &retained.heightmaps {
+            if let Some(kind) = WORLDGEN_HEIGHTMAPS.iter().position(|n| *n == &**name)
+                && longs.len() == HEIGHTMAP_WORDS
+            {
+                frozen[kind] = Some(Heightmap(std::array::from_fn(|i| longs[i] as u64)));
+            }
+        }
         retained.drop_known_heightmaps();
     }
     chunk.prime_heightmaps([true; 4]);
+    chunk.freeze_worldgen_heightmaps();
+    if let (Some(maps), [surface, floor]) = (&mut chunk.worldgen_heightmaps, frozen) {
+        maps[0] = surface.unwrap_or_else(|| maps[0].clone());
+        maps[1] = floor.unwrap_or_else(|| maps[1].clone());
+    }
 }
 
 /// Marks a chunk generation has finished, so it is saved as full.
@@ -107,6 +121,7 @@ pub fn finish_generating(chunk: &mut Chunk) {
         retained.status = FULL.into();
         retained.drop_known_heightmaps();
     }
+    chunk.worldgen_heightmaps = None;
     chunk.dirty = true;
 }
 
@@ -119,6 +134,14 @@ pub fn save_generating(pos: ChunkPos, chunk: &Chunk, stage: Stage, time: i64) ->
     for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
         data.heightmaps
             .push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
+    }
+    if let Some(maps) = &chunk.worldgen_heightmaps {
+        data.heightmaps
+            .retain(|(name, _)| !WORLDGEN_HEIGHTMAPS.contains(&&**name));
+        for (name, map) in WORLDGEN_HEIGHTMAPS.iter().zip(maps.iter()) {
+            data.heightmaps
+                .push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
+        }
     }
     data
 }

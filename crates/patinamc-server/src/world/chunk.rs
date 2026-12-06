@@ -78,6 +78,9 @@ pub const HEIGHTMAPS: [(&str, i32); 4] = [
     ("MOTION_BLOCKING", 4),
     ("MOTION_BLOCKING_NO_LEAVES", 5),
 ];
+/// The heightmaps a chunk still generating keeps as terrain left them:
+/// [`HEIGHTMAPS`]' first two, frozen.
+pub const WORLDGEN_HEIGHTMAPS: [&str; 2] = ["WORLD_SURFACE_WG", "OCEAN_FLOOR_WG"];
 /// Indices into [`HEIGHTMAPS`] of the ones the client needs.
 const CLIENT_HEIGHTMAPS: [usize; 3] = [0, 2, 3];
 const HEIGHT_BITS: u32 = (HEIGHT + 1).ilog2() + 1;
@@ -123,6 +126,11 @@ pub struct Chunk {
     pub(super) inhabited_time: i64,
     /// What a loaded chunk carries that PatinaMC doesn't model yet.
     pub(super) retained: Option<Box<Retained>>,
+    /// Worldgen's surface and ocean floor heightmaps as terrain left them,
+    /// named as in [`WORLDGEN_HEIGHTMAPS`]. Decoration reads these rather
+    /// than the live ones, so features don't see each other's blocks, as
+    /// in vanilla. Only chunks still generating have them.
+    pub(super) worldgen_heightmaps: Option<Box<[Heightmap; 2]>>,
     /// Changed since it was last saved.
     pub(super) dirty: bool,
 }
@@ -141,6 +149,7 @@ impl Chunk {
             light: ChunkLight::new(LIGHT_HEIGHT),
             inhabited_time: 0,
             retained: None,
+            worldgen_heightmaps: None,
             dirty: false,
         }
     }
@@ -203,6 +212,22 @@ impl Chunk {
     /// `HEIGHTMAPS[kind]`, as a world y.
     pub fn height(&self, kind: usize, x: usize, z: usize) -> i32 {
         MIN_Y + i32::from(self.heightmaps[kind].get(x, z))
+    }
+
+    /// Keeps the surface and ocean floor heightmaps as they are now, for
+    /// decoration to read.
+    pub fn freeze_worldgen_heightmaps(&mut self) {
+        let [surface, floor, ..] = &self.heightmaps;
+        self.worldgen_heightmaps = Some(Box::new([surface.clone(), floor.clone()]));
+    }
+
+    /// As [`Self::height`] for the surface (0) or ocean floor (1), from the
+    /// frozen worldgen heightmaps where the chunk has them.
+    pub fn worldgen_height(&self, kind: usize, x: usize, z: usize) -> i32 {
+        match &self.worldgen_heightmaps {
+            Some(maps) => MIN_Y + i32::from(maps[kind].get(x, z)),
+            None => self.height(kind, x, z),
+        }
     }
 
     /// The biome of the 4 by 4 by 4 cell at chunk-local quart `x` and `z`

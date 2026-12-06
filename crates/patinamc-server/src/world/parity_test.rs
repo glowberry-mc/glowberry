@@ -173,6 +173,11 @@ fn decorated_terrain_matches_vanilla() {
                 .or_insert_with(|| Some(Box::new(overworld.terrain(&mut scratch, near))));
         }
     }
+    let terrain: HashMap<ChunkPos, Chunk> = vanilla
+        .chunks
+        .iter()
+        .map(|(pos, _)| (*pos, (**ours[pos].as_ref().unwrap()).clone()))
+        .collect();
     for (pos, _) in &vanilla.chunks {
         let mut region: [Option<Box<Chunk>>; 9] = std::array::from_fn(|_| None);
         for (slot, near) in around(*pos).enumerate() {
@@ -184,11 +189,13 @@ fn decorated_terrain_matches_vanilla() {
         }
     }
     let mut differences = Differences::default();
+    let mut decorated = Decorated::default();
     let mut compared = 0;
     let mut worst = Vec::new();
     for (pos, theirs) in &vanilla.chunks {
         if around(*pos).all(|near| full.contains_key(&near)) {
             let before = differences.total();
+            decorated.compare(&terrain[pos], ours[pos].as_ref().unwrap(), theirs);
             differences.compare(ours[pos].as_ref().unwrap(), theirs);
             worst.push((differences.total() - before, *pos));
             compared += 1;
@@ -223,5 +230,54 @@ fn decorated_terrain_matches_vanilla() {
     }
     eprintln!("{compared} chunks");
     differences.report();
+    decorated.report();
     assert!(compared > 0);
+}
+
+/// Per block, how many of the blocks vanilla's decoration placed we placed
+/// too, and how many we placed that vanilla didn't.
+#[derive(Default)]
+struct Decorated {
+    blocks: HashMap<&'static str, [u32; 3]>,
+}
+
+impl Decorated {
+    fn compare(&mut self, terrain: &Chunk, ours: &Chunk, theirs: &Chunk) {
+        for y in MIN_Y..MIN_Y + HEIGHT {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let (before, a, b) = (
+                        terrain.block(x, y, z),
+                        ours.block(x, y, z),
+                        theirs.block(x, y, z),
+                    );
+                    if flowed(before, b) {
+                        continue;
+                    }
+                    if b != before {
+                        let counts = self.blocks.entry(b.block().name()).or_default();
+                        counts[0] += 1;
+                        counts[1] += u32::from(a.block() == b.block());
+                    }
+                    if a != before && a.block() != b.block() {
+                        self.blocks.entry(a.block().name()).or_default()[2] += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn report(&self) {
+        let mut blocks: Vec<_> = self.blocks.iter().collect();
+        blocks.sort_by_key(|(_, [placed, _, extra])| std::cmp::Reverse(placed + extra));
+        eprintln!("decorated blocks: vanilla placed, we matched, we placed elsewhere");
+        for (name, [placed, matched, extra]) in blocks.iter().take(40) {
+            eprintln!("{placed:8} {matched:8} {extra:8}  {name}");
+        }
+        let [placed, matched, extra] = self
+            .blocks
+            .values()
+            .fold([0; 3], |t, c| [t[0] + c[0], t[1] + c[1], t[2] + c[2]]);
+        eprintln!("{placed:8} {matched:8} {extra:8}  in all");
+    }
 }

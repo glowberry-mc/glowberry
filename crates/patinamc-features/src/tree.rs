@@ -13,7 +13,10 @@
 //!   from the logs and the soil below them. Each layer is a Java hash set
 //!   walked in its own order, and a leaf reached twice keeps the later,
 //!   larger distance, so leaves next to a log can end up at 2. Vanilla
-//!   saves exactly that, so we walk the same way.
+//!   saves exactly that, so we walk the same way. Where a tree's walk
+//!   reaches leaves of a tree placed before it, vanilla does something we
+//!   haven't matched; we leave those leaves alone, which is right for most
+//!   of them. Only the hidden `distance` property differs.
 
 use std::sync::OnceLock;
 
@@ -21,7 +24,11 @@ use patinamc_data::{BlockState, FluidId};
 use serde_json::Value;
 
 use crate::{
-    random::FeatureRandom, value::IntProvider,
+    block::{Blocks, Direction},
+    feature::Registries,
+    provider::StateProvider,
+    random::FeatureRandom,
+    value::IntProvider,
 };
 
 #[derive(Debug)]
@@ -32,6 +39,7 @@ pub struct Tree {
     trunk: Trunk,
     foliage: Foliage,
     size: Size,
+    decorators: Box<[Decorator]>,
 }
 
 impl Tree {
@@ -43,6 +51,14 @@ impl Tree {
             trunk: Trunk::parse(&json["trunk_placer"]),
             foliage: Foliage::parse(&json["foliage_placer"]),
             size: Size::parse(&json["minimum_size"]),
+            decorators: json["decorators"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .map(|d| Decorator::parse(d, registries))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -69,13 +85,7 @@ impl Tree {
                 _ => return false,
             }
         }
-        let mut growth = Growth {
-            level,
-            sources: JavaSet::default(),
-            leaves: Default::default(),
-            low: origin,
-            high: origin,
-        };
+        let mut growth = Growth::new(level, origin);
         let attachments = self.trunk.place(&mut growth, random, origin, height, self);
         for attachment in &attachments {
             self.foliage.place(
@@ -86,6 +96,9 @@ impl Tree {
                 foliage_height,
                 radius,
             );
+        }
+        for decorator in &self.decorators {
+            decorator.place(&mut growth, random, origin);
         }
         growth.set_distances();
         true
@@ -140,12 +153,31 @@ struct Growth<'a, L> {
     level: &'a mut L,
     /// Logs and the soil beneath them, where leaf distances count from.
     sources: JavaSet,
+    /// The logs alone, which decorators work along.
+    logs: JavaSet,
     /// Where this tree put leaves: the only blocks the distance pass changes.
     leaves: std::collections::HashSet<[i32; 3]>,
+    /// The same, in the order they were placed, for decorators.
+    placed_leaves: Vec<[i32; 3]>,
+    /// Whether the trunk is two by two, which widens what decorators cover.
+    wide: bool,
     /// The box around everything placed, which the distance pass stays in.
     low: [i32; 3],
     high: [i32; 3],
 }
+
+    fn new(level: &'a mut L, origin: [i32; 3]) -> Self {
+        Self {
+            level,
+            sources: JavaSet::default(),
+            logs: JavaSet::default(),
+            leaves: Default::default(),
+            placed_leaves: Vec::new(),
+            wide: false,
+            low: origin,
+            high: origin,
+        }
+    }
 
     fn extend(&mut self, pos: [i32; 3]) {
         for i in 0..3 {
@@ -181,6 +213,7 @@ struct Growth<'a, L> {
         };
         self.set(pos, state);
         self.sources.insert(pos);
+        self.logs.insert(pos);
         true
     }
 
@@ -197,7 +230,9 @@ struct Growth<'a, L> {
             state = state.with_str("waterlogged", "true").unwrap_or(state);
         }
         self.set(pos, state);
-        self.leaves.insert(pos);
+        if self.leaves.insert(pos) {
+            self.placed_leaves.push(pos);
+        }
     }
 
     /// Gives leaves their distance from the logs, as vanilla's walk does.
@@ -218,10 +253,11 @@ struct Growth<'a, L> {
                 seen.insert(pos);
                 for [dx, dy, dz] in NEIGHBOURS {
                     let near = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
-                    if !inside(near) || seen.contains(&near) {
-                        continue;
-                    }
-                    if is_leaves(self.get(near)) && self.leaves.contains(&near) {
+                    if inside(near)
+                        && !seen.contains(&near)
+                        && self.leaves.contains(&near)
+                        && is_leaves(self.get(near))
+                    {
                         next.insert(near);
                     }
                 }
@@ -353,6 +389,7 @@ impl Trunk {
             }
             Self::DarkOak { .. } => {
                 let square = [[0, 0], [1, 0], [0, 1], [1, 1]];
+                growth.wide = true;
                 for [dx, dz] in square {
                     growth.soil(random, tree, [x + dx, y - 1, z + dz]);
                 }
@@ -683,5 +720,261 @@ impl Size {
         match self {
             Self::Two { min_clipped, .. } | Self::Three { min_clipped, .. } => *min_clipped,
         }
+    }
+}
+
+/// Extras placed once a tree's trunk and foliage are in.
+#[derive(Debug)]
+enum Decorator {
+    /// A bee nest under the lowest leaves, beside the trunk, facing south.
+    Beehive(f32),
+    /// Blocks scattered on the ground around the trunk.
+    PlaceOnGround {
+        tries: i32,
+        radius: i32,
+        height: i32,
+        provider: StateProvider,
+    },
+    /// Vines on the sides of logs, each side two times in three.
+    TrunkVine,
+    /// A block beside some logs, in random order.
+    AttachedToLogs {
+        probability: f32,
+        directions: Box<[Direction]>,
+        provider: StateProvider,
+    },
+    /// Kinds not done yet. They place nothing.
+    Unsupported,
+}
+
+impl Decorator {
+    fn parse(json: &Value, registries: &Registries<'_>) -> Self {
+        let int = |key: &str, default: i64| {
+            json.get(key).and_then(Value::as_i64).unwrap_or(default) as i32
+        };
+        match json["type"].as_str().expect("a decorator type") {
+            "minecraft:beehive" => {
+                Self::Beehive(json["probability"].as_f64().expect("a probability") as f32)
+            }
+            "minecraft:trunk_vine" => Self::TrunkVine,
+            "minecraft:attached_to_logs" => Self::AttachedToLogs {
+                probability: json["probability"].as_f64().expect("a probability") as f32,
+                directions: json["directions"]
+                    .as_array()
+                    .expect("directions")
+                    .iter()
+                    .map(|d| Direction::parse(d.as_str().unwrap()))
+                    .collect(),
+                provider: registries.provider(&json["block_provider"]),
+            },
+            "minecraft:place_on_ground" => Self::PlaceOnGround {
+                tries: int("tries", 128),
+                radius: int("radius", 2),
+                height: int("height", 1),
+                provider: registries.provider(&json["block_state_provider"]),
+            },
+            _ => Self::Unsupported,
+        }
+    }
+
+        &self,
+        growth: &mut Growth<'_, L>,
+        random: &mut FeatureRandom,
+        [x, y, z]: [i32; 3],
+    ) {
+        match self {
+            Self::Beehive(chance) => {
+                if random.next_f32() >= *chance {
+                    return;
+                }
+                let Some(lowest) = growth.placed_leaves.iter().map(|p| p[1]).min() else {
+                    return;
+                };
+                let mut sides = [[1, 0], [0, 1], [-1, 0]];
+                java_shuffle(&mut sides, random);
+                let y = lowest - 1;
+                for [dx, dz] in sides {
+                    let nest = [x + dx, y, z + dz];
+                    if growth.get(nest).data().is_air()
+                        && growth.get([nest[0], y, nest[2] + 1]).data().is_air()
+                    {
+                        growth.set(
+                            nest,
+                            *BEE_NEST.get_or_init(|| {
+                                crate::block::state(&serde_json::json!({
+                                    "id": "minecraft:bee_nest",
+                                    "properties": {"facing": "south", "honey_level": "0"}
+                                }))
+                            }),
+                        );
+                        return;
+                    }
+                }
+            }
+            Self::PlaceOnGround {
+                tries,
+                radius,
+                height,
+                provider,
+            } => {
+                let across = 2 * radius + 1 + i32::from(growth.wide);
+                for _ in 0..*tries {
+                    let dx = random.below(across) - radius;
+                    let dy = random.below(2 * height + 1) - height;
+                    let dz = random.below(across) - radius;
+                    let pos = [x + dx, y + dy, z + dz];
+                    let below = growth.get([pos[0], pos[1] - 1, pos[2]]);
+                    if growth.get(pos).data().is_air()
+                        && pos[1]
+                            >= growth.level.height(
+                                Heightmap::MotionBlockingNoLeaves,
+                                pos[0],
+                                pos[2],
+                            )
+                        && let Some(state) = provider.pick(growth.level, random, pos)
+                    {
+                        growth.set(pos, state);
+                    }
+                }
+            }
+            Self::TrunkVine => {
+                let logs: Vec<_> = growth.logs.iter().collect();
+                for log in logs {
+                    for side in [
+                        Direction::West,
+                        Direction::East,
+                        Direction::North,
+                        Direction::South,
+                    ] {
+                        if random.below(3) == 0 {
+                            continue;
+                        }
+                        let [dx, dy, dz] = side.offset();
+                        let pos = [log[0] + dx, log[1] + dy, log[2] + dz];
+                        if growth.get(pos).data().is_air() {
+                            growth.set(pos, vine(side.opposite()));
+                        }
+                    }
+                }
+            }
+            Self::AttachedToLogs {
+                probability,
+                directions,
+                provider,
+            } => {
+                let mut logs: Vec<_> = growth.logs.iter().collect();
+                java_shuffle(&mut logs, random);
+                for log in logs {
+                    let [dx, dy, dz] =
+                        directions[random.below(directions.len() as i32) as usize].offset();
+                    if random.next_f32() >= *probability {
+                        continue;
+                    }
+                    let pos = [log[0] + dx, log[1] + dy, log[2] + dz];
+                    if growth.get(pos).data().is_air()
+                        && let Some(state) = provider.pick(growth.level, random, pos)
+                    {
+                        growth.set(pos, state);
+                    }
+                }
+            }
+            Self::Unsupported => {}
+        }
+    }
+}
+
+/// A vine hanging on the side of a block that lies `towards` it.
+fn vine(towards: Direction) -> BlockState {
+    let vine = patinamc_data::BlockId::from_name("minecraft:vine")
+        .unwrap()
+        .default_state();
+    vine.with_str(towards.name(), "true")
+        .expect("vines have every side")
+}
+
+/// Shuffles as Java's `Collections.shuffle` does with a given random.
+fn java_shuffle<T>(items: &mut [T], random: &mut FeatureRandom) {
+    for i in (1..items.len()).rev() {
+        let j = random.below(i as i32 + 1) as usize;
+        items.swap(i, j);
+    }
+}
+
+static BEE_NEST: OnceLock<BlockState> = OnceLock::new();
+
+/// A fallen tree: a stump, and a log lying on the ground a little way off,
+/// if there is ground for all of it within a few blocks down.
+#[derive(Debug)]
+pub struct Fallen {
+    trunk: StateProvider,
+    length: IntProvider,
+    stump: Box<[Decorator]>,
+    log: Box<[Decorator]>,
+}
+
+impl Fallen {
+    pub fn parse(json: &Value, registries: &Registries<'_>) -> Self {
+        let decorators = |key: &str| -> Box<[Decorator]> {
+            json.get(key)
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .map(|d| Decorator::parse(d, registries))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Self {
+            trunk: registries.provider(&json["trunk_provider"]),
+            length: IntProvider::parse(&json["log_length"]),
+            stump: decorators("stump_decorators"),
+            log: decorators("log_decorators"),
+        }
+    }
+
+    pub fn place(
+        &self,
+        random: &mut FeatureRandom,
+        origin: [i32; 3],
+    ) -> bool {
+        let Some(stump) = self.trunk.pick(level, random, origin) else {
+            return false;
+        };
+        let [x, y, z] = origin;
+        level.set_block(x, y, z, stump);
+        let mut growth = Growth::new(level, origin);
+        growth.logs.insert(origin);
+        for decorator in &self.stump {
+            decorator.place(&mut growth, random, origin);
+        }
+        let direction = Direction::HORIZONTAL[random.below(4) as usize];
+        let length = self.length.sample(random);
+        let gap = random.below(2) + 2;
+        let [dx, _, dz] = direction.offset();
+        let along = |i: i32, y: i32| [x + dx * (gap + i), y, z + dz * (gap + i)];
+        let level = growth.level;
+        // Free, with ground under it.
+            replaceable(level.block(x, y, z))
+        }
+        let Some(y) = (y - 5..=y + 1).rev().find(|&y| fits(level, along(0, y))) else {
+            return true;
+        };
+        let count = length - 2;
+        if !(0..count).all(|i| fits(level, along(i, y))) {
+            return true;
+        }
+        let axis = if dx != 0 { "x" } else { "z" };
+        let mut growth = Growth::new(level, origin);
+        for i in 0..count {
+            let pos = along(i, y);
+            if let Some(state) = self.trunk.pick(growth.level, random, pos) {
+                growth.set(pos, state.with_str("axis", axis).unwrap_or(state));
+                growth.logs.insert(pos);
+            }
+        }
+        for decorator in &self.log {
+            decorator.place(&mut growth, random, origin);
+        }
+        true
     }
 }

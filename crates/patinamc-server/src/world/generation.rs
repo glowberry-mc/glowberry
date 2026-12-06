@@ -70,7 +70,9 @@ impl Overworld {
                 self.carvers
                     .carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain);
             });
-        convert(&generated)
+        let mut chunk = convert(&generated);
+        chunk.freeze_worldgen_heightmaps();
+        chunk
     }
 
     /// Decorates the middle chunk of `region`, laid out as [`Region`] is.
@@ -309,15 +311,20 @@ impl Region<'_> {
     }
 
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
-        let kind = match heightmap.kept() {
-            Heightmap::OceanFloor => 1,
-            Heightmap::MotionBlocking => 2,
-            Heightmap::MotionBlockingNoLeaves => 3,
-            _ => 0,
+        let Some((slot, x, z)) = self.locate(x, z) else {
+            return MIN_Y;
         };
-        self.locate(x, z)
-            .and_then(|(slot, x, z)| Some(self.chunks[slot].as_ref()?.height(kind, x, z)))
-            .unwrap_or(MIN_Y)
+        let Some(chunk) = &self.chunks[slot] else {
+            return MIN_Y;
+        };
+        match heightmap {
+            Heightmap::WorldSurfaceWg => chunk.worldgen_height(0, x, z),
+            Heightmap::OceanFloorWg => chunk.worldgen_height(1, x, z),
+            Heightmap::WorldSurface => chunk.height(0, x, z),
+            Heightmap::OceanFloor => chunk.height(1, x, z),
+            Heightmap::MotionBlocking => chunk.height(2, x, z),
+            Heightmap::MotionBlockingNoLeaves => chunk.height(3, x, z),
+        }
     }
 
     fn biome(&self, x: i32, y: i32, z: i32) -> u16 {

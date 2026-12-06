@@ -8,7 +8,7 @@ use crate::{
     placement::{self, Modifier},
     provider::StateProvider,
     random::FeatureRandom,
-    tree::Tree,
+    tree::{Fallen, Tree},
 };
 
 /// Whether a position's biome lists the top placed feature being run.
@@ -94,6 +94,7 @@ pub enum Feature {
     Overlay(Box<[Placed]>),
     Ore(Ore),
     Tree(Box<Tree>),
+    Fallen(Box<Fallen>),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -152,6 +153,7 @@ impl Feature {
             "minecraft:overlay" => Self::Overlay(placed_list(&json["features"])),
             "minecraft:ore" => Self::Ore(Ore::parse(json)),
             "minecraft:tree" => Self::Tree(Box::new(Tree::parse(json, registries))),
+            "minecraft:fallen_tree" => Self::Fallen(Box::new(Fallen::parse(json, registries))),
             other => Self::Unsupported(other.into()),
         }
     }
@@ -196,6 +198,7 @@ impl Feature {
             }),
             Self::Ore(ore) => ore.place(level, random, pos),
             Self::Tree(tree) => tree.place(level, random, pos),
+            Self::Fallen(fallen) => fallen.place(level, random, pos),
             Self::Unsupported(_) => false,
         }
     }
