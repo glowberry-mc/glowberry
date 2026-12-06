@@ -792,6 +792,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "patinamc-light"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "patinamc-data",
+ "patinamc-protocol",
+]
+
+[[package]]
 name = "patinamc-nbt"
 version = "0.1.0"
 dependencies = [
