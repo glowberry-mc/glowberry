@@ -18,6 +18,7 @@ pub enum Serverbound {
     MovePlayer(MovePlayer),
     Chat(String),
     ChatCommand(String),
+    CommandSuggestion { id: i32, command: String },
     KeepAlive(i64),
     ChunkBatchReceived { chunks_per_tick: f32 },
     PlayerLoaded,
@@ -75,7 +76,13 @@ impl Serverbound {
             // Signatures and acknowledgements that follow are ignored: Patina
             // doesn't enforce secure chat, so it relays chat unsigned.
             serverbound::CHAT => Self::Chat(r.string(256)?.to_owned()),
-            serverbound::CHAT_COMMAND => Self::ChatCommand(r.string(32767)?.to_owned()),
+            serverbound::CHAT_COMMAND | serverbound::CHAT_COMMAND_SIGNED => {
+                Self::ChatCommand(r.string(32767)?.to_owned())
+            }
+            serverbound::COMMAND_SUGGESTION => Self::CommandSuggestion {
+                id: r.varint()?,
+                command: r.string(32500)?.to_owned(),
+            },
             serverbound::KEEP_ALIVE => Self::KeepAlive(r.i64()?),
             serverbound::CHUNK_BATCH_RECEIVED => Self::ChunkBatchReceived {
                 chunks_per_tick: r.f32()?,
@@ -251,6 +258,7 @@ pub struct PlayerPosition {
     pub position: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
+    pub relative_flags: i32,
 }
 
 impl Clientbound for PlayerPosition {
@@ -261,7 +269,41 @@ impl Clientbound for PlayerPosition {
         [0.0; 3].iter().for_each(|&v: &f64| out.put_f64(v)); // velocity
         out.put_f32(self.yaw);
         out.put_f32(self.pitch);
-        out.put_i32(0); // nothing is relative
+        out.put_i32(self.relative_flags);
+    }
+}
+
+/// Sets the permission level used by the vanilla client's argument suggestions.
+pub struct EntityEvent {
+    pub entity_id: i32,
+    pub event: u8,
+}
+
+impl Clientbound for EntityEvent {
+    const ID: i32 = clientbound::ENTITY_EVENT;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i32(self.entity_id);
+        out.put_u8(self.event);
+    }
+}
+
+/// Looks from the player's feet towards a position or entity anchor.
+pub struct PlayerLookAt {
+    pub position: [f64; 3],
+    /// Entity id and whether to aim at its eyes. The position is the fallback.
+    pub entity: Option<(i32, bool)>,
+}
+
+impl Clientbound for PlayerLookAt {
+    const ID: i32 = clientbound::PLAYER_LOOK_AT;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(0); // feet
+        self.position.iter().for_each(|&v| out.put_f64(v));
+        out.put_bool(self.entity.is_some());
+        if let Some((id, eyes)) = self.entity {
+            out.put_varint(id);
+            out.put_varint(i32::from(eyes));
+        }
     }
 }
 
@@ -443,6 +485,8 @@ pub struct PlayerChat<'a> {
     pub chat_type: i32,
     /// Fills the sender slot of the chat type's decoration.
     pub sender_name: &'a Text,
+    pub target_name: Option<&'a Text>,
+    pub decorated_content: Option<&'a Text>,
 }
 
 impl Clientbound for PlayerChat<'_> {
@@ -456,11 +500,17 @@ impl Clientbound for PlayerChat<'_> {
         out.put_i64(self.timestamp);
         out.put_i64(0); // salt
         out.put_varint(0); // no last seen messages
-        out.put_bool(false); // no unsigned decorated content
+        out.put_bool(self.decorated_content.is_some());
+        if let Some(content) = self.decorated_content {
+            content.to_nbt().write_network(out);
+        }
         out.put_varint(0); // filter mask: pass through
         out.put_varint(self.chat_type + 1); // a registry reference, not an inline chat type
         self.sender_name.to_nbt().write_network(out);
-        out.put_bool(false); // no target name
+        out.put_bool(self.target_name.is_some());
+        if let Some(name) = self.target_name {
+            name.to_nbt().write_network(out);
+        }
     }
 }
 
@@ -553,6 +603,17 @@ mod tests {
     }
 
     #[test]
+    fn signed_command_uses_the_vanilla_command_prefix() {
+        // Captured with the vanilla 26.3 codec, including timestamp, salt,
+        // empty argument signatures, and the last-seen acknowledgement.
+        let packet = hex("08086d652068656c6c6f0000018bcfe56800000000000000002a000705000009");
+        assert!(matches!(
+            Serverbound::decode(&packet).unwrap(),
+            Serverbound::ChatCommand(command) if command == "me hello"
+        ));
+    }
+
+    #[test]
     fn unsigned_player_chat_matches_vanilla() {
         let name = Text::plain("Alice");
         let packet = PlayerChat {
@@ -562,6 +623,8 @@ mod tests {
             timestamp: 1_700_000_000_000,
             chat_type: 0,
             sender_name: &name,
+            target_name: None,
+            decorated_content: None,
         };
         assert_eq!(
             body(&packet),
