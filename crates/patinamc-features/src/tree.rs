@@ -494,8 +494,8 @@ impl Trunk {
 /// A cluster needs a free column for its leaves and a free line back to the
 /// trunk. Its branch leaves the trunk at most 0.618 of the way up, lower
 /// the further out the cluster is. Clusters whose branch would leave below
-/// a fifth of the way up are dropped. A cluster over the trunk, five below
-/// the top of the crown, always comes first.
+/// a fifth of the way up are dropped. A cluster on the trunk whose leaves
+/// reach the top of the crown always comes first.
     growth: &mut Growth<'_, L>,
     random: &mut FeatureRandom,
     [x, y, z]: [i32; 3],

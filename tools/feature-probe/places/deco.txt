@@ -1,0 +1,6 @@
+bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:oak_leaf_litter","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:birch_leaf_litter","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:dark_oak_leaf_litter","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:super_birch_bees","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:oak_bees_005","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:birch_bees_0002_leaf_litter","placement":[]}

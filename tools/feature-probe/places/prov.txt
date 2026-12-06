@@ -1,0 +1,9 @@
+bedrock,stone*124,dirt*3,grass_block | 1..4 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:weighted","entries":[{"data":"minecraft:poppy","weight":3},{"data":"minecraft:dandelion","weight":1},{"data":"minecraft:allium","weight":2}]}},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..3 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:rotated","state":{"id":"minecraft:hay_block","properties":{"axis":"y"}}}},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..3 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:random_block","blocks":"#minecraft:small_flowers"}},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..3 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:simple_block","to_place":{"type":"minecraft:randomized_int","property":"age","source":{"id":"minecraft:sweet_berry_bush","properties":{"age":"0"}},"values":{"type":"minecraft:uniform","max_inclusive":3,"min_inclusive":1}}},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass","properties":{"half":"lower"}}},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:short_grass"}},"placement":[]}
+bedrock,stone*124,dirt*3,stone | 1 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:short_grass"}},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:short_grass"},"schedule_tick":true},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:plains | minecraft:patch_grass_plain

@@ -1,9 +1,9 @@
 //! Replays the probe's `places` experiments: each placed feature runs on
 //! the same layered terrain with the same seed, and must leave exactly the
-//! blocks vanilla left. The dumps live in `$PATINAMC_FEATURE_PROBE/places`
-//! as `<name>.txt` (the experiments) and `<name>.out` (the probe's output).
+//! blocks vanilla left. The experiments are `tools/feature-probe/places/*.txt`;
+//! the probe's output for `<name>.txt` is `$PATINAMC_FEATURE_PROBE/places/<name>.out`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use patinamc_data::{BlockState, SyncedRegistry};
 use serde_json::Value;
@@ -104,7 +104,11 @@ fn places_match_vanilla() {
     let Ok(dir) = std::env::var("PATINAMC_FEATURE_PROBE") else {
         return;
     };
-    let dir = std::path::Path::new(&dir).join("places");
+    let dumps = std::path::Path::new(&dir).join("places");
+    let experiments = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/feature-probe/places"
+    );
     let data = data::worldgen();
     let registries = Registries {
         features: &data["feature"],
@@ -113,7 +117,7 @@ fn places_match_vanilla() {
     };
     let mut checked = 0;
     let mut wrong = Vec::new();
-    let mut names: Vec<_> = std::fs::read_dir(&dir)
+    let mut names: Vec<_> = std::fs::read_dir(experiments)
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
@@ -122,21 +126,30 @@ fn places_match_vanilla() {
         .iter()
         .filter(|p| p.extension().is_some_and(|e| e == "txt"))
     {
-        let output = std::fs::read_to_string(input.with_extension("out")).unwrap();
-        // The probe's output, split per experiment run.
-        let mut runs: Vec<(String, BTreeMap<[i32; 3], String>)> = Vec::new();
+        let dump = dumps.join(input.with_extension("out").file_name().unwrap());
+        let output = std::fs::read_to_string(&dump).unwrap_or_else(|_| {
+            panic!("no {}: run `places` on {}", dump.display(), input.display())
+        });
+        // The probe's output by run name, in order: experiments on different
+        // terrain share names.
+        let mut runs: HashMap<String, VecDeque<BTreeMap<[i32; 3], String>>> = HashMap::new();
+        let mut current = None;
         for line in output.lines() {
             if let Some(rest) = line.strip_prefix("experiment ") {
-                runs.push((rest.to_owned(), BTreeMap::new()));
+                runs.entry(rest.to_owned())
+                    .or_default()
+                    .push_back(BTreeMap::new());
+                current = Some(rest.to_owned());
             } else if let Some(rest) = line.strip_prefix("final ")
-                && let Some((_, finals)) = runs.last_mut()
+                && let Some(finals) = current
+                    .as_ref()
+                    .and_then(|name| runs.get_mut(name)?.back_mut())
             {
                 let fields: Vec<&str> = rest.splitn(4, ' ').collect();
                 let pos = std::array::from_fn(|i| fields[i].parse().unwrap());
                 finals.insert(pos, fields[3].to_owned());
             }
         }
-        let mut runs = runs.into_iter();
         for line in std::fs::read_to_string(input).unwrap().lines() {
             if line.trim().is_empty() || line.starts_with('#') {
                 continue;
@@ -151,7 +164,11 @@ fn places_match_vanilla() {
             };
             let placed = Placed::parse(&json, &registries);
             for seed in seeds[0]..=*seeds.last().unwrap() {
-                let (name, theirs) = runs.next().expect("a run per seed");
+                let name = format!("{} seed {seed}", fields[4]);
+                let theirs = runs
+                    .get_mut(&name)
+                    .and_then(VecDeque::pop_front)
+                    .unwrap_or_else(|| panic!("{} has no run {name}", dump.display()));
                 let mut level = Layered::new(fields[0], fields[3]);
                 let mut random = FeatureRandom::new(seed);
                 // A registered placed feature passes the biome filter where

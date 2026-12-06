@@ -1,0 +1,2 @@
+bedrock,stone*124,dirt*3,grass_block | 1..30 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:dark_oak","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..6 | 0 65 0 | minecraft:dark_forest | {"feature":{"type":"minecraft:sequence","features":[{"feature":"minecraft:dark_oak","placement":[]},{"feature":"minecraft:dark_oak","placement":[{"type":"minecraft:offset","x":3,"y":0,"z":2}]},{"feature":"minecraft:oak","placement":[{"type":"minecraft:offset","x":-2,"y":0,"z":4}]}]},"placement":[]}

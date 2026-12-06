@@ -1,0 +1,7 @@
+bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:oak","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:birch","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..40 | 0 65 0 | minecraft:plains | {"feature":"minecraft:spruce","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..40 | 0 65 0 | minecraft:plains | {"feature":"minecraft:pine","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:jungle_tree_no_vine","placement":[]}
+bedrock,stone*124,dirt*3,grass_block,water*4 | 1..6 | 0 65 0 | minecraft:plains | {"feature":"minecraft:oak","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..8 | 0 65 0 | minecraft:plains | {"feature":{"type":"minecraft:sequence","features":[{"feature":"minecraft:oak","placement":[]},{"feature":"minecraft:birch","placement":[{"type":"minecraft:offset","x":3,"y":0,"z":1}]},{"feature":"minecraft:spruce","placement":[{"type":"minecraft:offset","x":-1,"y":0,"z":4}]}]},"placement":[]}

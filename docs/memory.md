@@ -214,6 +214,8 @@ Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. P
 
 Unloading happens at the end of the tick in which the last reason to stay loaded goes away: the chunk is serialised and handed to the IO task. A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
 
+**Partial chunks.** A new chunk is only finished once its eight neighbours are decorated, so generation holds a ring of partial chunks around the finished ones (see `world/pipeline.rs`). A partial chunk is kept only while some wanted chunk still needs it. Then, if nothing has written into it since its terrain was made, it is dropped, since terrain is cheap to make again and comes out the same. Otherwise it is saved at vanilla's `terrain` or `features` status and read back when needed, so vanilla can carry on with it too. Features read the surface and ocean floor heightmaps as they were when terrain finished, so a partial chunk also keeps those two (592 B, boxed). They are saved as `WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG` with a partial chunk, as vanilla does, and dropped when it is finished.
+
 **Cold tier (deferred).** Chunks loaded only for viewing never tick. They could be held as one LZ4 blob and thawed on first access. With VD 10 and simulation 8 only 80 of 441 chunks per player qualify, so this waits until the simple layout has been measured. At VD 24 it would cover most loaded chunks and should be revisited.
 
 ### Network

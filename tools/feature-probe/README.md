@@ -14,12 +14,30 @@ from `PATINAMC_FEATURE_PROBE` and skip when it is unset:
 | --- | --- | --- |
 | `pyramid` | | Each chunk status, the status its neighbours need and how far it writes |
 | `seeds` | `seeds.txt` | Draws after each kind of seeding, for both random sources |
-| `order` | | Every overworld placed feature with its step and index |
+| `order` | `order.txt` | Every overworld placed feature with its step and index |
 | `mth` | `mth.txt` | Vanilla's table sine and cosine, by angle |
 | `providers <in>` | `providers.txt` | Samples of int, float and height providers given as JSON |
 | `ellipsoids` | `ellipsoids.txt` | Cells one carver ellipsoid hands out, and the reach test |
 | `carvers <name> <seed> <radius> <limit>` | `carvers_<name>.txt` | Every cell a carver's walks hand a target chunk |
 | `carver <name> <seed> ox oz tx tz` | | One carver walk with its draws traced |
+| `simplex` | `simplex.txt` | The biome info noise and other simplex samples |
+| `states` | `states.txt` | Each block state's solidity and sturdy faces |
+| `survival` | | Which blocks each plant survives on |
+| `place <placed> <terrain> <seeds> x y z [biome]` | | One placed feature on layered terrain, every draw, read and write traced |
+| `places <experiments>` | `places/<name>.out` | Each experiment's final blocks |
+
+`place` and `places` run on a fake level: the same column of blocks
+everywhere (`bedrock,stone*124,dirt*3,grass_block`, bottom up), one biome,
+and one random seeded per run. A placed feature is an id or inline JSON, so
+a `sequence` can put blocks in the way first. The experiments the tests
+replay are `places/*.txt`, one per line:
+`terrain | first..last seed | x y z | biome | placed feature`.
+
+```sh
+for f in tools/feature-probe/places/*.txt; do
+    tools/feature-probe/run.sh places "$(realpath "$f")" > "/tmp/probe/places/$(basename "$f" .txt).out"
+done
+```
 
 Never commit the dumps: they are Mojang's output.
 
@@ -62,3 +80,19 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   cell becomes what the aquifer holds there at density zero, bedrock and the
   two lowest layers stay, and dirt under a run of marked cells that began at
   grass or mycelium takes the surface rule's top block.
+- **Trees.** The trunk height is drawn first, then the foliage's height and
+  radius. Each trunk and foliage placer's shape, draws and order came from
+  `place` traces, as did the decorators. The fancy oak's crown is measured
+  in `patinamc-features`' `tree.rs`.
+- **Leaf distance.** Last, a tree walks its leaves outwards from its logs
+  and the soil under them, one layer at a time. Each layer is a Java hash
+  set, taken first position first, and a leaf reached twice keeps the later
+  distance. The walk also takes in other trees' logs and leaves inside the
+  tree's box: a log, or leaves that already have a smaller distance, joins
+  that layer, and the walk goes back to it at once.
+- **Decoration order.** Features read the live `OCEAN_FLOOR` and
+  `MOTION_BLOCKING` heightmaps, so trees hanging in from a neighbour move
+  where a chunk's own trees go. Vanilla decorates neighbours in whatever
+  order its threads finish, so two vanilla runs of one seed disagree in
+  dense forests: on seed 42, only 62% of dark oak leaves match between two
+  runs.

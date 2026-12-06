@@ -1,0 +1,5 @@
+bedrock,deepslate*60,stone*140 | 1..2 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_iron","placement":[]}
+bedrock,deepslate*60,stone*140 | 1 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_iron_small","placement":[]}
+bedrock,deepslate*60,stone*140 | 1 | 0 -10 0 | minecraft:plains | {"feature":"minecraft:ore_diamond_large","placement":[]}
+bedrock,deepslate*60,stone*140 | 1..2 | 0 -10 0 | minecraft:plains | {"feature":"minecraft:ore_diamond_buried","placement":[]}
+bedrock,deepslate*60,stone*80,air*60 | 1 | 0 74 0 | minecraft:plains | {"feature":"minecraft:ore_coal_buried","placement":[]}

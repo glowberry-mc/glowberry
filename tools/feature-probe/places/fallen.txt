@@ -1,0 +1,8 @@
+bedrock,stone*124,dirt*3,grass_block | 1..20 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..20 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_birch_tree","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..20 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_spruce_tree","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..20 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_jungle_tree","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..20 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_super_birch_tree","placement":[]}
+bedrock,stone*124,dirt*2,water,air | 1..6 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
+bedrock,stone*124,dirt*2,snow[layers=1],air | 1..6 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
+bedrock,stone*124,dirt*2,short_grass,air | 1..6 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
