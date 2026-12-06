@@ -1,0 +1,46 @@
+//! Vanilla's Anvil world storage for Minecraft Java Edition 26.3.
+//!
+//! - [`region`]: `.mca` region files, their 4 KiB sectors and the external
+//!   `.mcc` files that hold oversized chunks.
+//! - [`Compression`]: every per-chunk compression scheme, including lz4-java's
+//!   block framing.
+//! - [`chunk`]: chunk NBT to and from a plain data model. Anything the model
+//!   doesn't cover is kept as raw NBT and written back unchanged.
+//! - [`level`]: the world's `level.dat`.
+//!
+//! The crate knows nothing about Patina's server types, so block states and
+//! biomes stay as names here and the server maps them to ids.
+
+pub mod chunk;
+mod compression;
+pub mod level;
+mod lz4;
+pub mod region;
+
+pub use chunk::{BlockStateEntry, ChunkData, Paletted, SectionData};
+pub use compression::Compression;
+pub use level::LevelData;
+pub use region::{RegionFile, RegionStorage};
+
+/// Anything that stops a chunk or world file from being read or written.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Nbt(#[from] patina_nbt::Error),
+    #[error("unknown chunk compression type {0}")]
+    UnknownCompression(u8),
+    /// The bytes are there but don't make sense: a damaged region file, a
+    /// broken compressed stream, or chunk NBT that doesn't match the format.
+    #[error("{0}")]
+    Corrupt(String),
+}
+
+impl Error {
+    fn corrupt(message: impl Into<String>) -> Self {
+        Self::Corrupt(message.into())
+    }
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

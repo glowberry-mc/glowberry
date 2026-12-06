@@ -1,0 +1,356 @@
+//! Region files: 32 x 32 chunks in one `r.<x>.<z>.mca`.
+//!
+//! The file is a list of 4 KiB sectors. Sector 0 holds each chunk's location
+//! (a 3 byte sector index and a 1 byte sector count, big endian), sector 1 its
+//! last save time in epoch seconds. A chunk's sectors start with a 4 byte
+//! length, then its compression id, then the compressed NBT. A chunk that needs
+//! 256 sectors or more lives in `c.<x>.<z>.mcc` beside the region, and its
+//! region entry is a single sector with the compression id's high bit set.
+//!
+//! Writes follow vanilla's order so a crash never leaves a location pointing
+//! at half-written data: new sectors first, then the header, and only then are
+//! the old sectors released for reuse.
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Write},
+    os::unix::fs::FileExt,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use tracing::warn;
+
+use crate::{Compression, Error, Result};
+
+pub const SECTOR: usize = 4096;
+const CHUNKS: usize = 1024;
+const HEADER_SECTORS: usize = 2;
+const EXTERNAL_FLAG: u8 = 0x80;
+/// The sector count is one byte, so a chunk this big goes to a `.mcc` file.
+const EXTERNAL_SECTORS: usize = 256;
+
+fn index(x: i32, z: i32) -> usize {
+    (x & 31) as usize + (z & 31) as usize * 32
+}
+
+/// One open `.mca` file. Chunk positions are absolute; only their low five
+/// bits pick the slot.
+pub struct RegionFile {
+    file: File,
+    path: PathBuf,
+    /// Sector index << 8 | sector count, or 0 for no chunk.
+    locations: Box<[u32; CHUNKS]>,
+    timestamps: Box<[u32; CHUNKS]>,
+    /// One bit per sector in use, the header included.
+    used: Vec<u64>,
+}
+
+impl RegionFile {
+    /// Opens `path`, creating it if `create` is set. Returns `None` if it
+    /// doesn't exist and `create` isn't set.
+    pub fn open(path: &Path, create: bool) -> Result<Option<Self>> {
+        let file = match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(create)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound && !create => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let size = file.metadata()?.len();
+        let mut header = vec![0u8; HEADER_SECTORS * SECTOR];
+        let read = read_at_most(&file, &mut header, 0)?;
+        if read != 0 && read != header.len() {
+            warn!(path = %path.display(), read, "region file has a truncated header");
+        }
+        let word = |at: usize| u32::from_be_bytes(header[at..at + 4].try_into().expect("4 bytes"));
+        let mut region = Self {
+            file,
+            path: path.to_owned(),
+            locations: Box::new(std::array::from_fn(|i| word(i * 4))),
+            timestamps: Box::new(std::array::from_fn(|i| word(SECTOR + i * 4))),
+            used: Vec::new(),
+        };
+        region.mark(0, HEADER_SECTORS, true);
+        for i in 0..CHUNKS {
+            let location = region.locations[i];
+            if location == 0 {
+                continue;
+            }
+            let (start, count) = split(location);
+            // As vanilla does, forget locations that can't hold a chunk. Their
+            // data is unreachable either way.
+            let problem = if start < HEADER_SECTORS {
+                Some("overlaps the header")
+            } else if count == 0 {
+                Some("has no sectors")
+            } else if (start * SECTOR) as u64 > size {
+                Some("starts past the end of the file")
+            } else {
+                None
+            };
+            match problem {
+                Some(problem) => {
+                    warn!(path = %path.display(), slot = i, "region location {problem}, ignoring it");
+                    region.locations[i] = 0;
+                }
+                None => region.mark(start, count, true),
+            }
+        }
+        Ok(Some(region))
+    }
+
+    pub fn has_chunk(&self, x: i32, z: i32) -> bool {
+        self.locations[index(x, z)] != 0
+    }
+
+    /// The chunk's decompressed NBT, or `None` if the region has no chunk
+    /// there. A chunk that is listed but can't be read is an error, never
+    /// `None`, so callers can't mistake damage for absence.
+    pub fn read(&self, x: i32, z: i32) -> Result<Option<Vec<u8>>> {
+        let location = self.locations[index(x, z)];
+        if location == 0 {
+            return Ok(None);
+        }
+        let (start, count) = split(location);
+        let mut data = vec![0; count * SECTOR];
+        let read = read_at_most(&self.file, &mut data, (start * SECTOR) as u64)?;
+        data.truncate(read);
+        let Some((&[a, b, c, d, id], rest)) = data.split_first_chunk::<5>() else {
+            return Err(Error::corrupt(format!(
+                "chunk {x} {z}: header is truncated"
+            )));
+        };
+        let length = u32::from_be_bytes([a, b, c, d]) as usize;
+        if length == 0 {
+            return Err(Error::corrupt(format!("chunk {x} {z}: stream is missing")));
+        }
+        let compression = Compression::from_id(id & !EXTERNAL_FLAG)
+            .ok_or(Error::UnknownCompression(id & !EXTERNAL_FLAG))?;
+        if id & EXTERNAL_FLAG != 0 {
+            let external = fs::read(self.external_path(x, z)).map_err(|e| {
+                Error::corrupt(format!("chunk {x} {z}: external file can't be read: {e}"))
+            })?;
+            return compression.decompress(&external).map(Some);
+        }
+        let Some(stream) = rest.get(..length - 1) else {
+            return Err(Error::corrupt(format!(
+                "chunk {x} {z}: stream is truncated"
+            )));
+        };
+        compression.decompress(stream).map(Some)
+    }
+
+    /// Stores already compressed chunk data.
+    pub fn write(&mut self, x: i32, z: i32, compression: Compression, data: &[u8]) -> Result<()> {
+        let slot = index(x, z);
+        let old = self.locations[slot];
+        let length = data.len() + 1;
+        let needed = (length + 4).div_ceil(SECTOR);
+        let external = needed >= EXTERNAL_SECTORS;
+        let external_path = self.external_path(x, z);
+        let temp = external_path.with_extension("mcc.tmp");
+
+        let (start, count) = if external {
+            // The data goes to a temporary file first and is renamed into
+            // place once the header points at the stub.
+            let mut file = File::create(&temp)?;
+            file.write_all(data)?;
+            file.sync_all()?;
+            let start = self.allocate(1);
+            let mut stub = 1u32.to_be_bytes().to_vec();
+            stub.push(compression.id() | EXTERNAL_FLAG);
+            self.file.write_all_at(&stub, (start * SECTOR) as u64)?;
+            (start, 1)
+        } else {
+            let start = self.allocate(needed);
+            let mut sectors = Vec::with_capacity(length + 4);
+            sectors.extend_from_slice(&(length as u32).to_be_bytes());
+            sectors.push(compression.id());
+            sectors.extend_from_slice(data);
+            self.file.write_all_at(&sectors, (start * SECTOR) as u64)?;
+            (start, needed)
+        };
+        self.file.sync_data()?;
+
+        self.locations[slot] = (start << 8 | count) as u32;
+        self.timestamps[slot] = now();
+        self.write_header()?;
+
+        if external {
+            fs::rename(&temp, &external_path)?;
+        } else {
+            remove_if_present(&external_path)?;
+        }
+        if old != 0 {
+            let (start, count) = split(old);
+            self.mark(start, count, false);
+        }
+        Ok(())
+    }
+
+    fn write_header(&mut self) -> Result<()> {
+        let mut header = Vec::with_capacity(HEADER_SECTORS * SECTOR);
+        for word in self.locations.iter().chain(self.timestamps.iter()) {
+            header.extend_from_slice(&word.to_be_bytes());
+        }
+        self.file.write_all_at(&header, 0)?;
+        self.file.sync_data()?;
+        Ok(())
+    }
+
+    fn external_path(&self, x: i32, z: i32) -> PathBuf {
+        self.path.with_file_name(format!("c.{x}.{z}.mcc"))
+    }
+
+    fn is_used(&self, sector: usize) -> bool {
+        self.used
+            .get(sector / 64)
+            .is_some_and(|word| word & (1 << (sector % 64)) != 0)
+    }
+
+    fn mark(&mut self, start: usize, count: usize, used: bool) {
+        let end = start + count;
+        if self.used.len() * 64 < end {
+            self.used.resize(end.div_ceil(64), 0);
+        }
+        for sector in start..end {
+            let bit = 1 << (sector % 64);
+            if used {
+                self.used[sector / 64] |= bit;
+            } else {
+                self.used[sector / 64] &= !bit;
+            }
+        }
+    }
+
+    fn allocate(&mut self, count: usize) -> usize {
+        let mut start = 0;
+        loop {
+            while self.is_used(start) {
+                start += 1;
+            }
+            let free = (start..start + count)
+                .take_while(|&s| !self.is_used(s))
+                .count();
+            if free == count {
+                self.mark(start, count, true);
+                return start;
+            }
+            start += free;
+        }
+    }
+}
+
+impl Drop for RegionFile {
+    /// Pads the file to a whole sector, as vanilla does on close.
+    fn drop(&mut self) {
+        let result = self.file.metadata().and_then(|meta| {
+            let size = meta.len();
+            let padded = size.div_ceil(SECTOR as u64) * SECTOR as u64;
+            if padded != size {
+                self.file.write_all_at(&[0], padded - 1)?;
+            }
+            self.file.sync_all()
+        });
+        if let Err(e) = result {
+            warn!(path = %self.path.display(), "closing region file: {e}");
+        }
+    }
+}
+
+fn split(location: u32) -> (usize, usize) {
+    ((location >> 8) as usize, (location & 0xFF) as usize)
+}
+
+fn now() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as u32)
+}
+
+fn read_at_most(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read_at(&mut buf[filled..], offset + filled as u64) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The region files of one folder, with a bounded number held open.
+pub struct RegionStorage {
+    dir: PathBuf,
+    compression: Compression,
+    max_open: usize,
+    /// Least recently used first.
+    open: Vec<((i32, i32), RegionFile)>,
+}
+
+impl RegionStorage {
+    /// `compression` applies to writes; reads accept every scheme.
+    pub fn new(dir: impl Into<PathBuf>, compression: Compression, max_open: usize) -> Self {
+        Self {
+            dir: dir.into(),
+            compression,
+            max_open: max_open.max(1),
+            open: Vec::new(),
+        }
+    }
+
+    /// The chunk's uncompressed NBT, or `None` if it was never saved.
+    pub fn read(&mut self, x: i32, z: i32) -> Result<Option<Vec<u8>>> {
+        match self.region(x, z, false)? {
+            Some(region) => region.read(x, z),
+            None => Ok(None),
+        }
+    }
+
+    /// Compresses and stores a chunk's uncompressed NBT.
+    pub fn write(&mut self, x: i32, z: i32, nbt: &[u8]) -> Result<()> {
+        let compression = self.compression;
+        let data = compression.compress(nbt);
+        let region = self.region(x, z, true)?.expect("created");
+        region.write(x, z, compression, &data)
+    }
+
+    /// Closes every open region file.
+    pub fn close_all(&mut self) {
+        self.open.clear();
+    }
+
+    fn region(&mut self, x: i32, z: i32, create: bool) -> Result<Option<&mut RegionFile>> {
+        let key = (x >> 5, z >> 5);
+        if let Some(i) = self.open.iter().position(|(k, _)| *k == key) {
+            let entry = self.open.remove(i);
+            self.open.push(entry);
+        } else {
+            if create {
+                fs::create_dir_all(&self.dir)?;
+            }
+            let path = self.dir.join(format!("r.{}.{}.mca", key.0, key.1));
+            let Some(region) = RegionFile::open(&path, create)? else {
+                return Ok(None);
+            };
+            if self.open.len() >= self.max_open {
+                self.open.remove(0);
+            }
+            self.open.push((key, region));
+        }
+        Ok(self.open.last_mut().map(|(_, region)| region))
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "patina-anvil"
+description = "Minecraft Java Edition Anvil storage: region files, chunk NBT and level.dat."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2.workspace = true
+lz4_flex.workspace = true
+patina-nbt.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+xxhash-rust.workspace = true
+
+[lints]
+workspace = true
