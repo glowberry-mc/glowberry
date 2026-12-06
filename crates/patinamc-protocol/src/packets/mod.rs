@@ -5,6 +5,7 @@
 //! touching this crate. Serverbound packets decode into one enum per phase;
 //! packets the server doesn't handle yet decode to an `Other` variant.
 
+pub mod block;
 pub mod commands;
 pub mod config;
 pub mod handshake;

@@ -122,3 +122,25 @@ impl Clientbound for ContainerSetContent<'_> {
         self.carried_item.encode_optional(out, StackCodec::Trusted);
     }
 }
+
+/// `set_held_slot`: selects a hotbar slot on the client, 0 to 8.
+pub struct SetHeldSlot(pub i32);
+
+impl Clientbound for SetHeldSlot {
+    const ID: i32 = clientbound::SET_HELD_SLOT;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+    }
+}
+
+/// `set_cursor_item`: the stack the player holds on the cursor in a menu.
+pub struct SetCursorItem<'a>(pub &'a ItemStack);
+
+impl Clientbound for SetCursorItem<'_> {
+    const ID: i32 = clientbound::SET_CURSOR_ITEM;
+
+    fn write(&self, out: &mut BytesMut) {
+        self.0.encode_optional(out, StackCodec::Trusted);
+    }
+}

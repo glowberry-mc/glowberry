@@ -5,6 +5,9 @@ use uuid::Uuid;
 use crate::{
     Clientbound, DecodeError, Text, WriteExt,
     packets::{
+        block::{
+            PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput, UseItem, UseItemOn,
+        },
         config::{ClientInformation, MainHand},
         inventory::{ContainerClick, SetCreativeModeSlot},
         login::{ProfileProperty, write_properties},
@@ -18,13 +21,30 @@ pub enum Serverbound {
     MovePlayer(MovePlayer),
     Chat(String),
     ChatCommand(String),
-    CommandSuggestion { id: i32, command: String },
+    CommandSuggestion {
+        id: i32,
+        command: String,
+    },
     KeepAlive(i64),
-    ChunkBatchReceived { chunks_per_tick: f32 },
+    ChunkBatchReceived {
+        chunks_per_tick: f32,
+    },
     PlayerLoaded,
     ClientInformation(ClientInformation),
     SetCreativeModeSlot(SetCreativeModeSlot),
     ContainerClick(ContainerClick),
+    /// The client changed its selected hotbar slot.
+    SetCarriedItem(i16),
+    PlayerAction(PlayerAction),
+    UseItemOn(UseItemOn),
+    UseItem(UseItem),
+    PickItemFromBlock(PickItemFromBlock),
+    PickItemFromEntity(PickItemFromEntity),
+    PlayerInput(PlayerInput),
+    /// `player_abilities`: the client started or stopped flying.
+    PlayerAbilities {
+        flying: bool,
+    },
     Other(i32),
 }
 
@@ -95,6 +115,20 @@ impl Serverbound {
                 Self::SetCreativeModeSlot(SetCreativeModeSlot::read(&mut r)?)
             }
             serverbound::CONTAINER_CLICK => Self::ContainerClick(ContainerClick::read(&mut r)?),
+            serverbound::SET_CARRIED_ITEM => Self::SetCarriedItem(r.u16()? as i16),
+            serverbound::PLAYER_ACTION => Self::PlayerAction(PlayerAction::read(&mut r)?),
+            serverbound::USE_ITEM_ON => Self::UseItemOn(UseItemOn::read(&mut r)?),
+            serverbound::USE_ITEM => Self::UseItem(UseItem::read(&mut r)?),
+            serverbound::PICK_ITEM_FROM_BLOCK => {
+                Self::PickItemFromBlock(PickItemFromBlock::read(&mut r)?)
+            }
+            serverbound::PICK_ITEM_FROM_ENTITY => {
+                Self::PickItemFromEntity(PickItemFromEntity::read(&mut r)?)
+            }
+            serverbound::PLAYER_INPUT => Self::PlayerInput(PlayerInput(r.u8()?)),
+            serverbound::PLAYER_ABILITIES => Self::PlayerAbilities {
+                flying: r.u8()? & 2 != 0,
+            },
             other => Self::Other(other),
         })
     }
