@@ -2,7 +2,7 @@
 
 use bytes::{BufMut, BytesMut};
 use patinamc_data::{BlockState, packets::play::clientbound};
-use patinamc_protocol::{Clientbound, WriteExt, packets::play::LightData};
+use patinamc_protocol::{Clientbound, WriteExt, packets::play::LightData, packets::block::BlockPos};
 
 use super::{
     palette::{Biomes, Blocks, section_index},
@@ -28,6 +28,13 @@ impl ChunkPos {
         Self {
             x: (x.floor() as i32) >> 4,
             z: (z.floor() as i32) >> 4,
+        }
+    }
+
+    pub fn of_block(pos: BlockPos) -> Self {
+        Self {
+            x: pos.x >> 4,
+            z: pos.z >> 4,
         }
     }
 }

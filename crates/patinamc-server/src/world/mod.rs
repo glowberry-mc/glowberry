@@ -28,10 +28,13 @@ use chunk::{Chunk, ChunkPos, LIGHT_HEIGHT, MIN_Y};
 use flat::FlatGenerator;
 use io::{Io, Request};
 use patinamc_anvil::{LevelData, level::Spawn};
-use patinamc_data::BlockState;
+use patinamc_data::{BlockState, block};
 use patinamc_data::{VERSION_NAME, WORLD_VERSION};
 use patinamc_nbt::Limits;
-use patinamc_protocol::{encode, packets::play::LightUpdate};
+use patinamc_protocol::{
+    encode,
+    packets::{block::BlockPos, play::LightUpdate},
+};
 use tracing::{error, info};
 
 /// Chunk positions hash with a rotate and a multiply: the light engine
@@ -179,26 +182,37 @@ impl World {
         self.light.drain(&mut Loaded(&mut self.chunks));
     }
 
+    /// A chunk that is already loaded, without asking for it to load.
+    pub fn loaded(&self, pos: ChunkPos) -> Option<&Chunk> {
+        self.chunks.get(&pos)
+    }
+
+    /// The block at a world position. Outside the world, or in a chunk that
+    /// isn't loaded, that is void air.
+    pub fn block(&self, pos: BlockPos) -> BlockState {
+        if !(MIN_Y..MIN_Y + chunk::HEIGHT).contains(&pos.y) {
+            return block::VOID_AIR;
+        }
+        self.chunks
+            .get(&ChunkPos::of_block(pos))
+            .map_or(block::VOID_AIR, |chunk| {
+                chunk.block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize)
+            })
+    }
+
     /// Sets a block and queues its light, which settles on the next tick.
     /// Returns the block that was there, or `None` if the chunk isn't loaded
-    /// or `y` is outside the world.
+    /// or the position is outside the world.
     ///
     /// Every block change in the world goes through here.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "block placing and breaking will call this")
-    )]
-    pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) -> Option<BlockState> {
-        if !(MIN_Y..MIN_Y + chunk::HEIGHT).contains(&y) {
+    pub fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
+        if !(MIN_Y..MIN_Y + chunk::HEIGHT).contains(&pos.y) {
             return None;
         }
-        let chunk = self.chunks.get_mut(&ChunkPos {
-            x: x >> 4,
-            z: z >> 4,
-        })?;
-        let old = chunk.set_block((x & 15) as usize, y, (z & 15) as usize, state);
+        let chunk = self.chunks.get_mut(&ChunkPos::of_block(pos))?;
+        let old = chunk.set_block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize, state);
         if old != state {
-            self.light.block_changed(x, y, z);
+            self.light.block_changed(pos.x, pos.y, pos.z);
         }
         Some(old)
     }
@@ -386,7 +400,7 @@ mod tests {
         // Chunks that arrived on different ticks lit into each other.
         world.light_updates(|_| true);
 
-        assert_eq!(world.set_block(5, -60, 5, block::TORCH), Some(block::AIR));
+        assert_eq!(world.set_block(BlockPos::new(5, -60, 5), block::TORCH), Some(block::AIR));
         world.tick();
         let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
         assert_eq!(center.light.level(Channel::Block, 5, -60, 5), 14);
