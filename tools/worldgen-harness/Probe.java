@@ -60,6 +60,15 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * aqfield CX CZ NAME              one of its fields, arrays printed in full
  * aqrand CX CZ X Y Z              the first long of its positional random at a block
  * ms NAME ARGS...                 calls one of the material system's own methods with int arguments
+ * column NAME X Z TOP LAYERS ARGS...  runs one of the material system's column extensions ("eroded"
+ *                                 or "frozen") with TOP as its height argument on a column described
+ *                                 by LAYERS, "BLOCK@Y" from the bottom up separated by commas (each
+ *                                 block fills up to the next), printing the blocks it sets as
+ *                                 "Y:BLOCK"; frozen takes MINSURFACE BIOME as ARGS
+ * cold BIOME X Y Z                whether a biome is cold enough to snow at a block, and whether a
+ *                                 frozen ocean iceberg melts slightly there
+ * bnoise FIELD X Z                one of the biome class's own static two dimensional noises
+ *                                 (named by field) at X Z
  * zoom SEED X Y Z                 which quart cell's biome the biome manager gives a block, for a world
  *                                 seed, as "QX QY QZ"
  * </pre>
@@ -201,6 +210,53 @@ public final class Probe {
          case "rf" -> {
             return Long.toString(state.getOrCreateRandomFactory(Identifier.parse(a[1]))
                .at(Integer.parseInt(a[2]), Integer.parseInt(a[3]), Integer.parseInt(a[4])).nextLong());
+         }
+         case "column" -> {
+            Object system = state.surfaceSystem();
+            int x = Integer.parseInt(a[2]), z = Integer.parseInt(a[3]), top = Integer.parseInt(a[4]);
+            Map<Integer, net.minecraft.world.level.block.state.BlockState> set = new java.util.TreeMap<>();
+            StringBuilder log = new StringBuilder();
+            net.minecraft.world.level.chunk.BlockColumn column = new net.minecraft.world.level.chunk.BlockColumn() {
+               public net.minecraft.world.level.block.state.BlockState getBlock(int y) {
+                  if (set.containsKey(y)) return set.get(y);
+                  net.minecraft.world.level.block.state.BlockState found = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+                  for (String layer : a[5].split(",")) {
+                     String[] parts = layer.split("@");
+                     if (Integer.parseInt(parts[1]) > y) break;
+                     found = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(Identifier.parse(parts[0])).defaultBlockState();
+                  }
+                  return found;
+               }
+               public void setBlock(int y, net.minecraft.world.level.block.state.BlockState b) {
+                  set.put(y, b);
+                  log.append(y).append(':').append(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b.getBlock()).getPath()).append(' ');
+               }
+            };
+            if (a[1].equals("eroded")) {
+               java.lang.reflect.Method m = system.getClass().getDeclaredMethod("erodedBadlandsExtension",
+                  net.minecraft.world.level.chunk.BlockColumn.class, int.class, int.class, int.class, net.minecraft.world.level.LevelHeightAccessor.class);
+               m.setAccessible(true);
+               m.invoke(system, column, x, z, top, net.minecraft.world.level.LevelHeightAccessor.create(-64, 384));
+            } else {
+               Biome biome = registries.lookupOrThrow(Registries.BIOME).getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(a[7]))).value();
+               java.lang.reflect.Method m = system.getClass().getDeclaredMethod("frozenOceanExtension",
+                  int.class, Biome.class, net.minecraft.world.level.chunk.BlockColumn.class, net.minecraft.core.BlockPos.MutableBlockPos.class, int.class, int.class, int.class);
+               m.setAccessible(true);
+               m.invoke(system, Integer.parseInt(a[6]), biome, column, new net.minecraft.core.BlockPos.MutableBlockPos(), x, z, top);
+            }
+            return log.toString().trim();
+         }
+         case "bnoise" -> {
+            java.lang.reflect.Field field = Biome.class.getDeclaredField(a[1]);
+            field.setAccessible(true);
+            Object noise = field.get(null);
+            java.lang.reflect.Method m = noise.getClass().getMethod("get", double.class, double.class);
+            return f((Float) m.invoke(noise, d(a[2]), d(a[3])));
+         }
+         case "cold" -> {
+            Biome biome = registries.lookupOrThrow(Registries.BIOME).getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(a[1]))).value();
+            net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(Integer.parseInt(a[2]), Integer.parseInt(a[3]), Integer.parseInt(a[4]));
+            return biome.coldEnoughToSnow(pos, 63) + " " + biome.shouldMeltFrozenOceanIcebergSlightly(pos, 63);
          }
          case "zoom" -> {
             // Each quart cell gets one of eight biomes by the parity of its coordinates, so the

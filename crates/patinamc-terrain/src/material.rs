@@ -231,6 +231,57 @@ impl RuleBuilder<'_, '_> {
     }
 }
 
+/// The badlands' 192 bands of terracotta, the same for every badlands in a
+/// world: lone orange bands every few blocks, runs of yellow, brown and red
+/// laid over them, then a dozen or so white bands with light grey edges.
+pub fn clay_bands(random: &mut impl Rng) -> [State; 192] {
+    let block = |name: &str| state(name).expect("terracotta");
+    let mut bands = [block("minecraft:terracotta"); 192];
+    let mut i = 0;
+    while i < 192 {
+        i += random.next_int_below(5) as usize + 1;
+        if i < 192 {
+            bands[i] = block("minecraft:orange_terracotta");
+        }
+        i += 1;
+    }
+    for (name, min_width) in [
+        ("minecraft:yellow_terracotta", 1),
+        ("minecraft:brown_terracotta", 2),
+        ("minecraft:red_terracotta", 1),
+    ] {
+        let colour = block(name);
+        let runs = random.next_int_below(10) + 6;
+        for _ in 0..runs {
+            let width = min_width + random.next_int_below(3) as usize;
+            let start = random.next_int_below(192) as usize;
+            for band in bands.iter_mut().skip(start).take(width) {
+                *band = colour;
+            }
+        }
+    }
+    let (white, grey) = (
+        block("minecraft:white_terracotta"),
+        block("minecraft:light_gray_terracotta"),
+    );
+    let whites = random.next_int_below(7) + 9;
+    let mut i = 0;
+    for _ in 0..whites {
+        if i >= 192 {
+            break;
+        }
+        bands[i] = white;
+        if i > 1 && random.next_bool() {
+            bands[i - 1] = grey;
+        }
+        if i + 1 < 192 && random.next_bool() {
+            bands[i + 1] = grey;
+        }
+        i += random.next_int_below(16) as usize + 4;
+    }
+    bands
+}
+
 /// What a column knows while its blocks are worked out.
 pub struct Column {
     pub x: i32,

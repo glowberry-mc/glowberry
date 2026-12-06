@@ -8,7 +8,9 @@ pub mod density;
 mod generator;
 mod material;
 pub mod noise;
+mod pillars;
 pub mod random;
+mod temperature;
 #[cfg(test)]
 mod test_util;
 

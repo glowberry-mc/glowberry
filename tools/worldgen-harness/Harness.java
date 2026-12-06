@@ -124,15 +124,18 @@ public final class Harness {
          case "all" -> {
             random(out);
             noise(out);
+            temperature(out);
             density(out);
             volumes(out);
             chunks(out, pickChunks());
          }
          case "random" -> random(out);
          case "noise" -> noise(out);
+         case "temperature" -> temperature(out);
          case "density" -> density(out);
          case "volumes" -> volumes(out);
          case "chunks" -> chunks(out, pickChunks());
+         case "wide" -> chunks(out, widePicks());
          case "chunk" -> chunks(out, List.of(new Pick(Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), "adhoc")));
          case "point" -> {
             RandomState state = randomState(Long.parseLong(args[2]));
@@ -255,6 +258,23 @@ public final class Harness {
       {3.0e7, 64.0, -3.0e7}, {2.0e7, -64.0, 2.5e7}, {-17.0, 0.0, 33.0}, {0.001, 1000.0, -0.001}, {4.0e7, 5.0, 4.5e7}, {12.0, 0.0, 7.0}
    };
 
+   /** Whether biomes are cold enough to snow, and whether icebergs melt, at scattered blocks. */
+   static void temperature(final Path out) throws IOException {
+      HolderLookup.RegistryLookup<Biome> biomes = registries.lookupOrThrow(Registries.BIOME);
+      String[] names = {"frozen_ocean", "deep_frozen_ocean", "plains", "taiga", "snowy_taiga", "windswept_hills", "jagged_peaks", "stony_shore", "desert"};
+      int[] heights = {-30, 63, 80, 81, 100, 130, 160, 200, 250, 319};
+      java.util.Random random = new java.util.Random(7);
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("temperature.txt")))) {
+         for (int i = 0; i < 6000; i++) {
+            String name = names[random.nextInt(names.length)];
+            Biome biome = biomes.getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.withDefaultNamespace(name))).value();
+            int x = random.nextInt(20001) - 10000, z = random.nextInt(20001) - 10000, y = heights[random.nextInt(heights.length)];
+            BlockPos pos = new BlockPos(x, y, z);
+            w.println("minecraft:" + name + " " + x + " " + y + " " + z + " : " + biome.coldEnoughToSnow(pos, 63) + " " + biome.shouldMeltFrozenOceanIcebergSlightly(pos, 63));
+         }
+      }
+   }
+
    static void noise(final Path out) throws IOException {
       try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("noise.txt")))) {
          for (long seed : new long[]{0L, 42L, -4172144997902289642L}) {
@@ -337,6 +357,56 @@ public final class Harness {
    record Pick(long seed, int x, int z, String tag) {
    }
 
+   static final String[] WANTED = {
+      "ocean", "deep_ocean", "warm_ocean", "frozen_ocean", "deep_frozen_ocean", "cold_ocean", "lukewarm_ocean", "badlands", "eroded_badlands",
+      "wooded_badlands", "frozen_peaks", "jagged_peaks", "stony_peaks", "snowy_slopes", "grove", "meadow", "swamp", "mangrove_swamp", "desert",
+      "ice_spikes", "snowy_plains", "mushroom_fields", "windswept_gravelly_hills", "windswept_hills", "windswept_savanna", "old_growth_pine_taiga",
+      "old_growth_spruce_taiga", "stony_shore", "beach", "snowy_beach", "river", "frozen_river", "jungle", "bamboo_jungle", "savanna_plateau",
+      "dripstone_caves", "lush_caves", "deep_dark", "plains", "forest", "taiga", "dark_forest", "cherry_grove", "pale_garden", "sunflower_plains"
+   };
+
+   /** One chunk per interesting biome, found by scanning the climate on a coarse grid. */
+   static List<Pick> biomePicks(final long seed) {
+      RandomState state = randomState(seed);
+      BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(state);
+      Map<String, Pick> found = new LinkedHashMap<>();
+      Set<String> want = new HashSet<>(List.of(WANTED));
+      outer:
+      for (int radius = 0; radius <= 160; radius++) {
+         for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+               if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
+               int cx = dx * 6, cz = dz * 6;
+               for (int qy : new int[]{QuartPos.fromBlock(70), QuartPos.fromBlock(-30), QuartPos.fromBlock(120)}) {
+                  Holder<Biome> biome = resolver.getNoiseBiome(QuartPos.fromBlock(cx * 16 + 8), qy, QuartPos.fromBlock(cz * 16 + 8));
+                  String name = biome.unwrapKey().orElseThrow().identifier().getPath();
+                  if (want.contains(name) && !found.containsKey(name)) {
+                     found.put(name, new Pick(seed, cx, cz, name));
+                     if (found.size() == want.size()) break outer;
+                  }
+               }
+            }
+         }
+      }
+      System.err.println("seed " + seed + " found " + found.keySet());
+      return new ArrayList<>(found.values());
+   }
+
+   /** A wider sweep for occasional runs: more seeds, extreme ones included, and far chunks. */
+   static List<Pick> widePicks() {
+      List<Pick> picks = new ArrayList<>();
+      int[][] fixed = {{0, 0}, {-1, -1}, {1874999, 1874999}, {-1875000, -1875000}, {62500, -62500}};
+      for (long seed : new long[]{1L, -1L, 1234567890123456789L, -2401053089416384318L, Long.MIN_VALUE, Long.MAX_VALUE}) {
+         for (int[] c : fixed) picks.add(new Pick(seed, c[0], c[1], "fixed"));
+         java.util.Random random = new java.util.Random(seed);
+         for (int i = 0; i < 6; i++) {
+            picks.add(new Pick(seed, random.nextInt(2_000_001) - 1_000_000, random.nextInt(2_000_001) - 1_000_000, "far"));
+         }
+      }
+      for (long seed : new long[]{1L, -1L}) picks.addAll(biomePicks(seed));
+      return picks;
+   }
+
    static List<Pick> pickChunks() {
       List<Pick> picks = new ArrayList<>();
       int[][] fixed = {
@@ -346,39 +416,7 @@ public final class Harness {
       for (long seed : new long[]{0L, 42L, -4172144997902289642L, 8091867987493326313L}) {
          for (int[] c : fixed) picks.add(new Pick(seed, c[0], c[1], "fixed"));
       }
-      // One chunk per interesting biome, found by scanning the climate on a coarse grid.
-      String[] wanted = {
-         "ocean", "deep_ocean", "warm_ocean", "frozen_ocean", "deep_frozen_ocean", "cold_ocean", "lukewarm_ocean", "badlands", "eroded_badlands",
-         "wooded_badlands", "frozen_peaks", "jagged_peaks", "stony_peaks", "snowy_slopes", "grove", "meadow", "swamp", "mangrove_swamp", "desert",
-         "ice_spikes", "snowy_plains", "mushroom_fields", "windswept_gravelly_hills", "windswept_hills", "windswept_savanna", "old_growth_pine_taiga",
-         "old_growth_spruce_taiga", "stony_shore", "beach", "snowy_beach", "river", "frozen_river", "jungle", "bamboo_jungle", "savanna_plateau",
-         "dripstone_caves", "lush_caves", "deep_dark", "plains", "forest", "taiga", "dark_forest", "cherry_grove", "pale_garden", "sunflower_plains"
-      };
-      for (long seed : new long[]{42L, -4172144997902289642L}) {
-         RandomState state = randomState(seed);
-         BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(state);
-         Map<String, Pick> found = new LinkedHashMap<>();
-         Set<String> want = new HashSet<>(List.of(wanted));
-         outer:
-         for (int radius = 0; radius <= 160; radius++) {
-            for (int dx = -radius; dx <= radius; dx++) {
-               for (int dz = -radius; dz <= radius; dz++) {
-                  if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
-                  int cx = dx * 6, cz = dz * 6;
-                  for (int qy : new int[]{QuartPos.fromBlock(70), QuartPos.fromBlock(-30), QuartPos.fromBlock(120)}) {
-                     Holder<Biome> biome = resolver.getNoiseBiome(QuartPos.fromBlock(cx * 16 + 8), qy, QuartPos.fromBlock(cz * 16 + 8));
-                     String name = biome.unwrapKey().orElseThrow().identifier().getPath();
-                     if (want.contains(name) && !found.containsKey(name)) {
-                        found.put(name, new Pick(seed, cx, cz, name));
-                        if (found.size() == want.size()) break outer;
-                     }
-                  }
-               }
-            }
-         }
-         picks.addAll(found.values());
-         System.err.println("seed " + seed + " found " + found.keySet());
-      }
+      for (long seed : new long[]{42L, -4172144997902289642L}) picks.addAll(biomePicks(seed));
       return picks;
    }
 

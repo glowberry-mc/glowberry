@@ -5,7 +5,9 @@ use serde_json::Value;
 use crate::{
     biome::{ChunkBiomes, zoom_seed},
     density::{Builder, Graph, Lattices, Mode, NodeId},
-    material::{Column, Here, Rule, RuleBuilder, State, World},
+    material::{Column, Here, Rule, RuleBuilder, State, World, clay_bands},
+    pillars::{ColumnBlocks, PillarBlocks, PillarNoises},
+    temperature::Temperature,
 };
 
 /// The overworld's height: 384 blocks from y -64.
@@ -48,7 +50,7 @@ struct Router {
     default_block: u16,
     default_fluid: u16,
     lava: u16,
-    terracotta: u16,
+    pillars: PillarBlocks,
 }
 
     fn of(settings: &Value) -> Self {
@@ -58,11 +60,17 @@ struct Router {
                 .default_state()
                 .id()
         };
+        let default_block = state(settings["default_block"].as_str().unwrap());
         Self {
-            default_block: state(settings["default_block"].as_str().unwrap()),
+            default_block,
             default_fluid: state(settings["default_fluid"].as_str().unwrap()),
             lava: state("minecraft:lava"),
-            terracotta: state("minecraft:terracotta"),
+            pillars: PillarBlocks {
+                stone: default_block,
+                water: state("minecraft:water"),
+                packed_ice: state("minecraft:packed_ice"),
+                snow: state("minecraft:snow_block"),
+            },
         }
     }
 }
@@ -79,11 +87,19 @@ pub struct Generator {
     biomes: &'static BiomeSearch,
     /// Biome registry ids by index into [`climate::NAMES`].
     biome_ids: Box<[u16]>,
-    /// Per biome registry id, its base temperature.
-    temperatures: Box<[f32]>,
+    /// Per biome registry id, its base temperature and whether it has the
+    /// frozen temperature modifier.
+    climates: Box<[(f32, bool)]>,
+    temperature: Temperature,
+    pillars: PillarNoises,
+    /// Registry ids of the biomes that grow pillars and icebergs.
+    eroded_badlands: u16,
+    frozen_oceans: [u16; 2],
     material: Rule,
     surface_noise: u32,
     secondary_noise: u32,
+    bands: [State; 192],
+    band_offset_noise: u32,
 }
 
 /// Per-thread working memory for generating chunks.
@@ -93,6 +109,7 @@ pub struct Scratch {}
 /// How far [`Generator::generate_until`] goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
+    #[cfg(test)]
     Filled,
     Surface,
 }
@@ -148,17 +165,26 @@ impl Generator {
         .unwrap_or_else(|e| panic!("material rule: {e}"));
         let surface_noise = builder.noise("minecraft:surface").unwrap();
         let secondary_noise = builder.noise("minecraft:surface_secondary").unwrap();
+        let band_offset_noise = builder.noise("minecraft:clay_bands_offset").unwrap();
         let registry = patinamc_data::SyncedRegistry::get("minecraft:worldgen/biome")
             .expect("the biome registry");
         let biome_ids = climate::NAMES
             .iter()
             .map(|name| registry.id_of(name).expect("a known biome") as u16)
             .collect();
-        let temperatures = registry
+        let climates = registry
             .entries
             .iter()
-            .map(|name| blob["biome"][*name]["temperature"].as_f64().unwrap_or(0.5) as f32)
+            .map(|name| {
+                let biome = &blob["biome"][*name];
+                (
+                    biome["temperature"].as_f64().unwrap_or(0.5) as f32,
+                    biome["temperature_modifier"] == "frozen",
+                )
+            })
             .collect();
+        let biome = |name: &str| registry.id_of(name).expect("a known biome") as u16;
+        let pillars = PillarNoises::new(&mut builder);
         Self {
             graph: builder.finish(),
             router: Router {
@@ -172,10 +198,19 @@ impl Generator {
             zoom_seed: zoom_seed(seed),
             biomes: BiomeSearch::get(),
             biome_ids,
-            temperatures,
+            climates,
+            temperature: Temperature::new(),
+            pillars,
+            eroded_badlands: biome("minecraft:eroded_badlands"),
+            frozen_oceans: [
+                biome("minecraft:frozen_ocean"),
+                biome("minecraft:deep_frozen_ocean"),
+            ],
             material,
             surface_noise,
             secondary_noise,
+            bands: clay_bands(&mut random.from_name("minecraft:clay_bands")),
+            band_offset_noise,
         }
     }
 
@@ -197,6 +232,12 @@ impl Generator {
     /// could have changed it.
     pub(crate) fn biome_entry_alone(&self, [qx, qyi, qz]: [i32; 3]) -> (u16, bool) {
         self.biomes.nearest_alone(&climate)
+    }
+
+    /// A biome's temperature at a block, by registry id.
+    fn temperature_of(&self, biome: u16, p: [i32; 3]) -> f32 {
+        let (base, frozen) = self.climates[usize::from(biome)];
+        self.temperature.at(base, frozen, p, self.sea_level)
     }
 
     pub fn generate(&self, chunk_x: i32, chunk_z: i32) -> Chunk {
@@ -269,7 +310,8 @@ impl Generator {
     }
 
     /// Runs the material rules down each column, turning stone into
-    /// bedrock, deepslate, ores and each biome's surface.
+    /// bedrock, deepslate, ores and each biome's surface, and raises
+    /// badlands pillars and icebergs.
     fn surface(
         &self,
         sections: &mut [Section],
@@ -283,38 +325,49 @@ impl Generator {
             biomes,
             lattices,
         };
-        let get = |sections: &[Section], x: usize, y: i32, z: usize| {
-            let i = (y - MIN_Y) as usize;
-            sections[i >> 4].blocks[((i & 15) * 16 + z) * 16 + x]
-        };
+        let noises = &self.graph.noises;
         // The top of each column: one above its highest block that isn't air.
+        // Pillars and icebergs raise it as they go up, and later columns see
+        // that when they judge how steep they are.
         let mut heights = [MIN_Y; 256];
         for (i, height) in heights.iter_mut().enumerate() {
-            let (lx, lz) = (i & 15, i >> 4);
-            if let Some(y) = (MIN_Y..MIN_Y + HEIGHT)
-                .rev()
-                .find(|&y| get(sections, lx, y, lz) != 0)
-            {
+            let column = SectionColumn::new(sections, i & 15, i >> 4, 0);
+            if let Some(y) = (MIN_Y..MIN_Y + HEIGHT).rev().find(|&y| column.get(y) != 0) {
                 *height = y + 1;
             }
         }
-        let height = |lx: i32, lz: i32| heights[(lz.clamp(0, 15) * 16 + lx.clamp(0, 15)) as usize];
         for lz in 0..16 {
             for lx in 0..16 {
                 let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
+                let index = lz * 16 + lx;
+                let mut column = SectionColumn::new(sections, lx, lz, self.blocks.default_block);
+                let height = heights[index];
+                let biome = world.biome(x, height, z);
+                if biome == self.eroded_badlands {
+                    heights[index] = self.pillars.badlands(
+                        noises,
+                        &self.blocks.pillars,
+                        &mut column,
+                        x,
+                        z,
+                        height,
+                    );
+                }
+                let height =
+                    |lx: i32, lz: i32| heights[(lz.clamp(0, 15) * 16 + lx.clamp(0, 15)) as usize];
                 // Steep where the ground rises four or more blocks across the
                 // column southward or westward: north and east facing slopes.
                 let (ilx, ilz) = (lx as i32, lz as i32);
                 let steep = height(ilx, ilz + 1) - height(ilx, ilz - 1) >= 4
                     || height(ilx - 1, ilz) - height(ilx + 1, ilz) >= 4;
-                let noise = |id: u32| &self.graph.noises[id as usize];
+                let noise = |id: u32| &noises[id as usize];
                 let surface_depth =
                     (f64::from(noise(self.surface_noise).sample(f64::from(x), 0.0, f64::from(z)))
                         * 2.75
                         + 3.0
                         + self.random.at(x, 0, z).next_double() * 0.25)
                         .floor() as i32;
-                let column = Column {
+                let info = Column {
                     x,
                     z,
                     surface_depth,
@@ -331,52 +384,108 @@ impl Generator {
                         - 8,
                     steep,
                 };
-                let mut stone_above = 0;
-                let mut water = None;
-                let mut below_until = i32::MAX;
-                let mut stone_below = 0;
-                for y in (MIN_Y..MIN_Y + HEIGHT).rev() {
-                    let block = get(sections, lx, y, lz);
-                    if block == 0 {
-                        stone_above = 0;
-                        water = None;
-                        continue;
-                    }
-                    if block == self.blocks.default_fluid || block == self.blocks.lava {
-                        if water.is_none() {
-                            water = Some(y + 1);
-                        }
-                        continue;
-                    }
-                    stone_above += 1;
-                    if y < below_until || below_until == i32::MAX {
-                        // Find the bottom of this run of solid blocks.
-                        let mut bottom = y;
-                        while bottom > MIN_Y {
-                            let b = get(sections, lx, bottom - 1, lz);
-                            if b == 0 || b == self.blocks.default_fluid || b == self.blocks.lava {
-                                break;
-                            }
-                            bottom -= 1;
-                        }
-                        below_until = bottom;
-                        stone_below = bottom;
-                    }
-                    if block != self.blocks.default_block {
-                        continue;
-                    }
-                    let here = Here {
-                        y,
-                        stone_above,
-                        stone_below: y - stone_below + 1,
-                        water,
-                    };
-                    if let Some(state) = self.material.apply(&mut world, &column, &here) {
-                        let i = (y - MIN_Y) as usize;
-                        sections[i >> 4].blocks[((i & 15) * 16 + lz) * 16 + lx] = state;
-                    }
+                self.apply_rules(&mut world, &mut column, &info);
+                if self.frozen_oceans.contains(&biome) {
+                    let height = heights[index];
+                    let melts =
+                        Temperature::melts(self.temperature_of(biome, [x, self.sea_level, z]));
+                    heights[index] = self.pillars.iceberg(
+                        noises,
+                        &self.blocks.pillars,
+                        self.random,
+                        &mut column,
+                        [x, z],
+                        height,
+                        info.min_surface,
+                        self.sea_level,
+                        melts,
+                    );
                 }
             }
+        }
+    }
+
+    /// Runs the material rules down one column, top to bottom.
+    fn apply_rules(&self, world: &mut Surface<'_>, column: &mut SectionColumn, info: &Column) {
+        let fluid = |b: u16| b == self.blocks.default_fluid || b == self.blocks.lava;
+        let mut stone_above = 0;
+        let mut water = None;
+        let mut stone_below = None;
+        for y in (MIN_Y..MIN_Y + HEIGHT).rev() {
+            let block = column.get(y);
+            if block == 0 {
+                stone_above = 0;
+                water = None;
+                continue;
+            }
+            if fluid(block) {
+                if water.is_none() {
+                    water = Some(y + 1);
+                }
+                continue;
+            }
+            stone_above += 1;
+            let bottom = *stone_below.get_or_insert_with(|| {
+                // The bottom of this run of solid blocks.
+                let mut bottom = y;
+                while bottom > MIN_Y && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b)) {
+                    bottom -= 1;
+                }
+                bottom
+            });
+            if y == bottom {
+                stone_below = None;
+            }
+            if block != self.blocks.default_block {
+                continue;
+            }
+            let here = Here {
+                y,
+                stone_above,
+                stone_below: y - bottom + 1,
+                water,
+            };
+            if let Some(state) = self.material.apply(world, info, &here) {
+                column.set(y, state);
+            }
+        }
+    }
+}
+
+/// One column of a chunk's sections.
+struct SectionColumn<'a> {
+    sections: &'a mut [Section],
+    index: usize,
+    /// What lies outside the world, so a search down stops there.
+    outside: State,
+}
+
+impl<'a> SectionColumn<'a> {
+    fn new(sections: &'a mut [Section], lx: usize, lz: usize, outside: State) -> Self {
+        Self {
+            sections,
+            index: lz * 16 + lx,
+            outside,
+        }
+    }
+
+    fn slot(&self, y: i32) -> Option<(usize, usize)> {
+        let i = usize::try_from(y - MIN_Y)
+            .ok()
+            .filter(|&i| i < HEIGHT as usize)?;
+        Some((i >> 4, (i & 15) * 256 + self.index))
+    }
+}
+
+impl ColumnBlocks for SectionColumn<'_> {
+    fn get(&self, y: i32) -> State {
+        self.slot(y)
+            .map_or(self.outside, |(s, i)| self.sections[s].blocks[i])
+    }
+
+    fn set(&mut self, y: i32, state: State) {
+        if let Some((s, i)) = self.slot(y) {
+            self.sections[s].blocks[i] = state;
         }
     }
 }
@@ -403,11 +512,15 @@ impl World for Surface<'_> {
 
     fn cold(&mut self, x: i32, y: i32, z: i32) -> bool {
         let biome = self.biome(x, y, z);
-        self.generator.temperatures[usize::from(biome)] < 0.15
+        Temperature::cold(self.generator.temperature_of(biome, [x, y, z]))
     }
 
-    fn band(&self, _x: i32, _y: i32, _z: i32) -> State {
-        self.generator.blocks.terracotta
+    fn band(&self, x: i32, y: i32, z: i32) -> State {
+        let g = self.generator;
+        let noise = &g.graph.noises[g.band_offset_noise as usize];
+        let offset =
+            (f64::from(noise.sample(f64::from(x), 0.0, f64::from(z))) * 4.0 + 0.5).floor() as i32;
+        g.bands[(y + offset).rem_euclid(192) as usize]
     }
 
         self.generator.ore_random
@@ -474,8 +587,8 @@ mod tests {
                             e.0 += 1;
                             if e.1.is_empty() {
                                 e.1 = format!(
-                                    "{} {} {} at {x} {y} {z}",
-                                    reference.seed, reference.x, reference.z
+                                    "{} {} {} ({}) at {x} {y} {z}",
+                                    reference.seed, reference.x, reference.z, reference.tag
                                 );
                             }
                         }

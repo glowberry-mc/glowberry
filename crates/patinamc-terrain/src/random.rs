@@ -24,7 +24,7 @@ pub mod hash {
             message.push(0);
         }
         message.extend_from_slice(&((bytes.len() as u64) * 8).to_le_bytes());
-        for block in message.chunks_exact(64) {
+        for block in message.as_chunks::<64>().0 {
             let words: [u32; 16] = std::array::from_fn(|i| {
                 u32::from_le_bytes(block[i * 4..i * 4 + 4].try_into().unwrap())
             });
@@ -81,7 +81,7 @@ pub mod hash {
             message.push(0);
         }
         message.extend_from_slice(&((bytes.len() as u64) * 8).to_be_bytes());
-        for block in message.chunks_exact(64) {
+        for block in message.as_chunks::<64>().0 {
             let mut w = [0u32; 64];
             for i in 0..16 {
                 w[i] = u32::from_be_bytes(block[i * 4..i * 4 + 4].try_into().unwrap());

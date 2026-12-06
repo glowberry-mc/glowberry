@@ -140,6 +140,7 @@ impl Gradient {
     }
 }
 
+
 /// Keeps a coordinate within 2^25 of the origin, where doubles still have
 /// fractional precision to spare. Vanilla does the same before sampling each
 /// octave, so far coordinates repeat rather than degrade.

@@ -568,8 +568,8 @@ impl<'a> Builder<'a> {
                 let second = self.build(field("second")?)?;
                 // A constant alpha of 0 or 1 picks a side outright.
                 match self.constant(alpha) {
-                    Some(a) if a == 0.0 => return Ok(first),
-                    Some(a) if a == 1.0 => return Ok(second),
+                    Some(0.0) => return Ok(first),
+                    Some(1.0) => return Ok(second),
                     _ => Node::Lerp {
                         alpha,
                         first,
@@ -987,8 +987,10 @@ pub(crate) mod tests {
             let graph = builder.finish();
             let bytes = std::fs::read(dir.join(file)).unwrap();
             let values: Vec<u32> = bytes
-                .chunks_exact(4)
-                .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_be_bytes(*b))
                 .collect();
             let mut wrong = 0;
             let mut first = None;
