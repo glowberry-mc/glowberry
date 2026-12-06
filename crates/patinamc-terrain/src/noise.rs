@@ -82,9 +82,36 @@ impl Gradient {
         )
     }
 
+    /// The noise with its y axis smeared: the gradients see y snapped down
+    /// to a multiple of `y_step` (after capping it at `y_cap` when that is
+    /// non-negative), while the fade still follows the true y.
+    pub fn sample_smeared(&self, x: f64, y: f64, z: f64, y_step: f64, y_cap: f64) -> f32 {
+        let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
+        let (fx, fy, fz) = (x.floor(), y.floor(), z.floor());
+        let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
+        let ty = y - fy;
+        let snap = if y_step == 0.0 {
+            0.0
+        } else {
+            let capped = if y_cap >= 0.0 && y_cap < ty { y_cap } else { ty };
+            (capped / y_step + 1.0e-7).floor() * y_step
+        };
+        self.sample_cell_fade(
+            [ix, iy, iz],
+            [(x - fx) as f32, (ty - snap) as f32, (z - fz) as f32],
+            ty as f32,
+        )
+    }
+
     /// The noise at an offset `t` within the lattice cell `cell`.
     #[inline(always)]
-    fn sample_cell(&self, [ix, iy, iz]: [i32; 3], [x, y, z]: [f32; 3]) -> f32 {
+    fn sample_cell(&self, cell: [i32; 3], t: [f32; 3]) -> f32 {
+        self.sample_cell_fade(cell, t, t[1])
+    }
+
+    /// As `sample_cell`, fading along y by `fade_y` rather than `t`'s y.
+    #[inline(always)]
+    fn sample_cell_fade(&self, [ix, iy, iz]: [i32; 3], [x, y, z]: [f32; 3], fade_y: f32) -> f32 {
         let a = i32::from(self.hash(ix));
         let b = i32::from(self.hash(ix + 1));
         let aa = i32::from(self.hash(a + iy));
@@ -100,7 +127,7 @@ impl Gradient {
         let d101 = dot(self.hash(ba + iz + 1), x1, y, z1);
         let d011 = dot(self.hash(ab + iz + 1), x, y1, z1);
         let d111 = dot(self.hash(bb + iz + 1), x1, y1, z1);
-        let (u, v, w) = (fade(x), fade(y), fade(z));
+        let (u, v, w) = (fade(x), fade(fade_y), fade(z));
         lerp(
             w,
             lerp(v, lerp(u, d000, d100), lerp(u, d010, d110)),
