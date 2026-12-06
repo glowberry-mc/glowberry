@@ -12,11 +12,10 @@
 //! - Last, leaves get their distance from a log, layer by layer outwards
 //!   from the logs and the soil below them. Each layer is a Java hash set
 //!   walked in its own order, and a leaf reached twice keeps the later,
-//!   larger distance, so leaves next to a log can end up at 2. Vanilla
-//!   saves exactly that, so we walk the same way. Where a tree's walk
-//!   reaches leaves of a tree placed before it, vanilla does something we
-//!   haven't matched; we leave those leaves alone, which is right for most
-//!   of them. Only the hidden `distance` property differs.
+//!   larger distance, so leaves next to a log can end up at 2. The walk
+//!   takes in other trees' logs and leaves inside the tree's box, and goes
+//!   back a layer whenever it finds one nearer a log. Vanilla saves
+//!   exactly what this walk gives, so we walk the same way.
 
 use std::sync::OnceLock;
 
@@ -155,7 +154,7 @@ struct Growth<'a, L> {
     sources: JavaSet,
     /// The logs alone, which decorators work along.
     logs: JavaSet,
-    /// Where this tree put leaves: the only blocks the distance pass changes.
+    /// Where this tree put leaves, so each is listed once below.
     leaves: std::collections::HashSet<[i32; 3]>,
     /// The same, in the order they were placed, for decorators.
     placed_leaves: Vec<[i32; 3]>,
@@ -203,14 +202,23 @@ struct Growth<'a, L> {
         self.sources.insert(pos);
     }
 
-    /// A log, if the tree may grow there.
-    fn log(&mut self, random: &mut FeatureRandom, tree: &Tree, pos: [i32; 3]) -> bool {
+    /// A log, if the tree may grow there, turned along `axis` if given.
+    fn log(
+        &mut self,
+        random: &mut FeatureRandom,
+        tree: &Tree,
+        pos: [i32; 3],
+        axis: Option<&str>,
+    ) -> bool {
         if !replaceable(self.get(pos)) {
             return false;
         }
-        let Some(state) = tree.trunk_state.pick(self.level, random, pos) else {
+        let Some(mut state) = tree.trunk_state.pick(self.level, random, pos) else {
             return false;
         };
+        if let Some(axis) = axis {
+            state = state.with_str("axis", axis).unwrap_or(state);
+        }
         self.set(pos, state);
         self.sources.insert(pos);
         self.logs.insert(pos);
@@ -236,33 +244,54 @@ struct Growth<'a, L> {
     }
 
     /// Gives leaves their distance from the logs, as vanilla's walk does.
+    /// It walks one layer at a time, each a Java hash set, taking the first
+    /// position left in the layer. A neighbour joins the next layer, unless
+    /// it is a log (any log) or leaves that already have a smaller distance:
+    /// then it joins the layer for that distance and the walk goes back
+    /// there at once, so the rest of the current leaf's neighbours count
+    /// from it too. Leaves of other trees are walked like this tree's.
     fn set_distances(&mut self) {
         let (low, high) = (self.low, self.high);
         let inside = |p: [i32; 3]| (0..3).all(|i| (low[i]..=high[i]).contains(&p[i]));
         let mut seen = std::collections::HashSet::new();
-        let mut layer = std::mem::take(&mut self.sources);
-        for distance in 0..7 {
-            let mut next = JavaSet::default();
-            for pos in layer.iter() {
-                if distance > 0 {
-                    let state = self.get(pos);
-                    if let Some(state) = state.with_str("distance", &distance.to_string()) {
-                        self.level.set_block(pos[0], pos[1], pos[2], state);
-                    }
-                }
-                seen.insert(pos);
-                for [dx, dy, dz] in NEIGHBOURS {
-                    let near = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
-                    if inside(near)
-                        && !seen.contains(&near)
-                        && self.leaves.contains(&near)
-                        && is_leaves(self.get(near))
-                    {
-                        next.insert(near);
-                    }
+        let mut layers: [JavaSet; 7] = Default::default();
+        layers[0] = std::mem::take(&mut self.sources);
+        let mut distance = 0;
+        while distance < layers.len() {
+            if layers[distance].len == 0 {
+                distance += 1;
+                continue;
+            }
+            let pos = layers[distance].pop_first();
+            if distance > 0 {
+                let state = self.get(pos);
+                if let Some(state) = state.with_str("distance", &distance.to_string()) {
+                    self.level.set_block(pos[0], pos[1], pos[2], state);
                 }
             }
-            layer = next;
+            seen.insert(pos);
+            for [dx, dy, dz] in NEIGHBOURS {
+                let near = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+                if !inside(near) || seen.contains(&near) {
+                    continue;
+                }
+                let state = self.get(near);
+                let known = if is_log(state) {
+                    0
+                } else if is_leaves(state) {
+                    state
+                        .get_str("distance")
+                        .and_then(|d| d.parse().ok())
+                        .unwrap_or(7)
+                } else {
+                    continue;
+                };
+                let layer = known.min(distance + 1);
+                distance = distance.min(layer);
+                if let Some(layer) = layers.get_mut(layer) {
+                    layer.insert(near);
+                }
+            }
         }
     }
 }
@@ -317,6 +346,18 @@ impl JavaSet {
     fn iter(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
         self.buckets.iter().flatten().copied()
     }
+
+    /// Takes out the first position in iteration order. The set must not
+    /// be empty.
+    fn pop_first(&mut self) -> [i32; 3] {
+        let bucket = self
+            .buckets
+            .iter_mut()
+            .find(|b| !b.is_empty())
+            .expect("not empty");
+        self.len -= 1;
+        bucket.remove(0)
+    }
 }
 
 /// Where foliage grows: a point near the trunk's top, how much wider or
@@ -341,6 +382,13 @@ enum Trunk {
         a: i32,
         b: i32,
     },
+    /// A tall trunk with branches out to clusters of leaves around a
+    /// rounded crown.
+    Fancy {
+        base: i32,
+        a: i32,
+        b: i32,
+    },
     Unsupported,
 }
 
@@ -355,15 +403,16 @@ impl Trunk {
         match json["type"].as_str().expect("a trunk placer type") {
             "minecraft:straight_trunk_placer" => Self::Straight { base, a, b },
             "minecraft:dark_oak_trunk_placer" => Self::DarkOak { base, a, b },
+            "minecraft:fancy_trunk_placer" => Self::Fancy { base, a, b },
             _ => Self::Unsupported,
         }
     }
 
     fn height(&self, random: &mut FeatureRandom) -> i32 {
         match self {
-            Self::Straight { base, a, b } | Self::DarkOak { base, a, b } => {
-                base + random.below(a + 1) + random.below(b + 1)
-            }
+            Self::Straight { base, a, b }
+            | Self::DarkOak { base, a, b }
+            | Self::Fancy { base, a, b } => base + random.below(a + 1) + random.below(b + 1),
             Self::Unsupported => 0,
         }
     }
@@ -379,7 +428,7 @@ impl Trunk {
             Self::Straight { .. } => {
                 growth.soil(random, tree, [x, y - 1, z]);
                 for dy in 0..height {
-                    growth.log(random, tree, [x, y + dy, z]);
+                    growth.log(random, tree, [x, y + dy, z], None);
                 }
                 vec![Attachment {
                     pos: [x, y + height, z],
@@ -405,7 +454,7 @@ impl Trunk {
                     }
                     if air_or_leaves(growth.get([cx, y + dy, cz])) {
                         for [dx, dz] in square {
-                            growth.log(random, tree, [cx + dx, y + dy, cz + dz]);
+                            growth.log(random, tree, [cx + dx, y + dy, cz + dz], None);
                         }
                     }
                 }
@@ -421,7 +470,7 @@ impl Trunk {
                         }
                         let length = random.below(3) + 2;
                         for i in 0..length {
-                            growth.log(random, tree, [x + bx, y + height - 2 - i, z + bz]);
+                            growth.log(random, tree, [x + bx, y + height - 2 - i, z + bz], None);
                         }
                         attachments.push(Attachment {
                             pos: [x + bx, y + height - 1, z + bz],
@@ -432,9 +481,102 @@ impl Trunk {
                 }
                 attachments
             }
+            Self::Fancy { .. } => fancy(growth, random, [x, y, z], height, tree),
             Self::Unsupported => Vec::new(),
         }
     }
+}
+
+/// The fancy trunk, measured with `tools/feature-probe place`. The crown is
+/// a sphere-like shape `height + 2` tall. Each layer from six below its top
+/// down to three tenths of the way up gets one cluster of leaves, at a
+/// random angle and a random distance out to half the crown's width there.
+/// A cluster needs a free column for its leaves and a free line back to the
+/// trunk. Its branch leaves the trunk at most 0.618 of the way up, lower
+/// the further out the cluster is. Clusters whose branch would leave below
+/// a fifth of the way up are dropped. A cluster over the trunk, five below
+/// the top of the crown, always comes first.
+    growth: &mut Growth<'_, L>,
+    random: &mut FeatureRandom,
+    [x, y, z]: [i32; 3],
+    height: i32,
+    tree: &Tree,
+) -> Vec<Attachment> {
+    growth.soil(random, tree, [x, y - 1, z]);
+    let crown = height + 2;
+    let crown_f = f64::from(crown);
+    let trunk_top = y + (crown_f * 0.618) as i32;
+    let half = crown_f / 2.0;
+    // Each cluster with the height its branch leaves the trunk.
+    let mut clusters = vec![([x, y + crown - 5, z], trunk_top)];
+    for dy in (0..=crown - 6).rev() {
+        if f64::from(dy + 1) < crown_f * 0.3 {
+            continue;
+        }
+        let across = half - f64::from(dy + 1);
+        let width = (half * half - across * across).sqrt() * 0.5;
+        let out = width * (f64::from(random.next_f32()) + 0.328);
+        let angle = f64::from(random.next_f32()) * std::f64::consts::TAU;
+        let node = [
+            x + (out * angle.sin() + 0.5).floor() as i32,
+            y + dy,
+            z + (out * angle.cos() + 0.5).floor() as i32,
+        ];
+        let free = |p: [i32; 3]| {
+            let state = growth.get(p);
+            replaceable(state) || is_log(state)
+        };
+        if !line(node, [node[0], node[1] + 5, node[2]]).all(free) {
+            continue;
+        }
+        let reach = f64::from((node[0] - x).pow(2) + (node[2] - z).pow(2)).sqrt();
+        let base_y = ((f64::from(node[1]) - reach * 0.381).floor() as i32).min(trunk_top);
+        if line([x, base_y, z], node).all(free) {
+            clusters.push((node, base_y));
+        }
+    }
+    for dy in 0..=trunk_top - y {
+        growth.log(random, tree, [x, y + dy, z], None);
+    }
+    // Clusters too low for a branch get no leaves either.
+    clusters.retain(|&(_, base_y)| f64::from(base_y - y) >= crown_f * 0.2);
+    for &(node, base_y) in &clusters {
+        let base = [x, base_y, z];
+        for p in line(base, node) {
+            let (dx, dz) = ((p[0] - x).abs(), (p[2] - z).abs());
+            let axis = match dx.max(dz) {
+                0 => "y",
+                most if most == dx => "x",
+                _ => "z",
+            };
+            growth.log(random, tree, p, Some(axis));
+        }
+    }
+    clusters
+        .into_iter()
+        .map(|(pos, _)| Attachment {
+            pos,
+            radius_offset: 0,
+            double: false,
+        })
+        .collect()
+}
+
+/// The blocks on a straight line from `from` to `to`, both included, one
+/// per step along the longest axis.
+fn line(from: [i32; 3], to: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
+    let delta = [0, 1, 2].map(|i| to[i] - from[i]);
+    let steps = delta.iter().map(|d| d.abs()).max().unwrap_or(0);
+    (0..=steps).map(move |i| {
+        [0, 1, 2].map(|k| {
+            let along = if steps == 0 {
+                0.0
+            } else {
+                f64::from(delta[k]) * f64::from(i) / f64::from(steps)
+            };
+            from[k] + (along + 0.5).floor() as i32
+        })
+    })
 }
 
 /// North, east, south, west as x and z steps: the order a random
@@ -476,6 +618,12 @@ enum Foliage {
         radius: IntProvider,
         offset: IntProvider,
     },
+    /// Round layers, one wider in the middle than at the top and bottom.
+    Fancy {
+        radius: IntProvider,
+        offset: IntProvider,
+        height: i32,
+    },
     Unsupported,
 }
 
@@ -497,6 +645,11 @@ impl Foliage {
                 radius: int("radius"),
                 offset: int("offset"),
             },
+            "minecraft:fancy_foliage_placer" => Self::Fancy {
+                radius: int("radius"),
+                offset: int("offset"),
+                height: json["height"].as_i64().expect("a height") as i32,
+            },
             "minecraft:pine_foliage_placer" => Self::Pine {
                 radius: int("radius"),
                 offset: int("offset"),
@@ -508,7 +661,7 @@ impl Foliage {
 
     fn height(&self, random: &mut FeatureRandom, trunk: i32) -> i32 {
         match self {
-            Self::Blob { height, .. } => *height,
+            Self::Blob { height, .. } | Self::Fancy { height, .. } => *height,
             Self::Spruce { trunk_height, .. } => (trunk - trunk_height.sample(random)).max(4),
             Self::Pine { height, .. } => height.sample(random),
             Self::DarkOak { .. } => 4,
@@ -520,6 +673,7 @@ impl Foliage {
     fn radius(&self, random: &mut FeatureRandom, trunk: i32, foliage: i32) -> i32 {
         match self {
             Self::Blob { radius, .. }
+            | Self::Fancy { radius, .. }
             | Self::Spruce { radius, .. }
             | Self::DarkOak { radius, .. } => radius.sample(random),
             Self::Pine { radius, .. } => {
@@ -605,6 +759,18 @@ impl Foliage {
                         corner(raw, r)
                     });
                     layer(growth, random, tree, at, r + 1, dy, |_, _, _, _| false);
+                }
+            }
+            Self::Fancy { offset, .. } => {
+                let offset = offset.sample(random);
+                let bottom = offset - height;
+                for dy in (bottom..=offset).rev() {
+                    let wider = i32::from(dy != offset && dy != bottom);
+                    let r = radius + at.radius_offset + wider;
+                    // Outside the circle through the middle of the blocks.
+                    layer(growth, random, tree, at, r, dy, |_, _, [dx, dz], r| {
+                        (2 * dx + 1).pow(2) + (2 * dz + 1).pow(2) > 4 * r * r
+                    });
                 }
             }
             Self::Unsupported => {}
