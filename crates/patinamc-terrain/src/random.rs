@@ -10,9 +10,9 @@ pub mod hash {
     /// MD5 (RFC 1321) of `bytes`, split into two big-endian halves.
     pub fn md5(bytes: &[u8]) -> [u64; 2] {
         const SHIFTS: [u32; 64] = [
-            7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14,
-            20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11,
-            16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+            7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20,
+            5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+            6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
         ];
         // floor(|sin(i + 1)| * 2^32), as the RFC defines them.
         let sines: [u32; 64] =
@@ -25,8 +25,9 @@ pub mod hash {
         }
         message.extend_from_slice(&((bytes.len() as u64) * 8).to_le_bytes());
         for block in message.chunks_exact(64) {
-            let words: [u32; 16] =
-                std::array::from_fn(|i| u32::from_le_bytes(block[i * 4..i * 4 + 4].try_into().unwrap()));
+            let words: [u32; 16] = std::array::from_fn(|i| {
+                u32::from_le_bytes(block[i * 4..i * 4 + 4].try_into().unwrap())
+            });
             let [mut a, mut b, mut c, mut d] = state;
             for i in 0..64 {
                 let (f, g) = match i / 16 {
@@ -140,8 +141,9 @@ pub mod hash {
 
     /// Java's `String.hashCode`, over UTF-16 code units.
     pub fn java_string_hash(text: &str) -> i32 {
-        text.encode_utf16()
-            .fold(0i32, |h, unit| h.wrapping_mul(31).wrapping_add(i32::from(unit)))
+        text.encode_utf16().fold(0i32, |h, unit| {
+            h.wrapping_mul(31).wrapping_add(i32::from(unit))
+        })
     }
 }
 
@@ -298,11 +300,7 @@ impl Legacy {
 
     #[inline]
     fn next(&mut self, bits: u32) -> i32 {
-        self.state = self
-            .state
-            .wrapping_mul(Self::MULTIPLIER)
-            .wrapping_add(11)
-            & Self::MASK;
+        self.state = self.state.wrapping_mul(Self::MULTIPLIER).wrapping_add(11) & Self::MASK;
         (self.state >> (48 - bits)) as i32
     }
 
@@ -377,7 +375,9 @@ mod tests {
     use crate::test_util::reference;
 
     fn floats<R: Rng>(r: &mut R, n: usize) -> Vec<String> {
-        (0..n).map(|_| format!("{:x}", r.next_float().to_bits())).collect()
+        (0..n)
+            .map(|_| format!("{:x}", r.next_float().to_bits()))
+            .collect()
     }
 
     fn draws<R: Rng + Clone>(fresh: impl Fn() -> R, kind: &str, bound: Option<i32>) -> String {
@@ -431,7 +431,12 @@ mod tests {
                         draws(|| Legacy::new(seed), what, bound)
                     }
                 }
-                [kind @ ("xoroshiro_positional" | "legacy_positional"), seed, how, ref rest @ ..] => {
+                [
+                    kind @ ("xoroshiro_positional" | "legacy_positional"),
+                    seed,
+                    how,
+                    ref rest @ ..,
+                ] => {
                     let seed: i64 = seed.parse().unwrap();
                     let pair = |mut r: Box<dyn Rng>| format!("{} {}", r.next_long(), r.next_long());
                     let xoro = kind == "xoroshiro_positional";

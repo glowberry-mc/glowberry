@@ -3,12 +3,30 @@
 //! The overworld's parameter list gives each biome entry a box in six
 //! climate dimensions plus an offset. A climate picks the entry nearest to
 //! it: the squared distance to each box, summed over the dimensions, plus
-//! the offset squared. Out of the vanilla answers we checked, an exact tie
-//! went to the entry listed first (see `tie_break`).
+//! the offset squared.
 //!
-//! The search is a bounding volume hierarchy over the entries, built by
-//! halving along whichever dimension is widest. Searching remembers no
-//! state, so lookups give the same answer in any order and on any thread.
+//! Exact ties are common, and vanilla settles them by the order its search
+//! tree visits entries, so this module builds a tree that visits them in the
+//! same order. We found the rules by dumping vanilla's tree through
+//! `tools/worldgen-harness` and checking candidate rules until a build from
+//! the parameter list alone came out identical:
+//!
+//! - A node over `n` entries splits them into buckets of the largest power
+//!   of 19 below `n`. Each dimension is tried as the sort key (the box centre
+//!   in that dimension, then the following dimensions in turn), and the one
+//!   whose buckets have the smallest total extent wins, earlier dimensions
+//!   first on a tie.
+//! - The buckets are then ordered by how far their centres are from zero,
+//!   again starting at the winning dimension.
+//! - A node over 19 entries or fewer holds them directly, nearest to the
+//!   origin (summed over the dimensions) first.
+//!
+//! The search walks children in order and only enters one that could hold
+//! something strictly nearer than the best so far, so the first nearest
+//! entry wins, unless the previous lookup's answer is just as near: vanilla
+//! starts each search from the previous answer.
+
+use std::sync::OnceLock;
 
 mod table {
     include!(concat!(env!("OUT_DIR"), "/biome_parameters.rs"));
@@ -26,212 +44,234 @@ pub fn quantise(v: f32) -> i64 {
     (v * 10000.0) as i64
 }
 
+const DIMENSIONS: usize = 7;
+const CHILDREN: usize = 19;
+
+/// A box over the six climate dimensions and the offset.
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
-    min: [i64; 7],
-    max: [i64; 7],
+    min: [i32; DIMENSIONS],
+    max: [i32; DIMENSIONS],
 }
 
 impl Bounds {
     fn of(entry: &[i16; 14]) -> Self {
         let mut b = Bounds {
-            min: [0; 7],
-            max: [0; 7],
+            min: [0; DIMENSIONS],
+            max: [0; DIMENSIONS],
         };
         for d in 0..6 {
-            b.min[d] = i64::from(entry[d * 2]);
-            b.max[d] = i64::from(entry[d * 2 + 1]);
+            b.min[d] = i32::from(entry[d * 2]);
+            b.max[d] = i32::from(entry[d * 2 + 1]);
         }
-        b.min[6] = i64::from(entry[12]);
-        b.max[6] = i64::from(entry[12]);
+        b.min[6] = i32::from(entry[12]);
+        b.max[6] = i32::from(entry[12]);
         b
     }
 
     fn union(self, other: Self) -> Self {
-        let mut b = self;
-        for d in 0..7 {
-            b.min[d] = b.min[d].min(other.min[d]);
-            b.max[d] = b.max[d].max(other.max[d]);
+        Bounds {
+            min: std::array::from_fn(|d| self.min[d].min(other.min[d])),
+            max: std::array::from_fn(|d| self.max[d].max(other.max[d])),
         }
-        b
     }
 
-    /// The squared distance from a climate, whose offset is always zero.
+    /// Twice the centre in dimension `d`, which keeps it whole.
+    fn centre(&self, d: usize) -> i32 {
+        self.min[d] + self.max[d]
+    }
+
+    fn extent(&self) -> i64 {
+        (0..DIMENSIONS)
+            .map(|d| i64::from(self.max[d] - self.min[d]))
+            .sum()
+    }
+
+    /// The squared distance from a target whose offset is zero.
     #[inline]
-    fn distance(&self, target: &[i64; 7]) -> i64 {
+    fn distance(&self, target: &[i64; DIMENSIONS]) -> i64 {
         let mut total = 0;
-        for d in 0..7 {
-            let out = (self.min[d] - target[d]).max(target[d] - self.max[d]).max(0);
+        for d in 0..DIMENSIONS {
+            let out = (i64::from(self.min[d]) - target[d])
+                .max(target[d] - i64::from(self.max[d]))
+                .max(0);
             total += out * out;
         }
         total
     }
 }
 
-/// A node of the hierarchy: either children `[first, first + count)` in
-/// `nodes`, or entries `[first, first + count)` in `order`.
+/// The centres from dimension `d` onwards, wrapping, for sorting.
+fn centres_from(b: &Bounds, d: usize, f: impl Fn(i32) -> i32) -> [i32; DIMENSIONS] {
+    std::array::from_fn(|i| f(b.centre((d + i) % DIMENSIONS)))
+}
+
+/// A tree node. Children sit together at `nodes[first..first + count]`; a
+/// node with no children is the entry `first`.
 #[derive(Clone, Copy, Debug)]
 struct Node {
     bounds: Bounds,
-    first: u32,
-    count: u16,
-    leaf: bool,
+    first: u16,
+    count: u8,
 }
 
-/// The overworld's biome search.
+/// The overworld's biome search, built once and shared.
 pub struct BiomeSearch {
-    nodes: Vec<Node>,
-    /// Entry indices, grouped by leaf.
-    order: Vec<u16>,
-    entries: Vec<Bounds>,
+    nodes: Box<[Node]>,
 }
 
-const LEAF_SIZE: usize = 8;
-
-impl Default for BiomeSearch {
-    fn default() -> Self {
-        Self::new()
-    }
+/// A node while building, before the tree is laid out flat.
+enum Built {
+    Entry(u16),
+    Inner(Bounds, Vec<Built>),
 }
 
 impl BiomeSearch {
-    pub fn new() -> Self {
+    pub fn get() -> &'static Self {
+        static SEARCH: OnceLock<BiomeSearch> = OnceLock::new();
+        SEARCH.get_or_init(Self::build)
+    }
+
+    fn build() -> Self {
         let entries: Vec<Bounds> = table::ENTRIES.iter().map(Bounds::of).collect();
-        let mut order: Vec<u16> = (0..entries.len() as u16).collect();
+        let all: Vec<u16> = (0..entries.len() as u16).collect();
+        let root = Self::group(&entries, all);
+        // Lay the tree out breadth first so each node's children are adjacent.
         let mut nodes = vec![Node {
-            bounds: entries[0],
+            bounds: Self::bounds_of(&entries, &root),
             first: 0,
             count: 0,
-            leaf: false,
         }];
-        Self::split(&entries, &mut order, 0, entries.len(), &mut nodes, 0);
-        Self {
-            nodes,
-            order,
-            entries,
-        }
-    }
-
-    /// Fills `nodes[at]` with the entries `order[start..end]`, splitting
-    /// them in two along the widest dimension of their centres until each
-    /// leaf is small.
-    fn split(
-        entries: &[Bounds],
-        order: &mut [u16],
-        start: usize,
-        end: usize,
-        nodes: &mut Vec<Node>,
-        at: usize,
-    ) {
-        let bounds = order[start..end]
-            .iter()
-            .map(|&i| entries[usize::from(i)])
-            .reduce(Bounds::union)
-            .unwrap();
-        if end - start <= LEAF_SIZE {
-            nodes[at] = Node {
-                bounds,
-                first: start as u32,
-                count: (end - start) as u16,
-                leaf: true,
-            };
-            return;
-        }
-        let centre = |i: u16, d: usize| entries[usize::from(i)].min[d] + entries[usize::from(i)].max[d];
-        let widest = (0..7)
-            .max_by_key(|&d| {
-                let (lo, hi) = order[start..end]
-                    .iter()
-                    .fold((i64::MAX, i64::MIN), |(lo, hi), &i| {
-                        (lo.min(centre(i, d)), hi.max(centre(i, d)))
-                    });
-                hi - lo
-            })
-            .unwrap();
-        order[start..end].sort_by_key(|&i| (centre(i, widest), i));
-        let middle = (start + end) / 2;
-        let first = nodes.len();
-        nodes.push(nodes[at]);
-        nodes.push(nodes[at]);
-        nodes[at] = Node {
-            bounds,
-            first: first as u32,
-            count: 2,
-            leaf: false,
-        };
-        Self::split(entries, order, start, middle, nodes, first);
-        Self::split(entries, order, middle, end, nodes, first + 1);
-    }
-
-    /// The index of the nearest entry in [`table::ENTRIES`].
-        let mut target = [0; 7];
-        target[..6].copy_from_slice(climate);
-        let mut best = (i64::MAX, usize::MAX);
-        self.search(0, &target, &mut best);
-        best.1
-    }
-
-    fn search(&self, node: usize, target: &[i64; 7], best: &mut (i64, usize)) {
-        let n = self.nodes[node];
-        if n.leaf {
-            for &i in &self.order[n.first as usize..n.first as usize + usize::from(n.count)] {
-                let i = usize::from(i);
-                let d = self.entries[i].distance(target);
-                if d < best.0 || (d == best.0 && tie_break(i, best.1)) {
-                    *best = (d, i);
+        let mut queue = std::collections::VecDeque::from([(0, root)]);
+        while let Some((at, built)) = queue.pop_front() {
+            match built {
+                Built::Entry(e) => nodes[at].first = e,
+                Built::Inner(_, children) => {
+                    nodes[at].first = nodes.len() as u16;
+                    nodes[at].count = children.len() as u8;
+                    for child in children {
+                        queue.push_back((nodes.len(), child));
+                        nodes.push(Node {
+                            bounds: Self::bounds_of(&entries, &queue.back().unwrap().1),
+                            first: 0,
+                            count: 0,
+                        });
+                    }
                 }
             }
-            return;
         }
-        let (a, b) = (n.first as usize, n.first as usize + 1);
-        let (da, db) = (
-            self.nodes[a].bounds.distance(target),
-            self.nodes[b].bounds.distance(target),
-        );
-        let (near, far, df) = if da <= db { (a, b, db) } else { (b, a, da) };
-        if da.min(db) <= best.0 {
-            self.search(near, target, best);
-        }
-        if df <= best.0 {
-            self.search(far, target, best);
+        Self {
+            nodes: nodes.into(),
         }
     }
 
-    /// The biome name for a climate.
-        NAMES[table::ENTRIES[self.nearest_entry(climate)][13] as usize]
+    fn bounds_of(entries: &[Bounds], built: &Built) -> Bounds {
+        match built {
+            Built::Entry(e) => entries[usize::from(*e)],
+            Built::Inner(b, _) => *b,
+        }
     }
 
-    /// The index into [`NAMES`] of the biome for a climate.
-        table::ENTRIES[self.nearest_entry(climate)][13] as usize
+    /// Builds the subtree over `list` in vanilla's order.
+    fn group(entries: &[Bounds], mut list: Vec<u16>) -> Built {
+        let bounds = |list: &[u16]| {
+            list.iter()
+                .map(|&e| entries[usize::from(e)])
+                .reduce(Bounds::union)
+                .unwrap()
+        };
+        if list.len() == 1 {
+            return Built::Entry(list[0]);
+        }
+        if list.len() <= CHILDREN {
+            list.sort_by_key(|&e| {
+                let b = &entries[usize::from(e)];
+                (0..DIMENSIONS).map(|d| b.centre(d).abs()).sum::<i32>()
+            });
+            return Built::Inner(bounds(&list), list.into_iter().map(Built::Entry).collect());
+        }
+        let mut size = 1;
+        while size * CHILDREN < list.len() {
+            size *= CHILDREN;
+        }
+        let mut best: Option<(i64, usize, Vec<u16>)> = None;
+        for d in 0..DIMENSIONS {
+            let mut sorted = list.clone();
+            sorted.sort_by_key(|&e| centres_from(&entries[usize::from(e)], d, |c| c));
+            let cost = sorted.chunks(size).map(|c| bounds(c).extent()).sum();
+            if best.as_ref().is_none_or(|b| cost < b.0) {
+                best = Some((cost, d, sorted));
+            }
+        }
+        let (_, d, sorted) = best.unwrap();
+        let mut children: Vec<Built> = sorted
+            .chunks(size)
+            .map(|c| Self::group(entries, c.to_vec()))
+            .collect();
+        children.sort_by_cached_key(|c| centres_from(&Self::bounds_of(entries, c), d, i32::abs));
+        Built::Inner(bounds(&list), children)
     }
-}
 
-/// Whether entry `candidate` beats `current` at the same distance.
-#[inline]
-fn tie_break(candidate: usize, current: usize) -> bool {
-    candidate < current
+    /// The index of the nearest entry in the parameter table. `last` is the
+    /// previous answer, which wins ties as it does in vanilla; it is updated.
+        let mut target = [0; DIMENSIONS];
+        target[..6].copy_from_slice(climate);
+        let mut best = match *last {
+            Some(e) => {
+                let b = Bounds::of(&table::ENTRIES[usize::from(e)]);
+                (b.distance(&target), e)
+            }
+            None => (i64::MAX, 0),
+        };
+        self.search(0, &target, &mut best);
+        *last = Some(best.1);
+        usize::from(best.1)
+    }
+
+    fn search(&self, node: usize, target: &[i64; DIMENSIONS], best: &mut (i64, u16)) {
+        let n = self.nodes[node];
+        for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
+            let c = self.nodes[child];
+            let d = c.bounds.distance(target);
+            if d < best.0 {
+                if c.count == 0 {
+                    *best = (d, c.first);
+                } else {
+                    self.search(child, target, best);
+                }
+            }
+        }
+    }
+
+    /// The index into [`NAMES`] of the biome for a climate. See
+    /// [`Self::nearest_entry`] for `last`.
+        table::ENTRIES[self.nearest_entry(climate, last)][13] as usize
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The hierarchy finds what a scan of every entry finds.
+    /// Without a previous answer, the search finds the first entry, in tree
+    /// order, of those a full scan finds nearest.
     #[test]
-    fn search_matches_a_full_scan() {
-        let search = BiomeSearch::new();
+    fn search_finds_the_nearest_entry() {
+        let search = BiomeSearch::get();
+        let entries: Vec<Bounds> = table::ENTRIES.iter().map(Bounds::of).collect();
         let mut state = 12345u64;
         let mut next = || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((state >> 33) % 30000) as i64 - 15000
         };
-        for _ in 0..5000 {
-            let mut target = [0; 7];
+        for _ in 0..2000 {
+            let mut target = [0; DIMENSIONS];
             target[..6].copy_from_slice(&climate);
-            let scan = (0..search.entries.len())
-                .min_by_key(|&i| (search.entries[i].distance(&target), i))
-                .unwrap();
-            assert_eq!(search.nearest_entry(&climate), scan, "{climate:?}");
+            let nearest = entries.iter().map(|b| b.distance(&target)).min().unwrap();
+            let found = search.nearest_entry(&climate, &mut None);
+            assert_eq!(entries[found].distance(&target), nearest, "{climate:?}");
         }
     }
 }

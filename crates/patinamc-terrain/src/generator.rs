@@ -45,7 +45,7 @@ struct Router {
 pub struct Generator {
     graph: Graph,
     router: Router,
-    biomes: BiomeSearch,
+    biomes: &'static BiomeSearch,
     /// Biome registry ids by index into [`climate::NAMES`].
     biome_ids: Box<[u16]>,
 }
@@ -87,7 +87,7 @@ impl Generator {
         Self {
             graph: builder.finish(),
             router: Router { climate },
-            biomes: BiomeSearch::new(),
+            biomes: BiomeSearch::get(),
             biome_ids,
         }
     }
@@ -101,8 +101,9 @@ impl Generator {
     }
 
     /// The biome registry id for the quart cell at quart coordinates.
-    fn biome_at(&self, qx: i32, qy: i32, qz: i32) -> u16 {
-        self.biome_ids[self.biomes.biome_index(&climate)]
+    /// `last` carries the previous answer between lookups.
+    fn biome_at(&self, qx: i32, qy: i32, qz: i32, last: &mut Option<u16>) -> u16 {
+        self.biome_ids[self.biomes.biome_index(&climate, last)]
     }
 
     pub fn generate(&self, chunk_x: i32, chunk_z: i32) -> Chunk {
@@ -117,14 +118,21 @@ impl Generator {
             };
             SECTIONS
         ];
+        // Vanilla visits the cells x, then y, then z within each section, and
+        // that order matters: each lookup starts from the previous answer.
+        let mut last = None;
         for (index, section) in sections.iter_mut().enumerate() {
-            for (i, biome) in section.biomes.iter_mut().enumerate() {
-                let (x, z, y) = (i & 3, (i >> 2) & 3, i >> 4);
-                *biome = self.biome_at(
-                    chunk_x * 4 + x as i32,
-                    MIN_Y / 4 + (index * 4 + y) as i32,
-                    chunk_z * 4 + z as i32,
-                );
+            for x in 0..4 {
+                for y in 0..4 {
+                    for z in 0..4 {
+                        section.biomes[(y * 4 + z) * 4 + x] = self.biome_at(
+                            chunk_x * 4 + x as i32,
+                            MIN_Y / 4 + (index * 4 + y) as i32,
+                            chunk_z * 4 + z as i32,
+                            &mut last,
+                        );
+                    }
+                }
             }
         }
         Chunk { sections }
@@ -166,6 +174,11 @@ mod tests {
                 }
             }
         }
-        assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong[..wrong.len().min(20)].join("\n"));
+        assert!(
+            wrong.is_empty(),
+            "{} wrong:\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(20)].join("\n")
+        );
     }
 }

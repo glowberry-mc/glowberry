@@ -317,11 +317,15 @@ impl<'a> Builder<'a> {
     }
 
     fn inline(&mut self, o: &serde_json::Map<String, Value>) -> Result<NodeId, String> {
-        let kind = o["type"].as_str().ok_or("density function without a type")?;
+        let kind = o["type"]
+            .as_str()
+            .ok_or("density function without a type")?;
         let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
         let field = |name: &str| o.get(name).ok_or_else(|| format!("{kind} without {name}"));
         let float = |name: &str| -> Result<f32, String> {
-            Ok(field(name)?.as_f64().ok_or_else(|| format!("{kind}.{name} isn't a number"))? as f32)
+            Ok(field(name)?
+                .as_f64()
+                .ok_or_else(|| format!("{kind}.{name} isn't a number"))? as f32)
         };
         let double = |name: &str| -> Result<f64, String> {
             field(name)?
@@ -329,7 +333,9 @@ impl<'a> Builder<'a> {
                 .ok_or_else(|| format!("{kind}.{name} isn't a number"))
         };
         let int = |name: &str| -> Result<i32, String> {
-            Ok(field(name)?.as_i64().ok_or_else(|| format!("{kind}.{name} isn't an integer"))? as i32)
+            Ok(field(name)?
+                .as_i64()
+                .ok_or_else(|| format!("{kind}.{name} isn't an integer"))? as i32)
         };
         let node = match kind {
             "constant" => Node::Constant(float("argument")?),
@@ -400,9 +406,7 @@ impl<'a> Builder<'a> {
                     _ => Binary::Max,
                 };
                 match (op, self.constant(right)) {
-                    (Binary::Div, Some(c)) => {
-                        Node::MulConst(left, (1.0 / f64::from(c)) as f32)
-                    }
+                    (Binary::Div, Some(c)) => Node::MulConst(left, (1.0 / f64::from(c)) as f32),
                     _ => Node::Binary(op, left, right),
                 }
             }
@@ -534,9 +538,7 @@ impl Graph {
                 Axis::Y => AXIS_Y,
                 Axis::Z => AXIS_Z,
             },
-            Node::Noise {
-                y_scale, shift, ..
-            } => {
+            Node::Noise { y_scale, shift, .. } => {
                 let y = if *y_scale == 0.0 { 0 } else { AXIS_Y };
                 AXIS_X | AXIS_Z | y | shift.map_or(0, |[a, b]| of(&a) | of(&b))
             }
@@ -642,7 +644,11 @@ impl Graph {
                 outside,
             } => {
                 let v = self.sample(*input, p, mode);
-                let pick = if v >= *min && v < *max { inside } else { outside };
+                let pick = if v >= *min && v < *max {
+                    inside
+                } else {
+                    outside
+                };
                 self.sample(*pick, p, mode)
             }
             Node::IntervalSelect {
@@ -716,7 +722,14 @@ impl Graph {
     /// path lerps along z, then x, and then steps up the cell one block at a
     /// time from its floor, adding an eighth (or whatever the cell height
     /// gives) of the rise each step.
-    fn interpolate(&self, input: NodeId, p: [i32; 3], cell_xz: i32, cell_y: i32, mode: Mode) -> f32 {
+    fn interpolate(
+        &self,
+        input: NodeId,
+        p: [i32; 3],
+        cell_xz: i32,
+        cell_y: i32,
+        mode: Mode,
+    ) -> f32 {
         let [x, y, z] = p;
         let (x0, y0, z0) = (
             x.div_euclid(cell_xz) * cell_xz,
@@ -724,7 +737,11 @@ impl Graph {
             z.div_euclid(cell_xz) * cell_xz,
         );
         let corner = |i: i32, j: i32, k: i32| {
-            self.sample(input, [x0 + i * cell_xz, y0 + j * cell_y, z0 + k * cell_xz], mode)
+            self.sample(
+                input,
+                [x0 + i * cell_xz, y0 + j * cell_y, z0 + k * cell_xz],
+                mode,
+            )
         };
         let lerp = crate::noise::lerp;
         let tx = (x - x0) as f32 / cell_xz as f32;
@@ -791,14 +808,23 @@ pub(crate) mod tests {
                 Ok(id) => id,
                 Err(e) => panic!("{}: {e}", w[2]),
             };
-            let p = [w[3].parse().unwrap(), w[4].parse().unwrap(), w[5].parse().unwrap()];
+            let p = [
+                w[3].parse().unwrap(),
+                w[4].parse().unwrap(),
+                w[5].parse().unwrap(),
+            ];
             let value = builder.graph().sample(id, p, Mode::Point);
             if format!("{:x}", value.to_bits()) != expected {
                 wrong.push(format!("{line} ours {:x} ({value})", value.to_bits()));
             }
             checked += 1;
         }
-        assert!(wrong.is_empty(), "{} of {checked} wrong:\n{}", wrong.len(), wrong[..wrong.len().min(20)].join("\n"));
+        assert!(
+            wrong.is_empty(),
+            "{} of {checked} wrong:\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(20)].join("\n")
+        );
     }
 
     /// Whole chunk volumes from `volumes.txt`, through the volume path.
@@ -876,9 +902,18 @@ mod debug {
                 blob["density_function"].as_object().unwrap(),
                 blob["noise"].as_object().unwrap(),
             );
-            let id = builder.build(&serde_json::from_str(&json).unwrap()).unwrap();
-            let p: Vec<i32> = coords.split_whitespace().map(|v| v.parse().unwrap()).collect();
-            let mode = if std::env::var_os("PATINAMC_PROBE_VOLUME").is_some() { Mode::Volume } else { Mode::Point };
+            let id = builder
+                .build(&serde_json::from_str(&json).unwrap())
+                .unwrap();
+            let p: Vec<i32> = coords
+                .split_whitespace()
+                .map(|v| v.parse().unwrap())
+                .collect();
+            let mode = if std::env::var_os("PATINAMC_PROBE_VOLUME").is_some() {
+                Mode::Volume
+            } else {
+                Mode::Point
+            };
             let v = builder.graph().sample(id, [p[0], p[1], p[2]], mode);
             println!("{:x}", v.to_bits());
         }

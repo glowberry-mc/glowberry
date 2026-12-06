@@ -93,7 +93,11 @@ impl Gradient {
         let snap = if y_step == 0.0 {
             0.0
         } else {
-            let capped = if y_cap >= 0.0 && y_cap < ty { y_cap } else { ty };
+            let capped = if y_cap >= 0.0 && y_cap < ty {
+                y_cap
+            } else {
+                ty
+            };
             (capped / y_step + 1.0e-7).floor() * y_step
         };
         self.sample_cell_fade(
@@ -208,7 +212,10 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
                 .filter(|&(_, &m)| m != 0.0)
                 .map(|(i, _)| {
                     let octave = params.base_octave + i as i32;
-                    (i, Gradient::new(&mut positional.from_name(&format!("octave_{octave}"))))
+                    (
+                        i,
+                        Gradient::new(&mut positional.from_name(&format!("octave_{octave}"))),
+                    )
                 })
                 .collect::<Vec<_>>()
         };
@@ -238,16 +245,17 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
     pub fn sample_scaled(&self, [x, y, z]: [i32; 3], xz_scale: f64, y_scale: f64) -> f32 {
         let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
         let (sxz, sy) = (xz_scale * STRETCH, y_scale * STRETCH);
-        self.sample_both([x * xz_scale, y * y_scale, z * xz_scale], [x * sxz, y * sy, z * sxz])
+        self.sample_both(
+            [x * xz_scale, y * y_scale, z * xz_scale],
+            [x * sxz, y * sy, z * sxz],
+        )
     }
 
     fn sample_both(&self, [x, y, z]: [f64; 3], [sx, sy, sz]: [f64; 3]) -> f32 {
         let mut total = 0.0f32;
         for octave in &self.octaves {
             let f = octave.frequency;
-            let a = octave
-                .first
-                .sample(wrap(x * f), wrap(y * f), wrap(z * f));
+            let a = octave.first.sample(wrap(x * f), wrap(y * f), wrap(z * f));
             total += octave.amplitude * a;
             let b = octave
                 .second

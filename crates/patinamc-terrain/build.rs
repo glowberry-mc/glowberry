@@ -23,7 +23,12 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
 
     let mut blob = Map::new();
-    for kind in ["noise", "density_function", "material_rule", "material_condition"] {
+    for kind in [
+        "noise",
+        "density_function",
+        "material_rule",
+        "material_condition",
+    ] {
         blob.insert(kind.into(), Value::Object(registry(&worldgen.join(kind))));
     }
     blob.insert(

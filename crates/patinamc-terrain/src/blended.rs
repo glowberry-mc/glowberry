@@ -84,7 +84,11 @@ impl Blended {
         let (mut lower, mut upper) = (0.0f32, 0.0f32);
         let mut frequency = 1.0;
         for (low, high) in self.lower.iter().zip(&self.upper) {
-            let (px, py, pz) = (wrap(x * frequency), wrap(y * frequency), wrap(z * frequency));
+            let (px, py, pz) = (
+                wrap(x * frequency),
+                wrap(y * frequency),
+                wrap(z * frequency),
+            );
             let (smear, cap) = (self.smear * frequency, y * frequency);
             let weight = (1.0 / frequency) as f32;
             if select < 1.0 {
