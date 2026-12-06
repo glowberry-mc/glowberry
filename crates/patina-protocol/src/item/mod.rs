@@ -1,6 +1,7 @@
 //! Item stacks carry a patch relative to the item type's default components.
 
 mod component;
+mod hashed;
 
 use std::{
     collections::HashMap,
@@ -16,6 +17,7 @@ use crate::{DecodeError, Reader, WriteExt};
 pub use component::{
     BlockStateProperty, Component, ComponentValue, CompoundData, Enchantment, EntityData,
 };
+pub use hashed::{HashedPatchMap, HashedStack, UnsupportedComponentHash};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackCodec {
