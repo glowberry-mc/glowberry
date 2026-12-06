@@ -2,7 +2,7 @@
 //! the server sends back.
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::{BlockState, SoundEventId, packets::play::clientbound, property::Direction};
+use patinamc_data::{BlockId, BlockState, SoundEventId, packets::play::clientbound, property::Direction};
 
 use crate::{Clientbound, DecodeError, Reader, WriteExt};
 
@@ -353,6 +353,26 @@ impl Clientbound for LevelEvent {
         out.put_i64(self.pos.packed());
         out.put_i32(self.data);
         out.put_bool(self.global);
+    }
+}
+
+/// `block_event`: a block-specific action such as a chest lid open count.
+#[derive(Clone, Copy, Debug)]
+pub struct BlockEvent {
+    pub pos: BlockPos,
+    pub action: u8,
+    pub param: u8,
+    pub block: BlockId,
+}
+
+impl Clientbound for BlockEvent {
+    const ID: i32 = clientbound::BLOCK_EVENT;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.pos.packed());
+        out.put_u8(self.action);
+        out.put_u8(self.param);
+        out.put_varint(i32::from(self.block.0));
     }
 }
 

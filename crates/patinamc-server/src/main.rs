@@ -3,6 +3,7 @@
 mod admin;
 mod auth;
 mod block;
+mod block_entity;
 mod config;
 mod container;
 mod crafting;

@@ -322,6 +322,7 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
 
     chunk.light = ChunkLight::from_saved(LIGHT_HEIGHT, data.light_on, sky_light, block_light);
     chunk.inhabited_time = data.inhabited_time;
+    crate::block_entity::load_from_extra(&mut retained.extra, &mut chunk.block_entities);
     chunk.retained = Some(Box::new(retained));
     // Vanilla marks every full chunk it loads as unsaved, so each one is
     // written back once it unloads or the world autosaves.
@@ -402,7 +403,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
             heightmaps.push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
         }
     }
-    let (status, extra) = match retained {
+    let (status, mut extra) = match retained {
         Some(r) => {
             heightmaps.extend(r.heightmaps.iter().cloned());
             sections.extend(r.outside.iter().cloned());
@@ -410,6 +411,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         }
         None => (FULL.into(), new_chunk_extra()),
     };
+    crate::block_entity::save_into_extra(pos, &chunk.block_entities, &mut extra);
 
     ChunkData {
         data_version: WORLD_VERSION,

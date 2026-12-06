@@ -376,6 +376,13 @@ impl Game {
         let Some((state, removed)) = broke else {
             return false;
         };
+        if removed
+            && let Some(crate::block_entity::BlockEntityData::Storage(mut storage)) =
+                self.world.remove_block_entity(pos)
+        {
+            for stack in storage.take_all() {
+            }
+        }
         if self.players[index].game_mode == GameMode::Creative {
             return true;
         }
@@ -613,10 +620,15 @@ impl Game {
         let player = &mut self.players[index];
         let entity_id = player.entity_id;
         let mut items = player.inventory.take_all();
-        if let Some(container) = player.open_container.take() {
+        let closed_storage = player.open_container.take().map(|container| {
+            let info = container.storage_info();
             items.extend(container.take_all_leftovers());
-        }
+            info
+        });
         player.digging.active = false;
+        if let Some(Some((kind, primary, secondary))) = closed_storage {
+            self.remove_container_viewer(kind, primary, secondary);
+        }
         let body = encode(&play::EntityEvent {
             entity_id,
             event: 3,

@@ -472,6 +472,42 @@ impl World {
         Some(old)
     }
 
+    pub fn block_entity(&self, pos: BlockPos) -> Option<&crate::block_entity::BlockEntity> {
+        let local = crate::block_entity::LocalPos::from_block(pos)?;
+        self.chunks
+            .get(&ChunkPos::of_block(pos))?
+            .block_entity(local)
+    }
+
+    pub fn block_entity_mut(
+        &mut self,
+        pos: BlockPos,
+    ) -> Option<&mut crate::block_entity::BlockEntity> {
+        let local = crate::block_entity::LocalPos::from_block(pos)?;
+        self.chunks
+            .get_mut(&ChunkPos::of_block(pos))?
+            .block_entity_mut(local)
+    }
+
+    pub fn set_block_entity(&mut self, pos: BlockPos, data: crate::block_entity::BlockEntityData) {
+        let Some(local) = crate::block_entity::LocalPos::from_block(pos) else {
+            return;
+        };
+        if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(pos)) {
+            chunk.set_block_entity(local, data);
+        }
+    }
+
+    pub fn remove_block_entity(
+        &mut self,
+        pos: BlockPos,
+    ) -> Option<crate::block_entity::BlockEntityData> {
+        let local = crate::block_entity::LocalPos::from_block(pos)?;
+        self.chunks
+            .get_mut(&ChunkPos::of_block(pos))?
+            .remove_block_entity(local)
+    }
+
     /// `light_update` packets for chunks whose light changed since the last
     /// call, for those `wanted` asks for. Each is encoded once, to be sent to
     /// every player that needs it.

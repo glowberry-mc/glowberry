@@ -6,6 +6,8 @@ use patinamc_protocol::{
     Clientbound, WriteExt, packets::block::BlockPos, packets::play::LightData,
 };
 
+use crate::block_entity::{self, BlockEntity, BlockEntityData, LocalPos};
+
 use super::{
     palette::{Biomes, Blocks, section_index},
     storage::Retained,
@@ -124,6 +126,8 @@ pub struct Chunk {
     /// Block and sky light, worked out by the light engine.
     pub(super) light: ChunkLight,
     pub(super) inhabited_time: i64,
+    /// Block entities in this chunk, sorted by packed chunk-local position.
+    pub(super) block_entities: Vec<BlockEntity>,
     /// What a loaded chunk carries that PatinaMC doesn't model yet.
     pub(super) retained: Option<Box<Retained>>,
     /// Worldgen's surface and ocean floor heightmaps as terrain left them,
@@ -148,6 +152,7 @@ impl Chunk {
             heightmaps: std::array::from_fn(|_| Heightmap([0; HEIGHTMAP_WORDS])),
             light: ChunkLight::new(LIGHT_HEIGHT),
             inhabited_time: 0,
+            block_entities: Vec::new(),
             retained: None,
             worldgen_heightmaps: None,
             dirty: false,
@@ -243,6 +248,28 @@ impl Chunk {
             .get(section_index(x, local_y & 15, z))
     }
 
+    pub fn block_entity(&self, pos: LocalPos) -> Option<&BlockEntity> {
+        block_entity::find(&self.block_entities, pos)
+    }
+
+    pub fn block_entity_mut(&mut self, pos: LocalPos) -> Option<&mut BlockEntity> {
+        self.dirty = true;
+        block_entity::find_mut(&mut self.block_entities, pos)
+    }
+
+    pub fn set_block_entity(&mut self, pos: LocalPos, data: BlockEntityData) {
+        block_entity::insert_sorted(&mut self.block_entities, BlockEntity { pos, data });
+        self.dirty = true;
+    }
+
+    pub fn remove_block_entity(&mut self, pos: LocalPos) -> Option<BlockEntityData> {
+        let removed = block_entity::remove(&mut self.block_entities, pos);
+        if removed.is_some() {
+            self.dirty = true;
+        }
+        removed
+    }
+
     pub fn prime_heightmaps(&mut self, which: [bool; 4]) {
         for x in 0..16 {
             for z in 0..16 {
@@ -326,7 +353,7 @@ impl Clientbound for ChunkPacket<'_> {
         out.put_varint(sections.len() as i32);
         out.put_slice(&sections);
 
-        out.put_varint(0); // block entities
+        block_entity::write_chunk_block_entities(&chunk.block_entities, out);
 
         chunk
             .light

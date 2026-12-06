@@ -173,12 +173,11 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         "daylight_detector" => invert_detector,
         "note_block" => tune_note_block,
         "lectern" | "jukebox" => when_filled,
-        "crafting_table" => open_menu,
-        "crafter" | "furnace" | "blast_furnace" | "smoker" | "chest" | "trapped_chest"
-        | "barrel" | "ender_chest" | "shulker_box" | "dispenser" | "dropper" | "hopper"
-        | "brewing_stand" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"
-        | "grindstone" | "stonecutter" | "loom" | "cartography_table" | "smithing_table"
-        | "beacon" | "bell" | "cake" => take_click,
+        "crafting_table" | "chest" | "trapped_chest" | "barrel" => open_menu,
+        "crafter" | "furnace" | "blast_furnace" | "smoker" | "ender_chest" | "shulker_box"
+        | "dispenser" | "dropper" | "hopper" | "brewing_stand" | "enchanting_table" | "anvil"
+        | "chipped_anvil" | "damaged_anvil" | "grindstone" | "stonecutter" | "loom"
+        | "cartography_table" | "smithing_table" | "beacon" | "bell" | "cake" => take_click,
         _ if ends("copper_chest")
             || ends("_shulker_box")
             || ends("_bed")
