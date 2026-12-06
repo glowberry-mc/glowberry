@@ -49,7 +49,7 @@ impl Vanilla {
                     continue;
                 };
                 let chunk = storage::load(ChunkData::from_bytes(&bytes).unwrap()).unwrap();
-                if storage::generating_stage(&chunk) == Ok(None) {
+                if matches!(storage::status(&chunk), storage::Status::Full) {
                     chunks.push((pos, chunk));
                 }
             }

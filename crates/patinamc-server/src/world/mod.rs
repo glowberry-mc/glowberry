@@ -562,7 +562,7 @@ impl World {
         self.save_level();
         self.save_world_data();
         info!(chunks = saved, "saving the world before stopping");
-        self.io.finish();
+        self.io.finish(self.time);
         if !failed.is_empty() {
             error!(
                 chunks = failed.len(),

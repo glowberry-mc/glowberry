@@ -47,7 +47,8 @@ impl Retained {
     /// ones vanilla stops keeping after terrain.
     fn drop_known_heightmaps(&mut self) {
         self.heightmaps.retain(|(name, _)| {
-            !HEIGHTMAPS.iter().any(|(known, _)| *known == &**name) && !name.ends_with("_WG")
+            !HEIGHTMAPS.iter().any(|(known, _)| *known == &**name)
+                && !WORLDGEN_HEIGHTMAPS.contains(&&**name)
         });
     }
 }
@@ -60,20 +61,35 @@ fn stage_status(stage: Stage) -> &'static str {
     }
 }
 
-/// How far a loaded chunk's generation got: `None` once it is finished,
-/// an error if it stopped before it had any blocks.
-pub fn generating_stage(chunk: &Chunk) -> Result<Option<Stage>, ()> {
-    let Some(retained) = &chunk.retained else {
-        return Ok(None);
-    };
-    match &*retained.status {
-        FULL => Ok(None),
-        "minecraft:terrain" => Ok(Some(Stage::Terrain)),
-        "minecraft:features"
-        | "minecraft:initialize_light"
-        | "minecraft:light"
-        | "minecraft:spawn" => Ok(Some(Stage::Decorated)),
-        _ => Err(()),
+pub enum Status {
+    Full,
+    Early,
+    Generating(Stage),
+}
+
+impl Status {
+    fn parse(status: &str) -> Result<Self, String> {
+        match status {
+            FULL => Ok(Self::Full),
+            "minecraft:empty"
+            | "minecraft:structure_starts"
+            | "minecraft:structure_references"
+            | "minecraft:biomes" => Ok(Self::Early),
+            "minecraft:terrain" => Ok(Self::Generating(Stage::Terrain)),
+            "minecraft:features"
+            | "minecraft:initialize_light"
+            | "minecraft:light"
+            | "minecraft:spawn" => Ok(Self::Generating(Stage::Decorated)),
+            _ => Err(format!("unsupported chunk status {status:?}")),
+        }
+    }
+}
+
+/// How far generation got with a chunk that passed validation on load.
+pub fn status(chunk: &Chunk) -> Status {
+    match &chunk.retained {
+        Some(saved) => Status::parse(&saved.status).expect("validated on load"),
+        None => Status::Full,
     }
 }
 
@@ -108,10 +124,13 @@ pub fn take_up(chunk: &mut Chunk) {
         retained.drop_known_heightmaps();
     }
     chunk.prime_heightmaps([true; 4]);
-    chunk.freeze_worldgen_heightmaps();
-    if let (Some(maps), [surface, floor]) = (&mut chunk.worldgen_heightmaps, frozen) {
-        maps[0] = surface.unwrap_or_else(|| maps[0].clone());
-        maps[1] = floor.unwrap_or_else(|| maps[1].clone());
+    if chunk.worldgen_heightmaps.is_none() {
+        chunk.freeze_worldgen_heightmaps();
+        for (map, saved) in chunk.worldgen_heightmaps.iter_mut().flatten().zip(frozen) {
+            if let Some(saved) = saved {
+                *map = saved;
+            }
+        }
     }
 }
 
@@ -247,7 +266,7 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
             data.data_version
         ));
     }
-    let full = &*data.status == FULL;
+    let full = matches!(Status::parse(&data.status)?, Status::Full);
     let mut chunk = Chunk::empty();
     let mut sky_light = vec![None; LIGHT_SECTIONS];
     let mut block_light = vec![None; LIGHT_SECTIONS];

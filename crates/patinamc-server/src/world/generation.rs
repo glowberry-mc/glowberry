@@ -98,7 +98,7 @@ pub enum Terrain {
 
 /// A job for the worldgen pool.
 pub enum Job {
-    Terrain(ChunkPos),
+    Terrain(ChunkPos, Option<Box<Chunk>>),
     /// Decorate the middle of these nine chunks. A chunk that is absent
     /// (finished on disk before its neighbours were) reads as air and
     /// ignores writes.
@@ -204,9 +204,14 @@ fn work(
             return;
         }
         let result = match job {
-            Job::Terrain(pos) => {
+            Job::Terrain(pos, saved) => {
                 warm = true;
-                Done::Terrain(pos, Box::new(overworld.terrain(&mut scratch, pos)))
+                let mut chunk = overworld.terrain(&mut scratch, pos);
+                if let Some(saved) = saved {
+                    chunk.retained = saved.retained;
+                    chunk.inhabited_time = saved.inhabited_time;
+                }
+                Done::Terrain(pos, Box::new(chunk))
             }
             Job::Decorate(centre, mut region) => {
                 let written = overworld.decorate(centre, &mut region);

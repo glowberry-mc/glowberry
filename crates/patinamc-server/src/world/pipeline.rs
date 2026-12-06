@@ -41,6 +41,8 @@ pub enum Stage {
 pub enum Stored {
     /// Nothing: it is generated.
     Absent,
+    /// Vanilla saved metadata before generating the terrain.
+    Early(Box<Chunk>),
     /// Finished. It can't be written to any more, so it stands in as air.
     Full,
     /// Saved part way through generation.
@@ -51,19 +53,18 @@ struct Slot {
     /// `None` while a worker has it.
     chunk: Option<Box<Chunk>>,
     stage: Stage,
-    /// Whether a neighbour's features have written into it, so that it
-    /// can't simply be generated again.
+    /// Whether decoration advanced its stage or changed its blocks since
+    /// it was generated or read from storage.
     written: bool,
 }
 
 impl Slot {
-    /// A partial chunk read back from the world. It may hold writes from
-    /// neighbours, so it is saved again rather than dropped.
+    /// A partial chunk read back from disk or the write queue.
     fn stored(chunk: Box<Chunk>, stage: Stage) -> Self {
         Self {
             chunk: Some(chunk),
             stage,
-            written: true,
+            written: false,
         }
     }
 }
@@ -79,6 +80,8 @@ pub struct Pipeline {
     queued: HashSet<ChunkPos>,
     /// Finished chunks met as neighbours.
     finished: HashSet<ChunkPos>,
+    /// Handed to the game, with a full save still to land on disk.
+    handed_off: HashSet<ChunkPos>,
     /// What the game asked for and hasn't had yet, oldest first.
     wanted: VecDeque<ChunkPos>,
     jobs: usize,
@@ -101,6 +104,7 @@ impl Pipeline {
             slots: HashMap::new(),
             queued: HashSet::new(),
             finished: HashSet::new(),
+            handed_off: HashSet::new(),
             wanted: VecDeque::new(),
             jobs: 0,
             last_sweep: Instant::now(),
@@ -119,15 +123,25 @@ impl Pipeline {
     }
 
     /// Asks for the finished chunk at `pos`, maybe already partly made.
-    pub fn want(&mut self, pos: ChunkPos, partial: Option<(Box<Chunk>, Stage)>) {
-        if let Some((chunk, stage)) = partial
-            && !self.slots.contains_key(&pos)
-        {
-            self.slots.insert(pos, Slot::stored(chunk, stage));
+    pub fn want(&mut self, pos: ChunkPos, stored: Stored) {
+        if !self.slots.contains_key(&pos) && !self.queued.contains(&pos) {
+            self.accept_stored(pos, stored);
         }
         if !self.wanted.contains(&pos) {
             self.wanted.push_back(pos);
         }
+    }
+
+    pub fn handed_off(&self, pos: ChunkPos) -> bool {
+        self.handed_off.contains(&pos)
+    }
+
+    pub fn full_saved(&mut self, pos: ChunkPos) {
+        self.handed_off.remove(&pos);
+    }
+
+    fn is_finished(&self, pos: ChunkPos) -> bool {
+        self.handed_off(pos) || self.finished.contains(&pos)
     }
 
     /// Takes back a finished job.
@@ -155,7 +169,7 @@ impl Pipeline {
                         .get_mut(&pos)
                         .expect("a lent chunk keeps its slot");
                     slot.chunk = Some(chunk);
-                    slot.written |= written && pos != centre;
+                    slot.written |= written || pos == centre;
                     if pos == centre {
                         slot.stage = Stage::Decorated;
                     }
@@ -176,6 +190,7 @@ impl Pipeline {
         while index < self.wanted.len() {
             let pos = self.wanted[index];
             if let Some(chunk) = self.take_if_finished(pos) {
+                self.handed_off.insert(pos);
                 finished.push((pos, chunk));
                 self.wanted.remove(index);
                 continue;
@@ -204,7 +219,7 @@ impl Pipeline {
             if slot.chunk.is_none() || needed.contains(pos) {
                 return true;
             }
-            if slot.written || slot.stage == Stage::Decorated {
+            if slot.written {
                 out.push((*pos, slot.chunk.take().expect("checked above"), slot.stage));
             }
             false
@@ -218,7 +233,7 @@ impl Pipeline {
     /// The chunk at `pos`, if it and its neighbours are decorated.
     fn take_if_finished(&mut self, pos: ChunkPos) -> Option<Box<Chunk>> {
         let ready = around(pos, 1).all(|n| {
-            self.finished.contains(&n)
+            self.is_finished(n)
                 || self
                     .slots
                     .get(&n)
@@ -233,16 +248,16 @@ impl Pipeline {
     /// Decorates `pos` if it needs it and its neighbours are ready, asking
     /// for their terrain if they aren't.
     fn try_decorate(&mut self, pos: ChunkPos, stored: &mut impl FnMut(ChunkPos) -> Stored) {
-        if self.finished.contains(&pos) {
-            return;
-        }
-        if let Some(slot) = self.slots.get(&pos)
-            && (slot.stage == Stage::Decorated || slot.chunk.is_none())
+        let mut ready = self.ensure_terrain(pos, stored);
+        if self.is_finished(pos)
+            || self
+                .slots
+                .get(&pos)
+                .is_some_and(|slot| slot.stage == Stage::Decorated || slot.chunk.is_none())
         {
             return;
         }
-        let mut ready = true;
-        for neighbour in around(pos, 1) {
+        for neighbour in around(pos, 1).filter(|&neighbour| neighbour != pos) {
             ready &= self.ensure_terrain(neighbour, stored);
         }
         if !ready {
@@ -269,19 +284,19 @@ impl Pipeline {
         if let Some(slot) = self.slots.get(&pos) {
             return slot.chunk.is_some();
         }
-        if self.finished.contains(&pos) {
+        if self.is_finished(pos) {
             return true;
         }
         if self.queued.contains(&pos) {
             return false;
         }
-        match stored(pos) {
-            Stored::Absent => {
-                self.queued.insert(pos);
-                self.jobs += 1;
-                self.pool.submit(Job::Terrain(pos));
-                false
-            }
+        self.accept_stored(pos, stored(pos))
+    }
+
+    fn accept_stored(&mut self, pos: ChunkPos, stored: Stored) -> bool {
+        match stored {
+            Stored::Absent => self.queue_terrain(pos, None),
+            Stored::Early(chunk) => self.queue_terrain(pos, Some(chunk)),
             Stored::Full => {
                 self.finished.insert(pos);
                 true
@@ -291,5 +306,11 @@ impl Pipeline {
                 true
             }
         }
+    }
+    fn queue_terrain(&mut self, pos: ChunkPos, saved: Option<Box<Chunk>>) -> bool {
+        self.queued.insert(pos);
+        self.jobs += 1;
+        self.pool.submit(Job::Terrain(pos, saved));
+        false
     }
 }
