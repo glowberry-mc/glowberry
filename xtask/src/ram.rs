@@ -158,7 +158,7 @@ impl Server<'_> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy)]
 struct Reading {
     rss_kib: u64,
     peak_kib: u64,
@@ -187,7 +187,7 @@ impl Reading {
 impl Benchmark {
     fn run(&self, scenarios: &[usize], jar: Option<&Path>) -> Result<()> {
         println!(
-            "\nMedian of {} runs. RSS per chunk uses the increase from idle. JVM flags are shown in each row.\n",
+            "\nMedian of {} runs. RSS per chunk uses the increase from idle. Vanilla uses JVM defaults except for the listed heap caps.\n",
             self.runs
         );
         println!(
@@ -199,7 +199,7 @@ impl Benchmark {
         for &bots in scenarios {
             let patinamc = self.measure(Server::PatinaMC, bots)?;
             if bots == 0 {
-                idle = Some(patinamc.rss_kib);
+                idle = Some(patinamc);
             }
             print_row(bots, Server::PatinaMC, &patinamc, patinamc.rss_kib, idle);
             if let Some(jar) = jar {
@@ -322,7 +322,11 @@ impl Benchmark {
                     concat!(
                         "server-ip=127.0.0.1\nserver-port=25732\nonline-mode=false\n",
                         "level-type=minecraft:flat\nlevel-seed=1\nview-distance=10\nsimulation-distance=10\n",
-                        "difficulty=peaceful\n",
+                        "generate-structures=false\ndifficulty=peaceful\n",
+                        "generator-settings=",
+                        r#"{"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},"#,
+                        r#"{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}"#,
+                        "\n",
                     ),
                 )?;
                 command
@@ -504,13 +508,16 @@ fn print_row(
     server: Server<'_>,
     reading: &Reading,
     patinamc_rss: u64,
-    idle: Option<u64>,
+    idle: Option<Reading>,
 ) {
-    let per_chunk = match (reading.chunks, idle) {
-        (Some(chunks), Some(idle)) if chunks != 0 => {
+    let per_chunk = match (
+        reading.chunks,
+        idle.and_then(|idle| Some((idle.rss_kib, idle.chunks?))),
+    ) {
+        (Some(chunks), Some((idle_rss, idle_chunks))) if chunks > idle_chunks => {
             format!(
                 "{:.1}",
-                (reading.rss_kib as f64 - idle as f64) / chunks as f64
+                (reading.rss_kib as f64 - idle_rss as f64) / (chunks - idle_chunks) as f64
             )
         }
         _ => "n/a".into(),
