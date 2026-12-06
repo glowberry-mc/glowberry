@@ -2,6 +2,7 @@
 
 mod component;
 mod hashed;
+mod persistent;
 #[cfg(test)]
 mod tests;
 

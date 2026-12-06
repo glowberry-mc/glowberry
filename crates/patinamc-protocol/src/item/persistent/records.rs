@@ -1,12 +1,12 @@
 //! Persistent fields for components whose stream values use the generic model.
 
 use super::{
-    ComponentType, Tag, TransposeOption, Value, boolean, component_hash, delimited, effect,
-    enumeration, fields, identifier, list, map, nbt_hash, nbt_map, registry, registry_entries,
-    scalar, string, template_value, text_hash, transient, value_int, value_string,
+    ComponentType, Persistent, Tag, TransposeOption, Value, boolean, component_value, effect,
+    enumeration, fields, identifier, list, map, nbt_compound, nbt_value, registry,
+    registry_entries, string, template_value, text_value, transient, value_int, value_string,
 };
 
-type Hash = fn(&Value) -> Option<u32>;
+type Persist = fn(&Value) -> Option<Persistent>;
 
 #[derive(Clone, Copy)]
 enum DefaultValue {
@@ -20,9 +20,9 @@ enum DefaultValue {
 
 use DefaultValue::*;
 
-type Field = (&'static str, Hash, DefaultValue);
+type Field = (&'static str, Persist, DefaultValue);
 
-fn record(value: &Value, schema: &[Field]) -> Option<u32> {
+fn record(value: &Value, schema: &[Field]) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -30,7 +30,7 @@ fn record(value: &Value, schema: &[Field]) -> Option<u32> {
         return None;
     }
     let mut entries = Vec::with_capacity(values.len());
-    for (value, &(name, hash, default)) in values.iter().zip(schema) {
+    for (value, &(name, persist, default)) in values.iter().zip(schema) {
         let value = match (value, default) {
             (Value::Optional(value), Optional) => match value.as_deref() {
                 Some(value) => value,
@@ -52,7 +52,7 @@ fn record(value: &Value, schema: &[Field]) -> Option<u32> {
             }
             _ => value,
         };
-        entries.push((string(name), hash(value)?));
+        entries.push((string(name), persist(value)?));
     }
     Some(map(entries))
 }
@@ -77,7 +77,7 @@ const DYE_COLOURS: &[&str] = &[
     "black",
 ];
 
-pub(super) fn hash_component(name: &str, value: &Value) -> Option<u32> {
+pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> {
     match name {
         "dye"
         | "base_color"
@@ -486,7 +486,7 @@ pub(super) fn hash_component(name: &str, value: &Value) -> Option<u32> {
             };
             let seed = tag
                 .get("seed")
-                .map(|value| value.as_long().map(|seed| scalar(9, &seed.to_le_bytes())))
+                .map(|value| value.as_long().map(|seed| Persistent::Long(seed)))
                 .transpose_option()?;
             Some(fields([
                 ("loot_table", Some(identifier(tag.str("loot_table")?))),
@@ -498,55 +498,55 @@ pub(super) fn hash_component(name: &str, value: &Value) -> Option<u32> {
     }
 }
 
-fn single_field(name: &str, hash: u32) -> Option<u32> {
-    Some(fields([(name, Some(hash))]))
+fn single_field(name: &str, value: Persistent) -> Option<Persistent> {
+    Some(fields([(name, Some(value))]))
 }
 
-fn value_identifier(value: &Value) -> Option<u32> {
+fn value_identifier(value: &Value) -> Option<Persistent> {
     let Value::String(text) = value else {
         return None;
     };
     Some(identifier(text))
 }
 
-fn flag(value: &Value) -> Option<u32> {
+fn flag(value: &Value) -> Option<Persistent> {
     let Value::Bool(value) = value else {
         return None;
     };
     Some(boolean(*value))
 }
 
-fn float(value: &Value) -> Option<u32> {
+fn float(value: &Value) -> Option<Persistent> {
     let Value::Float(value) = value else {
         return None;
     };
-    Some(scalar(10, &value.to_le_bytes()))
+    Some(Persistent::Float(f32::from_bits(*value)))
 }
 
-fn unsigned_byte(value: &Value) -> Option<u32> {
+fn unsigned_byte(value: &Value) -> Option<Persistent> {
     let Value::VarInt(value) = value else {
         return None;
     };
-    Some(scalar(6, &[u8::try_from(*value).ok()?]))
+    Some(Persistent::Byte(u8::try_from(*value).ok()? as i8))
 }
 
-fn value_text(value: &Value) -> Option<u32> {
+fn value_text(value: &Value) -> Option<Persistent> {
     let Value::Nbt(text) = value else { return None };
-    text_hash(text)
+    text_value(text)
 }
 
-fn enum_value(value: &Value, names: &[&str]) -> Option<u32> {
+fn enum_value(value: &Value, names: &[&str]) -> Option<Persistent> {
     let Value::VarInt(id) = value else {
         return None;
     };
     enumeration(*id, names)
 }
 
-fn dye(value: &Value) -> Option<u32> {
+fn dye(value: &Value) -> Option<Persistent> {
     enum_value(value, DYE_COLOURS)
 }
 
-fn tropical_fish(value: &Value) -> Option<u32> {
+fn tropical_fish(value: &Value) -> Option<Persistent> {
     let Value::VarInt(id) = value else {
         return None;
     };
@@ -565,18 +565,18 @@ fn tropical_fish(value: &Value) -> Option<u32> {
     enumeration(id >> 8, &names)
 }
 
-fn registry_value(value: &Value, name: &str) -> Option<u32> {
+fn registry_value(value: &Value, name: &str) -> Option<Persistent> {
     let Value::VarInt(id) = value else {
         return None;
     };
     registry(name, *id)
 }
 
-fn value_list(value: &Value, hash: Hash) -> Option<u32> {
+fn value_list(value: &Value, persist: Persist) -> Option<Persistent> {
     let Value::List(values) = value else {
         return None;
     };
-    Some(list(values.iter().map(hash).collect::<Option<Vec<_>>>()?))
+    Some(list(values.iter().map(persist).collect::<Option<Vec<_>>>()?))
 }
 
     match value {
@@ -608,7 +608,7 @@ fn value_list(value: &Value, hash: Hash) -> Option<u32> {
     }
 }
 
-fn banner_pattern(value: &Value) -> Option<u32> {
+fn banner_pattern(value: &Value) -> Option<Persistent> {
         record(
             value,
             &[
@@ -619,7 +619,7 @@ fn banner_pattern(value: &Value) -> Option<u32> {
     })
 }
 
-fn sound(value: &Value) -> Option<u32> {
+fn sound(value: &Value) -> Option<Persistent> {
         record(
             value,
             &[
@@ -630,7 +630,7 @@ fn sound(value: &Value) -> Option<u32> {
     })
 }
 
-fn kinetic_condition(value: &Value) -> Option<u32> {
+fn kinetic_condition(value: &Value) -> Option<Persistent> {
     record(
         value,
         &[
@@ -641,7 +641,7 @@ fn kinetic_condition(value: &Value) -> Option<u32> {
     )
 }
 
-fn consume_effect(value: &Value) -> Option<u32> {
+fn consume_effect(value: &Value) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -662,7 +662,7 @@ fn consume_effect(value: &Value) -> Option<u32> {
             if *probability != 1.0f32.to_bits() {
                 entries.push((
                     string("probability"),
-                    scalar(10, &probability.to_le_bytes()),
+                    Persistent::Float(f32::from_bits(*probability)),
                 ));
             }
         }
@@ -679,7 +679,7 @@ fn consume_effect(value: &Value) -> Option<u32> {
                 return None;
             };
             if *diameter != 16.0f32.to_bits() {
-                entries.push((string("diameter"), scalar(10, &diameter.to_le_bytes())));
+                entries.push((string("diameter"), Persistent::Float(f32::from_bits(*diameter))));
             }
             if !particles {
                 entries.push((string("directional_particles"), boolean(false)));
@@ -690,7 +690,7 @@ fn consume_effect(value: &Value) -> Option<u32> {
     Some(map(entries))
 }
 
-fn resolvable(value: &Value) -> Option<u32> {
+fn resolvable(value: &Value) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -702,17 +702,17 @@ fn resolvable(value: &Value) -> Option<u32> {
     }
 }
 
-fn block_pos(value: &Value) -> Option<u32> {
+fn block_pos(value: &Value) -> Option<Persistent> {
     let Value::Long(packed) = value else {
         return None;
     };
     let x = (packed >> 38) as i32;
     let y = ((packed << 52) >> 52) as i32;
     let z = ((packed << 26) >> 38) as i32;
-    Some(delimited(16, [x, y, z].map(i32::to_le_bytes)))
+    Some(Persistent::IntArray(Box::new([x, y, z])))
 }
 
-fn firework_explosion(value: &Value) -> Option<u32> {
+fn firework_explosion(value: &Value) -> Option<Persistent> {
     record(
         value,
         &[
@@ -729,7 +729,7 @@ fn firework_explosion(value: &Value) -> Option<u32> {
     )
 }
 
-fn text_lines(value: &Value) -> Option<u32> {
+fn text_lines(value: &Value) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -738,7 +738,7 @@ fn text_lines(value: &Value) -> Option<u32> {
     ))
 }
 
-fn map_decorations(value: &Value) -> Option<u32> {
+fn map_decorations(value: &Value) -> Option<Persistent> {
     let Value::Nbt(Tag::Compound(decorations)) = value else {
         return None;
     };
@@ -750,16 +750,16 @@ fn map_decorations(value: &Value) -> Option<u32> {
                 string(id),
                 fields([
                     ("type", Some(identifier(decoration.str("type")?))),
-                    ("x", Some(nbt_hash(decoration.get("x")?))),
-                    ("z", Some(nbt_hash(decoration.get("z")?))),
-                    ("rotation", Some(nbt_hash(decoration.get("rotation")?))),
+                    ("x", Some(nbt_value(decoration.get("x")?))),
+                    ("z", Some(nbt_value(decoration.get("z")?))),
+                    ("rotation", Some(nbt_value(decoration.get("rotation")?))),
                 ]),
             ))
         })
         .collect::<Option<Vec<_>>>()?))
 }
 
-fn blocks_attacks(value: &Value) -> Option<u32> {
+fn blocks_attacks(value: &Value) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -824,30 +824,30 @@ fn blocks_attacks(value: &Value) -> Option<u32> {
         ("disable_cooldown_scale", float_if_changed(scale, 1.0)?),
         ("damage_reductions", reductions),
         ("item_damage", damage),
-        ("bypassed_by", optional_hash(bypass, damage_types)?),
-        ("block_sound", optional_hash(block, sound)?),
-        ("disabled_sound", optional_hash(disabled, sound)?),
+        ("bypassed_by", optional_value(bypass, damage_types)?),
+        ("block_sound", optional_value(block, sound)?),
+        ("disabled_sound", optional_value(disabled, sound)?),
     ]))
 }
 
-fn damage_types(value: &Value) -> Option<u32> {
+fn damage_types(value: &Value) -> Option<Persistent> {
 }
 
-fn optional_hash(value: &Value, hash: Hash) -> Option<Option<u32>> {
+fn optional_value(value: &Value, persist: Persist) -> Option<Option<Persistent>> {
     let Value::Optional(value) = value else {
         return None;
     };
-    value.as_deref().map(hash).transpose_option()
+    value.as_deref().map(persist).transpose_option()
 }
 
-fn float_if_changed(value: &Value, default: f32) -> Option<Option<u32>> {
+fn float_if_changed(value: &Value, default: f32) -> Option<Option<Persistent>> {
     let Value::Float(bits) = value else {
         return None;
     };
-    Some((*bits != default.to_bits()).then(|| scalar(10, &bits.to_le_bytes())))
+    Some((*bits != default.to_bits()).then(|| Persistent::Float(f32::from_bits(*bits))))
 }
 
-fn bee(value: &Value) -> Option<u32> {
+fn bee(value: &Value) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -857,7 +857,7 @@ fn bee(value: &Value) -> Option<u32> {
     let entity = map(data
         .iter()
         .filter(|(key, _)| *key != "id")
-        .map(|(key, tag)| (string(key), nbt_hash(tag)))
+        .map(|(key, tag)| (string(key), nbt_value(tag)))
         .chain([(string("id"), registry_value(kind, "minecraft:entity_type")?)]));
     Some(fields([
         ("entity_data", Some(entity)),
@@ -866,7 +866,7 @@ fn bee(value: &Value) -> Option<u32> {
     ]))
 }
 
-fn profile(value: &Value) -> Option<u32> {
+fn profile(value: &Value) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -879,8 +879,8 @@ fn profile(value: &Value) -> Option<u32> {
     let (id, name, properties) = match (*full, profile.as_ref()) {
         (true, [id, name, properties]) => (Some(uuid(id)?), Some(value_string(name)?), properties),
         (false, [name, id, properties]) => (
-            optional_hash(id, uuid)?,
-            optional_hash(name, value_string)?,
+            optional_value(id, uuid)?,
+            optional_value(name, value_string)?,
             properties,
         ),
         _ => return None,
@@ -902,12 +902,12 @@ fn profile(value: &Value) -> Option<u32> {
         ("id", id),
         ("name", name),
         ("properties", properties),
-        ("texture", optional_hash(texture, value_identifier)?),
-        ("cape", optional_hash(cape, value_identifier)?),
-        ("elytra", optional_hash(elytra, value_identifier)?),
+        ("texture", optional_value(texture, value_identifier)?),
+        ("cape", optional_value(cape, value_identifier)?),
+        ("elytra", optional_value(elytra, value_identifier)?),
         (
             "model",
-            optional_hash(model, |v| match v {
+            optional_value(model, |v| match v {
                 Value::Bool(slim) => Some(string(if *slim { "slim" } else { "wide" })),
                 _ => None,
             })?,
@@ -915,20 +915,17 @@ fn profile(value: &Value) -> Option<u32> {
     ]))
 }
 
-fn uuid(value: &Value) -> Option<u32> {
+fn uuid(value: &Value) -> Option<Persistent> {
     let Value::Uuid(value) = value else {
         return None;
     };
     let (words, _) = value.as_bytes().as_chunks::<4>();
-    Some(delimited(
-        16,
-        words
-            .iter()
-            .map(|word| i32::from_be_bytes(*word).to_le_bytes()),
+    Some(Persistent::IntArray(
+        words.iter().map(|word| i32::from_be_bytes(*word)).collect(),
     ))
 }
 
-fn block_predicate(value: &Value) -> Option<u32> {
+fn block_predicate(value: &Value) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -948,7 +945,7 @@ fn block_predicate(value: &Value) -> Option<u32> {
             };
             let ty = ComponentType(u16::try_from(*id).ok()?);
             if !transient(ty.name()) {
-                entries.push((string(ty.name()), component_hash(ty, component)?));
+                entries.push((string(ty.name()), component_value(ty, component)?));
             }
         }
         Some(map(entries))
@@ -979,11 +976,11 @@ fn block_predicate(value: &Value) -> Option<u32> {
         (
             "blocks",
         ),
-        ("state", optional_hash(state, state_predicate)?),
+        ("state", optional_value(state, state_predicate)?),
         (
             "nbt",
-            optional_hash(nbt, |v| match v {
-                Value::Nbt(Tag::Compound(data)) => Some(nbt_map(data)),
+            optional_value(nbt, |v| match v {
+                Value::Nbt(Tag::Compound(data)) => Some(nbt_compound(data)),
                 _ => None,
             })?,
         ),
@@ -992,7 +989,7 @@ fn block_predicate(value: &Value) -> Option<u32> {
     ]))
 }
 
-fn state_predicate(value: &Value) -> Option<u32> {
+fn state_predicate(value: &Value) -> Option<Persistent> {
     let Value::List(values) = value else {
         return None;
     };

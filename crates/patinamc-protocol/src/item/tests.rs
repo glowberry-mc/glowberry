@@ -162,7 +162,7 @@ fn component_hashes_match_vanilla_26_3() {
         let ty = ComponentType::from_name(kind).unwrap();
         let component = patch.get(ty).flatten().unwrap();
         assert_eq!(
-            super::hashed::value::component_hash(ty, component),
+            super::hashed::component_hash(ty, component).ok(),
             Some(expected),
             "{name} {kind}"
         );

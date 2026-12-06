@@ -1,16 +1,14 @@
 
 mod records;
 
-use super::super::{
-    Component, ComponentType, ComponentValue as Value, ItemStack, registry_entries,
-};
+use super::{Component, ComponentType, ComponentValue as Value, ItemStack, registry_entries};
 use crate::nbt::{Compound, Tag};
 
-pub(in crate::item) fn component_hash(ty: ComponentType, component: &Component) -> Option<u32> {
+pub(in crate::item) fn component_value(ty: ComponentType, component: &Component) -> Option<Persistent> {
     Some(match component {
         Component::Integer(value) => int(*value),
-        Component::Text(text) => text_hash(text)?,
-        Component::Lore(lines) => list(lines.iter().map(text_hash).collect::<Option<Vec<_>>>()?),
+        Component::Text(text) => text_value(text)?,
+        Component::Lore(lines) => list(lines.iter().map(text_value).collect::<Option<Vec<_>>>()?),
         Component::Enchantments(enchantments) => map(enchantments
             .iter()
             .map(|value| {
@@ -20,7 +18,7 @@ pub(in crate::item) fn component_hash(ty: ComponentType, component: &Component) 
                 ))
             })
             .collect::<Option<Vec<_>>>()?),
-        Component::CustomData(data) => nbt_map(data.as_compound()),
+        Component::CustomData(data) => nbt_compound(data.as_compound()),
         Component::EntityData(entity) => {
             let name = match ty.name() {
                 "minecraft:entity_data" => "minecraft:entity_type",
@@ -32,7 +30,7 @@ pub(in crate::item) fn component_hash(ty: ComponentType, component: &Component) 
                 .as_compound()
                 .iter()
                 .filter(|(key, _)| *key != "id")
-                .map(|(key, tag)| (string(key), nbt_hash(tag)))
+                .map(|(key, tag)| (string(key), nbt_value(tag)))
                 .chain([(string("id"), registry(name, entity.kind)?)]))
         }
         Component::Container(slots) => list(
@@ -51,11 +49,11 @@ pub(in crate::item) fn component_hash(ty: ComponentType, component: &Component) 
         Component::BlockState(properties) => map(properties
             .iter()
             .map(|property| (string(&property.name), string(&property.value)))),
-        Component::Other(value) => generic_hash(ty.name().strip_prefix("minecraft:")?, value)?,
+        Component::Other(value) => generic_value(ty.name().strip_prefix("minecraft:")?, value)?,
     })
 }
 
-fn stack_template(stack: &ItemStack) -> Option<u32> {
+fn stack_template(stack: &ItemStack) -> Option<Persistent> {
     if stack.is_empty() || !(1..=99).contains(&stack.count()) {
         return None;
     }
@@ -65,7 +63,7 @@ fn stack_template(stack: &ItemStack) -> Option<u32> {
             let mut entries = Vec::new();
             for (ty, value) in patch.added() {
                 if !transient(ty.name()) {
-                    entries.push((string(ty.name()), component_hash(*ty, value)?));
+                    entries.push((string(ty.name()), component_value(*ty, value)?));
                 }
             }
             for ty in patch.removed() {
@@ -96,12 +94,12 @@ fn transient(name: &str) -> bool {
     )
 }
 
-fn generic_hash(name: &str, value: &Value) -> Option<u32> {
+fn generic_value(name: &str, value: &Value) -> Option<Persistent> {
     Some(match (name, value) {
         ("unbreakable" | "glider" | "waxed", Value::Unit) => map([]),
         ("intangible_projectile", Value::Nbt(Tag::Compound(_))) => map([]),
         ("minimum_attack_charge" | "potion_duration_scale", Value::Float(bits)) => {
-            scalar(10, &bits.to_le_bytes())
+            Persistent::Float(f32::from_bits(*bits))
         }
         ("enchantment_glint_override", Value::Bool(value)) => boolean(*value),
         ("item_model" | "tooltip_style" | "note_block_sound", Value::String(value)) => {
@@ -158,18 +156,18 @@ fn generic_hash(name: &str, value: &Value) -> Option<u32> {
                 .collect::<Option<Vec<_>>>()?,
         ),
         ("use_remainder" | "sulfur_cube_content", stack) => template_value(stack)?,
-        _ => return records::hash_component(name, value),
+        _ => return records::record_component(name, value),
     })
 }
 
-fn template_value(value: &Value) -> Option<u32> {
+fn template_value(value: &Value) -> Option<Persistent> {
     let Value::Stack(stack) = value else {
         return None;
     };
     stack_template(stack)
 }
 
-fn attribute(value: &Value) -> Option<u32> {
+fn attribute(value: &Value) -> Option<Persistent> {
     let Value::Record(entry) = value else {
         return None;
     };
@@ -193,7 +191,7 @@ fn attribute(value: &Value) -> Option<u32> {
             };
             Some(fields([
                 ("type", Some(string("override"))),
-                ("value", Some(text_hash(text)?)),
+                ("value", Some(text_value(text)?)),
             ]))
         }
         _ => return None,
@@ -201,7 +199,7 @@ fn attribute(value: &Value) -> Option<u32> {
     Some(fields([
         ("type", Some(registry("minecraft:attribute", *attribute)?)),
         ("id", Some(identifier(id))),
-        ("amount", Some(scalar(11, &amount.to_le_bytes()))),
+        ("amount", Some(Persistent::Double(f64::from_bits(*amount)))),
         (
             "operation",
             Some(enumeration(
@@ -248,7 +246,7 @@ fn attribute(value: &Value) -> Option<u32> {
             };
             Some(fields([
                 (asset, Some(identifier(id))),
-                ("description", Some(text_hash(text)?)),
+                ("description", Some(text_value(text)?)),
                 ("decal", decal),
             ]))
         }
@@ -256,7 +254,7 @@ fn attribute(value: &Value) -> Option<u32> {
     }
 }
 
-fn potion(values: &[Value]) -> Option<u32> {
+fn potion(values: &[Value]) -> Option<Persistent> {
     let [
         Value::Optional(potion),
         Value::Optional(colour),
@@ -292,7 +290,7 @@ fn potion(values: &[Value]) -> Option<u32> {
     ]))
 }
 
-fn effect(value: &Value) -> Option<u32> {
+fn effect(value: &Value) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
@@ -302,7 +300,7 @@ fn effect(value: &Value) -> Option<u32> {
     effect_details(details, Some(registry("minecraft:mob_effect", *id)?))
 }
 
-fn effect_details(values: &[Value], id: Option<u32>) -> Option<u32> {
+fn effect_details(values: &[Value], id: Option<Persistent>) -> Option<Persistent> {
     let [
         Value::VarInt(amplifier),
         Value::VarInt(duration),
@@ -330,7 +328,7 @@ fn effect_details(values: &[Value], id: Option<u32>) -> Option<u32> {
             if *amplifier == 0 {
                 None
             } else {
-                Some(scalar(6, &[u8::try_from(*amplifier).ok()?]))
+                Some(Persistent::Byte(u8::try_from(*amplifier).ok()? as i8))
             },
         ),
         ("duration", (*duration != 0).then(|| int(*duration))),
@@ -341,7 +339,7 @@ fn effect_details(values: &[Value], id: Option<u32>) -> Option<u32> {
     ]))
 }
 
-fn written_book(values: &[Value]) -> Option<u32> {
+fn written_book(values: &[Value]) -> Option<Persistent> {
     let [
         title,
         author,
@@ -361,7 +359,7 @@ fn written_book(values: &[Value]) -> Option<u32> {
                 .map(|page| {
                     filterable(page, |value| {
                         let Value::Nbt(text) = value else { return None };
-                        text_hash(text)
+                        text_value(text)
                     })
                 })
                 .collect::<Option<Vec<_>>>()?,
@@ -376,39 +374,39 @@ fn written_book(values: &[Value]) -> Option<u32> {
     ]))
 }
 
-fn filterable(value: &Value, hash: impl Fn(&Value) -> Option<u32>) -> Option<u32> {
+fn filterable(value: &Value, persist: impl Fn(&Value) -> Option<Persistent>) -> Option<Persistent> {
     let Value::Record(values) = value else {
         return None;
     };
     let [raw, Value::Optional(filtered)] = values.as_ref() else {
         return None;
     };
-    let raw = hash(raw)?;
+    let raw = persist(raw)?;
     if let Some(filtered) = filtered {
         Some(fields([
             ("raw", Some(raw)),
-            ("filtered", Some(hash(filtered)?)),
+            ("filtered", Some(persist(filtered)?)),
         ]))
     } else {
         Some(fields([("raw", Some(raw))]))
     }
 }
 
-fn value_string(value: &Value) -> Option<u32> {
+fn value_string(value: &Value) -> Option<Persistent> {
     let Value::String(text) = value else {
         return None;
     };
     Some(string(text))
 }
 
-fn value_int(value: &Value) -> Option<u32> {
+fn value_int(value: &Value) -> Option<Persistent> {
     match value {
         Value::Int(value) | Value::VarInt(value) => Some(int(*value)),
         _ => None,
     }
 }
 
-fn text_hash(tag: &Tag) -> Option<u32> {
+fn text_value(tag: &Tag) -> Option<Persistent> {
     match tag {
         Tag::String(text) => Some(string(text)),
         Tag::Compound(fields) => {
@@ -430,7 +428,7 @@ fn text_hash(tag: &Tag) -> Option<u32> {
                         value
                             .as_list()?
                             .iter()
-                            .map(text_hash)
+                            .map(text_value)
                             .collect::<Option<Vec<_>>>()?,
                     ),
                     "with" => list(
@@ -438,17 +436,17 @@ fn text_hash(tag: &Tag) -> Option<u32> {
                             .as_list()?
                             .iter()
                             .map(|value| match value {
-                                Tag::String(_) | Tag::Compound(_) => text_hash(value),
+                                Tag::String(_) | Tag::Compound(_) => text_value(value),
                                 Tag::Short(_)
                                 | Tag::Int(_)
                                 | Tag::Long(_)
                                 | Tag::Float(_)
-                                | Tag::Double(_) => Some(nbt_hash(value)),
+                                | Tag::Double(_) => Some(nbt_value(value)),
                                 _ => None,
                             })
                             .collect::<Option<Vec<_>>>()?,
                     ),
-                    "separator" => text_hash(value)?,
+                    "separator" => text_value(value)?,
                     _ => return None,
                 };
                 entries.push((string(key), hash));
@@ -459,38 +457,71 @@ fn text_hash(tag: &Tag) -> Option<u32> {
     }
 }
 
-fn nbt_hash(tag: &Tag) -> u32 {
-    match tag {
-        Tag::Byte(value) => scalar(6, &value.to_le_bytes()),
-        Tag::Short(value) => scalar(7, &value.to_le_bytes()),
-        Tag::Int(value) => int(*value),
-        Tag::Long(value) => scalar(9, &value.to_le_bytes()),
-        Tag::Float(value) => scalar(10, &value.to_bits().to_le_bytes()),
-        Tag::Double(value) => scalar(11, &value.to_bits().to_le_bytes()),
-        Tag::String(value) => string(value),
-        Tag::List(values) => list(values.iter().map(nbt_hash)),
-        Tag::Compound(fields) => nbt_map(fields),
-        Tag::ByteArray(values) => delimited(14, values.iter().map(|value| value.to_le_bytes())),
-        Tag::IntArray(values) => delimited(16, values.iter().map(|value| value.to_le_bytes())),
-        Tag::LongArray(values) => delimited(18, values.iter().map(|value| value.to_le_bytes())),
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::item) enum Persistent {
+    Bool(bool),
+    Byte(i8),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+    String(Box<str>),
+    List(Vec<Persistent>),
+    /// Entries in the codec's order. Every key is a string in practice.
+    Map(Vec<(Persistent, Persistent)>),
+    /// An `IntStream`, such as a UUID or block position.
+    IntArray(Box<[i32]>),
+    /// NBT the codec passes through as it is.
+    Nbt(Tag),
+}
+
+impl Persistent {
+    pub(in crate::item) fn to_nbt(&self) -> Option<Tag> {
+        Some(match self {
+            Self::Bool(value) => Tag::Byte(i8::from(*value)),
+            Self::Byte(value) => Tag::Byte(*value),
+            Self::Int(value) => Tag::Int(*value),
+            Self::Long(value) => Tag::Long(*value),
+            Self::Float(value) => Tag::Float(*value),
+            Self::Double(value) => Tag::Double(*value),
+            Self::String(value) => Tag::String(value.clone()),
+            Self::List(values) => Tag::List(
+                values
+                    .iter()
+                    .map(Self::to_nbt)
+                    .collect::<Option<Box<[_]>>>()?,
+            ),
+            Self::Map(entries) => {
+                let mut compound = Compound::with_capacity(entries.len());
+                for (key, value) in entries {
+                    let Self::String(key) = key else { return None };
+                    compound.insert(key.clone(), value.to_nbt()?);
+                }
+                Tag::compound(compound)
+            }
+            Self::IntArray(values) => Tag::IntArray(values.clone()),
+            Self::Nbt(tag) => tag.clone(),
+        })
     }
 }
 
-fn nbt_map(compound: &Compound) -> u32 {
-    map(compound
-        .iter()
-        .map(|(key, value)| (string(key), nbt_hash(value))))
+fn nbt_value(tag: &Tag) -> Persistent {
+    Persistent::Nbt(tag.clone())
 }
 
-fn enumeration(id: i32, names: &[&str]) -> Option<u32> {
+fn nbt_compound(compound: &Compound) -> Persistent {
+    Persistent::Nbt(Tag::compound(compound.clone()))
+}
+
+fn enumeration(id: i32, names: &[&str]) -> Option<Persistent> {
     Some(string(names.get(id as usize)?))
 }
 
-fn registry(name: &str, id: i32) -> Option<u32> {
+fn registry(name: &str, id: i32) -> Option<Persistent> {
     Some(string(registry_entries(name)?.get(id as usize)?))
 }
 
-fn identifier(id: &str) -> u32 {
+fn identifier(id: &str) -> Persistent {
     if id.contains(':') {
         string(id)
     } else {
@@ -498,92 +529,30 @@ fn identifier(id: &str) -> u32 {
     }
 }
 
-fn fields<const N: usize>(entries: [(&str, Option<u32>); N]) -> u32 {
+fn fields<const N: usize>(entries: [(&str, Option<Persistent>); N]) -> Persistent {
     map(entries
         .into_iter()
         .filter_map(|(name, value)| Some((string(name), value?))))
 }
 
-fn map(entries: impl IntoIterator<Item = (u32, u32)>) -> u32 {
-    let mut entries: Vec<_> = entries.into_iter().collect();
-    entries.sort_unstable();
-    delimited(
-        2,
-        entries
-            .into_iter()
-            .flat_map(|(key, value)| [key.to_le_bytes(), value.to_le_bytes()]),
-    )
+fn map(entries: impl IntoIterator<Item = (Persistent, Persistent)>) -> Persistent {
+    Persistent::Map(entries.into_iter().collect())
 }
 
-fn list(entries: impl IntoIterator<Item = u32>) -> u32 {
-    delimited(4, entries.into_iter().map(u32::to_le_bytes))
+fn list(entries: impl IntoIterator<Item = Persistent>) -> Persistent {
+    Persistent::List(entries.into_iter().collect())
 }
 
-fn int(value: i32) -> u32 {
-    scalar(8, &value.to_le_bytes())
+fn int(value: i32) -> Persistent {
+    Persistent::Int(value)
 }
 
-fn boolean(value: bool) -> u32 {
-    scalar(13, &[u8::from(value)])
+fn boolean(value: bool) -> Persistent {
+    Persistent::Bool(value)
 }
 
-fn string(value: &str) -> u32 {
-    let mut crc = Crc32c::new(12);
-    crc.write(&(value.encode_utf16().count() as u32).to_le_bytes());
-    for unit in value.encode_utf16() {
-        crc.write(&unit.to_le_bytes());
-    }
-    crc.finish()
-}
-
-fn scalar(kind: u8, value: &[u8]) -> u32 {
-    let mut crc = Crc32c::new(kind);
-    crc.write(value);
-    crc.finish()
-}
-
-fn delimited<const N: usize>(kind: u8, values: impl IntoIterator<Item = [u8; N]>) -> u32 {
-    let mut crc = Crc32c::new(kind);
-    for value in values {
-        crc.write(&value);
-    }
-    crc.write(&[kind + 1]);
-    crc.finish()
-}
-
-struct Crc32c(u32);
-
-impl Crc32c {
-    fn new(kind: u8) -> Self {
-        let mut crc = Self(!0);
-        crc.write(&[kind]);
-        crc
-    }
-
-    fn write(&mut self, input: &[u8]) {
-        const TABLE: [u32; 256] = {
-            let mut table = [0; 256];
-            let mut i = 0;
-            while i < 256 {
-                let mut value = i as u32;
-                let mut bit = 0;
-                while bit < 8 {
-                    value = (value >> 1) ^ (0x82f6_3b78 * (value & 1));
-                    bit += 1;
-                }
-                table[i] = value;
-                i += 1;
-            }
-            table
-        };
-        for byte in input {
-            self.0 = TABLE[usize::from(*byte ^ self.0 as u8)] ^ (self.0 >> 8);
-        }
-    }
-
-    fn finish(self) -> u32 {
-        !self.0
-    }
+fn string(value: &str) -> Persistent {
+    Persistent::String(value.into())
 }
 
 trait TransposeOption<T> {
