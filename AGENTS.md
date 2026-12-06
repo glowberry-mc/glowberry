@@ -52,10 +52,11 @@ Mojang's EULA for its temporary servers.
 
 The default is three trials each with 0, 1 and 5 bots. Use `--runs 5` for more
 repetitions, `--bots 1,5` to select scenarios, or `--patinamc-only` to skip Java
-and the heap search. Each trial uses a fresh flat world under `/tmp`, offline
-mode and both distances set to 10. Vanilla uses the plains biome and matching
-bedrock, dirt and grass layers, with structures disabled and peaceful
-difficulty. The servers use loopback ports 25731 and 25732. The benchmark
+and the heap search. Each trial uses a fresh world under `/tmp`, offline
+mode and both distances set to 10. The world is flat unless you pass
+`--level normal` (with `--seed 42`, say; the default seed is 1). On flat worlds
+vanilla uses the plains biome and matching bedrock, dirt and grass layers. Both
+servers run with structures disabled and peaceful difficulty. The servers use loopback ports 25731 and 25732. The benchmark
 removes its trial directories and stops its children on exit or Ctrl-C.
 
 The bots teleport to fixed positions 12 chunks apart. A trial samples once
@@ -64,7 +65,10 @@ chunks, and have seen no new chunks for 10 seconds. PatinaMC also waits for its
 chunk count from the status line, which prints once per minute. RSS and peak RSS
 are read from Linux `/proc`, so peak RSS includes startup and fresh terrain
 generation. PatinaMC's per-chunk figure divides the increase in RSS by the
-increase in loaded chunks from idle.
+increase in loaded chunks from idle. PatinaMC also gets a settled reading 45
+seconds later, once idle worldgen workers have dropped their scratch and trimmed
+the heap; the settled per-chunk figure compares settled with settled, so fixed
+worldgen growth shows up as the gap between the two per-chunk figures.
 
 Vanilla runs with JVM defaults and with the smallest heap found at 32 MiB
 resolution that passes the workload repeatedly. Allow several minutes for

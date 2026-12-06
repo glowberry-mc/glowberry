@@ -1,4 +1,4 @@
-//! Linux process memory under a fixed offline flat-world workload.
+//! Linux process memory under a fixed offline workload, on flat or normal terrain.
 
 use std::{
     env,
@@ -24,12 +24,18 @@ const HEAP_STEP_MIB: u32 = 32;
 const QUIET: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long PatinaMC gets after the workload settles before its settled
+/// reading. Idle worldgen workers drop their scratch and trim one after
+/// another, 10 seconds apart, and there are at most four.
+const SETTLE: Duration = Duration::from_secs(45);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut runs = 3;
     let mut scenarios = vec![0, 1, 5];
     let mut patinamc_only = false;
+    let mut level = Level::Flat;
+    let mut seed = 1;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--runs" => {
@@ -52,8 +58,18 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                 scenarios.dedup();
             }
             "--patinamc-only" => patinamc_only = true,
+            "--level" => {
+                level = match args.next().as_deref() {
+                    Some("flat") => Level::Flat,
+                    Some("normal") => Level::Normal,
+                    _ => return Err("--level needs flat or normal".into()),
+                };
+            }
+            "--seed" => seed = args.next().ok_or("--seed needs a number")?.parse()?,
             "-h" | "--help" => {
-                println!("usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--patinamc-only]");
+                println!(
+                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--patinamc-only] [--level flat|normal] [--seed N]"
+                );
                 return Ok(());
             }
             _ => return Err(format!("unknown option {arg}").into()),
@@ -86,6 +102,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         patinamc: target.join("release/patinamc"),
         bot: bot_target.join("release/azbot"),
         runs,
+        level,
+        seed,
     };
     println!("Linux load average before: {}", load_average()?);
     let result = bench.run(&scenarios, jar.as_deref());
@@ -128,6 +146,16 @@ struct Benchmark {
     patinamc: PathBuf,
     bot: PathBuf,
     runs: usize,
+    level: Level,
+    seed: i64,
+}
+
+#[derive(Clone, Copy)]
+enum Level {
+    /// Bedrock, two dirt and grass on plains, matched in both servers.
+    Flat,
+    /// Vanilla's overworld, from `--seed`.
+    Normal,
 }
 
 #[derive(Clone, Copy)]
@@ -162,6 +190,8 @@ impl Server<'_> {
 #[derive(Clone, Copy)]
 struct Reading {
     rss_kib: u64,
+    /// RSS once idle worldgen memory has been returned. PatinaMC only.
+    settled_kib: Option<u64>,
     peak_kib: u64,
     chunks: Option<u64>,
 }
@@ -179,6 +209,7 @@ impl Reading {
         };
         Ok(Self {
             rss_kib: kib("VmRSS:")?,
+            settled_kib: None,
             peak_kib: kib("VmHWM:")?,
             chunks: None,
         })
@@ -188,13 +219,18 @@ impl Reading {
 impl Benchmark {
     fn run(&self, scenarios: &[usize], jar: Option<&Path>) -> Result<()> {
         println!(
-            "\nMedian of {} runs. RSS per chunk uses the increase from idle. Vanilla uses JVM defaults except for the listed heap caps.\n",
-            self.runs
+            "\nMedian of {} runs on {}. RSS per chunk uses the increase from idle. Settled RSS is read {} seconds later, once idle worldgen memory has gone back to the OS, and its per-chunk figure compares settled with settled. Vanilla uses JVM defaults except for the listed heap caps.\n",
+            self.runs,
+            match self.level {
+                Level::Flat => "flat terrain".to_owned(),
+                Level::Normal => format!("normal terrain, seed {}", self.seed),
+            },
+            SETTLE.as_secs(),
         );
         println!(
-            "| Bots | Server | RSS (MiB) | Peak RSS (MiB) | Loaded chunks | Extra RSS per chunk (KiB) | RSS / PatinaMC |"
+            "| Bots | Server | RSS (MiB) | Settled RSS (MiB) | Peak RSS (MiB) | Loaded chunks | Extra RSS per chunk (KiB) | Settled per chunk (KiB) | RSS / PatinaMC |"
         );
-        println!("| ---: | --- | ---: | ---: | ---: | ---: | ---: |");
+        println!("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 
         let mut idle = None;
         for &bots in scenarios {
@@ -312,24 +348,35 @@ impl Benchmark {
                     .env("PATINAMC_ONLINE_MODE", "false")
                     .env("PATINAMC_VIEW_DISTANCE", "10")
                     .env("PATINAMC_WORLD", "world")
-                    // Vanilla is flat too; new PatinaMC worlds will default to normal terrain.
-                    .env("PATINAMC_LEVEL_TYPE", "flat")
+                    .env(
+                        "PATINAMC_LEVEL_TYPE",
+                        match self.level {
+                            Level::Flat => "flat",
+                            Level::Normal => "normal",
+                        },
+                    )
+                    .env("PATINAMC_SEED", self.seed.to_string())
                     .env("RUST_LOG", "info")
                     .env("NO_COLOR", "1");
                 "listening on 127.0.0.1:25731"
             }
             Server::Vanilla { jar, heap_mib } => {
                 fs::write(dir.join("eula.txt"), "eula=true\n")?;
-                fs::write(
-                    dir.join("server.properties"),
-                    concat!(
-                        "server-ip=127.0.0.1\nserver-port=25732\nonline-mode=false\n",
-                        "level-type=minecraft:flat\nlevel-seed=1\nview-distance=10\nsimulation-distance=10\n",
-                        "generate-structures=false\ndifficulty=peaceful\n",
-                        "generator-settings=",
+                let level = match self.level {
+                    Level::Flat => concat!(
+                        "level-type=minecraft:flat\ngenerator-settings=",
                         r#"{"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},"#,
                         r#"{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}"#,
-                        "\n",
+                    ),
+                    Level::Normal => "level-type=minecraft:normal",
+                };
+                fs::write(
+                    dir.join("server.properties"),
+                    format!(
+                        "server-ip=127.0.0.1\nserver-port=25732\nonline-mode=false\n\
+                         {level}\nlevel-seed={}\nview-distance=10\nsimulation-distance=10\n\
+                         generate-structures=false\ndifficulty=peaceful\n",
+                        self.seed
                     ),
                 )?;
                 command
@@ -382,6 +429,7 @@ impl Benchmark {
         let joining = Instant::now();
         let mut last_activity = joining;
         let mut reading = None;
+        let mut chunks = None;
         let mut stale_statuses = 0;
         loop {
             let log = fs::read_to_string(&server_log)?;
@@ -406,18 +454,22 @@ impl Benchmark {
             }
 
             if last_activity.elapsed() >= QUIET {
-                let chunks = (log.matches("status players=").count() > stale_statuses)
-                    .then(|| patinamc_chunks(&log, count))
-                    .flatten();
+                if chunks.is_none() && log.matches("status players=").count() > stale_statuses {
+                    chunks = patinamc_chunks(&log, count);
+                }
                 if reading.is_none() {
                     reading = Some((Instant::now(), Reading::read(process.0.id())?));
                 }
                 let (sampled_at, mut sample) = reading.expect("sampled above");
-                if !matches!(server, Server::PatinaMC) || chunks.is_some() {
-                    sample.chunks = chunks;
+                if !matches!(server, Server::PatinaMC) {
                     return Ok(Ok(sample));
                 }
-                if sampled_at.elapsed() >= STATUS_TIMEOUT {
+                if chunks.is_some() && sampled_at.elapsed() >= SETTLE {
+                    sample.chunks = chunks;
+                    sample.settled_kib = Some(Reading::read(process.0.id())?.rss_kib);
+                    return Ok(Ok(sample));
+                }
+                if chunks.is_none() && sampled_at.elapsed() >= STATUS_TIMEOUT {
                     return Ok(Err(log_tail(
                         "PatinaMC stopped reporting its chunk count",
                         &log,
@@ -425,6 +477,7 @@ impl Benchmark {
                 }
             } else {
                 reading = None;
+                chunks = None;
                 // A status logged during the chunk burst can still include the
                 // old view. Use the first status after that burst.
                 stale_statuses = log.matches("status players=").count();
@@ -498,6 +551,11 @@ fn median(readings: &[Reading]) -> Reading {
 
     Reading {
         rss_kib: middle(readings.iter().map(|reading| reading.rss_kib).collect()),
+        settled_kib: readings
+            .iter()
+            .map(|reading| reading.settled_kib)
+            .collect::<Option<Vec<_>>>()
+            .map(middle),
         peak_kib: middle(readings.iter().map(|reading| reading.peak_kib).collect()),
         chunks: readings
             .first()
@@ -520,26 +578,34 @@ fn print_row(
     patinamc_rss: u64,
     idle: Option<Reading>,
 ) {
-    let per_chunk = match (
+    let mib = |kib: Option<u64>| {
+        kib.map_or_else(|| "n/a".into(), |kib| format!("{:.1}", kib as f64 / 1024.0))
+    };
+    let per_chunk = |rss: Option<u64>, idle_rss: Option<u64>| match (
         reading.chunks,
-        idle.and_then(|idle| Some((idle.rss_kib, idle.chunks?))),
+        idle.and_then(|idle| idle.chunks),
+        rss,
+        idle_rss,
     ) {
-        (Some(chunks), Some((idle_rss, idle_chunks))) if chunks > idle_chunks => {
+        (Some(chunks), Some(idle_chunks), Some(rss), Some(idle_rss)) if chunks > idle_chunks => {
             format!(
                 "{:.1}",
-                (reading.rss_kib as f64 - idle_rss as f64) / (chunks - idle_chunks) as f64
+                (rss as f64 - idle_rss as f64) / (chunks - idle_chunks) as f64
             )
         }
         _ => "n/a".into(),
     };
     println!(
-        "| {bots} | {} | {:.1} | {:.1} | {} | {per_chunk} | {:.1}× |",
+        "| {bots} | {} | {} | {} | {} | {} | {} | {} | {:.1}× |",
         server.label(),
-        reading.rss_kib as f64 / 1024.0,
-        reading.peak_kib as f64 / 1024.0,
+        mib(Some(reading.rss_kib)),
+        mib(reading.settled_kib),
+        mib(Some(reading.peak_kib)),
         reading
             .chunks
             .map_or_else(|| "n/a".into(), |chunks| chunks.to_string()),
+        per_chunk(Some(reading.rss_kib), idle.map(|idle| idle.rss_kib)),
+        per_chunk(reading.settled_kib, idle.and_then(|idle| idle.settled_kib)),
         reading.rss_kib as f64 / patinamc_rss as f64
     );
 }
