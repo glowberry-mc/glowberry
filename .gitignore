@@ -3,3 +3,5 @@
 /data
 # Local server runs
 /run
+# The default world folder
+/world

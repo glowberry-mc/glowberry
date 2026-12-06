@@ -16,7 +16,8 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - `xtask`: `cargo xtask datagen` downloads the server jar and runs Mojang's data generator into `data/generated`. Run it once after cloning and after bumping `MC_VERSION`.
 - `crates/patina-data`: its build script turns the generated data into static Rust (block states, registries, tags, packet ids). Static data lives in rodata, not on the heap.
 - `crates/patina-protocol`: wire format. Framing and compression, primitives, network NBT, text components, packets. Clientbound packets implement `Clientbound`; serverbound packets decode into one enum per phase.
-- `crates/patina-server`: the `patina` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks.
+- `crates/patina-anvil`: region files, chunk compression and the 26.3 chunk NBT model, with no server dependencies. Unmodelled NBT is kept so saving is lossless.
+- `crates/patina-server`: the `patina` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks, and `world/io.rs` is the chunk IO thread.
 - `docs/memory.md`: the memory layout design. Read it before changing world storage.
 - `tools/azbot`: an Azalea bot used as a strict test client. Not a workspace member: Azalea needs nightly.
 
@@ -33,6 +34,8 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Tests should check behaviour against vanilla (wire bytes, ids, shapes), not restate the code.
 - British English in comments and user-facing text. Comments explain why, briefly.
 - End to end: run the server in offline mode on a spare port (`PATINA_ONLINE_MODE=false PATINA_BIND=127.0.0.1:25599`), then `cargo run --release -- alice 127.0.0.1:25599` in `tools/azbot`. It should spawn at y -60, echo its chat and walk about 21 blocks. Any packet Azalea can't parse shows up as an ERROR line. Azalea never claims vanilla's data pack, so it also covers the full registry data path; a vanilla client covers the known-pack path. Azalea has no Microsoft account, so it can't join in online mode; the in-process login tests in `net.rs` cover that path against a fake session server.
-- Run the server with `cargo run --release -p patina-server`. `PATINA_BIND`, `PATINA_MOTD`, `PATINA_VIEW_DISTANCE` and `PATINA_ONLINE_MODE` (default `true`) override the defaults.
+- Run the server with `cargo run --release -p patina-server`. `PATINA_BIND`, `PATINA_MOTD`, `PATINA_VIEW_DISTANCE`, `PATINA_ONLINE_MODE` (default `true`) and `PATINA_WORLD` (default `world`) override the defaults. Point `PATINA_WORLD` at a folder under /tmp for test runs.
+- A chunk on disk that fails to load is shown empty and never saved, so the stored copy survives for repair. Don't change that to regenerate.
+- Tests against a real vanilla world skip unless `PATINA_VANILLA_WORLD` points at a 26.3 world (and `PATINA_VANILLA_SAMPLES` at block samples for `blocks_match_vanilla_samples`). Test worlds stay under /tmp.
 - No test may call Mojang's servers. Anything live is `#[ignore]`d.
 - To read vanilla: decompile `data/server-<version>.jar` (the inner jar under `META-INF/versions/`) with Vineflower into a directory outside the repo.
