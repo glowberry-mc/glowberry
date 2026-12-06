@@ -1,4 +1,4 @@
-use crate::{Aabb, BlockState, ItemId, ParseBlockStateError, block, property::*};
+use crate::{Aabb, BlockState, EquipmentSlot, ItemId, ParseBlockStateError, block, property::*};
 
 #[test]
 fn collision_and_occlusion_match_vanilla() {
@@ -211,4 +211,28 @@ fn block_and_item_facts_match_vanilla() {
         "minecraft:chest"
     );
     assert!(block::WATER.data().is_replaceable());
+}
+
+#[test]
+fn item_defaults_match_vanilla() {
+    let item = |name| ItemId::from_name(name).unwrap().data();
+    assert_eq!(
+        item("diamond_helmet").equipment_slot,
+        Some(EquipmentSlot::Head)
+    );
+    assert_eq!(item("elytra").equipment_slot, Some(EquipmentSlot::Chest));
+    assert_eq!(
+        item("carved_pumpkin").equipment_slot,
+        Some(EquipmentSlot::Head)
+    );
+    assert_eq!(item("shield").equipment_slot, Some(EquipmentSlot::Offhand));
+    assert_eq!(item("saddle").equipment_slot, Some(EquipmentSlot::Saddle));
+    assert_eq!(item("stone").equipment_slot, None);
+
+    // Weapons stop a creative player breaking blocks; everything else lets them.
+    assert!(!item("diamond_sword").creative_breaking);
+    assert!(!item("trident").creative_breaking);
+    assert!(!item("mace").creative_breaking);
+    assert!(item("diamond_pickaxe").creative_breaking);
+    assert!(item("stone").creative_breaking);
 }

@@ -99,8 +99,15 @@ impl Shapes {
     }
 }
 
-pub fn generate(path: &Path, out_dir: &Path, report: &Value, registries: &Value) {
+pub fn generate(
+    path: &Path,
+    components_dir: &Path,
+    out_dir: &Path,
+    report: &Value,
+    registries: &Value,
+) {
     println!("cargo:rerun-if-changed={}", path.display());
+    println!("cargo:rerun-if-changed={}", components_dir.display());
     let file = fs::File::open(path).unwrap_or_else(|error| {
         panic!(
             "{}: {error}. Run `cargo xtask datagen` to extract block and item data.",
@@ -199,17 +206,53 @@ pub fn generate(path: &Path, out_dir: &Path, report: &Value, registries: &Value)
         assert_eq!(usize::from(item.id), id);
         assert_eq!(items[&item.name]["protocol_id"], id);
         assert!(item.block == -1 || (0..data.blocks.len() as i32).contains(&item.block));
+        let defaults = item_defaults(components_dir, &item.name);
         writeln!(
             out,
-            "ItemData {{ block: {}, max_stack_size: {} }},",
+            "ItemData {{ block: {}, max_stack_size: {}, equipment_slot: {}, creative_breaking: {} }},",
             optional_id(item.block),
-            item.max_stack_size
+            item.max_stack_size,
+            defaults.equipment_slot,
+            defaults.creative_breaking,
         )
         .unwrap();
     }
     out.push_str("];\n");
     shapes.write(&mut out);
     fs::write(out_dir.join("block_data.rs"), out).unwrap();
+}
+
+struct ItemDefaults {
+    /// `EquipmentSlot` as a generated expression.
+    equipment_slot: &'static str,
+    creative_breaking: bool,
+}
+
+/// The default components the server needs to judge inventory clicks and
+/// creative breaking, from the item components report.
+fn item_defaults(dir: &Path, name: &str) -> ItemDefaults {
+    let path = dir.join(format!("{}.json", name.strip_prefix("minecraft:").unwrap()));
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let report: Value = serde_json::from_str(&text).unwrap();
+    let components = &report["components"];
+    let equipment_slot = match components["minecraft:equippable"]["slot"].as_str() {
+        None => "None",
+        Some("offhand") => "Some(EquipmentSlot::Offhand)",
+        Some("feet") => "Some(EquipmentSlot::Feet)",
+        Some("legs") => "Some(EquipmentSlot::Legs)",
+        Some("chest") => "Some(EquipmentSlot::Chest)",
+        Some("head") => "Some(EquipmentSlot::Head)",
+        Some("body") => "Some(EquipmentSlot::Body)",
+        Some("saddle") => "Some(EquipmentSlot::Saddle)",
+        Some(other) => panic!("{name}: unknown equipment slot {other}"),
+    };
+    let creative_breaking = components["minecraft:tool"]["can_destroy_blocks_in_creative"]
+        .as_bool()
+        .unwrap_or(true);
+    ItemDefaults {
+        equipment_slot,
+        creative_breaking,
+    }
 }
 
 fn optional_id(id: i32) -> u16 {

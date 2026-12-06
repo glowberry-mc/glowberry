@@ -7,8 +7,8 @@ mod properties;
 mod tests;
 
 pub use block_data::{
-    Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, FluidId, FluidState, ItemData,
-    ItemId, ShapeId,
+    Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, EquipmentSlot, FluidId,
+    FluidState, ItemData, ItemId, ShapeId,
 };
 pub use properties::{ParseBlockStateError, Property, PropertyValue, property};
 

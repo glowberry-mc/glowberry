@@ -148,6 +148,23 @@ impl BlockData {
 pub struct ItemData {
     block: u16,
     pub max_stack_size: u8,
+    /// Where the default `equippable` component puts the item, if anywhere.
+    pub equipment_slot: Option<EquipmentSlot>,
+    /// False for weapons whose default `tool` component stops creative players breaking blocks.
+    pub creative_breaking: bool,
+}
+
+/// Vanilla's equipment slots other than the main hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EquipmentSlot {
+    Offhand,
+    Feet,
+    Legs,
+    Chest,
+    Head,
+    Body,
+    Saddle,
 }
 
 /// The fluid registry id, amount, falling flag and source flag in 16 bits.

@@ -52,6 +52,7 @@ fn main() {
     gen_tags(&mut out, &data_root.join("tags"), &ids);
     block_data::generate(
         &data_dir.join("patinamc/block_data.json"),
+        &data_dir.join("reports/minecraft/components/item"),
         &out_dir,
         &blocks,
         &static_registries,
