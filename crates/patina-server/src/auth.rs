@@ -1,7 +1,10 @@
 //! Online mode: the server's key pair, the server hash, and the session
 //! server check that proves a player owns the account they claim.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use patina_protocol::packets::login::ProfileProperty;
 use rsa::{PrivateKey, pkcs8::EncodePublicKey};
@@ -86,12 +89,11 @@ pub struct Unavailable;
 /// Authlib's timeouts for its session calls.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// A bound on the whole call, which the two above don't give on their own.
-const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Asks the session server whether `name` has joined a server with this hash.
 /// `None` means it hasn't: the session is invalid. Blocks, so run it off the
-/// async workers.
+/// async workers. Gives up at `deadline`, counted from before the call waited
+/// for a thread, so a backlog can't keep a login's lookup alive after it.
 ///
 /// Follows authlib: an empty answer or one without an id is invalid, as is
 /// any 4xx; transport failures and 5xx mean the service is unavailable.
@@ -99,7 +101,12 @@ pub fn has_joined(
     session_server: &str,
     name: &str,
     hash: &str,
+    deadline: Instant,
 ) -> Result<Option<Joined>, Unavailable> {
+    let budget = deadline.saturating_duration_since(Instant::now());
+    if budget.is_zero() {
+        return Err(Unavailable);
+    }
     // ring is deprecated in rustls for lacking post-quantum key exchange, but
     // it's 2 MB smaller than aws-lc-rs, and a session check carries nothing
     // that needs to stay secret for years.
@@ -113,11 +120,14 @@ pub fn has_joined(
     let agent = ureq::Agent::config_builder()
         .tls_config(tls)
         .http_status_as_error(false)
+        // Java follows redirects but never from HTTPS to HTTP, which would
+        // let anyone on the path rewrite the profile.
+        .https_only(is_https(session_server))
         // Vanilla ignores proxy settings unless told otherwise; so do we.
         .proxy(None)
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_per_read(Some(READ_TIMEOUT))
-        .timeout_global(Some(CALL_TIMEOUT))
+        .timeout_global(Some(budget))
         .build()
         .new_agent();
     let mut response = agent
@@ -140,6 +150,11 @@ pub fn has_joined(
         .read_to_string()
         .map_err(|_| Unavailable)?;
     Ok(parse_profile(&body))
+}
+
+fn is_https(url: &str) -> bool {
+    url.get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
 }
 
 /// Reads a `hasJoined` answer: `{"id": "<uuid without dashes>", "properties": [...]}`.
@@ -221,11 +236,34 @@ mod tests {
         assert_eq!(parse_profile(""), None);
     }
 
+    #[test]
+    fn gives_up_at_the_deadline() {
+        // Accepts connections (the backlog does) but never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(300);
+        assert!(has_joined(&url, "alice", "0", deadline).is_err());
+        // Well inside authlib's 5 second read timeout.
+        assert!(start.elapsed() < Duration::from_secs(3));
+        // A lookup that waited past its deadline doesn't call at all.
+        assert!(has_joined(&url, "alice", "0", start).is_err());
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_ok(), "the first lookup connected");
+        assert!(listener.accept().is_err(), "the late lookup connected");
+    }
+
     /// Calls Mojang. A made up hash must come back as not joined.
     #[test]
     #[ignore = "calls Mojang's session server"]
     fn live_session_server_rejects_unknown_session() {
-        let result = has_joined("https://sessionserver.mojang.com", "Notch", "-1234abcd");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result = has_joined(
+            "https://sessionserver.mojang.com",
+            "Notch",
+            "-1234abcd",
+            deadline,
+        );
         assert!(matches!(result, Ok(None)), "{result:?}");
     }
 }
