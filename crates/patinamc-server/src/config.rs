@@ -146,3 +146,28 @@ impl Config {
         Ok(config)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeds_parse_like_vanilla() {
+        // Vanilla 26.3 saved this seed for `level-seed=patina`.
+        assert_eq!(parse_seed("patina"), Some(-995_360_679));
+        assert_eq!(
+            parse_seed(" -4172144997902289642\t"),
+            Some(-4_172_144_997_902_289_642)
+        );
+        assert_eq!(parse_seed("+7"), Some(7));
+        assert_eq!(parse_seed("   "), None);
+    }
+
+    #[test]
+    fn level_types_parse_like_vanilla() {
+        assert_eq!(LevelType::parse("normal"), Ok(LevelType::Normal));
+        assert_eq!(LevelType::parse("Minecraft:Flat"), Ok(LevelType::Flat));
+        assert_eq!(LevelType::parse("default"), Ok(LevelType::Normal));
+        assert!(LevelType::parse("amplified").is_err());
+    }
+}
