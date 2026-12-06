@@ -15,7 +15,10 @@ use bytes::Bytes;
 use patina_data::{StaticRegistry, SyncedRegistry};
 use patina_protocol::{
     Clientbound, Text, encode,
-    packets::play::{self, GameMode, MovePlayer, PlayerListEntry},
+    packets::{
+        login::ProfileProperty,
+        play::{self, GameMode, MovePlayer, PlayerListEntry},
+    },
 };
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, info};
@@ -47,6 +50,8 @@ pub struct Joining {
     pub conn: ConnId,
     pub uuid: Uuid,
     pub name: String,
+    /// The skin, in online mode.
+    pub properties: Vec<ProfileProperty>,
     pub view_distance: u8,
     pub out: UnboundedSender<Bytes>,
 }
@@ -97,6 +102,7 @@ struct Player {
     entity_id: i32,
     uuid: Uuid,
     name: String,
+    properties: Vec<ProfileProperty>,
     out: UnboundedSender<Bytes>,
     position: [f64; 3],
     yaw: f32,
@@ -126,6 +132,7 @@ impl Player {
         PlayerListEntry {
             uuid: self.uuid,
             name: &self.name,
+            properties: &self.properties,
             game_mode: GAME_MODE,
             latency_ms: 0,
         }
@@ -282,6 +289,7 @@ impl Game {
             entity_id,
             uuid: joining.uuid,
             name: joining.name,
+            properties: joining.properties,
             out: joining.out,
             position: self.spawn,
             yaw: 0.0,
@@ -317,7 +325,7 @@ impl Game {
                 portal_cooldown: 0,
                 sea_level: -63,
             },
-            online_mode: false,
+            online_mode: config.online_mode,
             enforces_secure_chat: false,
         });
         player.send(&play::Brand("patina"));

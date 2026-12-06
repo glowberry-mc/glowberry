@@ -32,6 +32,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - `cargo test --workspace` and `cargo clippy --workspace --all-targets` must pass.
 - Tests should check behaviour against vanilla (wire bytes, ids, shapes), not restate the code.
 - British English in comments and user-facing text. Comments explain why, briefly.
-- End to end: run the server on a spare port (`PATINA_BIND=127.0.0.1:25599`), then `cargo run --release -- alice 127.0.0.1:25599` in `tools/azbot`. It should spawn at y -60, echo its chat and walk about 21 blocks. Any packet Azalea can't parse shows up as an ERROR line. Azalea never claims vanilla's data pack, so it also covers the full registry data path; a vanilla client covers the known-pack path.
-- Run the server with `cargo run --release -p patina-server`. `PATINA_BIND`, `PATINA_MOTD` and `PATINA_VIEW_DISTANCE` override the defaults.
+- End to end: run the server in offline mode on a spare port (`PATINA_ONLINE_MODE=false PATINA_BIND=127.0.0.1:25599`), then `cargo run --release -- alice 127.0.0.1:25599` in `tools/azbot`. It should spawn at y -60, echo its chat and walk about 21 blocks. Any packet Azalea can't parse shows up as an ERROR line. Azalea never claims vanilla's data pack, so it also covers the full registry data path; a vanilla client covers the known-pack path. Azalea has no Microsoft account, so it can't join in online mode; the in-process login tests in `net.rs` cover that path against a fake session server.
+- Run the server with `cargo run --release -p patina-server`. `PATINA_BIND`, `PATINA_MOTD`, `PATINA_VIEW_DISTANCE` and `PATINA_ONLINE_MODE` (default `true`) override the defaults.
+- No test may call Mojang's servers. Anything live is `#[ignore]`d.
 - To read vanilla: decompile `data/server-<version>.jar` (the inner jar under `META-INF/versions/`) with Vineflower into a directory outside the repo.

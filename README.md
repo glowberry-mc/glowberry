@@ -2,7 +2,7 @@
 
 A Minecraft Java Edition server written in Rust, built to use far less memory than vanilla and to be ready for ported mods.
 
-It targets Minecraft 26.3 and is early: you can join a flat world, walk around, see other players and chat. There is no saving, no survival mechanics and no online-mode authentication yet, so only run it somewhere you trust.
+It targets Minecraft 26.3 and is early: you can join a flat world with your Microsoft account, walk around, see other players and their skins, and chat. There is no saving and there are no survival mechanics yet.
 
 ## Running
 
@@ -13,7 +13,12 @@ cargo xtask datagen                  # downloads Mojang's server jar and extract
 cargo run --release -p patina-server # listens on 0.0.0.0:25565
 ```
 
-Settings come from the environment for now: `PATINA_BIND`, `PATINA_MOTD` and `PATINA_VIEW_DISTANCE`.
+Settings come from the environment for now:
+
+- `PATINA_BIND`: address to listen on, `0.0.0.0:25565` by default.
+- `PATINA_MOTD`: the server list message.
+- `PATINA_VIEW_DISTANCE`: 2 to 32 chunks, 10 by default.
+- `PATINA_ONLINE_MODE`: `true` by default, as in vanilla: connections are encrypted and players are checked with Mojang's session server. `false` lets anyone join under any name, with an offline UUID and no skin.
 
 ## Why the data step
 

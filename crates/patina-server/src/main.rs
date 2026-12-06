@@ -1,5 +1,6 @@
 //! Patina: a Minecraft Java Edition server.
 
+mod auth;
 mod config;
 mod game;
 mod net;
@@ -11,7 +12,7 @@ use std::{
 };
 
 use config::Config;
-use tracing::error;
+use tracing::{error, warn};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
@@ -22,6 +23,8 @@ pub struct Shared {
     pub online: AtomicUsize,
     /// Identifies this server run to clients.
     pub session_id: Uuid,
+    /// The key pair for online mode logins; `None` in offline mode.
+    pub key: Option<auth::ServerKey>,
 }
 
 fn main() -> ExitCode {
@@ -36,10 +39,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if !config.online_mode {
+        warn!("Online mode is off: players are not authenticated and anyone can join as anyone");
+    }
+    let key = config.online_mode.then(auth::ServerKey::generate);
     let shared = Arc::new(Shared {
         config,
         online: AtomicUsize::new(0),
         session_id: Uuid::new_v4(),
+        key,
     });
 
     let (events, receiver) = std::sync::mpsc::channel();

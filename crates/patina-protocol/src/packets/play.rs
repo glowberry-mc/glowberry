@@ -4,7 +4,11 @@ use uuid::Uuid;
 
 use crate::{
     Clientbound, DecodeError, Text, WriteExt,
-    packets::{config::ClientInformation, split_id},
+    packets::{
+        config::ClientInformation,
+        login::{ProfileProperty, write_properties},
+        split_id,
+    },
 };
 
 #[derive(Debug)]
@@ -65,7 +69,8 @@ impl Serverbound {
                 rotation: None,
                 on_ground: r.u8()? & 1 != 0,
             }),
-            // Chat signing is ignored: offline mode can't verify it anyway.
+            // Signatures and acknowledgements that follow are ignored: Patina
+            // doesn't enforce secure chat, so it echoes chat as system messages.
             serverbound::CHAT => Self::Chat(r.string(256)?.to_owned()),
             serverbound::CHAT_COMMAND => Self::ChatCommand(r.string(32767)?.to_owned()),
             serverbound::KEEP_ALIVE => Self::KeepAlive(r.i64()?),
@@ -294,6 +299,8 @@ impl Clientbound for PlayerAbilities {
 pub struct PlayerListEntry<'a> {
     pub uuid: Uuid,
     pub name: &'a str,
+    /// Carries the skin, so other players can see it.
+    pub properties: &'a [ProfileProperty],
     pub game_mode: GameMode,
     pub latency_ms: i32,
 }
@@ -310,7 +317,7 @@ impl Clientbound for PlayerInfoAdd<'_> {
         for entry in self.0 {
             out.put_uuid(entry.uuid);
             out.put_string(entry.name);
-            out.put_varint(0); // profile properties
+            write_properties(out, entry.properties);
             out.put_varint(entry.game_mode as i32);
             out.put_bool(true);
             out.put_varint(entry.latency_ms);

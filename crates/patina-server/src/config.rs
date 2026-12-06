@@ -13,6 +13,11 @@ pub struct Config {
     pub simulation_distance: u8,
     /// Packets at least this big are compressed.
     pub compression_threshold: usize,
+    /// Encrypt connections and check players with Mojang's session server, as
+    /// vanilla's `online-mode` does. Off, players get offline UUIDs and no skins.
+    pub online_mode: bool,
+    /// Where `hasJoined` lives. Not a setting: tests point it at a fake.
+    pub session_server: String,
 }
 
 impl Default for Config {
@@ -24,12 +29,15 @@ impl Default for Config {
             view_distance: 10,
             simulation_distance: 10,
             compression_threshold: patina_protocol::frame::DEFAULT_COMPRESSION_THRESHOLD,
+            online_mode: true,
+            session_server: "https://sessionserver.mojang.com".into(),
         }
     }
 }
 
 impl Config {
-    /// Defaults, with `PATINA_BIND`, `PATINA_MOTD` and `PATINA_VIEW_DISTANCE` applied.
+    /// Defaults, with `PATINA_BIND`, `PATINA_MOTD`, `PATINA_VIEW_DISTANCE` and
+    /// `PATINA_ONLINE_MODE` applied.
     pub fn from_env() -> Result<Self, String> {
         let mut config = Self::default();
         if let Ok(bind) = env::var("PATINA_BIND") {
@@ -44,6 +52,11 @@ impl Config {
                 .ok()
                 .filter(|d| (2..=32).contains(d))
                 .ok_or("PATINA_VIEW_DISTANCE must be 2 to 32")?;
+        }
+        if let Ok(online) = env::var("PATINA_ONLINE_MODE") {
+            config.online_mode = online
+                .parse()
+                .map_err(|_| "PATINA_ONLINE_MODE must be true or false")?;
         }
         Ok(config)
     }
