@@ -73,7 +73,7 @@ impl Serverbound {
                 on_ground: r.u8()? & 1 != 0,
             }),
             // Signatures and acknowledgements that follow are ignored: Patina
-            // doesn't enforce secure chat, so it echoes chat as system messages.
+            // doesn't enforce secure chat, so it relays chat unsigned.
             serverbound::CHAT => Self::Chat(r.string(256)?.to_owned()),
             serverbound::CHAT_COMMAND => Self::ChatCommand(r.string(32767)?.to_owned()),
             serverbound::KEEP_ALIVE => Self::KeepAlive(r.i64()?),
@@ -429,6 +429,41 @@ impl Clientbound for SystemChat<'_> {
     }
 }
 
+/// A player's chat message, as vanilla relays it from a player without a
+/// chat session: unsigned, unfiltered and without decoration.
+pub struct PlayerChat<'a> {
+    /// Counts every `player_chat` this receiver has had; the client
+    /// disconnects if one is skipped.
+    pub global_index: i32,
+    pub sender: Uuid,
+    pub content: &'a str,
+    /// Milliseconds since the Unix epoch.
+    pub timestamp: i64,
+    /// Network id in the `minecraft:chat_type` registry.
+    pub chat_type: i32,
+    /// Fills the sender slot of the chat type's decoration.
+    pub sender_name: &'a Text,
+}
+
+impl Clientbound for PlayerChat<'_> {
+    const ID: i32 = clientbound::PLAYER_CHAT;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.global_index);
+        out.put_uuid(self.sender);
+        out.put_varint(0); // the sender's chain index: unsigned chat has no chain
+        out.put_bool(false); // no signature
+        out.put_string(self.content);
+        out.put_i64(self.timestamp);
+        out.put_i64(0); // salt
+        out.put_varint(0); // no last seen messages
+        out.put_bool(false); // no unsigned decorated content
+        out.put_varint(0); // filter mask: pass through
+        out.put_varint(self.chat_type + 1); // a registry reference, not an inline chat type
+        self.sender_name.to_nbt().write_network(out);
+        out.put_bool(false); // no target name
+    }
+}
+
 pub const AVATAR_MAIN_HAND: u8 = 15;
 pub const AVATAR_MODEL_CUSTOMISATION: u8 = 16;
 
@@ -515,5 +550,26 @@ mod tests {
             values: &values,
         };
         assert_eq!(body(&packet), hex("050f2a0010007fff"));
+    }
+
+    #[test]
+    fn unsigned_player_chat_matches_vanilla() {
+        let name = Text::plain("Alice");
+        let packet = PlayerChat {
+            global_index: 3,
+            sender: Uuid::from_u128(0xa0b1c2d3_e4f5_0617_2839_4a5b6c7d8e9f),
+            content: "hello",
+            timestamp: 1_700_000_000_000,
+            chat_type: 0,
+            sender_name: &name,
+        };
+        assert_eq!(
+            body(&packet),
+            hex(concat!(
+                "03a0b1c2d3e4f5061728394a5b6c7d8e9f0000",
+                "0568656c6c6f0000018bcfe568000000000000000000",
+                "00000001080005416c69636500"
+            ))
+        );
     }
 }

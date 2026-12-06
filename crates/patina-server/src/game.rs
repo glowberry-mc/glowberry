@@ -8,7 +8,7 @@ use std::{
         atomic::Ordering,
         mpsc::{Receiver, RecvTimeoutError},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use bytes::Bytes;
@@ -97,6 +97,7 @@ struct Game {
     spawn: [f64; 3],
     dimension_type: i32,
     player_entity_type: i32,
+    chat_type: i32,
 }
 
 struct Player {
@@ -109,6 +110,8 @@ struct Player {
     /// others see.
     client: ClientInformation,
     out: UnboundedSender<Bytes>,
+    /// How many `player_chat` packets this player has been sent.
+    chat_index: i32,
     position: [f64; 3],
     yaw: f32,
     pitch: f32,
@@ -275,6 +278,9 @@ impl Game {
         let player_entity_type = StaticRegistry::get("minecraft:entity_type")
             .and_then(|r| r.id_of("minecraft:player"))
             .expect("vanilla has players") as i32;
+        let chat_type = SyncedRegistry::get("minecraft:chat_type")
+            .and_then(|r| r.id_of("minecraft:chat"))
+            .expect("vanilla has the chat chat type") as i32;
         Self {
             shared,
             world: World::new(generator),
@@ -285,6 +291,7 @@ impl Game {
             spawn,
             dimension_type,
             player_entity_type,
+            chat_type,
         }
     }
 
@@ -327,6 +334,7 @@ impl Game {
             properties: joining.properties,
             client: joining.client,
             out: joining.out,
+            chat_index: 0,
             position: self.spawn,
             yaw: 0.0,
             pitch: 0.0,
@@ -442,6 +450,28 @@ impl Game {
         });
     }
 
+    /// Relays a player's chat message the way vanilla does with secure chat
+    /// off and no chat session: an unsigned `player_chat`. Each receiver
+    /// counts these packets, so the body differs per player.
+    fn broadcast_chat(&mut self, sender: usize, message: &str) {
+        let sender = &self.players[sender];
+        let (uuid, name) = (sender.uuid, Text::plain(sender.name.clone()));
+        let timestamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        for player in &mut self.players {
+            player.send(&play::PlayerChat {
+                global_index: player.chat_index,
+                sender: uuid,
+                content: message,
+                timestamp,
+                chat_type: self.chat_type,
+                sender_name: &name,
+            });
+            player.chat_index += 1;
+        }
+    }
+
     fn broadcast<P: Clientbound>(&self, packet: &P) {
         let body = encode(packet);
         self.players.iter().for_each(|p| p.send_bytes(body.clone()));
@@ -485,12 +515,8 @@ impl Game {
                     self.leave(conn, Some("Illegal characters in chat"));
                     return;
                 }
-                let text = Text::plain(format!("<{}> {message}", player.name));
-                info!("{}", text.text);
-                self.broadcast(&play::SystemChat {
-                    text: &text,
-                    overlay: false,
-                });
+                info!("<{}> {message}", player.name);
+                self.broadcast_chat(index, &message);
             }
             play::Serverbound::ChatCommand(command) => {
                 // Trim echoed commands so replies stay compact and well under
