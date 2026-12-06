@@ -49,6 +49,8 @@ until grep -q 'Done (' server.log; do
     fi
     sleep 1
 done
+# Frozen, so generated chunks are saved as generated: no fluid or random ticks.
+echo "tick freeze" >&3
 echo "forceload add $((x1 * 16)) $((z1 * 16)) $((x2 * 16)) $((z2 * 16))" >&3
 # Wait for the generation burst to finish: the process goes quiet.
 quiet=0

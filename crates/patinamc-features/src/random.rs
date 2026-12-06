@@ -121,7 +121,7 @@ impl<B: Bits> Random<B> {
     /// Uniform in `0..bound`. `bound` must be positive.
     pub fn below(&mut self, bound: i32) -> i32 {
         debug_assert!(bound > 0, "bound {bound} is not positive");
-        if bound & -bound == bound {
+        if (bound as u32).is_power_of_two() {
             return ((i64::from(bound) * i64::from(self.source.bits(31))) >> 31) as i32;
         }
         loop {
