@@ -111,6 +111,10 @@ impl PlayerData {
         Ok(())
     }
 
+    pub fn data_version(&self) -> Option<i32> {
+        self.data.int("DataVersion")
+    }
+
     pub fn set_data_version(&mut self, data_version: i32) {
         self.data.insert("DataVersion", data_version);
     }

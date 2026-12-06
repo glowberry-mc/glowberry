@@ -12,6 +12,8 @@ use std::{
 };
 
 use bytes::Bytes;
+use patinamc_anvil::PlayerData;
+use patinamc_data::WORLD_VERSION;
 use patinamc_data::{Aabb, StaticRegistry, SyncedRegistry, property::Direction};
 use patinamc_protocol::{
     Clientbound, Text, encode,
@@ -28,13 +30,14 @@ use patinamc_protocol::{
     },
 };
 use tokio::sync::mpsc::UnboundedSender;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use crate::{
     Shared,
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult},
     inventory::Inventory,
+    player_data,
     world::{
         World,
         chunk::{ChunkPacket, ChunkPos, HEIGHT, MIN_Y},
@@ -98,6 +101,7 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
             Err(RecvTimeoutError::Timeout) => {}
             // The network side has stopped: save and stop too.
             Err(RecvTimeoutError::Disconnected) => {
+                game.save_players();
                 game.world.shutdown();
                 return;
             }
@@ -109,6 +113,8 @@ struct Game {
     shared: Arc<Shared>,
     world: World,
     players: Vec<Player>,
+    /// Connections waiting for their player file from the IO thread.
+    joining: Vec<Joining>,
     next_entity_id: i32,
     ticks: u64,
     started: Instant,
@@ -149,6 +155,10 @@ struct Player {
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
     inventory: Inventory,
+    /// The player's file as last read or saved, with everything PatinaMC
+    /// doesn't model. `None` if their file couldn't be read: it is left
+    /// alone until someone repairs it.
+    data: Option<PlayerData>,
     /// Holding the sneak key.
     sneaking: bool,
     flying: bool,
@@ -360,6 +370,7 @@ impl Game {
             shared,
             world,
             players: Vec::new(),
+            joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
             started: Instant::now(),
@@ -375,8 +386,11 @@ impl Game {
 
     fn handle(&mut self, event: Event) {
         match event {
-            Event::Join(joining) => self.join(joining),
-            Event::Leave { conn } => self.leave(conn, None),
+            Event::Join(joining) => self.begin_join(joining),
+            Event::Leave { conn } => {
+                self.joining.retain(|j| j.conn != conn);
+                self.leave(conn, None);
+            }
             Event::Packet { conn, packet } => {
                 if let Some(index) = self.players.iter().position(|p| p.conn == conn) {
                     self.handle_packet(index, packet);
@@ -390,8 +404,10 @@ impl Game {
         View { center, radius }
     }
 
-    fn join(&mut self, joining: Joining) {
-        // Vanilla kicks the older session when someone logs in twice.
+    /// Starts a join by asking for the player's file.
+    fn begin_join(&mut self, joining: Joining) {
+        // Vanilla kicks the older session when someone logs in twice. Its
+        // save is queued before the read, so the read sees it.
         if let Some(old) = self
             .players
             .iter()
@@ -400,10 +416,73 @@ impl Game {
         {
             self.leave(old, Some("You logged in from another location"));
         }
+        // Dropping a waiting connection's queue closes it.
+        self.joining.retain(|j| j.uuid != joining.uuid);
+        self.world.load_player(joining.conn, joining.uuid.as_u128());
+        self.joining.push(joining);
+    }
+
+    /// Finishes the joins whose player files have arrived.
+    fn finish_joins(&mut self) {
+        for read in self.world.players_read() {
+            if let Some(index) = self.joining.iter().position(|j| j.conn == read.conn) {
+                let joining = self.joining.swap_remove(index);
+                self.join(joining, read.data);
+            }
+        }
+    }
+
+    /// Picks the file a joining player plays with. A file PatinaMC can't use
+    /// is reported and left alone, and the player starts afresh.
+    fn player_data(
+        name: &str,
+        uuid: Uuid,
+        read: Result<Option<PlayerData>, String>,
+    ) -> Option<PlayerData> {
+        match read {
+            Ok(None) => Some(PlayerData::new(uuid.as_u128(), WORLD_VERSION)),
+            Ok(Some(data)) if data.data_version() == Some(WORLD_VERSION) => Some(data),
+            Ok(Some(data)) => {
+                error!(
+                    name,
+                    %uuid,
+                    version = ?data.data_version(),
+                    "this player's file is from another version of the game; starting them \
+                     afresh and leaving the file alone until vanilla upgrades it"
+                );
+                None
+            }
+            Err(e) => {
+                error!(
+                    name,
+                    %uuid,
+                    "can't read this player's file ({e}); starting them afresh and leaving \
+                     the file alone this session"
+                );
+                None
+            }
+        }
+    }
+
+    fn join(&mut self, joining: Joining, read: Result<Option<PlayerData>, String>) {
+        let data = Self::player_data(&joining.name, joining.uuid, read);
+        let restored = data
+            .as_ref()
+            .map(|data| player_data::restore(data, &joining.name));
+        let position = restored
+            .as_ref()
+            .and_then(|r| r.position)
+            .unwrap_or(self.spawn);
+        let [yaw, pitch] = restored.as_ref().map_or([0.0; 2], |r| r.rotation);
+        let abilities = restored.as_ref().map(|r| r.abilities).unwrap_or_default();
+        let mut inventory = Inventory::new();
+        if let Some(restored) = restored.as_ref() {
+            inventory.restore(restored.items.iter().cloned(), restored.selected);
+        }
 
         let entity_id = self.next_entity_id;
         self.next_entity_id += 1;
-        let center = ChunkPos::containing(self.spawn[0], self.spawn[2]);
+        let center = ChunkPos::containing(position[0], position[2]);
         let mut player = Player {
             conn: joining.conn,
             entity_id,
@@ -413,9 +492,9 @@ impl Game {
             client: joining.client,
             out: joining.out,
             chat_index: 0,
-            position: self.spawn,
-            yaw: 0.0,
-            pitch: 0.0,
+            position,
+            yaw,
+            pitch,
             on_ground: true,
             moved: false,
             view: self.view_for(center, joining.client.view_distance),
@@ -424,9 +503,11 @@ impl Game {
             last_teleport_id: 1,
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
-            inventory: Inventory::new(),
+            inventory,
+            data,
             sneaking: false,
-            flying: false,
+            // Every player is in creative mode, where flying is allowed.
+            flying: abilities.flying,
             ack: None,
         };
 
@@ -446,7 +527,7 @@ impl Game {
                 dimension: "minecraft:overworld",
                 hashed_seed: 0,
                 game_mode: GAME_MODE,
-                previous_game_mode: None,
+                previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
                 is_debug: false,
                 is_flat: self.world.is_flat(),
                 portal_cooldown: 0,
@@ -456,7 +537,12 @@ impl Game {
             enforces_secure_chat: false,
         });
         player.send(&play::Brand("patinamc"));
-        player.send(&play::PlayerAbilities::for_game_mode(GAME_MODE));
+        player.send(&play::PlayerAbilities {
+            flying: player.flying,
+            fly_speed: abilities.fly_speed,
+            walk_speed: abilities.walk_speed,
+            ..play::PlayerAbilities::for_game_mode(GAME_MODE)
+        });
         self.commands.send_tree(&player);
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
@@ -487,8 +573,8 @@ impl Game {
         player.send(&play::PlayerPosition {
             teleport_id: 1,
             position: player.position,
-            yaw: 0.0,
-            pitch: 0.0,
+            yaw: player.yaw,
+            pitch: player.pitch,
             relative_flags: 0,
         });
         player.send(&play::GameEvent {
@@ -524,10 +610,12 @@ impl Game {
         let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
             return;
         };
-        let player = self.players.remove(index);
+        let mut player = self.players.remove(index);
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
+        player.inventory.close();
+        self.save_player(&mut player);
         // Dropping `player` drops its queue, which closes the connection.
         info!(name = %player.name, "left");
         self.shared
@@ -544,6 +632,33 @@ impl Game {
             text: &message,
             overlay: false,
         });
+    }
+
+    /// Queues a player's file to be written, unless their file couldn't be
+    /// read this session.
+    fn save_player(&self, player: &mut Player) {
+        let Some(data) = player.data.as_mut() else {
+            warn!(name = %player.name, "not saving this player: their file couldn't be read");
+            return;
+        };
+        let current = player_data::Current {
+            position: player.position,
+            rotation: [player.yaw, player.pitch],
+            game_mode: GAME_MODE,
+            flying: player.flying,
+            inventory: &player.inventory,
+        };
+        player_data::store(data, current, &player.name);
+        self.world.save_player(player.uuid.as_u128(), data.clone());
+    }
+
+    /// Saves every player, as vanilla's autosave and shutdown do.
+    fn save_players(&mut self) {
+        let mut players = std::mem::take(&mut self.players);
+        for player in &mut players {
+            self.save_player(player);
+        }
+        self.players = players;
     }
 
     /// Relays a player's chat message the way vanilla does with secure chat
@@ -985,6 +1100,7 @@ impl Game {
     fn tick(&mut self) {
         self.ticks += 1;
         self.world.tick();
+        self.finish_joins();
         self.send_light_updates();
 
         // Others see movement once per tick, however many packets arrived.
@@ -1048,6 +1164,7 @@ impl Game {
                 .unload_unless(|pos| players.iter().any(|p| p.view.contains(pos)));
         }
         if self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
+            self.save_players();
             self.world.save_all();
         }
         if self.ticks.is_multiple_of(20 * 60) {

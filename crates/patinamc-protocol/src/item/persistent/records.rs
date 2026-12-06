@@ -486,7 +486,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
             };
             let seed = tag
                 .get("seed")
-                .map(|value| value.as_long().map(|seed| Persistent::Long(seed)))
+                .map(|value| value.as_long().map(Persistent::Long))
                 .transpose_option()?;
             Some(fields([
                 ("loot_table", Some(identifier(tag.str("loot_table")?))),

@@ -4,7 +4,8 @@
 //! `level.dat`, then `dimensions/minecraft/overworld/region/r.<x>.<z>.mca`.
 //! Loading and saving happen on the chunk IO thread (`io.rs`); the game
 //! thread asks for chunks, installs them once they arrive and hands over
-//! chunks to save.
+//! chunks to save. Player files (`players/data/<uuid>.dat`) are read and
+//! written there too.
 //!
 //! Light is settled once per tick by the light engine, after new chunks are
 //! installed, so every chunk is lit before it is sent.
@@ -36,8 +37,9 @@ use bytes::Bytes;
 use chunk::{Chunk, ChunkPos, LIGHT_HEIGHT, MIN_Y};
 use flat::FlatGenerator;
 use generation::Terrain;
+pub use io::PlayerRead;
 use io::{Io, Request};
-use patinamc_anvil::{LevelData, WorldGenSettings, level::Spawn};
+use patinamc_anvil::{LevelData, PlayerData, WorldGenSettings, level::Spawn};
 use patinamc_data::{BlockState, block};
 use patinamc_data::{VERSION_NAME, WORLD_VERSION};
 use patinamc_protocol::{
@@ -98,6 +100,8 @@ pub struct World {
     time: i64,
     spawn: Spawn,
     flat: bool,
+    /// Player files read since the game thread last asked.
+    players_read: Vec<PlayerRead>,
     /// Held for as long as the world is open.
     _lock: File,
 }
@@ -143,6 +147,7 @@ impl World {
             level,
             spawn,
             flat,
+            players_read: Vec::new(),
             _lock: lock,
         })
     }
@@ -176,11 +181,34 @@ impl World {
                     self.chunks.insert(pos, Chunk::empty());
                     pos
                 }
+                io::Loaded::Player(read) => {
+                    self.players_read.push(read);
+                    continue;
+                }
             };
             self.loading.remove(&pos);
             self.light.chunk_loaded(pos.x, pos.z);
         }
         self.light.drain(&mut Loaded(&mut self.chunks));
+    }
+
+    /// Asks for a player's file on the IO thread. It arrives through
+    /// `players_read` once a tick has passed.
+    pub fn load_player(&self, conn: u64, uuid: u128) {
+        self.io.send(Request::LoadPlayer { conn, uuid });
+    }
+
+    /// Player files read since the last call.
+    pub fn players_read(&mut self) -> Vec<PlayerRead> {
+        std::mem::take(&mut self.players_read)
+    }
+
+    /// Queues a player's file to be written on the IO thread.
+    pub fn save_player(&self, uuid: u128, data: PlayerData) {
+        self.io.send(Request::SavePlayer {
+            uuid,
+            data: Box::new(data),
+        });
     }
 
     /// A chunk that is already loaded, without asking for it to load.

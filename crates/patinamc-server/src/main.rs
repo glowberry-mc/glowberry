@@ -7,6 +7,7 @@ mod game;
 mod inventory;
 mod memory;
 mod net;
+mod player_data;
 mod world;
 
 use std::{

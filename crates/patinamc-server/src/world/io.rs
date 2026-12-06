@@ -4,6 +4,10 @@
 //!
 //!
 //! A chunk that isn't on disk is generated (see `generation.rs`).
+//!
+//! Player files go through here too, so a player who leaves and rejoins at
+//! once reads back the save their leaving queued. They are small enough to
+//! read and write as soon as they are asked for.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -12,7 +16,7 @@ use std::{
     thread::JoinHandle,
 };
 
-use patinamc_anvil::{ChunkData, Compression, LevelData, RegionStorage};
+use patinamc_anvil::{ChunkData, Compression, LevelData, PlayerData, RegionStorage};
 use tracing::{debug, error, info};
 
 use super::{
@@ -32,12 +36,30 @@ pub enum Request {
         time: i64,
     },
     Level(Box<LevelData>),
+    /// Reads a player's file for the connection `conn`.
+    LoadPlayer {
+        conn: u64,
+        uuid: u128,
+    },
+    SavePlayer {
+        uuid: u128,
+        data: Box<PlayerData>,
+    },
 }
 
 pub enum Loaded {
     Chunk(ChunkPos, Box<Chunk>),
     /// The chunk is on disk but can't be used. It must not be overwritten.
     Failed(ChunkPos),
+    Player(PlayerRead),
+}
+
+/// A player's file as read for a joining connection.
+pub struct PlayerRead {
+    pub conn: u64,
+    /// `None` for a player with no file. An error means the file is there
+    /// but can't be read, so it must not be overwritten.
+    pub data: Result<Option<PlayerData>, String>,
 }
 
 pub struct Io {
@@ -153,6 +175,15 @@ impl Worker {
             Request::Level(level) => {
                 if let Err(e) = level.write(&self.world) {
                     error!("saving level.dat: {e}");
+                }
+            }
+            Request::LoadPlayer { conn, uuid } => {
+                let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
+                let _ = self.loaded.send(Loaded::Player(PlayerRead { conn, data }));
+            }
+            Request::SavePlayer { uuid, data } => {
+                if let Err(e) = data.write(&self.world, uuid) {
+                    error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
                 }
             }
         }

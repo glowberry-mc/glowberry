@@ -201,6 +201,38 @@ impl Inventory {
         &self.slots[OFF_HAND]
     }
 
+    pub fn slot(&self, slot: usize) -> &ItemStack {
+        &self.slots[slot]
+    }
+
+    /// Fills slots from a player's saved data, before anything is sent.
+    /// Slots outside the window and the crafting grid are ignored.
+    pub fn restore(
+        &mut self,
+        items: impl IntoIterator<Item = (usize, ItemStack)>,
+        selected: usize,
+    ) {
+        for (slot, stack) in items {
+            if (CRAFTING.end..SLOT_COUNT).contains(&slot) {
+                self.slots[slot] = stack;
+            }
+        }
+        self.selected = selected.min(HOTBAR.len() - 1);
+    }
+
+    /// Closes the inventory screen as a player leaves: the cursor and the
+    /// crafting grid go back into the inventory, as vanilla does. What
+    /// doesn't fit is lost; vanilla would drop it on the ground.
+    pub fn close(&mut self) {
+        let carried = std::mem::take(&mut self.carried);
+        self.add(carried);
+        for slot in CRAFTING {
+            let stack = std::mem::take(&mut self.slots[slot]);
+            self.add(stack);
+        }
+        self.slots[RESULT] = ItemStack::EMPTY;
+    }
+
     fn next_state_id(&mut self) -> i32 {
         self.state_id = (self.state_id + 1) & 0x7FFF;
         self.state_id
