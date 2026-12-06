@@ -1,6 +1,7 @@
 //! Configured features: what a placed feature does at each position its
 //! placement yields.
 
+use patinamc_data::block::{TALL_SEAGRASS, WATER};
 use serde_json::Value;
 
 use crate::{
@@ -228,7 +229,8 @@ fn simple_block(
         return false;
     }
     if state.get_str("half") == Some("lower") {
-        if !level.block(x, y + 1, z).data().is_air() {
+        let above = level.block(x, y + 1, z);
+        if !(above.data().is_air() || state == TALL_SEAGRASS && above == WATER) {
             return false;
         }
         level.set_block(x, y, z, state);
