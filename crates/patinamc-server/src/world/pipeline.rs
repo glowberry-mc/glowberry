@@ -84,6 +84,8 @@ pub struct Pipeline {
     handed_off: HashSet<ChunkPos>,
     /// What the game asked for and hasn't had yet, oldest first.
     wanted: VecDeque<ChunkPos>,
+    /// Decoration centres visited during the current pump.
+    checked_centres: HashSet<ChunkPos>,
     jobs: usize,
     last_sweep: Instant,
 }
@@ -106,6 +108,7 @@ impl Pipeline {
             finished: HashSet::new(),
             handed_off: HashSet::new(),
             wanted: VecDeque::new(),
+            checked_centres: HashSet::new(),
             jobs: 0,
             last_sweep: Instant::now(),
         }
@@ -186,6 +189,7 @@ impl Pipeline {
         stored: &mut impl FnMut(ChunkPos) -> Stored,
     ) -> Vec<(ChunkPos, Box<Chunk>)> {
         let mut finished = Vec::new();
+        self.checked_centres.clear();
         let mut index = 0;
         while index < self.wanted.len() {
             let pos = self.wanted[index];
@@ -196,7 +200,12 @@ impl Pipeline {
                 continue;
             }
             for neighbour in around(pos, 1) {
-                self.try_decorate(neighbour, stored);
+                // Adjacent wanted chunks share most of their dependencies.
+                // Completions are handled between pumps, so each centre
+                // only needs one visit.
+                if self.checked_centres.insert(neighbour) {
+                    self.try_decorate(neighbour, stored);
+                }
             }
             index += 1;
         }
@@ -226,6 +235,7 @@ impl Pipeline {
         });
         if idle {
             self.finished.clear();
+            self.checked_centres = HashSet::new();
         }
         out
     }
