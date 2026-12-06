@@ -1,0 +1,187 @@
+//! Blocks that react to a right click. Levers and buttons switch, and a few
+//! blocks cycle a setting. Containers, workstations and the rest whose
+//! behaviour isn't built yet still take the click, so the held block isn't
+//! placed against them, as in vanilla.
+
+use patinamc_data::{
+    BlockId, BlockState,
+    property::{
+    },
+};
+use patinamc_protocol::packets::block::BlockPos;
+
+use super::{Actor, Behaviour, BlockWorld, MOUNTED_BASE, Rules, flags, set};
+
+/// Levers flip on each click.
+pub static LEVER: Behaviour = Behaviour {
+    interact: pull_lever,
+    ..MOUNTED_BASE
+};
+
+/// Buttons press on a click and pop back out after a while.
+pub static BUTTON: Behaviour = Behaviour {
+    interact: press_button,
+    scheduled_tick: release_button,
+    ..MOUNTED_BASE
+};
+
+fn pull_lever(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, _: &Actor<'_>) -> bool {
+    let Some(powered) = state.get(POWERED) else {
+        return false;
+    };
+    // Neighbours hear of it, which is where redstone will start.
+    level.set_block(pos, set(state, POWERED, !powered), flags::DEFAULT);
+    let pitch = if powered { 0.5 } else { 0.6 };
+    level.play_sound(None, pos, "minecraft:block.lever.click", 0.3, pitch);
+    true
+}
+
+/// Ticks a button stays in, by what it is made of.
+fn press_ticks(state: BlockState) -> u32 {
+    let name = state.block().name();
+    if name.contains("stone_button") {
+        20
+    } else {
+        30
+    }
+}
+
+fn button_sound(state: BlockState, on: bool) -> String {
+    let name = state.block().name();
+    let set = if name.contains("stone_button") {
+        "stone_button"
+    } else if name.contains("bamboo") {
+        "bamboo_wood_button"
+    } else if name.contains("cherry") {
+        "cherry_wood_button"
+    } else if name.contains("crimson") || name.contains("warped") {
+        "nether_wood_button"
+    } else {
+        "wooden_button"
+    };
+    let click = if on { "click_on" } else { "click_off" };
+    format!("minecraft:block.{set}.{click}")
+}
+
+fn press_button(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    match state.get(POWERED) {
+        // Already in: the click is taken, nothing changes.
+        Some(true) => true,
+        Some(false) => {
+            level.set_block(pos, set(state, POWERED, true), flags::DEFAULT);
+            level.schedule_tick(pos, press_ticks(state));
+            // The presser's client plays the click itself.
+            let sound = button_sound(state, true);
+            level.play_sound(Some(actor.entity_id), pos, &sound, 1.0, 1.0);
+            true
+        }
+        None => false,
+    }
+}
+
+fn release_button(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    if state.get(POWERED) == Some(true) {
+        level.set_block(pos, set(state, POWERED, false), flags::DEFAULT);
+        let sound = button_sound(state, false);
+        level.play_sound(None, pos, &sound, 1.0, 1.0);
+    }
+}
+
+/// Takes the click without doing anything yet.
+fn take_click(_: &mut BlockWorld<'_>, _: BlockPos, _: BlockState, _: &Actor<'_>) -> bool {
+    true
+}
+
+fn cycle_delay(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    let Some(delay) = state.get(DELAY).filter(|_| actor.may_build) else {
+        return false;
+    };
+    level.set_block(pos, set(state, DELAY, delay % 4 + 1), flags::DEFAULT);
+    true
+}
+
+fn toggle_comparator(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    let Some(mode) = state.get(COMPARATOR_MODE).filter(|_| actor.may_build) else {
+        return false;
+    };
+    let (next, pitch) = match mode {
+    };
+    level.set_block(pos, set(state, COMPARATOR_MODE, next), flags::DEFAULT);
+    level.play_sound(None, pos, "minecraft:block.comparator.click", 0.3, pitch);
+    true
+}
+
+fn invert_detector(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    actor: &Actor<'_>,
+) -> bool {
+    let Some(inverted) = state.get(INVERTED).filter(|_| actor.may_build) else {
+        return false;
+    };
+    level.set_block(pos, set(state, INVERTED, !inverted), flags::DEFAULT);
+    true
+}
+
+fn tune_note_block(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    _: &Actor<'_>,
+) -> bool {
+    let Some(note) = state.get(NOTE) else {
+        return false;
+    };
+    // Playing the note needs block events; the pitch still steps up.
+    level.set_block(pos, set(state, NOTE, (note + 1) % 25), flags::DEFAULT);
+    true
+}
+
+/// Lecterns and jukeboxes only react with something in them.
+fn when_filled(_: &mut BlockWorld<'_>, _: BlockPos, state: BlockState, _: &Actor<'_>) -> bool {
+    state.get(HAS_BOOK).or(state.get(HAS_RECORD)) == Some(true)
+}
+
+/// Gives every vanilla block that reacts to a click its reaction.
+pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
+    let ends = |suffix: &str| name.ends_with(suffix);
+    let interact: super::super::Interact = match name {
+        "repeater" => cycle_delay,
+        "comparator" => toggle_comparator,
+        "daylight_detector" => invert_detector,
+        "note_block" => tune_note_block,
+        "lectern" | "jukebox" => when_filled,
+        "crafting_table" | "crafter" | "furnace" | "blast_furnace" | "smoker" | "chest"
+        | "trapped_chest" | "barrel" | "ender_chest" | "shulker_box" | "dispenser" | "dropper"
+        | "hopper" | "brewing_stand" | "enchanting_table" | "anvil" | "chipped_anvil"
+        | "damaged_anvil" | "grindstone" | "stonecutter" | "loom" | "cartography_table"
+        | "smithing_table" | "beacon" | "bell" | "cake" => take_click,
+        _ if ends("copper_chest")
+            || ends("_shulker_box")
+            || ends("_bed")
+            || ends("candle_cake") =>
+        {
+            take_click
+        }
+        // Signs open their editor.
+        _ if ends("_sign") => take_click,
+        _ => return,
+    };
+    rules.set_interact(block, interact);
+}

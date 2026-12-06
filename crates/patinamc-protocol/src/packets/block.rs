@@ -2,7 +2,7 @@
 //! the server sends back.
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::{BlockState, packets::play::clientbound, property::Direction};
+use patinamc_data::{BlockState, SoundEventId, packets::play::clientbound, property::Direction};
 
 use crate::{Clientbound, DecodeError, Reader, WriteExt};
 
@@ -308,6 +308,42 @@ pub struct LevelEvent {
 impl LevelEvent {
     /// Block break particles and sound, with the broken state's id as data.
     pub const DESTROY_BLOCK: i32 = 2001;
+    /// Hit particles while a block is being dug, with the face's 3D data
+    /// order index as data. Every fourth tick sends the next event instead,
+    /// which also plays the hit sound.
+    pub const DIG_PARTICLES: i32 = 2019;
+    pub const DIG_SOUND: i32 = 2020;
+}
+
+/// `sound`: a sound from the `minecraft:sound_event` registry at a point.
+#[derive(Clone, Copy, Debug)]
+pub struct Sound {
+    pub sound: SoundEventId,
+    /// The volume slider it plays under; 4 is blocks.
+    pub source: i32,
+    pub position: [f64; 3],
+    pub volume: f32,
+    pub pitch: f32,
+    pub seed: i64,
+}
+
+impl Sound {
+    pub const BLOCKS: i32 = 4;
+}
+
+impl Clientbound for Sound {
+    const ID: i32 = clientbound::SOUND;
+    fn write(&self, out: &mut BytesMut) {
+        // A registry reference, offset by one: 0 would mean an inline sound.
+        out.put_varint(i32::from(self.sound.0) + 1);
+        out.put_varint(self.source);
+        for v in self.position {
+            out.put_i32((v * 8.0) as i32);
+        }
+        out.put_f32(self.volume);
+        out.put_f32(self.pitch);
+        out.put_i64(self.seed);
+    }
 }
 
 impl Clientbound for LevelEvent {

@@ -1,4 +1,4 @@
-//! What a creative player's clicks do to blocks: placing and breaking.
+//! What a player's clicks do to blocks: using, placing and breaking.
 
 use patinamc_data::{Aabb, BlockId, BlockState, block, property::Direction};
 use patinamc_protocol::{
@@ -21,11 +21,12 @@ pub struct Actor<'a> {
     pub crouching: bool,
     pub main_hand: &'a ItemStack,
     pub off_hand: &'a ItemStack,
+    /// Creative players reach further and break blocks outright.
+    pub creative: bool,
+    /// Survival and creative players may place blocks and retune repeaters;
+    /// adventure and spectator players may not.
+    pub may_build: bool,
 }
-
-/// A creative player's reach (4.5, plus 0.5 in creative), with the extra
-/// block of slack vanilla's server allows.
-const REACH: f64 = 4.5 + 0.5 + 1.0;
 
 impl Actor<'_> {
     pub fn eye_position(&self) -> [f64; 3] {
@@ -35,15 +36,17 @@ impl Actor<'_> {
     }
 
     /// Whether the nearest point of the block at `pos` is within reach of the
-    /// player's eyes.
+    /// player's eyes: 4.5 blocks, or 5 in creative, with the extra block of
+    /// slack vanilla's server allows.
     pub fn can_reach(&self, pos: BlockPos) -> bool {
+        let reach = if self.creative { 5.0 } else { 4.5 } + 1.0;
         let eye = self.eye_position();
         let min = [pos.x, pos.y, pos.z].map(f64::from);
         let distance_sq: f64 = (0..3)
             .map(|i| (min[i] - eye[i]).max(eye[i] - (min[i] + 1.0)).max(0.0))
             .map(|d| d * d)
             .sum();
-        distance_sq < REACH * REACH
+        distance_sq < reach * reach
     }
 }
 
@@ -63,12 +66,14 @@ pub enum UseResult {
     Ignored,
     /// The click was refused.
     Refused,
-    /// The click did something.
+    /// The block reacted, as doors and levers do.
     Done,
+    /// A block was placed, so a survival player's stack shrinks.
+    Placed,
 }
 
-/// A creative player right clicks a block. `obstacles` are the hitboxes of
-/// everyone a new block mustn't overlap, the player's included.
+/// A player right clicks a block. `obstacles` are the hitboxes of everyone a
+/// new block mustn't overlap, the player's included.
 pub fn use_item_on(
     level: &mut BlockWorld<'_>,
     actor: &Actor<'_>,
@@ -76,17 +81,21 @@ pub fn use_item_on(
     hit: BlockHit,
     obstacles: &[Aabb],
 ) -> UseResult {
-    // The clicked block reacts first (doors open), unless the player sneaks
-    // holding something. Creative stacks never shrink, so the item is left
-    // as it is.
+    // The clicked block reacts first (doors open, chests take the click),
+    // unless the player sneaks holding something.
     let holding = !actor.main_hand.is_empty() || !actor.off_hand.is_empty();
     if !(actor.sneaking && holding) {
         let state = level.block(hit.pos);
-        if (level.rules.behaviour(state).interact)(level, hit.pos, state, actor) {
+        if (level.rules.interact(state))(level, hit.pos, state, actor) {
             return UseResult::Done;
         }
     }
     if item.is_empty() {
+        return UseResult::Ignored;
+    }
+    if !actor.may_build {
+        // Adventure players can only place on blocks an item names; no item
+        // names any yet.
         return UseResult::Ignored;
     }
     place(level, actor, item, hit, obstacles)
@@ -127,7 +136,7 @@ fn place(
         let placed = apply_block_state_component(level, pos, item, placed);
         (level.rules.behaviour(placed).after_place)(level, pos, placed);
     }
-    UseResult::Done
+    UseResult::Placed
 }
 
 /// Where the block goes and in what state, or `None` if it can't go anywhere.
@@ -240,18 +249,29 @@ pub fn breaks_in_creative(item: &ItemStack) -> bool {
     }
 }
 
-/// A creative player breaks the block at `pos`. Returns whether it broke;
-/// if not, the caller resends the block so the client puts it back.
-pub fn player_break(level: &mut BlockWorld<'_>, actor: &Actor<'_>, pos: BlockPos) -> bool {
+/// Whether a player holding `item` may break blocks at all. Only creative
+/// players are stopped, by weapons.
+pub fn can_destroy(item: &ItemStack, creative: bool) -> bool {
+    !creative || breaks_in_creative(item)
+}
+
+/// A player breaks the block at `pos`. Returns the block that was there and
+/// whether it was still there to take away (breaking one half of a door can
+/// take the other first), or `None` if the player may not break it, when
+/// the caller resends the block so the client puts it back.
+pub fn player_break(
+    level: &mut BlockWorld<'_>,
+    actor: &Actor<'_>,
+    pos: BlockPos,
+) -> Option<(BlockState, bool)> {
     let state = level.block(pos);
     // Command, structure and jigsaw blocks need an operator, and there are none.
-    if !breaks_in_creative(actor.main_hand) || level.rules.needs_operator(state) {
-        return false;
+    if !can_destroy(actor.main_hand, actor.creative) || level.rules.needs_operator(state) {
+        return None;
     }
     (level.rules.behaviour(state).before_break)(level, pos, state, actor);
     // The breaker's client shows its own effect.
     let id = i32::from(state.id());
     level.level_event(Some(actor.entity_id), LevelEvent::DESTROY_BLOCK, pos, id);
-    level.clear_block(pos);
-    true
+    Some((state, level.clear_block(pos)))
 }

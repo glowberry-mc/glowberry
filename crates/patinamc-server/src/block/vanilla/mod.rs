@@ -8,6 +8,7 @@ mod attached;
 mod connecting;
 mod simple;
 mod tall;
+mod usable;
 
 use patinamc_data::{
     Aabb, BlockId, BlockState, FluidId, ItemId, Property, PropertyValue, StaticRegistry, TAGS,
@@ -27,6 +28,7 @@ pub use attached::*;
 pub use connecting::*;
 pub use simple::*;
 pub use tall::*;
+pub use usable::{BUTTON, LEVER};
 
 /// Vanilla data the families read, looked up once.
 pub struct Vanilla {
@@ -130,6 +132,7 @@ impl Rules {
             if let Some(solid) = forced_solid(name) {
                 rules.set_solid(block, solid);
             }
+            usable::register(&mut rules, block, name);
         }
         for index in 0..items.entries.len() {
             let item = ItemId(index as u16);
@@ -165,7 +168,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "amethyst_cluster" => &AMETHYST,
         _ if ends("_amethyst_bud") => &AMETHYST,
         "grass_block" | "podzol" | "mycelium" => &SNOWY,
-        "lever" => &MOUNTED,
+        "lever" => &LEVER,
         "grindstone" => &GRINDSTONE,
         "iron_bars" => &PANE,
         "dispenser" | "dropper" | "piston" | "sticky_piston" | "barrel" => &LOOKING_AWAY,
@@ -191,7 +194,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         _ if ends("_sign") => &STANDING_SIGN,
         _ if ends("_banner") => &BANNER,
         _ if ends("_skull") || ends("_head") => &SKULL,
-        _ if ends("_button") => &MOUNTED,
+        _ if ends("_button") => &BUTTON,
         _ if ends("_carpet") => &CARPET,
         _ if ends("lantern") => &LANTERN,
         _ if ends("_shulker_box") || name == "shulker_box" => &CLICKED_FACE,

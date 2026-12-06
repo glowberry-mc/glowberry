@@ -23,7 +23,12 @@ pub struct Behaviour {
     pub interact: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool,
     /// Runs when a player breaks the block, before its break effect.
     pub before_break: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>),
+    /// A tick the block scheduled for itself came due.
+    pub scheduled_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
 }
+
+/// What a right click on a block does, if not the family's own reaction.
+pub type Interact = fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool;
 
 /// A neighbour of `pos` changed.
 #[derive(Clone, Copy, Debug)]
@@ -55,6 +60,8 @@ struct BlockRules {
     support: SupportShape,
     /// Whether the block counts as solid, where its shape doesn't decide it.
     solid: Option<bool>,
+    /// Replaces the family's reaction to a right click.
+    interact: Option<Interact>,
 }
 
 impl Behaviour {
@@ -67,6 +74,7 @@ impl Behaviour {
         after_place: |_, _, _| {},
         interact: |_, _, _, _| false,
         before_break: |_, _, _, _| {},
+        scheduled_tick: |_, _, _| {},
     };
 }
 
@@ -119,6 +127,7 @@ impl Rules {
                     behaviour: &PLAIN,
                     support: SupportShape::Collision,
                     solid: None,
+                    interact: None,
                 };
                 block_count
             ],
@@ -140,6 +149,17 @@ impl Rules {
     /// Makes `block` count as solid, or not, whatever its shape.
     pub fn set_solid(&mut self, block: BlockId, solid: bool) {
         self.blocks[usize::from(block.0)].solid = Some(solid);
+    }
+
+    /// Gives one block its own reaction to right clicks, whatever its family does.
+    pub fn set_interact(&mut self, block: BlockId, interact: Interact) {
+        self.blocks[usize::from(block.0)].interact = Some(interact);
+    }
+
+    /// What a right click on `state` does.
+    pub fn interact(&self, state: BlockState) -> Interact {
+        let rules = &self.blocks[usize::from(state.block().0)];
+        rules.interact.unwrap_or(rules.behaviour.interact)
     }
 
     pub fn register_item(&mut self, item: ItemId, placement: ItemPlacement) {

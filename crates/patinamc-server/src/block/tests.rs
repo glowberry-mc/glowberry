@@ -237,6 +237,8 @@ fn placement_matches_vanilla() {
             crouching: sneaking,
             main_hand: &item,
             off_hand: &empty,
+            creative: true,
+            may_build: true,
         };
         let result = use_item_on(&mut level, &actor, &item, scenario.hit.unwrap(), &[]);
         let mut key = format!("place {}", scenario.name);
@@ -257,7 +259,8 @@ fn placement_matches_vanilla() {
                 diff.push(format!("{pos:?} vanilla {} ours {}", show(a), show(b)));
             }
         }
-        if (result == UseResult::Done) != scenario.done && scenario.broken.is_none() {
+        let done = matches!(result, UseResult::Done | UseResult::Placed);
+        if done != scenario.done && scenario.broken.is_none() {
             diff.push(format!("vanilla done {}, ours {result:?}", scenario.done));
         }
         if !diff.is_empty() {
@@ -309,6 +312,8 @@ impl Player {
             crouching: self.sneaking,
             main_hand: item,
             off_hand: empty,
+            creative: true,
+            may_build: true,
         }
     }
 
@@ -361,7 +366,7 @@ fn slab_placed_into_a_bottom_slab_makes_a_double() {
         Direction::Up,
         [0.5, 0.5, 0.5],
     );
-    assert_eq!(result, UseResult::Done);
+    assert_eq!(result, UseResult::Placed);
     assert_eq!(store.block(at(0, 0, 0)), state("stone_slab[type=double]"));
 }
 
@@ -492,14 +497,17 @@ fn door_places_both_halves_and_breaks_as_one() {
     let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
     let (hand, empty) = (ItemStack::EMPTY, ItemStack::EMPTY);
     let actor = LOOKING_SOUTH.actor(&hand, &empty);
-    assert!(player_break(&mut level, &actor, at(0, 1, 0)));
+    assert!(player_break(&mut level, &actor, at(0, 1, 0)).is_some());
     // As in vanilla: the lower half goes first, without drops, which knocks
     // out the upper half for everyone; then the breaker's own events, which
     // their client already showed.
     let events: Vec<_> = level
         .effects
         .iter()
-        .map(|Effect::Event { except, event }| (*except, event.data))
+        .filter_map(|effect| match effect {
+            Effect::Event { except, event } => Some((*except, event.data)),
+            _ => None,
+        })
         .collect();
     let id = |text| i32::from(state(text).id());
     let upper = id("oak_door[facing=south,half=upper,hinge=right]");
@@ -568,4 +576,61 @@ fn doors_and_gates_swing_on_a_click_unless_iron_or_sneaking() {
         store.block(at(0, 0, 0)),
         state("oak_door[half=lower,open=true]")
     );
+}
+
+#[test]
+fn levers_flip_buttons_spring_back_and_chests_take_the_click() {
+    let mut store = world(&[
+        (at(0, 0, 0), "stone"),
+        (at(0, 1, 0), "lever[face=floor]"),
+        (at(2, 1, 0), "stone_button[face=floor]"),
+        (at(4, 0, 0), "chest"),
+    ]);
+    let rules = Rules::vanilla();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    let (hand, empty) = (ItemStack::EMPTY, ItemStack::EMPTY);
+    let actor = LOOKING_SOUTH.actor(&hand, &empty);
+    let lever = level.block(at(0, 1, 0));
+    assert!((rules.interact(lever))(
+        &mut level,
+        at(0, 1, 0),
+        lever,
+        &actor
+    ));
+    assert_eq!(
+        level.block(at(0, 1, 0)),
+        state("lever[face=floor,powered=true]")
+    );
+
+    // A stone button stays in for 20 ticks, then its tick lets it out.
+    let button = level.block(at(2, 1, 0));
+    assert!((rules.interact(button))(
+        &mut level,
+        at(2, 1, 0),
+        button,
+        &actor
+    ));
+    let pressed = level.block(at(2, 1, 0));
+    assert_eq!(pressed, state("stone_button[face=floor,powered=true]"));
+    assert!(level.effects.iter().any(|e| matches!(
+        e,
+        Effect::ScheduleTick { pos, delay: 20 } if *pos == at(2, 1, 0)
+    )));
+    (rules.behaviour(pressed).scheduled_tick)(&mut level, at(2, 1, 0), pressed);
+    assert_eq!(level.block(at(2, 1, 0)), state("stone_button[face=floor]"));
+    drop(level);
+
+    // The held block isn't placed against a chest unless the player sneaks.
+    let top = [0.5, 1.0, 0.5];
+    let result = LOOKING_SOUTH.click(&mut store, "stone", at(4, 0, 0), Direction::Up, top);
+    assert_eq!(result, UseResult::Done);
+    assert_eq!(store.block(at(4, 1, 0)), block::AIR);
+    let sneaking = Player {
+        sneaking: true,
+        ..LOOKING_SOUTH
+    };
+    let result = sneaking.click(&mut store, "stone", at(4, 0, 0), Direction::Up, top);
+    assert_eq!(result, UseResult::Placed);
+    assert_eq!(store.block(at(4, 1, 0)), state("stone"));
 }

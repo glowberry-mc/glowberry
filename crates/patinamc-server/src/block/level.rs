@@ -1,7 +1,8 @@
 use std::collections::{BTreeSet, HashMap};
 
+use patinamc_data::SoundEventId;
 use patinamc_data::{BlockState, block, property::LEVEL};
-use patinamc_protocol::packets::block::{BlockPos, LevelEvent};
+use patinamc_protocol::packets::block::{BlockPos, LevelEvent, Sound};
 
 use super::{DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
 use crate::world::{World, chunk::ChunkPos};
@@ -50,6 +51,13 @@ pub enum Effect {
         except: Option<i32>,
         event: LevelEvent,
     },
+    /// A sound for everyone in earshot except `except`.
+    Sound { except: Option<i32>, sound: Sound },
+    /// The block at `pos` wants its scheduled tick in `delay` ticks.
+    ScheduleTick { pos: BlockPos, delay: u32 },
+    /// A block broke on its own, as a torch does when its wall goes, and
+    /// drops its loot with no tool.
+    Drops { pos: BlockPos, state: BlockState },
 }
 
 /// Somewhere blocks live: the world, or a scratch area in tests.
@@ -157,8 +165,8 @@ impl<'a> BlockWorld<'a> {
         }
     }
 
-    /// Breaks a block that lost its support: everyone sees it break, and any
-    /// water it held stays. Drops wait for item entities.
+    /// Breaks a block that lost its support: everyone sees it break, it
+    /// drops its loot, and any water it held stays.
     fn break_at(&mut self, pos: BlockPos, budget: u32) -> bool {
         let state = self.block(pos);
         if state.data().is_air() {
@@ -168,6 +176,7 @@ impl<'a> BlockWorld<'a> {
         if !self.rules.is_fire(state) {
             self.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
         }
+        self.effects.push(Effect::Drops { pos, state });
         let remains = self.fluid_left_behind(state);
         self.write(pos, remains, flags::DEFAULT, budget)
     }
@@ -198,6 +207,38 @@ impl<'a> BlockWorld<'a> {
             false => 8 - fluid.amount().min(8) + 8 * u8::from(fluid.is_falling()),
         };
         base.with(LEVEL, level).unwrap_or(base)
+    }
+
+    /// A block sound at the centre of `pos`, for everyone but `except`, who
+    /// plays it themselves.
+    pub fn play_sound(
+        &mut self,
+        except: Option<i32>,
+        pos: BlockPos,
+        sound: &str,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let Some(sound) = SoundEventId::from_name(sound) else {
+            return;
+        };
+        let position = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
+        self.effects.push(Effect::Sound {
+            except,
+            sound: Sound {
+                sound,
+                source: Sound::BLOCKS,
+                position,
+                volume,
+                pitch,
+                seed: 0,
+            },
+        });
+    }
+
+    /// Asks for the block's scheduled tick after `delay` ticks.
+    pub fn schedule_tick(&mut self, pos: BlockPos, delay: u32) {
+        self.effects.push(Effect::ScheduleTick { pos, delay });
     }
 
     /// A `level_event` for players within 64 blocks.

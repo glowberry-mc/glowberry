@@ -191,7 +191,7 @@ fn mounted_placement(context: &Placing<'_, '_>, block: BlockId) -> Option<BlockS
 
 /// Buttons and levers: on the floor, the ceiling or a wall, wherever the
 /// player looks first and something sturdy holds them.
-pub static MOUNTED: Behaviour = Behaviour {
+pub const MOUNTED_BASE: Behaviour = Behaviour {
     placement: mounted_placement,
     supported: |level, pos, state| {
         let towards = holder_direction(state);

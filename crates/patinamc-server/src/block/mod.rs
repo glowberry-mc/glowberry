@@ -14,7 +14,7 @@ mod shape;
 mod tests;
 mod vanilla;
 
-pub use behaviour::{Behaviour, ItemPlacement, NeighbourChange, Rules};
+pub use behaviour::{Behaviour, Interact, ItemPlacement, NeighbourChange, Rules};
 pub use interact::{Actor, UseResult, bounding_box, player_break, use_item_on};
 pub use level::{BlockWorld, Changes, Effect, flags};
 pub use place::Placing;
