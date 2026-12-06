@@ -328,10 +328,12 @@ impl Generator {
         // here depends on the order blocks are visited in.
         let mut densities = [0.0; column::LEN];
         let mut buffers = column::Buffers::default();
+        // The final density is the first root.
+        let density_slots = lattices.reach(0..1);
         for column in 0..256 {
             let (lx, lz) = (column & 15, column >> 4);
             let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
-            lattices.focus(x, z);
+            lattices.focus(x, z, density_slots);
             let pass = column::Column {
                 graph: &self.graph,
                 lattices,
@@ -581,7 +583,9 @@ struct Surface<'a> {
 impl Surface<'_> {
     /// Moves on to the column at `x`, `z`.
     fn start_column(&mut self, x: i32, z: i32) {
-        self.lattices.focus(x, z);
+        // The material rules' functions are the roots after the first.
+        let slots = self.lattices.reach(1..usize::MAX);
+        self.lattices.focus(x, z, slots);
         self.column = [x, z];
         self.noises.clear();
         self.biomes_ready = false;

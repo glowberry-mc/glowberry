@@ -245,31 +245,34 @@ impl BiomeSearch {
 
     /// The nearest entry when nothing was looked up before, and whether
     /// another entry is just as near, so a previous answer could change it.
-        let mut last = None;
-        let entry = self.nearest_entry(climate, &mut last) as u16;
         let mut target = [0; DIMENSIONS];
         target[..6].copy_from_slice(climate);
-        let distance = Bounds::of(&table::ENTRIES[usize::from(entry)]).distance(&target);
-        (entry, self.another_at(0, &target, distance, entry))
+        let mut best = (i64::MAX, 0, false);
+        self.search_ties(0, &target, &mut best);
+        (best.1, best.2)
     }
 
-    fn another_at(
-        &self,
-        node: usize,
-        target: &[i64; DIMENSIONS],
-        distance: i64,
-        entry: u16,
-    ) -> bool {
+    /// As [`Self::search`] from nothing, but also entering nodes only as
+    /// near as the best, to notice a tie. The first nearest entry in tree
+    /// order still wins, as the strict search finds it first.
+    fn search_ties(&self, node: usize, target: &[i64; DIMENSIONS], best: &mut (i64, u16, bool)) {
         let n = self.nodes[node];
-        (usize::from(n.first)..usize::from(n.first) + usize::from(n.count)).any(|child| {
+        for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
             let c = self.nodes[child];
-            c.bounds.distance(target) <= distance
-                && if c.count == 0 {
-                    c.first != entry
+            let d = c.bounds.distance(target);
+            if d > best.0 || (d == best.0 && best.2) {
+                continue;
+            }
+            if c.count == 0 {
+                if d < best.0 {
+                    *best = (d, c.first, false);
                 } else {
-                    self.another_at(child, target, distance, entry)
+                    best.2 = true;
                 }
-        })
+            } else {
+                self.search_ties(child, target, best);
+            }
+        }
     }
 
     /// The index into [`NAMES`] of an entry's biome.
@@ -288,7 +291,8 @@ mod tests {
     use super::*;
 
     /// Without a previous answer, the search finds the first entry, in tree
-    /// order, of those a full scan finds nearest.
+    /// order, of those a full scan finds nearest, and notices when there is
+    /// more than one.
     #[test]
     fn search_finds_the_nearest_entry() {
         let search = BiomeSearch::get();
@@ -306,6 +310,15 @@ mod tests {
             let nearest = entries.iter().map(|b| b.distance(&target)).min().unwrap();
             let found = search.nearest_entry(&climate, &mut None);
             assert_eq!(entries[found].distance(&target), nearest, "{climate:?}");
+            let at_nearest = entries
+                .iter()
+                .filter(|b| b.distance(&target) == nearest)
+                .count();
+            assert_eq!(
+                search.nearest_alone(&climate),
+                (found as u16, at_nearest > 1),
+                "{climate:?}"
+            );
         }
     }
 }

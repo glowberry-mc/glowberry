@@ -53,9 +53,12 @@ pub struct Lattices {
     slots: Box<[u8]>,
     /// Per node, the corners in `(z * 5 + x) * 49 + y` order.
     values: Vec<f32>,
-    /// The column [`Self::focus`] last worked out, and per node its values
-    /// from the bottom of the world up.
+    /// Per root, the slots it reaches, as bits.
+    reach: Vec<u64>,
+    /// The column [`Self::focus`] last worked out, which slots it worked
+    /// out, and per slot its values from the bottom of the world up.
     column: [i32; 2],
+    ready: u64,
     column_values: Vec<f32>,
 }
 
@@ -69,29 +72,45 @@ impl Lattices {
     /// Works out the corners of every 4 by 8 `interpolated` node `roots`
     /// reach, for the chunk at `chunk_x`, `chunk_z`.
     pub fn new(graph: &Graph, roots: &[NodeId], chunk_x: i32, chunk_z: i32) -> Self {
-        let mut nodes = Vec::new();
-        let mut seen = vec![false; graph.nodes.len()];
-        let mut stack = roots.to_vec();
-        while let Some(id) = stack.pop() {
-            if std::mem::replace(&mut seen[id as usize], true) {
-                continue;
+        // The lattice nodes under one root.
+        let under = |root: NodeId| {
+            let mut found = Vec::new();
+            let mut seen = vec![false; graph.nodes.len()];
+            let mut stack = vec![root];
+            while let Some(id) = stack.pop() {
+                if std::mem::replace(&mut seen[id as usize], true) {
+                    continue;
+                }
+                let node = &graph.nodes[id as usize];
+                if let Node::Interpolated {
+                    cell_xz: 4,
+                    cell_y: 8,
+                    ..
+                } = node
+                {
+                    found.push(id);
+                }
+                node.for_each_child(|c| stack.push(c));
             }
-            let node = &graph.nodes[id as usize];
-            if let Node::Interpolated {
-                cell_xz: 4,
-                cell_y: 8,
-                ..
-            } = node
-            {
-                nodes.push(id);
-            }
-            node.for_each_child(|c| stack.push(c));
-        }
+            found
+        };
+        let per_root: Vec<Vec<NodeId>> = roots.iter().map(|&r| under(r)).collect();
+        let mut nodes: Vec<NodeId> = per_root.iter().flatten().copied().collect();
         nodes.sort_unstable();
+        nodes.dedup();
+        assert!(nodes.len() <= 64, "at most 64 interpolated nodes");
         let mut slots = vec![Self::NONE; graph.nodes.len()].into_boxed_slice();
         for (slot, &id) in nodes.iter().enumerate() {
-            slots[id as usize] = u8::try_from(slot).expect("fewer than 255 interpolated nodes");
+            slots[id as usize] = slot as u8;
         }
+        let reach = per_root
+            .iter()
+            .map(|found| {
+                found
+                    .iter()
+                    .fold(0, |bits, &id| bits | 1 << slots[id as usize])
+            })
+            .collect();
         let origin = [chunk_x * 16, chunk_z * 16];
         let memo = Memo::new(graph);
         let mut values = Vec::with_capacity(nodes.len() * Self::SIZE);
@@ -114,7 +133,9 @@ impl Lattices {
             nodes,
             slots,
             values,
+            reach,
             column: [i32::MIN; 2],
+            ready: 0,
             column_values,
         }
     }
@@ -133,19 +154,34 @@ impl Lattices {
         Some(self.values[usize::from(slot) * Self::SIZE + (z * Self::XZ + x) * Self::Y + y])
     }
 
-    /// Interpolates every node down the column at block `x`, `z` in the
-    /// chunk, the way vanilla's volume path does, for the blocks there to
-    /// read.
-    pub fn focus(&mut self, x: i32, z: i32) {
-        if self.column == [x, z] {
+    /// The slots the roots at `roots` (indices into the list [`Self::new`]
+    /// had) reach, for [`Self::focus`].
+    pub fn reach(&self, roots: std::ops::Range<usize>) -> u64 {
+        self.reach
+            .iter()
+            .skip(roots.start)
+            .take(roots.end.saturating_sub(roots.start))
+            .fold(0, |a, b| a | b)
+    }
+
+    /// Interpolates the nodes in `slots` down the column at block `x`, `z`
+    /// in the chunk, the way vanilla's volume path does, for the blocks
+    /// there to read.
+    pub fn focus(&mut self, x: i32, z: i32, slots: u64) {
+        if self.column != [x, z] {
+            self.column = [x, z];
+            self.ready = 0;
+        }
+        let wanted = slots & !self.ready;
+        if wanted == 0 {
             return;
         }
-        self.column = [x, z];
+        self.ready |= wanted;
         let lerp = crate::noise::lerp;
         let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
         let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
         let (tx, tz) = ((lx % 4) as f32 / 4.0, (lz % 4) as f32 / 4.0);
-        for slot in 0..self.nodes.len() {
+        for slot in (0..self.nodes.len()).filter(|s| wanted >> s & 1 != 0) {
             let corners = &self.values[slot * Self::SIZE..(slot + 1) * Self::SIZE];
             let at = |i: usize, k: usize, j: usize| {
                 corners[((cz + k) * Self::XZ + cx + i) * Self::Y + j]
@@ -170,11 +206,11 @@ impl Lattices {
         }
     }
 
-    /// Copies node `id`'s values down the focused column into `out`, if this
-    /// covers the node.
+    /// Copies node `id`'s values down the focused column into `out`, if they
+    /// were worked out.
     pub(crate) fn copy_column(&self, id: NodeId, out: &mut [f32; Self::HEIGHT]) -> bool {
         let slot = self.slots[id as usize];
-        if slot == Self::NONE {
+        if slot == Self::NONE || self.ready >> slot & 1 == 0 {
             return false;
         }
         let start = usize::from(slot) * Self::HEIGHT;
@@ -183,11 +219,11 @@ impl Lattices {
     }
 
     /// Node `id`'s value at block `p`, if `p` is in the focused column and
-    /// this covers the node.
+    /// the node's values there were worked out.
     #[inline]
     fn in_column(&self, id: NodeId, p: [i32; 3]) -> Option<f32> {
         let slot = self.slots[id as usize];
-        if slot == Self::NONE || self.column != [p[0], p[2]] {
+        if slot == Self::NONE || self.column != [p[0], p[2]] || self.ready >> slot & 1 == 0 {
             return None;
         }
         Some(self.column_values[usize::from(slot) * Self::HEIGHT + (p[1] + 64) as usize])
