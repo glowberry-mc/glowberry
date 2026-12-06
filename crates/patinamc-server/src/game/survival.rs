@@ -368,21 +368,26 @@ impl Game {
         }
         let tool = player.inventory.main_hand().clone();
         let actor = player.actor();
+        // Breaking the block removes its block entity, so take it first to
+        // drop what it holds, and put it back if the block stays.
+        let block_entity = world.remove_block_entity(pos);
         let mut level = BlockWorld::new(world, rules, changes);
         let broke = block::player_break(&mut level, &actor, pos);
         let effects = std::mem::take(&mut level.effects);
         drop(level);
+        let removed = broke.is_some_and(|(_, removed)| removed);
+        match block_entity {
+            Some(crate::block_entity::BlockEntityData::Storage(mut storage)) if removed => {
+                for stack in storage.take_all() {
+                }
+            }
+            Some(data) if !removed => self.world.set_block_entity(pos, data),
+            _ => {}
+        }
         self.apply_effects(effects);
         let Some((state, removed)) = broke else {
             return false;
         };
-        if removed
-            && let Some(crate::block_entity::BlockEntityData::Storage(mut storage)) =
-                self.world.remove_block_entity(pos)
-        {
-            for stack in storage.take_all() {
-            }
-        }
         if self.players[index].game_mode == GameMode::Creative {
             return true;
         }

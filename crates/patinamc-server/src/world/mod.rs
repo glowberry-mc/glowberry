@@ -459,7 +459,10 @@ impl World {
     /// Returns the block that was there, or `None` if the chunk isn't loaded
     /// or the position is outside the world.
     ///
-    /// Every block change in the world goes through here.
+    /// Every block change in the world goes through here. A block entity
+    /// only outlives a change of state within the same block: anything else
+    /// removes it, contents and all. Callers that should drop the contents,
+    /// as a player breaking a chest does, take the block entity first.
     pub fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
         if !(MIN_Y..MIN_Y + chunk::HEIGHT).contains(&pos.y) {
             return None;
@@ -468,6 +471,11 @@ impl World {
         let old = chunk.set_block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize, state);
         if old != state {
             self.light.block_changed(pos.x, pos.y, pos.z);
+        }
+        if old.block() != state.block()
+            && let Some(local) = crate::block_entity::LocalPos::from_block(pos)
+        {
+            chunk.remove_block_entity(local);
         }
         Some(old)
     }
@@ -765,6 +773,47 @@ mod tests {
 
     /// A new world lights its chunks before they can be sent, a placed torch
     /// lights up on the next tick, and the change becomes a light update.
+    /// A chest keeps its contents through a change of state but not a
+    /// change of block, as `/setblock` over a chest leaves nothing behind.
+    #[test]
+    fn replacing_a_block_removes_its_block_entity() {
+        use crate::block_entity::{BlockEntityData, StorageBlockEntity, StorageKind};
+        use patinamc_data::BlockId;
+
+        let dir = std::env::temp_dir().join(format!("patinamc-be-world-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let config = Config {
+            world: dir.clone(),
+            level_type: LevelType::Flat,
+            ..Config::default()
+        };
+        let mut world = World::open(&config).unwrap();
+        while world.chunk(ChunkPos { x: 0, z: 0 }).is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            world.tick();
+        }
+        let pos = BlockPos { x: 1, y: -60, z: 1 };
+        let chest = BlockId::from_name("minecraft:chest")
+            .unwrap()
+            .default_state();
+        world.set_block(pos, chest);
+        world.set_block_entity(
+            pos,
+            BlockEntityData::Storage(StorageBlockEntity::new(StorageKind::Chest)),
+        );
+        let turned = BlockState(chest.0 + 1);
+        assert_eq!(turned.block(), chest.block());
+        world.set_block(pos, turned);
+        assert!(world.block_entity(pos).is_some());
+        let stone = BlockId::from_name("minecraft:stone")
+            .unwrap()
+            .default_state();
+        world.set_block(pos, stone);
+        assert!(world.block_entity(pos).is_none());
+        drop(world);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn chunks_are_lit_and_edits_relight() {
         let dir = std::env::temp_dir().join(format!("patinamc-light-world-{}", std::process::id()));
