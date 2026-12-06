@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Usage: run.sh <output directory> [all|random|noise|density|volumes|chunks
+#        |chunk <seed> <x> <z>|point <seed> <function> <x> <y> <z>]
+set -euo pipefail
+here="$(dirname "$0")"
+out="$(realpath -m "$1")"
+shift
+exec "$here/../run-java.sh" "$here/Harness.java" "$out" "$out" "$@"

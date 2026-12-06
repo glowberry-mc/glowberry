@@ -1,0 +1,467 @@
+import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.IdMapper;
+import net.minecraft.core.QuartPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.chunk.PalettedContainerFactory;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.Strategy;
+import net.minecraft.world.level.chunk.UpgradeData;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.levelgen.Aquifer;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.NoiseChunk;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.PositionalRandomFactory;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.RandomSupport;
+import net.minecraft.world.level.levelgen.WorldGenerationContext;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
+import net.minecraft.world.level.levelgen.blending.Blender;
+import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
+import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
+import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
+import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
+import net.minecraft.world.level.levelgen.densityfunction.ScopedDensityBuffer;
+import net.minecraft.world.level.levelgen.synth.Noise;
+import net.minecraft.world.level.levelgen.synth.NormalNoise;
+
+/**
+ * Output goes to the directory given as the first argument. Never commit it.
+ */
+public final class Harness {
+   static HolderLookup.Provider registries;
+   static HolderLookup.RegistryLookup<NormalNoise> noises;
+   static Holder<NoiseGeneratorSettings> settings;
+   static NoiseBasedChunkGenerator generator;
+   static PalettedContainerFactory containerFactory;
+   static List<String> biomeNames = new ArrayList<>();
+   static Map<Holder<Biome>, Integer> biomeIds = new HashMap<>();
+   static final LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(-64, 384);
+   static Method doCreateBiomes;
+   static Method doFill;
+
+   static final long[] SEEDS = {0L, 1L, -1L, 42L, 1234567890123456789L, -4172144997902289642L, 8091867987493326313L};
+
+   public static void main(final String[] args) throws Exception {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      registries = VanillaRegistries.createWorldLookup();
+      noises = registries.lookupOrThrow(Registries.NOISE);
+      settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+      MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
+         registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)
+      );
+      generator = new NoiseBasedChunkGenerator(biomeSource, settings);
+
+      HolderLookup.RegistryLookup<Biome> biomes = registries.lookupOrThrow(Registries.BIOME);
+      List<Holder.Reference<Biome>> sorted = new ArrayList<>(biomes.listElements().toList());
+      sorted.sort(Comparator.comparing(h -> h.key().identifier().toString()));
+      IdMapper<Holder<Biome>> idMap = new IdMapper<>();
+      for (Holder.Reference<Biome> biome : sorted) {
+         biomeIds.put(biome, biomeNames.size());
+         biomeNames.add(biome.key().identifier().toString());
+         idMap.add(biome);
+      }
+
+      containerFactory = new PalettedContainerFactory(
+         Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),
+         Blocks.AIR.defaultBlockState(),
+         null,
+         Strategy.createForBiomes(idMap),
+         biomes.getOrThrow(Biomes.PLAINS),
+         null
+      );
+      doCreateBiomes = ChunkGenerator.class.getDeclaredMethod("doCreateBiomes", Blender.class, RandomState.class, ChunkAccess.class);
+      doCreateBiomes.setAccessible(true);
+      doFill = NoiseBasedChunkGenerator.class.getDeclaredMethod("doFill", NoiseChunk.class, ChunkAccess.class);
+      doFill.setAccessible(true);
+
+      Path out = Path.of(args[0]);
+      Files.createDirectories(out);
+      String what = args.length > 1 ? args[1] : "all";
+      switch (what) {
+         case "all" -> {
+            random(out);
+            noise(out);
+            density(out);
+            volumes(out);
+            chunks(out, pickChunks());
+         }
+         case "random" -> random(out);
+         case "noise" -> noise(out);
+         case "density" -> density(out);
+         case "volumes" -> volumes(out);
+         case "chunks" -> chunks(out, pickChunks());
+         case "chunk" -> chunks(out, List.of(new Pick(Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), "adhoc")));
+         case "point" -> {
+            RandomState state = randomState(Long.parseLong(args[2]));
+            DensityFunction fn = function(args[3]);
+            float v = state.sampleBlockValueUncached(fn, Integer.parseInt(args[4]), Integer.parseInt(args[5]), Integer.parseInt(args[6]));
+            System.out.println(v + " " + hex(v));
+         }
+         case "volume" -> {
+            // seed fn minX minY minZ sizeX sizeY sizeZ stepX stepY stepZ
+            RandomState state = randomState(Long.parseLong(args[2]));
+            DensityFunction fn = function(args[3]);
+            DensityVolume volume = new DensityVolume(
+               Integer.parseInt(args[7]), Integer.parseInt(args[8]), Integer.parseInt(args[9]),
+               Integer.parseInt(args[4]), Integer.parseInt(args[5]), Integer.parseInt(args[6]),
+               Integer.parseInt(args[10]), Integer.parseInt(args[11]), Integer.parseInt(args[12])
+            );
+            DensitySampler.Bound bound = state.samplersWithContext(SamplerContext.builder().enableCaches().build()).get(fn);
+            try (ScopedDensityBuffer buffer = bound.sampleVolume(volume)) {
+               for (int i = 0; i < volume.size(); i++) {
+                  System.out.println(i + " " + buffer.get(i) + " " + hex(buffer.get(i)));
+               }
+            }
+         }
+         default -> throw new IllegalArgumentException(what);
+      }
+   }
+
+   static RandomState randomState(final long seed) {
+      return RandomState.create(noises, seed, settings.value());
+   }
+
+   static DensityFunction function(final String name) {
+      HolderLookup.RegistryLookup<DensityFunction> functions = registries.lookupOrThrow(Registries.DENSITY_FUNCTION);
+      return functions.getOrThrow(ResourceKey.create(Registries.DENSITY_FUNCTION, Identifier.parse(name))).value();
+   }
+
+   static String hex(final float v) {
+      return Integer.toHexString(Float.floatToRawIntBits(v));
+   }
+
+   static String hex(final double v) {
+      return Long.toHexString(Double.doubleToRawLongBits(v));
+   }
+
+   // ---------------------------------------------------------------- random
+
+   static void randomLines(final PrintWriter w, final String label, final RandomSource r0, final java.util.function.Supplier<RandomSource> fresh) {
+      RandomSource r = fresh.get();
+      StringBuilder sb = new StringBuilder(label + " long :");
+      for (int i = 0; i < 8; i++) sb.append(' ').append(r.nextLong());
+      w.println(sb);
+      for (int bound : new int[]{1, 2, 3, 10, 256, 1000, 1 << 30, Integer.MAX_VALUE}) {
+         r = fresh.get();
+         sb = new StringBuilder(label + " int " + bound + " :");
+         for (int i = 0; i < 8; i++) sb.append(' ').append(r.nextInt(bound));
+         w.println(sb);
+      }
+      r = fresh.get();
+      sb = new StringBuilder(label + " float :");
+      for (int i = 0; i < 8; i++) sb.append(' ').append(hex(r.nextFloat()));
+      w.println(sb);
+      r = fresh.get();
+      sb = new StringBuilder(label + " double :");
+      for (int i = 0; i < 8; i++) sb.append(' ').append(hex(r.nextDouble()));
+      w.println(sb);
+      r = fresh.get();
+      sb = new StringBuilder(label + " bool :");
+      for (int i = 0; i < 16; i++) sb.append(' ').append(r.nextBoolean() ? 1 : 0);
+      w.println(sb);
+      r = fresh.get();
+      sb = new StringBuilder(label + " mixed :");
+      sb.append(' ').append(r.nextInt()).append(' ').append(r.nextLong()).append(' ').append(r.nextInt(77));
+      r.consumeCount(5);
+      sb.append(' ').append(r.nextLong());
+      RandomSource fork = r.fork();
+      sb.append(' ').append(fork.nextLong()).append(' ').append(r.nextLong());
+      w.println(sb);
+   }
+
+   static void positionalLines(final PrintWriter w, final String label, final PositionalRandomFactory factory) {
+      for (String name : new String[]{"minecraft:terrain", "minecraft:aquifer", "minecraft:ore", "octave_-7", "minecraft:clay_bands", ""}) {
+         RandomSource r = factory.fromHashOf(name);
+         w.println(label + " hash " + (name.isEmpty() ? "-" : name) + " : " + r.nextLong() + " " + r.nextLong());
+      }
+      int[][] points = {{0, 0, 0}, {1, 2, 3}, {-1, -2, -3}, {30000000, 255, -30000000}, {-29999999, -64, 17}, {123456, 70, -654321}};
+      for (int[] p : points) {
+         RandomSource r = factory.at(p[0], p[1], p[2]);
+         w.println(label + " at " + p[0] + " " + p[1] + " " + p[2] + " : " + r.nextLong() + " " + r.nextLong());
+      }
+      RandomSource r = factory.fromSeed(987654321L);
+      w.println(label + " seed 987654321 : " + r.nextLong() + " " + r.nextLong());
+   }
+
+   static void random(final Path out) throws IOException {
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("random.txt")))) {
+         for (long seed : SEEDS) {
+            randomLines(w, "xoroshiro " + seed, null, () -> new XoroshiroRandomSource(seed));
+            randomLines(w, "legacy " + seed, null, () -> new LegacyRandomSource(seed));
+            positionalLines(w, "xoroshiro_positional " + seed, new XoroshiroRandomSource(seed).forkPositional());
+            positionalLines(w, "legacy_positional " + seed, new LegacyRandomSource(seed).forkPositional());
+            w.println("obfuscate " + seed + " : " + BiomeManager.obfuscateSeed(seed));
+            RandomSource g = new XoroshiroRandomSource(seed);
+            w.println("xoroshiro " + seed + " gaussian : " + hex(g.nextGaussian()) + " " + hex(g.nextGaussian()) + " " + hex(g.nextGaussian()));
+         }
+         for (String name : new String[]{"", "a", "minecraft:terrain", "octave_-7", "The quick brown fox jumps over the lazy dog, repeatedly, for longer than one MD5 block."}) {
+            RandomSupport.Seed128bit s = RandomSupport.seedFromHashOf(name);
+            w.println("md5 " + (name.isEmpty() ? "-" : name.replace(' ', '_')) + " : " + s.seedLo() + " " + s.seedHi());
+         }
+         int[][] points = {{0, 0, 0}, {1, 2, 3}, {-1, -2, -3}, {30000000, 255, -30000000}, {-29999999, -64, 17}, {123456, 70, -654321}};
+         for (int[] p : points) {
+            w.println("getseed " + p[0] + " " + p[1] + " " + p[2] + " : " + Mth.getSeed(p[0], p[1], p[2]));
+         }
+      }
+   }
+
+   // ----------------------------------------------------------------- noise
+
+   static final double[][] NOISE_POINTS = {
+      {0, 0, 0}, {0.5, 0.25, 0.125}, {1, 2, 3}, {-1.5, 63.0, 17.25}, {1234.5, -40.0, -9876.25}, {100000.7, 300.0, -250000.3},
+      {3.0e7, 64.0, -3.0e7}, {2.0e7, -64.0, 2.5e7}, {-17.0, 0.0, 33.0}, {0.001, 1000.0, -0.001}, {4.0e7, 5.0, 4.5e7}, {12.0, 0.0, 7.0}
+   };
+
+   static void noise(final Path out) throws IOException {
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("noise.txt")))) {
+         for (long seed : new long[]{0L, 42L, -4172144997902289642L}) {
+            RandomState state = randomState(seed);
+            List<ResourceKey<NormalNoise>> keys = new ArrayList<>(noises.listElementIds().toList());
+            keys.sort(Comparator.comparing(k -> k.identifier().toString()));
+            for (ResourceKey<NormalNoise> key : keys) {
+               String name = key.identifier().toString();
+               if (name.contains("nether/")) continue;
+               Noise n = state.getOrCreateNoise(key);
+               for (double[] p : NOISE_POINTS) {
+                  w.println("noise " + seed + " " + name + " " + hex(p[0]) + " " + hex(p[1]) + " " + hex(p[2]) + " : " + hex(n.get(p[0], p[1], p[2])));
+               }
+            }
+         }
+      }
+   }
+
+   // --------------------------------------------------------------- density
+
+   static void density(final Path out) throws IOException {
+      HolderLookup.RegistryLookup<DensityFunction> functions = registries.lookupOrThrow(Registries.DENSITY_FUNCTION);
+      List<Holder.Reference<DensityFunction>> list = new ArrayList<>(functions.listElements().toList());
+      list.sort(Comparator.comparing(h -> h.key().identifier().toString()));
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("density.txt")))) {
+         for (long seed : new long[]{0L, 42L, -4172144997902289642L}) {
+            RandomState state = randomState(seed);
+            RandomSource pick = new XoroshiroRandomSource(seed ^ 0x5eedL);
+            List<int[]> points = new ArrayList<>();
+            points.add(new int[]{0, 0, 0});
+            points.add(new int[]{0, 64, 0});
+            points.add(new int[]{-1, -64, -1});
+            points.add(new int[]{15, 319, 15});
+            points.add(new int[]{29999000, 70, -29999000});
+            points.add(new int[]{-29999984, -30, 29999984});
+            for (int i = 0; i < 40; i++) {
+               int range = i < 20 ? 2000 : 2000000;
+               points.add(new int[]{pick.nextInt(range * 2) - range, pick.nextInt(384) - 64, pick.nextInt(range * 2) - range});
+            }
+            for (Holder.Reference<DensityFunction> holder : list) {
+               String name = holder.key().identifier().toString();
+               boolean wanted = name.startsWith("minecraft:overworld/") || !name.substring(10).contains("/");
+               if (!wanted) continue;
+               for (int[] p : points) {
+                  float v = state.sampleBlockValueUncached(holder.value(), p[0], p[1], p[2]);
+                  w.println("density " + seed + " " + name + " " + p[0] + " " + p[1] + " " + p[2] + " : " + hex(v));
+               }
+            }
+         }
+      }
+   }
+
+   /** Whole-chunk volume samples of the router's functions, through a fresh caching context each. */
+   static void volumes(final Path out) throws IOException {
+      String[] names = {
+         "minecraft:overworld/final_density", "minecraft:overworld/depth", "minecraft:overworld/sloped_cheese", "minecraft:overworld/caves/entrances",
+         "minecraft:overworld/preliminary_surface_level", "minecraft:overworld/chunk_surface_level", "minecraft:overworld/ore_vein/copper_density"
+      };
+      long[][] spots = {{0L, 0, 0}, {42L, -3, 7}, {-4172144997902289642L, 1000, -2000}, {42L, 1874999, -1874999}};
+      try (PrintWriter index = new PrintWriter(Files.newBufferedWriter(out.resolve("volumes.txt")))) {
+         int n = 0;
+         for (long[] spot : spots) {
+            RandomState state = randomState(spot[0]);
+            for (String name : names) {
+               DensityVolume volume = new DensityVolume(16, 384, 16, (int)spot[1] * 16, -64, (int)spot[2] * 16);
+               DensitySampler.Bound bound = state.samplersWithContext(SamplerContext.builder().enableCaches().build()).get(function(name));
+               String file = "volume_" + n++ + ".bin";
+               try (ScopedDensityBuffer buffer = bound.sampleVolume(volume);
+                    DataOutputStream d = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(out.resolve(file).toFile())))) {
+                  for (int i = 0; i < volume.size(); i++) d.writeInt(Float.floatToRawIntBits(buffer.get(i)));
+               }
+               index.println("volume " + spot[0] + " " + name + " " + spot[1] + " " + spot[2] + " : " + file);
+            }
+         }
+      }
+   }
+
+   // ---------------------------------------------------------------- chunks
+
+   record Pick(long seed, int x, int z, String tag) {
+   }
+
+   static List<Pick> pickChunks() {
+      List<Pick> picks = new ArrayList<>();
+      int[][] fixed = {
+         {0, 0}, {-1, -1}, {0, -1}, {-1, 0}, {1, 0}, {5, 7}, {-13, 22}, {100, -100}, {-2000, 3000}, {62500, -62500}, {1874999, 1874999},
+         {-1875000, -1875000}, {1874998, -3}, {7, -1874990}
+      };
+      for (long seed : new long[]{0L, 42L, -4172144997902289642L, 8091867987493326313L}) {
+         for (int[] c : fixed) picks.add(new Pick(seed, c[0], c[1], "fixed"));
+      }
+      // One chunk per interesting biome, found by scanning the climate on a coarse grid.
+      String[] wanted = {
+         "ocean", "deep_ocean", "warm_ocean", "frozen_ocean", "deep_frozen_ocean", "cold_ocean", "lukewarm_ocean", "badlands", "eroded_badlands",
+         "wooded_badlands", "frozen_peaks", "jagged_peaks", "stony_peaks", "snowy_slopes", "grove", "meadow", "swamp", "mangrove_swamp", "desert",
+         "ice_spikes", "snowy_plains", "mushroom_fields", "windswept_gravelly_hills", "windswept_hills", "windswept_savanna", "old_growth_pine_taiga",
+         "old_growth_spruce_taiga", "stony_shore", "beach", "snowy_beach", "river", "frozen_river", "jungle", "bamboo_jungle", "savanna_plateau",
+         "dripstone_caves", "lush_caves", "deep_dark", "plains", "forest", "taiga", "dark_forest", "cherry_grove", "pale_garden", "sunflower_plains"
+      };
+      for (long seed : new long[]{42L, -4172144997902289642L}) {
+         RandomState state = randomState(seed);
+         BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(state);
+         Map<String, Pick> found = new LinkedHashMap<>();
+         Set<String> want = new HashSet<>(List.of(wanted));
+         outer:
+         for (int radius = 0; radius <= 160; radius++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+               for (int dz = -radius; dz <= radius; dz++) {
+                  if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
+                  int cx = dx * 6, cz = dz * 6;
+                  for (int qy : new int[]{QuartPos.fromBlock(70), QuartPos.fromBlock(-30), QuartPos.fromBlock(120)}) {
+                     Holder<Biome> biome = resolver.getNoiseBiome(QuartPos.fromBlock(cx * 16 + 8), qy, QuartPos.fromBlock(cz * 16 + 8));
+                     String name = biome.unwrapKey().orElseThrow().identifier().getPath();
+                     if (want.contains(name) && !found.containsKey(name)) {
+                        found.put(name, new Pick(seed, cx, cz, name));
+                        if (found.size() == want.size()) break outer;
+                     }
+                  }
+               }
+            }
+         }
+         picks.addAll(found.values());
+         System.err.println("seed " + seed + " found " + found.keySet());
+      }
+      return picks;
+   }
+
+   static ProtoChunk biomeChunk(final RandomState state, final ChunkPos pos) throws Exception {
+      ProtoChunk chunk = new ProtoChunk(pos, UpgradeData.EMPTY, HEIGHT, containerFactory, null);
+      // A fresh thread, so the biome search starts without a remembered previous result.
+      Throwable[] error = new Throwable[1];
+      Thread thread = new Thread(() -> {
+         try {
+            doCreateBiomes.invoke(generator, Blender.empty(), state, chunk);
+         } catch (Throwable t) {
+            error[0] = t;
+         }
+      });
+      thread.start();
+      thread.join();
+      if (error[0] != null) throw new RuntimeException(error[0]);
+      chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
+      return chunk;
+   }
+
+   static void writeBlocks(final DataOutputStream d, final ProtoChunk chunk) throws IOException {
+      BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+      ChunkPos chunkPos = chunk.getPos();
+      for (int y = -64; y < 320; y++) {
+         for (int z = 0; z < 16; z++) {
+            for (int x = 0; x < 16; x++) {
+               BlockState blockState = chunk.getBlockState(pos.set(chunkPos.getMinBlockX() + x, y, chunkPos.getMinBlockZ() + z));
+               d.writeShort(Block.getId(blockState));
+            }
+         }
+      }
+   }
+
+   static void chunks(final Path out, final List<Pick> picks) throws Exception {
+      Files.writeString(out.resolve("biomes.txt"), String.join("\n", biomeNames) + "\n");
+      Map<Long, RandomState> states = new HashMap<>();
+      boolean adhoc = picks.size() == 1 && picks.get(0).tag().equals("adhoc");
+      try (PrintWriter index = adhoc ? new PrintWriter(System.out) : new PrintWriter(Files.newBufferedWriter(out.resolve("chunks.txt")))) {
+         for (Pick pick : picks) {
+            RandomState state = states.computeIfAbsent(pick.seed(), Harness::randomState);
+            Map<Long, ProtoChunk> region = new HashMap<>();
+            for (int dz = -1; dz <= 1; dz++) {
+               for (int dx = -1; dx <= 1; dx++) {
+                  ChunkPos pos = new ChunkPos(pick.x() + dx, pick.z() + dz);
+                  region.put(pos.pack(), biomeChunk(state, pos));
+               }
+            }
+            ProtoChunk chunk = region.get(ChunkPos.pack(pick.x(), pick.z()));
+            String file = "chunk_" + pick.seed() + "_" + pick.x() + "_" + pick.z() + ".bin";
+            try (DataOutputStream d = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(out.resolve(file).toFile())))) {
+               // Biomes: per section, 64 quart cells in y, z, x order.
+               for (int qy = -16; qy < 80; qy++) {
+                  for (int qz = 0; qz < 4; qz++) {
+                     for (int qx = 0; qx < 4; qx++) {
+                        d.writeShort(biomeIds.get(chunk.getNoiseBiome(qx, qy, qz)));
+                     }
+                  }
+               }
+
+               BiomeResolver regionBiomes = (qx, qy, qz) -> region.get(ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiome(qx, qy, qz);
+               BiomeManager biomeManager = new BiomeManager(regionBiomes, BiomeManager.obfuscateSeed(pick.seed()));
+               Set<Holder<Biome>> possibleBiomes = new HashSet<>();
+               for (ProtoChunk c : region.values()) c.collectBiomesInPalette(possibleBiomes);
+
+               Aquifer.FluidPicker fluidPicker = fluidPicker();
+               DensityVolume volume = new DensityVolume(16, 384, 16, chunk.getPos().getMinBlockX(), -64, chunk.getPos().getMinBlockZ());
+               try (NoiseChunk noiseChunk = new NoiseChunk(state, null, settings.value(), fluidPicker, Blender.empty(), volume)) {
+                  doFill.invoke(generator, noiseChunk, chunk);
+                  writeBlocks(d, chunk);
+                  for (int z = 0; z < 16; z++) {
+                     for (int x = 0; x < 16; x++) d.writeShort(chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z));
+                  }
+                  WorldGenerationContext context = new WorldGenerationContext(generator, chunk.getHeightAccessorForGeneration());
+                  state.surfaceSystem()
+                     .buildSurface(state, biomeManager, context, chunk, noiseChunk, settings.value().materialRule().value(), possibleBiomes);
+                  writeBlocks(d, chunk);
+               }
+            }
+            index.println("chunk " + pick.seed() + " " + pick.x() + " " + pick.z() + " " + pick.tag() + " : " + file);
+            index.flush();
+         }
+      }
+   }
+
+}

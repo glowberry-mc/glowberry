@@ -1,0 +1,32 @@
+# Spawn probe
+
+The clean-room record for the server's spawn search (`world/spawn.rs`). It
+asks vanilla's spawn search questions through its inputs and outputs only;
+nobody working on the spawn reads the search's source.
+
+```sh
+tools/spawn-probe/run.sh seeds 0 42      # where the search lands for each seed
+tools/spawn-probe/run.sh trace 0         # every point it samples, in order
+tools/spawn-probe/run.sh score 0,0 100,0 -0.12 0.5
+                                         # the score of points under a climate
+                                         # of continentalness -0.12, weirdness 0.5
+```
+
+What it showed:
+
+- `trace`: rings 512 blocks apart out to 2,048 around the origin, then rings
+  32 apart out to 512 around the best point, each ring stepped by its own
+  spacing in arc length from +z. Points are truncated offsets from the centre,
+  sampled at the corner of their 4 by 4 cell.
+- `score`: the squared distance from the origin, plus 2,048 squared for each
+  squared quantised step the climate misses the nearest spawn target by.
+- `seeds`: over 300 seeds the server's search lands on the same block as
+  vanilla's.
+
+The column within the chosen chunk, and the chunks tried after it, come from
+vanilla's own `level.dat` spawn for new worlds of chosen seeds, compared with
+the terrain around them. `spawns_match_vanilla` in `world/spawn.rs` keeps
+those seeds.
+
+It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
+`PATINAMC_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.
