@@ -88,7 +88,25 @@ pub struct ProfileProperty {
     pub signature: Option<String>,
 }
 
+const MAX_PROPERTIES: usize = 16;
+const MAX_NAME: usize = 64;
+const MAX_VALUE: usize = 32767;
+const MAX_SIGNATURE: usize = 1024;
+
+/// Whether vanilla could send these properties. It refuses to encode any
+/// more or longer, and its client refuses to decode them.
+pub fn properties_fit(properties: &[ProfileProperty]) -> bool {
+    let fits = |text: &str, max: usize| text.encode_utf16().count() <= max;
+    properties.len() <= MAX_PROPERTIES
+        && properties.iter().all(|property| {
+            fits(&property.name, MAX_NAME)
+                && fits(&property.value, MAX_VALUE)
+                && (property.signature.as_deref()).is_none_or(|s| fits(s, MAX_SIGNATURE))
+        })
+}
+
 pub(crate) fn write_properties(out: &mut BytesMut, properties: &[ProfileProperty]) {
+    debug_assert!(properties_fit(properties), "properties vanilla can't send");
     out.put_varint(properties.len() as i32);
     for property in properties {
         out.put_string(&property.name);
@@ -155,6 +173,34 @@ mod tests {
         expected.extend(b"\x01\x08textures\x04dmFs\x01\x04c2ln");
         expected.extend([0; 16]);
         assert_eq!(body[..], expected[..]);
+    }
+
+    #[test]
+    fn property_limits_match_vanilla() {
+        let property = |name: &str, value: &str, signature: Option<&str>| ProfileProperty {
+            name: name.into(),
+            value: value.into(),
+            signature: signature.map(Into::into),
+        };
+        let skin = property("textures", "e30=", Some("c2ln"));
+        assert!(properties_fit(&vec![skin.clone(); 16]));
+        assert!(!properties_fit(&vec![skin; 17]));
+
+        // Java counts UTF-16 units: an emoji is two, an accented letter one.
+        assert!(properties_fit(&[property(&"é".repeat(64), "", None)]));
+        assert!(!properties_fit(&[property(&"😀".repeat(33), "", None)]));
+        assert!(properties_fit(&[property("a", &"v".repeat(32767), None)]));
+        assert!(!properties_fit(&[property("a", &"v".repeat(32768), None)]));
+        assert!(properties_fit(&[property(
+            "a",
+            "",
+            Some(&"s".repeat(1024))
+        )]));
+        assert!(!properties_fit(&[property(
+            "a",
+            "",
+            Some(&"s".repeat(1025))
+        )]));
     }
 
     #[test]
