@@ -223,7 +223,14 @@ Unloading happens at the end of the tick in which the last reason to stay loaded
 
 ### Allocator
 
-Use jemalloc as the global allocator. glibc malloc fragments under many 2 to 4 KB allocations and grows an arena per Tokio worker. jemalloc also supplies the statistics and heap profiling that section 4 relies on. Start with a low arena count, a short `dirty_decay_ms` and the background purge thread enabled at runtime, then tune from measurements.
+The plan is jemalloc as the global allocator. glibc malloc fragments under many 2 to 4 KB allocations and grows an arena per Tokio worker. jemalloc also supplies the statistics and heap profiling that section 4 relies on. Start with a low arena count, a short `dirty_decay_ms` and the background purge thread enabled at runtime, then tune from measurements.
+
+For now the server uses the system allocator, which on Linux is glibc. glibc keeps freed pages resident, so the server calls `malloc_trim(0)` (a no-op on other platforms) at the two points where a burst of large short-lived allocations ends:
+
+- **After startup.** Building the terrain generator and finding spawn leave about 4 MB of freed heap in the main thread's arena, which chunks, allocated on worldgen threads in other arenas, never reuse.
+- **When a worldgen worker goes idle.** Each worker keeps a `Scratch` of about 2.65 MiB warm while it works, since a fresh one per chunk costs 14.0 ms against 10.8 ms. After 10 seconds with no job it drops the scratch and trims. Workers wait for the queue one at a time, so with the default two they free theirs about 10 and 20 seconds after a burst ends. Rewarming costs about 3 ms on the next chunk.
+
+On normal terrain with seed 42 (median of three runs) they took an idle server from 12.1 to 8.4 MiB and a settled one-bot server with 385 chunks from 29.9 to 20.0 MiB, or from 47.6 to 30.8 KiB per chunk above idle. `cargo xtask ram --level normal --seed 42` reports both the reading as chunks settle and the settled one after the trims.
 
 Paletted arrays land in the 3,072, 3,584 and 4,096 byte size classes with about 10% slack. A pool per bit width would recover that; only build it if the stats show it matters.
 

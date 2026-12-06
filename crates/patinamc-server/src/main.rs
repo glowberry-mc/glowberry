@@ -5,6 +5,7 @@ mod block;
 mod config;
 mod game;
 mod inventory;
+mod memory;
 mod net;
 mod world;
 
@@ -60,6 +61,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Building the terrain generator and finding spawn leave megabytes of
+    // freed heap that chunks, allocated on other threads, never reuse.
+    memory::trim();
 
     let (events, receiver) = std::sync::mpsc::channel();
     let game_shared = shared.clone();

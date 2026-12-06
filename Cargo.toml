@@ -28,7 +28,8 @@ uuid = { version = "1", features = ["v3", "v4"] }
 xxhash-rust = { version = "0.8", features = ["xxh32"] }
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# deny rather than forbid so `patinamc-server`'s one malloc_trim call can allow it.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

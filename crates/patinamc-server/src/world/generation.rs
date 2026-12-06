@@ -5,17 +5,24 @@
 //! threads that each keep their own `Scratch` and convert straight into the
 //! server's palette storage. Finished chunks go to the game thread through
 //! the same channel as chunks read from disk, so all it does is install them.
+//!
+//! A warm scratch is a few megabytes. Keeping it saves about 3 ms a chunk
+//! during a burst, but between bursts it is dead weight, so a worker that
+//! has waited [`IDLE`] for a job drops it and trims the heap.
 
 use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread::JoinHandle,
+    time::Duration,
 };
 
 use tracing::error;
+
+use crate::memory;
 
 use super::{
     chunk::{Chunk, ChunkPos, Section},
@@ -63,6 +70,11 @@ impl Generation {
         }
     }
 }
+
+/// How long a worker waits for a job before it frees its scratch. Workers
+/// wait for the queue one at a time, so with several they time out one after
+/// another, this far apart.
+const IDLE: Duration = Duration::from_secs(10);
 
 /// Worker threads that generate vanilla terrain in the order asked.
 pub struct Pool {
@@ -124,13 +136,30 @@ fn work(
     loaded: &Sender<Loaded>,
 ) {
     let mut scratch = Scratch::default();
+    // Whether the scratch has grown since it was last dropped.
+    let mut warm = false;
     loop {
         // Held only while waiting, so the other workers can take the next job.
-        let job = jobs.lock().expect("no worker panics holding it").recv();
-        let Ok(pos) = job else { return };
+        let job = jobs
+            .lock()
+            .expect("no worker panics holding it")
+            .recv_timeout(IDLE);
+        let pos = match job {
+            Ok(pos) => pos,
+            Err(RecvTimeoutError::Timeout) => {
+                if warm {
+                    scratch = Scratch::default();
+                    warm = false;
+                    memory::trim();
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         if stop.load(Ordering::Relaxed) {
             return;
         }
+        warm = true;
         let chunk = convert(&generator.generate_with(&mut scratch, pos.x, pos.z));
         if loaded.send(Loaded::Chunk(pos, Box::new(chunk))).is_err() {
             return;
