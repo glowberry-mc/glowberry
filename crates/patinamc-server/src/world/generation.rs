@@ -29,6 +29,7 @@ use patinamc_features::{
     carving::{Carvable, Carvers},
     value::OVERWORLD,
 };
+use patinamc_terrain::{Carving, Generator, Scratch};
 use tracing::error;
 
 use crate::memory;
@@ -264,6 +265,7 @@ fn work(overworld: &Overworld, jobs: &JobQueue, done: &Sender<Request>) {
 
 /// Packs a generated chunk into the server's storage. It is new, so it
 /// needs saving.
+pub fn convert(generated: &patinamc_terrain::Chunk) -> Chunk {
     let mut chunk = Chunk::empty();
     chunk.sections = generated
         .sections
@@ -282,6 +284,7 @@ fn work(overworld: &Overworld, jobs: &JobQueue, done: &Sender<Request>) {
 
 /// A freshly generated chunk as carvers see it.
 struct CarvedTerrain<'a, 'b> {
+    chunk: &'a mut patinamc_terrain::Chunk,
     carving: &'a mut Carving<'b>,
 }
 

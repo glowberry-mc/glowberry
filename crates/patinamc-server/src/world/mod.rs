@@ -816,7 +816,7 @@ mod tests {
     }
 
     /// A chunk vanilla dumped, as `PATINAMC_WORLDGEN_REF` holds them (see the
-    /// worldgen crate's README). Only its biomes are read: carvers have
+    /// terrain crate's README). Only its biomes are read: carvers have
     /// changed the blocks since.
     struct Reference {
         seed: i64,
@@ -900,6 +900,7 @@ mod tests {
         load_all(&mut world, &positions);
 
         let overworld = Overworld::new(SEED);
+        let mut scratch = patinamc_terrain::Scratch::default();
         for &pos in &positions {
             let expected = overworld.terrain(&mut scratch, pos);
             let chunk = world.chunk(pos).unwrap();
@@ -934,6 +935,7 @@ mod tests {
             }
         }
         if references.is_empty() {
+            eprintln!("PATINAMC_WORLDGEN_REF unset: checked against patinamc-terrain only");
         }
         world.shutdown();
         let _ = fs::remove_dir_all(&dir);

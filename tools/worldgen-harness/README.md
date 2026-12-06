@@ -1,14 +1,32 @@
 # Worldgen harness
 
-Dumps reference values from Mojang's own worldgen classes for
-own Java and calls Mojang's classes as a black box.
+
+`Harness.java` dumps reference values for the terrain crate's parity tests
+and the server's generation test:
 
 ```sh
 tools/worldgen-harness/run.sh /tmp/worldgen-ref          # everything, a few minutes
+tools/worldgen-harness/run.sh /tmp/worldgen-wide wide    # far chunks on extreme seeds
 tools/worldgen-harness/run.sh /tmp/worldgen-ref chunk 0 5 7
+PATINAMC_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p patinamc-terrain
 ```
 
-Never commit the dumps: they are Mojang's output.
+`run.sh` also takes `random`, `noise`, `temperature`, `density`, `volumes`
+and `chunks` to write one set of files. The terrain crate's README describes
+each file.
+
+`Probe.java` answers one question per line on standard input, for working
+out behaviour: a noise or density function at a point, the biome search's
+answer and the tree nodes it visits, one of the aquifer's or material
+system's own methods called with chosen arguments, a column step run on a
+column described layer by layer, and so on. The comment at the top of the
+file lists every question.
+
+```sh
+printf 'state 42\nclimate 0 64 0\n' | tools/run-java.sh tools/worldgen-harness/Probe.java /tmp/worldgen-probe
+```
+
+Never commit the dumps or probe output: they are Mojang's output.
 
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
 `PATINAMC_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.

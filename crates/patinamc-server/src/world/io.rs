@@ -445,6 +445,7 @@ mod tests {
 
     use patinamc_data::block;
     use patinamc_nbt::Compound;
+    use patinamc_terrain::Scratch;
 
     use super::*;
     use crate::world::{chunk::MIN_Y, generation::Overworld};

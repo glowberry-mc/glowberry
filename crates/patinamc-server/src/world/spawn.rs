@@ -1,4 +1,5 @@
 
+use patinamc_terrain::{Generator, Scratch};
 
 use super::{chunk::Chunk, generation};
 

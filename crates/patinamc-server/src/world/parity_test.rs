@@ -6,6 +6,7 @@ use std::{collections::HashMap, fs, path::Path};
 
 use patinamc_anvil::{ChunkData, Compression, RegionStorage, WorldGenSettings};
 use patinamc_data::BlockState;
+use patinamc_terrain::Scratch;
 
 use super::{
     chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y},

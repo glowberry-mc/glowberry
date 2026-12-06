@@ -28,7 +28,7 @@ Settings come from the environment for now:
 
 PatinaMC keeps its world in vanilla's 26.3 Anvil layout. It opens worlds saved by vanilla 26.3 and vanilla opens PatinaMC's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from other versions must be opened once in vanilla 26.3 first.
 
-New terrain matches vanilla's block for block up to the surface: biomes, terrain shape, aquifers, ore veins and surface layers. There are no caves, trees, scattered ores, lakes or structures yet. Chunks are saved finished, as vanilla saves its own, so the ones generated now will never gain them; vanilla opening the world generates the same terrain, with all of them, wherever PatinaMC hasn't been. Normal and flat worlds are supported; PatinaMC won't open a world of any other type.
+New terrain matches vanilla's block for block up to the surface: biomes, terrain shape, aquifers, ore veins, surface layers, badlands pillars and icebergs. There are no caves, trees, scattered ores, lakes or structures yet. Chunks are saved finished, as vanilla saves its own, so the ones generated now will never gain them; vanilla opening the world generates the same terrain, with all of them, wherever PatinaMC hasn't been. Normal and flat worlds are supported; PatinaMC won't open a world of any other type.
 
 ## Why the data step
 
