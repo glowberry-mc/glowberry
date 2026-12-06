@@ -21,11 +21,6 @@ export default defineConfig({
       title: 'PatinaMC',
       description: 'Documentation for PatinaMC, a Minecraft Java Edition server written in Rust.',
       social: [{ icon: 'github', label: 'GitHub', href: github }],
-      customCss: ['./src/site.css'],
-      components: {
-        ThemeProvider: './src/components/ThemeProvider.astro',
-        ThemeSelect: './src/components/ThemeSelect.astro',
-      },
       pagination: false,
       sidebar: [
         { label: 'Overview', items: [{ slug: 'index' }] },
