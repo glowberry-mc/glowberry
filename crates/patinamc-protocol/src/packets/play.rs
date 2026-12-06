@@ -49,6 +49,12 @@ pub enum Serverbound {
     PlayerAbilities {
         flying: bool,
     },
+    /// `player_command`: sprinting, leaving a bed, opening a mount's
+    /// inventory and so on.
+    PlayerCommand(PlayerCommand),
+    /// `client_command`: the death screen's respawn button, or a request
+    /// for statistics.
+    ClientCommand(ClientCommand),
     Other(i32),
 }
 
@@ -133,9 +139,42 @@ impl Serverbound {
             serverbound::PLAYER_ABILITIES => Self::PlayerAbilities {
                 flying: r.u8()? & 2 != 0,
             },
+            serverbound::PLAYER_COMMAND => {
+                // The player's own entity id comes first; vanilla ignores it.
+                r.varint()?;
+                Self::PlayerCommand(match r.varint()? {
+                    0 => PlayerCommand::LeaveBed,
+                    1 => PlayerCommand::StartSprinting,
+                    2 => PlayerCommand::StopSprinting,
+                    3..=6 => PlayerCommand::Other,
+                    _ => return Err(DecodeError::Invalid("player command action")),
+                })
+            }
+            serverbound::CLIENT_COMMAND => Self::ClientCommand(match r.varint()? {
+                0 => ClientCommand::Respawn,
+                1 => ClientCommand::RequestStats,
+                2 => ClientCommand::RequestGameRules,
+                _ => return Err(DecodeError::Invalid("client command action")),
+            }),
             other => Self::Other(other),
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerCommand {
+    LeaveBed,
+    StartSprinting,
+    StopSprinting,
+    /// Mount jumps, a mount's inventory and starting to glide.
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientCommand {
+    Respawn,
+    RequestStats,
+    RequestGameRules,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +183,43 @@ pub enum GameMode {
     Creative = 1,
     Adventure = 2,
     Spectator = 3,
+}
+
+impl GameMode {
+    pub const ALL: [GameMode; 4] = [
+        GameMode::Survival,
+        GameMode::Creative,
+        GameMode::Adventure,
+        GameMode::Spectator,
+    ];
+
+    pub fn from_id(id: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|&mode| mode as i32 == id)
+    }
+
+    /// The name commands and `server.properties` use.
+    pub fn name(self) -> &'static str {
+        match self {
+            GameMode::Survival => "survival",
+            GameMode::Creative => "creative",
+            GameMode::Adventure => "adventure",
+            GameMode::Spectator => "spectator",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.name() == name)
+    }
+
+    /// Creative and spectator players don't take damage or get hungry.
+    pub fn is_invulnerable(self) -> bool {
+        matches!(self, GameMode::Creative | GameMode::Spectator)
+    }
+
+    /// Adventure and spectator players can't place or break blocks freely.
+    pub fn may_build(self) -> bool {
+        matches!(self, GameMode::Survival | GameMode::Creative)
+    }
 }
 
 /// Packs an angle in degrees into a byte, 256 steps per turn.
@@ -273,6 +349,7 @@ pub enum GameEventKind {
     ChangeGameMode = 3,
     RainLevelChange = 7,
     ThunderLevelChange = 8,
+    /// Whether the death screen is skipped: 1 skips it.
     ImmediateRespawn = 11,
     LimitedCrafting = 12,
     /// Tells the client chunks are on their way, so it can leave the loading screen once they arrive.
@@ -521,6 +598,23 @@ impl Clientbound for PlayerInfoAdd<'_> {
     }
 }
 
+/// Changes players' game modes in the tab list, which also decides what
+/// the client lets each of them do.
+pub struct PlayerInfoGameMode<'a>(pub &'a [(Uuid, GameMode)]);
+
+impl Clientbound for PlayerInfoGameMode<'_> {
+    const ID: i32 = clientbound::PLAYER_INFO_UPDATE;
+    fn write(&self, out: &mut BytesMut) {
+        // Only the game mode action (bit 2).
+        out.put_u8(0b0000_0100);
+        out.put_varint(self.0.len() as i32);
+        for &(uuid, mode) in self.0 {
+            out.put_uuid(uuid);
+            out.put_varint(mode as i32);
+        }
+    }
+}
+
 pub struct PlayerInfoRemove<'a>(pub &'a [Uuid]);
 
 impl Clientbound for PlayerInfoRemove<'_> {
@@ -541,6 +635,8 @@ pub struct AddEntity {
     pub pitch: f32,
     pub head_yaw: f32,
     pub data: i32,
+    /// Blocks per tick.
+    pub velocity: [f64; 3],
 }
 
 impl Clientbound for AddEntity {
@@ -550,9 +646,6 @@ impl Clientbound for AddEntity {
         out.put_uuid(self.uuid);
         out.put_varint(self.kind);
         self.position.iter().for_each(|&v| out.put_f64(v));
-        // Velocity in vanilla's low precision format. A zero vector is one zero byte;
-        // the full format can wait until something spawns moving.
-        out.put_u8(0);
         out.put_u8(pack_angle(self.pitch));
         out.put_u8(pack_angle(self.yaw));
         out.put_u8(pack_angle(self.head_yaw));
