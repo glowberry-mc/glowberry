@@ -52,16 +52,15 @@ Mojang's EULA for its temporary servers.
 The default is three trials each with 0, 1 and 5 bots. Use `--runs 5` for more
 repetitions, `--bots 1,5` to select scenarios, or `--patinamc-only` to skip Java
 and the heap search. Each trial uses a fresh flat world under `/tmp`, offline
-mode and both distances set to 10. Vanilla uses matching plains, bedrock,
-dirt and grass layers, with structures disabled and peaceful difficulty.
-The servers use loopback ports 25731 and
-25732. The benchmark removes its trial directories and stops its children on
-exit or Ctrl-C.
+mode and both distances set to 10. Vanilla uses the plains biome and matching
+bedrock, dirt and grass layers, with structures disabled and peaceful
+difficulty. The servers use loopback ports 25731 and 25732. The benchmark
+removes its trial directories and stops its children on exit or Ctrl-C.
 
 The bots teleport to fixed positions 12 chunks apart. A trial samples once
-they are in place, have received the inner 13 by 13 chunks of their views
-and have seen no new chunks for 10 seconds. PatinaMC also waits for its chunk
-count from the status line, which prints once per minute. RSS and peak RSS
+they are in place, have received the inner 13 by 13 chunks and four view-edge
+chunks, and have seen no new chunks for 10 seconds. PatinaMC also waits for its
+chunk count from the status line, which prints once per minute. RSS and peak RSS
 are read from Linux `/proc`, so peak RSS includes startup and fresh terrain
 generation. PatinaMC's per-chunk figure divides the increase in RSS by the
 increase in loaded chunks from idle.

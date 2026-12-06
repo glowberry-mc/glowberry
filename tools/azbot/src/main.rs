@@ -48,11 +48,17 @@ pub struct State {
 async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if let Some((x, z)) = state.ram_position {
         match event {
-            Event::Init => bot.set_client_information(ClientInformation {
-                view_distance: 10,
-                ..Default::default()
-            })?,
-            Event::Spawn => bot.write_command_packet(&format!("tp {x} -60 {z}")),
+            Event::Init | Event::Spawn => {
+                // The configuration packet can go out before the Init handler.
+                // Repeat in play so both servers use the same requested distance.
+                bot.set_client_information(ClientInformation {
+                    view_distance: 10,
+                    ..Default::default()
+                })?;
+                if matches!(event, Event::Spawn) {
+                    bot.write_command_packet(&format!("tp {x} -60 {z}"));
+                }
+            }
             Event::Tick => {
                 if let Ok(position) = bot.position()
                     && (position.x - x).abs() < 0.1
@@ -64,16 +70,15 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
             }
             Event::ReceiveChunk(chunk) => {
                 let mut received = state.ram_chunks.lock().expect("chunk log");
-                // Both servers send this inner square at view distance 10.
-                // Check it before starting the quiet period, even on a slow JVM.
                 let centre_x = (x.floor() as i32).div_euclid(16);
                 let centre_z = (z.floor() as i32).div_euclid(16);
-                if chunk.x.abs_diff(centre_x) <= 6
-                    && chunk.z.abs_diff(centre_z) <= 6
-                    && received.insert(chunk)
-                    && received.len() == 13 * 13
-                {
-                    println!("ram inner view ready");
+                let dx = chunk.x.abs_diff(centre_x);
+                let dz = chunk.z.abs_diff(centre_z);
+                // Require the inner square for progress and the four edges to
+                // catch a client that fell back to its default distance of eight.
+                let required = (dx <= 6 && dz <= 6) || matches!((dx, dz), (10, 0) | (0, 10));
+                if required && received.insert(chunk) && received.len() == 13 * 13 + 4 {
+                    println!("ram view ready");
                 }
                 println!("ram chunk");
             }

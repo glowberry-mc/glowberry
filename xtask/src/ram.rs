@@ -391,7 +391,7 @@ impl Benchmark {
                 if let Some(error) = workload_error(bot, &log)? {
                     return Ok(Err(error));
                 }
-                positioned &= log.contains("ram ready") && log.contains("ram inner view ready");
+                positioned &= log.contains("ram ready") && log.contains("ram view ready");
                 if log.len() != *size {
                     last_activity = Instant::now();
                     *size = log.len();
