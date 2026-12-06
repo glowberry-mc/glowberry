@@ -8,11 +8,13 @@
 pub mod block;
 pub mod commands;
 pub mod config;
+pub mod entity;
 pub mod handshake;
 pub mod inventory;
 pub mod login;
 pub mod play;
 pub mod status;
+pub mod survival;
 
 use bytes::{Bytes, BytesMut};
 

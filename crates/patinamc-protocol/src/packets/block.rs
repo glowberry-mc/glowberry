@@ -261,18 +261,28 @@ impl Clientbound for SectionBlocksUpdate<'_> {
         out.put_i64((x & 0x3F_FFFF) << 42 | (z & 0x3F_FFFF) << 20 | y & 0xF_FFFF);
         out.put_varint(self.changes.len() as i32);
         for &(pos, state) in self.changes {
-            put_varlong(out, i64::from(state.id()) << 12 | i64::from(pos));
+            out.put_varlong(i64::from(state.id()) << 12 | i64::from(pos));
         }
     }
 }
 
-fn put_varlong(out: &mut BytesMut, value: i64) {
-    let mut value = value as u64;
-    while value >= 0x80 {
-        out.put_u8(value as u8 | 0x80);
-        value >>= 7;
+/// `block_destruction`: updates the crack overlay on a block being mined.
+/// `progress` is 0..=9 to display cracks, or any other value (such as 255 / -1) to clear.
+#[derive(Clone, Copy, Debug)]
+pub struct BlockDestruction {
+    pub breaker_id: i32,
+    pub pos: BlockPos,
+    pub progress: u8,
+}
+
+impl Clientbound for BlockDestruction {
+    const ID: i32 = clientbound::BLOCK_DESTRUCTION;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.breaker_id);
+        out.put_i64(self.pos.packed());
+        out.put_u8(self.progress);
     }
-    out.put_u8(value as u8);
 }
 
 /// `block_changed_ack`: the client may drop its predictions up to `sequence`.
@@ -369,6 +379,12 @@ mod tests {
             changes: &changes,
         };
         assert_eq!(body(&update), hex("000003fffffffffc02e423e5c5d80a"));
+        let destruction = BlockDestruction {
+            breaker_id: 5,
+            pos: POS,
+            progress: 7,
+        };
+        assert_eq!(body(&destruction), hex("050000007fffffefc407"));
     }
 
     #[test]

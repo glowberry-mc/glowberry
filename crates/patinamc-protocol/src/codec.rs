@@ -29,6 +29,16 @@ pub trait WriteExt: BufMut {
         self.put_u8(value as u8);
     }
 
+    fn put_varlong(&mut self, value: i64) {
+        let mut value = value as u64;
+        while value >= 0x80 {
+            self.put_u8(value as u8 | 0x80);
+            value >>= 7;
+        }
+        self.put_u8(value as u8);
+    }
+
+
     fn put_bool(&mut self, value: bool) {
         self.put_u8(value.into());
     }

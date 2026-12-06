@@ -4,9 +4,11 @@ use uuid::Uuid;
 
 use crate::{
     Clientbound, DecodeError, Text, WriteExt,
+    item::{ItemStack, StackCodec},
     packets::{
         block::{
-            PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput, UseItem, UseItemOn,
+            BlockPos, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput, UseItem,
+            UseItemOn,
         },
         config::{ClientInformation, MainHand},
         inventory::{ContainerClick, SetCreativeModeSlot},
@@ -14,6 +16,8 @@ use crate::{
         split_id,
     },
 };
+
+pub use crate::packets::{entity::*, survival::*};
 
 #[derive(Debug)]
 pub enum Serverbound {
@@ -178,6 +182,22 @@ pub struct SpawnInfo<'a> {
     pub sea_level: i32,
 }
 
+impl SpawnInfo<'_> {
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.dimension_type);
+        out.put_string(self.dimension);
+        out.put_i64(self.hashed_seed);
+        out.put_varint(self.game_mode as i32);
+        // Optional VarInt: 0 for none, otherwise id + 1.
+        out.put_varint(self.previous_game_mode.map_or(0, |mode| mode as i32 + 1));
+        out.put_bool(self.is_debug);
+        out.put_bool(self.is_flat);
+        out.put_bool(false); // no last death location
+        out.put_varint(self.portal_cooldown);
+        out.put_varint(self.sea_level);
+    }
+}
+
 impl Clientbound for Login<'_> {
     const ID: i32 = clientbound::LOGIN;
     fn write(&self, out: &mut BytesMut) {
@@ -193,20 +213,31 @@ impl Clientbound for Login<'_> {
         out.put_bool(self.reduced_debug_info);
         out.put_bool(self.show_death_screen);
         out.put_bool(self.limited_crafting);
-        let spawn = &self.spawn;
-        out.put_varint(spawn.dimension_type);
-        out.put_string(spawn.dimension);
-        out.put_i64(spawn.hashed_seed);
-        out.put_varint(spawn.game_mode as i32);
-        // Optional VarInt: 0 for none, otherwise id + 1.
-        out.put_varint(spawn.previous_game_mode.map_or(0, |mode| mode as i32 + 1));
-        out.put_bool(spawn.is_debug);
-        out.put_bool(spawn.is_flat);
-        out.put_bool(false); // no last death location
-        out.put_varint(spawn.portal_cooldown);
-        out.put_varint(spawn.sea_level);
+        self.spawn.write(out);
         out.put_bool(self.online_mode);
         out.put_bool(self.enforces_secure_chat);
+    }
+}
+
+/// `respawn`: resets the player into a world after death or a dimension change.
+pub struct Respawn<'a> {
+    pub spawn: SpawnInfo<'a>,
+    /// Bitmask of `KEEP_*` flags controlling what client state survives the respawn.
+    pub data_to_keep: u8,
+}
+
+impl Respawn<'_> {
+    pub const KEEP_ATTRIBUTE_MODIFIERS: u8 = 1;
+    pub const KEEP_ENTITY_DATA: u8 = 2;
+    pub const KEEP_ALL_DATA: u8 = Self::KEEP_ATTRIBUTE_MODIFIERS | Self::KEEP_ENTITY_DATA;
+}
+
+impl Clientbound for Respawn<'_> {
+    const ID: i32 = clientbound::RESPAWN;
+
+    fn write(&self, out: &mut BytesMut) {
+        self.spawn.write(out);
+        out.put_u8(self.data_to_keep);
     }
 }
 
@@ -572,20 +603,57 @@ impl Clientbound for PlayerChat<'_> {
     }
 }
 
+/// Entity data slots shared by all entities.
+pub const ENTITY_SHARED_FLAGS: u8 = 0;
+pub const ENTITY_AIR_SUPPLY: u8 = 1;
+pub const ENTITY_CUSTOM_NAME: u8 = 2;
+pub const ENTITY_CUSTOM_NAME_VISIBLE: u8 = 3;
+pub const ENTITY_SILENT: u8 = 4;
+pub const ENTITY_NO_GRAVITY: u8 = 5;
+pub const ENTITY_POSE: u8 = 6;
+pub const ENTITY_TICKS_FROZEN: u8 = 7;
+
+/// Entity data slot for dropped item stacks on `minecraft:item`.
+pub const ITEM_ENTITY_ITEM: u8 = 8;
+
+/// Entity data slots on living entities.
+pub const LIVING_HAND_STATES: u8 = 8;
+pub const LIVING_HEALTH: u8 = 9;
+pub const LIVING_EFFECT_AMBIENCE: u8 = 11;
+pub const LIVING_ARROW_COUNT: u8 = 12;
+pub const LIVING_STINGER_COUNT: u8 = 13;
+pub const LIVING_SLEEPING_POS: u8 = 14;
+
 pub const AVATAR_MAIN_HAND: u8 = 15;
 pub const AVATAR_MODEL_CUSTOMISATION: u8 = 16;
+pub const PLAYER_ABSORPTION: u8 = 17;
+pub const PLAYER_SCORE: u8 = 18;
+pub const PLAYER_SHOULDER_PARROT_LEFT: u8 = 19;
+pub const PLAYER_SHOULDER_PARROT_RIGHT: u8 = 20;
 
-/// A value for one entity data slot. Each kind carries vanilla's serializer id.
+/// A value for one entity data slot. Each variant carries vanilla 26.3's serialiser id.
 #[derive(Clone, Copy, Debug)]
-pub enum EntityData {
+pub enum EntityData<'a> {
     Byte(u8),
+    VarInt(i32),
+    VarLong(i64),
+    Float(f32),
+    String(&'a str),
+    Text(&'a Text),
+    OptionalText(Option<&'a Text>),
+    ItemStack(&'a ItemStack),
+    Bool(bool),
+    BlockPos(BlockPos),
+    OptionalBlockPos(Option<BlockPos>),
+    OptionalUnsignedInt(Option<u32>),
+    Pose(EntityPose),
     MainHand(MainHand),
 }
 
 /// Changes some of an entity's synced data.
 pub struct SetEntityData<'a> {
     pub entity_id: i32,
-    pub values: &'a [(u8, EntityData)],
+    pub values: &'a [(u8, EntityData<'a>)],
 }
 
 impl Clientbound for SetEntityData<'_> {
@@ -598,6 +666,60 @@ impl Clientbound for SetEntityData<'_> {
                 EntityData::Byte(byte) => {
                     out.put_varint(0);
                     out.put_u8(byte);
+                }
+                EntityData::VarInt(v) => {
+                    out.put_varint(1);
+                    out.put_varint(v);
+                }
+                EntityData::VarLong(v) => {
+                    out.put_varint(2);
+                    out.put_varlong(v);
+                }
+                EntityData::Float(v) => {
+                    out.put_varint(3);
+                    out.put_f32(v);
+                }
+                EntityData::String(s) => {
+                    out.put_varint(4);
+                    out.put_string(s);
+                }
+                EntityData::Text(text) => {
+                    out.put_varint(5);
+                    text.to_nbt().write_network(out);
+                }
+                EntityData::OptionalText(text) => {
+                    out.put_varint(6);
+                    out.put_bool(text.is_some());
+                    if let Some(text) = text {
+                        text.to_nbt().write_network(out);
+                    }
+                }
+                EntityData::ItemStack(stack) => {
+                    out.put_varint(7);
+                    stack.encode_optional(out, StackCodec::Trusted);
+                }
+                EntityData::Bool(b) => {
+                    out.put_varint(8);
+                    out.put_bool(b);
+                }
+                EntityData::BlockPos(pos) => {
+                    out.put_varint(10);
+                    out.put_i64(pos.packed());
+                }
+                EntityData::OptionalBlockPos(pos) => {
+                    out.put_varint(11);
+                    out.put_bool(pos.is_some());
+                    if let Some(pos) = pos {
+                        out.put_i64(pos.packed());
+                    }
+                }
+                EntityData::OptionalUnsignedInt(v) => {
+                    out.put_varint(19);
+                    out.put_varint(v.map_or(0, |n| n as i32 + 1));
+                }
+                EntityData::Pose(pose) => {
+                    out.put_varint(20);
+                    out.put_varint(pose as i32);
                 }
                 EntityData::MainHand(hand) => {
                     out.put_varint(42);
@@ -718,6 +840,233 @@ mod tests {
                 "0568656c6c6f0000018bcfe568000000000000000000",
                 "00000001080005416c69636500"
             ))
+        );
+    }
+
+    #[test]
+        let cases = [
+            ([0.0, 0.0, 0.0], "00"),
+            ([0.1, 0.2, -0.1], "293373333332"),
+            ([0.5, -0.25, 0.75], "f9ffdffcbffe"),
+            ([1.5, -2.0, 0.0], "f27f7ffe0003"),
+            ([10.0, -5.0, 3.25], "f6ffa996800302"),
+            ([1.0e-4, 0.0, 0.0], "09007ffefffe"),
+            ([100.0, 0.0, -100.0], "f4ff0000ffff19"),
+            ([1.0, 0.0, 0.0], "f1ff7ffeffff"),
+            ([-1.0, 0.5, -0.5], "010040017ffc"),
+        ];
+        for (vec, expected) in cases {
+            let mut out = BytesMut::new();
+            assert_eq!(out.as_ref(), hex(expected).as_slice(), "vec={vec:?}");
+        }
+    }
+
+    #[test]
+    fn entity_movement_and_actions_match_vanilla() {
+        assert_eq!(
+            body(&MoveEntityPos {
+                entity_id: 42,
+                delta: [128, -64, 256],
+                on_ground: true,
+            }),
+            hex("2a010080ffc00100")
+        );
+        assert_eq!(
+            body(&MoveEntityPos {
+                entity_id: 42,
+                delta: [0, 16, 0],
+                on_ground: false,
+            }),
+            hex("2a00000000100000")
+        );
+        assert_eq!(
+            body(&MoveEntityPosRot {
+                entity_id: 42,
+                delta: [128, -64, 256],
+                yaw: 90.0,
+                pitch: -45.0,
+                on_ground: true,
+            }),
+            hex("2a010080ffc0010040e0")
+        );
+        assert_eq!(
+            body(&MoveEntityRot {
+                entity_id: 42,
+                yaw: 90.0,
+                pitch: -45.0,
+                on_ground: false,
+            }),
+            hex("2a0040e0")
+        );
+        assert_eq!(
+            body(&TeleportEntity {
+                entity_id: 7,
+                position: [10.5, 64.0, -3.25],
+                velocity: [0.0, -0.5, 0.25],
+                yaw: 90.0,
+                pitch: -15.0,
+                on_ground: true,
+            }),
+            hex(concat!(
+                "0740250000000000004050000000000000c00a000000000000",
+                "0000000000000000bfe00000000000003fd0000000000000",
+                "42b40000c17000000000000901"
+            ))
+        );
+        assert_eq!(
+            body(&SetEntityMotion {
+                entity_id: 9,
+                velocity: [0.1, 0.2, -0.1],
+            }),
+            hex("09293373333332")
+        );
+        assert_eq!(
+            body(&TakeItemEntity {
+                item_entity_id: 100,
+                collector_entity_id: 1,
+                amount: 16,
+            }),
+            hex("640110")
+        );
+        assert_eq!(
+            body(&Animate {
+                entity_id: 12,
+                action: EntityAnimation::CriticalHit,
+            }),
+            hex("0c01")
+        );
+    }
+
+    #[test]
+    fn set_entity_data_item_and_player_serialisers_match_vanilla() {
+        let name = Text::plain("Bob");
+        let stack = ItemStack::new(patinamc_data::ItemId::from_name("stone").unwrap(), 5, None);
+        let values = [
+            (ENTITY_SHARED_FLAGS, EntityData::Byte(0x02)),
+            (ENTITY_AIR_SUPPLY, EntityData::VarInt(300)),
+            (ENTITY_CUSTOM_NAME, EntityData::OptionalText(Some(&name))),
+            (ENTITY_CUSTOM_NAME_VISIBLE, EntityData::Bool(true)),
+            (ENTITY_POSE, EntityData::Pose(EntityPose::Crouching)),
+            (ITEM_ENTITY_ITEM, EntityData::ItemStack(&stack)),
+            (LIVING_HEALTH, EntityData::Float(18.5)),
+            (
+                LIVING_SLEEPING_POS,
+                EntityData::OptionalBlockPos(Some(BlockPos::new(1, -60, -2))),
+            ),
+        ];
+        assert_eq!(
+            body(&SetEntityData {
+                entity_id: 11,
+                values: &values,
+            }),
+            hex(concat!(
+                "0b0000020101ac02020601080003426f62030801061405",
+                "0807050100000903419400000e0b010000007fffffefc4ff"
+            ))
+        );
+    }
+
+    #[test]
+    fn survival_packets_match_vanilla() {
+        assert_eq!(
+            body(&SetHealth {
+                health: 15.5,
+                food: 18,
+                saturation: 4.25,
+            }),
+            hex("417800001240880000")
+        );
+        assert_eq!(
+            body(&SetExperience {
+                progress: 0.5,
+                level: 7,
+                total_experience: 120,
+            }),
+            hex("3f0000000778")
+        );
+        assert_eq!(
+            body(&DamageEvent {
+                entity_id: 10,
+                source_type: 10,
+                source_cause_id: Some(0),
+                source_direct_id: Some(0),
+                source_position: None,
+            }),
+            hex("0a0a010100")
+        );
+        assert_eq!(
+            body(&DamageEvent {
+                entity_id: 10,
+                source_type: 0,
+                source_cause_id: Some(2),
+                source_direct_id: Some(15),
+                source_position: Some([1.5, 65.0, -4.25]),
+            }),
+            hex("0a000310013ff80000000000004050400000000000c011000000000000")
+        );
+        assert_eq!(
+            body(&HurtAnimation {
+                entity_id: 3,
+                yaw: 45.0,
+            }),
+            hex("0342340000")
+        );
+        let msg = Text::plain("fell");
+        assert_eq!(
+            body(&PlayerCombatKill {
+                player_id: 1,
+                message: &msg,
+            }),
+            hex("0108000466656c6c")
+        );
+        assert_eq!(
+            body(&Respawn {
+                spawn: SpawnInfo {
+                    dimension_type: 0,
+                    dimension: "minecraft:overworld",
+                    hashed_seed: 0x0102_0304_0506_0708,
+                    game_mode: GameMode::Survival,
+                    previous_game_mode: Some(GameMode::Creative),
+                    is_debug: false,
+                    is_flat: true,
+                    portal_cooldown: 0,
+                    sea_level: 63,
+                },
+                data_to_keep: Respawn::KEEP_ALL_DATA,
+            }),
+            hex("00136d696e6563726166743a6f766572776f726c6401020304050607080002000100003f03")
+        );
+    }
+
+    #[test]
+    fn container_packets_match_vanilla() {
+        use crate::packets::inventory::{ContainerClose, ContainerSetData, OpenScreen};
+
+        let title = Text::plain("Chest");
+        assert_eq!(
+            body(&OpenScreen {
+                container_id: 2,
+                menu_type: 2, // minecraft:generic_9x3
+                title: &title,
+            }),
+            hex("02020800054368657374")
+        );
+        assert_eq!(
+            body(&ContainerSetData {
+                container_id: 2,
+                id: 1,
+                value: 200,
+            }),
+            hex("02000100c8")
+        );
+        assert_eq!(body(&ContainerClose(3)), hex("03"));
+
+        let mut close_sb = BytesMut::new();
+        close_sb.put_varint(serverbound::CONTAINER_CLOSE);
+        close_sb.extend_from_slice(&hex("03"));
+        assert_eq!(
+            ContainerClose::decode_serverbound(&close_sb).unwrap(),
+            ContainerClose(3)
         );
     }
 }

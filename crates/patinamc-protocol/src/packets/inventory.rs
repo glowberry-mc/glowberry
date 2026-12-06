@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::packets::play::clientbound;
+use patinamc_data::packets::play::{clientbound, serverbound};
 
 use crate::{
-    Clientbound, DecodeError, Reader, WriteExt,
+    Clientbound, DecodeError, Reader, Text, WriteExt,
     item::{HashedStack, ItemStack, StackCodec, read_len},
+    packets::split_id,
 };
 
 #[derive(Debug)]
@@ -142,5 +143,70 @@ impl Clientbound for SetCursorItem<'_> {
 
     fn write(&self, out: &mut BytesMut) {
         self.0.encode_optional(out, StackCodec::Trusted);
+    }
+}
+
+/// `open_screen`: opens a container menu on the client.
+pub struct OpenScreen<'a> {
+    pub container_id: i32,
+    /// Network id in the `minecraft:menu` registry.
+    pub menu_type: i32,
+    pub title: &'a Text,
+}
+
+impl Clientbound for OpenScreen<'_> {
+    const ID: i32 = clientbound::OPEN_SCREEN;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.container_id);
+        out.put_varint(self.menu_type);
+        self.title.to_nbt().write_network(out);
+    }
+}
+
+/// `container_set_data`: updates one numeric property of an open container
+/// (such as furnace burn time or enchanting levels).
+#[derive(Clone, Copy, Debug)]
+pub struct ContainerSetData {
+    pub container_id: i32,
+    pub id: i16,
+    pub value: i16,
+}
+
+impl Clientbound for ContainerSetData {
+    const ID: i32 = clientbound::CONTAINER_SET_DATA;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.container_id);
+        out.put_i16(self.id);
+        out.put_i16(self.value);
+    }
+}
+
+/// `container_close` in both directions: closes an open container menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContainerClose(pub i32);
+
+impl ContainerClose {
+    /// Decodes the payload of a serverbound `container_close` packet.
+    pub fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self(r.varint()?))
+    }
+
+    /// Decodes a full serverbound `container_close` packet body (id and payload).
+    pub fn decode_serverbound(body: &[u8]) -> Result<Self, DecodeError> {
+        let (id, mut r) = split_id(body)?;
+        if id != serverbound::CONTAINER_CLOSE {
+            return Err(DecodeError::Invalid("not a container_close packet"));
+        }
+        Self::read(&mut r)
+    }
+}
+
+impl Clientbound for ContainerClose {
+    const ID: i32 = clientbound::CONTAINER_CLOSE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
     }
 }
