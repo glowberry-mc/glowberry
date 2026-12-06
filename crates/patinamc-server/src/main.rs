@@ -53,7 +53,7 @@ fn main() -> ExitCode {
     });
 
     // Opened before anything else so a world PatinaMC can't use stops startup.
-    let world = match world::World::open(&shared.config.world) {
+    let world = match world::World::open(&shared.config) {
         Ok(world) => world,
         Err(message) => {
             error!("{message}");

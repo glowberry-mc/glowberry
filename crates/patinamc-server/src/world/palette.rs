@@ -260,6 +260,30 @@ impl Blocks {
         }
     }
 
+    /// Packs a whole section of state ids, indexed as [`section_index`], at
+    /// the width vanilla would hold them in.
+    pub fn from_states(states: &[u16; ENTRIES]) -> Self {
+        let (palette, indices) = compact(states.iter().map(|&id| BlockState(id)));
+        let bits = bits_for(palette.len());
+        if bits == 0 {
+            return Blocks::Uniform(palette[0]);
+        }
+        let packed = if bits == GLOBAL_BITS {
+            Packed {
+                bits,
+                palette: Vec::new(),
+                words: pack(states.iter().copied(), bits),
+            }
+        } else {
+            Packed {
+                bits,
+                palette,
+                words: pack(indices.into_iter(), bits),
+            }
+        };
+        Blocks::Packed(Box::new(packed))
+    }
+
     /// Builds the in-memory form from a disk container. Where the disk width
     /// is one PatinaMC keeps (4 to 8 bits) the longs are used as they are;
     /// wider local palettes are expanded to global ids, as vanilla does.
@@ -381,6 +405,23 @@ pub enum Biomes {
 }
 
 impl Biomes {
+    #[cfg(test)]
+    pub fn get(&self, index: usize) -> u16 {
+        match self {
+            Biomes::Uniform(id) => *id,
+            Biomes::Mixed(cells) => cells[index],
+        }
+    }
+
+    /// From the 64 cells of a section, in YZX order.
+    pub fn from_cells(cells: &[u16; BIOME_CELLS]) -> Self {
+        if cells.iter().all(|&id| id == cells[0]) {
+            Biomes::Uniform(cells[0])
+        } else {
+            Biomes::Mixed(Box::new(*cells))
+        }
+    }
+
     pub fn from_disk(disk: DiskContainer<u16>) -> Result<Self, DiskError> {
         let DiskContainer { palette, data } = disk;
         let bits = disk_bits(palette.len(), 1);

@@ -2,6 +2,8 @@
 //! compresses and writes them, so the game thread only installs finished
 //! chunks and hands over copies to save.
 //!
+//!
+//! A chunk that isn't on disk is generated (see `generation.rs`).
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -15,7 +17,7 @@ use tracing::{debug, error, info};
 
 use super::{
     chunk::{Chunk, ChunkPos},
-    flat::FlatGenerator,
+    generation::{Generation, Terrain},
     storage,
 };
 
@@ -45,7 +47,9 @@ pub struct Io {
 }
 
 impl Io {
-    pub fn start(world: PathBuf, generator: FlatGenerator) -> Self {
+    /// Starts the IO thread, and with it `threads` worldgen threads if the
+    /// terrain needs them.
+    pub fn start(world: PathBuf, terrain: Terrain, threads: usize) -> Self {
         let (requests, requests_rx) = channel();
         let (loaded_tx, loaded) = channel();
         let thread = std::thread::Builder::new()
@@ -55,7 +59,7 @@ impl Io {
                 let worker = Worker {
                     world,
                     storage: RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
-                    generator,
+                    generation: Generation::start(terrain, threads, loaded_tx.clone()),
                     pending: HashMap::new(),
                     order: VecDeque::new(),
                     loaded: loaded_tx,
@@ -96,7 +100,7 @@ impl Io {
 struct Worker {
     world: PathBuf,
     storage: RegionStorage,
-    generator: FlatGenerator,
+    generation: Generation,
     pending: HashMap<ChunkPos, (Box<Chunk>, i64)>,
     /// Pending writes, oldest first.
     order: VecDeque<ChunkPos>,
@@ -136,9 +140,10 @@ impl Worker {
     fn handle(&mut self, request: Request) {
         match request {
             Request::Load(pos) => {
-                let loaded = self.load(pos);
-                // The game thread only goes away at shutdown.
-                let _ = self.loaded.send(loaded);
+                if let Some(loaded) = self.load(pos) {
+                    // The game thread only goes away at shutdown.
+                    let _ = self.loaded.send(loaded);
+                }
             }
             Request::Save { pos, chunk, time } => {
                 if self.pending.insert(pos, (chunk, time)).is_none() {
@@ -153,12 +158,13 @@ impl Worker {
         }
     }
 
-    fn load(&mut self, pos: ChunkPos) -> Loaded {
+    /// The chunk from disk, or `None` if it went to the worldgen pool.
+    fn load(&mut self, pos: ChunkPos) -> Option<Loaded> {
         if let Some((chunk, _)) = self.pending.get(&pos) {
             let mut chunk = chunk.clone();
             // As if read back from disk once the write lands.
-            chunk.dirty = chunk.retained.as_ref().is_some_and(|r| r.is_full());
-            return Loaded::Chunk(pos, chunk);
+            chunk.dirty = chunk.retained.as_ref().is_none_or(|r| r.is_full());
+            return Some(Loaded::Chunk(pos, chunk));
         }
         let result = self
             .storage
@@ -179,13 +185,12 @@ impl Worker {
                         "showing a chunk vanilla hasn't finished generating"
                     );
                 }
-                Loaded::Chunk(pos, Box::new(chunk))
+                Some(Loaded::Chunk(pos, Box::new(chunk)))
             }
-            Ok(None) => {
-                let mut chunk = self.generator.generate();
-                chunk.dirty = true;
-                Loaded::Chunk(pos, Box::new(chunk))
-            }
+            Ok(None) => self
+                .generation
+                .generate(pos)
+                .map(|chunk| Loaded::Chunk(pos, Box::new(chunk))),
             Err(e) => {
                 error!(
                     x = pos.x,
@@ -193,7 +198,7 @@ impl Worker {
                     "CHUNK FAILED TO LOAD: {e}. It is left untouched on disk and won't be saved \
                      this session; players see an empty chunk there"
                 );
-                Loaded::Failed(pos)
+                Some(Loaded::Failed(pos))
             }
         }
     }

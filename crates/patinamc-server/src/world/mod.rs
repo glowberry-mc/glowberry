@@ -8,11 +8,19 @@
 //!
 //! Light is settled once per tick by the light engine, after new chunks are
 //! installed, so every chunk is lit before it is sent.
+//!
+//! A new world writes `data/minecraft/world_gen_settings.dat` as vanilla
+//! does, so vanilla carries on generating the same terrain beyond what
+//! PatinaMC has saved. Generated chunks have terrain, surface and ore veins
+//! but no carvers, features or structures yet, and are saved as full chunks,
+//! so they won't gain trees or structures later.
 
 pub mod chunk;
 pub mod flat;
+mod generation;
 mod io;
 pub mod palette;
+mod spawn;
 mod storage;
 
 use std::{
@@ -20,22 +28,25 @@ use std::{
     fs::{self, File, OpenOptions},
     hash::{BuildHasherDefault, Hasher},
     io::Write,
-    path::{Path, PathBuf},
+    path::Path,
+    sync::Arc,
 };
 
 use bytes::Bytes;
 use chunk::{Chunk, ChunkPos, LIGHT_HEIGHT, MIN_Y};
 use flat::FlatGenerator;
+use generation::Terrain;
 use io::{Io, Request};
-use patinamc_anvil::{LevelData, level::Spawn};
+use patinamc_anvil::{LevelData, WorldGenSettings, level::Spawn};
 use patinamc_data::{BlockState, block};
 use patinamc_data::{VERSION_NAME, WORLD_VERSION};
-use patinamc_nbt::Limits;
 use patinamc_protocol::{
     encode,
     packets::{block::BlockPos, play::LightUpdate},
 };
 use tracing::{error, info};
+
+use crate::config::{Config, LevelType};
 
 /// Chunk positions hash with a rotate and a multiply: the light engine
 /// looks chunks up for every voxel it crosses a chunk border into.
@@ -92,12 +103,13 @@ pub struct World {
 }
 
 impl World {
-    /// Opens the world in `dir`, creating a flat one if there is none.
-    pub fn open(dir: &Path) -> Result<Self, String> {
+    /// Opens the world folder `config.world`, creating a world of
+    /// `config.level_type` if there is none there.
+    pub fn open(config: &Config) -> Result<Self, String> {
+        let dir = &config.world;
         fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         let lock = lock(dir)?;
-        let generator = FlatGenerator::classic();
-        let level = match LevelData::read(dir) {
+        let (level, terrain) = match LevelData::read(dir) {
             Ok(Some(level)) => {
                 let version = level.data_version();
                 if version != Some(WORLD_VERSION) {
@@ -108,40 +120,26 @@ impl World {
                         dir.display()
                     ));
                 }
-                level
+                (level, existing_terrain(dir)?)
             }
-            Ok(None) => {
-                let name = dir
-                    .file_name()
-                    .map_or("world".into(), |n| n.to_string_lossy());
-                let spawn = Spawn {
-                    pos: [0, generator.surface_y(), 0],
-                    yaw: 0.0,
-                    pitch: 0.0,
-                };
-                let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
-                level.mark_saved(0, BRAND);
-                level
-                    .write(dir)
-                    .map_err(|e| format!("writing level.dat: {e}"))?;
-                info!(path = %dir.display(), "created a new flat world");
-                level
-            }
+            Ok(None) => create(dir, config)?,
             Err(e) => return Err(format!("reading level.dat in {}: {e}", dir.display())),
         };
+        let flat = matches!(terrain, Terrain::Flat(_));
+        // Only a level.dat edited by hand lacks a spawn; the origin will do.
         let spawn = level.spawn().unwrap_or(Spawn {
-            pos: [0, generator.surface_y(), 0],
+            pos: [0, if flat { -60 } else { 64 }, 0],
             yaw: 0.0,
             pitch: 0.0,
         });
         Ok(Self {
             loading: HashSet::new(),
             failed: HashSet::new(),
-            io: Io::start(dir.to_owned(), generator),
+            io: Io::start(dir.to_owned(), terrain, config.worldgen_threads),
             time: level.time(),
             level,
             spawn,
-            flat: is_flat(dir),
+            flat,
             _lock: lock,
         })
     }
@@ -350,25 +348,92 @@ fn lock(dir: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-/// Whether the overworld generator in `world_gen_settings.dat` is superflat.
-/// A world without one is one PatinaMC created, which is flat.
-fn is_flat(dir: &Path) -> bool {
-    let path: PathBuf = dir.join("data/minecraft/world_gen_settings.dat");
-    let Ok((_, root)) = patinamc_nbt::read_gzip_file(&path, Limits::level_data()) else {
-        return true;
+/// Creates a world in `dir`: its generator settings first, so a world with a
+/// `level.dat` always has them, then `level.dat` with the spawn.
+fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain), String> {
+    let seed = config
+        .seed
+        .unwrap_or_else(|| getrandom::u64().expect("the OS has no random numbers") as i64);
+    let (terrain, overworld, spawn) = match config.level_type {
+        LevelType::Flat => {
+            let flat = FlatGenerator::classic();
+            let spawn = [0, flat.surface_y(), 0];
+            (Terrain::Flat(flat.clone()), flat.settings(), spawn)
+        }
+        LevelType::Normal => {
+            let generator = Arc::new(Generator::new(seed));
+            let spawn = spawn::find(&generator);
+            let overworld = WorldGenSettings::normal_overworld();
+            (Terrain::Normal(generator), overworld, spawn)
+        }
     };
-    let generator = root
-        .as_compound()
-        .and_then(|r| r.compound("data"))
-        .and_then(|d| d.compound("dimensions"))
-        .and_then(|d| d.compound("minecraft:overworld"))
-        .and_then(|o| o.compound("generator"))
-        .and_then(|g| g.str("type"));
-    generator.is_none_or(|kind| kind == "minecraft:flat")
+    WorldGenSettings::new(seed, overworld, WORLD_VERSION)
+        .write(dir)
+        .map_err(|e| format!("writing world_gen_settings.dat: {e}"))?;
+    let name = dir
+        .file_name()
+        .map_or("world".into(), |n| n.to_string_lossy());
+    let spawn = Spawn {
+        pos: spawn,
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+    let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
+    level.mark_saved(0, BRAND);
+    level
+        .write(dir)
+        .map_err(|e| format!("writing level.dat: {e}"))?;
+    info!(path = %dir.display(), kind = ?config.level_type, seed, "created a new world");
+    Ok((level, terrain))
+}
+
+/// The terrain an existing world was made with. A world without
+/// `world_gen_settings.dat` is one PatinaMC made before it wrote one, which
+/// is classic flat.
+fn existing_terrain(dir: &Path) -> Result<Terrain, String> {
+    let settings = match WorldGenSettings::read(dir) {
+        Ok(Some(settings)) => settings,
+        Ok(None) => return Ok(Terrain::Flat(FlatGenerator::classic())),
+        Err(e) => return Err(format!("reading world_gen_settings.dat: {e}")),
+    };
+    let unsupported = || {
+        format!(
+            "{} has an overworld generator PatinaMC can't run yet; it only generates normal \
+             and flat worlds",
+            dir.display()
+        )
+    };
+    let generator = settings.overworld().ok_or_else(unsupported)?;
+    match generator.str("type") {
+        Some("minecraft:flat") => {
+            let flat = generator
+                .compound("settings")
+                .ok_or_else(unsupported)
+                .and_then(|s| {
+                    FlatGenerator::from_settings(s).map_err(|e| format!("{}: {e}", unsupported()))
+                })?;
+            Ok(Terrain::Flat(flat))
+        }
+        Some("minecraft:noise")
+            if generator.str("settings") == Some("minecraft:overworld")
+                && generator
+                    .compound("biome_source")
+                    .and_then(|b| b.str("preset"))
+                    == Some("minecraft:overworld") =>
+        {
+            let seed = settings
+                .seed()
+                .ok_or("world_gen_settings.dat has no seed")?;
+            Ok(Terrain::Normal(Arc::new(Generator::new(seed))))
+        }
+        _ => Err(unsupported()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use patinamc_data::block;
     use patinamc_light::Channel;
 
@@ -380,7 +445,12 @@ mod tests {
     fn chunks_are_lit_and_edits_relight() {
         let dir = std::env::temp_dir().join(format!("patinamc-light-world-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut world = World::open(&dir).unwrap();
+        let config = Config {
+            world: dir.clone(),
+            level_type: LevelType::Flat,
+            ..Config::default()
+        };
+        let mut world = World::open(&config).unwrap();
         let positions: Vec<_> = (-1..=1)
             .flat_map(|x| (-1..=1).map(move |z| ChunkPos { x, z }))
             .collect();
@@ -439,5 +509,198 @@ mod tests {
 
         world.shutdown();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn temp_world(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("patinamc-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// Ticks until every chunk in `positions` has arrived.
+    fn load_all(world: &mut World, positions: &[ChunkPos]) {
+        let start = std::time::Instant::now();
+        while positions.iter().any(|&p| world.chunk(p).is_none()) {
+            assert!(start.elapsed().as_secs() < 600, "chunks never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            world.tick();
+        }
+    }
+
+    /// A chunk vanilla dumped, as `PATINAMC_WORLDGEN_REF` holds them (see the
+    /// worldgen crate's README): its biomes and its blocks after the surface
+    /// rules, by name.
+    struct Reference {
+        seed: i64,
+        pos: ChunkPos,
+        values: Vec<u16>,
+    }
+
+    impl Reference {
+        const BIOMES: usize = 96 * 16;
+        const BLOCKS: usize = 384 * 256;
+
+        fn all(dir: &Path) -> Vec<Self> {
+            let index = fs::read_to_string(dir.join("chunks.txt")).unwrap();
+            index
+                .lines()
+                .map(|line| {
+                    let fields: Vec<&str> = line.split(' ').collect();
+                    let [_, seed, x, z, _, _, file] = fields[..] else {
+                        panic!("bad line: {line}");
+                    };
+                    let bytes = fs::read(dir.join(file)).unwrap();
+                    let values = bytes
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|pair| u16::from_be_bytes(*pair))
+                        .collect();
+                    Self {
+                        seed: seed.parse().unwrap(),
+                        pos: ChunkPos {
+                            x: x.parse().unwrap(),
+                            z: z.parse().unwrap(),
+                        },
+                        values,
+                    }
+                })
+                .collect()
+        }
+
+        /// An index into `biomes.txt`, by quart cell from the bottom.
+        fn biome(&self, x: usize, y: usize, z: usize) -> u16 {
+            self.values[(y * 4 + z) * 4 + x]
+        }
+
+        fn block(&self, x: usize, y: i32, z: usize) -> u16 {
+            let at = Self::BIOMES + Self::BLOCKS + 256;
+            self.values[at + ((y - MIN_Y) as usize * 16 + z) * 16 + x]
+        }
+    }
+
+    /// Chunks generated through the server, on the worldgen threads and
+    /// and what vanilla made where `PATINAMC_WORLDGEN_REF` has its dumps.
+    #[test]
+    fn generated_chunks_match_worldgen_and_vanilla() {
+        const SEED: i64 = 0;
+        let dir = temp_world("generated");
+        let config = Config {
+            world: dir.clone(),
+            level_type: LevelType::Normal,
+            seed: Some(SEED),
+            worldgen_threads: 2,
+            ..Config::default()
+        };
+        let mut world = World::open(&config).unwrap();
+        let references: Vec<_> = std::env::var_os("PATINAMC_WORLDGEN_REF")
+            .map(|dir| Reference::all(Path::new(&dir)))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r.seed == SEED)
+            .collect();
+        let biome_ids: Vec<u16> = std::env::var_os("PATINAMC_WORLDGEN_REF")
+            .map(|dir| {
+                let names = fs::read_to_string(Path::new(&dir).join("biomes.txt")).unwrap();
+                let registry = patinamc_data::SyncedRegistry::get("minecraft:worldgen/biome");
+                let registry = registry.unwrap();
+                names
+                    .lines()
+                    .map(|name| registry.id_of(name).unwrap() as u16)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut positions = vec![ChunkPos { x: 0, z: 0 }, ChunkPos { x: -3, z: 5 }];
+        positions.extend(references.iter().map(|r| r.pos));
+        load_all(&mut world, &positions);
+
+        let generator = Generator::new(SEED);
+        for &pos in &positions {
+            let expected = generator.generate(pos.x, pos.z);
+            let chunk = world.chunk(pos).unwrap();
+            assert!(chunk.light.is_lit());
+            for (index, (section, ours)) in
+                expected.sections.iter().zip(&chunk.sections).enumerate()
+            {
+                for (i, &state) in section.blocks.iter().enumerate() {
+                    assert_eq!(ours.blocks.get(i).0, state, "{pos:?} section {index}");
+                }
+                for (i, &biome) in section.biomes.iter().enumerate() {
+                    assert_eq!(ours.biomes.get(i), biome, "{pos:?} section {index}");
+                }
+            }
+        }
+        for reference in &references {
+            let chunk = world.chunk(reference.pos).unwrap();
+            for y in MIN_Y..MIN_Y + chunk::HEIGHT {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        assert_eq!(
+                            chunk.block(x, y, z).0,
+                            reference.block(x, y, z),
+                            "{:?} at {x} {y} {z}",
+                            reference.pos
+                        );
+                    }
+                }
+            }
+            for (index, section) in chunk.sections.iter().enumerate() {
+                for i in 0..64 {
+                    let (x, z, y) = (i & 3, (i >> 2) & 3, index * 4 + (i >> 4));
+                    let theirs = biome_ids[usize::from(reference.biome(x, y, z))];
+                    assert_eq!(section.biomes.get(i), theirs, "{:?}", reference.pos);
+                }
+            }
+        }
+        if references.is_empty() {
+        }
+        world.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A new world writes its generator and seed as vanilla does, and opening
+    /// it again goes by them, not by the settings.
+    #[test]
+    fn worlds_keep_their_generator() {
+        let dir = temp_world("keeps-generator");
+        let normal = Config {
+            world: dir.clone(),
+            level_type: LevelType::Normal,
+            seed: Some(42),
+            ..Config::default()
+        };
+        let world = World::open(&normal).unwrap();
+        assert!(!world.is_flat());
+        // Vanilla's spawn for seed 42.
+        assert_eq!(world.spawn().pos, [-32, 71, 0]);
+        world.shutdown();
+        let settings = WorldGenSettings::read(&dir).unwrap().unwrap();
+        assert_eq!(settings.seed(), Some(42));
+
+        let flat = Config {
+            level_type: LevelType::Flat,
+            seed: Some(7),
+            ..normal.clone()
+        };
+        let world = World::open(&flat).unwrap();
+        assert!(!world.is_flat(), "the world was made normal");
+        world.shutdown();
+
+        // A world from before PatinaMC wrote the file is flat.
+        fs::remove_file(dir.join("data/minecraft/world_gen_settings.dat")).unwrap();
+        let world = World::open(&normal).unwrap();
+        assert!(world.is_flat());
+        world.shutdown();
+        fs::remove_dir_all(&dir).unwrap();
+
+        let world = World::open(&flat).unwrap();
+        assert!(world.is_flat());
+        assert_eq!(world.spawn().pos, [0, -60, 0]);
+        world.shutdown();
+        let settings = WorldGenSettings::read(&dir).unwrap().unwrap();
+        assert_eq!(settings.seed(), Some(7));
+        let generator = settings.overworld().unwrap();
+        assert_eq!(generator.str("type"), Some("minecraft:flat"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

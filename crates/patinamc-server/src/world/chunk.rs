@@ -199,6 +199,12 @@ impl Chunk {
         }
     }
 
+    /// One above the highest block in column `x`, `z` that counts for
+    /// `HEIGHTMAPS[kind]`, as a world y.
+    pub fn height(&self, kind: usize, x: usize, z: usize) -> i32 {
+        MIN_Y + i32::from(self.heightmaps[kind].get(x, z))
+    }
+
     pub fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
         let local_y = (y - MIN_Y) as usize;
         self.sections[local_y >> 4]

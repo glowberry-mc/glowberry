@@ -3,6 +3,7 @@
 
 use std::{env, net::SocketAddr, path::PathBuf};
 
+#[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
     pub motd: String,
@@ -20,6 +21,59 @@ pub struct Config {
     pub session_server: String,
     /// The world folder, vanilla's `level-name`.
     pub world: PathBuf,
+    /// The generator for a new world, vanilla's `level-type`. An existing
+    /// world keeps the one it was made with.
+    pub level_type: LevelType,
+    /// The seed for a new world, vanilla's `level-seed`: random when `None`.
+    pub seed: Option<i64>,
+    /// Threads that generate terrain for chunks not on disk yet.
+    pub worldgen_threads: usize,
+}
+
+/// The world types PatinaMC can generate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LevelType {
+    Normal,
+    Flat,
+}
+
+impl LevelType {
+    /// Reads `level-type` as vanilla does: case-insensitive, with or without
+    /// the `minecraft:` namespace, and `default` as the old name of `normal`.
+    pub fn parse(value: &str) -> Result<Self, String> {
+        let value = value.to_lowercase();
+        let name = value.strip_prefix("minecraft:").unwrap_or(&value);
+        match name {
+            "normal" | "default" => Ok(Self::Normal),
+            "flat" => Ok(Self::Flat),
+            "large_biomes"
+            | "largebiomes"
+            | "amplified"
+            | "single_biome_surface"
+            | "debug_all_block_states" => Err(format!(
+                "PATINAMC_LEVEL_TYPE: PatinaMC can't generate {value} worlds yet, only normal and flat"
+            )),
+            _ => Err(format!("PATINAMC_LEVEL_TYPE: unknown level type {value:?}")),
+        }
+    }
+}
+
+/// Reads `level-seed` as vanilla does: blank means random, a whole number is
+/// used as it is, and any other text is hashed the way Java hashes strings.
+pub fn parse_seed(value: &str) -> Option<i64> {
+    // Java's trim, which drops control characters as well as spaces.
+    let value = value.trim_matches(|c: char| c <= ' ');
+    if value.is_empty() {
+        return None;
+    }
+    // Java's Long.parseLong takes a sign but no other decoration.
+    if let Ok(seed) = value.parse() {
+        return Some(seed);
+    }
+    let hash = value.encode_utf16().fold(0i32, |hash, unit| {
+        hash.wrapping_mul(31).wrapping_add(i32::from(unit))
+    });
+    Some(i64::from(hash))
 }
 
 impl Default for Config {
@@ -34,13 +88,25 @@ impl Default for Config {
             online_mode: true,
             session_server: "https://sessionserver.mojang.com".into(),
             world: "world".into(),
+            level_type: LevelType::Normal,
+            seed: None,
+            worldgen_threads: default_worldgen_threads(),
         }
     }
 }
 
+/// A quarter of the cores, from one to four. Generation comes in bursts
+/// when players join or explore, and a shared machine has other work for the
+/// rest; two threads already keep ahead of a player flying at full speed.
+fn default_worldgen_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    (cores / 4).clamp(1, 4)
+}
+
 impl Config {
     /// Defaults, with `PATINAMC_BIND`, `PATINAMC_MOTD`, `PATINAMC_VIEW_DISTANCE`,
-    /// `PATINAMC_ONLINE_MODE` and `PATINAMC_WORLD` applied.
+    /// `PATINAMC_ONLINE_MODE`, `PATINAMC_WORLD`, `PATINAMC_LEVEL_TYPE`,
+    /// `PATINAMC_SEED` and `PATINAMC_WORLDGEN_THREADS` applied.
     pub fn from_env() -> Result<Self, String> {
         let mut config = Self::default();
         if let Ok(bind) = env::var("PATINAMC_BIND") {
@@ -63,6 +129,19 @@ impl Config {
         }
         if let Some(world) = env::var_os("PATINAMC_WORLD") {
             config.world = world.into();
+        }
+        if let Ok(level_type) = env::var("PATINAMC_LEVEL_TYPE") {
+            config.level_type = LevelType::parse(&level_type)?;
+        }
+        if let Ok(seed) = env::var("PATINAMC_SEED") {
+            config.seed = parse_seed(&seed);
+        }
+        if let Ok(threads) = env::var("PATINAMC_WORLDGEN_THREADS") {
+            config.worldgen_threads = threads
+                .parse()
+                .ok()
+                .filter(|&t| (1..=64).contains(&t))
+                .ok_or("PATINAMC_WORLDGEN_THREADS must be 1 to 64")?;
         }
         Ok(config)
     }
