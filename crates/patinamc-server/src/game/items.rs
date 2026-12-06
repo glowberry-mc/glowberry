@@ -55,7 +55,7 @@ impl Game {
 
     /// Throws whatever a player's inventory let go of this tick.
     pub(super) fn throw_from_inventory(&mut self, index: usize) {
-        let thrown = std::mem::take(&mut self.players[index].inventory.thrown);
+        let thrown = self.players[index].inventory.take_thrown();
         for stack in thrown {
             self.drop_from_player(index, stack, false);
         }

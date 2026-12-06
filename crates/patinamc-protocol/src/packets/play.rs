@@ -11,7 +11,7 @@ use crate::{
             UseItemOn,
         },
         config::{ClientInformation, MainHand},
-        inventory::{ContainerClick, SetCreativeModeSlot},
+        inventory::{ContainerClick, ContainerClose, SetCreativeModeSlot},
         login::{ProfileProperty, write_properties},
         split_id,
     },
@@ -37,6 +37,7 @@ pub enum Serverbound {
     ClientInformation(ClientInformation),
     SetCreativeModeSlot(SetCreativeModeSlot),
     ContainerClick(ContainerClick),
+    ContainerClose(i32),
     /// The client changed its selected hotbar slot.
     SetCarriedItem(i16),
     PlayerAction(PlayerAction),
@@ -125,6 +126,7 @@ impl Serverbound {
                 Self::SetCreativeModeSlot(SetCreativeModeSlot::read(&mut r)?)
             }
             serverbound::CONTAINER_CLICK => Self::ContainerClick(ContainerClick::read(&mut r)?),
+            serverbound::CONTAINER_CLOSE => Self::ContainerClose(ContainerClose::read(&mut r)?.0),
             serverbound::SET_CARRIED_ITEM => Self::SetCarriedItem(r.u16()? as i16),
             serverbound::PLAYER_ACTION => Self::PlayerAction(PlayerAction::read(&mut r)?),
             serverbound::USE_ITEM_ON => Self::UseItemOn(UseItemOn::read(&mut r)?),

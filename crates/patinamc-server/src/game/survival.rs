@@ -122,7 +122,9 @@ impl Game {
         }
         player.previous_game_mode = Some(player.game_mode);
         player.game_mode = mode;
-        player.inventory.creative = mode == GameMode::Creative;
+        player
+            .inventory
+            .set_creative_mode(mode == GameMode::Creative);
         player.flying = match mode {
             GameMode::Spectator => true,
             GameMode::Creative => player.flying,

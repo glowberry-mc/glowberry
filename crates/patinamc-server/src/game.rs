@@ -545,7 +545,7 @@ impl Game {
             .and_then(|r| r.game_mode)
             .unwrap_or(self.shared.config.game_mode);
         let mut inventory = Inventory::new();
-        inventory.creative = game_mode == GameMode::Creative;
+        inventory.set_creative_mode(game_mode == GameMode::Creative);
         if let Some(restored) = restored.as_ref() {
             inventory.restore(restored.items.iter().cloned(), restored.selected);
         }
@@ -941,6 +941,14 @@ impl Game {
                     debug!(slot = click.slot, "ignored container click");
                 }
                 self.throw_from_inventory(index);
+            }
+            play::Serverbound::ContainerClose(container_id) => {
+                if container_id == 0 {
+                    let Player { inventory, out, .. } = player;
+                    inventory.close();
+                    inventory.send_changes(&mut Player::sink(out));
+                    self.throw_from_inventory(index);
+                }
             }
             play::Serverbound::SetCarriedItem(slot) => {
                 if !player.inventory.select(slot) {
