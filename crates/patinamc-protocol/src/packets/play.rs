@@ -252,6 +252,30 @@ impl Clientbound for ForgetLevelChunk {
     }
 }
 
+/// The light block `light_update` and `level_chunk_with_light` share: four
+/// section masks (sky, block, empty sky, empty block) as bitsets, then the
+/// sky and block arrays of 2,048 bytes for the sections in the first two.
+pub trait LightData {
+    fn write_light(&self, out: &mut BytesMut);
+}
+
+/// Light for some sections of one chunk, sent where the client can't work
+/// it out itself.
+pub struct LightUpdate<'a, L: LightData> {
+    pub x: i32,
+    pub z: i32,
+    pub light: &'a L,
+}
+
+impl<L: LightData> Clientbound for LightUpdate<'_, L> {
+    const ID: i32 = clientbound::LIGHT_UPDATE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.x);
+        out.put_varint(self.z);
+        self.light.write_light(out);
+    }
+}
+
 /// Teleports the player. The client must answer with `accept_teleportation`.
 pub struct PlayerPosition {
     pub teleport_id: i32,
@@ -588,6 +612,33 @@ mod tests {
     }
 
     // The expected bytes below come from vanilla 26.3's own stream codecs.
+
+    #[test]
+    fn light_update_matches_vanilla() {
+        // Block light for section 0 of a world starting at y 0, after the
+        // last torch in it went out: still sent as data, all zero.
+        struct DarkSection;
+        impl LightData for DarkSection {
+            fn write_light(&self, out: &mut BytesMut) {
+                out.put_bitset(&[0]);
+                out.put_bitset(&[0b10]);
+                out.put_bitset(&[0]);
+                out.put_bitset(&[0]);
+                out.put_varint(0);
+                out.put_varint(1);
+                out.put_varint(2048);
+                out.put_bytes(0, 2048);
+            }
+        }
+        let packet = LightUpdate {
+            x: 0,
+            z: 0,
+            light: &DarkSection,
+        };
+        let mut expected = hex("0000000102000000018010");
+        expected.extend([0; 2048]);
+        assert_eq!(body(&packet), expected);
+    }
 
     #[test]
     fn set_entity_data_matches_vanilla() {
