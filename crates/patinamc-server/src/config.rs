@@ -40,6 +40,8 @@ pub enum LevelType {
 impl LevelType {
     /// Reads `level-type` as vanilla does: case-insensitive, with or without
     /// the `minecraft:` namespace, and `default` as the old name of `normal`.
+    /// An unknown type falls back to normal with a warning, as in vanilla;
+    /// vanilla types PatinaMC can't generate yet are refused.
     pub fn parse(value: &str) -> Result<Self, String> {
         let value = value.to_lowercase();
         let name = value.strip_prefix("minecraft:").unwrap_or(&value);
@@ -53,7 +55,10 @@ impl LevelType {
             | "debug_all_block_states" => Err(format!(
                 "PATINAMC_LEVEL_TYPE: PatinaMC can't generate {value} worlds yet, only normal and flat"
             )),
-            _ => Err(format!("PATINAMC_LEVEL_TYPE: unknown level type {value:?}")),
+            _ => {
+                tracing::warn!("unknown PATINAMC_LEVEL_TYPE {value:?}, using normal");
+                Ok(Self::Normal)
+            }
         }
     }
 }
@@ -170,5 +175,6 @@ mod tests {
         assert_eq!(LevelType::parse("Minecraft:Flat"), Ok(LevelType::Flat));
         assert_eq!(LevelType::parse("default"), Ok(LevelType::Normal));
         assert!(LevelType::parse("amplified").is_err());
+        assert_eq!(LevelType::parse("nonsense"), Ok(LevelType::Normal));
     }
 }
