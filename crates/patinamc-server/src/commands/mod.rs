@@ -1,0 +1,785 @@
+//! Command registration, parsing and completion. The dispatcher stores one
+//! graph for the server. Only the visible nodes are sent to each client.
+
+mod arguments;
+mod vanilla;
+
+use std::{collections::HashMap, fs, io::ErrorKind, path::Path};
+
+use patinamc_protocol::{
+    Text, encode,
+    packets::commands::{
+        CommandArgument, CommandNode, CommandSuggestions, DeclareCommands, NodeKind, Suggestion,
+    },
+    text::TranslationArg,
+};
+use uuid::Uuid;
+
+use super::{ConnId, Game, Player, play};
+
+use arguments::{Coordinates, Cursor, SELECTORS, Selector};
+
+type Execute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandError>;
+type Suggest = fn(&Game, usize, &str) -> Vec<Suggestion>;
+type NodeId = usize;
+
+struct CommandError {
+    key: &'static str,
+    args: Vec<TranslationArg>,
+    cursor: Option<usize>,
+}
+
+impl CommandError {
+    fn new(key: &'static str) -> Self {
+        Self::with_args(key, [], None)
+    }
+
+    fn at(key: &'static str, cursor: usize) -> Self {
+        Self::with_args(key, [], Some(cursor))
+    }
+
+    fn with_args(
+        key: &'static str,
+        args: impl Into<Vec<TranslationArg>>,
+        cursor: Option<usize>,
+    ) -> Self {
+        Self {
+            key,
+            args: args.into(),
+            cursor,
+        }
+    }
+
+    fn send(self, player: &Player, input: &str) {
+        let message = Text::translate(self.key, self.args);
+        system(player, Text::default().color("red").append(message));
+        if let Some(cursor) = self.cursor {
+            let before = &input[..cursor];
+            // Java counts UTF-16 units. Keep code points intact at the boundary.
+            let mut units = 0;
+            let start = before
+                .char_indices()
+                .rev()
+                .find_map(|(index, ch)| {
+                    units += ch.len_utf16();
+                    (units > 10).then_some(index + ch.len_utf8())
+                })
+                .unwrap_or(0);
+            let mut context = Text::default()
+                .color("gray")
+                .suggest_command(format!("/{input}"));
+            if start > 0 {
+                context = context.append(Text::plain("..."));
+            }
+            context = context.append(Text::plain(before[start..].to_owned()));
+            if cursor < input.len() {
+                context = context.append(
+                    Text::plain(input[cursor..].to_owned())
+                        .color("red")
+                        .underlined(),
+                );
+            }
+            context = context.append(
+                Text::translate("command.context.here", [])
+                    .color("red")
+                    .italic(),
+            );
+            system(player, Text::default().color("red").append(context));
+        }
+    }
+}
+
+pub(super) struct Commands {
+    dispatcher: Dispatcher,
+    operators: HashMap<Uuid, u8>,
+}
+
+impl Commands {
+    pub(super) fn load() -> Self {
+        let mut dispatcher = Dispatcher::new();
+        vanilla::register(&mut dispatcher);
+        Self {
+            dispatcher,
+            operators: load_operators(Path::new("ops.json")),
+        }
+    }
+
+    pub(super) fn permission(&self, uuid: Uuid) -> u8 {
+        self.operators.get(&uuid).copied().unwrap_or_default()
+    }
+
+    pub(super) fn send_tree(&self, player: &Player) {
+        let level = self.permission(player.uuid);
+        player.send(&play::EntityEvent {
+            entity_id: player.entity_id,
+            event: 24 + level,
+        });
+        let nodes = self.dispatcher.visible_nodes(level);
+        player.send(&DeclareCommands {
+            nodes: &nodes,
+            root: 0,
+        });
+    }
+}
+
+fn load_operators(path: &Path) -> HashMap<Uuid, u8> {
+    use serde_json::Value;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return HashMap::new(),
+        Err(error) => {
+            tracing::warn!(%error, "could not read ops.json");
+            return HashMap::new();
+        }
+    };
+    let entries = match serde_json::from_slice::<Vec<Value>>(&bytes) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(%error, "could not parse ops.json");
+            return HashMap::new();
+        }
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let uuid = Uuid::try_parse(entry.get("uuid")?.as_str()?).ok()?;
+            entry.get("name")?.as_str()?;
+            let level = entry
+                .get("level")
+                .and_then(Value::as_i64)
+                .unwrap_or_default();
+            Some((uuid, level.clamp(0, 4) as u8))
+        })
+        .collect()
+}
+
+pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
+    let level = game.commands.permission(game.players[source].uuid);
+    let parsed = game.commands.dispatcher.parse(input, 0, level);
+    let result = match parsed.execute {
+        Some(run) if parsed.cursor == input.len() => run(game, source, &parsed.context),
+        _ => Err(parsed.error.unwrap_or_else(|| {
+            let key = if parsed.cursor != input.len() && parsed.node != 0 {
+                "command.unknown.argument"
+            } else {
+                "command.unknown.command"
+            };
+            CommandError::at(key, parsed.cursor)
+        })),
+    };
+    if let Err(error) = result
+        && let Some(player) = game.players.get(source)
+    {
+        error.send(player, input);
+    }
+}
+
+pub(super) fn complete(game: &Game, source: usize, id: i32, input: &str) {
+    let level = game.commands.permission(game.players[source].uuid);
+    let start = usize::from(input.starts_with('/'));
+    let dispatcher = &game.commands.dispatcher;
+    let parsed = dispatcher.parse(input, start, level);
+    let (node, start) = parsed.completion;
+    let prefix = &input[start..];
+    let lowercase = prefix.to_ascii_lowercase();
+    let mut suggestions = Vec::new();
+    for &child in &dispatcher.nodes[node].children {
+        if !dispatcher.allowed(child, level) {
+            continue;
+        }
+        let child = &dispatcher.nodes[child];
+        match child.kind {
+            NodeKind::Literal(name) if name.starts_with(&lowercase) => {
+                suggestions.push(suggestion(name));
+            }
+            NodeKind::Argument(_, CommandArgument::Entity { .. }) if child.suggest.is_none() => {
+                suggestions.extend(suggest_entities(game, source, prefix));
+            }
+            NodeKind::Argument(_, CommandArgument::EntityAnchor) => {
+                suggestions.extend(
+                    ["eyes", "feet"]
+                        .into_iter()
+                        .filter(|name| name.starts_with(&lowercase))
+                        .map(suggestion),
+                );
+            }
+            NodeKind::Argument(..) => {
+                if let Some(suggest) = child.suggest {
+                    suggestions.extend(suggest(game, source, prefix));
+                }
+            }
+            _ => {}
+        }
+    }
+    suggestions.retain(|entry| entry.text != prefix);
+    suggestions.sort_by_cached_key(|entry| entry.text.to_ascii_lowercase());
+    suggestions.dedup_by(|a, b| a.text == b.text);
+    suggestions.truncate(1000);
+    let (start, length) = if suggestions.is_empty() {
+        (0, 0)
+    } else {
+        (
+            input[..start].encode_utf16().count() as i32,
+            prefix.encode_utf16().count() as i32,
+        )
+    };
+    game.players[source].send(&CommandSuggestions {
+        id,
+        start,
+        length,
+        suggestions: &suggestions,
+    });
+}
+
+fn suggestion(text: &str) -> Suggestion {
+    Suggestion {
+        text: text.to_owned(),
+        tooltip: None,
+    }
+}
+
+fn suggest_entities(game: &Game, source: usize, prefix: &str) -> Vec<Suggestion> {
+    let prefix = prefix.to_ascii_lowercase();
+    let mut suggestions: Vec<_> = game
+        .players
+        .iter()
+        .filter(|player| player.name.to_ascii_lowercase().starts_with(&prefix))
+        .map(|player| suggestion(&player.name))
+        .collect();
+    if game.commands.permission(game.players[source].uuid) >= 2 {
+        suggestions.extend(
+            SELECTORS
+                .into_iter()
+                .filter(|(name, _)| name.starts_with(&prefix))
+                .map(|(name, key)| Suggestion {
+                    text: name.to_owned(),
+                    tooltip: Some(Text::translate(key, [])),
+                }),
+        );
+        if SELECTORS.iter().any(|(name, _)| *name == prefix) {
+            suggestions.push(suggestion(&format!("{prefix}[")));
+        }
+    }
+    suggestions
+}
+
+struct Node {
+    kind: NodeKind,
+    execute: Option<Execute>,
+    requires: fn(u8) -> bool,
+    suggest: Option<Suggest>,
+    redirect: Option<NodeId>,
+    children: Vec<NodeId>,
+}
+
+impl Node {
+    fn new(kind: NodeKind) -> Self {
+        Self {
+            kind,
+            execute: None,
+            requires: |_| true,
+            suggest: None,
+            redirect: None,
+            children: Vec::new(),
+        }
+    }
+}
+
+/// A registration uses the same builder for vanilla commands and extensions.
+struct Builder {
+    node: Node,
+    children: Vec<Builder>,
+}
+
+impl Builder {
+    fn literal(name: &'static str) -> Self {
+        Self::new(NodeKind::Literal(name))
+    }
+
+    fn argument(name: &'static str, kind: CommandArgument) -> Self {
+        Self::new(NodeKind::Argument(name, kind))
+    }
+
+    fn new(kind: NodeKind) -> Self {
+        Self {
+            node: Node::new(kind),
+            children: Vec::new(),
+        }
+    }
+
+    fn then(mut self, child: Builder) -> Self {
+        assert!(
+            self.node.redirect.is_none(),
+            "a redirect cannot have children"
+        );
+        self.children.push(child);
+        self
+    }
+
+    fn executes(mut self, execute: Execute) -> Self {
+        self.node.execute = Some(execute);
+        self
+    }
+
+    fn requires(mut self, requirement: fn(u8) -> bool) -> Self {
+        self.node.requires = requirement;
+        self
+    }
+
+    fn suggests(mut self, suggest: Suggest) -> Self {
+        self.node.suggest = Some(suggest);
+        self
+    }
+
+    fn redirect(mut self, target: NodeId) -> Self {
+        assert!(self.children.is_empty(), "a redirect cannot have children");
+        self.node.redirect = Some(target);
+        self
+    }
+}
+
+struct Dispatcher {
+    nodes: Vec<Node>,
+}
+
+impl Dispatcher {
+    fn new() -> Self {
+        Self {
+            nodes: vec![Node::new(NodeKind::Root)],
+        }
+    }
+
+    fn register(&mut self, builder: Builder) -> NodeId {
+        assert!(matches!(builder.node.kind, NodeKind::Literal(_)));
+        let id = self.insert(builder);
+        self.nodes[0].children.push(id);
+        id
+    }
+
+    fn insert(&mut self, mut builder: Builder) -> NodeId {
+        let id = self.nodes.len();
+        assert!(
+            builder
+                .node
+                .redirect
+                .is_none_or(|target| target > 0 && target < id)
+        );
+        self.nodes.push(builder.node);
+        for child in builder.children.drain(..) {
+            let child = self.insert(child);
+            self.nodes[id].children.push(child);
+        }
+        id
+    }
+
+    fn allowed(&self, id: NodeId, level: u8) -> bool {
+        let node = &self.nodes[id];
+        (node.requires)(level)
+            && node
+                .redirect
+                .is_none_or(|target| self.allowed(target, level))
+    }
+
+    fn visible_nodes(&self, level: u8) -> Vec<CommandNode> {
+        // Assign wire indices in breadth-first order like the vanilla codec.
+        let mut ids = vec![None; self.nodes.len()];
+        let mut queue = vec![0];
+        ids[0] = Some(0);
+        let mut output = Vec::new();
+        while let Some(&id) = queue.get(output.len()) {
+            let node = &self.nodes[id];
+            let mut wire_id = |id: NodeId| {
+                *ids[id].get_or_insert_with(|| {
+                    let index = queue.len();
+                    queue.push(id);
+                    index
+                })
+            };
+            let children = node
+                .children
+                .iter()
+                .copied()
+                .filter(|&id| self.allowed(id, level))
+                .map(&mut wire_id)
+                .collect();
+            let redirect = node.redirect.map(wire_id);
+            output.push(CommandNode {
+                kind: node.kind,
+                children,
+                redirect,
+                executable: node.execute.is_some(),
+                restricted: !(node.requires)(0),
+                asks_server: node.suggest.is_some(),
+            });
+        }
+        output
+    }
+
+    fn parse<'a>(&self, input: &'a str, start: usize, level: u8) -> Parsed<'a> {
+        self.parse_children(input, start, level, 0)
+    }
+
+    fn parse_children<'a>(
+        &self,
+        input: &'a str,
+        start: usize,
+        level: u8,
+        parent: NodeId,
+    ) -> Parsed<'a> {
+        let word = input[start..].split(' ').next().unwrap_or_default();
+        let children = &self.nodes[parent].children;
+        let literal = children
+            .iter()
+            .copied()
+            .find(|&id| matches!(self.nodes[id].kind, NodeKind::Literal(name) if name == word));
+        let mut best: Option<Parsed<'a>> = None;
+        let mut errors = 0;
+        let mut error = None;
+        for &id in children {
+            let node = &self.nodes[id];
+            let relevant = match literal {
+                Some(literal) => id == literal,
+                None => matches!(node.kind, NodeKind::Argument(..)),
+            };
+            if !relevant || !self.allowed(id, level) {
+                continue;
+            }
+            let mut cursor = Cursor::new(input, start);
+            let arg = match node.kind {
+                NodeKind::Literal(_) => {
+                    cursor.pos += word.len();
+                    Ok(None)
+                }
+                NodeKind::Argument(name, kind) => {
+                    parse_arg(kind, &mut cursor, level).map(|value| Some((name, value)))
+                }
+                NodeKind::Root => unreachable!(),
+            };
+            let arg = match arg {
+                Ok(arg) if cursor.peek().is_none_or(|ch| ch == ' ') => arg,
+                invalid => {
+                    errors += 1;
+                    error = Some(
+                        invalid
+                            .err()
+                            .unwrap_or_else(|| cursor.error("command.expected.separator")),
+                    );
+                    continue;
+                }
+            };
+            let end = cursor.pos;
+            let next = node.redirect.unwrap_or(id);
+            let remaining = input.len() - end;
+            let mut candidate = if remaining > usize::from(node.redirect.is_none()) {
+                self.parse_children(input, end + 1, level, next)
+            } else {
+                Parsed {
+                    cursor: end,
+                    node: id,
+                    help_node: id,
+                    execute: node.execute,
+                    context: Context::default(),
+                    completion: if remaining == 0 {
+                        (parent, start)
+                    } else {
+                        (next, end + 1)
+                    },
+                    error: None,
+                    had_errors: false,
+                }
+            };
+            if node.redirect.is_some() {
+                candidate.help_node = id;
+            }
+            if let Some(arg) = arg {
+                candidate.context.args.push(arg);
+            }
+            // Fully consumed branches win. With unread input, prefer a branch
+            // without parse exceptions, then retain registration order.
+            let rank = |parsed: &Parsed<'_>| (parsed.cursor == input.len(), !parsed.had_errors);
+            if best
+                .as_ref()
+                .is_none_or(|current| rank(&candidate) > rank(current))
+            {
+                best = Some(candidate);
+            }
+        }
+        best.unwrap_or(Parsed {
+            cursor: start,
+            node: parent,
+            help_node: parent,
+            execute: None,
+            context: Context::default(),
+            completion: (parent, start),
+            error: if errors == 1 { error } else { None },
+            had_errors: errors > 0,
+        })
+    }
+
+    fn smart_usage(&self, parent: NodeId, level: u8) -> Vec<String> {
+        let optional = self.nodes[parent].execute.is_some();
+        self.nodes[parent]
+            .children
+            .iter()
+            .copied()
+            .filter(|&id| self.allowed(id, level))
+            .map(|id| self.usage(id, level, optional, false))
+            .collect()
+    }
+
+    fn usage(&self, id: NodeId, level: u8, optional: bool, deep: bool) -> String {
+        let node = &self.nodes[id];
+        let name = usage_name(node.kind);
+        let own = if optional { format!("[{name}]") } else { name };
+        if deep {
+            return own;
+        }
+        if let Some(target) = node.redirect {
+            return format!("{own} -> {}", usage_name(self.nodes[target].kind));
+        }
+        let children: Vec<_> = node
+            .children
+            .iter()
+            .copied()
+            .filter(|&id| self.allowed(id, level))
+            .collect();
+        let child_optional = node.execute.is_some();
+        match children.as_slice() {
+            [] => own,
+            [child] => format!(
+                "{own} {}",
+                self.usage(*child, level, child_optional, child_optional)
+            ),
+            _ => {
+                let mut usages = children
+                    .iter()
+                    .map(|&id| self.usage(id, level, child_optional, true));
+                let first = usages.next().unwrap();
+                if usages.all(|usage| usage == first) {
+                    format!("{own} {first}")
+                } else {
+                    let names = children
+                        .iter()
+                        .map(|&id| usage_name(self.nodes[id].kind))
+                        .collect::<Vec<_>>()
+                        .join("|");
+                    if child_optional {
+                        format!("{own} [{names}]")
+                    } else {
+                        format!("{own} ({names})")
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn usage_name(kind: NodeKind) -> String {
+    match kind {
+        NodeKind::Root => "...".to_owned(),
+        NodeKind::Literal(name) => name.to_owned(),
+        NodeKind::Argument(name, _) => format!("<{name}>"),
+    }
+}
+
+struct Parsed<'a> {
+    cursor: usize,
+    node: NodeId,
+    help_node: NodeId,
+    execute: Option<Execute>,
+    context: Context<'a>,
+    completion: (NodeId, usize),
+    error: Option<CommandError>,
+    had_errors: bool,
+}
+
+#[derive(Default)]
+struct Context<'a> {
+    args: Vec<(&'static str, Argument<'a>)>,
+}
+
+impl<'a> Context<'a> {
+    fn get(&self, name: &str) -> Option<&Argument<'a>> {
+        self.args
+            .iter()
+            .find_map(|(key, value)| (*key == name).then_some(value))
+    }
+}
+
+enum Argument<'a> {
+    String(&'a str),
+    Message(Message<'a>),
+    Entity(Selector, bool),
+    Position(Coordinates<3>),
+    Rotation(Coordinates<2>),
+    Eyes(bool),
+}
+
+struct Message<'a> {
+    raw: &'a str,
+    selectors: Vec<(std::ops::Range<usize>, Selector)>,
+}
+
+impl<'a> Message<'a> {
+    fn parse(reader: &mut Cursor<'a>, allow_selectors: bool) -> Result<Self, CommandError> {
+        let raw = reader.rest();
+        let length = raw.encode_utf16().count();
+        if length > 256 {
+            return Err(CommandError::with_args(
+                "argument.message.too_long",
+                [(length as i32).into(), 256.into()],
+                None,
+            ));
+        }
+        let offset = reader.pos;
+        let mut selectors = Vec::new();
+        if allow_selectors {
+            while let Some(index) = reader.rest().find('@') {
+                reader.pos += index;
+                let start = reader.pos;
+                if !reader
+                    .rest()
+                    .get(..2)
+                    .is_some_and(|name| SELECTORS.iter().any(|(selector, _)| *selector == name))
+                {
+                    reader.pos += 1;
+                    continue;
+                }
+                let selector = Selector::parse(reader, true, false, false)?;
+                selectors.push((start - offset..reader.pos - offset, selector));
+            }
+        }
+        reader.pos = reader.input.len();
+        Ok(Self { raw, selectors })
+    }
+
+    fn decorated(&self, game: &Game, source: usize) -> Option<Text> {
+        let mut parts = self.selectors.iter();
+        let (first, selector) = parts.next()?;
+        let names = |selector: &Selector| {
+            list_text(
+                selector
+                    .select(game, source)
+                    .into_iter()
+                    .map(|index| display_name(&game.players[index])),
+            )
+        };
+        let mut text = Text::plain(self.raw[..first.start].to_owned()).append(names(selector));
+        let mut end = first.end;
+        for (range, selector) in parts {
+            if end < range.start {
+                text = text.append(Text::plain(self.raw[end..range.start].to_owned()));
+            }
+            text = text.append(names(selector));
+            end = range.end;
+        }
+        if end < self.raw.len() {
+            text = text.append(Text::plain(self.raw[end..].to_owned()));
+        }
+        Some(text)
+    }
+}
+
+fn parse_arg<'a>(
+    kind: CommandArgument,
+    reader: &mut Cursor<'a>,
+    level: u8,
+) -> Result<Argument<'a>, CommandError> {
+    Ok(match kind {
+        CommandArgument::GreedyString => {
+            let text = reader.rest();
+            reader.pos = reader.input.len();
+            Argument::String(text)
+        }
+        CommandArgument::Entity {
+            single,
+            players_only,
+        } => Argument::Entity(
+            Selector::parse(reader, level >= 2, single, players_only)?,
+            players_only,
+        ),
+        CommandArgument::Message => Argument::Message(Message::parse(reader, level >= 2)?),
+        CommandArgument::Vec3 => Argument::Position(Coordinates::parse(reader)?),
+        CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader)?),
+        CommandArgument::EntityAnchor => {
+            let start = reader.pos;
+            match reader.word() {
+                "eyes" => Argument::Eyes(true),
+                "feet" => Argument::Eyes(false),
+                other => {
+                    return Err(CommandError::with_args(
+                        "argument.anchor.invalid",
+                        [other.to_owned().into()],
+                        Some(start),
+                    ));
+                }
+            }
+        }
+    })
+}
+
+pub(super) fn display_name(player: &Player) -> Text {
+    let name = Text::plain(player.name.clone());
+    name.clone()
+        .suggest_command(format!("/tell {} ", player.name))
+        .hover_entity("minecraft:player", player.uuid, name)
+        .insertion(player.name.clone())
+}
+
+fn list_text(mut names: impl Iterator<Item = Text>) -> Text {
+    let Some(first) = names.next() else {
+        return Text::default();
+    };
+    let Some(second) = names.next() else {
+        return first;
+    };
+    names.fold(
+        Text::default()
+            .append(first)
+            .append(Text::plain(", ").color("gray"))
+            .append(second),
+        |list, name| list.append(Text::plain(", ").color("gray")).append(name),
+    )
+}
+
+fn system(player: &Player, text: Text) {
+    player.send(&play::SystemChat {
+        text: &text,
+        overlay: false,
+    });
+}
+
+fn feedback(game: &Game, source: usize, text: Text) {
+    let player = &game.players[source];
+    send_feedback(game, player.conn, &display_name(player), text);
+}
+
+fn send_feedback(game: &Game, source: ConnId, sender: &Text, text: Text) {
+    let admin = Text::translate(
+        "chat.type.admin",
+        [sender.clone().into(), text.clone().into()],
+    )
+    .color("gray")
+    .italic();
+    let packet = encode(&play::SystemChat {
+        text: &admin,
+        overlay: false,
+    });
+    for player in &game.players {
+        if player.conn == source {
+            system(player, text.clone());
+        } else if game.commands.operators.contains_key(&player.uuid) {
+            player.send_bytes(packet.clone());
+        }
+    }
+}
+pub(super) fn wrap_degrees(angle: f32) -> f32 {
+    let angle = angle % 360.0;
+    if angle >= 180.0 {
+        angle - 360.0
+    } else if angle < -180.0 {
+        angle + 360.0
+    } else {
+        angle
+    }
+}

@@ -1,0 +1,400 @@
+use std::time::SystemTime;
+
+use patinamc_data::SyncedRegistry;
+
+use super::*;
+
+const ENTITY: CommandArgument = CommandArgument::Entity {
+    single: true,
+    players_only: false,
+};
+const ENTITIES: CommandArgument = CommandArgument::Entity {
+    single: false,
+    players_only: false,
+};
+const PLAYERS: CommandArgument = CommandArgument::Entity {
+    single: false,
+    players_only: true,
+};
+
+pub(super) fn register(commands: &mut Dispatcher) {
+    let literal = Builder::literal;
+    let argument = Builder::argument;
+    let entity = |name, kind| argument(name, kind).suggests(suggest_entities);
+    let gamemaster = |level| level >= 2;
+
+    commands
+        .register(literal("me").then(argument("action", CommandArgument::Message).executes(emote)));
+    commands.register(
+        literal("help")
+            .executes(help)
+            .then(argument("command", CommandArgument::GreedyString).executes(help)),
+    );
+    commands.register(
+        literal("kick").requires(|level| level >= 3).then(
+            entity("targets", PLAYERS)
+                .executes(kick)
+                .then(argument("reason", CommandArgument::Message).executes(kick)),
+        ),
+    );
+    commands.register(
+        literal("list")
+            .executes(list)
+            .then(literal("uuids").executes(list_uuids)),
+    );
+    let msg_node = commands.register(
+        literal("msg").then(
+            entity("targets", PLAYERS)
+                .then(argument("message", CommandArgument::Message).executes(message)),
+        ),
+    );
+    commands.register(literal("tell").redirect(msg_node));
+    commands.register(literal("w").redirect(msg_node));
+    commands.register(
+        literal("say")
+            .requires(gamemaster)
+            .then(argument("message", CommandArgument::Message).executes(say)),
+    );
+
+    let teleport_node = commands.register(
+        literal("teleport")
+            .requires(gamemaster)
+            .then(argument("location", CommandArgument::Vec3).executes(teleport))
+            .then(entity("destination", ENTITY).executes(teleport))
+            .then(
+                entity("targets", ENTITIES)
+                    .then(
+                        argument("location", CommandArgument::Vec3)
+                            .executes(teleport)
+                            .then(
+                                argument("rotation", CommandArgument::Rotation).executes(teleport),
+                            )
+                            .then(
+                                literal("facing")
+                                    .then(
+                                        literal("entity").then(
+                                            entity("facingEntity", ENTITY).executes(teleport).then(
+                                                argument(
+                                                    "facingAnchor",
+                                                    CommandArgument::EntityAnchor,
+                                                )
+                                                .executes(teleport),
+                                            ),
+                                        ),
+                                    )
+                                    .then(
+                                        argument("facingLocation", CommandArgument::Vec3)
+                                            .executes(teleport),
+                                    ),
+                            ),
+                    )
+                    .then(entity("destination", ENTITY).executes(teleport)),
+            ),
+    );
+    commands.register(literal("tp").requires(gamemaster).redirect(teleport_node));
+}
+
+fn help(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let player = &game.players[source];
+    let level = game.commands.permission(player.uuid);
+    let dispatcher = &game.commands.dispatcher;
+    let (node, prefix) = if let Some(Argument::String(input)) = context.get("command") {
+        let parsed = dispatcher.parse(input, 0, level);
+        if parsed.help_node == 0 {
+            return Err(CommandError::new("commands.help.failed"));
+        }
+        (parsed.help_node, format!("/{input} "))
+    } else {
+        (0, "/".to_owned())
+    };
+    for line in dispatcher.smart_usage(node, level) {
+        system(player, Text::plain(format!("{prefix}{line}")));
+    }
+    Ok(())
+}
+
+fn list(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandError> {
+    list_players(game, source, display_name);
+    Ok(())
+}
+
+fn list_uuids(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandError> {
+    list_players(game, source, |player| {
+        Text::translate(
+            "commands.list.nameAndId",
+            [
+                Text::plain(player.name.clone()).into(),
+                player.uuid.to_string().into(),
+            ],
+        )
+    });
+    Ok(())
+}
+
+fn list_players(game: &Game, source: usize, format: impl Fn(&Player) -> Text) {
+    let names = list_text(game.players.iter().map(format));
+    system(
+        &game.players[source],
+        Text::translate(
+            "commands.list.players",
+            [
+                (game.players.len() as i32).into(),
+                (game.shared.config.max_players as i32).into(),
+                names.into(),
+            ],
+        ),
+    );
+}
+
+fn select(
+    game: &Game,
+    source: usize,
+    context: &Context<'_>,
+    name: &str,
+) -> Result<Vec<usize>, CommandError> {
+    let Some(Argument::Entity(selector, players_only)) = context.get(name) else {
+        return Ok(vec![source]);
+    };
+    let targets = selector.select(game, source);
+    if targets.is_empty() {
+        let key = if *players_only {
+            "argument.entity.notfound.player"
+        } else {
+            "argument.entity.notfound.entity"
+        };
+        return Err(CommandError::new(key));
+    }
+    Ok(targets)
+}
+
+fn say(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    broadcast_command(game, source, context, "message", "minecraft:say_command")
+}
+
+fn emote(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    broadcast_command(game, source, context, "action", "minecraft:emote_command")
+}
+
+fn broadcast_command(
+    game: &mut Game,
+    source: usize,
+    context: &Context<'_>,
+    argument: &str,
+    kind: &str,
+) -> Result<(), CommandError> {
+    let Some(Argument::Message(message)) = context.get(argument) else {
+        unreachable!()
+    };
+    let chat = CommandChat::new(game, source, message);
+    let kind = chat_type(kind);
+    for player in &mut game.players {
+        chat.send(player, kind, None);
+    }
+    Ok(())
+}
+
+fn message(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let targets = select(game, source, context, "targets")?;
+    let Some(Argument::Message(message)) = context.get("message") else {
+        unreachable!()
+    };
+    let chat = CommandChat::new(game, source, message);
+    let incoming = chat_type("minecraft:msg_command_incoming");
+    let outgoing = chat_type("minecraft:msg_command_outgoing");
+    for index in targets {
+        let name = display_name(&game.players[index]);
+        chat.send(&mut game.players[source], outgoing, Some(&name));
+        chat.send(&mut game.players[index], incoming, None);
+    }
+    Ok(())
+}
+
+fn chat_type(kind: &str) -> i32 {
+    SyncedRegistry::get("minecraft:chat_type")
+        .and_then(|registry| registry.id_of(kind))
+        .expect("vanilla command chat type") as i32
+}
+
+struct CommandChat<'a> {
+    uuid: Uuid,
+    name: Text,
+    raw: &'a str,
+    decorated: Option<Text>,
+    timestamp: i64,
+}
+
+impl<'a> CommandChat<'a> {
+    fn new(game: &Game, source: usize, message: &Message<'a>) -> Self {
+        let player = &game.players[source];
+        Self {
+            uuid: player.uuid,
+            name: display_name(player),
+            raw: message.raw,
+            decorated: message.decorated(game, source),
+            timestamp: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64),
+        }
+    }
+
+    fn send(&self, player: &mut Player, chat_type: i32, target_name: Option<&Text>) {
+        player.send(&play::PlayerChat {
+            global_index: player.chat_index,
+            sender: self.uuid,
+            timestamp: self.timestamp,
+            chat_type,
+            content: self.raw,
+            sender_name: &self.name,
+            target_name,
+            decorated_content: self.decorated.as_ref(),
+        });
+        player.chat_index += 1;
+    }
+}
+
+fn kick(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let reason = match context.get("reason") {
+        Some(Argument::Message(message)) => message
+            .decorated(game, source)
+            .unwrap_or_else(|| Text::plain(message.raw.to_owned())),
+        _ => Text::translate("multiplayer.disconnect.kicked", []),
+    };
+    let source_conn = game.players[source].conn;
+    let sender = display_name(&game.players[source]);
+    let targets: Vec<_> = select(game, source, context, "targets")?
+        .into_iter()
+        .map(|index| game.players[index].conn)
+        .collect();
+    for conn in targets {
+        let player = game
+            .players
+            .iter()
+            .find(|player| player.conn == conn)
+            .unwrap();
+        let name = display_name(player);
+        player.send(&play::Disconnect(&reason));
+        game.leave(conn, None);
+        let text = Text::translate(
+            "commands.kick.success",
+            [name.into(), reason.clone().into()],
+        );
+        send_feedback(game, source_conn, &sender, text);
+    }
+    Ok(())
+}
+
+fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let targets = select(game, source, context, "targets")?;
+    let player = &game.players[source];
+    let (origin, yaw, pitch) = (player.position, player.yaw, player.pitch);
+    let (position, rotation, relative, location) =
+        if let Some(Argument::Position(location)) = context.get("location") {
+            let (rotation, angles) = match context.get("rotation") {
+                Some(Argument::Rotation(rotation)) => {
+                    (Some(rotation.rotation([yaw, pitch])), rotation.relative())
+                }
+                _ => (None, [true; 2]),
+            };
+            let [x, y, z] = location.relative();
+            (
+                location.position(origin, yaw, pitch),
+                rotation,
+                [x, y, z, angles[0], angles[1]],
+                None,
+            )
+        } else {
+            let destination = select(game, source, context, "destination")?[0];
+            let player = &game.players[destination];
+            (
+                player.position,
+                Some([player.yaw, player.pitch]),
+                [false; 5],
+                Some(display_name(player)),
+            )
+        };
+    let [x, y, z] = position;
+    if !(-30_000_000.0..30_000_000.0).contains(&x)
+        || !(-20_000_000.0..20_000_000.0).contains(&y)
+        || !(-30_000_000.0..30_000_000.0).contains(&z)
+    {
+        return Err(CommandError::new("commands.teleport.invalidPosition"));
+    }
+
+    let facing = if let Some(Argument::Position(location)) = context.get("facingLocation") {
+        Some(Facing::Position(location.position(origin, yaw, pitch)))
+    } else if context.get("facingEntity").is_some() {
+        let entity = select(game, source, context, "facingEntity")?[0];
+        Some(Facing::Entity {
+            index: entity,
+            eyes: matches!(context.get("facingAnchor"), Some(Argument::Eyes(true))),
+        })
+    } else {
+        None
+    };
+
+    for &target in &targets {
+        let player = &game.players[target];
+        let angles = rotation.unwrap_or([player.yaw, player.pitch]);
+        game.teleport_player(target, position, angles, relative);
+        if let Some(facing) = &facing {
+            facing.apply(game, target);
+        }
+    }
+
+    let (single, who) = if targets.len() == 1 {
+        (true, display_name(&game.players[targets[0]]).into())
+    } else {
+        (false, TranslationArg::Number(targets.len() as i32))
+    };
+    let response = if let Some(name) = location {
+        let key = if single {
+            "commands.teleport.success.entity.single"
+        } else {
+            "commands.teleport.success.entity.multiple"
+        };
+        Text::translate(key, [who, name.into()])
+    } else {
+        let key = if single {
+            "commands.teleport.success.location.single"
+        } else {
+            "commands.teleport.success.location.multiple"
+        };
+        Text::translate(
+            key,
+            [
+                who,
+                format!("{x:.6}").into(),
+                format!("{y:.6}").into(),
+                format!("{z:.6}").into(),
+            ],
+        )
+    };
+    feedback(game, source, response);
+    Ok(())
+}
+
+enum Facing {
+    Position([f64; 3]),
+    Entity { index: usize, eyes: bool },
+}
+
+impl Facing {
+    fn apply(&self, game: &mut Game, target: usize) {
+        let (position, entity) = match *self {
+            Self::Position(position) => (position, None),
+            Self::Entity { index, eyes } => {
+                let player = &game.players[index];
+                let mut position = player.position;
+                if eyes {
+                    position[1] += f64::from(1.62_f32);
+                }
+                (position, Some((player.entity_id, eyes)))
+            }
+        };
+        let player = &mut game.players[target];
+        let [dx, dy, dz] = std::array::from_fn(|axis| position[axis] - player.position[axis]);
+        player.yaw = wrap_degrees(dz.atan2(dx).to_degrees() as f32 - 90.0);
+        player.pitch = wrap_degrees(-dy.atan2(dx.hypot(dz)).to_degrees() as f32);
+        player.send(&play::PlayerLookAt { position, entity });
+    }
+}

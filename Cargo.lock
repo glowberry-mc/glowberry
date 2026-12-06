@@ -772,19 +772,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "patina-anvil"
+name = "patinamc-anvil"
 version = "0.1.0"
 dependencies = [
  "flate2",
  "lz4_flex",
- "patina-nbt",
+ "patinamc-nbt",
  "thiserror",
  "tracing",
  "xxhash-rust",
 ]
 
 [[package]]
-name = "patina-data"
+name = "patinamc-data"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -792,7 +792,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "patina-nbt"
+name = "patinamc-nbt"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -801,30 +801,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "patina-protocol"
+name = "patinamc-protocol"
 version = "0.1.0"
 dependencies = [
  "aes",
  "bytes",
  "cfb8",
  "flate2",
- "patina-data",
- "patina-nbt",
+ "patinamc-data",
+ "patinamc-nbt",
  "thiserror",
  "uuid",
 ]
 
 [[package]]
-name = "patina-server"
+name = "patinamc-server"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
  "md-5",
- "patina-anvil",
- "patina-data",
- "patina-nbt",
- "patina-protocol",
+ "patinamc-anvil",
+ "patinamc-data",
+ "patinamc-nbt",
+ "patinamc-protocol",
  "rsa",
  "rustls",
  "serde_json",

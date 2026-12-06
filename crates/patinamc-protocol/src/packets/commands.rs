@@ -1,0 +1,230 @@
+//! The flattened command graph and the server side of tab completion.
+
+use bytes::{BufMut, BytesMut};
+use patinamc_data::{StaticRegistry, packets::play::clientbound};
+
+use crate::{Clientbound, Text, WriteExt};
+
+#[derive(Clone, Copy)]
+pub enum CommandArgument {
+    GreedyString,
+    Entity { single: bool, players_only: bool },
+    Message,
+    Vec3,
+    Rotation,
+    EntityAnchor,
+}
+
+impl CommandArgument {
+    fn write(self, out: &mut BytesMut) {
+        let name = match self {
+            Self::GreedyString => "brigadier:string",
+            Self::Entity { .. } => "minecraft:entity",
+            Self::Message => "minecraft:message",
+            Self::Vec3 => "minecraft:vec3",
+            Self::Rotation => "minecraft:rotation",
+            Self::EntityAnchor => "minecraft:entity_anchor",
+        };
+        let id = StaticRegistry::get("minecraft:command_argument_type")
+            .and_then(|registry| registry.id_of(name))
+            .expect("vanilla command argument type");
+        out.put_varint(id as i32);
+        match self {
+            Self::GreedyString => out.put_varint(2),
+            Self::Entity {
+                single,
+                players_only,
+            } => {
+                out.put_u8(u8::from(single) | (u8::from(players_only) << 1));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum NodeKind {
+    Root,
+    Literal(&'static str),
+    Argument(&'static str, CommandArgument),
+}
+
+pub struct CommandNode {
+    pub kind: NodeKind,
+    pub children: Vec<usize>,
+    pub redirect: Option<usize>,
+    pub executable: bool,
+    pub restricted: bool,
+    pub asks_server: bool,
+}
+
+pub struct DeclareCommands<'a> {
+    pub nodes: &'a [CommandNode],
+    pub root: usize,
+}
+
+impl Clientbound for DeclareCommands<'_> {
+    const ID: i32 = clientbound::COMMANDS;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.nodes.len() as i32);
+        for node in self.nodes {
+            let kind = match node.kind {
+                NodeKind::Root => 0,
+                NodeKind::Literal(_) => 1,
+                NodeKind::Argument(..) => 2,
+            };
+            let flags = kind
+                | (u8::from(node.executable) << 2)
+                | (u8::from(node.redirect.is_some()) << 3)
+                | (u8::from(node.asks_server) << 4)
+                | (u8::from(node.restricted) << 5);
+            out.put_u8(flags);
+            out.put_varint(node.children.len() as i32);
+            for &child in &node.children {
+                out.put_varint(child as i32);
+            }
+            if let Some(redirect) = node.redirect {
+                out.put_varint(redirect as i32);
+            }
+            match node.kind {
+                NodeKind::Root => {}
+                NodeKind::Literal(name) => out.put_string(name),
+                NodeKind::Argument(name, argument) => {
+                    out.put_string(name);
+                    argument.write(out);
+                    if node.asks_server {
+                        out.put_string("minecraft:ask_server");
+                    }
+                }
+            }
+        }
+        out.put_varint(self.root as i32);
+    }
+}
+
+pub struct Suggestion {
+    pub text: String,
+    pub tooltip: Option<Text>,
+}
+
+pub struct CommandSuggestions<'a> {
+    pub id: i32,
+    /// Range in UTF-16 code units, including any leading slash.
+    pub start: i32,
+    pub length: i32,
+    pub suggestions: &'a [Suggestion],
+}
+
+impl Clientbound for CommandSuggestions<'_> {
+    const ID: i32 = clientbound::COMMAND_SUGGESTIONS;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.id);
+        out.put_varint(self.start);
+        out.put_varint(self.length);
+        out.put_varint(self.suggestions.len() as i32);
+        for suggestion in self.suggestions {
+            out.put_string(&suggestion.text);
+            out.put_bool(suggestion.tooltip.is_some());
+            if let Some(tooltip) = &suggestion.tooltip {
+                tooltip.to_nbt().write_network(out);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload(packet: &impl Clientbound) -> String {
+        let mut out = BytesMut::new();
+        packet.write(&mut out);
+        use std::fmt::Write;
+        out.iter().fold(String::new(), |mut hex, byte| {
+            write!(hex, "{byte:02x}").unwrap();
+            hex
+        })
+    }
+
+    // These payloads came from vanilla 26.3's packet codecs.
+    #[test]
+    fn command_graph_matches_vanilla() {
+        use NodeKind::{Argument, Literal, Root};
+        let nodes = [
+            (Root, vec![1, 2], None, false, false, false),
+            (Literal("msg"), vec![3], None, false, true, false),
+            (Literal("tell"), vec![], Some(1), false, false, false),
+            (
+                Argument(
+                    "targets",
+                    CommandArgument::Entity {
+                        single: false,
+                        players_only: true,
+                    },
+                ),
+                vec![4],
+                None,
+                false,
+                false,
+                true,
+            ),
+            (
+                Argument("message", CommandArgument::Message),
+                vec![],
+                None,
+                true,
+                false,
+                false,
+            ),
+        ]
+        .map(
+            |(kind, children, redirect, executable, restricted, asks_server)| CommandNode {
+                kind,
+                children,
+                redirect,
+                executable,
+                restricted,
+                asks_server,
+            },
+        );
+        assert_eq!(
+            payload(&DeclareCommands {
+                nodes: &nodes,
+                root: 0
+            }),
+            concat!(
+                "0500020102210103036d73670900010474656c6c",
+                "12010407746172676574730602146d696e6563726166743a61736b5f736572766572",
+                "0600076d6573736167651400",
+            )
+        );
+    }
+
+    #[test]
+    fn suggestions_match_vanilla() {
+        let suggestions = [
+            Suggestion {
+                text: "@a".into(),
+                tooltip: Some(Text::translate("argument.entity.selector.allPlayers", [])),
+            },
+            Suggestion {
+                text: "Alice".into(),
+                tooltip: None,
+            },
+        ];
+        assert_eq!(
+            payload(&CommandSuggestions {
+                id: 23,
+                start: 5,
+                length: 1,
+                suggestions: &suggestions
+            }),
+            concat!(
+                "17050102024061010a0800097472616e736c6174650023",
+                "617267756d656e742e656e746974792e73656c6563746f722e616c6c506c61796572730005416c69636500"
+            )
+        );
+    }
+}

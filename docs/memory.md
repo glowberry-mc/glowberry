@@ -1,6 +1,6 @@
 # Memory layout
 
-Patina's first goal is low RAM. This document says where a vanilla 26.3 server spends memory, what Patina stores instead, which ideas are worth their complexity, and how to measure the result.
+PatinaMC's first goal is low RAM. This document says where a vanilla 26.3 server spends memory, what PatinaMC stores instead, which ideas are worth their complexity, and how to measure the result.
 
 Every byte figure for vanilla is an estimate derived from reading the decompiled 26.3 source and assuming a 64-bit JVM with compressed pointers (12 byte object headers, 16 byte array headers). Nothing here has been measured yet. Section 4 is the plan for replacing the estimates with numbers.
 
@@ -55,7 +55,7 @@ A player adds inventory, advancement progress (a map over roughly 1,500 advancem
 
 About 400 to 500 MB live (300 MB static and runtime, 120 MB chunks, 20 MB entities and players), which the JVM turns into **2 to 3 GB of RSS**.
 
-## 2. Patina's layouts
+## 2. PatinaMC's layouts
 
 The headline: most of the saving comes from not being a JVM and from keeping static data out of the heap. The layouts below are deliberately plain. They remove object overhead and stop there unless a measurement says otherwise.
 
@@ -138,7 +138,7 @@ Biomes are almost always uniform per section, so the enum above is enough. All f
 
 One copy, owned by the game thread. Vanilla needs two views because lighting runs on its own thread.
 
-Vanilla's null-array trick only covers layers that were never written. Patina also re-collapses: when a chunk is saved, or when the light queue for it drains, any layer whose 2,048 bytes are all equal becomes `Uniform`. That catches sky light above the terrain (all 15), sealed underground sections (all 0) and block light after the last torch is removed.
+Vanilla's null-array trick only covers layers that were never written. PatinaMC also re-collapses: when a chunk is saved, or when the light queue for it drains, any layer whose 2,048 bytes are all equal becomes `Uniform`. That catches sky light above the terrain (all 15), sealed underground sections (all 0) and block light after the last torch is removed.
 
 Estimate: 8 KB per chunk against 14 KB.
 
@@ -204,7 +204,7 @@ Three things are kept separate from the pools on purpose: a level-wide tick list
 
 Kept, because behaviour depends on it: the simulation area and every other simulation ticket (forced, portal, ender pearl, dragon) with the same timeouts, the one-tick ticket for chunks game logic touches, and every chunk inside a player's view distance.
 
-Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. Patina loads `max(VD, simulation distance + 1)` around each player, since a ticking chunk needs its eight neighbours present. That is 441 chunks per player against 625.
+Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. PatinaMC loads `max(VD, simulation distance + 1)` around each player, since a ticking chunk needs its eight neighbours present. That is 441 chunks per player against 625.
 
 Unloading happens at the end of the tick in which the last reason to stay loaded goes away: the chunk is serialised and handed to the IO task. A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
 
@@ -225,7 +225,7 @@ Paletted arrays land in the 3,072, 3,584 and 4,096 byte size classes with about 
 
 ### Scenario estimate
 
-| | Vanilla | Patina |
+| | Vanilla | PatinaMC |
 | --- | --- | --- |
 | Loaded chunks | 2,200 x 55 KB = 120 MB | 1,550 x 34 KB = 53 MB |
 | Entities and players | 20 MB | 3 MB |
@@ -277,7 +277,7 @@ Checkpoints: empty server after startup, one player idle, five players idle, fiv
 
 - **RSS and PSS** from `/proc/<pid>/smaps_rollup`, plus `VmHWM` from `/proc/<pid>/status` for the peak. PSS matters because rodata is file-backed.
 - **jemalloc's own counters**, read from Rust after advancing the `epoch`: `stats.allocated`, `stats.active`, `stats.resident`, `stats.mapped`, `stats.metadata`. Active minus allocated is fragmentation; resident minus active is pages not yet purged.
-- **Heap by subsystem.** A `/patina mem` debug command walks live structures and reports bytes for block data, light, block entities, ticks, entities, players and network queues, with counts (loaded chunks, sections per bit width, uniform against nibble light layers). It is cheap, always available, and its histograms decide items 11 and 12.
+- **Heap by subsystem.** A `/patinamc mem` debug command walks live structures and reports bytes for block data, light, block entities, ticks, entities, players and network queues, with counts (loaded chunks, sections per bit width, uniform against nibble light layers). It is cheap, always available, and its histograms decide items 11 and 12.
 - **Allocation sites and churn.** jemalloc heap profiling for live bytes by call stack, and a DHAT-style profiler behind a cargo feature for total allocations per tick. The aim on the game thread is zero steady-state allocations in an idle tick. The exact crates and their current APIs still need checking.
 - **Tick time** (mean and 99th percentile), so a memory saving that costs speed shows up in the same run.
 

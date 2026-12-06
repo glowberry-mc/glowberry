@@ -88,7 +88,7 @@ public final class Extract {
                 item.getDefaultMaxStackSize(),
                 item instanceof BlockItem blockItem ? BuiltInRegistries.BLOCK.getId(blockItem.getBlock()) : -1
             )).toList());
-        Path output = generated.resolve("patina/block_data.json");
+        Path output = generated.resolve("patinamc/block_data.json");
         Files.createDirectories(output.getParent());
         try (var writer = Files.newBufferedWriter(output)) {
             new Gson().toJson(data, writer);

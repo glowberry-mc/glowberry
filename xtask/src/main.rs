@@ -1,9 +1,9 @@
 //! Developer tasks. Run with `cargo xtask <task>`.
 //!
-//! `datagen` downloads Mojang's server jar for the version Patina targets, runs
+//! `datagen` downloads Mojang's server jar for the version PatinaMC targets, runs
 //! the vanilla data generator and the block and item extractor, and leaves
 //! their output in `data/generated`. The
-//! `patina-data` build script turns that output into Rust. None of it is ever
+//! `patinamc-data` build script turns that output into Rust. None of it is ever
 //! committed: it is Mojang's data, covered by their EULA, not our MIT licence.
 //!
 //! `client <address> [username]` downloads the vanilla client into
@@ -21,7 +21,7 @@ use serde_json::Value;
 
 mod client;
 
-/// The Minecraft release Patina targets. Bump this, rerun `cargo xtask datagen`
+/// The Minecraft release PatinaMC targets. Bump this, rerun `cargo xtask datagen`
 /// and fix whatever the generated code breaks.
 const MC_VERSION: &str = "26.3";
 const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
@@ -131,10 +131,10 @@ fn extract_block_data(
             jars.push(path);
         }
     }
-    let classes = work_dir.join("patina-extractor");
+    let classes = work_dir.join("patinamc-extractor");
     fs::create_dir_all(&classes)?;
     let source = workspace_root().join("xtask/extractor/Extract.java");
-    println!("compiling the Patina data extractor");
+    println!("compiling the PatinaMC data extractor");
     let status = Command::new("javac")
         .arg("-cp")
         .arg(env::join_paths(&jars)?)

@@ -1,0 +1,279 @@
+use std::sync::Arc;
+
+use bytes::BytesMut;
+use patinamc_data::packets::play::{clientbound, serverbound};
+
+use super::*;
+use crate::{
+    Clientbound,
+    packets::{
+        inventory::{ContainerInput, ContainerSetContent, ContainerSetSlot},
+        play::Serverbound,
+    },
+};
+
+fn hex(value: &str) -> Vec<u8> {
+    value
+        .as_bytes()
+        .chunks(2)
+        .map(|digits| u8::from_str_radix(std::str::from_utf8(digits).unwrap(), 16).unwrap())
+        .collect()
+}
+
+fn read_stack(value: &str, codec: StackCodec) -> ItemStack {
+    let bytes = hex(value);
+    let mut reader = Reader::new(&bytes);
+    let item = ItemStack::decode_optional(&mut reader, codec).unwrap();
+    assert_eq!(reader.remaining(), 0);
+    item
+}
+
+// Captured with Mojang's 26.3 stream codecs and the vanilla registries.
+const STACKS: &[(&str, &str, &str)] = &[
+    ("empty", "00", "00"),
+    ("plain", "01010000", "01010000"),
+    ("stacked", "40010000", "40010000"),
+    (
+        "damage",
+        "019a08020003800102d00f",
+        "019a080200030280010202d00f",
+    ),
+    (
+        "name_lore",
+        "01010200060800064372c3a86d650b020800084c696e65206f6e650a0800047465787400084c696e652074776f0100066974616c69630000",
+        "0101020006090800064372c3a86d650b29020800084c696e65206f6e650a0800047465787400084c696e652074776f0100066974616c69630000",
+    ),
+    (
+        "enchanted",
+        "019a0801000d0217012105",
+        "019a0801000d050217012105",
+    ),
+    ("stored", "01f30a01002d012105", "01f30a01002d03012105"),
+    (
+        "attribute",
+        "01a40801001001030b706174696e613a746573744004000000000000000100",
+        "01a4080100101901030b706174696e613a746573744004000000000000000100",
+    ),
+    (
+        "dyed_trim",
+        "01ac0802002f001234563a050d",
+        "01ac0802002f04001234563a02050d",
+    ),
+    (
+        "potion",
+        "01f7090100350118010000ff000100015000010100010673616d706c65",
+        "01f709010035170118010000ff000100015000010100010673616d706c65",
+    ),
+    (
+        "book",
+        "01dc0a010039055469746c650105436c65616e06506174696e61020208000548656c6c6f000a080005636f6c6f720003726564080004746578740005576f726c6400010800032e2e2e01",
+        "01dc0a01003944055469746c650105436c65616e06506174696e61020208000548656c6c6f000a080005636f6c6f720003726564080004746578740005576f726c6400010800032e2e2e01",
+    ),
+    (
+        "block_entity",
+        "01940301003e010a010007436f756e7465720708000a437573746f6d4e616d65000673616d706c6500",
+        "01940301003e23010a010007436f756e7465720708000a437573746f6d4e616d65000673616d706c6500",
+    ),
+    (
+        "container",
+        "01900501004d0300000101030100060800064e6573746564",
+        "01900501004d120300000101030100060800064e6573746564",
+    ),
+    ("removed", "010100020b13", "010100020b13"),
+    (
+        "profile",
+        "0101010048010000007b000001c8000003150000000a07666978747572650107666978747572650576616c756501067369676e6564010b706174696e613a736b696e00000101",
+        "010101004841010000007b000001c8000003150000000a07666978747572650107666978747572650576616c756501067369676e6564010b706174696e613a736b696e00000101",
+    ),
+    (
+        "placement",
+        "010102000f0101025e01010864697374616e63650001013201013500010302000e0101035e600000000100040a00",
+        "010102000f1b0101025e01010864697374616e63650001013201013500010302000e0d0101035e600000000100040a00",
+    ),
+    (
+        "fallback",
+        "010103004409080000000100166d696e6563726166743a73746f6e655f627574746f6e520a04000473656564000000000000303908000a6c6f6f745f7461626c65001f6d696e6563726166743a6368657374732f73696d706c655f64756e67656f6e003b0a0800116d696e6563726166743a6f616b5f6c6f6700046178697300",
+        "01010300441e09080000000100166d696e6563726166743a73746f6e655f627574746f6e523f0a04000473656564000000000000303908000a6c6f6f745f7461626c65001f6d696e6563726166743a6368657374732f73696d706c655f64756e67656f6e003b1c0a0800116d696e6563726166743a6f616b5f6c6f6700046178697300",
+    ),
+    (
+        "custom_nbt",
+        "01010100000a0b000361727200000003000000050000000600000007010003796573010900056d697865640a0000000301000001000600004008000000000000000800000001780008000474657874000841eda0bdedb88042030007726567756c61720000000c00",
+        "0101010000630a0b000361727200000003000000050000000600000007010003796573010900056d697865640a0000000301000001000600004008000000000000000800000001780008000474657874000841eda0bdedb88042030007726567756c61720000000c00",
+    ),
+];
+
+#[test]
+fn stack_stream_codecs_match_vanilla_26_3() {
+    for &(name, trusted, untrusted) in STACKS {
+        let stack = read_stack(trusted, StackCodec::Trusted);
+        let creative = read_stack(untrusted, StackCodec::Untrusted);
+        if let Some(patch) = stack.patch() {
+            assert!(Arc::ptr_eq(patch, creative.patch().unwrap()), "{name}");
+        }
+        for (item, codec, wire) in [
+            (&stack, StackCodec::Trusted, trusted),
+            (&stack, StackCodec::Untrusted, untrusted),
+            (&creative, StackCodec::Trusted, trusted),
+        ] {
+            let mut out = Vec::new();
+            item.encode_optional(&mut out, codec);
+            assert_eq!(out, hex(wire), "{name} {codec:?}");
+        }
+    }
+    assert_eq!(std::mem::size_of::<ItemStack>(), 16);
+
+    let mut out = Vec::new();
+    assert!(
+        ItemStack::EMPTY
+            .encode(&mut out, StackCodec::Trusted)
+            .is_err()
+    );
+    assert!(ItemStack::decode(&mut Reader::new(&[0]), StackCodec::Trusted).is_err());
+}
+
+#[test]
+fn component_hashes_match_vanilla_26_3() {
+    let expectations: &[(&str, &str, u32)] = &[
+        ("damage", "minecraft:damage", 0xd2b5b49b),
+        ("damage", "minecraft:max_damage", 0xe4873e28),
+        ("name_lore", "minecraft:custom_name", 0x9991cc4f),
+        ("name_lore", "minecraft:lore", 0x3d336806),
+        ("enchanted", "minecraft:enchantments", 0x166b8db9),
+        ("stored", "minecraft:stored_enchantments", 0x66a963ef),
+        ("attribute", "minecraft:attribute_modifiers", 0xfedc866b),
+        ("dyed_trim", "minecraft:dyed_color", 0x112a62e7),
+        ("dyed_trim", "minecraft:trim", 0xc1893384),
+        ("potion", "minecraft:potion_contents", 0x1e547a07),
+        ("book", "minecraft:written_book_content", 0xdc648fd4),
+        ("block_entity", "minecraft:block_entity_data", 0x06ae459e),
+        ("container", "minecraft:container", 0xd2915fe8),
+        ("profile", "minecraft:profile", 0x0a7fbfd1),
+        ("placement", "minecraft:can_break", 0x69021f64),
+        ("placement", "minecraft:can_place_on", 0x67edda0e),
+        ("fallback", "minecraft:recipes", 0x4a517b3f),
+        ("fallback", "minecraft:container_loot", 0x6f8ff3b9),
+        ("fallback", "minecraft:debug_stick_state", 0xee8ff9e9),
+        ("custom_nbt", "minecraft:custom_data", 0x87ef8284),
+    ];
+    for &(name, kind, expected) in expectations {
+        let (_, bytes, _) = STACKS.iter().find(|test| test.0 == name).unwrap();
+        let stack = read_stack(bytes, StackCodec::Trusted);
+        let patch = stack.patch().unwrap();
+        let ty = ComponentType::from_name(kind).unwrap();
+        let component = patch.get(ty).flatten().unwrap();
+        assert_eq!(
+            super::hashed::value::component_hash(ty, component),
+            Some(expected),
+            "{name} {kind}"
+        );
+    }
+}
+
+#[test]
+fn hostile_creative_components_are_rejected() {
+    for wire in [
+        "ffffffff07010000",       // stack count outside the persistent range
+        "0101ffffffff0700",       // component count too large
+        "01010100ffffffff0700",   // unknown component id
+        "01010100060208ff",       // truncated NBT
+        "0101010006050800016100", // invalid length-delimited payload
+    ] {
+        assert!(
+            ItemStack::decode_optional(&mut Reader::new(&hex(wire)), StackCodec::Untrusted)
+                .is_err(),
+            "{wire}"
+        );
+    }
+
+    let mut nbt = vec![10];
+    for _ in 0..513 {
+        nbt.extend_from_slice(&[10, 0, 1, b'x']);
+    }
+    nbt.extend(std::iter::repeat_n(0, 514));
+    let mut body = vec![1, 1, 1, 0, 0]; // stone, one added component, custom_data
+    body.put_varint(nbt.len() as i32);
+    body.extend_from_slice(&nbt);
+    assert!(ItemStack::decode_optional(&mut Reader::new(&body), StackCodec::Untrusted).is_err());
+}
+
+#[test]
+fn inventory_packets_match_vanilla_26_3() {
+    let mut creative = Vec::new();
+    creative.put_varint(serverbound::SET_CREATIVE_MODE_SLOT);
+    creative.extend(hex("ffff0101020006090800064372c3a86d650b29020800084c696e65206f6e650a0800047465787400084c696e652074776f0100066974616c69630000"));
+    let Serverbound::SetCreativeModeSlot(packet) = Serverbound::decode(&creative).unwrap() else {
+        panic!("wrong packet");
+    };
+    assert_eq!(packet.slot, -1);
+
+    let mut body = BytesMut::new();
+    let slot = ContainerSetSlot {
+        container_id: 130,
+        state_id: 300,
+        slot: -1,
+        item: &packet.item,
+    };
+    assert_eq!(ContainerSetSlot::ID, clientbound::CONTAINER_SET_SLOT);
+    slot.write(&mut body);
+    assert_eq!(
+        body[..],
+        hex(
+            "8201ac02ffff01010200060800064372c3a86d650b020800084c696e65206f6e650a0800047465787400084c696e652074776f0100066974616c69630000"
+        )
+    );
+
+    let stone = read_stack("01010000", StackCodec::Trusted);
+    let items = [ItemStack::EMPTY, packet.item];
+    body.clear();
+    let content = ContainerSetContent {
+        container_id: 130,
+        state_id: 300,
+        items: &items,
+        carried_item: &stone,
+    };
+    assert_eq!(ContainerSetContent::ID, clientbound::CONTAINER_SET_CONTENT);
+    content.write(&mut body);
+    assert_eq!(
+        body[..],
+        hex(
+            "8201ac02020001010200060800064372c3a86d650b020800084c696e65206f6e650a0800047465787400084c696e652074776f0100066974616c6963000001010000"
+        )
+    );
+
+    let mut click = Vec::new();
+    click.put_varint(serverbound::CONTAINER_CLICK);
+    click.extend(hex(
+        "8201ac0200040102010004019a08010203d2b5b49b02e4873e280000",
+    ));
+    let Serverbound::ContainerClick(packet) = Serverbound::decode(&click).unwrap() else {
+        panic!("wrong packet");
+    };
+    assert_eq!(
+        (
+            packet.container_id,
+            packet.state_id,
+            packet.slot,
+            packet.button
+        ),
+        (130, 300, 4, 1)
+    );
+    assert_eq!(packet.input, ContainerInput::Swap);
+    assert!(packet.carried_item.matches(&ItemStack::EMPTY).unwrap());
+    let damaged = read_stack("019a08020003800102d00f", StackCodec::Trusted);
+    assert!(packet.changed_slots[&4].matches(&damaged).unwrap());
+}
+
+#[test]
+fn constructed_patch_shares_storage_with_vanilla_stack() {
+    let damage = ComponentType::from_name("minecraft:damage").unwrap();
+    let max_damage = ComponentType::from_name("minecraft:max_damage").unwrap();
+    let patch = ComponentPatch::from_changes([
+        (damage, Some(Component::Integer(128))),
+        (max_damage, Some(Component::Integer(2000))),
+    ])
+    .unwrap()
+    .unwrap();
+    let captured = read_stack("019a08020003800102d00f", StackCodec::Trusted);
+    assert!(Arc::ptr_eq(&patch, captured.patch().unwrap()));
+    assert_eq!(captured.max_stack_size(), 1);
+}

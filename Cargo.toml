@@ -9,10 +9,10 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-patina-anvil = { path = "crates/patina-anvil" }
-patina-data = { path = "crates/patina-data" }
-patina-nbt = { path = "crates/patina-nbt" }
-patina-protocol = { path = "crates/patina-protocol" }
+patinamc-anvil = { path = "crates/patinamc-anvil" }
+patinamc-data = { path = "crates/patinamc-data" }
+patinamc-nbt = { path = "crates/patinamc-nbt" }
+patinamc-protocol = { path = "crates/patinamc-protocol" }
 
 bytes = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
