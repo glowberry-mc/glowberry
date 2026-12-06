@@ -1,5 +1,4 @@
-//! Primitive encodings: VarInts, strings, UUIDs and friends. Numbers are
-//! big-endian, as everywhere in the protocol.
+//! Primitive encodings: VarInts, strings, UUIDs and compact vectors.
 
 use bytes::BufMut;
 use uuid::Uuid;
@@ -38,6 +37,36 @@ pub trait WriteExt: BufMut {
         self.put_u8(value as u8);
     }
 
+        const SCALE_LIMIT: u64 = (1 << 34) - 1;
+        const QUANTISED_ZERO: f64 = 16_383.0;
+
+        let bounded = value.map(|axis| {
+            if axis.is_nan() {
+                0.0
+            } else {
+                axis.clamp(-(SCALE_LIMIT as f64), SCALE_LIMIT as f64)
+            }
+        });
+        let magnitude = bounded.into_iter().map(f64::abs).fold(0.0, f64::max);
+        if magnitude < 0.5 / QUANTISED_ZERO {
+            self.put_u8(0);
+            return;
+        }
+
+        let scale = magnitude.ceil();
+        let [x, y, z] = bounded.map(|axis| ((axis / scale + 1.0) * QUANTISED_ZERO).round() as u32);
+        let scale = scale as u64;
+        let extended_scale = (scale >> 2) as u32;
+        let flags = u16::from(extended_scale != 0) << 2 | (scale as u16 & 3);
+
+        // The little-endian word has the flags and low 13 bits of X.
+        // The big-endian word holds the rest of X, then all of Y and Z.
+        self.put_u16_le((x as u16) << 3 | flags);
+        self.put_u32(z << 17 | y << 2 | x >> 13);
+        if extended_scale != 0 {
+            self.put_varint(extended_scale as i32);
+        }
+    }
 
     fn put_bool(&mut self, value: bool) {
         self.put_u8(value.into());
@@ -159,6 +188,37 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_velocity_matches_vanilla() {
+        // Captured with tools/velocity-probe against 26.3.
+        let minimum = 1.0_f64 / 32_766.0;
+        let cases: [([f64; 3], &[u8]); 10] = [
+            ([0.0; 3], b"\x00"),
+            ([minimum.next_down(), 0.0, 0.0], b"\x00"),
+            ([0.0, -minimum, 0.0], b"\xf9\xff\x7f\xfe\xff\xfd"),
+            ([0.125, -0.25, 0.5], b"\xf9\x3f\xbf\xfe\xbf\xfe"),
+            ([3.0, -1.5, 0.25], b"\xf3\xff\x8a\xa8\x80\x03"),
+            (
+                [3.0_f64.next_up(), -1.5, 0.25],
+                b"\xf4\x7f\x87\xfe\x9f\xff\x01",
+            ),
+            ([1025.0, -512.5, 0.0], b"\xf5\xff\x7f\xfe\x80\x03\x80\x02"),
+            (
+                [f64::MAX, -f64::MAX, 1.0],
+                b"\xf7\xff\x7f\xfe\x00\x03\xff\xff\xff\xff\x0f",
+            ),
+            ([f64::NAN, 0.5, -0.25], b"\xf9\xff\x5f\xff\x7f\xfd"),
+            (
+                [f64::INFINITY, f64::NEG_INFINITY, f64::NAN],
+                b"\xf7\xff\x7f\xfe\x00\x03\xff\xff\xff\xff\x0f",
+            ),
+        ];
+        for (value, expected) in cases {
+            let mut bytes = Vec::new();
+            assert_eq!(bytes, expected, "{value:?}");
+        }
+    }
 
     #[test]
     fn varints_round_trip() {
