@@ -243,12 +243,21 @@ pub struct Memo {
     first: Box<[u32]>,
     /// Each slot holds the column's x and z and the value.
     slots: Box<[std::cell::Cell<(i32, i32, f32)>]>,
+    /// Per node, its slot in `points` if it is a `cache` that varies with y.
+    point_slot: Box<[u32]>,
+    /// The last block each such node was asked for, and its value there, as
+    /// a value is often wanted twice in a row (by a choice and its branch).
+    points: Box<[std::cell::Cell<PointValue>]>,
 }
+
+/// A block and a value there.
+type PointValue = ([i32; 3], f32);
 
 impl Memo {
     const NONE: u32 = u32::MAX;
     const PER_NODE: usize = 16;
     const EMPTY: (i32, i32, f32) = (i32::MIN, i32::MIN, 0.0);
+    const NO_POINT: PointValue = ([i32::MIN; 3], 0.0);
 
     pub fn new(graph: &Graph) -> Self {
         let mut count = 0;
@@ -265,15 +274,37 @@ impl Memo {
                 ((count - 1) * Self::PER_NODE) as u32
             })
             .collect();
+        let mut points = 0;
+        let point_slot = graph
+            .nodes
+            .iter()
+            .zip(&graph.axes)
+            .map(|(node, axes)| {
+                if !matches!(node, Node::Cache(_)) || axes & AXIS_Y == 0 {
+                    return Self::NONE;
+                }
+                points += 1;
+                points - 1
+            })
+            .collect();
         Self {
             first,
             slots: vec![std::cell::Cell::new(Self::EMPTY); count * Self::PER_NODE].into(),
+            point_slot,
+            points: vec![std::cell::Cell::new(Self::NO_POINT); points as usize].into(),
         }
     }
 
     /// Forgets everything, so the memo can serve another pass.
     pub fn clear(&self) {
         self.slots.iter().for_each(|s| s.set(Self::EMPTY));
+        self.points.iter().for_each(|s| s.set(Self::NO_POINT));
+    }
+
+    #[inline(always)]
+    fn point(&self, id: NodeId) -> Option<&std::cell::Cell<PointValue>> {
+        let slot = self.point_slot[id as usize];
+        (slot != Self::NONE).then(|| &self.points[slot as usize])
     }
 
     #[inline(always)]
@@ -1005,7 +1036,15 @@ impl Graph {
                 cell_xz,
                 cell_y,
             } => self.interpolate(id, *input, p, [*cell_xz, *cell_y], mode, memo),
-            Node::Cache(a) => self.eval(*a, p, mode, memo),
+            Node::Cache(a) => match memo.and_then(|m| m.point(id)) {
+                Some(cell) if cell.get().0 == p => cell.get().1,
+                Some(cell) => {
+                    let v = self.eval(*a, p, mode, memo);
+                    cell.set((p, v));
+                    v
+                }
+                None => self.eval(*a, p, mode, memo),
+            },
             Node::FindTopSurface {
                 density,
                 upper,

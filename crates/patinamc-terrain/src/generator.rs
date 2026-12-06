@@ -244,9 +244,14 @@ impl Generator {
 
     /// The entry for a cell looked up afresh, and whether a previous answer
     /// could have changed it.
-    pub(crate) fn biome_entry_alone(&self, [qx, qyi, qz]: [i32; 3], memo: &Memo) -> (u16, bool) {
+    pub(crate) fn biome_entry_alone(
+        &self,
+        [qx, qyi, qz]: [i32; 3],
+        hint: u16,
+        memo: &Memo,
+    ) -> (u16, bool) {
         let climate = self.climate_with([qx * 4, (qyi - 16) * 4, qz * 4], memo);
-        self.biomes.nearest_alone(&climate)
+        self.biomes.nearest_alone(&climate, hint)
     }
 
     pub(crate) fn graph(&self) -> &Graph {
@@ -379,7 +384,7 @@ impl Generator {
             memo: &memos.chunk,
             column: [i32::MIN; 2],
             noises: Vec::new(),
-            biomes_ready: false,
+            biomes_ready: 0,
             column_biomes: [0; column::LEN],
             values: Vec::new(),
             buffers: column::Buffers::default(),
@@ -572,8 +577,9 @@ struct Surface<'a> {
     column: [i32; 2],
     /// Two dimensional noise values, by noise.
     noises: Vec<(u32, f32)>,
-    /// Biome registry ids up the column, once `biomes_ready`.
-    biomes_ready: bool,
+    /// Biome registry ids up the column, for each section whose bit is set
+    /// in `biomes_ready`.
+    biomes_ready: u32,
     column_biomes: [u16; column::LEN],
     /// Density functions' values up the column, by node.
     values: Vec<(NodeId, Box<column::Values>)>,
@@ -588,7 +594,7 @@ impl Surface<'_> {
         self.lattices.focus(x, z, slots);
         self.column = [x, z];
         self.noises.clear();
-        self.biomes_ready = false;
+        self.biomes_ready = 0;
         while let Some((_, buffer)) = self.values.pop() {
             self.buffers.give(buffer);
         }
@@ -627,15 +633,19 @@ impl World for Surface<'_> {
         if self.column != [x, z] || !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
             return g.biome_ids[self.biomes.at_block(g, x, y, z)];
         }
-        if !self.biomes_ready {
-            let mut indices = [0; column::LEN];
-            self.biomes.column(g, x, z, &mut indices);
-            for (id, index) in self.column_biomes.iter_mut().zip(indices) {
+        // A section's worth at a time: the rules mostly ask near the surface.
+        let i = (y - MIN_Y) as usize;
+        let section = i / 16;
+        if self.biomes_ready & 1 << section == 0 {
+            let mut indices = [0; 16];
+            let bottom = MIN_Y + (section * 16) as i32;
+            self.biomes.column(g, [x, bottom, z], &mut indices);
+            for (id, index) in self.column_biomes[section * 16..].iter_mut().zip(indices) {
                 *id = g.biome_ids[index];
             }
-            self.biomes_ready = true;
+            self.biomes_ready |= 1 << section;
         }
-        self.column_biomes[(y - MIN_Y) as usize]
+        self.column_biomes[i]
     }
 
     fn column_value(&mut self, id: NodeId, y: i32) -> f32 {

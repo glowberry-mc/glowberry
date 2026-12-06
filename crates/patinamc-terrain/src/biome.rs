@@ -16,7 +16,6 @@ const QUARTS_Y: i32 = 96;
 /// The zoom reaches one cell beyond the chunk on the low side and one on
 /// the high side.
 const RING: i32 = SIDE + 2;
-const MIN_Y: i32 = crate::generator::MIN_Y;
 const UNKNOWN: u16 = u16::MAX;
 
 /// The entries chosen for a chunk's cells and its ring of neighbours.
@@ -90,7 +89,14 @@ impl ChunkBiomes {
                 chain.pop();
                 break;
             }
-            let (entry, tied) = generator.biome_entry_alone(cell, &self.memo);
+            // The chunk's own cell nearest this one is known, and likely
+            // near in climate too, which narrows the search.
+            let hint = self.entries[self.index([
+                cell[0].clamp(self.origin[0] + 1, self.origin[0] + SIDE),
+                cell[1],
+                cell[2].clamp(self.origin[1] + 1, self.origin[1] + SIDE),
+            ])];
+            let (entry, tied) = generator.biome_entry_alone(cell, hint, &self.memo);
             if !tied {
                 start = Some(entry);
                 chain.pop();
@@ -114,21 +120,21 @@ impl ChunkBiomes {
         last.expect("a cell was looked up")
     }
 
-    /// The biome, as an index into [`crate::climate::NAMES`], of every block
-    /// in the column at `x`, `z`, from the bottom of the world up. The same
-    /// as [`Self::at_block`] for each, but each cell's jitter is worked out
-    /// once rather than for every block near it.
-    pub fn column(&mut self, generator: &Generator, x: i32, z: i32, out: &mut [usize]) {
+    /// The biome, as an index into [`crate::climate::NAMES`], of each block
+    /// in the column at `x`, `z` from `bottom` up, one per slot of `out`.
+    /// The same as [`Self::at_block`] for each, but each cell's jitter is
+    /// worked out once rather than for every block near it.
+    pub fn column(&mut self, generator: &Generator, [x, bottom, z]: [i32; 3], out: &mut [usize]) {
         let seed = generator.zoom_seed;
         let (bx, bz) = ((x - 2) >> 2, (z - 2) >> 2);
         let (wx, wz) = ((x - 2) & 3, (z - 2) & 3);
-        let lowest = (MIN_Y - 2) >> 2;
+        let lowest = (bottom - 2) >> 2;
         // Jitters by cell y from `lowest`, for the four corner columns.
         let mut jitters: Vec<[[f64; 3]; 4]> = Vec::with_capacity(out.len() / 4 + 2);
         // The biome all eight cells around share, per cell y.
         let mut shared = (i32::MIN, None);
         for (i, biome) in out.iter_mut().enumerate() {
-            let y = MIN_Y + i as i32 - 2;
+            let y = bottom + i as i32 - 2;
             let by = y >> 2;
             if shared.0 != by {
                 let mut agreed = None;

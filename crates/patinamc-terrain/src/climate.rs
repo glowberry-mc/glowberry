@@ -115,6 +115,14 @@ struct Node {
     count: u8,
 }
 
+/// The state of [`BiomeSearch::search_ties`]: the nearest distance so far,
+/// the first entry found at it, and whether a later one matched it.
+struct Ties {
+    distance: i64,
+    entry: Option<u16>,
+    tied: bool,
+}
+
 /// The overworld's biome search, built once and shared.
 pub struct BiomeSearch {
     nodes: Box<[Node]>,
@@ -245,32 +253,41 @@ impl BiomeSearch {
 
     /// The nearest entry when nothing was looked up before, and whether
     /// another entry is just as near, so a previous answer could change it.
+    /// `hint` is any entry, ideally a near one: it only bounds the search.
         let mut target = [0; DIMENSIONS];
         target[..6].copy_from_slice(climate);
-        let mut best = (i64::MAX, 0, false);
+        let bound = Bounds::of(&table::ENTRIES[usize::from(hint)]).distance(&target);
+        let mut best = Ties {
+            distance: bound,
+            entry: None,
+            tied: false,
+        };
         self.search_ties(0, &target, &mut best);
-        (best.1, best.2)
+        (best.entry.expect("the hint is in the tree"), best.tied)
     }
 
     /// As [`Self::search`] from nothing, but also entering nodes only as
     /// near as the best, to notice a tie. The first nearest entry in tree
-    /// order still wins, as the strict search finds it first.
-    fn search_ties(&self, node: usize, target: &[i64; DIMENSIONS], best: &mut (i64, u16, bool)) {
+    /// order still wins, as the strict search finds it first. Starting from
+    /// a bound rather than nothing is safe, as nodes at the bound are entered.
+    fn search_ties(&self, node: usize, target: &[i64; DIMENSIONS], best: &mut Ties) {
         let n = self.nodes[node];
         for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
             let c = self.nodes[child];
             let d = c.bounds.distance(target);
-            if d > best.0 || (d == best.0 && best.2) {
+            if d > best.distance || (d == best.distance && best.tied) {
                 continue;
             }
-            if c.count == 0 {
-                if d < best.0 {
-                    *best = (d, c.first, false);
-                } else {
-                    best.2 = true;
-                }
-            } else {
+            if c.count > 0 {
                 self.search_ties(child, target, best);
+            } else if d < best.distance || best.entry.is_none() {
+                *best = Ties {
+                    distance: d,
+                    entry: Some(c.first),
+                    tied: false,
+                };
+            } else {
+                best.tied = true;
             }
         }
     }
@@ -309,13 +326,14 @@ mod tests {
             target[..6].copy_from_slice(&climate);
             let nearest = entries.iter().map(|b| b.distance(&target)).min().unwrap();
             let found = search.nearest_entry(&climate, &mut None);
+            let hint = (next() + 15000) as u16 % entries.len() as u16;
             assert_eq!(entries[found].distance(&target), nearest, "{climate:?}");
             let at_nearest = entries
                 .iter()
                 .filter(|b| b.distance(&target) == nearest)
                 .count();
             assert_eq!(
-                search.nearest_alone(&climate),
+                search.nearest_alone(&climate, hint),
                 (found as u16, at_nearest > 1),
                 "{climate:?}"
             );
