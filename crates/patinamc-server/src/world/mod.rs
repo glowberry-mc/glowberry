@@ -12,15 +12,19 @@
 //!
 //! A new world writes `data/minecraft/world_gen_settings.dat` as vanilla
 //! does, so vanilla carries on generating the same terrain beyond what
-//! PatinaMC has saved. Generated chunks have terrain, surface and ore veins
-//! but no carvers, features or structures yet, and are saved as full chunks,
-//! so they won't gain trees or structures later.
+//! PatinaMC has saved. Normal chunks are generated in stages (`pipeline.rs`):
+//! terrain with its surface, ore veins and carvers, then features. They have
+//! no structures yet, and finished chunks are saved as full, so they won't
+//! gain structures later.
 
 pub mod chunk;
 pub mod flat;
 mod generation;
 mod io;
 pub mod palette;
+#[cfg(test)]
+mod parity_test;
+mod pipeline;
 mod spawn;
 mod storage;
 
@@ -36,7 +40,7 @@ use std::{
 use bytes::Bytes;
 use chunk::{Chunk, ChunkPos, LIGHT_HEIGHT, MIN_Y};
 use flat::FlatGenerator;
-use generation::Terrain;
+use generation::{Overworld, Terrain};
 pub use io::PlayerRead;
 use io::{Io, Request};
 use patinamc_anvil::{
@@ -154,7 +158,7 @@ impl World {
         let spawn = level.spawn().unwrap_or_else(|| Spawn {
             pos: match &terrain {
                 Terrain::Flat(flat) => [0, flat.surface_y(), 0],
-                Terrain::Normal(generator) => spawn::find(generator),
+                Terrain::Normal(overworld) => spawn::find(&overworld.generator),
             },
             yaw: 0.0,
             pitch: 0.0,
@@ -611,8 +615,8 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
             (Terrain::Flat(flat.clone()), flat.settings(), spawn)
         }
         LevelType::Normal => {
-            let generator = Arc::new(Generator::new(seed));
-            let spawn = spawn::find(&generator);
+            let generator = Arc::new(Overworld::new(seed));
+            let spawn = spawn::find(&generator.generator);
             let overworld = WorldGenSettings::normal_overworld();
             (Terrain::Normal(generator), overworld, spawn)
         }
@@ -675,7 +679,7 @@ fn existing_terrain(dir: &Path) -> Result<(Terrain, i64), String> {
             let seed = settings
                 .seed()
                 .ok_or("world_gen_settings.dat has no seed")?;
-            Ok((Terrain::Normal(Arc::new(Generator::new(seed))), seed))
+            Ok((Terrain::Normal(Arc::new(Overworld::new(seed))), seed))
         }
         _ => Err(unsupported()),
     }
@@ -779,8 +783,8 @@ mod tests {
     }
 
     /// A chunk vanilla dumped, as `PATINAMC_WORLDGEN_REF` holds them (see the
-    /// worldgen crate's README): its biomes and its blocks after the surface
-    /// rules, by name.
+    /// worldgen crate's README). Only its biomes are read: carvers have
+    /// changed the blocks since.
     struct Reference {
         seed: i64,
         pos: ChunkPos,
@@ -788,9 +792,6 @@ mod tests {
     }
 
     impl Reference {
-        const BIOMES: usize = 96 * 16;
-        const BLOCKS: usize = 384 * 256;
-
         fn all(dir: &Path) -> Vec<Self> {
             let index = fs::read_to_string(dir.join("chunks.txt")).unwrap();
             index
@@ -823,15 +824,11 @@ mod tests {
         fn biome(&self, x: usize, y: usize, z: usize) -> u16 {
             self.values[(y * 4 + z) * 4 + x]
         }
-
-        fn block(&self, x: usize, y: i32, z: usize) -> u16 {
-            let at = Self::BIOMES + Self::BLOCKS + 256;
-            self.values[at + ((y - MIN_Y) as usize * 16 + z) * 16 + x]
-        }
     }
 
     /// Chunks generated through the server, on the worldgen threads and
-    /// and what vanilla made where `PATINAMC_WORLDGEN_REF` has its dumps.
+    /// packed into its storage, hold exactly what the terrain stage makes,
+    /// and vanilla's biomes where `PATINAMC_WORLDGEN_REF` has its dumps.
     #[test]
     fn generated_chunks_match_worldgen_and_vanilla() {
         const SEED: i64 = 0;
@@ -865,36 +862,33 @@ mod tests {
         positions.extend(references.iter().map(|r| r.pos));
         load_all(&mut world, &positions);
 
-        let generator = Generator::new(SEED);
+        let overworld = Overworld::new(SEED);
         for &pos in &positions {
-            let expected = generator.generate(pos.x, pos.z);
+            let expected = overworld.terrain(&mut scratch, pos);
             let chunk = world.chunk(pos).unwrap();
             assert!(chunk.light.is_lit());
             for (index, (section, ours)) in
                 expected.sections.iter().zip(&chunk.sections).enumerate()
             {
-                for (i, &state) in section.blocks.iter().enumerate() {
-                    assert_eq!(ours.blocks.get(i).0, state, "{pos:?} section {index}");
+                for i in 0..4096 {
+                    assert_eq!(
+                        ours.blocks.get(i),
+                        section.blocks.get(i),
+                        "{pos:?} section {index}"
+                    );
                 }
-                for (i, &biome) in section.biomes.iter().enumerate() {
-                    assert_eq!(ours.biomes.get(i), biome, "{pos:?} section {index}");
+                for i in 0..64 {
+                    assert_eq!(
+                        ours.biomes.get(i),
+                        section.biomes.get(i),
+                        "{pos:?} section {index}"
+                    );
                 }
             }
         }
+        // Carvers change the blocks vanilla dumped, but not the biomes.
         for reference in &references {
             let chunk = world.chunk(reference.pos).unwrap();
-            for y in MIN_Y..MIN_Y + chunk::HEIGHT {
-                for z in 0..16 {
-                    for x in 0..16 {
-                        assert_eq!(
-                            chunk.block(x, y, z).0,
-                            reference.block(x, y, z),
-                            "{:?} at {x} {y} {z}",
-                            reference.pos
-                        );
-                    }
-                }
-            }
             for (index, section) in chunk.sections.iter().enumerate() {
                 for i in 0..64 {
                     let (x, z, y) = (i & 3, (i >> 2) & 3, index * 4 + (i >> 4));

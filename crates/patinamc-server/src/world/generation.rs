@@ -2,9 +2,16 @@
 //!
 //! Flat chunks are cheap enough to build on the chunk IO thread. Vanilla's
 //! terrain takes milliseconds a chunk, so it runs on a small pool of worker
-//! threads that each keep their own `Scratch` and convert straight into the
-//! server's palette storage. Finished chunks go to the game thread through
-//! the same channel as chunks read from disk, so all it does is install them.
+//! threads in two kinds of job, as vanilla's own stages do:
+//!
+//! - **Terrain**: noise, surface rules and carvers, which only touch the
+//!   chunk itself. Each worker keeps its own `Scratch` and converts the
+//!   result straight into the server's palette storage.
+//! - **Decoration**: features, which write into the eight neighbours too,
+//!   so the job borrows all nine chunks and gives them back.
+//!
+//! The chunk IO thread decides which job runs when (see `pipeline.rs`).
+//! Results go back to it through its request channel.
 //!
 //! A warm scratch is a few megabytes. Keeping it saves about 3 ms a chunk
 //! during a burst, but between bursts it is dead weight, so a worker that
@@ -20,55 +27,89 @@ use std::{
     time::Duration,
 };
 
+use patinamc_data::BlockState;
+use patinamc_features::{
+    carving::{Carvable, Carvers},
+    value::OVERWORLD,
+};
 use tracing::error;
 
 use crate::memory;
 
 use super::{
-    chunk::{Chunk, ChunkPos, Section},
+    chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y, Section},
     flat::FlatGenerator,
-    io::Loaded,
+    io::Request,
     palette::{Biomes, Blocks},
 };
+
+/// Vanilla's overworld for one seed: terrain, carvers and features.
+pub struct Overworld {
+    pub generator: Generator,
+    carvers: Carvers,
+    features: Features,
+    seed: i64,
+}
+
+impl Overworld {
+    pub fn new(seed: i64) -> Self {
+        Self {
+            generator: Generator::new(seed),
+            carvers: Carvers::overworld(),
+            features: Features::overworld(seed),
+            seed,
+        }
+    }
+
+    /// The chunk at `pos` with its terrain carved, ready to decorate.
+    pub fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk {
+        let generated = self
+            .generator
+            .generate_carved(scratch, pos.x, pos.z, |chunk, carving| {
+                let terrain = &mut CarvedTerrain { chunk, carving };
+                self.carvers
+                    .carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain);
+            });
+        convert(&generated)
+    }
+
+    /// Decorates the middle chunk of `region`, laid out as [`Region`] is.
+    /// Returns which chunks it wrote to.
+    pub fn decorate(&self, centre: ChunkPos, region: &mut [Option<Box<Chunk>>; 9]) -> [bool; 9] {
+        let mut level = Region {
+            centre,
+            chunks: region,
+            written: [false; 9],
+        };
+        self.features.decorate((centre.x, centre.z), &mut level);
+        level.written
+    }
+}
 
 /// How a world makes new chunks.
 #[derive(Clone)]
 pub enum Terrain {
     Flat(FlatGenerator),
-    /// Vanilla's overworld: terrain, surface and ore veins, but no carvers,
-    /// features or structures yet.
-    Normal(Arc<Generator>),
+    Normal(Arc<Overworld>),
 }
 
-/// Generation as the chunk IO thread drives it.
-pub enum Generation {
-    Flat(FlatGenerator),
-    Pool(Pool),
+/// A job for the worldgen pool.
+pub enum Job {
+    Terrain(ChunkPos),
+    /// Decorate the middle of these nine chunks. A chunk that is absent
+    /// (finished on disk before its neighbours were) reads as air and
+    /// ignores writes.
+    Decorate(ChunkPos, Box<[Option<Box<Chunk>>; 9]>),
 }
 
-impl Generation {
-    pub fn start(terrain: Terrain, threads: usize, loaded: Sender<Loaded>) -> Self {
-        match terrain {
-            Terrain::Flat(flat) => Self::Flat(flat),
-            Terrain::Normal(generator) => Self::Pool(Pool::start(generator, threads, loaded)),
-        }
-    }
-
-    /// Generates the chunk at `pos`. A flat chunk comes back at once; a
-    /// pool's chunk is sent to the game thread when it is ready.
-    pub fn generate(&self, pos: ChunkPos) -> Option<Chunk> {
-        match self {
-            Self::Flat(flat) => {
-                let mut chunk = flat.generate();
-                chunk.dirty = true;
-                Some(chunk)
-            }
-            Self::Pool(pool) => {
-                pool.submit(pos);
-                None
-            }
-        }
-    }
+/// A finished job, sent back to the chunk IO thread.
+pub enum Done {
+    Terrain(ChunkPos, Box<Chunk>),
+    Decorated {
+        centre: ChunkPos,
+        region: Box<[Option<Box<Chunk>>; 9]>,
+        written: [bool; 9],
+    },
 }
 
 /// How long a worker waits for a job before it frees its scratch. Workers
@@ -76,30 +117,30 @@ impl Generation {
 /// another, this far apart.
 const IDLE: Duration = Duration::from_secs(10);
 
-/// Worker threads that generate vanilla terrain in the order asked.
+/// Worker threads that run worldgen jobs in the order given.
 pub struct Pool {
-    jobs: Option<Sender<ChunkPos>>,
-    /// Set when the pool is dropped, so queued chunks are skipped.
+    jobs: Option<Sender<Job>>,
+    /// Set when the pool is dropped, so queued jobs are skipped.
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
 }
 
 impl Pool {
-    fn start(generator: Arc<Generator>, threads: usize, loaded: Sender<Loaded>) -> Self {
+    pub fn start(overworld: Arc<Overworld>, threads: usize, done: Sender<Request>) -> Self {
         let (jobs, receiver) = channel();
         let receiver = Arc::new(Mutex::new(receiver));
         let stop = Arc::new(AtomicBool::new(false));
         let threads = (0..threads)
             .map(|i| {
-                let (generator, receiver, stop, loaded) = (
-                    generator.clone(),
+                let (overworld, receiver, stop, done) = (
+                    overworld.clone(),
                     receiver.clone(),
                     stop.clone(),
-                    loaded.clone(),
+                    done.clone(),
                 );
                 std::thread::Builder::new()
                     .name(format!("worldgen-{i}"))
-                    .spawn(move || work(&generator, &receiver, &stop, &loaded))
+                    .spawn(move || work(&overworld, &receiver, &stop, &done))
                     .expect("spawning a worldgen thread")
             })
             .collect();
@@ -110,9 +151,9 @@ impl Pool {
         }
     }
 
-    fn submit(&self, pos: ChunkPos) {
-        if let Some(Err(_)) = self.jobs.as_ref().map(|jobs| jobs.send(pos)) {
-            error!(x = pos.x, z = pos.z, "every worldgen thread has stopped");
+    pub fn submit(&self, job: Job) {
+        if let Some(Err(_)) = self.jobs.as_ref().map(|jobs| jobs.send(job)) {
+            error!("every worldgen thread has stopped");
         }
     }
 }
@@ -130,10 +171,10 @@ impl Drop for Pool {
 }
 
 fn work(
-    generator: &Generator,
-    jobs: &Mutex<Receiver<ChunkPos>>,
+    overworld: &Overworld,
+    jobs: &Mutex<Receiver<Job>>,
     stop: &AtomicBool,
-    loaded: &Sender<Loaded>,
+    done: &Sender<Request>,
 ) {
     let mut scratch = Scratch::default();
     // Whether the scratch has grown since it was last dropped.
@@ -144,8 +185,8 @@ fn work(
             .lock()
             .expect("no worker panics holding it")
             .recv_timeout(IDLE);
-        let pos = match job {
-            Ok(pos) => pos,
+        let job = match job {
+            Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => {
                 if warm {
                     scratch = Scratch::default();
@@ -159,9 +200,21 @@ fn work(
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        warm = true;
-        let chunk = convert(&generator.generate_with(&mut scratch, pos.x, pos.z));
-        if loaded.send(Loaded::Chunk(pos, Box::new(chunk))).is_err() {
+        let result = match job {
+            Job::Terrain(pos) => {
+                warm = true;
+                Done::Terrain(pos, Box::new(overworld.terrain(&mut scratch, pos)))
+            }
+            Job::Decorate(centre, mut region) => {
+                let written = overworld.decorate(centre, &mut region);
+                Done::Decorated {
+                    centre,
+                    region,
+                    written,
+                }
+            }
+        };
+        if done.send(Request::Generated(result)).is_err() {
             return;
         }
     }
@@ -183,4 +236,94 @@ fn work(
     chunk.prime_heightmaps([true; 4]);
     chunk.dirty = true;
     chunk
+}
+
+/// A freshly generated chunk as carvers see it.
+struct CarvedTerrain<'a, 'b> {
+    carving: &'a mut Carving<'b>,
+}
+
+impl Carvable for CarvedTerrain<'_, '_> {
+    fn block(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.chunk.block(x, y, z)
+    }
+
+    fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        self.chunk.set_block(x, y, z, state);
+    }
+
+    fn opened(&mut self, x: i32, y: i32, z: i32) -> Option<u16> {
+        self.carving.opened(x, y, z)
+    }
+
+    fn top_material(&mut self, x: i32, y: i32, z: i32, under_fluid: bool) -> Option<u16> {
+        self.carving.top_material(self.chunk, x, y, z, under_fluid)
+    }
+}
+
+/// A chunk and its eight neighbours as decoration sees them. Slot
+/// `(dz + 1) * 3 + (dx + 1)` holds the chunk `dx`, `dz` from the centre.
+struct Region<'a> {
+    centre: ChunkPos,
+    chunks: &'a mut [Option<Box<Chunk>>; 9],
+    written: [bool; 9],
+}
+
+impl Region<'_> {
+    /// The slot and chunk-local x and z of a block, if it is in the region.
+    fn locate(&self, x: i32, z: i32) -> Option<(usize, usize, usize)> {
+        let dx = (x >> 4) - self.centre.x;
+        let dz = (z >> 4) - self.centre.z;
+        ((-1..=1).contains(&dx) && (-1..=1).contains(&dz)).then(|| {
+            (
+                ((dz + 1) * 3 + dx + 1) as usize,
+                (x & 15) as usize,
+                (z & 15) as usize,
+            )
+        })
+    }
+}
+
+    fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return BlockState::AIR;
+        }
+        self.locate(x, z)
+            .and_then(|(slot, x, z)| Some(self.chunks[slot].as_ref()?.block(x, y, z)))
+            .unwrap_or(BlockState::AIR)
+    }
+
+    fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
+        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return;
+        }
+        if let Some((slot, x, z)) = self.locate(x, z)
+            && let Some(chunk) = &mut self.chunks[slot]
+        {
+            chunk.set_block(x, y, z, state);
+            self.written[slot] = true;
+        }
+    }
+
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+        let kind = match heightmap {
+            Heightmap::WorldSurface => 0,
+            Heightmap::OceanFloor => 1,
+            Heightmap::MotionBlocking => 2,
+            Heightmap::MotionBlockingNoLeaves => 3,
+        };
+        self.locate(x, z)
+            .and_then(|(slot, x, z)| Some(self.chunks[slot].as_ref()?.height(kind, x, z)))
+            .unwrap_or(MIN_Y)
+    }
+
+    fn noise_biome(&self, x: i32, y: i32, z: i32) -> u16 {
+        let quart_y = (y - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);
+        self.locate(x << 2, z << 2)
+            .and_then(|(slot, block_x, block_z)| {
+                let chunk = self.chunks[slot].as_ref()?;
+                Some(chunk.biome(block_x >> 2, quart_y as usize, block_z >> 2))
+            })
+            .unwrap_or(0)
+    }
 }

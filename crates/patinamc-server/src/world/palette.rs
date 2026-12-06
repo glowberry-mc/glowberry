@@ -405,7 +405,6 @@ pub enum Biomes {
 }
 
 impl Biomes {
-    #[cfg(test)]
     pub fn get(&self, index: usize) -> u16 {
         match self {
             Biomes::Uniform(id) => *id,

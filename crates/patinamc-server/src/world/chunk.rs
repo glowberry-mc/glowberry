@@ -205,6 +205,12 @@ impl Chunk {
         MIN_Y + i32::from(self.heightmaps[kind].get(x, z))
     }
 
+    /// The biome of the 4 by 4 by 4 cell at chunk-local quart `x` and `z`
+    /// and quart `y` counted from the bottom of the world.
+    pub fn biome(&self, x: usize, y: usize, z: usize) -> u16 {
+        self.sections[y >> 2].biomes.get((y & 3) << 4 | z << 2 | x)
+    }
+
     pub fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
         let local_y = (y - MIN_Y) as usize;
         self.sections[local_y >> 4]

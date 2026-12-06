@@ -911,6 +911,7 @@ dependencies = [
  "md-5",
  "patinamc-anvil",
  "patinamc-data",
+ "patinamc-features",
  "patinamc-light",
  "patinamc-nbt",
  "patinamc-protocol",

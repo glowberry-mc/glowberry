@@ -19,10 +19,10 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - `crates/patinamc-data`: its build script turns the generated data into static Rust (block states, registries, tags, packet ids). Static data lives in rodata, not on the heap.
 - `crates/patinamc-protocol`: wire format. Framing and compression, primitives, network NBT, text components, packets. Clientbound packets implement `Clientbound`; serverbound packets decode into one enum per phase.
 - `crates/patinamc-anvil`: region files, chunk compression, the 26.3 chunk NBT model and player files (`players/data/<uuid>.dat`), with no server dependencies. Unmodelled NBT is kept so saving is lossless.
-- `crates/patinamc-server`: the `patinamc` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks, `world/io.rs` is the chunk IO thread and `world/generation.rs` its worldgen threads.
+- `crates/patinamc-server`: the `patinamc` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks, `world/io.rs` is the chunk IO thread, `world/pipeline.rs` steps new chunks through terrain and features, and `world/generation.rs` runs those jobs on its worldgen threads.
 - `docs/memory.md`: the memory layout design. Read it before changing world storage.
 - `tools/azbot`: an Azalea bot used as a strict test client. Not a workspace member: Azalea needs nightly.
-- `tools/*-harness`, `tools/spawn-probe`: our own Java that runs Mojang's classes as a black box to dump reference values. Each has a README. Their output never goes in the repository.
+- `tools/*-harness`, `tools/spawn-probe`, `tools/feature-probe`: our own Java that runs Mojang's classes as a black box to dump reference values. Each has a README. Their output never goes in the repository.
 
 ## Design rules
 

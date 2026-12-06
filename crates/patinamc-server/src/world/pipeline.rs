@@ -1,0 +1,295 @@
+//! Generating chunks in stages, on the chunk IO thread.
+//!
+//! Vanilla 26.3 generates a chunk's terrain (noise, surface and carvers) on
+//! its own, but its features write into the eight neighbours, so a chunk can
+//! only be decorated once its neighbours have terrain, and is only finished
+//! once its neighbours are decorated too: after that nothing writes into it
+//! again. `tools/feature-probe pyramid` shows those dependencies.
+//!
+//! The pipeline works towards the chunks the game asked for, in the order
+//! asked. Terrain and decoration run as jobs on the worldgen pool; a
+//! decoration job borrows all nine chunks it may touch, so two jobs never
+//! share a chunk. A finished chunk goes to the game and leaves the pipeline.
+//!
+//! Partial chunks are kept only while some wanted chunk still needs them.
+//! Then one that nothing has written into since its terrain was made is
+//! dropped, since terrain is cheap to make again and comes out the same.
+//! The others are saved as vanilla saves them, at status `terrain` or
+//! `features`, and read back if they are needed again, so vanilla can also
+//! carry on generating them.
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    time::{Duration, Instant},
+};
+
+use super::{
+    chunk::{Chunk, ChunkPos},
+    generation::{Done, Job, Pool},
+};
+
+/// How far generation has got with a chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Terrain, surface and carvers.
+    Terrain,
+    /// Its own features placed. Neighbours may still write into it.
+    Decorated,
+}
+
+/// What the world holds for a chunk the pipeline needs.
+pub enum Stored {
+    /// Nothing: it is generated.
+    Absent,
+    /// Finished. It can't be written to any more, so it stands in as air.
+    Full,
+    /// Saved part way through generation.
+    Partial(Box<Chunk>, Stage),
+}
+
+struct Slot {
+    /// `None` while a worker has it.
+    chunk: Option<Box<Chunk>>,
+    stage: Stage,
+    /// Whether a neighbour's features have written into it, so that it
+    /// can't simply be generated again.
+    written: bool,
+}
+
+impl Slot {
+    /// A partial chunk read back from the world. It may hold writes from
+    /// neighbours, so it is saved again rather than dropped.
+    fn stored(chunk: Box<Chunk>, stage: Stage) -> Self {
+        Self {
+            chunk: Some(chunk),
+            stage,
+            written: true,
+        }
+    }
+}
+
+/// How often partial chunks nothing needs any more are let go during a
+/// burst. When the burst ends they all go at once.
+const SWEEP: Duration = Duration::from_secs(1);
+
+pub struct Pipeline {
+    pool: Pool,
+    slots: HashMap<ChunkPos, Slot>,
+    /// Chunks whose terrain is being generated.
+    queued: HashSet<ChunkPos>,
+    /// Finished chunks met as neighbours.
+    finished: HashSet<ChunkPos>,
+    /// What the game asked for and hasn't had yet, oldest first.
+    wanted: VecDeque<ChunkPos>,
+    jobs: usize,
+    last_sweep: Instant,
+}
+
+fn around(pos: ChunkPos, radius: i32) -> impl Iterator<Item = ChunkPos> {
+    (-radius..=radius).flat_map(move |dz| {
+        (-radius..=radius).map(move |dx| ChunkPos {
+            x: pos.x + dx,
+            z: pos.z + dz,
+        })
+    })
+}
+
+impl Pipeline {
+    pub fn new(pool: Pool) -> Self {
+        Self {
+            pool,
+            slots: HashMap::new(),
+            queued: HashSet::new(),
+            finished: HashSet::new(),
+            wanted: VecDeque::new(),
+            jobs: 0,
+            last_sweep: Instant::now(),
+        }
+    }
+
+    /// Forgets what the game asked for, so the pipeline goes idle once the
+    /// jobs under way are back.
+    pub fn abandon(&mut self) {
+        self.wanted.clear();
+    }
+
+    /// Whether the pipeline has work under way.
+    pub fn is_busy(&self) -> bool {
+        !self.wanted.is_empty() || self.jobs > 0
+    }
+
+    /// Asks for the finished chunk at `pos`, maybe already partly made.
+    pub fn want(&mut self, pos: ChunkPos, partial: Option<(Box<Chunk>, Stage)>) {
+        if let Some((chunk, stage)) = partial
+            && !self.slots.contains_key(&pos)
+        {
+            self.slots.insert(pos, Slot::stored(chunk, stage));
+        }
+        if !self.wanted.contains(&pos) {
+            self.wanted.push_back(pos);
+        }
+    }
+
+    /// Takes back a finished job.
+    pub fn done(&mut self, done: Done) {
+        self.jobs -= 1;
+        match done {
+            Done::Terrain(pos, chunk) => {
+                self.queued.remove(&pos);
+                let slot = Slot {
+                    chunk: Some(chunk),
+                    stage: Stage::Terrain,
+                    written: false,
+                };
+                self.slots.insert(pos, slot);
+            }
+            Done::Decorated {
+                centre,
+                region,
+                written,
+            } => {
+                for ((pos, chunk), written) in around(centre, 1).zip(*region).zip(written) {
+                    let Some(chunk) = chunk else { continue };
+                    let slot = self
+                        .slots
+                        .get_mut(&pos)
+                        .expect("a lent chunk keeps its slot");
+                    slot.chunk = Some(chunk);
+                    slot.written |= written && pos != centre;
+                    if pos == centre {
+                        slot.stage = Stage::Decorated;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Starts whatever work the wanted chunks are waiting for, and returns
+    /// the ones that are finished. `stored` says what the world holds for
+    /// a chunk.
+    pub fn pump(
+        &mut self,
+        stored: &mut impl FnMut(ChunkPos) -> Stored,
+    ) -> Vec<(ChunkPos, Box<Chunk>)> {
+        let mut finished = Vec::new();
+        let mut index = 0;
+        while index < self.wanted.len() {
+            let pos = self.wanted[index];
+            if let Some(chunk) = self.take_if_finished(pos) {
+                finished.push((pos, chunk));
+                self.wanted.remove(index);
+                continue;
+            }
+            for neighbour in around(pos, 1) {
+                self.try_decorate(neighbour, stored);
+            }
+            index += 1;
+        }
+        finished
+    }
+
+    /// The partial chunks to let go of, and whether each must be saved.
+    /// Frees everything once the pipeline is idle, and otherwise, at most
+    /// once a [`SWEEP`], whatever no wanted chunk is near.
+    pub fn sweep(&mut self) -> Vec<(ChunkPos, Box<Chunk>, Stage)> {
+        let idle = !self.is_busy();
+        if !idle && self.last_sweep.elapsed() < SWEEP {
+            return Vec::new();
+        }
+        self.last_sweep = Instant::now();
+        let needed: HashSet<ChunkPos> =
+            self.wanted.iter().flat_map(|&pos| around(pos, 2)).collect();
+        let mut out = Vec::new();
+        self.slots.retain(|pos, slot| {
+            if slot.chunk.is_none() || needed.contains(pos) {
+                return true;
+            }
+            if slot.written || slot.stage == Stage::Decorated {
+                out.push((*pos, slot.chunk.take().expect("checked above"), slot.stage));
+            }
+            false
+        });
+        if idle {
+            self.finished.clear();
+        }
+        out
+    }
+
+    /// The chunk at `pos`, if it and its neighbours are decorated.
+    fn take_if_finished(&mut self, pos: ChunkPos) -> Option<Box<Chunk>> {
+        let ready = around(pos, 1).all(|n| {
+            self.finished.contains(&n)
+                || self
+                    .slots
+                    .get(&n)
+                    .is_some_and(|slot| slot.stage == Stage::Decorated)
+        });
+        if !ready || self.slots.get(&pos)?.chunk.is_none() {
+            return None;
+        }
+        self.slots.remove(&pos)?.chunk
+    }
+
+    /// Decorates `pos` if it needs it and its neighbours are ready, asking
+    /// for their terrain if they aren't.
+    fn try_decorate(&mut self, pos: ChunkPos, stored: &mut impl FnMut(ChunkPos) -> Stored) {
+        if self.finished.contains(&pos) {
+            return;
+        }
+        if let Some(slot) = self.slots.get(&pos)
+            && (slot.stage == Stage::Decorated || slot.chunk.is_none())
+        {
+            return;
+        }
+        let mut ready = true;
+        for neighbour in around(pos, 1) {
+            ready &= self.ensure_terrain(neighbour, stored);
+        }
+        if !ready {
+            return;
+        }
+        let mut region: Box<[Option<Box<Chunk>>; 9]> = Box::default();
+        for (slot, neighbour) in region.iter_mut().zip(around(pos, 1)) {
+            *slot = self
+                .slots
+                .get_mut(&neighbour)
+                .and_then(|slot| slot.chunk.take());
+        }
+        self.jobs += 1;
+        self.pool.submit(Job::Decorate(pos, region));
+    }
+
+    /// Whether the chunk at `pos` has its terrain and is free to lend, or
+    /// is finished. Starts on its terrain if nothing is under way.
+    fn ensure_terrain(
+        &mut self,
+        pos: ChunkPos,
+        stored: &mut impl FnMut(ChunkPos) -> Stored,
+    ) -> bool {
+        if let Some(slot) = self.slots.get(&pos) {
+            return slot.chunk.is_some();
+        }
+        if self.finished.contains(&pos) {
+            return true;
+        }
+        if self.queued.contains(&pos) {
+            return false;
+        }
+        match stored(pos) {
+            Stored::Absent => {
+                self.queued.insert(pos);
+                self.jobs += 1;
+                self.pool.submit(Job::Terrain(pos));
+                false
+            }
+            Stored::Full => {
+                self.finished.insert(pos);
+                true
+            }
+            Stored::Partial(chunk, stage) => {
+                self.slots.insert(pos, Slot::stored(chunk, stage));
+                true
+            }
+        }
+    }
+}

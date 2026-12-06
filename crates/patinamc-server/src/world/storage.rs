@@ -15,6 +15,7 @@ use super::{
         MIN_Y, SECTIONS, Section,
     },
     palette::{Biomes, Blocks, DiskContainer},
+    pipeline::Stage,
 };
 
 const FULL: &str = "minecraft:full";
@@ -41,6 +42,85 @@ impl Retained {
     pub fn is_full(&self) -> bool {
         &*self.status == FULL
     }
+
+    /// Drops saved heightmaps PatinaMC keeps itself, and the worldgen-only
+    /// ones vanilla stops keeping after terrain.
+    fn drop_known_heightmaps(&mut self) {
+        self.heightmaps.retain(|(name, _)| {
+            !HEIGHTMAPS.iter().any(|(known, _)| *known == &**name) && !name.ends_with("_WG")
+        });
+    }
+}
+
+/// The status vanilla saves a chunk at once it reaches `stage`.
+fn stage_status(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Terrain => "minecraft:terrain",
+        Stage::Decorated => "minecraft:features",
+    }
+}
+
+/// How far a loaded chunk's generation got: `None` once it is finished,
+/// an error if it stopped before it had any blocks.
+pub fn generating_stage(chunk: &Chunk) -> Result<Option<Stage>, ()> {
+    let Some(retained) = &chunk.retained else {
+        return Ok(None);
+    };
+    match &*retained.status {
+        FULL => Ok(None),
+        "minecraft:terrain" => Ok(Some(Stage::Terrain)),
+        "minecraft:features"
+        | "minecraft:initialize_light"
+        | "minecraft:light"
+        | "minecraft:spawn" => Ok(Some(Stage::Decorated)),
+        _ => Err(()),
+    }
+}
+
+/// Marks a chunk of PatinaMC's own as part way through generation, as if
+/// it had been saved and read back.
+pub fn mark_generating(chunk: &mut Chunk, stage: Stage) {
+    let retained = chunk.retained.get_or_insert_with(|| {
+        Box::new(Retained {
+            status: FULL.into(),
+            heightmaps: Vec::new(),
+            section_extra: Vec::new(),
+            outside: Vec::new(),
+            extra: new_chunk_extra(),
+        })
+    });
+    retained.status = stage_status(stage).into();
+}
+
+/// Readies a partly generated chunk from disk for generation: its
+/// heightmaps are worked out afresh rather than trusted.
+pub fn take_up(chunk: &mut Chunk) {
+    if let Some(retained) = &mut chunk.retained {
+        retained.drop_known_heightmaps();
+    }
+    chunk.prime_heightmaps([true; 4]);
+}
+
+/// Marks a chunk generation has finished, so it is saved as full.
+pub fn finish_generating(chunk: &mut Chunk) {
+    if let Some(retained) = &mut chunk.retained {
+        retained.status = FULL.into();
+        retained.drop_known_heightmaps();
+    }
+    chunk.dirty = true;
+}
+
+/// As [`save`], for a chunk part way through generation.
+pub fn save_generating(pos: ChunkPos, chunk: &Chunk, stage: Stage, time: i64) -> ChunkData {
+    let mut data = save(pos, chunk, time);
+    data.status = stage_status(stage).into();
+    data.heightmaps
+        .retain(|(name, _)| !HEIGHTMAPS.iter().any(|(known, _)| *known == &**name));
+    for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
+        data.heightmaps
+            .push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
+    }
+    data
 }
 
 fn biomes() -> &'static SyncedRegistry {
