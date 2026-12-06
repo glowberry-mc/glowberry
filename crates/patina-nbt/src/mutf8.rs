@@ -15,11 +15,6 @@
 //!
 //! ## Lone surrogates
 //!
-//! Java strings are arbitrary UTF-16 and can technically hold an unpaired
-//! surrogate, which a Rust `String` cannot represent. Decoding rejects lone
-//! surrogates with [`Error::InvalidMutf8`] rather than substituting U+FFFD so
-//! every decoded string round-trips losslessly and compound keys can never
-//! silently collide.
 
 use crate::Error;
 
@@ -96,24 +91,25 @@ pub fn decode(bytes: &[u8]) -> Result<(String, usize), Error> {
         utf16_len += 1;
 
         if (0xD800..=0xDBFF).contains(&unit) {
-            // High surrogate: must be followed immediately by a low surrogate.
-            if i >= bytes.len() {
-                return Err(Error::InvalidMutf8);
+            if i < bytes.len() {
+                let next_pos = i;
+                let next = next_code_unit(bytes, &mut i)?;
+                if (0xDC00..=0xDFFF).contains(&next) {
+                    utf16_len += 1;
+                    let scalar =
+                        0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(next) - 0xDC00);
+                    out.push(char::from_u32(scalar).expect("valid surrogate pair"));
+                    continue;
+                }
+                // Not a low surrogate: rewind so `next` is decoded on the next
+                // iteration (it might itself start a valid surrogate pair).
+                i = next_pos;
             }
-            let low = next_code_unit(bytes, &mut i)?;
-            utf16_len += 1;
-            if !(0xDC00..=0xDFFF).contains(&low) {
-                return Err(Error::InvalidMutf8);
-            }
-            let scalar = 0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(low) - 0xDC00);
-            let ch = char::from_u32(scalar).ok_or(Error::InvalidMutf8)?;
-            out.push(ch);
+            out.push(char::REPLACEMENT_CHARACTER);
         } else if (0xDC00..=0xDFFF).contains(&unit) {
-            // Unpaired low surrogate.
-            return Err(Error::InvalidMutf8);
+            out.push(char::REPLACEMENT_CHARACTER);
         } else {
-            let ch = char::from_u32(u32::from(unit)).ok_or(Error::InvalidMutf8)?;
-            out.push(ch);
+            out.push(char::from_u32(u32::from(unit)).expect("non-surrogate BMP scalar"));
         }
     }
 

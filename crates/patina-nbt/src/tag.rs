@@ -1,6 +1,13 @@
+use std::collections::HashMap;
+
 use bytes::BufMut;
 
+use crate::io::write_network_buf_infallible;
 use crate::{Error, write_network_buf};
+
+/// Above this many mismatched entries in `Compound::eq`, switch from a linear
+/// scan to a temporary hash map so large comparisons stay O(n).
+const COMPOUND_EQ_LINEAR_LIMIT: usize = 32;
 
 /// The 12 non-End NBT tag kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,7 +57,10 @@ impl TagKind {
 /// `Box<[T]>`) and nested compounds are boxed so `size_of::<Tag>()` stays at
 /// 24 bytes on 64 bit targets (with `Option<Tag>` also 24 bytes) and empty
 /// strings, lists or arrays do not allocate.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Equality matches vanilla's tag records: any two `NaN` floats or doubles
+/// compare equal, while `-0.0` and `+0.0` compare distinct.
+#[derive(Clone, Debug)]
 pub enum Tag {
     Byte(i8),
     Short(i16),
@@ -116,12 +126,8 @@ impl Tag {
 
     /// Writes this tag as a nameless network root into `out`.
     ///
-    /// Panics if a string exceeds 65,535 modified UTF-8 bytes or a collection
-    /// exceeds `i32::MAX` elements. Use [`Self::try_write_network`] or
-    /// [`crate::write_network`] for fallible encoding.
     pub fn write_network(&self, out: &mut impl BufMut) {
-        self.try_write_network(out)
-            .expect("NBT tag failed to encode to network buffer");
+        write_network_buf_infallible(out, self);
     }
 
     /// Writes this tag as a nameless network root into `out`, returning an
@@ -134,45 +140,74 @@ impl Tag {
     pub fn as_byte(&self) -> Option<i8> {
         match self {
             Self::Byte(v) => Some(*v),
+            Self::Short(v) => Some(*v as i8),
+            Self::Int(v) => Some(*v as i8),
+            Self::Long(v) => Some(*v as i8),
+            Self::Float(v) => Some((v.floor() as i32) as i8),
+            Self::Double(v) => Some((v.floor() as i32) as i8),
             _ => None,
         }
     }
 
-    /// Interprets a `TAG_Byte` as a boolean (`v != 0`), matching vanilla.
     pub fn as_bool(&self) -> Option<bool> {
         self.as_byte().map(|v| v != 0)
     }
 
     pub fn as_short(&self) -> Option<i16> {
         match self {
+            Self::Byte(v) => Some(i16::from(*v)),
             Self::Short(v) => Some(*v),
+            Self::Int(v) => Some(*v as i16),
+            Self::Long(v) => Some(*v as i16),
+            Self::Float(v) => Some((v.floor() as i32) as i16),
+            Self::Double(v) => Some((v.floor() as i32) as i16),
             _ => None,
         }
     }
 
     pub fn as_int(&self) -> Option<i32> {
         match self {
+            Self::Byte(v) => Some(i32::from(*v)),
+            Self::Short(v) => Some(i32::from(*v)),
             Self::Int(v) => Some(*v),
+            Self::Long(v) => Some(*v as i32),
+            Self::Float(v) => Some(v.floor() as i32),
+            Self::Double(v) => Some(v.floor() as i32),
             _ => None,
         }
     }
 
     pub fn as_long(&self) -> Option<i64> {
         match self {
+            Self::Byte(v) => Some(i64::from(*v)),
+            Self::Short(v) => Some(i64::from(*v)),
+            Self::Int(v) => Some(i64::from(*v)),
             Self::Long(v) => Some(*v),
+            Self::Float(v) => Some(*v as i64),
+            Self::Double(v) => Some(v.floor() as i64),
             _ => None,
         }
     }
 
     pub fn as_float(&self) -> Option<f32> {
         match self {
+            Self::Byte(v) => Some(f32::from(*v)),
+            Self::Short(v) => Some(f32::from(*v)),
+            Self::Int(v) => Some(*v as f32),
+            Self::Long(v) => Some(*v as f32),
             Self::Float(v) => Some(*v),
+            Self::Double(v) => Some(*v as f32),
             _ => None,
         }
     }
 
     pub fn as_double(&self) -> Option<f64> {
         match self {
+            Self::Byte(v) => Some(f64::from(*v)),
+            Self::Short(v) => Some(f64::from(*v)),
+            Self::Int(v) => Some(f64::from(*v)),
+            Self::Long(v) => Some(*v as f64),
+            Self::Float(v) => Some(f64::from(*v)),
             Self::Double(v) => Some(*v),
             _ => None,
         }
@@ -248,6 +283,34 @@ impl Tag {
         }
     }
 }
+
+impl PartialEq for Tag {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Byte(a), Self::Byte(b)) => a == b,
+            (Self::Short(a), Self::Short(b)) => a == b,
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::Long(a), Self::Long(b)) => a == b,
+            // Match Java record equality (Float.compare / Double.compare == 0):
+            // all NaN bit patterns compare equal, and -0.0 != +0.0.
+            (Self::Float(a), Self::Float(b)) => {
+                (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
+            }
+            (Self::Double(a), Self::Double(b)) => {
+                (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
+            }
+            (Self::ByteArray(a), Self::ByteArray(b)) => a == b,
+            (Self::String(a), Self::String(b)) => a == b,
+            (Self::List(a), Self::List(b)) => a == b,
+            (Self::Compound(a), Self::Compound(b)) => a == b,
+            (Self::IntArray(a), Self::IntArray(b)) => a == b,
+            (Self::LongArray(a), Self::LongArray(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Tag {}
 
 impl From<bool> for Tag {
     fn from(v: bool) -> Self {
@@ -625,13 +688,46 @@ impl Drop for Compound {
 
 impl PartialEq for Compound {
     fn eq(&self, other: &Self) -> bool {
-        self.entries.len() == other.entries.len()
-            && self
-                .entries
+        if self.entries.len() != other.entries.len() {
+            return false;
+        }
+        // Fast path: match any shared key-ordered prefix without allocating.
+        let mut mismatch = None;
+        for (idx, ((sk, sv), (ok, ov))) in self.entries.iter().zip(&other.entries).enumerate() {
+            if sk != ok {
+                mismatch = Some(idx);
+                break;
+            }
+            if sv != ov {
+                return false;
+            }
+        }
+        let Some(start) = mismatch else {
+            return true;
+        };
+
+        // Keys are unique within each compound, so entries in `0..start` cannot
+        // match anything in `start..`.
+        let self_rem = &self.entries[start..];
+        let other_rem = &other.entries[start..];
+        if self_rem.len() <= COMPOUND_EQ_LINEAR_LIMIT {
+            self_rem.iter().all(|(k, v)| {
+                other_rem
+                    .iter()
+                    .find(|(ok, _)| ok == k)
+                    .is_some_and(|(_, ov)| ov == v)
+            })
+        } else {
+            let other_map: HashMap<&str, &Tag> =
+                other_rem.iter().map(|(k, v)| (k.as_ref(), v)).collect();
+            self_rem
                 .iter()
-                .all(|(k, v)| other.get(k).is_some_and(|ov| ov == v))
+                .all(|(k, v)| other_map.get(k.as_ref()).is_some_and(|ov| *ov == v))
+        }
     }
 }
+
+impl Eq for Compound {}
 
 impl<K: Into<Box<str>>, V: Into<Tag>> FromIterator<(K, V)> for Compound {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {

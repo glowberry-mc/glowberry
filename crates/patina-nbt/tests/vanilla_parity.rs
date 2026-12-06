@@ -2,11 +2,12 @@ use std::mem::size_of;
 
 use patina_nbt::{
     Accounter, Compound, Error, Limits, Tag, TagKind, mutf8, read_disk, read_disk_compound,
-    read_disk_gzip, read_disk_slice, read_disk_with_accounter, read_disk_zlib, read_file,
-    read_gzip_file, read_network, read_network_optional, read_network_optional_slice,
-    read_network_slice, read_network_with_accounter, read_zlib_file, to_disk_bytes,
-    to_network_bytes, write_disk, write_disk_gzip, write_disk_zlib, write_file, write_gzip_file,
-    write_network_optional, write_zlib_file,
+    read_disk_compound_slice, read_disk_gzip, read_disk_optional, read_disk_optional_slice,
+    read_disk_slice, read_disk_with_accounter, read_disk_zlib, read_file, read_gzip_file,
+    read_network, read_network_optional, read_network_optional_slice, read_network_slice,
+    read_network_with_accounter, read_zlib_file, to_disk_bytes, to_network_bytes, write_disk,
+    write_disk_gzip, write_disk_zlib, write_file, write_gzip_file, write_network_optional,
+    write_zlib_file,
 };
 
 #[cfg(target_pointer_width = "64")]
@@ -349,27 +350,59 @@ fn mutf8_edge_cases_and_boundaries() {
         Err(Error::StringTooLong(65_536))
     ));
 
-    // Lone surrogates and standard 4 byte UTF-8 are rejected.
-    assert!(matches!(
-        mutf8::decode(&[0xED, 0xA0, 0x80]), // lone high surrogate U+D800
-        Err(Error::InvalidMutf8)
-    ));
-    assert!(matches!(
-        mutf8::decode(&[0xED, 0xA0, 0x80, b'x']), // high surrogate + ASCII
-        Err(Error::InvalidMutf8)
-    ));
-    assert!(matches!(
-        mutf8::decode(&[0xED, 0xB0, 0x80]), // lone low surrogate U+DC00
-        Err(Error::InvalidMutf8)
-    ));
-    assert!(matches!(
-        mutf8::decode(&[0xF0, 0x9F, 0x98, 0x80]), // 4 byte UTF-8 emoji
-        Err(Error::InvalidMutf8)
-    ));
-    assert!(matches!(
-        mutf8::decode(&[0xC3]), // truncated 2 byte sequence
-        Err(Error::InvalidMutf8)
-    ));
+    assert_eq!(
+        mutf8::decode(&[0xED, 0xA0, 0x80]).unwrap(), // lone high surrogate U+D800
+        ("\u{FFFD}".to_owned(), 1)
+    );
+    assert_eq!(
+        mutf8::decode(&[0xED, 0xA0, 0x80, b'x']).unwrap(), // high surrogate + ASCII
+        ("\u{FFFD}x".to_owned(), 2)
+    );
+    assert_eq!(
+        mutf8::decode(&[0xED, 0xA0, 0x80, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]).unwrap(),
+        ("\u{FFFD}😀".to_owned(), 3)
+    );
+    assert_eq!(
+        mutf8::decode(&[0xED, 0xB0, 0x80]).unwrap(), // lone low surrogate U+DC00
+        ("\u{FFFD}".to_owned(), 1)
+    );
+
+    // Overlong 2 and 3 byte sequences match Java's DataInputStream.readUTF.
+    assert_eq!(mutf8::decode(&[0xC0, 0x80]).unwrap(), ("\0".to_owned(), 1));
+    assert_eq!(
+        mutf8::decode(&[0xC0, 0x81]).unwrap(),
+        ("\u{0001}".to_owned(), 1)
+    );
+    assert_eq!(
+        mutf8::decode(&[0xE0, 0x80, 0x80]).unwrap(),
+        ("\0".to_owned(), 1)
+    );
+
+    // Standard 4 byte UTF-8, bare/bad continuation bytes and truncated sequences fail.
+    for bad in [
+        &[0xF0, 0x9F, 0x98, 0x80][..], // 4 byte UTF-8 emoji
+        &[0x80][..],                   // bare continuation byte
+        &[0xC3, 0x20][..],             // bad 2 byte continuation
+        &[0xE4, 0x20, 0x80][..],       // bad 3 byte continuation (first)
+        &[0xE4, 0x80, 0x20][..],       // bad 3 byte continuation (second)
+        &[0xC3][..],                   // truncated 2 byte sequence
+        &[0xE4, 0x80][..],             // truncated 3 byte sequence
+    ] {
+        assert!(matches!(mutf8::decode(bad), Err(Error::InvalidMutf8)));
+    }
+
+    let lone_surrogate_net: &[u8] = &[0x08, 0x00, 0x04, 0xED, 0xA0, 0x80, b'x'];
+    let mut acc = Accounter::new(Limits::network());
+    let decoded = read_network_with_accounter(lone_surrogate_net, &mut acc).unwrap();
+    assert_eq!(decoded, Tag::string("\u{FFFD}x"));
+    assert_eq!(acc.used(), 40);
+
+    let lone_surrogate_disk: &[u8] = &[0x08, 0x00, 0x00, 0x00, 0x03, 0xED, 0xB0, 0x80];
+    let mut acc = Accounter::new(Limits::unlimited());
+    let (name, decoded) = read_disk_with_accounter(lone_surrogate_disk, &mut acc).unwrap();
+    assert_eq!(name, "");
+    assert_eq!(decoded, Tag::string("\u{FFFD}"));
+    assert_eq!(acc.used(), 38);
 }
 
 #[test]
@@ -546,13 +579,12 @@ fn round_trips_disk_network_gzip_zlib_and_files() {
     let mut disk_buf = Vec::new();
     write_disk(&mut disk_buf, "Level", &tag).unwrap();
     let mut slice = disk_buf.as_slice();
-    let (name, parsed) = read_disk_slice(&mut slice, Limits::uncompressed()).unwrap();
+    let (name, parsed) = read_disk_slice(&mut slice, Limits::unlimited()).unwrap();
     assert_eq!(name, "Level");
     assert_eq!(parsed, tag);
     assert!(slice.is_empty());
 
-    let (name, compound) = read_disk_compound(&disk_buf[..], Limits::uncompressed()).unwrap();
-    assert_eq!(name, "Level");
+    let compound = read_disk_compound(&disk_buf[..], Limits::unlimited()).unwrap();
     assert_eq!(Tag::compound(compound), tag);
 
     // Non-compound root rejected by read_disk_compound.
@@ -591,7 +623,7 @@ fn round_trips_disk_network_gzip_zlib_and_files() {
     write_disk_gzip(&mut gz, "Data", &tag).unwrap();
     assert_eq!(&gz[..2], &[0x1F, 0x8B]); // gzip magic
     assert_eq!(
-        read_disk_gzip(&gz[..], Limits::uncompressed()).unwrap(),
+        read_disk_gzip(&gz[..], Limits::level_data()).unwrap(),
         ("Data".to_owned(), tag.clone())
     );
 
@@ -599,7 +631,7 @@ fn round_trips_disk_network_gzip_zlib_and_files() {
     let mut zl = Vec::new();
     write_disk_zlib(&mut zl, "", &tag).unwrap();
     assert_eq!(
-        read_disk_zlib(&zl[..], Limits::uncompressed()).unwrap(),
+        read_disk_zlib(&zl[..], Limits::unlimited()).unwrap(),
         (String::new(), tag.clone())
     );
 
@@ -615,15 +647,15 @@ fn round_trips_disk_network_gzip_zlib_and_files() {
     write_zlib_file(&zl_path, "chunk", &tag).unwrap();
 
     assert_eq!(
-        read_file(&raw_path, Limits::uncompressed()).unwrap(),
+        read_file(&raw_path, Limits::unlimited()).unwrap(),
         ("raw".to_owned(), tag.clone())
     );
     assert_eq!(
-        read_gzip_file(&gz_path, Limits::uncompressed()).unwrap(),
+        read_gzip_file(&gz_path, Limits::level_data()).unwrap(),
         (String::new(), tag.clone())
     );
     assert_eq!(
-        read_zlib_file(&zl_path, Limits::uncompressed()).unwrap(),
+        read_zlib_file(&zl_path, Limits::unlimited()).unwrap(),
         ("chunk".to_owned(), tag)
     );
 
@@ -699,4 +731,375 @@ fn typed_compound_accessors() {
     assert_eq!(compound.str("missing"), None);
     assert!(compound.compound_list("mixed").is_none());
     assert!(compound.int_list("mixed").is_none());
+}
+
+#[test]
+fn infallible_network_write_never_panics_on_oversized_strings() {
+    // 32,767 three-byte BMP chars pass a UTF-16 length check (like ChatCommand)
+    // yet encode to 98,301 MUTF-8 bytes, exceeding the 65,535 byte NBT limit.
+    let huge_cjk = "中".repeat(32_767);
+    assert_eq!(mutf8::encoded_len(&huge_cjk), 98_301);
+
+    let tag = Tag::compound(
+        Compound::new()
+            .with("text", huge_cjk.as_str())
+            .with(huge_cjk.as_str(), 7_i32),
+    );
+
+    // Strict fallible APIs still report StringTooLong.
+    assert!(matches!(
+        to_network_bytes(&tag),
+        Err(Error::StringTooLong(98_301))
+    ));
+    let mut strict_buf = Vec::new();
+    assert!(matches!(
+        tag.try_write_network(&mut strict_buf),
+        Err(Error::StringTooLong(98_301))
+    ));
+
+    // Infallible Tag::write_network never panics and produces valid NBT using
+    // empty-string fallback for oversized strings.
+    let mut wire = Vec::new();
+    tag.write_network(&mut wire);
+    let parsed = read_network(&wire[..], Limits::network()).unwrap();
+    let expected = Tag::compound(Compound::new().with("text", "").with("", 7_i32));
+    assert_eq!(parsed, expected);
+}
+
+#[test]
+fn disk_string_fallback_and_atomic_file_writers() {
+    let over = "a".repeat(65_536);
+    let big = Tag::compound(
+        Compound::new()
+            .with(over.as_str(), 7_i32)
+            .with("v", over.as_str()),
+    );
+    let expected_java: &[u8] = &[
+        0x0A, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x08, 0x00, 0x01, 0x76, 0x00,
+        0x00, 0x00,
+    ];
+    assert_eq!(to_disk_bytes("", &big).unwrap(), expected_java);
+
+    // File writers overwrite atomically, leave no temp files behind, and
+    // succeed with oversized strings via the same disk fallback.
+    let dir = std::env::temp_dir().join(format!("patina-nbt-atomic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let raw_path = dir.join("raw.nbt");
+    let gz_path = dir.join("level.dat");
+    let zl_path = dir.join("chunk.zlib");
+
+    for path in [&raw_path, &gz_path, &zl_path] {
+        std::fs::write(path, b"previous-contents").unwrap();
+    }
+
+    write_file(&raw_path, "", &big).unwrap();
+    write_gzip_file(&gz_path, "", &big).unwrap();
+    write_zlib_file(&zl_path, "", &big).unwrap();
+
+    assert_eq!(std::fs::read(&raw_path).unwrap(), expected_java);
+    let expected_loaded = Tag::compound(Compound::new().with("", 7_i32).with("v", ""));
+    assert_eq!(
+        read_gzip_file(&gz_path, Limits::level_data()).unwrap(),
+        (String::new(), expected_loaded.clone())
+    );
+    assert_eq!(
+        read_zlib_file(&zl_path, Limits::unlimited()).unwrap(),
+        (String::new(), expected_loaded)
+    );
+    // Only the three target files exist (no stray temporary files).
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+
+    // Writing to a directory fails cleanly without leaving temporary files.
+    let subdir = dir.join("dir_target");
+    std::fs::create_dir(&subdir).unwrap();
+    assert!(matches!(write_file(&subdir, "", &big), Err(Error::Io(_))));
+    assert!(matches!(
+        write_gzip_file(&subdir, "", &big),
+        Err(Error::Io(_))
+    ));
+    assert!(matches!(
+        write_zlib_file(&subdir, "", &big),
+        Err(Error::Io(_))
+    ));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn truncated_nested_lists_fail_without_over_reserving() {
+    // 256 nested lists each claiming 4,096 list elements, immediately truncated.
+    let mut truncated = vec![9_u8];
+    for _ in 0..256 {
+        truncated.push(9);
+        truncated.extend_from_slice(&4096_i32.to_be_bytes());
+    }
+    let mut slice = truncated.as_slice();
+    assert!(matches!(
+        read_network_slice(&mut slice, Limits::unlimited()),
+        Err(Error::UnexpectedEof)
+    ));
+    assert!(matches!(
+        read_network(&truncated[..], Limits::network()),
+        Err(Error::QuotaExceeded { .. })
+    ));
+}
+
+#[test]
+fn large_compound_equality_is_order_independent_and_handles_deep_trees() {
+    let mut a = Compound::new();
+    let mut b = Compound::new();
+    for i in 0..2_000_i32 {
+        a.insert(format!("k{i:04}"), i);
+    }
+    for i in (0..2_000_i32).rev() {
+        b.insert(format!("k{i:04}"), i);
+    }
+    assert_eq!(a, b);
+
+    // Shared prefix followed by reordered tail.
+    let mut c = Compound::new();
+    for i in 0..500_i32 {
+        c.insert(format!("k{i:04}"), i);
+    }
+    for i in (500..2_000_i32).rev() {
+        c.insert(format!("k{i:04}"), i);
+    }
+    assert_eq!(a, c);
+
+    // Single differing value in a large reordered compound.
+    b.insert("k1234", -1_i32);
+    assert_ne!(a, b);
+
+    // Deeply nested compound equality (512 deep).
+    let mut deep_a = Tag::Int(42);
+    let mut deep_b = Tag::Int(42);
+    for _ in 0..512 {
+        deep_a = Tag::compound(Compound::new().with("n", deep_a));
+        deep_b = Tag::compound(Compound::new().with("n", deep_b));
+    }
+    assert_eq!(deep_a, deep_b);
+}
+
+#[test]
+fn disk_root_name_skipping_and_standalone_end_root() {
+    let bad_root: &[u8] = &[
+        10, 0, 3, 0xFF, 0xFE, 0xF0, // TAG_Compound + 3 invalid root name bytes
+        1, 0, 1, b'x', 5, // TAG_Byte "x" = 5
+        0, // TAG_End
+    ];
+    let expected = Compound::new().with("x", 5_i8);
+    assert_eq!(
+        read_disk_compound(bad_root, Limits::unlimited()).unwrap(),
+        expected
+    );
+    let mut slice = bad_root;
+    assert_eq!(
+        read_disk_compound_slice(&mut slice, Limits::unlimited()).unwrap(),
+        expected
+    );
+    assert!(slice.is_empty());
+
+    assert_eq!(
+        read_disk_optional(&[0_u8][..], Limits::unlimited()).unwrap(),
+        None
+    );
+    let mut end_slice: &[u8] = &[0_u8, 0xBB];
+    assert_eq!(
+        read_disk_optional_slice(&mut end_slice, Limits::unlimited()).unwrap(),
+        None
+    );
+    assert_eq!(end_slice, &[0xBB]);
+    assert!(matches!(
+        read_disk(&[0_u8][..], Limits::unlimited()),
+        Err(Error::UnexpectedEndTag)
+    ));
+    assert!(matches!(
+        read_disk_compound(&[0_u8][..], Limits::unlimited()),
+        Err(Error::UnexpectedEndTag)
+    ));
+}
+
+#[test]
+fn numeric_accessors_match_vanilla_26_3_coercions() {
+    type Case = (Tag, i8, i16, i32, i64, f32, f64, bool);
+    let cases: Vec<Case> = vec![
+        (Tag::Byte(-1), -1, -1, -1, -1, -1.0, -1.0, true),
+        (Tag::Short(300), 44, 300, 300, 300, 300.0, 300.0, true),
+        (Tag::Int(1), 1, 1, 1, 1, 1.0, 1.0, true),
+        (Tag::Int(256), 0, 256, 256, 256, 256.0, 256.0, false),
+        (
+            Tag::Int(70_000),
+            112,
+            4464,
+            70_000,
+            70_000,
+            70_000.0,
+            70_000.0,
+            true,
+        ),
+        (
+            Tag::Long(0x1_0001_0100),
+            0,
+            256,
+            65_792,
+            0x1_0001_0100,
+            4_295_033_088_i64 as f32,
+            4_295_033_088.0,
+            false,
+        ),
+        (Tag::Float(-1.5), -2, -2, -2, -1, -1.5, -1.5, true),
+        (Tag::Float(0.5), 0, 0, 0, 0, 0.5, 0.5, false),
+        (Tag::Float(-0.5), -1, -1, -1, 0, -0.5, -0.5, true),
+        (
+            Tag::Float(1e20_f32),
+            -1,
+            -1,
+            i32::MAX,
+            i64::MAX,
+            1e20_f32,
+            f64::from(1e20_f32),
+            true,
+        ),
+        (Tag::Double(-1.5), -2, -2, -2, -2, -1.5, -1.5, true),
+        (
+            Tag::Double(1e30),
+            -1,
+            -1,
+            i32::MAX,
+            i64::MAX,
+            1e30_f64 as f32,
+            1e30,
+            true,
+        ),
+        (
+            Tag::Double(-1e30),
+            0,
+            0,
+            i32::MIN,
+            i64::MIN,
+            (-1e30_f64) as f32,
+            -1e30,
+            false,
+        ),
+    ];
+
+    for (tag, b, s, i, l, f, d, flag) in cases {
+        assert_eq!(tag.as_byte(), Some(b), "as_byte for {tag:?}");
+        assert_eq!(tag.as_short(), Some(s), "as_short for {tag:?}");
+        assert_eq!(tag.as_int(), Some(i), "as_int for {tag:?}");
+        assert_eq!(tag.as_long(), Some(l), "as_long for {tag:?}");
+        assert_eq!(tag.as_float(), Some(f), "as_float for {tag:?}");
+        assert_eq!(tag.as_double(), Some(d), "as_double for {tag:?}");
+        assert_eq!(tag.as_bool(), Some(flag), "as_bool for {tag:?}");
+
+        let comp = Compound::new().with("n", tag);
+        assert_eq!(comp.byte("n"), Some(b));
+        assert_eq!(comp.short("n"), Some(s));
+        assert_eq!(comp.int("n"), Some(i));
+        assert_eq!(comp.long("n"), Some(l));
+        assert_eq!(comp.float("n"), Some(f));
+        assert_eq!(comp.double("n"), Some(d));
+        assert_eq!(comp.bool("n"), Some(flag));
+    }
+
+    // NaN numeric coercions.
+    for nan_tag in [Tag::Float(f32::NAN), Tag::Double(f64::NAN)] {
+        assert_eq!(nan_tag.as_byte(), Some(0));
+        assert_eq!(nan_tag.as_short(), Some(0));
+        assert_eq!(nan_tag.as_int(), Some(0));
+        assert_eq!(nan_tag.as_long(), Some(0));
+        assert_eq!(nan_tag.as_bool(), Some(false));
+        assert!(nan_tag.as_float().unwrap().is_nan());
+        assert!(nan_tag.as_double().unwrap().is_nan());
+    }
+
+    // Non-numeric tags still return None for every numeric accessor.
+    for non_num in [
+        Tag::string("1"),
+        Tag::byte_array(vec![1]),
+        Tag::int_array(vec![1]),
+        Tag::long_array(vec![1]),
+        Tag::list(vec![Tag::Int(1)]),
+        Tag::compound(Compound::new()),
+    ] {
+        assert_eq!(non_num.as_byte(), None);
+        assert_eq!(non_num.as_bool(), None);
+        assert_eq!(non_num.as_short(), None);
+        assert_eq!(non_num.as_int(), None);
+        assert_eq!(non_num.as_long(), None);
+        assert_eq!(non_num.as_float(), None);
+        assert_eq!(non_num.as_double(), None);
+    }
+}
+
+#[test]
+fn float_and_double_parity_with_vanilla_26_3() {
+    let neg_zero_f: &[u8] = &[0x05, 0x80, 0x00, 0x00, 0x00];
+    let loaded_f = read_network(neg_zero_f, Limits::network()).unwrap();
+    assert_eq!(loaded_f.as_float().unwrap().to_bits(), 0x0000_0000);
+    assert_eq!(loaded_f, Tag::Float(0.0));
+
+    let neg_zero_d: &[u8] = &[0x06, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    let loaded_d = read_network(neg_zero_d, Limits::network()).unwrap();
+    assert_eq!(
+        loaded_d.as_double().unwrap().to_bits(),
+        0x0000_0000_0000_0000
+    );
+    assert_eq!(loaded_d, Tag::Double(0.0));
+
+    // Writing any NaN emits Java's canonical quiet NaN bits.
+    let weird_nan_f = f32::from_bits(0xFFC0_1234);
+    assert_eq!(
+        to_network_bytes(&Tag::Float(weird_nan_f)).unwrap(),
+        &[0x05, 0x7F, 0xC0, 0x00, 0x00]
+    );
+    let weird_nan_d = f64::from_bits(0xFFF8_0000_1234_5678);
+    assert_eq!(
+        to_network_bytes(&Tag::Double(weird_nan_d)).unwrap(),
+        &[0x06, 0x7F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    );
+
+    // Record equality: any two NaNs are equal, while -0.0 and +0.0 are distinct.
+    assert_eq!(Tag::Float(weird_nan_f), Tag::Float(f32::NAN));
+    assert_eq!(Tag::Double(weird_nan_d), Tag::Double(f64::NAN));
+    assert_ne!(Tag::Float(-0.0), Tag::Float(0.0));
+    assert_ne!(Tag::Double(-0.0), Tag::Double(0.0));
+    assert_eq!(
+        Compound::new()
+            .with("f", weird_nan_f)
+            .with("d", weird_nan_d),
+        Compound::new().with("f", f32::NAN).with("d", f64::NAN)
+    );
+}
+
+#[test]
+fn empty_list_with_unknown_element_type_matches_vanilla() {
+    // Java 26.3 accepts [9, 99, 0, 0, 0, 0], charges 36 bytes, and re-encodes
+    // with TAG_End (0) as the element type.
+    let wire: &[u8] = &[0x09, 99, 0x00, 0x00, 0x00, 0x00];
+    let mut acc = Accounter::new(Limits::network());
+    let parsed = read_network_with_accounter(wire, &mut acc).unwrap();
+    assert_eq!(parsed, Tag::list(Vec::new()));
+    assert_eq!(acc.used(), 36);
+    assert_eq!(
+        to_network_bytes(&parsed).unwrap(),
+        &[0x09, 0x00, 0x00, 0x00, 0x00, 0x00]
+    );
+
+    // Non-empty list with unknown element type still fails.
+    let bad: &[u8] = &[0x09, 99, 0x00, 0x00, 0x00, 0x01];
+    assert!(matches!(
+        read_network(bad, Limits::network()),
+        Err(Error::UnknownTagType(99))
+    ));
+}
+
+#[test]
+fn quota_presets_match_vanilla_26_3() {
+    assert_eq!(Limits::network(), Limits::new(2 * 1024 * 1024, 512));
+    assert_eq!(Limits::level_data(), Limits::new(100 * 1024 * 1024, 512));
+    assert_eq!(Limits::unlimited(), Limits::new(u64::MAX, 512));
 }

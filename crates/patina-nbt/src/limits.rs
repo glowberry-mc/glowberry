@@ -12,7 +12,7 @@ pub struct Limits {
 impl Limits {
     pub const DEFAULT_MAX_DEPTH: usize = 512;
     pub const NETWORK_QUOTA: u64 = 2 * 1024 * 1024;
-    pub const UNCOMPRESSED_QUOTA: u64 = 100 * 1024 * 1024;
+    pub const LEVEL_DATA_QUOTA: u64 = 100 * 1024 * 1024;
 
     pub const fn new(max_bytes: u64, max_depth: usize) -> Self {
         Self {
@@ -21,14 +21,12 @@ impl Limits {
         }
     }
 
-    /// Vanilla's quota for untrusted network NBT: 2 MiB, depth 512.
     pub const fn network() -> Self {
         Self::new(Self::NETWORK_QUOTA, Self::DEFAULT_MAX_DEPTH)
     }
 
-    /// Vanilla's quota for uncompressed disk files such as `level.dat`: 100 MiB, depth 512.
-    pub const fn uncompressed() -> Self {
-        Self::new(Self::UNCOMPRESSED_QUOTA, Self::DEFAULT_MAX_DEPTH)
+    pub const fn level_data() -> Self {
+        Self::new(Self::LEVEL_DATA_QUOTA, Self::DEFAULT_MAX_DEPTH)
     }
 
     pub const fn unlimited() -> Self {
@@ -90,6 +88,11 @@ impl Accounter {
     /// Current container nesting depth.
     pub const fn depth(&self) -> usize {
         self.depth
+    }
+
+    /// Remaining byte budget before hitting `limits.max_bytes`.
+    pub(crate) const fn remaining_bytes(&self) -> u64 {
+        self.limits.max_bytes.saturating_sub(self.used)
     }
 
     pub(crate) fn account_bytes(&mut self, bytes: u64) -> Result<(), Error> {
