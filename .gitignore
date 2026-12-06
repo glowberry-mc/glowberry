@@ -5,3 +5,6 @@
 /run
 # The default world folder
 /world
+/site/.astro/
+/site/dist/
+/site/node_modules/

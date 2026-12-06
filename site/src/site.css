@@ -1,0 +1,15 @@
+:root {
+  color-scheme: dark;
+  --sl-color-black: #000;
+  --sl-color-bg-nav: #000;
+  --sl-color-bg-sidebar: #000;
+  --sl-color-text: #fff;
+  --sl-line-height: 1.55;
+  --sl-sidebar-width: 14rem;
+  --sl-content-width: 49rem;
+}
+
+/* Keep search placeholders static while results load. */
+.pf-skeleton {
+  animation: none !important;
+}

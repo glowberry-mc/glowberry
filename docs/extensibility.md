@@ -226,7 +226,7 @@ Id allocation, fixed by the merge:
 
 Each block owns a contiguous run of states, properties sorted by name with the last varying fastest, as vanilla enumerates them. A tier C port must declare the same properties and values as the Java mod or its state ids will not line up with the client's.
 
-Limits: vanilla uses 35,723 of the 65,536 ids a `u16` holds, leaving 29,813. Direct sections already use 16 bits per entry, because 35,723 is past 32,768, so mod states change no bit width and no packing. Overflow fails the build with a clear message; widening `BlockState` is the separate decision `docs/memory.md` already notes.
+Limits: vanilla uses 35,723 of the 65,536 ids a `u16` holds, leaving 29,813. Direct sections already use 16 bits per entry, because 35,723 is past 32,768, so mod states change no bit width and no packing. Overflow fails the build with a clear message; widening `BlockState` is the separate decision [`docs/memory.md`](memory.md) already notes.
 
 Worlds store blocks and items by name, so ids may differ between builds. A chunk naming a block that no longer exists fails to load and is therefore shown empty and never saved (the standing rule). That is safe but harsh for a removed mod; see the open questions.
 
@@ -390,7 +390,7 @@ Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 7 deliver the mods fold
 
 ## 7. What blocks this today
 
-- **The server is a binary only** (`crates/patinamc-server/Cargo.toml`). `Behaviour`, `BlockWorld` and `Rules` cannot be named from another crate, and there is no API crate for them to live in. Step 1.
+- **The server is a binary only** ([`crates/patinamc-server/Cargo.toml`](../crates/patinamc-server/Cargo.toml)). `Behaviour`, `BlockWorld` and `Rules` cannot be named from another crate, and there is no API crate for them to live in. Step 1.
 - **The crates cannot be fetched.** The workspace is `publish = false` at version 0.1.0 with no declared minimum Rust version, and the repository is private until the worldgen rewrite (issue #11). A generated workspace needs `patinamc-server` and `patinamc-mod-api` from crates.io at the running version. Step 6.
 - **`patinamc` takes no arguments.** It is configured by environment variables only, so `build`, `mod` and `bundle` need a small subcommand layer, and nothing yet knows its own version or build key.
 - **Commands are closed.** `Execute` and `Suggest` are bare `fn` pointers taking `&mut Game` (`commands/mod.rs:22`), requirements are `fn(u8) -> bool` (`:269`), `Builder` and `Dispatcher` are private (`:289`, `:341`), the source is a player index so there is no console (`:156`), and visibility is per level (`:383`). Node names are `&'static str` in the protocol crate (`packets/commands.rs:48`).
