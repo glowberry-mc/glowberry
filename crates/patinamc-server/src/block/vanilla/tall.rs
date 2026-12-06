@@ -51,13 +51,16 @@ fn remove_companion(
     );
 }
 
-fn break_vertical_companion(
+/// Clears the lower half when the upper half is broken without drops, so the
+/// lower one can't drop on its own. Otherwise the neighbour update breaks it
+/// and its loot drops as usual.
+fn break_lower_without_drops(
     level: &mut BlockWorld<'_>,
     pos: BlockPos,
     clicked: BlockState,
     actor: &Actor<'_>,
+    no_drops: bool,
 ) {
-    // In survival the lower half goes through the neighbour break and can drop loot.
         remove_companion(
             level,
             relative(pos, Direction::Down),
@@ -65,6 +68,15 @@ fn break_vertical_companion(
             actor,
         );
     }
+}
+
+/// Whether the held item gets drops from `state`, as survival digging checks.
+fn harvests(actor: &Actor<'_>, state: BlockState) -> bool {
+        || (!actor.main_hand.is_empty()
+            && actor
+                .main_hand
+                .item()
+                .tool()
 }
 
 /// Which side a new door hangs on: the side with more wall, else away from
@@ -149,7 +161,12 @@ pub static DOOR: Behaviour = Behaviour {
     after_place: |level, pos, state| {
         level.set_block(relative(pos, Direction::Up), upper, flags::DEFAULT);
     },
-    before_break: break_vertical_companion,
+    // No vanilla door needs a tool, but one that does drops nothing from
+    // either half when broken without it.
+    before_break: |level, pos, state, actor| {
+        let no_drops = actor.creative || !harvests(actor, state);
+        break_lower_without_drops(level, pos, state, actor, no_drops);
+    },
     ..Behaviour::DEFAULT
 };
 
@@ -186,7 +203,9 @@ pub static DOUBLE_PLANT: Behaviour = Behaviour {
         let upper = set(upper, WATERLOGGED, level.is_water(above));
         level.set_block(above, upper, flags::DEFAULT);
     },
-    before_break: break_vertical_companion,
+    before_break: |level, pos, state, actor| {
+        break_lower_without_drops(level, pos, state, actor, actor.creative);
+    },
     ..Behaviour::DEFAULT
 };
 
@@ -224,9 +243,10 @@ pub static BED: Behaviour = Behaviour {
         let head = set(state, PART, Part::Head);
         level.set_block(relative(pos, other_half(state)), head, flags::DEFAULT);
     },
-    // Breaking the foot clears the head before the neighbour updates.
+    // Only the head has loot, so in survival the neighbour update breaks it
+    // and the bed drops. A creative player clears it first, without drops.
     before_break: |level, pos, state, actor| {
-        if state.get(PART) == Some(Part::Foot) {
+        if actor.creative && state.get(PART) == Some(Part::Foot) {
             remove_companion(
                 level,
                 relative(pos, other_half(state)),

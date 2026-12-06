@@ -587,6 +587,35 @@ fn breaking_the_upper_half_in_survival_can_drop_the_lower_half() {
     }
 }
 
+#[test]
+fn breaking_a_bed_foot_in_survival_drops_the_bed() {
+    let rules = Rules::vanilla();
+    let hand = ItemStack::EMPTY;
+    let actor = Actor {
+        creative: false,
+        ..LOOKING_SOUTH.actor(&hand, &hand)
+    };
+    let dropped = |level: &BlockWorld<'_>, at_pos| {
+        level
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Drops { pos, .. } if *pos == at_pos))
+    };
+
+    // Only a bed's head has loot, so breaking the foot must leave the head to
+    // break, and drop, through the neighbour update.
+    let (foot, head) = (at(0, 0, 0), at(0, 0, 1));
+    let mut store = world(&[
+        (foot, "white_bed[facing=south,part=foot]"),
+        (head, "white_bed[facing=south,part=head]"),
+    ]);
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    assert!(player_break(&mut level, &actor, foot).is_some());
+    assert_eq!(level.block(head), block::AIR);
+    assert!(dropped(&level, head));
+}
+
 /// Compare the state immediately after the pre-break hook and again after
 /// vanilla's full break, so clearing both blocks in a different order fails.
 #[test]
