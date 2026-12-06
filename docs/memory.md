@@ -81,9 +81,9 @@ pub struct BlockStateData {          // 16 B, 35,723 entries = 572 KB
 pub struct Registry<T: 'static> { entries: &'static [T] }
 ```
 
-Property reads and writes are mixed-radix arithmetic on the state's offset within its block, so there are no neighbour tables. `entries` points straight into rodata. Mod content is merged at build time into the same tables, after vanilla's ids, so mods cost no heap either; see `docs/extensibility.md`.
+Property reads and writes are mixed-radix arithmetic on the state's offset within its block, so there are no neighbour tables. `entries` points straight into rodata. Mods in `mods/` are compiled into the server, and their content is merged at build time into the same tables, after vanilla's ids, so mods cost no heap either; see `docs/extensibility.md`.
 
-Identifiers are `&'static str` at the edges (NBT, commands, registry sync) and integer newtypes everywhere else. Mod identifiers are leaked once at registration.
+Identifiers are `&'static str` at the edges (NBT, commands, registry sync) and integer newtypes everywhere else. Mod identifiers are baked like vanilla's; only a data pack's new entries are interned on the heap.
 
 Risk to note now: large modpacks can exceed 65,535 block states. The newtype keeps that a contained change, at the price of 16 KB direct sections.
 
@@ -251,7 +251,7 @@ Savings are against vanilla in the reference scenario.
 | # | Idea | Saved | Complexity | Risk |
 | --- | --- | --- | --- | --- |
 | 1 | Native binary: no GC headroom, metaspace or code cache | 1.5 to 2.5 GB | None, it is the premise | None |
-| 2 | Static data in rodata, arithmetic block state properties | 250 MB or more | Medium, lives in the generator | Mod registration must run before the freeze |
+| 2 | Static data in rodata, arithmetic block state properties | 250 MB or more | Medium, lives in the generator | Changing the mod set means building a server |
 | 3 | Flat chunk layout with uniform sections and vanilla packing | 24 MB | Low | None |
 | 4 | Drop the VD + 1 and VD + 2 rings | 36 MB | Low | Border rule when simulation distance is at or above VD |
 | 5 | Pooled entities, dirty mask, static goal tables | 15 MB, and no allocation churn | High, the largest design surface | Tick and lookup order |

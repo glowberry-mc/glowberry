@@ -3,21 +3,23 @@
 Two ways to extend PatinaMC, how each works, and what they share. This is a design: none of it is built yet. Section 7 lists what in today's code stands in the way.
 
 - **Plugins** react to events and act through a narrow API. They are untrusted, sandboxed, capped and hot reloadable. Vanilla clients connect unchanged.
-- **Mods** add content (blocks, items, entities, worldgen, recipes) and are ports of Java mods. They are trusted Rust, compiled in, and register exactly as vanilla does.
+- **Mods** add content (blocks, items, entities, worldgen, recipes) and are ports of Java mods. They are trusted Rust crates that an admin drops into `mods/`; PatinaMC builds a server with them compiled in, and they register exactly as vanilla does.
 
 ## 1. Recommendations
 
 1. **Plugins run as WASM on Wasmtime, loaded precompiled.** The server links Wasmtime without its compiler; a helper binary compiles `plugins/*.wasm` to a cached `.cwasm` in a child process. Measured cost: about 0.5 MiB of RSS for the runtime and the first plugin, about 20 KiB per further instance, 46 ns per event. Nothing is created when `plugins/` is empty.
 2. **The plugin ABI is plain core WASM**: one export per event, scalar arguments, strings as pointer and length. No component model. wasmi can run the same plugins if the helper binary ever becomes a nuisance.
 3. **Events fire at fixed points on the game thread, and plugin writes are queued.** A handler reads state at once and may cancel; anything it changes is applied after the triggering action has finished, in handler order. Plugins never run inside a vanilla action.
-4. **Mods are Rust crates linked into the binary.** `patinamc-server` becomes a library with `run(mods: &[&Mod])`; the stock binary and any modded distribution are five-line `main`s. No dynamic library ABI, no WASM for mods.
-5. **Mod data goes through the same build-time pipeline as vanilla's.** `cargo xtask datagen` merges each mod's data into `data/generated`, with mod blocks and states numbered after vanilla's. The build script then bakes one set of tables into rodata. Vanilla ids never move, lookups stay a static index, and mods cost no heap for static data.
-6. **Runtime data packs are an overlay on the baked tables**, built at startup only when the world has packs beyond vanilla's. No packs, no heap.
-7. **Three client tiers, one wire view per server.**
+4. **Mods are Rust crates in `mods/`, compiled into the server.** An admin drops a mod in and starts the server. `patinamc` sees that the set of mods has changed, builds a server with them linked in, caches it under a hash of the set and runs it. Calls are native, static data is in rodata, and there is no dynamic library ABI and no WASM for mods. The machine that builds needs a Rust toolchain and Java; a prebuilt bundle covers machines with neither.
+5. **Mods compile against `patinamc-mod-api`, a versioned crate, never against the server.** The server's internals can change in any release without breaking a mod.
+6. **Mod data goes through the same build-time pipeline as vanilla's.** The build merges each mod's data into the generated data, with mod blocks and states numbered after vanilla's, and the build script bakes one set of tables into rodata. Vanilla ids never move, lookups stay a static index, and mods cost no heap for static data.
+7. **Data packs load without a build.** A pack in `mods/` or in the world's `datapacks/` is an overlay on the baked tables, built at startup only when there is a pack beyond the built-in ones. No packs, no heap.
+8. **Compiled mods are trusted native code and the design does not pretend otherwise.** No sandbox. What it offers is pinning: checksums for every mod and dependency, sources recorded in a lockfile, and nothing updating by itself.
+9. **Three client tiers, one wire view per server.**
    - A, data only: vanilla clients, nothing to map.
    - B, server-side content: real blocks and items on the server, each mapped to a vanilla stand-in on the wire (as Polymer does). Vanilla clients, with an optional resource pack.
    - C, client mod required: a Fabric client with the original Java mod. PatinaMC speaks Fabric's registry sync. A server with any tier C mod refuses clients without it, so every client sees the same bytes and broadcasts are still encoded once.
-8. **Shared machinery: one event bus, one command dispatcher, one set of registries.** Mods use them natively; plugins see a narrow, versioned slice.
+10. **Shared machinery: one event bus, one command dispatcher, one set of registries.** Mods use them natively; plugins see a narrow, versioned slice.
 
 ## 2. Plugins
 
@@ -43,7 +45,7 @@ Block events fire for the player's own action only. Neighbour updates, ripples a
 
 ### Ordering and cancellation
 
-- Handlers run in a fixed order: mods in registration order, then plugins by file name. The first cancel stops the dispatch.
+- Handlers run in a fixed order: mods in registration order (dependencies first, then by id), then plugins by file name. The first cancel stops the dispatch.
 - A cancelled action takes the path vanilla already takes when it refuses the action. A cancelled break resends the block (`game.rs:896`), a cancelled place or interact falls through to the resends at `game.rs:965`. No new client-visible behaviour is invented.
 - During a handler, reads (block at, player position, held item, registry lookups) answer at once. Writes go to a queue.
 - The queue is applied when the triggering action has finished or been cancelled, before the next packet or tick phase. To a player, plugin effects look like packets from an invisible client arriving right after the action. Vanilla's own order within an action is untouched, and the borrow checker agrees: the fire site holds no plugin borrow while the world is being mutated.
@@ -87,7 +89,7 @@ Rejected:
 
 - **Luau.** The friendliest language and no compile step, but one language only, ten times the per-plugin memory, a C++ toolchain in the build, and six times the call cost.
 - **wasmi.** The fallback. It loads `.wasm` directly with no helper binary and no `unsafe`, for about 1 MiB more and six times the call cost. The ABI above keeps this door open.
-- **Native.** Free to run, but no sandbox, no memory cap and no sound unload. Trusted native code is what mods are for.
+- **Native.** Free to run, but no sandbox, no memory cap and no sound unload. Trusted native code is what mods are for, and they get it by being compiled in.
 - **The component model.** Typed interfaces for free, but it ties the ABI to Wasmtime and adds weight a dozen imports do not need.
 
 ### Commands and permissions
@@ -103,31 +105,118 @@ Plugin commands join the existing dispatcher, so parsing, suggestions, the clien
 
 ## 3. Mods
 
+### The `mods/` folder
+
+`mods/` sits next to the world. What is in it is the whole mod set: there is no separate list to keep in step.
+
+| Entry | Recognised by | Handling |
+| --- | --- | --- |
+| Mod crate, source | A directory with a `Cargo.toml` that has `[package.metadata.patinamc]` | Compiled in. For mod authors and local changes |
+| Mod crate, packaged | `name-version.pmod`: a gzipped tarball of the same crate, which is what `cargo package` writes | Compiled in. What admins normally install |
+| Data pack | A directory or `.zip` with `pack.mcmeta` at its root | Loaded at startup through the overlay. No build, no toolchain |
+| A Java mod (`.jar`) | Its extension | Refused by name: Java mods need a port |
+| `.build/`, `mods.lock`, `Cargo.lock` | | PatinaMC's own; see below |
+
+Anything else gets a warning and is ignored.
+
+The manifest lives in the crate's own `Cargo.toml`, so there is one file and cargo already owns the name, the version and the API requirement:
+
+```toml
+[package]
+name = "farmers-delight"
+version = "1.2.0"
+
+[dependencies]
+patinamc-mod-api = "1.3"
+
+[package.metadata.patinamc]
+id = "farmersdelight"            # namespace of its content, unique in the folder
+minecraft = "26.3"
+client = "mod"                   # "vanilla" (tier A), "stand-in" (tier B) or "mod" (tier C)
+client-mod = "farmersdelight@1.2" # tier C only: the Java mod a client must have
+depends = { create = ">=0.5" }   # other mods by id, optional
+```
+
+PatinaMC reads this as plain TOML before anything is compiled, so a clash of ids, a missing dependency or a wrong Minecraft or API version is reported by mod name, not as a cargo error. A server's tier is the highest of its mods'.
+
 ### Registration
 
 ```rust
-pub struct Mod {
-    pub id: &'static str,
-    pub register: fn(&mut Registrar<'_>),
-}
+// farmers-delight/src/lib.rs
+pub static MOD: Mod = Mod { id: "farmersdelight", register };
 
+// generated by the build
 fn main() {
-    patinamc_server::run(&[&farmers_delight::MOD]);
+    patinamc_server::run(&[&create::MOD, &farmers_delight::MOD]);
 }
 ```
 
-`Registrar` hands out what vanilla itself registers through: block behaviours and item placement (`Rules`), commands, event handlers, and as they come to exist, entity types and their pools, block entity types, recipe and loot function types, worldgen feature and density function types, tier B client views and tier C payload channels. Vanilla is the first `Mod` in the list. The stock binary lists in-tree mods under `mods/` behind cargo features; an out-of-tree distribution writes its own `main`.
+`patinamc-server` becomes a library with `run(mods)`, and every server binary, stock or modded, is that generated `main`. Mods are listed with dependencies first and then by id, so registration order, event order and id allocation depend only on the set.
+
+`Registrar` hands out what vanilla itself registers through: block behaviours and item placement (`Rules`), commands, event handlers, and as they come to exist, entity types and their pools, block entity types, recipe and loot function types, worldgen feature and density function types, tier B client views and tier C payload channels. Vanilla is the first `Mod` in the list.
 
 Java mods lean on mixins, which have no general equivalent. A port replaces a vanilla block's `Behaviour` with a wrapper, or listens to events, and where neither reaches it adds a hook upstream. Being compiled in is what makes that workable.
 
+### The build
+
+`patinamc build` does the work, and the server runs it at startup when it has to. Everything it writes is under `mods/.build/`, which is safe to delete.
+
+1. **Check.** Parse every manifest; check ids, mod dependencies, Minecraft and API versions, and each archive's checksum against `mods.lock`. Every failure names the mod and stops here.
+2. **Unpack** archives into `.build/src/`.
+3. **Vanilla data.** Run Mojang's data generator into `.build/data/vanilla-<version>`, once per Minecraft version, as `cargo xtask datagen` does today. This downloads the server jar from Mojang and needs Java 25.
+4. **Merge** each mod's `data/` into a copy at `.build/data/<key>`, allocating ids as described below.
+5. **Generate a workspace** in `.build/workspace/`: a `Cargo.toml` that depends on `patinamc-server` at exactly the running version (from crates.io) and on each mod by path, the `main` above, and `mods/Cargo.lock` if there is one.
+6. **Compile**: `cargo build --release` with `PATINAMC_DATA_DIR` pointing at the merged data and one shared target directory, so later builds reuse everything that did not change.
+7. **Install** the result as `.build/bin/patinamc-<key>` and copy the lockfile back. The previous binary is kept, older ones are deleted.
+
+The key is a SHA-256 over the server version, the API version, the target triple and each crate mod's id, version and content hash. Data packs are not in it.
+
+**Startup.** Admins always start the same `patinamc`.
+
+1. No crate mods in `mods/`: run. The stock binary is the build for the empty set, and the check is one directory listing.
+2. Compute the key. If it is the key baked into the running binary, run.
+3. If `.build/bin/patinamc-<key>` exists, replace this process with it (`exec` on Unix; on Windows, a child whose exit code is passed on).
+4. Otherwise log what changed ("added farmersdelight 1.2.0"), build, and go to 3. `PATINAMC_AUTO_BUILD=false` makes this step an error that says to run `patinamc build`, for admins who want builds to be deliberate.
+
+Nothing is swapped in place, so a failed build leaves the last working binary alone, and taking a mod out again starts the binary cached for the smaller set at once.
+
+**Without a toolchain** the server does not start, and never starts without the mod: a world holding that mod's blocks would show those chunks empty. It says what is missing and what to do:
+
+```
+mods/ changed (added farmersdelight 1.2.0) and there is no build for this set.
+Building needs cargo 1.100 or newer and Java 25; cargo was not found on PATH.
+Either install Rust from https://rustup.rs and start again,
+or run `patinamc build` on another machine and copy mods/ across,
+or install a prebuilt bundle for this mod set.
+```
+
+PatinaMC installs neither Rust nor Java itself. Admins who want neither have plugins and data packs, which need no build.
+
+
+| | Time | Notes |
+| --- | --- | --- |
+| First build | 74 s (351 s of CPU) | About 3 minutes on 2 cores, plus downloading some 200 crates and running the data generator (not yet timed) |
+| After the mod set changes | 35 s, plus the mods' own crates | The merged tables are rebuilt and everything that reads them recompiles |
+| A mod's code changes, same data | 21 s, plus that crate | |
+| Cached set | None | One hash of `mods/` at startup |
+
+| | Size |
+| --- | --- |
+| Rust toolchain | 1.7 GB with rustup's default profile |
+| `.build/target` | 480 MB |
+| Each cached binary | 45 MB with line tables |
+| Peak memory while building | 1.1 GiB in the largest compiler process, several running at once |
+
+Allow 3 GB of disk and 2 GiB of free memory. A server that idles at 8.4 MiB may well run on a host that cannot build it; that host should be given a build made elsewhere.
+
 ### Static content: one pipeline
 
-Today `cargo xtask datagen` writes `data/generated` and the `patinamc-data` build script turns it into rodata. Mods join at the first step:
+Today `cargo xtask datagen` writes `data/generated` and the `patinamc-data` build script turns it into rodata. Mods join at the merge (step 4):
 
-- A mod ships `data/` in the generator's own formats: a `blocks.json` fragment, registry entries, `patinamc/block_data.json` rows, item components, and its data pack (tags, recipes, loot tables, worldgen).
-- `cargo xtask datagen --mod <path>` merges the fragments into `data/generated`. `PATINAMC_DATA_DIR` already lets a distribution point somewhere else.
+- A mod ships `data/` in the generator's own formats: a `blocks.json` fragment, registry entries, `patinamc/block_data.json` rows, item components, and its data pack (tags, recipes, loot tables, worldgen). A tier B mod ships its resource pack beside it.
 - The build script bakes one set of tables. `STATES`, `BLOCKS`, tags and property arithmetic need no second code path, and `BlockState::data()` stays a static index.
-- The build script emits the list of merged mod ids. `run` checks it against the `Mod`s it was given and stops with the `datagen` command to run if they differ.
+- The build script also emits the list of merged mod ids, and `run` checks it against the `Mod`s it was given. The generated workspace cannot get this wrong; a hand-built one can.
+- A mod finds its own blocks and items by name while registering, which is a lookup in the baked tables at startup.
 
 Id allocation, fixed by the merge:
 
@@ -141,17 +230,55 @@ Limits: vanilla uses 35,723 of the 65,536 ids a `u16` holds, leaving 29,813. Dir
 
 Worlds store blocks and items by name, so ids may differ between builds. A chunk naming a block that no longer exists fails to load and is therefore shown empty and never saved (the standing rule). That is safe but harsh for a removed mod; see the open questions.
 
-This replaces the plan in `docs/memory.md` to build and leak a combined table at startup. It is cheaper (no heap copy, no startup work) and keeps the "mod registration must run before the freeze" risk out of the picture: the freeze is the compiler.
+Baking beats building and leaking a combined table at startup: no heap copy, no startup work, and no "registration must run before the freeze" risk, because the freeze is the compiler. The price is the build above.
 
-The cost is real: a server admin cannot drop in a mod. Someone builds a distribution. For ports written in Rust that someone already exists, and the same mod list has to be agreed with clients in tier C anyway.
+### Distribution
+
+A mod is published as an ordinary crate. `patinamc mod add` fetches one and writes it into `mods/` as a `.pmod`, so every route ends with the same file in the same folder:
+
+| Source | Install | Pinned by |
+| --- | --- | --- |
+| crates.io | `patinamc mod add farmers-delight` or `farmers-delight@1.2.0` | Version and checksum |
+| Git | `patinamc mod add --git <url> --rev <commit>` | Commit and checksum |
+| Archive | Download a `.pmod` from anywhere and drop it in | Checksum, on first sight |
+
+- **Pinning.** The file in the folder is the pin. Nothing updates by itself; `patinamc mod update [id]` fetches a newer version from the recorded source and says what changed.
+- **`mods/mods.lock`** records each mod's id, version, source and SHA-256. An archive whose bytes differ from its lock entry stops the build until the admin accepts it with `mod update`. Source directories are hashed for the cache only, since they are meant to change.
+- **`mods/Cargo.lock`** is cargo's lockfile for the generated workspace and pins every transitive dependency with its checksum. A build with both lockfiles present resolves nothing afresh.
+- **Reproducible** here means the same sources for the same folder and lockfiles. Identical binaries across machines are not promised.
+- **Prebuilt bundles.** `patinamc bundle` packs `mods/` (archives, lockfiles, data packs) and `.build/bin/patinamc-<key>` into one archive per target triple. An admin extracts it into the server folder and starts as usual; step 3 of startup finds the binary and no toolchain is involved. A modpack is a bundle. Since the sources travel with it, anyone with a toolchain can rebuild it instead of trusting the binary.
+
+### Trust
+
+A compiled mod is native code in the server process. It can read and write anything the server's user can, and there is no sandbox, memory cap or permission system that could honestly be claimed for it. Its build script and proc macros also run during the build, so building a mod already means running its author's code. Installing a mod is trusting its author and every crate it depends on, exactly as with a Java mod.
+
+What PatinaMC does:
+
+- Checksums and recorded sources for every mod and dependency, as above, so what was reviewed is what gets built and a swapped archive is caught.
+- No automatic updates and no fetching of mods at startup. New code arrives only when an admin adds or updates it.
+- The startup log lists every mod compiled in, with version and source.
+- `mods/.build/bin` holds executables the server will run, so like the plugin cache it must be writable only by the server's user.
+- A prebuilt bundle is a binary from whoever built it. Its checksums prove it matches its lockfile only to someone who rebuilds it.
+
+Anything that should run untrusted belongs in a plugin.
+
+### API stability
+
+Mods depend on `patinamc-mod-api` and nothing else of ours. It holds `Mod`, `Registrar`, the `Behaviour` and world traits, event and command types, and re-exports the id types and baked tables. The server depends on it too and implements it, so the dependency points away from the internals and a mod never sees them.
+
+- The crate has its own semver, separate from the server's. A mod asks for `"1.3"`; any server shipping API 1.3 or a later 1.x builds it unchanged. Additions are minor versions.
+- A server release ships exactly one API version. Step 1 of the build compares it with each mod's requirement and names the mods that need an update, before cargo is involved.
+- Breaking versions are saved up for Minecraft version bumps where possible. Mods need porting then anyway, since vanilla's blocks, ids and packets move.
+- Until the API reaches 1.0, every 0.x release may break, as cargo's semver already assumes.
+- An `unstable` feature exposes server internals for ports that need a hook the API lacks. A mod using it is pinned to one exact server version and says so in the startup log. The fix is to add the hook to the API.
 
 ### Data packs
 
 Vanilla loads its data pack and the world's `datapacks/` at startup. PatinaMC bakes vanilla's (and compiled mods') pack at build time and should keep doing so: the 30 MB of JSON becomes rodata that is resident only where touched.
 
-World data packs are an overlay:
+Packs in `mods/` and in the world's `datapacks/` are an overlay. Those in `mods/` apply to every world and load first, so a world's own packs win, and adding or removing one never triggers a build.
 
-- Built at startup only if the world enables a pack beyond the built-in ones. Otherwise every registry points straight at rodata, as now.
+- Built at startup only if there is a pack beyond the built-in ones. Otherwise every registry points straight at rodata, as now.
 - Per data-driven registry: `base: &'static [T]`, plus `overrides` (sorted by id) and `extra: Vec<T>` on the heap. New entries get ids after the baked ones. JSON is parsed into the same compact form the build script emits, then dropped, then `malloc_trim`, as startup already does.
 - Tags are re-flattened for any registry a pack touches, because packs append to and replace vanilla's tags. Code holding `&'static [u32]` tag slices has to read through a tag view instead.
 - A pack cannot add blocks, items or entity types; vanilla's cannot either.
@@ -197,11 +324,11 @@ So, by tier:
 
 | | For the port's author | For the server |
 | --- | --- | --- |
-| **Rust crate, linked in** (recommended) | The whole typed internal API, generics, the compiler checking ids and hooks. But the API is unstable until 1.0, and every server update means a rebuild | Zero call overhead, static data in rodata, one binary. No drop-in installs, no sandbox, no reload |
-| Dynamic library | The same code, plus an ABI to respect. Rust has no stable one, so library and server must share a compiler and every dependency version, which is static linking with more ways to fail | Tables can no longer be baked, so heap copies. Unloading is unsound |
+| **Rust crate, compiled in from `mods/`** (recommended) | Typed API, generics, the compiler checking ids and hooks. Published like any crate | Zero call overhead, static data in rodata, one binary. A build when the set changes, a toolchain or a bundle to get one, no sandbox, no reload |
+| Dynamic library | The same code, plus an ABI to respect. Rust has no stable one, so library and server must share a compiler and every dependency version, which is static linking with more ways to fail | Drop-in with no build. Tables can no longer be baked, so heap copies. Unloading is unsound |
 | WASM with a wide API | A sandbox and drop-in installs, but every hook crosses a boundary with marshalled state: six `reshape` calls per block change, AI every tick | The whole world model frozen as a stable ABI. All content on the heap |
 
-A content mod is thousands of hook calls per tick into code that must not reorder anything. That wants direct calls and shared types.
+A content mod is thousands of hook calls per tick into code that must not reorder anything. That wants direct calls and shared types. Building from the folder keeps those and still lets an admin install a mod by dropping in a file; what it costs is the build.
 
 ## 4. Shared and separate
 
@@ -211,23 +338,28 @@ Shared:
 - **Commands and permissions.** One dispatcher, one permission model.
 - **Registries.** Plugins read the same tables mods and vanilla fill. Vanilla ids are stable across every build; mod ids are stable for a given build.
 - **Client views.** A plugin's custom item is the tier B item trick done by hand.
+- **Caches.** `plugins/.cache` and `mods/.build` work the same way: keyed by content hash, built by a child process so the compiler's memory never counts against the server, holding native code and so writable only by the server's user, and safe to delete.
 
 Different:
 
 | | Plugins | Mods |
 | --- | --- | --- |
 | Trust | Sandboxed, capped | Full, like a Java mod |
-| Lifetime | Loaded and reloaded while running | Fixed at build |
+| Lifetime | Loaded and reloaded while running | Fixed at build; changing the set means a build and a restart |
+| Installing | Drop a `.wasm` in `plugins/` | Drop a `.pmod` in `mods/`; needs a toolchain or a bundle |
 | Adds registry entries | Never | Yes |
 | Behaviour hooks | Events at the edges of actions | `Behaviour` tables inside them |
-| API | Narrow, versioned, stable | Internal, unstable until 1.0 |
+| API | Narrow, versioned ABI | Wide, typed `patinamc-mod-api` with its own semver |
 | Clients | Always vanilla | By tier |
-| Cost when absent | One mask test per site | Nothing |
+| Cost when absent | One mask test per site | One directory listing at startup |
 
 The rule of thumb: what a block, item or entity *is* belongs in a mod's tables; reacting to what players *do* belongs in events.
 
 ## 5. Open questions
 
+- **Java on the build machine.** The build needs vanilla's generated data, which today only Mojang's generator provides. Shipping that data with releases would drop the Java requirement and the download, but it is Mojang's output and the repository never carries it. Needs a decision on what a release may contain; until then the build runs the generator.
+- **Building on small hosts.** Panel hosts and 512 MiB machines cannot build. Bundles cover them; a container image with the toolchain, or a build service, could come later if bundles prove awkward.
+- **Baking data packs.** When a build happens anyway, packs in `mods/` could be merged into rodata too. Not worth a second path until a large pack shows up.
 - **Dumping a Java mod's data.** Running the mod under Fabric with our extractor would give exact `blocks.json` and `block_data.json` fragments as a black box, as `datagen` does for vanilla. It probably works and has not been tried. Otherwise a port's author writes the fragments by hand.
 - **Fabric's client after a remap.** The design assumes it renumbers block states in server block order. Check with a real Fabric client before building on it.
 - **Signed chat.** `on_chat` can cancel freely. Rewriting a message only works while chat is unsigned, as now (`game.rs:667`); with signatures a rewrite has to become a system message.
@@ -243,20 +375,24 @@ Sizes are rough lines of Rust, tests included.
 
 | # | Build | Unlocks | Size |
 | --- | --- | --- | --- |
-| 1 | `patinamc-server` as a library with `run(mods)`, `Mod` and `Registrar`; vanilla becomes the first mod | Everything below; in-tree mods | 400, mostly moves |
+| 1 | `patinamc-mod-api` with `Mod`, `Registrar` and the traits moved out of the server; `patinamc-server` as a library with `run(mods)`; vanilla becomes the first mod | Everything below | 600, mostly moves |
 | 2 | Event bus: mask, native handlers, the fire sites in section 2, cancellation along vanilla's refusal paths | Mods reacting to players; built-in features such as spawn protection | 400 |
 | 3 | Dispatcher: `Execute` and requirement as data, a console source, permission nodes, per-player trees | Commands from mods and plugins | 400 |
 | 4 | Plugin host: Wasmtime runtime, `patinamc-plugc`, the ABI, the guest crate, action queue, caps, reload, one example plugin | Plugins | 1,800 |
-| 5 | Data merge in `datagen`, namespaces in the build scripts, the mod id check | Tier A mods and compiled-in content | 600 |
-| 6 | `wire()` views, palette remap, item mapping both ways, resource pack push | Tier B: custom content on vanilla clients | 1,200 |
-| 7 | Data pack overlay for tags and synced registries, per-entry known packs, `/reload` | World data packs | 1,000 |
-| 8 | Custom payload packets, Fabric registry sync, payload channels for ports | Tier C | 600 |
+| 5 | Data merge as a library shared with `xtask`, namespaces in the build scripts, the mod id check | Tier A mods and compiled-in content, built by hand | 600 |
+| 6 | The `mods/` folder: recognition, manifest checks, the build key, workspace generation, `patinamc build`, the startup check and exec, the no-toolchain error, one example mod. Publish the crates | Drop-in mods for admins with a toolchain | 900 |
+| 7 | `mod add` and `mod update`, `mods.lock`, `patinamc bundle` | Pinned installs from crates.io and git; modpacks; admins without a toolchain | 500 |
+| 8 | `wire()` views, palette remap, item mapping both ways, resource pack push | Tier B: custom content on vanilla clients | 1,200 |
+| 9 | Data pack overlay for tags and synced registries, per-entry known packs, `/reload`, packs from `mods/` | Data packs | 1,000 |
+| 10 | Custom payload packets, Fabric registry sync, payload channels for ports | Tier C | 600 |
 
-Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 8 deliver mods, but a content mod has little to plug into until entities, survival, recipes and loot exist. When those are built, build them registry first: types in tables keyed by id that vanilla fills through `Registrar`, data in the compact baked form. The worldgen rewrite (issue #11) should do the same for feature, carver and density function types.
+Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 7 deliver the mods folder; 8 to 10 widen what a mod can show clients, and 9 can come any time after 1. A content mod has little to plug into until entities, survival, recipes and loot exist. When those are built, build them registry first: types in tables keyed by id that vanilla fills through `Registrar`, data in the compact baked form. The worldgen rewrite (issue #11) should do the same for feature, carver and density function types. Every type that enters `patinamc-mod-api` is a promise, so add to it as ports need things, not ahead of them.
 
 ## 7. What blocks this today
 
-- **The server is a binary only** (`crates/patinamc-server/Cargo.toml`). `Behaviour`, `BlockWorld` and `Rules` cannot be named from another crate. Step 1.
+- **The server is a binary only** (`crates/patinamc-server/Cargo.toml`). `Behaviour`, `BlockWorld` and `Rules` cannot be named from another crate, and there is no API crate for them to live in. Step 1.
+- **The crates cannot be fetched.** The workspace is `publish = false` at version 0.1.0 with no declared minimum Rust version, and the repository is private until the worldgen rewrite (issue #11). A generated workspace needs `patinamc-server` and `patinamc-mod-api` from crates.io at the running version. Step 6.
+- **`patinamc` takes no arguments.** It is configured by environment variables only, so `build`, `mod` and `bundle` need a small subcommand layer, and nothing yet knows its own version or build key.
 - **Commands are closed.** `Execute` and `Suggest` are bare `fn` pointers taking `&mut Game` (`commands/mod.rs:22`), requirements are `fn(u8) -> bool` (`:269`), `Builder` and `Dispatcher` are private (`:289`, `:341`), the source is a player index so there is no console (`:156`), and visibility is per level (`:383`). Node names are `&'static str` in the protocol crate (`packets/commands.rs:48`).
 - **No fire sites.** Placement decides its state inside `block::use_item_on` (`block/interact.rs:72`), so `on_block_place` needs a hook there rather than in `game.rs`. `Inventory::add` is private (`inventory.rs:556`), which `give` needs.
 - **No damage, no entities but players.** `GAME_MODE` is a creative constant (`game.rs:79`). `on_damage` is reserved until survival lands.
@@ -264,6 +400,6 @@ Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 8 deliver mods, but a c
 - **Tags are static slices.** `Vanilla` holds `&'static [u32]` (`block/vanilla/mod.rs:32`) and `UpdateTags` takes `&'static [RegistryTags]` (`packets/config.rs:154`). Fine for compiled mods, wrong once a data pack changes a tag.
 - **Configuration is all or nothing.** `net.rs:484` sends every synced entry with or without contents depending on one known pack, straight from the statics. Overlays and mod entries need it per entry.
 - **Missing packets.** No custom payload in either direction (`packets/config.rs:66` and `game.rs:781` drop unknown ids) and no resource pack push. Tiers B and C need them.
-- **Wire ids equal server ids everywhere.** Chunk encoding (`world/palette.rs`), block updates, and the inventory's idea of what the client holds (`inventory.rs:35`) all assume it. Tier B needs the `wire()` boundary. Tier A and compiled mods without stand-ins do not.
+- **Wire ids equal server ids everywhere.** Chunk encoding (`world/palette.rs`), block updates, and the inventory's idea of what the client holds (`inventory.rs:35`) all assume it. Tier B needs the `wire()` boundary. Tier A and tier C mods do not.
 - **Derived tables assume the baked counts**, which stays correct with merged data: `GLOBAL_BITS` (`world/palette.rs:19`) and the occlusion table (`patinamc-light/src/occlusion.rs:38`). Only the biome bit width has to follow the overlay's count.
 - **`unsafe_code = "deny"`** in the workspace lints. The plugin host needs a scoped allowance for loading precompiled modules.
