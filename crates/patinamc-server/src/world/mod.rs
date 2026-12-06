@@ -827,8 +827,12 @@ mod tests {
     }
 
     /// Chunks generated through the server, on the worldgen threads and
-    /// packed into its storage, hold exactly what the terrain stage makes,
-    /// and vanilla's biomes where `PATINAMC_WORLDGEN_REF` has its dumps.
+    /// packed into its storage, hold the terrain stage's chunk with its
+    /// decoration, and vanilla's biomes where `PATINAMC_WORLDGEN_REF` has
+    /// its dumps. Which blocks decoration changes depends on the order
+    /// neighbours were decorated in, so of the blocks only bedrock, which
+    /// nothing replaces, must match exactly. The biomes check that each
+    /// chunk and section is where it should be.
     #[test]
     fn generated_chunks_match_worldgen_and_vanilla() {
         const SEED: i64 = 0;
@@ -871,11 +875,10 @@ mod tests {
                 expected.sections.iter().zip(&chunk.sections).enumerate()
             {
                 for i in 0..4096 {
-                    assert_eq!(
-                        ours.blocks.get(i),
-                        section.blocks.get(i),
-                        "{pos:?} section {index}"
-                    );
+                    let (ours, terrain) = (ours.blocks.get(i), section.blocks.get(i));
+                    if terrain == block::BEDROCK {
+                        assert_eq!(ours, terrain, "{pos:?} section {index}");
+                    }
                 }
                 for i in 0..64 {
                     assert_eq!(
