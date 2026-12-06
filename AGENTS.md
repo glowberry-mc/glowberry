@@ -19,9 +19,10 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - `crates/patinamc-data`: its build script turns the generated data into static Rust (block states, registries, tags, packet ids). Static data lives in rodata, not on the heap.
 - `crates/patinamc-protocol`: wire format. Framing and compression, primitives, network NBT, text components, packets. Clientbound packets implement `Clientbound`; serverbound packets decode into one enum per phase.
 - `crates/patinamc-anvil`: region files, chunk compression and the 26.3 chunk NBT model, with no server dependencies. Unmodelled NBT is kept so saving is lossless.
-- `crates/patinamc-server`: the `patinamc` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks, and `world/io.rs` is the chunk IO thread.
+- `crates/patinamc-server`: the `patinamc` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks, `world/io.rs` is the chunk IO thread and `world/generation.rs` its worldgen threads.
 - `docs/memory.md`: the memory layout design. Read it before changing world storage.
 - `tools/azbot`: an Azalea bot used as a strict test client. Not a workspace member: Azalea needs nightly.
+- `tools/*-harness`, `tools/spawn-probe`: our own Java that runs Mojang's classes as a black box to dump reference values. Each has a README. Their output never goes in the repository.
 
 ## Design rules
 
@@ -35,8 +36,8 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - `cargo test --workspace` and `cargo clippy --workspace --all-targets` must pass.
 - Tests should check behaviour against vanilla (wire bytes, ids, shapes), not restate the code.
 - British English in comments and user-facing text. Comments explain why, briefly.
-- End to end: run the server in offline mode on a spare port (`PATINAMC_ONLINE_MODE=false PATINAMC_BIND=127.0.0.1:25599`), then `cargo run --release -- alice 127.0.0.1:25599` in `tools/azbot`. It should spawn at y -60, echo its chat and walk about 21 blocks. Any packet Azalea can't parse shows up as an ERROR line. Azalea never claims vanilla's data pack, so it also covers the full registry data path; a vanilla client covers the known-pack path. Azalea has no Microsoft account, so it can't join in online mode; the in-process login tests in `net.rs` cover that path against a fake session server.
-- Run the server with `cargo run --release -p patinamc-server`. `PATINAMC_BIND`, `PATINAMC_MOTD`, `PATINAMC_VIEW_DISTANCE`, `PATINAMC_ONLINE_MODE` (default `true`) and `PATINAMC_WORLD` (default `world`) override the defaults. Point `PATINAMC_WORLD` at a folder under /tmp for test runs.
+- End to end: run the server in offline mode on a spare port (`PATINAMC_ONLINE_MODE=false PATINAMC_BIND=127.0.0.1:25599`), then `cargo run --release -- alice 127.0.0.1:25599` in `tools/azbot`. On a flat world (`PATINAMC_LEVEL_TYPE=flat`) it should spawn at y -60, echo its chat and walk about 21 blocks. On a normal world it spawns on the surface and stops at the first step up; `PATINAMC_SEED=42` spawns at -31.5 71 0.5, as vanilla does. Any packet Azalea can't parse shows up as an ERROR line. Azalea never claims vanilla's data pack, so it also covers the full registry data path; a vanilla client covers the known-pack path. Azalea has no Microsoft account, so it can't join in online mode; the in-process login tests in `net.rs` cover that path against a fake session server.
+- Run the server with `cargo run --release -p patinamc-server`. `PATINAMC_BIND`, `PATINAMC_MOTD`, `PATINAMC_VIEW_DISTANCE`, `PATINAMC_ONLINE_MODE` (default `true`), `PATINAMC_WORLD` (default `world`), `PATINAMC_LEVEL_TYPE` (`normal` or `flat`), `PATINAMC_SEED` and `PATINAMC_WORLDGEN_THREADS` override the defaults. Point `PATINAMC_WORLD` at a folder under /tmp for test runs.
 - A chunk on disk that fails to load is shown empty and never saved, so the stored copy survives for repair. Don't change that to regenerate.
 - Tests against a real vanilla world skip unless `PATINAMC_VANILLA_WORLD` points at a 26.3 world (and `PATINAMC_VANILLA_SAMPLES` at block samples for `blocks_match_vanilla_samples`). Test worlds stay under /tmp.
 - No test may call Mojang's servers. Anything live is `#[ignore]`d.
