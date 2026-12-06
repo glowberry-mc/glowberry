@@ -20,13 +20,6 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
-      - name: Read targeted Minecraft version
-        id: minecraft
-        run: |
-          version=$(sed -n 's/^const MC_VERSION: &str = "\([a-zA-Z0-9._-]*\)";$/\1/p' xtask/src/main.rs)
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
