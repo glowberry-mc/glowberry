@@ -7,6 +7,7 @@ pub mod carving;
 mod data;
 pub mod decoration;
 pub mod feature;
+mod mushroom;
 mod noise;
 mod ore;
 mod placement;

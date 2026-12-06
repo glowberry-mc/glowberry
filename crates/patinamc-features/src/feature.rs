@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use crate::{
+    mushroom::HugeMushroom,
     ore::Ore,
     placement::{self, Modifier},
     provider::StateProvider,
@@ -95,6 +96,7 @@ pub enum Feature {
     Ore(Ore),
     Tree(Box<Tree>),
     Fallen(Box<Fallen>),
+    Mushroom(Box<HugeMushroom>),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -154,6 +156,13 @@ impl Feature {
             "minecraft:ore" => Self::Ore(Ore::parse(json)),
             "minecraft:tree" => Self::Tree(Box::new(Tree::parse(json, registries))),
             "minecraft:fallen_tree" => Self::Fallen(Box::new(Fallen::parse(json, registries))),
+            kind @ ("minecraft:huge_red_mushroom" | "minecraft:huge_brown_mushroom") => {
+                Self::Mushroom(Box::new(HugeMushroom::parse(
+                    json,
+                    registries,
+                    kind.ends_with("red_mushroom"),
+                )))
+            }
             other => Self::Unsupported(other.into()),
         }
     }
@@ -199,6 +208,7 @@ impl Feature {
             Self::Ore(ore) => ore.place(level, random, pos),
             Self::Tree(tree) => tree.place(level, random, pos),
             Self::Fallen(fallen) => fallen.place(level, random, pos),
+            Self::Mushroom(mushroom) => mushroom.place(level, random, pos),
             Self::Unsupported(_) => false,
         }
     }

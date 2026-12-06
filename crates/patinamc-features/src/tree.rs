@@ -441,7 +441,7 @@ impl Trunk {
 /// horizontal direction is drawn from.
 const HORIZONTAL: [[i32; 2]; 4] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
-fn air_or_leaves(state: BlockState) -> bool {
+pub(crate) fn air_or_leaves(state: BlockState) -> bool {
     static TAG: OnceLock<Blocks> = OnceLock::new();
     state.data().is_air()
         || TAG
