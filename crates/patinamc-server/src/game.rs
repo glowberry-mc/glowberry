@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashSet,
+    net::IpAddr,
     sync::{
         Arc,
         atomic::Ordering,
@@ -62,6 +63,7 @@ pub enum Event {
 
 pub struct Joining {
     pub conn: ConnId,
+    pub ip: IpAddr,
     pub uuid: Uuid,
     pub name: String,
     /// The skin, in online mode.
@@ -127,10 +129,13 @@ struct Game {
     rules: Rules,
     /// Block changes this tick, sent at its end.
     changes: Changes,
+    /// Toggled by `/save-on` and `/save-off`.
+    autosave: bool,
 }
 
 struct Player {
     conn: ConnId,
+    ip: IpAddr,
     entity_id: i32,
     uuid: Uuid,
     name: String,
@@ -381,6 +386,7 @@ impl Game {
             commands: commands::Commands::load(),
             rules: Rules::vanilla(),
             changes: Changes::default(),
+            autosave: true,
         }
     }
 
@@ -485,6 +491,7 @@ impl Game {
         let center = ChunkPos::containing(position[0], position[2]);
         let mut player = Player {
             conn: joining.conn,
+            ip: joining.ip,
             entity_id,
             uuid: joining.uuid,
             name: joining.name,
@@ -537,13 +544,17 @@ impl Game {
             enforces_secure_chat: false,
         });
         player.send(&play::Brand("patinamc"));
+        player.send(&play::ChangeDifficulty {
+            difficulty: self.world.difficulty() as u8,
+            locked: self.world.difficulty_locked(),
+        });
         player.send(&play::PlayerAbilities {
             flying: player.flying,
             fly_speed: abilities.fly_speed,
             walk_speed: abilities.walk_speed,
             ..play::PlayerAbilities::for_game_mode(GAME_MODE)
         });
-        self.commands.send_tree(&player);
+        self.commands.send_tree(&self.shared, &player);
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
         // Tab list: everyone to the newcomer, the newcomer to everyone.
@@ -1163,7 +1174,7 @@ impl Game {
             self.world
                 .unload_unless(|pos| players.iter().any(|p| p.view.contains(pos)));
         }
-        if self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
+        if self.autosave && self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
             self.save_players();
             self.world.save_all();
         }

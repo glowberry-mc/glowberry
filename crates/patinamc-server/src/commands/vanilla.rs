@@ -92,11 +92,12 @@ pub(super) fn register(commands: &mut Dispatcher) {
             ),
     );
     commands.register(literal("tp").requires(gamemaster).redirect(teleport_node));
+    admin::register(commands);
 }
 
 fn help(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
     let player = &game.players[source];
-    let level = game.commands.permission(player.uuid);
+    let level = game.commands.permission(&game.shared, player.uuid);
     let dispatcher = &game.commands.dispatcher;
     let (node, prefix) = if let Some(Argument::String(input)) = context.get("command") {
         let parsed = dispatcher.parse(input, 0, level);

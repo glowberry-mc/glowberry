@@ -52,7 +52,7 @@ impl<'a> Cursor<'a> {
         &self.input[start..self.pos]
     }
 
-    fn string(&mut self) -> Result<String, CommandError> {
+    pub fn string(&mut self) -> Result<String, CommandError> {
         let Some(quote @ ('\'' | '"')) = self.peek() else {
             return Ok(self.word().to_owned());
         };

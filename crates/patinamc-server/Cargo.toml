@@ -22,6 +22,7 @@ patinamc-protocol.workspace = true
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 # ring rather than ureq's default aws-lc-rs: much smaller, and TLS is only used for session checks.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.11"
 thiserror.workspace = true

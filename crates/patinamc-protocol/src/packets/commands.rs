@@ -7,8 +7,10 @@ use crate::{Clientbound, Text, WriteExt};
 
 #[derive(Clone, Copy)]
 pub enum CommandArgument {
+    Word,
     GreedyString,
     Entity { single: bool, players_only: bool },
+    GameProfile,
     Message,
     Vec3,
     Rotation,
@@ -18,8 +20,9 @@ pub enum CommandArgument {
 impl CommandArgument {
     fn write(self, out: &mut BytesMut) {
         let name = match self {
-            Self::GreedyString => "brigadier:string",
+            Self::Word | Self::GreedyString => "brigadier:string",
             Self::Entity { .. } => "minecraft:entity",
+            Self::GameProfile => "minecraft:game_profile",
             Self::Message => "minecraft:message",
             Self::Vec3 => "minecraft:vec3",
             Self::Rotation => "minecraft:rotation",
@@ -30,6 +33,7 @@ impl CommandArgument {
             .expect("vanilla command argument type");
         out.put_varint(id as i32);
         match self {
+            Self::Word => out.put_varint(0),
             Self::GreedyString => out.put_varint(2),
             Self::Entity {
                 single,
@@ -224,6 +228,69 @@ mod tests {
             concat!(
                 "17050102024061010a0800097472616e736c6174650023",
                 "617267756d656e742e656e746974792e73656c6563746f722e616c6c506c61796572730005416c69636500"
+            )
+        );
+    }
+
+    #[test]
+    fn word_and_game_profile_arguments_match_vanilla_wire_format() {
+        use NodeKind::{Argument, Literal, Root};
+        // brigadier:string (id 5) with SingleWord (0), minecraft:game_profile (id 7).
+        let nodes = [
+            CommandNode {
+                kind: Root,
+                children: vec![1, 2],
+                redirect: None,
+                executable: false,
+                restricted: false,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Literal("op"),
+                children: vec![3],
+                redirect: None,
+                executable: false,
+                restricted: true,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Literal("pardon-ip"),
+                children: vec![4],
+                redirect: None,
+                executable: false,
+                restricted: true,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Argument("targets", CommandArgument::GameProfile),
+                children: vec![],
+                redirect: None,
+                executable: true,
+                restricted: false,
+                asks_server: false,
+            },
+            CommandNode {
+                kind: Argument("target", CommandArgument::Word),
+                children: vec![],
+                redirect: None,
+                executable: true,
+                restricted: false,
+                asks_server: false,
+            },
+        ];
+        assert_eq!(
+            payload(&DeclareCommands {
+                nodes: &nodes,
+                root: 0,
+            }),
+            concat!(
+                "05",
+                "00020102",
+                "210103026f70",
+                "21010409706172646f6e2d6970",
+                "0600077461726765747307",
+                "0600067461726765740500",
+                "00",
             )
         );
     }

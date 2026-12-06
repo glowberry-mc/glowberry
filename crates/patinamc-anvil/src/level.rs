@@ -25,6 +25,47 @@ pub struct LevelData {
     pub data: Compound,
 }
 
+/// World difficulty, stored as a lowercase name in 26.3's `difficulty_settings`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Difficulty {
+    Peaceful = 0,
+    #[default]
+    Easy = 1,
+    Normal = 2,
+    Hard = 3,
+}
+
+impl Difficulty {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Peaceful => "peaceful",
+            Self::Easy => "easy",
+            Self::Normal => "normal",
+            Self::Hard => "hard",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "peaceful" => Some(Self::Peaceful),
+            "easy" => Some(Self::Easy),
+            "normal" => Some(Self::Normal),
+            "hard" => Some(Self::Hard),
+            _ => None,
+        }
+    }
+
+    pub fn translation_key(self) -> &'static str {
+        match self {
+            Self::Peaceful => "options.difficulty.peaceful",
+            Self::Easy => "options.difficulty.easy",
+            Self::Normal => "options.difficulty.normal",
+            Self::Hard => "options.difficulty.hard",
+        }
+    }
+}
+
 /// Where new players appear.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spawn {
@@ -49,7 +90,14 @@ impl LevelData {
                 .with("Version", version_info)
                 .with("LevelName", name)
                 .with("initialized", true)
-                .with("Time", 0i64),
+                .with("Time", 0i64)
+                .with(
+                    "difficulty_settings",
+                    Compound::new()
+                        .with("difficulty", Difficulty::default().as_str())
+                        .with("hardcore", false)
+                        .with("locked", false),
+                ),
         };
         level.set_spawn(spawn);
         level
@@ -139,6 +187,38 @@ impl LevelData {
         self.data.long("Time").unwrap_or(0)
     }
 
+    /// World difficulty from 26.3's `difficulty_settings`, defaulting to easy.
+    pub fn difficulty(&self) -> Difficulty {
+        self.data
+            .compound("difficulty_settings")
+            .and_then(|settings| settings.str("difficulty"))
+            .and_then(Difficulty::parse)
+            .unwrap_or_default()
+    }
+
+    pub fn difficulty_locked(&self) -> bool {
+        self.data
+            .compound("difficulty_settings")
+            .and_then(|settings| settings.bool("locked"))
+            .unwrap_or(false)
+    }
+
+    /// Updates `difficulty_settings.difficulty` while keeping `hardcore`,
+    /// `locked` and any unknown keys intact.
+    pub fn set_difficulty(&mut self, difficulty: Difficulty) {
+        let mut settings = self
+            .data
+            .remove("difficulty_settings")
+            .and_then(Tag::into_compound)
+            .unwrap_or_else(|| {
+                Compound::new()
+                    .with("hardcore", false)
+                    .with("locked", false)
+            });
+        settings.insert("difficulty", difficulty.as_str());
+        self.data.insert("difficulty_settings", settings);
+    }
+
     /// Records a save: game time, the wall clock, and this server's brand,
     /// which vanilla also notes for modded servers.
     pub fn mark_saved(&mut self, time: i64, brand: &str) {
@@ -173,6 +253,9 @@ mod tests {
             pitch: 0.0,
         };
         let mut level = LevelData::new("world", "26.3", 5023, spawn);
+        assert_eq!(level.difficulty(), Difficulty::Easy);
+        assert!(!level.difficulty_locked());
+        level.set_difficulty(Difficulty::Hard);
         level.mark_saved(1234, "patinamc");
         level.write(&dir).unwrap();
         level.mark_saved(1235, "patinamc");
@@ -181,6 +264,13 @@ mod tests {
         let read = LevelData::read(&dir).unwrap().unwrap();
         assert_eq!(read.spawn(), Some(spawn));
         assert_eq!(read.time(), 1235);
+        assert_eq!(read.difficulty(), Difficulty::Hard);
+        assert_eq!(
+            read.data
+                .compound("difficulty_settings")
+                .and_then(|c| c.str("difficulty")),
+            Some("hard")
+        );
         assert_eq!(read.data.list("ServerBrands").unwrap().len(), 1);
         // The previous save is kept as level.dat_old.
         let old = LevelData::read_file(&dir.join("level.dat_old"))

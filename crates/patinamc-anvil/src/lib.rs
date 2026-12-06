@@ -24,7 +24,7 @@ pub mod region;
 pub use chunk::{BlockStateEntry, ChunkData, Paletted, SectionData};
 pub use compression::Compression;
 pub use gen_settings::WorldGenSettings;
-pub use level::LevelData;
+pub use level::{Difficulty, LevelData};
 pub use player::PlayerData;
 pub use region::{RegionFile, RegionStorage};
 

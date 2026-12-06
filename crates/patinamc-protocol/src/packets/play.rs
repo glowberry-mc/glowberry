@@ -242,6 +242,19 @@ impl Clientbound for Respawn<'_> {
 }
 
 /// The `minecraft:brand` plugin message, play phase edition.
+pub struct ChangeDifficulty {
+    pub difficulty: u8,
+    pub locked: bool,
+}
+
+impl Clientbound for ChangeDifficulty {
+    const ID: i32 = clientbound::CHANGE_DIFFICULTY;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_u8(self.difficulty);
+        out.put_bool(self.locked);
+    }
+}
+
 pub struct Brand<'a>(pub &'a str);
 
 impl Clientbound for Brand<'_> {

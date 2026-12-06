@@ -1,10 +1,9 @@
 //! Command registration, parsing and completion. The dispatcher stores one
 //! graph for the server. Only the visible nodes are sent to each client.
 
+mod admin;
 mod arguments;
 mod vanilla;
-
-use std::{collections::HashMap, fs, io::ErrorKind, path::Path};
 
 use patinamc_protocol::{
     Text, encode,
@@ -16,6 +15,7 @@ use patinamc_protocol::{
 use uuid::Uuid;
 
 use super::{ConnId, Game, Player, play};
+use crate::Shared;
 
 use arguments::{Coordinates, Cursor, SELECTORS, Selector};
 
@@ -91,25 +91,25 @@ impl CommandError {
 
 pub(super) struct Commands {
     dispatcher: Dispatcher,
-    operators: HashMap<Uuid, u8>,
 }
 
 impl Commands {
     pub(super) fn load() -> Self {
         let mut dispatcher = Dispatcher::new();
         vanilla::register(&mut dispatcher);
-        Self {
-            dispatcher,
-            operators: load_operators(Path::new("ops.json")),
-        }
+        Self { dispatcher }
     }
 
-    pub(super) fn permission(&self, uuid: Uuid) -> u8 {
-        self.operators.get(&uuid).copied().unwrap_or_default()
+    pub(super) fn permission(&self, shared: &Shared, uuid: Uuid) -> u8 {
+        shared
+            .admin
+            .read()
+            .expect("admin lock poisoned")
+            .permission(uuid)
     }
 
-    pub(super) fn send_tree(&self, player: &Player) {
-        let level = self.permission(player.uuid);
+    pub(super) fn send_tree(&self, shared: &Shared, player: &Player) {
+        let level = self.permission(shared, player.uuid);
         player.send(&play::EntityEvent {
             entity_id: player.entity_id,
             event: 24 + level,
@@ -122,39 +122,10 @@ impl Commands {
     }
 }
 
-fn load_operators(path: &Path) -> HashMap<Uuid, u8> {
-    use serde_json::Value;
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => return HashMap::new(),
-        Err(error) => {
-            tracing::warn!(%error, "could not read ops.json");
-            return HashMap::new();
-        }
-    };
-    let entries = match serde_json::from_slice::<Vec<Value>>(&bytes) {
-        Ok(entries) => entries,
-        Err(error) => {
-            tracing::warn!(%error, "could not parse ops.json");
-            return HashMap::new();
-        }
-    };
-    entries
-        .iter()
-        .filter_map(|entry| {
-            let uuid = Uuid::try_parse(entry.get("uuid")?.as_str()?).ok()?;
-            entry.get("name")?.as_str()?;
-            let level = entry
-                .get("level")
-                .and_then(Value::as_i64)
-                .unwrap_or_default();
-            Some((uuid, level.clamp(0, 4) as u8))
-        })
-        .collect()
-}
-
 pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
-    let level = game.commands.permission(game.players[source].uuid);
+    let level = game
+        .commands
+        .permission(&game.shared, game.players[source].uuid);
     let parsed = game.commands.dispatcher.parse(input, 0, level);
     let result = match parsed.execute {
         Some(run) if parsed.cursor == input.len() => run(game, source, &parsed.context),
@@ -175,7 +146,9 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
 }
 
 pub(super) fn complete(game: &Game, source: usize, id: i32, input: &str) {
-    let level = game.commands.permission(game.players[source].uuid);
+    let level = game
+        .commands
+        .permission(&game.shared, game.players[source].uuid);
     let start = usize::from(input.starts_with('/'));
     let dispatcher = &game.commands.dispatcher;
     let parsed = dispatcher.parse(input, start, level);
@@ -192,7 +165,10 @@ pub(super) fn complete(game: &Game, source: usize, id: i32, input: &str) {
             NodeKind::Literal(name) if name.starts_with(&lowercase) => {
                 suggestions.push(suggestion(name));
             }
-            NodeKind::Argument(_, CommandArgument::Entity { .. }) if child.suggest.is_none() => {
+            NodeKind::Argument(
+                _,
+                CommandArgument::Entity { .. } | CommandArgument::GameProfile,
+            ) if child.suggest.is_none() => {
                 suggestions.extend(suggest_entities(game, source, prefix));
             }
             NodeKind::Argument(_, CommandArgument::EntityAnchor) => {
@@ -246,7 +222,11 @@ fn suggest_entities(game: &Game, source: usize, prefix: &str) -> Vec<Suggestion>
         .filter(|player| player.name.to_ascii_lowercase().starts_with(&prefix))
         .map(|player| suggestion(&player.name))
         .collect();
-    if game.commands.permission(game.players[source].uuid) >= 2 {
+    if game
+        .commands
+        .permission(&game.shared, game.players[source].uuid)
+        >= 2
+    {
         suggestions.extend(
             SELECTORS
                 .into_iter()
@@ -610,9 +590,15 @@ enum Argument<'a> {
     String(&'a str),
     Message(Message<'a>),
     Entity(Selector, bool),
+    GameProfile(GameProfileTarget),
     Position(Coordinates<3>),
     Rotation(Coordinates<2>),
     Eyes(bool),
+}
+
+enum GameProfileTarget {
+    Selector(Selector),
+    Name(String),
 }
 
 struct Message<'a> {
@@ -686,6 +672,14 @@ fn parse_arg<'a>(
     level: u8,
 ) -> Result<Argument<'a>, CommandError> {
     Ok(match kind {
+        CommandArgument::Word => {
+            let start = reader.pos;
+            let text = reader.word();
+            if text.is_empty() {
+                return Err(CommandError::at("parsing.string.expected", start));
+            }
+            Argument::String(text)
+        }
         CommandArgument::GreedyString => {
             let text = reader.rest();
             reader.pos = reader.input.len();
@@ -698,6 +692,23 @@ fn parse_arg<'a>(
             Selector::parse(reader, level >= 2, single, players_only)?,
             players_only,
         ),
+        CommandArgument::GameProfile => {
+            if reader.peek() == Some('@') {
+                Argument::GameProfile(GameProfileTarget::Selector(Selector::parse(
+                    reader,
+                    level >= 2,
+                    false,
+                    true,
+                )?))
+            } else {
+                let start = reader.pos;
+                let name = reader.string()?;
+                if name.is_empty() || name.encode_utf16().count() > 16 {
+                    return Err(CommandError::at("argument.player.unknown", start));
+                }
+                Argument::GameProfile(GameProfileTarget::Name(name))
+            }
+        }
         CommandArgument::Message => Argument::Message(Message::parse(reader, level >= 2)?),
         CommandArgument::Vec3 => Argument::Position(Coordinates::parse(reader)?),
         CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader)?),
@@ -768,7 +779,13 @@ fn send_feedback(game: &Game, source: ConnId, sender: &Text, text: Text) {
     for player in &game.players {
         if player.conn == source {
             system(player, text.clone());
-        } else if game.commands.operators.contains_key(&player.uuid) {
+        } else if game
+            .shared
+            .admin
+            .read()
+            .expect("admin lock poisoned")
+            .is_operator(player.uuid)
+        {
             player.send_bytes(packet.clone());
         }
     }

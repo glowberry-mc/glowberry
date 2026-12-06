@@ -17,8 +17,8 @@ pub struct Text {
     italic: bool,
     underlined: bool,
     insertion: Option<String>,
-    suggest_command: Option<String>,
-    hover_entity: Option<Box<HoverEntity>>,
+    click_event: Option<ClickEvent>,
+    hover_event: Option<Box<HoverEvent>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,10 +47,19 @@ impl From<i32> for TranslationArg {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct HoverEntity {
-    kind: &'static str,
-    uuid: Uuid,
-    name: Text,
+enum ClickEvent {
+    SuggestCommand(String),
+    CopyToClipboard(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum HoverEvent {
+    Entity {
+        kind: &'static str,
+        uuid: Uuid,
+        name: Text,
+    },
+    Text(Text),
 }
 
 impl Text {
@@ -84,12 +93,22 @@ impl Text {
     }
 
     pub fn suggest_command(mut self, command: String) -> Self {
-        self.suggest_command = Some(command);
+        self.click_event = Some(ClickEvent::SuggestCommand(command));
+        self
+    }
+
+    pub fn copy_to_clipboard(mut self, value: String) -> Self {
+        self.click_event = Some(ClickEvent::CopyToClipboard(value));
         self
     }
 
     pub fn hover_entity(mut self, kind: &'static str, uuid: Uuid, name: Text) -> Self {
-        self.hover_entity = Some(Box::new(HoverEntity { kind, uuid, name }));
+        self.hover_event = Some(Box::new(HoverEvent::Entity { kind, uuid, name }));
+        self
+    }
+
+    pub fn hover_text(mut self, text: Text) -> Self {
+        self.hover_event = Some(Box::new(HoverEvent::Text(text)));
         self
     }
 
@@ -142,25 +161,33 @@ impl Text {
         if let Some(insertion) = &self.insertion {
             fields.insert("insertion", insertion.as_str());
         }
-        if let Some(command) = &self.suggest_command {
-            fields.insert(
-                "click_event",
-                Compound::new()
+        if let Some(click) = &self.click_event {
+            let compound = match click {
+                ClickEvent::SuggestCommand(command) => Compound::new()
                     .with("action", "suggest_command")
                     .with("command", command.as_str()),
-            );
+                ClickEvent::CopyToClipboard(value) => Compound::new()
+                    .with("action", "copy_to_clipboard")
+                    .with("value", value.as_str()),
+            };
+            fields.insert("click_event", compound);
         }
-        if let Some(entity) = &self.hover_entity {
-            let uuid = entity.uuid.as_u128();
-            let words: Vec<_> = [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32).into();
-            fields.insert(
-                "hover_event",
-                Compound::new()
-                    .with("action", "show_entity")
-                    .with("id", entity.kind)
-                    .with("uuid", Tag::IntArray(words.into_boxed_slice()))
-                    .with("name", entity.name.to_nbt()),
-            );
+        if let Some(hover) = &self.hover_event {
+            let compound = match hover.as_ref() {
+                HoverEvent::Entity { kind, uuid, name } => {
+                    let uuid = uuid.as_u128();
+                    let words: Vec<_> = [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32).into();
+                    Compound::new()
+                        .with("action", "show_entity")
+                        .with("id", *kind)
+                        .with("uuid", Tag::IntArray(words.into_boxed_slice()))
+                        .with("name", name.to_nbt())
+                }
+                HoverEvent::Text(text) => Compound::new()
+                    .with("action", "show_text")
+                    .with("value", text.to_nbt()),
+            };
+            fields.insert("hover_event", compound);
         }
         if fields.is_empty() {
             // A bare string is a valid component and saves bytes.

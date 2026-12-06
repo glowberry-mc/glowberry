@@ -39,7 +39,7 @@ use flat::FlatGenerator;
 use generation::Terrain;
 pub use io::PlayerRead;
 use io::{Io, Request};
-use patinamc_anvil::{LevelData, PlayerData, WorldGenSettings, level::Spawn};
+use patinamc_anvil::{Difficulty, LevelData, PlayerData, WorldGenSettings, level::Spawn};
 use patinamc_data::{BlockState, block};
 use patinamc_data::{VERSION_NAME, WORLD_VERSION};
 use patinamc_protocol::{
@@ -98,6 +98,7 @@ pub struct World {
     level: LevelData,
     /// Game time in ticks, as `level.dat` stores it.
     time: i64,
+    seed: i64,
     spawn: Spawn,
     flat: bool,
     /// Player files read since the game thread last asked.
@@ -113,7 +114,7 @@ impl World {
         let dir = &config.world;
         fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         let lock = lock(dir)?;
-        let (level, terrain) = match LevelData::read(dir) {
+        let (level, terrain, seed) = match LevelData::read(dir) {
             Ok(Some(level)) => {
                 let version = level.data_version();
                 if version != Some(WORLD_VERSION) {
@@ -124,7 +125,8 @@ impl World {
                         dir.display()
                     ));
                 }
-                (level, existing_terrain(dir)?)
+                let (terrain, seed) = existing_terrain(dir)?;
+                (level, terrain, seed)
             }
             Ok(None) => create(dir, config)?,
             Err(e) => return Err(format!("reading level.dat in {}: {e}", dir.display())),
@@ -144,6 +146,7 @@ impl World {
             failed: HashSet::new(),
             io: Io::start(dir.to_owned(), terrain, config.worldgen_threads),
             time: level.time(),
+            seed,
             level,
             spawn,
             flat,
@@ -154,6 +157,23 @@ impl World {
 
     pub fn spawn(&self) -> Spawn {
         self.spawn
+    }
+
+    pub fn seed(&self) -> i64 {
+        self.seed
+    }
+
+    pub fn difficulty(&self) -> Difficulty {
+        self.level.difficulty()
+    }
+
+    pub fn difficulty_locked(&self) -> bool {
+        self.level.difficulty_locked()
+    }
+
+    pub fn set_difficulty(&mut self, difficulty: Difficulty) {
+        self.level.set_difficulty(difficulty);
+        self.save_level();
     }
 
     /// Whether the client should treat this as a superflat world, which
@@ -381,7 +401,7 @@ fn lock(dir: &Path) -> Result<File, String> {
 
 /// Creates a world in `dir`: its generator settings first, so a world with a
 /// `level.dat` always has them, then `level.dat` with the spawn.
-fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain), String> {
+fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), String> {
     let seed = config
         .seed
         .unwrap_or_else(|| getrandom::u64().expect("the OS has no random numbers") as i64);
@@ -415,18 +435,19 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain), String> {
         .write(dir)
         .map_err(|e| format!("writing level.dat: {e}"))?;
     info!(path = %dir.display(), kind = ?config.level_type, seed, "created a new world");
-    Ok((level, terrain))
+    Ok((level, terrain, seed))
 }
 
 /// The terrain an existing world was made with. A world without
 /// `world_gen_settings.dat` is one PatinaMC made before it wrote one, which
 /// is classic flat.
-fn existing_terrain(dir: &Path) -> Result<Terrain, String> {
+fn existing_terrain(dir: &Path) -> Result<(Terrain, i64), String> {
     let settings = match WorldGenSettings::read(dir) {
         Ok(Some(settings)) => settings,
-        Ok(None) => return Ok(Terrain::Flat(FlatGenerator::classic())),
+        Ok(None) => return Ok((Terrain::Flat(FlatGenerator::classic()), 0)),
         Err(e) => return Err(format!("reading world_gen_settings.dat: {e}")),
     };
+    let seed = settings.seed().unwrap_or(0);
     let unsupported = || {
         format!(
             "{} has an overworld generator PatinaMC can't run yet; it only generates normal \
@@ -443,7 +464,7 @@ fn existing_terrain(dir: &Path) -> Result<Terrain, String> {
                 .and_then(|s| {
                     FlatGenerator::from_settings(s).map_err(|e| format!("{}: {e}", unsupported()))
                 })?;
-            Ok(Terrain::Flat(flat))
+            Ok((Terrain::Flat(flat), seed))
         }
         Some("minecraft:noise")
             if generator.str("settings") == Some("minecraft:overworld")
@@ -455,7 +476,7 @@ fn existing_terrain(dir: &Path) -> Result<Terrain, String> {
             let seed = settings
                 .seed()
                 .ok_or("world_gen_settings.dat has no seed")?;
-            Ok(Terrain::Normal(Arc::new(Generator::new(seed))))
+            Ok((Terrain::Normal(Arc::new(Generator::new(seed))), seed))
         }
         _ => Err(unsupported()),
     }

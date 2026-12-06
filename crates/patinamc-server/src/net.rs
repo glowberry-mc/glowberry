@@ -5,6 +5,7 @@
 
 use std::{
     io,
+    net::IpAddr,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -98,7 +99,7 @@ pub async fn serve(shared: Arc<Shared>, events: Sender<Event>) -> io::Result<()>
         let conn = next_conn.fetch_add(1, Ordering::Relaxed);
         let (shared, logins, events) = (shared.clone(), logins.clone(), events.clone());
         tokio::spawn(async move {
-            match handle(stream, conn, shared, logins, events).await {
+            match handle(stream, peer.ip(), conn, shared, logins, events).await {
                 Ok(()) | Err(ConnError::Closed) => debug!(%peer, "disconnected"),
                 Err(error) => debug!(%peer, "disconnected: {error}"),
             }
@@ -174,6 +175,7 @@ async fn read_body(
 
 async fn handle(
     stream: TcpStream,
+    peer_ip: IpAddr,
     id: ConnId,
     shared: Arc<Shared>,
     logins: Logins,
@@ -181,8 +183,8 @@ async fn handle(
 ) -> Result<(), ConnError> {
     stream.set_nodelay(true)?;
     let mut conn = Conn::new(stream);
-    match before_play(&mut conn, &shared, &logins).await? {
-        Some(profile) => play(conn, id, profile, events).await,
+    match before_play(&mut conn, peer_ip, &shared, &logins).await? {
+        Some(profile) => play(conn, peer_ip, id, profile, events).await,
         None => Ok(()),
     }
 }
@@ -200,6 +202,7 @@ struct Profile {
 /// server list ping.
 async fn before_play(
     conn: &mut Conn,
+    peer_ip: IpAddr,
     shared: &Shared,
     logins: &Logins,
 ) -> Result<Option<Profile>, ConnError> {
@@ -222,7 +225,8 @@ async fn before_play(
             // Like vanilla's, the timer ends at the acknowledgement. After
             // that the read timeout drops a client that goes quiet.
             let deadline = Instant::now() + logins.timeout;
-            let login = tokio::time::timeout_at(deadline, login(conn, shared, logins, deadline));
+            let login =
+                tokio::time::timeout_at(deadline, login(conn, peer_ip, shared, logins, deadline));
             let mut profile = match login.await {
                 Ok(profile) => profile?,
                 Err(_) => {
@@ -288,6 +292,7 @@ fn is_valid_name(name: &str) -> bool {
 /// profile. Everything after the key packet is encrypted.
 async fn login(
     conn: &mut Conn,
+    peer_ip: IpAddr,
     shared: &Shared,
     logins: &Logins,
     deadline: Instant,
@@ -308,7 +313,19 @@ async fn login(
         None => (offline_uuid(&name), Vec::new()),
     };
 
-    if shared.online.load(Ordering::Relaxed) >= shared.config.max_players {
+    let (access, bypasses_limit) = {
+        let mut admin = shared.admin.write().expect("admin lock poisoned");
+        (
+            admin.check_login(uuid, peer_ip),
+            admin.bypasses_player_limit(uuid),
+        )
+    };
+    if let Err(reason_json) = access {
+        refuse_login(conn, &reason_json).await?;
+        return Err(ConnError::Refused("banned or not whitelisted".into()));
+    }
+
+    if !bypasses_limit && shared.online.load(Ordering::Relaxed) >= shared.config.max_players {
         refuse_login(conn, &translated("multiplayer.disconnect.server_full")).await?;
         return Err(ConnError::Refused("server full".into()));
     }
@@ -460,7 +477,7 @@ async fn unexpected(conn: &mut Conn, packet: login::Serverbound) -> ConnError {
 }
 
 /// Vanilla's offline UUID: a version 3 UUID of `OfflinePlayer:<name>`.
-fn offline_uuid(name: &str) -> Uuid {
+pub fn offline_uuid(name: &str) -> Uuid {
     let hash = Md5::digest(format!("OfflinePlayer:{name}"));
     uuid::Builder::from_md5_bytes(hash.into()).into_uuid()
 }
@@ -500,6 +517,7 @@ async fn configure(conn: &mut Conn) -> Result<ClientInformation, ConnError> {
 /// either side hangs up.
 async fn play(
     conn: Conn,
+    peer_ip: IpAddr,
     id: ConnId,
     profile: Profile,
     events: Sender<Event>,
@@ -535,6 +553,7 @@ async fn play(
     info!(name = %profile.name, uuid = %profile.uuid, "joined");
     let joining = Joining {
         conn: id,
+        ip: peer_ip,
         uuid: profile.uuid,
         name: profile.name,
         properties: profile.properties,
@@ -608,6 +627,11 @@ mod tests {
             online: AtomicUsize::new(0),
             session_id: Uuid::nil(),
             key: Some(key.clone()),
+            admin: std::sync::RwLock::new(crate::admin::AdminLists::load(
+                std::env::temp_dir().join("patinamc-net-test-empty"),
+                false,
+            )),
+            shutdown: tokio::sync::Notify::new(),
         }
     }
 
@@ -720,10 +744,10 @@ mod tests {
         let client = TcpStream::connect(listener.local_addr().unwrap())
             .await
             .unwrap();
-        let (server, _) = listener.accept().await.unwrap();
+        let (server, peer) = listener.accept().await.unwrap();
         let server = tokio::spawn(async move {
             let mut conn = Conn::new(server);
-            before_play(&mut conn, &shared, &logins).await
+            before_play(&mut conn, peer.ip(), &shared, &logins).await
         });
         let client = Client {
             conn: Conn::new(client),
@@ -998,5 +1022,62 @@ mod tests {
             offline_uuid("Notch").to_string(),
             "b50ad385-829d-3141-a216-7e7d7539ba7f"
         );
+    }
+
+    #[tokio::test]
+    async fn bans_and_whitelist_are_enforced_at_login() {
+        let dir =
+            std::env::temp_dir().join(format!("patinamc-net-admin-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let shared = Shared {
+            admin: std::sync::RwLock::new(crate::admin::AdminLists::load(&dir, true)),
+            ..offline()
+        };
+        let (mut client, server) = start(shared, Logins::default()).await;
+        client.begin(PROTOCOL_VERSION, 2, "Charlie").await;
+        let reason = client.disconnected().await;
+        assert_eq!(
+            reason["translate"],
+            "multiplayer.disconnect.not_whitelisted"
+        );
+        assert!(server.await.unwrap().is_err());
+
+        let mut lists = crate::admin::AdminLists::load(&dir, false);
+        lists.ban_player(
+            offline_uuid("Bob"),
+            "Bob".into(),
+            "Server".into(),
+            Some("Rule break".into()),
+        );
+        let shared = Shared {
+            admin: std::sync::RwLock::new(lists),
+            ..offline()
+        };
+        let (mut client, server) = start(shared, Logins::default()).await;
+        client.begin(PROTOCOL_VERSION, 2, "Bob").await;
+        let reason = client.disconnected().await;
+        assert_eq!(reason["translate"], "multiplayer.disconnect.banned.reason");
+        assert_eq!(reason["with"][0], "Rule break");
+        assert!(server.await.unwrap().is_err());
+
+        let mut lists = crate::admin::AdminLists::load(&dir, false);
+        lists.ban_ip("127.0.0.1".into(), "Server".into(), Some("Spam".into()));
+        let shared = Shared {
+            admin: std::sync::RwLock::new(lists),
+            ..offline()
+        };
+        let (mut client, server) = start(shared, Logins::default()).await;
+        client.begin(PROTOCOL_VERSION, 2, "Alice").await;
+        let reason = client.disconnected().await;
+        assert_eq!(
+            reason["translate"],
+            "multiplayer.disconnect.banned_ip.reason"
+        );
+        assert_eq!(reason["with"][0], "Spam");
+        assert!(server.await.unwrap().is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

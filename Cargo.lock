@@ -908,6 +908,7 @@ dependencies = [
  "patinamc-protocol",
  "rsa",
  "rustls",
+ "serde",
  "serde_json",
  "sha1",
  "thiserror",

@@ -1,5 +1,6 @@
 //! PatinaMC: a Minecraft Java Edition server.
 
+mod admin;
 mod auth;
 mod block;
 mod config;
@@ -12,10 +13,11 @@ mod world;
 
 use std::{
     process::ExitCode,
-    sync::{Arc, atomic::AtomicUsize},
+    sync::{Arc, RwLock, atomic::AtomicUsize},
 };
 
 use config::Config;
+use tokio::sync::Notify;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
@@ -29,6 +31,10 @@ pub struct Shared {
     pub session_id: Uuid,
     /// The key pair for online mode logins; `None` in offline mode.
     pub key: Option<auth::ServerKey>,
+    /// Operators, whitelist and ban lists shared with the login path.
+    pub admin: RwLock<admin::AdminLists>,
+    /// Notified by `/stop` to bring down the network listener and save.
+    pub shutdown: Notify,
 }
 
 fn main() -> ExitCode {
@@ -47,11 +53,16 @@ fn main() -> ExitCode {
         warn!("Online mode is off: players are not authenticated and anyone can join as anyone");
     }
     let key = config.online_mode.then(auth::ServerKey::generate);
+    let whitelist_enabled = std::env::var("PATINAMC_WHITELIST")
+        .ok()
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
     let shared = Arc::new(Shared {
         config,
         online: AtomicUsize::new(0),
         session_id: Uuid::new_v4(),
         key,
+        admin: RwLock::new(admin::AdminLists::load(".", whitelist_enabled)),
+        shutdown: Notify::new(),
     });
 
     // Opened before anything else so a world PatinaMC can't use stops startup.
@@ -79,10 +90,15 @@ fn main() -> ExitCode {
         .enable_all()
         .build()
         .expect("building the Tokio runtime");
+    let shutdown_shared = shared.clone();
     let result = runtime.block_on(async {
         tokio::select! {
             result = net::serve(shared, events) => result,
             () = shutdown_signal() => {
+                info!("stopping the server");
+                Ok(())
+            }
+            () = shutdown_shared.shutdown.notified() => {
                 info!("stopping the server");
                 Ok(())
             }
