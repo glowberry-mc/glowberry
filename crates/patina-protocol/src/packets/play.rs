@@ -6,6 +6,7 @@ use crate::{
     Clientbound, DecodeError, Text, WriteExt,
     packets::{
         config::ClientInformation,
+        inventory::{ContainerClick, SetCreativeModeSlot},
         login::{ProfileProperty, write_properties},
         split_id,
     },
@@ -21,6 +22,8 @@ pub enum Serverbound {
     ChunkBatchReceived { chunks_per_tick: f32 },
     PlayerLoaded,
     ClientInformation(ClientInformation),
+    SetCreativeModeSlot(SetCreativeModeSlot),
+    ContainerClick(ContainerClick),
     Other(i32),
 }
 
@@ -81,6 +84,10 @@ impl Serverbound {
             serverbound::CLIENT_INFORMATION => {
                 Self::ClientInformation(ClientInformation::read(&mut r)?)
             }
+            serverbound::SET_CREATIVE_MODE_SLOT => {
+                Self::SetCreativeModeSlot(SetCreativeModeSlot::read(&mut r)?)
+            }
+            serverbound::CONTAINER_CLICK => Self::ContainerClick(ContainerClick::read(&mut r)?),
             other => Self::Other(other),
         })
     }

@@ -455,6 +455,8 @@ impl Game {
                 });
             }
             play::Serverbound::PlayerLoaded => {}
+            // Inventory handling comes in the next wave.
+            play::Serverbound::SetCreativeModeSlot(_) | play::Serverbound::ContainerClick(_) => {}
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
         }
     }

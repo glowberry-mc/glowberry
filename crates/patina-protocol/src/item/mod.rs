@@ -2,6 +2,8 @@
 
 mod component;
 mod hashed;
+#[cfg(test)]
+mod tests;
 
 use std::{
     collections::HashMap,
