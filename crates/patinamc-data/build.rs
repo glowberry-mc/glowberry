@@ -14,6 +14,8 @@ use serde_json::Value;
 
 #[path = "build/block_data.rs"]
 mod block_data;
+#[path = "build/loot.rs"]
+mod loot;
 #[path = "build/properties.rs"]
 mod properties;
 
@@ -59,6 +61,7 @@ fn main() {
         &block_tags,
     );
     properties::generate(&out_dir, &blocks, &static_registries);
+    loot::generate(&out_dir, &data_root, &static_registries);
 
     fs::write(out_dir.join("generated.rs"), out).unwrap();
 }

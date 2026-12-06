@@ -262,6 +262,7 @@ impl Player {
             pitch: self.pitch,
             head_yaw: self.yaw,
             data: 0,
+            velocity: [0.0; 3],
         }
     }
 }
@@ -870,6 +871,7 @@ impl Game {
             play::Serverbound::PlayerInput(input) => player.sneaking = input.shift(),
             // Creative players may fly.
             play::Serverbound::PlayerAbilities { flying } => player.flying = flying,
+            play::Serverbound::PlayerCommand(_) | play::Serverbound::ClientCommand(_) => {}
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
         }
     }

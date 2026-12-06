@@ -1,0 +1,156 @@
+//! Vanilla's block loot tables as static data. The build script compiles
+//! each JSON table into these types, so a table is a tree of slices in
+//! rodata and evaluating it allocates nothing but the drops. The server
+//! evaluates them; this crate only describes them.
+
+use crate::{BlockId, ItemId};
+
+include!(concat!(env!("OUT_DIR"), "/loot.rs"));
+
+impl BlockId {
+    /// What the block drops when broken, if it drops anything at all.
+    pub fn loot_table(self) -> Option<&'static LootTable> {
+        BLOCK_LOOT.get(usize::from(self.0)).copied().flatten()
+    }
+}
+
+#[derive(Debug)]
+pub struct LootTable {
+    pub pools: &'static [LootPool],
+    /// Applied to everything any pool drops.
+    pub modifiers: &'static [LootFunction],
+}
+
+#[derive(Debug)]
+pub struct LootPool {
+    pub rolls: LootNumber,
+    pub conditions: &'static [LootCondition],
+    pub entries: &'static [LootEntry],
+    pub modifiers: &'static [LootFunction],
+}
+
+#[derive(Debug)]
+pub enum LootEntry {
+    Item {
+        item: ItemId,
+        weight: u32,
+        conditions: &'static [LootCondition],
+        modifiers: &'static [LootFunction],
+    },
+    /// The first child whose conditions pass.
+    Alternatives {
+        children: &'static [LootEntry],
+        conditions: &'static [LootCondition],
+    },
+    /// The block entity's contents, such as a decorated pot's.
+    Dynamic {
+        conditions: &'static [LootCondition],
+    },
+    /// A kind PatinaMC can't evaluate yet. It drops nothing.
+    Unsupported,
+}
+
+/// A number drawn per use.
+#[derive(Clone, Copy, Debug)]
+pub enum LootNumber {
+    Constant(f32),
+    /// Between the two, inclusive.
+    Uniform(f32, f32),
+    /// Successes in `n` trials of chance `p`.
+    Binomial(i64, f32),
+}
+
+#[derive(Debug)]
+pub enum LootCondition {
+    /// Always true without an explosion; PatinaMC has no explosions yet.
+    SurvivesExplosion,
+    AnyOf(&'static [LootCondition]),
+    AllOf(&'static [LootCondition]),
+    Inverted(&'static LootCondition),
+    RandomChance(f32),
+    /// The chance at the tool's level of `enchantment`, capped at the last.
+    TableBonus {
+        enchantment: &'static str,
+        chances: &'static [f32],
+    },
+    /// The broken block matches.
+    MatchBlock(BlockMatch),
+    /// The block this far from the broken one matches.
+    LocationCheck {
+        offset: [i64; 3],
+        block: BlockMatch,
+    },
+    /// Something broke the block, rather than an explosion or a piston.
+    EntityPresent,
+    MatchTool(ToolMatch),
+    /// A kind PatinaMC can't evaluate yet. It never passes.
+    Unsupported,
+}
+
+#[derive(Debug)]
+pub struct BlockMatch {
+    pub block: BlockId,
+    /// Properties that must have exactly these values.
+    pub state: &'static [(&'static str, &'static str)],
+}
+
+#[derive(Debug)]
+pub struct ToolMatch {
+    pub items: ItemSet,
+    /// Enchantments the tool needs, with their lowest level.
+    pub enchantments: &'static [(&'static str, u8)],
+}
+
+#[derive(Debug)]
+pub enum ItemSet {
+    Any,
+    Items(&'static [ItemId]),
+    /// An item tag, without its `#`.
+    Tag(&'static str),
+}
+
+#[derive(Debug)]
+pub struct LootFunction {
+    pub conditions: &'static [LootCondition],
+    pub kind: LootFunctionKind,
+}
+
+#[derive(Debug)]
+pub enum LootFunctionKind {
+    SetCount {
+        count: LootNumber,
+        add: bool,
+    },
+    /// Loses items to an explosion; a no-op otherwise.
+    ExplosionDecay,
+    LimitCount {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    ApplyBonus {
+        enchantment: &'static str,
+        formula: BonusFormula,
+    },
+    /// Copies these properties of the broken block into the stack's
+    /// `block_state` component.
+    CopyState {
+        block: BlockId,
+        properties: &'static [&'static str],
+    },
+    /// Copies data from the block entity, which PatinaMC doesn't keep yet.
+    CopyBlockEntityComponents,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum BonusFormula {
+    /// Fortune on ores: multiplies the count.
+    OreDrops,
+    UniformBonusCount {
+        multiplier: i64,
+    },
+    BinomialWithBonusCount {
+        extra: i64,
+        probability: f32,
+    },
+}

@@ -2,6 +2,7 @@
 //! `cargo xtask datagen`. Tables live in static storage without heap allocation.
 
 mod block_data;
+pub mod loot;
 mod mining;
 mod properties;
 #[cfg(test)]
@@ -100,6 +101,16 @@ pub struct Tag {
 }
 
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+
+/// A vanilla tag's entry ids, sorted, so membership is a binary search.
+pub fn tag(registry: &str, name: &str) -> Option<&'static [u32]> {
+    TAGS.iter()
+        .find(|tags| tags.registry == registry)?
+        .tags
+        .iter()
+        .find(|tag| tag.name == name)
+        .map(|tag| tag.ids)
+}
 
 #[cfg(test)]
 mod registry_tests {

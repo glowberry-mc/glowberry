@@ -6,9 +6,11 @@ mod block;
 mod config;
 mod game;
 mod inventory;
+mod loot;
 mod memory;
 mod net;
 mod player_data;
+mod rng;
 mod world;
 
 use std::{
