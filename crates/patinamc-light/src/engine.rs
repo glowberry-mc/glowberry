@@ -138,6 +138,8 @@ impl Entry {
     trims: Vec<([i32; 2], u64)>,
     /// Changed sections reported for other chunks than the one written.
     reports: Vec<([i32; 2], Channel, u64)>,
+    /// Chunks with changed sections waiting to be taken.
+    changed: Vec<[i32; 2]>,
 }
 
     pub fn new(height: Height) -> Self {
@@ -151,6 +153,7 @@ impl Entry {
             fresh: Vec::new(),
             trims: Vec::new(),
             reports: Vec::new(),
+            changed: Vec::new(),
         }
     }
 
@@ -163,6 +166,12 @@ impl Entry {
     /// A block changed. Call after the chunk holds the new block.
     pub fn block_changed(&mut self, x: i32, y: i32, z: i32) {
         self.edits.push([x, y, z]);
+    }
+
+    /// Chunks that may have changed sections to send, each listed once
+    /// until taken. Take their masks with [`ChunkLight::take_changed`].
+    pub fn changed_chunks(&mut self) -> std::vec::Drain<'_, [i32; 2]> {
+        self.changed.drain(..)
     }
 
     pub fn has_work(&self) -> bool {
@@ -602,7 +611,7 @@ impl Entry {
 
         for &([x, z], channel, mask) in &self.reports {
             if let Some(chunk) = world.chunk_mut(x, z) {
-                chunk.light_mut().changed[channel as usize] |= mask;
+                mark_changed(&mut self.changed, chunk.light_mut(), [x, z], channel, mask);
             }
         }
         self.reports.clear();
@@ -655,9 +664,15 @@ impl Entry {
         for dz in -2..=2 {
             for dx in -2..=2 {
                 if let Some(chunk) = world.chunk_mut(x + dx, z + dz) {
-                    let light = chunk.light_mut();
-                    light.changed[0] |= mask;
-                    light.changed[1] |= mask;
+                    for channel in Channel::BOTH {
+                        mark_changed(
+                            &mut self.changed,
+                            chunk.light_mut(),
+                            [x + dx, z + dz],
+                            channel,
+                            mask,
+                        );
+                    }
                 }
             }
         }
@@ -706,9 +721,9 @@ impl Entry {
             },
             if ly == 15 { index + 2 } else { index + 1 },
         ) & height.light_mask();
-        light.changed[channel as usize] |= sections;
+        let (cx, cz) = (x >> 4, z >> 4);
+        mark_changed(&mut self.changed, light, [cx, cz], channel, sections);
         if lx == 0 || lx == 15 || lz == 0 || lz == 15 {
-            let (cx, cz) = (x >> 4, z >> 4);
             let xs = if lx == 0 { -1 } else { 0 }..=if lx == 15 { 1 } else { 0 };
             for dx in xs {
                 let zs = if lz == 0 { -1 } else { 0 }..=if lz == 15 { 1 } else { 0 };
@@ -721,6 +736,22 @@ impl Entry {
         }
         old
     }
+}
+
+fn mark_changed(
+    list: &mut Vec<[i32; 2]>,
+    light: &mut ChunkLight,
+    pos: [i32; 2],
+    channel: Channel,
+    mask: u64,
+) {
+    if mask == 0 {
+        return;
+    }
+    if light.changed == [0; 2] {
+        list.push(pos);
+    }
+    light.changed[channel as usize] |= mask;
 }
 
 /// What the passes need to know about one voxel.
