@@ -41,3 +41,29 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Tests against a real vanilla world skip unless `PATINAMC_VANILLA_WORLD` points at a 26.3 world (and `PATINAMC_VANILLA_SAMPLES` at block samples for `blocks_match_vanilla_samples`). Test worlds stay under /tmp.
 - No test may call Mojang's servers. Anything live is `#[ignore]`d.
 - To read vanilla: decompile `data/server-<version>.jar` (the inner jar under `META-INF/versions/`) with Vineflower into a directory outside the repo.
+
+## RAM benchmark
+
+Run `CARGO_BUILD_JOBS=2 cargo xtask ram` on Linux with Java 25, the server jar
+from `cargo xtask datagen` and nightly Rust for Azbot. Set `PATINAMC_SERVER_JAR`
+to reuse the jar from another checkout. Running the vanilla comparison accepts
+Mojang's EULA for its temporary servers.
+
+The default is three trials each with 0, 1 and 5 bots. Use `--runs 5` for more
+repetitions, `--bots 1,5` to select scenarios, or `--patinamc-only` to skip Java
+and the heap search. Each trial uses a fresh flat world under `/tmp`, offline
+mode and both distances set to 10. The servers use loopback ports 25731 and
+25732. The benchmark removes its trial directories and stops its children on
+exit or Ctrl-C.
+
+The bots teleport to fixed positions 12 chunks apart. A trial samples once
+they are in place, have received the inner 13 by 13 chunks of their views
+and have seen no new chunks for 10 seconds. PatinaMC also waits for its chunk
+count from the status line, which prints once per minute. RSS and peak RSS
+are read from Linux `/proc`, so
+peak RSS includes startup and fresh terrain generation. PatinaMC's per-chunk
+figure divides extra RSS above idle by the loaded chunk count.
+
+Vanilla runs with JVM defaults and with the smallest heap found at 32 MiB
+resolution that passes the workload repeatedly. Allow several minutes for
+the heap probes. The benchmark uses stock JVM ergonomics apart from the

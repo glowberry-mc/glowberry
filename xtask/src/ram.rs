@@ -1,0 +1,572 @@
+//! Linux process memory under a fixed offline flat-world workload.
+
+use std::{
+    env,
+    fs::{self, File},
+    io::ErrorKind,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+use md5::{Digest, Md5};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{MC_VERSION, Result, workspace_root};
+
+const PATINAMC_ADDRESS: &str = "127.0.0.1:25731";
+const VANILLA_ADDRESS: &str = "127.0.0.1:25732";
+const HEAP_STEP_MIB: u32 = 32;
+const QUIET: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = Duration::from_secs(120);
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
+    let mut runs = 3;
+    let mut scenarios = vec![0, 1, 5];
+    let mut patinamc_only = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--runs" => {
+                runs = args.next().ok_or("--runs needs a count")?.parse()?;
+                if runs < 3 {
+                    return Err("--runs must be at least 3".into());
+                }
+            }
+            "--bots" => {
+                scenarios = args
+                    .next()
+                    .ok_or("--bots needs a comma-separated list of counts")?
+                    .split(',')
+                    .map(str::parse::<usize>)
+                    .collect::<std::result::Result<_, _>>()?;
+                if scenarios.iter().any(|&count| count > 20) {
+                    return Err("--bots counts must be 0 to 20".into());
+                }
+                scenarios.sort_unstable();
+                scenarios.dedup();
+            }
+            "--patinamc-only" => patinamc_only = true,
+            "-h" | "--help" => {
+                println!("usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--patinamc-only]");
+                return Ok(());
+            }
+            _ => return Err(format!("unknown option {arg}").into()),
+        }
+    }
+
+    ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))?;
+    let root = workspace_root();
+    let jar = if patinamc_only {
+        None
+    } else {
+        let path = env::var_os("PATINAMC_SERVER_JAR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
+        Some(path.canonicalize().map_err(|error| {
+            format!(
+                "{}: {error}. Run cargo xtask datagen or set PATINAMC_SERVER_JAR",
+                path.display()
+            )
+        })?)
+    };
+
+    let target = root.join("target");
+    build(&root, &target, &["-p", "patinamc-server"])?;
+    let bot_target = target.join("azbot-ram");
+    if scenarios.iter().any(|&count| count != 0) {
+        build(&root.join("tools/azbot"), &bot_target, &[])?;
+    }
+    let bench = Benchmark {
+        patinamc: target.join("release/patinamc"),
+        bot: bot_target.join("release/azbot"),
+        runs,
+    };
+    println!("Linux load average before: {}", load_average()?);
+    let result = bench.run(&scenarios, jar.as_deref());
+    println!("Linux load average after: {}", load_average()?);
+    result
+}
+
+fn load_average() -> Result<String> {
+    Ok(fs::read_to_string("/proc/loadavg")?
+        .split_whitespace()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
+fn build(dir: &Path, target: &Path, args: &[&str]) -> Result<()> {
+    let mut cargo = Command::new("cargo");
+    // Use the toolchain selected in this directory, especially Azalea's nightly.
+    cargo
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env("CARGO_BUILD_JOBS", "2")
+        .current_dir(dir)
+        .args(["build", "--release", "--locked", "--target-dir"])
+        .arg(target)
+        .args(args);
+    let mut build = Process(cargo.spawn()?);
+    loop {
+        if let Some(status) = build.0.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(format!("build in {} exited with {status}", dir.display()).into())
+            };
+        }
+        pause()?;
+    }
+}
+
+struct Benchmark {
+    patinamc: PathBuf,
+    bot: PathBuf,
+    runs: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Server<'a> {
+    PatinaMC,
+    Vanilla {
+        jar: &'a Path,
+        heap_mib: Option<u32>,
+    },
+}
+
+impl Server<'_> {
+    fn address(self) -> &'static str {
+        match self {
+            Self::PatinaMC => PATINAMC_ADDRESS,
+            Self::Vanilla { .. } => VANILLA_ADDRESS,
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::PatinaMC => "PatinaMC".into(),
+            Self::Vanilla { heap_mib: None, .. } => "Vanilla defaults".into(),
+            Self::Vanilla {
+                heap_mib: Some(heap),
+                ..
+            } => format!("Vanilla `-Xmx{heap}m`"),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Reading {
+    rss_kib: u64,
+    peak_kib: u64,
+    chunks: Option<u64>,
+}
+
+impl Reading {
+    fn read(pid: u32) -> Result<Self> {
+        let status = fs::read_to_string(format!("/proc/{pid}/status"))?;
+        let kib = |key: &str| -> Result<u64> {
+            let field = status
+                .lines()
+                .find_map(|line| line.strip_prefix(key))
+                .and_then(|line| line.split_whitespace().next())
+                .ok_or_else(|| format!("missing {key} for PID {pid}"))?;
+            Ok(field.parse()?)
+        };
+        Ok(Self {
+            rss_kib: kib("VmRSS:")?,
+            peak_kib: kib("VmHWM:")?,
+            chunks: None,
+        })
+    }
+}
+
+impl Benchmark {
+    fn run(&self, scenarios: &[usize], jar: Option<&Path>) -> Result<()> {
+        println!(
+            "\nMedian of {} runs. RSS per chunk uses the increase from idle. JVM flags are shown in each row.\n",
+            self.runs
+        );
+        println!(
+            "| Bots | Server | RSS (MiB) | Peak RSS (MiB) | Loaded chunks | Extra RSS per chunk (KiB) | RSS / PatinaMC |"
+        );
+        println!("| ---: | --- | ---: | ---: | ---: | ---: | ---: |");
+
+        let mut idle = None;
+        for &bots in scenarios {
+            let patinamc = self.measure(Server::PatinaMC, bots)?;
+            if bots == 0 {
+                idle = Some(patinamc.rss_kib);
+            }
+            print_row(bots, Server::PatinaMC, &patinamc, patinamc.rss_kib, idle);
+            if let Some(jar) = jar {
+                let defaults = Server::Vanilla {
+                    jar,
+                    heap_mib: None,
+                };
+                let reading = self.measure(defaults, bots)?;
+                print_row(bots, defaults, &reading, patinamc.rss_kib, None);
+
+                let (heap, reading) = self.smallest_heap(jar, bots)?;
+                let server = Server::Vanilla {
+                    jar,
+                    heap_mib: Some(heap),
+                };
+                print_row(bots, server, &reading, patinamc.rss_kib, None);
+            }
+        }
+        Ok(())
+    }
+
+    fn smallest_heap(&self, jar: &Path, bots: usize) -> Result<(u32, Reading)> {
+        // Search at 32 MiB resolution. Probes use the same fresh-world workload
+        // as the timed runs. Confirm the floor across all requested repetitions.
+        let server_at = |steps| Server::Vanilla {
+            jar,
+            heap_mib: Some(steps * HEAP_STEP_MIB),
+        };
+        let mut low = 0;
+        let mut high = 16;
+        while self.heap_attempt(server_at(high), bots)?.is_none() {
+            low = high;
+            high *= 2;
+            if high > 128 {
+                return Err("vanilla failed even with -Xmx4096m".into());
+            }
+        }
+        while high - low > 1 {
+            let middle = (high + low) / 2;
+            if self.heap_attempt(server_at(middle), bots)?.is_some() {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        for steps in high..=128 {
+            let mut readings = Vec::new();
+            for _ in 0..self.runs {
+                let Some(reading) = self.heap_attempt(server_at(steps), bots)? else {
+                    break;
+                };
+                readings.push(reading);
+            }
+            if readings.len() == self.runs {
+                return Ok((steps * HEAP_STEP_MIB, median(&readings)));
+            }
+        }
+        Err("vanilla failed repeated trials even with -Xmx4096m".into())
+    }
+
+    fn heap_attempt(&self, server: Server<'_>, bots: usize) -> Result<Option<Reading>> {
+        match self.trial(server, bots)? {
+            Ok(reading) => Ok(Some(reading)),
+            Err(error) => {
+                eprintln!("  {}", error);
+                Ok(None)
+            }
+        }
+    }
+
+    fn measure(&self, server: Server<'_>, bots: usize) -> Result<Reading> {
+        let mut readings = Vec::with_capacity(self.runs);
+        for _ in 0..self.runs {
+            readings.push(self.trial(server, bots)??);
+        }
+        Ok(median(&readings))
+    }
+
+    // A workload failure can rule out a heap size. Infrastructure failures and
+    // cancellation abort the benchmark instead.
+    fn trial(
+        &self,
+        server: Server<'_>,
+        count: usize,
+    ) -> Result<std::result::Result<Reading, String>> {
+        check_interrupt()?;
+        eprintln!("{} with {count} bots", server.label());
+        // Avoid connecting bots to an unrelated process already on this port.
+        TcpListener::bind(server.address())?;
+        let trial = TrialDir::new()?;
+        let dir = &trial.0;
+        let mut operators = Vec::new();
+        let mut bots = Vec::new();
+        for index in 0..count {
+            let name = format!("RamBot{index}");
+            let hash = Md5::digest(format!("OfflinePlayer:{name}"));
+            let uuid = uuid::Builder::from_md5_bytes(hash.into()).into_uuid();
+            operators.push(json!({"uuid": uuid.to_string(), "name": name, "level": 2, "bypassesPlayerLimit": false}));
+        }
+        fs::write(dir.join("ops.json"), serde_json::to_vec(&operators)?)?;
+
+        let mut command = Command::new("nice");
+        command.args(["-n", "15"]);
+        let ready = match server {
+            Server::PatinaMC => {
+                command
+                    .arg(&self.patinamc)
+                    .env("PATINAMC_BIND", PATINAMC_ADDRESS)
+                    .env("PATINAMC_ONLINE_MODE", "false")
+                    .env("PATINAMC_VIEW_DISTANCE", "10")
+                    .env("PATINAMC_WORLD", "world")
+                    .env("RUST_LOG", "info")
+                    .env("NO_COLOR", "1");
+                "listening on 127.0.0.1:25731"
+            }
+            Server::Vanilla { jar, heap_mib } => {
+                fs::write(dir.join("eula.txt"), "eula=true\n")?;
+                fs::write(
+                    dir.join("server.properties"),
+                    concat!(
+                        "server-ip=127.0.0.1\nserver-port=25732\nonline-mode=false\n",
+                        "level-type=minecraft:flat\nlevel-seed=1\nview-distance=10\nsimulation-distance=10\n",
+                        "difficulty=peaceful\n",
+                    ),
+                )?;
+                command
+                    .arg("java")
+                    .env_remove("JDK_JAVA_OPTIONS")
+                    .env_remove("JAVA_TOOL_OPTIONS")
+                    .env_remove("_JAVA_OPTIONS");
+                if let Some(heap) = heap_mib {
+                    command.arg(format!("-Xmx{heap}m"));
+                }
+                command.args(["-jar"]).arg(jar).arg("nogui");
+                "For help, type"
+            }
+        };
+        let server_log = dir.join("server.log");
+        let mut process = Process::logged(command, dir, &server_log)?;
+        let started = Instant::now();
+        loop {
+            let log = fs::read_to_string(&server_log)?;
+            if let Some(error) = workload_error(&mut process, &log)? {
+                return Ok(Err(error));
+            }
+            if log.contains(ready) {
+                break;
+            }
+            if started.elapsed() >= TIMEOUT {
+                return Ok(Err(log_tail("server did not start in 120 seconds", &log)));
+            }
+            pause()?;
+        }
+
+        for operator in &operators {
+            let index = bots.len();
+            let name = operator["name"].as_str().expect("set above");
+            // Twelve chunks between neighbours leaves part of each view unique.
+            let x = (index % 3) * 192;
+            let z = (index / 3) * 192;
+            let log = dir.join(format!("{name}.log"));
+            let mut command = Command::new("nice");
+            command.args(["-n", "15"]).arg(&self.bot).args([
+                name,
+                server.address(),
+                "--ram",
+                &format!("{x}.5"),
+                &format!("{z}.5"),
+            ]);
+            bots.push((Process::logged(command, dir, &log)?, log, 0));
+        }
+
+        let joining = Instant::now();
+        let mut last_activity = joining;
+        let mut reading = None;
+        let mut stale_statuses = 0;
+        loop {
+            let log = fs::read_to_string(&server_log)?;
+            if let Some(error) = workload_error(&mut process, &log)? {
+                return Ok(Err(error));
+            }
+            let mut positioned = true;
+            for (bot, path, size) in &mut bots {
+                let log = fs::read_to_string(path)?;
+                if let Some(error) = workload_error(bot, &log)? {
+                    return Ok(Err(error));
+                }
+                positioned &= log.contains("ram ready") && log.contains("ram inner view ready");
+                if log.len() != *size {
+                    last_activity = Instant::now();
+                    *size = log.len();
+                }
+            }
+            if !positioned {
+                last_activity = Instant::now();
+            }
+
+            if last_activity.elapsed() >= QUIET {
+                let chunks = (log.matches("status players=").count() > stale_statuses)
+                    .then(|| patinamc_chunks(&log, count))
+                    .flatten();
+                if reading.is_none() {
+                    reading = Some(Reading::read(process.0.id())?);
+                }
+                if !matches!(server, Server::PatinaMC) || chunks.is_some() {
+                    let mut reading = reading.expect("sampled above");
+                    reading.chunks = chunks;
+                    return Ok(Ok(reading));
+                }
+            } else {
+                reading = None;
+                // A status logged during the chunk burst can still include the
+                // old view. Use the first status after that burst.
+                stale_statuses = log.matches("status players=").count();
+            }
+            if joining.elapsed() >= TIMEOUT {
+                return Ok(Err(log_tail(
+                    "workload did not settle in 120 seconds",
+                    &log,
+                )));
+            }
+            pause()?;
+        }
+    }
+}
+
+fn pause() -> Result<()> {
+    check_interrupt()?;
+    thread::sleep(Duration::from_millis(250));
+    Ok(())
+}
+
+fn check_interrupt() -> Result<()> {
+    if INTERRUPTED.load(Ordering::Relaxed) {
+        return Err("benchmark interrupted".into());
+    }
+    Ok(())
+}
+
+fn patinamc_chunks(log: &str, bots: usize) -> Option<u64> {
+    let status = log
+        .lines()
+        .rev()
+        .find(|line| line.contains("status players="))?;
+    let fields = status.split_once("status players=")?.1;
+    let (players, fields) = fields.split_once(" chunks=")?;
+    if players.parse::<usize>().ok()? != bots {
+        return None;
+    }
+    fields.split_whitespace().next()?.parse().ok()
+}
+
+fn workload_error(process: &mut Process, log: &str) -> Result<Option<String>> {
+    if let Some(status) = process.0.try_wait()? {
+        return Ok(Some(log_tail(
+            &format!("process exited with {status}"),
+            log,
+        )));
+    }
+    if let Some(line) = log.lines().find(|line| {
+        line.contains("ERROR")
+            || line.contains("OutOfMemoryError")
+            || line.contains("benchmark bot failed:")
+    }) {
+        return Ok(Some(line.into()));
+    }
+    Ok(None)
+}
+
+fn log_tail(message: &str, log: &str) -> String {
+    let tail = log.lines().rev().take(8).collect::<Vec<_>>();
+    let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+    format!("{message}\n{tail}")
+}
+
+fn median(readings: &[Reading]) -> Reading {
+    fn middle(mut values: Vec<u64>) -> u64 {
+        values.sort_unstable();
+        let upper = values.len() / 2;
+        u64::midpoint(values[(values.len() - 1) / 2], values[upper])
+    }
+
+    Reading {
+        rss_kib: middle(readings.iter().map(|reading| reading.rss_kib).collect()),
+        peak_kib: middle(readings.iter().map(|reading| reading.peak_kib).collect()),
+        chunks: readings
+            .first()
+            .and_then(|reading| reading.chunks)
+            .map(|_| {
+                middle(
+                    readings
+                        .iter()
+                        .filter_map(|reading| reading.chunks)
+                        .collect(),
+                )
+            }),
+    }
+}
+
+fn print_row(
+    bots: usize,
+    server: Server<'_>,
+    reading: &Reading,
+    patinamc_rss: u64,
+    idle: Option<u64>,
+) {
+    let per_chunk = match (reading.chunks, idle) {
+        (Some(chunks), Some(idle)) if chunks != 0 => {
+            format!(
+                "{:.1}",
+                (reading.rss_kib as f64 - idle as f64) / chunks as f64
+            )
+        }
+        _ => "n/a".into(),
+    };
+    println!(
+        "| {bots} | {} | {:.1} | {:.1} | {} | {per_chunk} | {:.1}× |",
+        server.label(),
+        reading.rss_kib as f64 / 1024.0,
+        reading.peak_kib as f64 / 1024.0,
+        reading
+            .chunks
+            .map_or_else(|| "n/a".into(), |chunks| chunks.to_string()),
+        reading.rss_kib as f64 / patinamc_rss as f64
+    );
+}
+
+struct Process(Child);
+
+impl Process {
+    fn logged(mut command: Command, dir: &Path, log: &Path) -> Result<Self> {
+        let output = File::create(log)?;
+        Ok(Self(
+            command
+                .current_dir(dir)
+                .stdin(Stdio::null())
+                .stdout(output.try_clone()?)
+                .stderr(output)
+                .spawn()?,
+        ))
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct TrialDir(PathBuf);
+
+impl TrialDir {
+    fn new() -> Result<Self> {
+        let path = Path::new("/tmp").join(format!("patinamc-ram-{}", Uuid::new_v4()));
+        match fs::create_dir(&path) {
+            Ok(()) => Ok(Self(path)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Self::new(),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+impl Drop for TrialDir {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("could not remove {}: {error}", self.0.display());
+        }
+    }
+}
