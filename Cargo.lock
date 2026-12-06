@@ -929,6 +929,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "patinamc-terrain"
+version = "0.1.0"
+dependencies = [
+ "patinamc-data",
+ "serde_json",
+]
+
+[[package]]
 name = "pem-rfc7468"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

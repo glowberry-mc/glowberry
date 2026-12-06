@@ -1,0 +1,201 @@
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.mojang.serialization.JsonOps;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
+import net.minecraft.world.level.levelgen.densityfunction.DensityBuffer;
+import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
+import net.minecraft.world.level.levelgen.densityfunction.DensitySampler;
+import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
+import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
+import net.minecraft.world.level.levelgen.densityfunction.ScopedDensityBuffer;
+import net.minecraft.world.level.levelgen.synth.Noise;
+import net.minecraft.world.level.levelgen.synth.NormalNoise;
+
+/**
+ * Answers one question about vanilla's worldgen per input line, treating Mojang's classes as a
+ * and as raw float (or double) bits in hex.
+ *
+ * <pre>
+ * noise ID X Y Z                  a registered noise at a point (doubles)
+ * noise2 ID X Z                   its two dimensional form
+ * nn2 JSON LO HI X Z
+ * nnlegacy JSON SEED X Y Z        the same from a legacy random
+ * df JSON X Y Z                   a density function at a block, uncached
+ * dfc JSON X Y Z                  the same through a caching context
+ * dfv JSON MINX MINY MINZ SX SY SZ STX STY STZ   a volume through a fresh caching context
+ * climate X Y Z                   the climate sampler (uncached) at X Y Z
+ * biome T H C E D W               the overworld parameter list's answer for quantised values
+ * biomefresh T H C E D W          the same on a fresh thread
+ * </pre>
+ */
+public final class Probe {
+   static HolderLookup.Provider registries;
+   static RegistryOps<JsonElement> ops;
+   static RandomState state;
+   static NoiseGeneratorSettings settings;
+   static HolderLookup.RegistryLookup<NormalNoise> noises;
+   static Climate.ParameterList<Holder<Biome>> parameters;
+   static final Map<String, DensityFunction> parsed = new HashMap<>();
+
+   public static void main(final String[] args) throws Exception {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      registries = VanillaRegistries.createWorldLookup();
+      ops = RegistryOps.create(JsonOps.INSTANCE, registries);
+      noises = registries.lookupOrThrow(Registries.NOISE);
+      settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+      MultiNoiseBiomeSource source = MultiNoiseBiomeSource.createFromPreset(
+         registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)
+      );
+      java.lang.reflect.Method m = MultiNoiseBiomeSource.class.getDeclaredMethod("parameters");
+      m.setAccessible(true);
+      @SuppressWarnings("unchecked")
+      Climate.ParameterList<Holder<Biome>> list = (Climate.ParameterList<Holder<Biome>>)m.invoke(source);
+      parameters = list;
+      state = RandomState.create(noises, 0L, settings);
+
+      PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false);
+      BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
+      String line;
+      while ((line = in.readLine()) != null) {
+         if (line.isBlank()) continue;
+         try {
+            out.println(answer(line.trim().split(" ")));
+         } catch (Throwable t) {
+            out.println("error " + t);
+         }
+      }
+      out.flush();
+   }
+
+   static String answer(final String[] a) throws Exception {
+      switch (a[0]) {
+         case "state" -> {
+            state = RandomState.create(noises, Long.parseLong(a[1]), settings);
+            return "ok";
+         }
+         case "noise" -> {
+            Noise n = state.getOrCreateNoise(ResourceKey.create(Registries.NOISE, Identifier.parse(a[1])));
+            return f(n.get(d(a[2]), d(a[3]), d(a[4])));
+         }
+         case "noise2" -> {
+            Noise n = state.getOrCreateNoise(ResourceKey.create(Registries.NOISE, Identifier.parse(a[1])));
+            return f(n.get(d(a[2]), d(a[3])));
+         }
+         case "nn" -> {
+            Noise n = normal(a[1]).create(new XoroshiroRandomSource(Long.parseLong(a[2]), Long.parseLong(a[3])));
+            return f(n.get(d(a[4]), d(a[5]), d(a[6])));
+         }
+         case "nn2" -> {
+            Noise n = normal(a[1]).create(new XoroshiroRandomSource(Long.parseLong(a[2]), Long.parseLong(a[3])));
+            return f(n.get(d(a[4]), d(a[5])));
+         }
+         case "nnlegacy" -> {
+            Noise n = normal(a[1]).create(new LegacyRandomSource(Long.parseLong(a[2])));
+            return f(n.get(d(a[3]), d(a[4]), d(a[5])));
+         }
+         case "nnvol" -> {
+            Noise n = normal(a[1]).create(new XoroshiroRandomSource(Long.parseLong(a[2]), Long.parseLong(a[3])));
+            DensityVolume v = volume(a, 7);
+            DensityBuffer b = DensityBuffer.createUnpooled(v.size());
+            b.fill(0.0F);
+            n.addToVolume(b, v, d(a[4]), d(a[5]), Float.parseFloat(a[6]));
+            return buffer(b, v.size());
+         }
+         case "df" -> {
+            return f(state.sampleBlockValueUncached(function(a[1]), i(a[2]), i(a[3]), i(a[4])));
+         }
+         case "dfc" -> {
+            DensitySampler.Bound bound = state.samplersWithContext(SamplerContext.builder().enableCaches().build()).get(function(a[1]));
+            return f(bound.sampleValue(i(a[2]), i(a[3]), i(a[4])));
+         }
+         case "dfv" -> {
+            DensityVolume v = volume(a, 2);
+            DensitySampler.Bound bound = state.samplersWithContext(SamplerContext.builder().enableCaches().build()).get(function(a[1]));
+            try (ScopedDensityBuffer b = bound.sampleVolume(v)) {
+               return buffer(b, v.size());
+            }
+         }
+         case "climate" -> {
+            Climate.TargetPoint p = state.createClimateSampler(SamplerContext.EMPTY_UNCACHED).sample(i(a[1]), i(a[2]), i(a[3]));
+            return p.temperature() + " " + p.humidity() + " " + p.continentalness() + " " + p.erosion() + " " + p.depth() + " " + p.weirdness();
+         }
+         case "biome" -> {
+            return biome(a);
+         }
+         case "biomefresh" -> {
+            String[] result = new String[1];
+            Thread t = new Thread(() -> result[0] = biome(a));
+            t.start();
+            t.join();
+            return result[0];
+         }
+         default -> throw new IllegalArgumentException(a[0]);
+      }
+   }
+
+   static String biome(final String[] a) {
+      Climate.TargetPoint p = new Climate.TargetPoint(
+         Long.parseLong(a[1]), Long.parseLong(a[2]), Long.parseLong(a[3]), Long.parseLong(a[4]), Long.parseLong(a[5]), Long.parseLong(a[6])
+      );
+      return parameters.findValue(p).unwrapKey().orElseThrow().identifier().toString();
+   }
+
+   static DensityVolume volume(final String[] a, final int at) {
+      // DensityVolume(sizeX, sizeY, sizeZ, minX, minY, minZ, stepX, stepY, stepZ)
+      return new DensityVolume(
+         i(a[at + 3]), i(a[at + 4]), i(a[at + 5]), i(a[at]), i(a[at + 1]), i(a[at + 2]), i(a[at + 6]), i(a[at + 7]), i(a[at + 8])
+      );
+   }
+
+   static String buffer(final DensityBuffer b, final int size) {
+      StringBuilder sb = new StringBuilder();
+      for (int k = 0; k < size; k++) {
+         if (k > 0) sb.append(' ');
+         sb.append(Integer.toHexString(Float.floatToRawIntBits(b.get(k))));
+      }
+      return sb.toString();
+   }
+
+   static NormalNoise normal(final String json) {
+      return NormalNoise.DIRECT_CODEC.parse(ops, JsonParser.parseString(json)).getOrThrow();
+   }
+
+   static DensityFunction function(final String json) {
+      return parsed.computeIfAbsent(json, j -> DensityFunction.CODEC.parse(ops, JsonParser.parseString(j)).getOrThrow());
+   }
+
+   static double d(final String s) {
+      return Double.parseDouble(s);
+   }
+
+   static int i(final String s) {
+      return Integer.parseInt(s);
+   }
+
+   static String f(final float v) {
+      return Integer.toHexString(Float.floatToRawIntBits(v));
+   }
+}

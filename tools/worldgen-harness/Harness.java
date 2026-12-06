@@ -464,4 +464,12 @@ public final class Harness {
       }
    }
 
+   /** The fluid picker vanilla's own generator built for these settings, read from it reflectively. */
+   static Aquifer.FluidPicker fluidPicker() throws Exception {
+      java.lang.reflect.Field field = NoiseBasedChunkGenerator.class.getDeclaredField("globalFluidPicker");
+      field.setAccessible(true);
+      @SuppressWarnings("unchecked")
+      java.util.function.Supplier<Aquifer.FluidPicker> picker = (java.util.function.Supplier<Aquifer.FluidPicker>)field.get(generator);
+      return picker.get();
+   }
 }
