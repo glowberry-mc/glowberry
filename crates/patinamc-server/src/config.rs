@@ -32,6 +32,9 @@ pub struct Config {
     pub worldgen_threads: usize,
     /// The game mode new players start in, vanilla's `gamemode`.
     pub game_mode: GameMode,
+    /// Shows tick time, chunk generation and memory under the player list,
+    /// for watching a test server. Vanilla has no such thing.
+    pub tab_stats: bool,
 }
 
 /// The world types PatinaMC can generate.
@@ -113,6 +116,7 @@ impl Default for Config {
             seed: None,
             worldgen_threads: default_worldgen_threads(),
             game_mode: GameMode::Survival,
+            tab_stats: false,
         }
     }
 }
@@ -129,8 +133,8 @@ fn default_worldgen_threads() -> usize {
 impl Config {
     /// Defaults, with `PATINAMC_BIND`, `PATINAMC_MOTD`, `PATINAMC_VIEW_DISTANCE`,
     /// `PATINAMC_ONLINE_MODE`, `PATINAMC_WORLD`, `PATINAMC_LEVEL_TYPE`,
-    /// `PATINAMC_SEED`, `PATINAMC_WORLDGEN_THREADS` and `PATINAMC_GAMEMODE`
-    /// applied.
+    /// `PATINAMC_SEED`, `PATINAMC_WORLDGEN_THREADS`, `PATINAMC_GAMEMODE` and
+    /// `PATINAMC_TAB_STATS` applied.
     pub fn from_env() -> Result<Self, String> {
         let mut config = Self::default();
         if let Ok(bind) = env::var("PATINAMC_BIND") {
@@ -169,6 +173,11 @@ impl Config {
         }
         if let Ok(mode) = env::var("PATINAMC_GAMEMODE") {
             config.game_mode = parse_game_mode(&mode);
+        }
+        if let Ok(stats) = env::var("PATINAMC_TAB_STATS") {
+            config.tab_stats = stats
+                .parse()
+                .map_err(|_| "PATINAMC_TAB_STATS must be true or false")?;
         }
         Ok(config)
     }

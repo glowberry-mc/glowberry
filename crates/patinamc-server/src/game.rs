@@ -51,6 +51,7 @@ use crate::{
 #[path = "commands/mod.rs"]
 mod commands;
 mod items;
+mod stats;
 mod survival;
 
 pub type ConnId = u64;
@@ -95,6 +96,7 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
         let now = Instant::now();
         if now >= next_tick {
             game.tick();
+            game.record_tick(now.elapsed());
             next_tick += TICK;
             // After a stall, carry on from now rather than racing to catch up.
             if next_tick < now {
@@ -123,6 +125,8 @@ struct Game {
     joining: Vec<Joining>,
     next_entity_id: i32,
     ticks: u64,
+    /// The player list footer, when `PATINAMC_TAB_STATS` is on.
+    tab_stats: Option<stats::TabStats>,
     started: Instant,
     spawn: [f64; 3],
     dimension_type: i32,
@@ -411,6 +415,7 @@ impl Game {
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
+            tab_stats: None,
             started: Instant::now(),
             spawn,
             dimension_type,
@@ -1257,6 +1262,22 @@ impl Game {
         player.view = view;
         for pos in player.chunks.update(view) {
             player.send(&play::ForgetLevelChunk { x: pos.x, z: pos.z });
+        }
+    }
+
+    /// Feeds the player list footer, if it's on.
+    fn record_tick(&mut self, took: Duration) {
+        if !self.shared.config.tab_stats {
+            return;
+        }
+        let stats = self
+            .tab_stats
+            .get_or_insert_with(|| stats::TabStats::new(&self.world));
+        if let Some(footer) = stats.record(took, &self.world) {
+            self.broadcast(&play::TabList {
+                header: &Text::plain(""),
+                footer: &footer,
+            });
         }
     }
 

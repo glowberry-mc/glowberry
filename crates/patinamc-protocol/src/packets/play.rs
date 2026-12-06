@@ -711,6 +711,20 @@ impl Clientbound for SystemChat<'_> {
     }
 }
 
+/// The text above and below the player list.
+pub struct TabList<'a> {
+    pub header: &'a Text,
+    pub footer: &'a Text,
+}
+
+impl Clientbound for TabList<'_> {
+    const ID: i32 = clientbound::TAB_LIST;
+    fn write(&self, out: &mut BytesMut) {
+        self.header.to_nbt().write_network(out);
+        self.footer.to_nbt().write_network(out);
+    }
+}
+
 pub struct SetTitleText<'a>(pub &'a Text);
 
 impl Clientbound for SetTitleText<'_> {

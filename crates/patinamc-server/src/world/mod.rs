@@ -108,6 +108,8 @@ pub struct World {
     dir: PathBuf,
     /// Asked of the IO thread and not back yet.
     loading: HashSet<ChunkPos>,
+    /// Chunks that have come back from the IO thread, ever.
+    arrived: u64,
     /// On disk but unreadable. Shown as empty and never saved, so the stored
     /// copy survives for repair.
     failed: HashSet<ChunkPos>,
@@ -192,6 +194,7 @@ impl World {
         Ok(Self {
             dir: dir.to_owned(),
             loading: HashSet::new(),
+            arrived: 0,
             failed: HashSet::new(),
             io: Io::start(dir.to_owned(), terrain, config.worldgen_threads),
             time: level.time(),
@@ -390,6 +393,7 @@ impl World {
                 }
             };
             self.loading.remove(&pos);
+            self.arrived += 1;
             self.light.chunk_loaded(pos.x, pos.z);
         }
         self.light.drain(&mut Loaded(&mut self.chunks));
@@ -491,6 +495,16 @@ impl World {
 
     pub fn loaded_chunks(&self) -> usize {
         self.chunks.len()
+    }
+
+    /// Chunks asked for that are still being read or generated.
+    pub fn waiting_chunks(&self) -> usize {
+        self.loading.len()
+    }
+
+    /// How many chunks have arrived from the IO thread since the world opened.
+    pub fn arrived_chunks(&self) -> u64 {
+        self.arrived
     }
 
     /// Unloads every chunk `keep` says no one needs, saving those that changed.
