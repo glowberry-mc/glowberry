@@ -126,9 +126,12 @@ impl World {
             Err(e) => return Err(format!("reading level.dat in {}: {e}", dir.display())),
         };
         let flat = matches!(terrain, Terrain::Flat(_));
-        // Only a level.dat edited by hand lacks a spawn; the origin will do.
-        let spawn = level.spawn().unwrap_or(Spawn {
-            pos: [0, if flat { -60 } else { 64 }, 0],
+        // Only a level.dat edited by hand lacks a spawn.
+        let spawn = level.spawn().unwrap_or_else(|| Spawn {
+            pos: match &terrain {
+                Terrain::Flat(flat) => [0, flat.surface_y(), 0],
+                Terrain::Normal(generator) => spawn::find(generator),
+            },
             yaw: 0.0,
             pitch: 0.0,
         });
