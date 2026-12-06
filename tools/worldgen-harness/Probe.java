@@ -59,6 +59,9 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  *                                 or fluid status ("LEVEL:BLOCK") arguments, as a black box
  * aqfield CX CZ NAME              one of its fields, arrays printed in full
  * aqrand CX CZ X Y Z              the first long of its positional random at a block
+ * ms NAME ARGS...                 calls one of the material system's own methods with int arguments
+ * zoom SEED X Y Z                 which quart cell's biome the biome manager gives a block, for a world
+ *                                 seed, as "QX QY QZ"
  * </pre>
  */
 public final class Probe {
@@ -180,6 +183,40 @@ public final class Probe {
                return sb.toString();
             }
             throw new IllegalArgumentException("no method " + a[3]);
+         }
+         case "ms" -> {
+            Object system = state.surfaceSystem();
+            for (java.lang.reflect.Method m : system.getClass().getDeclaredMethods()) {
+               if (!m.getName().equals(a[1]) || m.getParameterCount() != a.length - 2) continue;
+               Object[] args = new Object[a.length - 2];
+               for (int i = 0; i < args.length; i++) args[i] = Integer.parseInt(a[2 + i]);
+               m.setAccessible(true);
+               Object result = m.invoke(java.lang.reflect.Modifier.isStatic(m.getModifiers()) ? null : system, args);
+               if (result instanceof net.minecraft.world.level.block.state.BlockState b)
+                  return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b.getBlock()).getPath();
+               return show(result);
+            }
+            throw new IllegalArgumentException("no method " + a[1]);
+         }
+         case "rf" -> {
+            return Long.toString(state.getOrCreateRandomFactory(Identifier.parse(a[1]))
+               .at(Integer.parseInt(a[2]), Integer.parseInt(a[3]), Integer.parseInt(a[4])).nextLong());
+         }
+         case "zoom" -> {
+            // Each quart cell gets one of eight biomes by the parity of its coordinates, so the
+            // answer pins down the cell.
+            List<Holder.Reference<Biome>> eight = registries.lookupOrThrow(Registries.BIOME).listElements().limit(8).toList();
+            net.minecraft.world.level.biome.BiomeManager manager = new net.minecraft.world.level.biome.BiomeManager(
+               (qx, qy, qz) -> eight.get((qx & 1) | (qy & 1) << 1 | (qz & 1) << 2),
+               net.minecraft.world.level.biome.BiomeManager.obfuscateSeed(Long.parseLong(a[1]))
+            );
+            int x = Integer.parseInt(a[2]), y = Integer.parseInt(a[3]), z = Integer.parseInt(a[4]);
+            int index = eight.indexOf(manager.getBiome(new net.minecraft.core.BlockPos(x, y, z)));
+            int bx = Math.floorDiv(x - 2, 4), by = Math.floorDiv(y - 2, 4), bz = Math.floorDiv(z - 2, 4);
+            int qx = (bx & 1) == (index & 1) ? bx : bx + 1;
+            int qy = (by & 1) == (index >> 1 & 1) ? by : by + 1;
+            int qz = (bz & 1) == (index >> 2 & 1) ? bz : bz + 1;
+            return qx + " " + qy + " " + qz;
          }
          case "noise" -> {
             Noise n = state.getOrCreateNoise(ResourceKey.create(Registries.NOISE, Identifier.parse(a[1])));

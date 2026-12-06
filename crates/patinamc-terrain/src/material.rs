@@ -1,0 +1,393 @@
+//! Material rules: what the stone of a filled chunk becomes. Bedrock,
+//! deepslate, ore veins, and each biome's surface of grass, sand, snow and
+//! so on all come from one data-driven rule tree.
+//!
+//! Worked out clean room from the Minecraft Wiki's description of material
+//! (formerly surface) rules and from vanilla treated as a black box through
+//! `tools/worldgen-harness`.
+
+use serde_json::{Map, Value};
+
+use crate::{
+    density::{Builder, Graph, Mode, NodeId},
+    generator::{HEIGHT, MIN_Y},
+};
+
+/// A block state id.
+pub type State = u16;
+
+/// A rule: given a block, maybe a new state for it.
+#[derive(Debug)]
+pub enum Rule {
+    Block(State),
+    /// The first rule that gives a state.
+    Sequence(Box<[Rule]>),
+    If(Box<Condition>, Box<Rule>),
+    /// The badlands' bands of terracotta.
+    Bandlands,
+    OreVein(Box<OreVein>),
+}
+
+#[derive(Debug)]
+pub struct OreVein {
+    density: NodeId,
+    richness: NodeId,
+    gap: NodeId,
+    ore: State,
+    raw_ore: State,
+    filler: State,
+    raw_ore_chance: f32,
+}
+
+#[derive(Debug)]
+pub enum Condition {
+    /// Biome registry ids, sorted.
+    Biome(Box<[u16]>),
+    Noise {
+        noise: u32,
+        min: f64,
+        max: f64,
+        three_d: bool,
+    },
+    Gradient {
+        true_at: i32,
+        false_at: i32,
+    },
+    YAbove {
+        anchor: i32,
+        depth_multiplier: i32,
+        add_stone_depth: bool,
+    },
+    Water {
+        offset: i32,
+        depth_multiplier: i32,
+        add_stone_depth: bool,
+    },
+    Temperature,
+    Steep,
+    Hole,
+    AbovePreliminarySurface,
+    StoneDepth {
+        offset: i32,
+        add_surface_depth: bool,
+        secondary_range: i32,
+        ceiling: bool,
+    },
+    Not(Box<Condition>),
+}
+
+/// Reads rules and conditions from the material rule and condition
+/// registries, building any noises and functions they use into the graph.
+pub struct RuleBuilder<'a, 'b> {
+    pub rules: &'a Map<String, Value>,
+    pub conditions: &'a Map<String, Value>,
+    pub density: &'a mut Builder<'b>,
+    /// The world's positional random, for named randoms.
+}
+
+fn state(name: &str) -> Result<State, String> {
+    patinamc_data::BlockId::from_name(name)
+        .map(|b| b.default_state().id())
+        .ok_or_else(|| format!("unknown block {name}"))
+}
+
+/// A vertical anchor as an absolute y.
+fn anchor(json: &Value) -> Result<i32, String> {
+    let o = json.as_object().ok_or("anchor not an object")?;
+    let (kind, v) = o.iter().next().ok_or("empty anchor")?;
+    let v = v.as_i64().ok_or("anchor not a number")? as i32;
+    match kind.as_str() {
+        "absolute" => Ok(v),
+        "above_bottom" => Ok(MIN_Y + v),
+        "below_top" => Ok(MIN_Y + HEIGHT - 1 - v),
+        _ => Err(format!("unknown anchor {kind}")),
+    }
+}
+
+impl RuleBuilder<'_, '_> {
+    pub fn rule(&mut self, json: &Value) -> Result<Rule, String> {
+        if let Value::String(name) = json {
+            let json = self
+                .rules
+                .get(name)
+                .ok_or_else(|| format!("unknown material rule {name}"))?;
+            return self.rule(json);
+        }
+        let o = json.as_object().ok_or("material rule not an object")?;
+        let field = |name: &str| o.get(name).ok_or_else(|| format!("rule without {name}"));
+        let block = |name: &str| state(field(name)?.as_str().ok_or("block not a string")?);
+        let kind = o["type"].as_str().ok_or("rule without a type")?;
+        Ok(match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+            "block" => Rule::Block(block("result_state")?),
+            "sequence" => Rule::Sequence(
+                field("sequence")?
+                    .as_array()
+                    .ok_or("sequence not a list")?
+                    .iter()
+                    .map(|r| self.rule(r))
+                    .collect::<Result<_, _>>()?,
+            ),
+            "condition" => Rule::If(
+                Box::new(self.condition(field("if_true")?)?),
+                Box::new(self.rule(field("then_run")?)?),
+            ),
+            "bandlands" => Rule::Bandlands,
+            "ore_vein" => Rule::OreVein(Box::new(OreVein {
+                density: self.density.build(field("density")?)?,
+                richness: self.density.build(field("richness")?)?,
+                gap: self.density.build(field("filler_gap")?)?,
+                ore: block("ore_block")?,
+                raw_ore: block("raw_ore_block")?,
+                filler: block("filler_block")?,
+                raw_ore_chance: field("raw_ore_chance")?.as_f64().ok_or("chance")? as f32,
+            })),
+            other => return Err(format!("unknown material rule type {other}")),
+        })
+    }
+
+    pub fn condition(&mut self, json: &Value) -> Result<Condition, String> {
+        if let Value::String(name) = json {
+            let json = self
+                .conditions
+                .get(name)
+                .ok_or_else(|| format!("unknown material condition {name}"))?;
+            return self.condition(json);
+        }
+        let o = json.as_object().ok_or("material condition not an object")?;
+        let field = |name: &str| {
+            o.get(name)
+                .ok_or_else(|| format!("condition without {name}"))
+        };
+        let int = |name: &str| -> Result<i32, String> {
+            Ok(field(name)?.as_i64().ok_or("not an integer")? as i32)
+        };
+        let float = |name: &str| -> Result<f64, String> {
+            field(name)?.as_f64().ok_or_else(|| "not a number".into())
+        };
+        let flag = |name: &str| -> bool { o.get(name).and_then(Value::as_bool).unwrap_or(false) };
+        let kind = o["type"].as_str().ok_or("condition without a type")?;
+        Ok(match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+            "biome" => {
+                let registry = patinamc_data::SyncedRegistry::get("minecraft:worldgen/biome")
+                    .ok_or("no biome registry")?;
+                let names = match field("biome_is")? {
+                    Value::String(s) => vec![s.clone()],
+                    Value::Array(a) => a
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect(),
+                    _ => return Err("biome_is".into()),
+                };
+                let mut ids: Vec<u16> = names
+                    .iter()
+                    .map(|n| {
+                        registry
+                            .id_of(n)
+                            .map(|i| i as u16)
+                            .ok_or_else(|| format!("unknown biome {n}"))
+                    })
+                    .collect::<Result<_, _>>()?;
+                ids.sort_unstable();
+                Condition::Biome(ids.into())
+            }
+            "noise_threshold" => Condition::Noise {
+                noise: self
+                    .density
+                    .noise(field("noise")?.as_str().ok_or("noise")?)?,
+                min: float("min_threshold")?,
+                max: float("max_threshold")?,
+                three_d: flag("is_3d"),
+            },
+            "vertical_gradient" => Condition::Gradient {
+                random: self
+                    .random
+                    .from_name(field("random_name")?.as_str().ok_or("random_name")?)
+                true_at: anchor(field("true_at_and_below")?)?,
+                false_at: anchor(field("false_at_and_above")?)?,
+            },
+            "y_above" => Condition::YAbove {
+                anchor: anchor(field("anchor")?)?,
+                depth_multiplier: int("surface_depth_multiplier")?,
+                add_stone_depth: flag("add_stone_depth"),
+            },
+            "water" => Condition::Water {
+                offset: int("offset")?,
+                depth_multiplier: int("surface_depth_multiplier")?,
+                add_stone_depth: flag("add_stone_depth"),
+            },
+            "temperature" => Condition::Temperature,
+            "steep" => Condition::Steep,
+            "hole" => Condition::Hole,
+            "above_preliminary_surface" => Condition::AbovePreliminarySurface,
+            "stone_depth" => Condition::StoneDepth {
+                offset: int("offset")?,
+                add_surface_depth: flag("add_surface_depth"),
+                secondary_range: int("secondary_depth_range")?,
+                ceiling: field("surface_type")?.as_str() == Some("ceiling"),
+            },
+            "not" => Condition::Not(Box::new(self.condition(field("invert")?)?)),
+            other => return Err(format!("unknown material condition type {other}")),
+        })
+    }
+}
+
+/// What a column knows while its blocks are worked out.
+pub struct Column {
+    pub x: i32,
+    pub z: i32,
+    pub surface_depth: i32,
+    pub secondary: f64,
+    pub min_surface: i32,
+    pub steep: bool,
+}
+
+/// What a block knows: its height, and the stone above and below it.
+pub struct Here {
+    pub y: i32,
+    pub stone_above: i32,
+    pub stone_below: i32,
+    /// The height of the water surface above, if the block is under water.
+    pub water: Option<i32>,
+}
+
+/// What rules ask of the rest of the generator.
+pub trait World {
+    fn graph(&self) -> &Graph;
+        &self.graph().noises[id as usize]
+    }
+    fn mode(&self) -> Mode<'_>;
+    /// The biome registry id at a block.
+    fn biome(&mut self, x: i32, y: i32, z: i32) -> u16;
+    /// Whether a biome is cold enough to snow at a block.
+    fn cold(&mut self, x: i32, y: i32, z: i32) -> bool;
+    /// The badlands band at a block.
+    fn band(&self, x: i32, y: i32, z: i32) -> State;
+    /// The random ore veins draw from.
+}
+
+impl Rule {
+    /// Calls `f` with every density function the rule samples.
+    pub fn for_each_function(&self, f: &mut impl FnMut(NodeId)) {
+        match self {
+            Rule::Sequence(rules) => rules.iter().for_each(|r| r.for_each_function(f)),
+            Rule::If(_, rule) => rule.for_each_function(f),
+            Rule::OreVein(vein) => [vein.density, vein.richness, vein.gap]
+                .into_iter()
+                .for_each(f),
+            Rule::Block(_) | Rule::Bandlands => {}
+        }
+    }
+
+    pub fn apply(&self, w: &mut impl World, c: &Column, h: &Here) -> Option<State> {
+        match self {
+            Rule::Block(s) => Some(*s),
+            Rule::Sequence(rules) => rules.iter().find_map(|r| r.apply(w, c, h)),
+            Rule::If(condition, rule) => {
+                if condition.test(w, c, h) {
+                    rule.apply(w, c, h)
+                } else {
+                    None
+                }
+            }
+            Rule::Bandlands => Some(w.band(c.x, h.y, c.z)),
+            Rule::OreVein(vein) => vein.apply(w, [c.x, h.y, c.z]),
+        }
+    }
+}
+
+impl OreVein {
+    fn apply(&self, w: &mut impl World, p: [i32; 3]) -> Option<State> {
+        let graph = w.graph();
+        let mode = w.mode();
+        let density = graph.sample(self.density, p, mode);
+        if density <= 0.0 {
+            return None;
+        }
+        let mut random = w.ore_random().at(p[0], p[1], p[2]);
+        if random.next_float() > density {
+            return None;
+        }
+        let richness = graph.sample(self.richness, p, mode);
+        if random.next_float() < richness && graph.sample(self.gap, p, mode) <= 0.0 {
+            return Some(if random.next_float() < self.raw_ore_chance {
+                self.raw_ore
+            } else {
+                self.ore
+            });
+        }
+        Some(self.filler)
+    }
+}
+
+impl Condition {
+    fn test(&self, w: &mut impl World, c: &Column, h: &Here) -> bool {
+        let stone = |add: bool| if add { h.stone_above } else { 0 };
+        match self {
+            Condition::Biome(ids) => ids.binary_search(&w.biome(c.x, h.y, c.z)).is_ok(),
+            Condition::Noise {
+                noise,
+                min,
+                max,
+                three_d,
+            } => {
+                let y = if *three_d { f64::from(h.y) } else { 0.0 };
+                let v = f64::from(w.noise(*noise).sample(f64::from(c.x), y, f64::from(c.z)));
+                v >= *min && v <= *max
+            }
+            Condition::Gradient {
+                random,
+                true_at,
+                false_at,
+            } => {
+                if h.y <= *true_at {
+                    return true;
+                }
+                if h.y >= *false_at {
+                    return false;
+                }
+                let chance = f64::from(false_at - h.y) / f64::from(false_at - true_at);
+                f64::from(random.at(c.x, h.y, c.z).next_float()) < chance
+            }
+            Condition::YAbove {
+                anchor,
+                depth_multiplier,
+                add_stone_depth,
+            } => h.y + stone(*add_stone_depth) >= anchor + c.surface_depth * depth_multiplier,
+            Condition::Water {
+                offset,
+                depth_multiplier,
+                add_stone_depth,
+            } => h.water.is_none_or(|water| {
+                h.y + stone(*add_stone_depth) >= water + offset + c.surface_depth * depth_multiplier
+            }),
+            Condition::Temperature => w.cold(c.x, h.y, c.z),
+            Condition::Steep => c.steep,
+            Condition::Hole => c.surface_depth <= 0,
+            Condition::AbovePreliminarySurface => h.y >= c.min_surface,
+            Condition::StoneDepth {
+                offset,
+                add_surface_depth,
+                secondary_range,
+                ceiling,
+            } => {
+                let depth = if *ceiling {
+                    h.stone_below
+                } else {
+                    h.stone_above
+                };
+                let surface = if *add_surface_depth {
+                    c.surface_depth
+                } else {
+                    0
+                };
+                let secondary = if *secondary_range == 0 {
+                    0
+                } else {
+                    ((c.secondary + 1.0) / 2.0 * f64::from(*secondary_range)) as i32
+                };
+                depth <= 1 + offset + surface + secondary
+            }
+            Condition::Not(inner) => !inner.test(w, c, h),
+        }
+    }
+}

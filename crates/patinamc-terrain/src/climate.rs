@@ -243,6 +243,40 @@ impl BiomeSearch {
         }
     }
 
+    /// The nearest entry when nothing was looked up before, and whether
+    /// another entry is just as near, so a previous answer could change it.
+        let mut last = None;
+        let entry = self.nearest_entry(climate, &mut last) as u16;
+        let mut target = [0; DIMENSIONS];
+        target[..6].copy_from_slice(climate);
+        let distance = Bounds::of(&table::ENTRIES[usize::from(entry)]).distance(&target);
+        (entry, self.another_at(0, &target, distance, entry))
+    }
+
+    fn another_at(
+        &self,
+        node: usize,
+        target: &[i64; DIMENSIONS],
+        distance: i64,
+        entry: u16,
+    ) -> bool {
+        let n = self.nodes[node];
+        (usize::from(n.first)..usize::from(n.first) + usize::from(n.count)).any(|child| {
+            let c = self.nodes[child];
+            c.bounds.distance(target) <= distance
+                && if c.count == 0 {
+                    c.first != entry
+                } else {
+                    self.another_at(child, target, distance, entry)
+                }
+        })
+    }
+
+    /// The index into [`NAMES`] of an entry's biome.
+    pub fn biome_of(entry: u16) -> usize {
+        table::ENTRIES[usize::from(entry)][13] as usize
+    }
+
     /// The index into [`NAMES`] of the biome for a climate. See
     /// [`Self::nearest_entry`] for `last`.
         table::ENTRIES[self.nearest_entry(climate, last)][13] as usize

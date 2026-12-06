@@ -414,7 +414,7 @@ impl<'a> Builder<'a> {
         (self.graph.nodes.len() - 1) as NodeId
     }
 
-    fn noise(&mut self, name: &str) -> Result<u32, String> {
+    pub(crate) fn noise(&mut self, name: &str) -> Result<u32, String> {
         if let Some(&id) = self.noise_ids.get(name) {
             return Ok(id);
         }
