@@ -74,8 +74,9 @@ impl FrameDecoder {
             return Err(FrameError::TooLarge(len));
         }
         let header = buf.len() - reader.remaining();
+        // Like vanilla, wait for the rest without reserving room for it: a
+        // header alone mustn't cost the 2 MiB it can claim.
         if reader.remaining() < len {
-            buf.reserve(header + len - buf.len());
             return Ok(None);
         }
         buf.advance(header);
@@ -229,6 +230,15 @@ mod tests {
                 &[b"hello", &big, b"second"],
             );
         }
+    }
+
+    #[test]
+    fn partial_frames_reserve_nothing() {
+        let mut buf = BytesMut::new();
+        buf.put_varint(MAX_FRAME_LEN as i32);
+        buf.put_slice(b"abc");
+        assert!(FrameDecoder::default().decode(&mut buf).unwrap().is_none());
+        assert!(buf.capacity() < 1024, "reserved {} bytes", buf.capacity());
     }
 
     /// NIST SP 800-38A, F.3.7 and F.3.8: CFB8-AES128.
