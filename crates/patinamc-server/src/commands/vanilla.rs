@@ -171,9 +171,8 @@ fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
                         seed,
                     });
                     for viewer in &game.players {
-                        let dist_sq: f64 = (0..3)
-                            .map(|i| (pos[i] - viewer.position[i]).powi(2))
-                            .sum();
+                        let dist_sq: f64 =
+                            (0..3).map(|i| (pos[i] - viewer.position[i]).powi(2)).sum();
                         if dist_sq < 16.0 * 16.0 {
                             viewer.send_bytes(body.clone());
                         }

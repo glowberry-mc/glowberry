@@ -278,6 +278,9 @@ mod tests {
         let grid = [a, b, ItemStack::EMPTY, ItemStack::EMPTY];
         let res = evaluate_grid(2, 2, &grid);
         assert_eq!(res.item().name(), "minecraft:iron_pickaxe");
-        assert_eq!(res.integer_component("minecraft:damage", Some(0)), Some(138));
+        assert_eq!(
+            res.integer_component("minecraft:damage", Some(0)),
+            Some(138)
+        );
     }
 }

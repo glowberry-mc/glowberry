@@ -41,9 +41,7 @@ use crate::{
     Shared,
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult, flags},
     block_entity::{BlockEntityData, StorageBlockEntity, StorageKind},
-    container::{
-        OpenContainer, container_sound_pos, is_chest_blocked_by, resolve_chest_pair,
-    },
+    container::{OpenContainer, container_sound_pos, is_chest_blocked_by, resolve_chest_pair},
     entity::Entities,
     inventory::Inventory,
     player_data,
@@ -857,7 +855,8 @@ impl Game {
             if kind == StorageKind::Barrel {
                 let state = self.world.block(p);
                 if let Some(next) = state.with(OPEN, true) {
-                    let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    let mut level =
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                     level.set_block(p, next, flags::DEFAULT);
                 }
             } else {
@@ -1190,7 +1189,11 @@ impl Game {
                     inventory.click(&click, &mut Player::sink(out))
                 };
                 if !handled {
-                    debug!(slot = click.slot, id = click.container_id, "ignored container click");
+                    debug!(
+                        slot = click.slot,
+                        id = click.container_id,
+                        "ignored container click"
+                    );
                 }
                 self.throw_from_inventory(index);
             }
@@ -1404,8 +1407,10 @@ impl Game {
                 if let Some(kind) = StorageKind::from_id(self.world.block(at).block().name())
                     && self.world.block_entity(at).is_none()
                 {
-                    self.world
-                        .set_block_entity(at, BlockEntityData::Storage(StorageBlockEntity::new(kind)));
+                    self.world.set_block_entity(
+                        at,
+                        BlockEntityData::Storage(StorageBlockEntity::new(kind)),
+                    );
                 }
             }
         }
@@ -1739,9 +1744,9 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: Vec<Effect>) {
                 let range = 16.0 * f64::from(sound.volume.max(1.0));
                 (except, encode(&sound), sound.position, range)
             }
-            Effect::ScheduleTick { .. }
-            | Effect::Drops { .. }
-            | Effect::OpenMenu { .. } => continue,
+            Effect::ScheduleTick { .. } | Effect::Drops { .. } | Effect::OpenMenu { .. } => {
+                continue;
+            }
         };
         for player in players.iter().filter(|p| Some(p.entity_id) != except) {
             let distance_sq: f64 = (0..3).map(|i| (at[i] - player.position[i]).powi(2)).sum();

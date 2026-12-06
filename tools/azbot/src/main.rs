@@ -5,6 +5,10 @@
 //!
 //! With `--survival` it digs the block under its feet by hand instead, then
 //! checks the drop landed in its inventory.
+//!
+//! With `--craft` it runs `/give @s oak_log 1`, crafts oak planks and then a
+//! crafting table in the 2x2 player grid, and verifies `crafting_table x1`
+//! landed in its inventory.
 use std::{
     collections::HashSet,
     sync::{
@@ -38,6 +42,7 @@ async fn main() -> AppExit {
                 state.ram_position = Some(coordinates);
             }
             "--survival" => state.survival = true,
+            "--craft" => state.craft = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -58,6 +63,7 @@ async fn main() -> AppExit {
 #[derive(Clone, Component, Default)]
 pub struct State {
     survival: bool,
+    craft: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -111,6 +117,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.survival {
         return survival(bot, event).await;
     }
+    if state.craft {
+        return craft(bot, event).await;
+    }
     match event {
         Event::Login => println!("[{}] login", bot.username()),
         Event::Spawn => {
@@ -163,7 +172,10 @@ async fn survival(bot: Client, event: Event) -> eyre::Result<()> {
                 feet.y.floor() as i32 - 1,
                 feet.z.floor() as i32,
             );
-            println!("[{}] spawned at {feet:?}, digging {below:?}", bot.username());
+            println!(
+                "[{}] spawned at {feet:?}, digging {below:?}",
+                bot.username()
+            );
             bot.look_at(below.center());
             // Mining aborts unless the bot already faces the block. Waiting
             // also lets the server's digging clock run: a late stop is timed
@@ -207,6 +219,65 @@ async fn survival(bot: Client, event: Event) -> eyre::Result<()> {
                 std::process::exit(if items.is_empty() { 1 } else { 0 });
             }
         }
+        Event::Death(_) | Event::Disconnect(_) => {
+            println!("[{}] failed: {event:?}", bot.username());
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Gives itself an oak log via `/give`, crafts oak planks and then a crafting
+/// table in the 2x2 inventory grid, and verifies `crafting_table x1` is in the
+/// inventory.
+async fn craft(bot: Client, event: Event) -> eyre::Result<()> {
+    use azalea::inventory::operations::{ClickOperation, PickupClick, QuickMoveClick};
+
+    match event {
+        Event::Spawn => {
+            println!("[{}] spawned, running /give @s oak_log 1", bot.username());
+            bot.write_command_packet("give @s oak_log 1");
+            bot.wait_ticks(15).await;
+
+            // Player inventory (container 0): 0 = result, 1..5 = 2x2 grid, 36 = hotbar 0.
+            let Some(menu) = bot.open_inventory()? else {
+                eprintln!("[{}] failed to open inventory", bot.username());
+                std::process::exit(1);
+            };
+            menu.click(ClickOperation::Pickup(PickupClick::Left { slot: Some(36) }));
+            menu.click(ClickOperation::Pickup(PickupClick::Left { slot: Some(1) }));
+            bot.wait_ticks(10).await;
+
+            // Take 4 oak planks from result slot 0, then place one in each of slots 1..5.
+            menu.click(ClickOperation::Pickup(PickupClick::Left { slot: Some(0) }));
+            for slot in 1..=4 {
+                menu.click(ClickOperation::Pickup(PickupClick::Right {
+                    slot: Some(slot),
+                }));
+            }
+            bot.wait_ticks(10).await;
+
+            // Shift-click result slot 0 to move the crafting table into the inventory.
+            menu.click(ClickOperation::QuickMove(QuickMoveClick::Left { slot: 0 }));
+            bot.wait_ticks(10).await;
+            drop(menu);
+            bot.wait_ticks(10).await;
+
+            let items: Vec<_> = bot
+                .menu()?
+                .slots()
+                .into_iter()
+                .filter(|stack| stack.is_present())
+                .map(|stack| format!("{} x{}", stack.kind(), stack.count()))
+                .collect();
+            println!("[{}] craft inventory {items:?}", bot.username());
+            let ok = items
+                .iter()
+                .any(|s| s.contains("crafting_table") && s.ends_with(" x1"));
+            std::process::exit(if ok { 0 } else { 1 });
+        }
+        Event::Chat(m) => println!("[{}] chat: {}", bot.username(), m.message()),
         Event::Death(_) | Event::Disconnect(_) => {
             println!("[{}] failed: {event:?}", bot.username());
             std::process::exit(1);

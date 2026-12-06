@@ -171,7 +171,9 @@ impl<S: AsMut<[Known]>> MenuSync<S> {
             ContainerInput::QuickCraft => drag(menu, carried, &mut self.drag, slot, click.button),
             // Any other click during a drag only cancels the drag.
             _ if self.drag.take().is_some() => {}
-            ContainerInput::Pickup => pickup(menu, carried, slot, click.slot == OUTSIDE, click.button),
+            ContainerInput::Pickup => {
+                pickup(menu, carried, slot, click.slot == OUTSIDE, click.button)
+            }
             ContainerInput::QuickMove => {
                 if let Some(slot) = slot {
                     quick_move(menu, slot);
@@ -376,7 +378,8 @@ fn pickup<M: MenuSlots + ?Sized>(
             *carried = target;
             menu.set(slot, ItemStack::EMPTY);
             menu.on_take_result();
-        } else if same_kind(&target, carried) && carried.count() + target.count() <= max_size(carried)
+        } else if same_kind(&target, carried)
+            && carried.count() + target.count() <= max_size(carried)
         {
             *carried = with_count(carried, carried.count() + target.count());
             menu.set(slot, ItemStack::EMPTY);
@@ -500,11 +503,7 @@ fn swap<M: MenuSlots + ?Sized>(menu: &mut M, slot: Option<usize>, button: i8) {
 }
 
 /// Creative middle click: puts a full stack of the slot's item on the cursor.
-fn clone_full<M: MenuSlots + ?Sized>(
-    menu: &mut M,
-    carried: &mut ItemStack,
-    slot: Option<usize>,
-) {
+fn clone_full<M: MenuSlots + ?Sized>(menu: &mut M, carried: &mut ItemStack, slot: Option<usize>) {
     if let Some(slot) = slot
         && menu.creative()
         && carried.is_empty()
@@ -764,9 +763,7 @@ impl PlayerSlots {
             let hand = HOTBAR.start + self.selected;
             let with_room = |slots: &[ItemStack; SLOT_COUNT], slot: usize| {
                 let target = &slots[slot];
-                !target.is_empty()
-                    && same_kind(target, &stack)
-                    && target.count() < max_size(target)
+                !target.is_empty() && same_kind(target, &stack) && target.count() < max_size(target)
             };
             let merge = if damaged {
                 None
@@ -1368,7 +1365,10 @@ mod tests {
             inventory.click(&step, &mut |_| {});
         }
         assert_eq!(
-            inventory.inner.slots[9..12].iter().map(look).collect::<Vec<_>>(),
+            inventory.inner.slots[9..12]
+                .iter()
+                .map(look)
+                .collect::<Vec<_>>(),
             [look(&stack("stone", 1)); 3]
         );
         assert_eq!(look(&inventory.carried), look(&stack("stone", 7)));
@@ -1387,7 +1387,10 @@ mod tests {
             inventory.click(&step, &mut |_| {});
         }
         assert_eq!(
-            inventory.inner.slots[12..14].iter().map(look).collect::<Vec<_>>(),
+            inventory.inner.slots[12..14]
+                .iter()
+                .map(look)
+                .collect::<Vec<_>>(),
             [look(&stack("dirt", 64)); 2]
         );
         assert_eq!(look(&inventory.carried), look(&stack("dirt", 5)));
@@ -1404,12 +1407,18 @@ mod tests {
         let q = click(ContainerInput::Throw, 9, 0, &[], &ItemStack::EMPTY);
         inventory.click(&q, &mut |_| {});
         assert_eq!(look(&inventory.inner.slots[9]), look(&stack("stone", 9)));
-        assert_eq!(inventory.take_thrown().iter().map(look).collect::<Vec<_>>(), [look(&stack("stone", 1))]);
+        assert_eq!(
+            inventory.take_thrown().iter().map(look).collect::<Vec<_>>(),
+            [look(&stack("stone", 1))]
+        );
 
         let ctrl_q = click(ContainerInput::Throw, 9, 1, &[], &ItemStack::EMPTY);
         inventory.click(&ctrl_q, &mut |_| {});
         assert!(inventory.inner.slots[9].is_empty());
-        assert_eq!(inventory.take_thrown().iter().map(look).collect::<Vec<_>>(), [look(&stack("stone", 9))]);
+        assert_eq!(
+            inventory.take_thrown().iter().map(look).collect::<Vec<_>>(),
+            [look(&stack("stone", 9))]
+        );
 
         // Number key 0 swaps slot 10 with hotbar slot 36; button 40 swaps with off hand.
         let num = click(ContainerInput::Swap, 10, 0, &[], &ItemStack::EMPTY);
@@ -1442,7 +1451,10 @@ mod tests {
 
         let eq = click(ContainerInput::QuickMove, 9, 0, &[], &ItemStack::EMPTY);
         inventory.click(&eq, &mut |_| {});
-        assert_eq!(look(&inventory.inner.slots[5]), look(&stack("iron_helmet", 1)));
+        assert_eq!(
+            look(&inventory.inner.slots[5]),
+            look(&stack("iron_helmet", 1))
+        );
 
         let to_hotbar = click(ContainerInput::QuickMove, 10, 0, &[], &ItemStack::EMPTY);
         inventory.click(&to_hotbar, &mut |_| {});

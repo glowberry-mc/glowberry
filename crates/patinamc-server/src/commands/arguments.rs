@@ -1137,10 +1137,9 @@ fn parse_snbt_compound(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
             reader.string()?
         } else {
             let start = reader.pos;
-            while reader
-                .peek()
-                .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+' | ':'))
-            {
+            while reader.peek().is_some_and(|ch| {
+                ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+' | ':')
+            }) {
                 reader.read();
             }
             let k = &reader.input[start..reader.pos];
@@ -1258,9 +1257,10 @@ fn parse_snbt_list_or_array(reader: &mut Cursor<'_>) -> Result<Tag, CommandError
 
 fn parse_snbt_scalar(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
     let start = reader.pos;
-    while reader.peek().is_some_and(|ch| {
-        ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+' | ':')
-    }) {
+    while reader
+        .peek()
+        .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+' | ':'))
+    {
         reader.read();
     }
     let token = &reader.input[start..reader.pos];
@@ -1467,7 +1467,10 @@ mod tests {
         let mut cursor = Cursor::new("diamond_sword[minecraft:damage=5,unbreakable={}]", 0);
         let sword = parse_item_stack(&mut cursor).ok().unwrap();
         assert_eq!(sword.item().name(), "minecraft:diamond_sword");
-        assert_eq!(sword.integer_component("minecraft:damage", Some(0)), Some(5));
+        assert_eq!(
+            sword.integer_component("minecraft:damage", Some(0)),
+            Some(5)
+        );
         assert!(sword.has_unit_component("minecraft:unbreakable"));
 
         let mut cursor = Cursor::new("minecraft:stone[max_stack_size=16,!minecraft:rarity]", 0);

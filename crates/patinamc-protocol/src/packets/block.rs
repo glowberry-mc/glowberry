@@ -2,7 +2,9 @@
 //! the server sends back.
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::{BlockId, BlockState, SoundEventId, packets::play::clientbound, property::Direction};
+use patinamc_data::{
+    BlockId, BlockState, SoundEventId, packets::play::clientbound, property::Direction,
+};
 
 use crate::{Clientbound, DecodeError, Reader, WriteExt};
 

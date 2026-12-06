@@ -143,12 +143,12 @@ fn emit_shaped(out: &mut String, id: &str, doc: &Value, items: &HashMap<String, 
     let width = max_c - min_c + 1;
     let height = max_r - min_r + 1;
     let mut pattern = String::from("&[");
-    for r in min_r..=max_r {
+    for (dr, row) in rows[min_r..=max_r].iter().enumerate() {
         for c in min_c..=max_c {
-            if r > min_r || c > min_c {
+            if dr > 0 || c > min_c {
                 pattern.push_str(", ");
             }
-            let ch = rows[r].get(c).copied().unwrap_or(' ');
+            let ch = row.get(c).copied().unwrap_or(' ');
             if ch == ' ' {
                 pattern.push_str("Ingredient::Empty");
             } else {

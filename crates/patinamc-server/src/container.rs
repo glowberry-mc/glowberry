@@ -49,7 +49,9 @@ impl BlockEntityStore for World {
     }
 
     fn set_storage_slot(&mut self, pos: BlockPos, index: usize, stack: ItemStack) {
-        if let Some(storage) = self.block_entity_mut(pos).and_then(|be| be.as_storage_mut())
+        if let Some(storage) = self
+            .block_entity_mut(pos)
+            .and_then(|be| be.as_storage_mut())
             && index < STORAGE_SLOTS
         {
             storage.items[index] = stack;
@@ -119,7 +121,9 @@ impl OpenContainer {
         send: &mut impl FnMut(Bytes),
     ) -> Self {
         let (menu_name, title_key, storage_slots) = match (kind, secondary.is_some()) {
-            (StorageKind::Barrel, _) => ("minecraft:generic_9x3", "container.barrel", STORAGE_SLOTS),
+            (StorageKind::Barrel, _) => {
+                ("minecraft:generic_9x3", "container.barrel", STORAGE_SLOTS)
+            }
             (_, true) => (
                 "minecraft:generic_9x6",
                 "container.chestDouble",
@@ -237,8 +241,7 @@ impl OpenContainer {
                     grid,
                     inventory,
                 };
-                self.sync
-                    .click(&mut view, &mut self.carried, click, send)
+                self.sync.click(&mut view, &mut self.carried, click, send)
             }
             ContainerKind::Storage {
                 primary, secondary, ..
@@ -249,8 +252,7 @@ impl OpenContainer {
                     store,
                     inventory,
                 };
-                self.sync
-                    .click(&mut view, &mut self.carried, click, send)
+                self.sync.click(&mut view, &mut self.carried, click, send)
             }
         }
     }
@@ -258,12 +260,7 @@ impl OpenContainer {
     /// Returns cursor and any transient crafting grid items to `inventory` (or
     /// throws what doesn't fit). If `notify` is true, sends `ContainerClose`
     /// to the client.
-    pub fn close(
-        mut self,
-        inventory: &mut Inventory,
-        notify: bool,
-        send: &mut impl FnMut(Bytes),
-    ) {
+    pub fn close(mut self, inventory: &mut Inventory, notify: bool, send: &mut impl FnMut(Bytes)) {
         let id = self.sync.container_id;
         inventory.add_or_throw(std::mem::take(&mut self.carried));
         match &mut self.kind {
@@ -443,7 +440,9 @@ impl MenuSlots for CraftingReadView<'_> {
         match slot {
             CRAFTING_RESULT => self.result,
             s if CRAFTING_GRID.contains(&s) => &self.grid[s - CRAFTING_GRID.start],
-            s => self.inventory.slot(player_slot_from(s, CRAFTING_MAIN.start)),
+            s => self
+                .inventory
+                .slot(player_slot_from(s, CRAFTING_MAIN.start)),
         }
     }
 
@@ -475,7 +474,9 @@ impl MenuSlots for CraftingView<'_> {
         match slot {
             CRAFTING_RESULT => self.result,
             s if CRAFTING_GRID.contains(&s) => &self.grid[s - CRAFTING_GRID.start],
-            s => self.inventory.slot(player_slot_from(s, CRAFTING_MAIN.start)),
+            s => self
+                .inventory
+                .slot(player_slot_from(s, CRAFTING_MAIN.start)),
         }
     }
 
@@ -831,7 +832,9 @@ mod tests {
     fn chest_shift_click_order_and_shared_live_updates() {
         let pos = BlockPos::new(2, 64, 3);
         let mut store = TestStore::default();
-        store.0.insert(pos, StorageBlockEntity::new(StorageKind::Chest));
+        store
+            .0
+            .insert(pos, StorageBlockEntity::new(StorageKind::Chest));
 
         let mut alice_inv = Inventory::new();
         alice_inv.set_slot(HOTBAR.start, stack("diamond", 10));
@@ -859,7 +862,10 @@ mod tests {
         // Alice shift-clicks hotbar slot 0 (menu slot 54) -> goes to chest slot 0.
         let put = make_click(1, alice.sync.state_id, ContainerInput::QuickMove, 54, 0);
         alice.click(&mut alice_inv, &mut store, &put, &mut |_| {});
-        assert_eq!(store.storage_slot(pos, 0).item().name(), "minecraft:diamond");
+        assert_eq!(
+            store.storage_slot(pos, 0).item().name(),
+            "minecraft:diamond"
+        );
         assert_eq!(store.storage_slot(pos, 0).count(), 10);
 
         // Bob's next tick sync sends ContainerSetSlot for slot 0!
@@ -871,7 +877,10 @@ mod tests {
         let take_out = make_click(2, bob.sync.state_id, ContainerInput::QuickMove, 0, 0);
         bob.click(&mut bob_inv, &mut store, &take_out, &mut |_| {});
         assert!(store.storage_slot(pos, 0).is_empty());
-        assert_eq!(bob_inv.slot(HOTBAR.end - 1).item().name(), "minecraft:diamond");
+        assert_eq!(
+            bob_inv.slot(HOTBAR.end - 1).item().name(),
+            "minecraft:diamond"
+        );
         assert_eq!(bob_inv.slot(HOTBAR.end - 1).count(), 10);
     }
 

@@ -180,7 +180,8 @@ fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
                         let Tag::Compound(item_nbt) = entry else {
                             continue;
                         };
-                        let Some(slot) = item_nbt.byte("Slot").and_then(|s| usize::try_from(s).ok())
+                        let Some(slot) =
+                            item_nbt.byte("Slot").and_then(|s| usize::try_from(s).ok())
                         else {
                             continue;
                         };
@@ -224,7 +225,10 @@ pub fn save_into_extra(chunk_pos: ChunkPos, block_entities: &[BlockEntity], extr
                 let mut items = Vec::new();
                 for (slot, stack) in storage.items.iter().enumerate() {
                     if let Some(mut item_nbt) = stack.to_nbt(|ty| {
-                        warn!(component = ty.name(), "omitted unsavable component in block entity");
+                        warn!(
+                            component = ty.name(),
+                            "omitted unsavable component in block entity"
+                        );
                     }) {
                         item_nbt.insert("Slot", slot as i8);
                         items.push(Tag::Compound(Box::new(item_nbt)));
