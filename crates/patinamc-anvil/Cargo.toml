@@ -1,6 +1,6 @@
 [package]
 name = "patinamc-anvil"
-description = "Minecraft Java Edition Anvil storage: region files, chunk NBT and level.dat."
+description = "Minecraft Java Edition Anvil storage: region files, chunk NBT, level.dat and player files."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
