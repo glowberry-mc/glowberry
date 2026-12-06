@@ -39,6 +39,7 @@ registry_id!(BlockId, "minecraft:block");
 registry_id!(ItemId, "minecraft:item");
 registry_id!(FluidId, "minecraft:fluid");
 registry_id!(BlockEntityTypeId, "minecraft:block_entity_type");
+registry_id!(SoundEventId, "minecraft:sound_event");
 
 impl BlockState {
     pub fn data(self) -> &'static BlockStateData {
@@ -67,6 +68,12 @@ impl BlockId {
     pub fn as_item(self) -> ItemId {
         self.data().item
     }
+
+    /// True if breaking this block without an appropriate tool yields no drops
+    /// and mines at the slower penalty rate.
+        self.default_state()
+            .data()
+    }
 }
 
 impl ItemId {
@@ -77,6 +84,16 @@ impl ItemId {
     /// The stack limit with the item's default components.
     pub fn max_stack_size(self) -> u8 {
         self.data().max_stack_size
+    }
+
+    /// Maximum durability from the default `max_damage` component, if any.
+    pub fn max_damage(self) -> Option<u16> {
+        self.data().max_damage()
+    }
+
+    /// Default `tool` component data, if the item is a tool or weapon.
+    pub fn tool(self) -> Option<&'static ToolData> {
+        self.data().tool()
     }
 
     pub fn placed_block(self) -> Option<BlockId> {
@@ -125,6 +142,29 @@ impl BlockStateData {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct SoundGroupId(pub u8);
+
+impl SoundGroupId {
+    pub fn group(self) -> &'static SoundGroup {
+        &SOUND_GROUPS[usize::from(self.0)]
+    }
+}
+
+/// Sound events and base volume/pitch shared by blocks of the same material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct SoundGroup {
+    pub volume: f32,
+    pub pitch: f32,
+    pub break_sound: SoundEventId,
+    pub step_sound: SoundEventId,
+    pub place_sound: SoundEventId,
+    pub hit_sound: SoundEventId,
+    pub fall_sound: SoundEventId,
+}
+
 #[derive(Debug)]
 #[repr(C)]
 pub struct BlockData {
@@ -135,11 +175,16 @@ pub struct BlockData {
     pub jump_factor: f32,
     block_entity: u16,
     item: ItemId,
+    sound_group: SoundGroupId,
 }
 
 impl BlockData {
     pub fn block_entity_type(&self) -> Option<BlockEntityTypeId> {
         (self.block_entity != u16::MAX).then_some(BlockEntityTypeId(self.block_entity))
+    }
+
+    pub fn sound_group(&self) -> &'static SoundGroup {
+        self.sound_group.group()
     }
 }
 
@@ -147,11 +192,85 @@ impl BlockData {
 #[repr(C)]
 pub struct ItemData {
     block: u16,
+    max_damage: u16,
     pub max_stack_size: u8,
     /// Where the default `equippable` component puts the item, if anywhere.
     pub equipment_slot: Option<EquipmentSlot>,
     /// False for weapons whose default `tool` component stops creative players breaking blocks.
     pub creative_breaking: bool,
+    tool: u8,
+}
+
+impl ItemData {
+    /// Maximum durability from the default `max_damage` component, if any.
+    pub fn max_damage(&self) -> Option<u16> {
+        (self.max_damage != 0).then_some(self.max_damage)
+    }
+
+    /// Default `tool` component data, if the item has one.
+    pub fn tool(&self) -> Option<&'static ToolData> {
+        (self.tool != u8::MAX).then(|| &TOOL_DATA[usize::from(self.tool)])
+    }
+}
+
+/// The blocks matched by one [`ToolRule`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolBlocks {
+    Single(BlockId),
+    /// Sorted list of block ids (resolved from a block tag or explicit list).
+    List(&'static [BlockId]),
+}
+
+impl ToolBlocks {
+    pub fn contains(self, block: BlockId) -> bool {
+        match self {
+            Self::Single(id) => id == block,
+            Self::List(ids) => ids.binary_search(&block).is_ok(),
+        }
+    }
+}
+
+/// One rule inside an item's `minecraft:tool` component.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToolRule {
+    pub blocks: ToolBlocks,
+    pub speed: Option<f32>,
+    pub correct_for_drops: Option<bool>,
+}
+
+/// Default `minecraft:tool` component for an item.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToolData {
+    pub rules: &'static [ToolRule],
+    pub default_mining_speed: f32,
+    pub damage_per_block: u16,
+}
+
+impl ToolData {
+    /// Mining speed for `block`: the first matching rule with a speed wins,
+    /// falling back to `default_mining_speed`.
+    pub fn mining_speed(&self, block: BlockId) -> f32 {
+        for rule in self.rules {
+            if let Some(speed) = rule.speed
+                && rule.blocks.contains(block)
+            {
+                return speed;
+            }
+        }
+        self.default_mining_speed
+    }
+
+    /// Whether this tool harvests drops from `block`: the first matching rule
+    /// that specifies `correct_for_drops` wins, defaulting to false.
+        for rule in self.rules {
+            if let Some(correct) = rule.correct_for_drops
+                && rule.blocks.contains(block)
+            {
+                return correct;
+            }
+        }
+        false
+    }
 }
 
 /// Vanilla's equipment slots other than the main hand.

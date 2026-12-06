@@ -8,7 +8,10 @@ import com.google.gson.Gson;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.StreamSupport;
 import net.minecraft.SharedConstants;
@@ -26,6 +29,7 @@ import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.PathPackResources;
 import net.minecraft.server.packs.repository.PackSource;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.world.item.BlockItem;
@@ -35,6 +39,7 @@ import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.PowderSnowBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.piston.MovingPistonBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -53,12 +58,17 @@ public final class Extract {
                  boolean replaceable, boolean randomTicks, boolean correctTool,
                  boolean lightOcclusionShape) {}
 
+    record SoundGroup(float volume, float pitch, int breakSound, int stepSound, int placeSound,
+                      int hitSound, int fallSound) {}
+
     record BlockData(int id, String name, float destroySpeed, float explosionResistance,
-                     float friction, float speedFactor, float jumpFactor, int blockEntity, int item) {}
+                     float friction, float speedFactor, float jumpFactor, int blockEntity,
+                     int item, int soundGroup) {}
 
     record ItemData(int id, String name, int maxStackSize, int block) {}
 
-    record Data(List<State> states, List<BlockData> blocks, List<ItemData> items) {}
+    record Data(List<State> states, List<BlockData> blocks, List<ItemData> items,
+                List<SoundGroup> soundGroups) {}
 
     public static void main(String[] args) throws IOException {
         Path generated = Path.of(args[0]);
@@ -80,14 +90,20 @@ public final class Extract {
             .forEach(DataComponentInitializers.PendingComponents::apply);
 
         var states = Block.BLOCK_STATE_REGISTRY;
+        Map<SoundGroup, Integer> soundGroupIds = new LinkedHashMap<>();
+        List<SoundGroup> soundGroups = new ArrayList<>();
+        var blocks = BuiltInRegistries.BLOCK.stream()
+            .map(block -> Extract.block(block, soundGroupIds, soundGroups))
+            .toList();
         var data = new Data(
             StreamSupport.stream(states.spliterator(), false).map(Extract::state).toList(),
-            BuiltInRegistries.BLOCK.stream().map(Extract::block).toList(),
+            blocks,
             BuiltInRegistries.ITEM.stream().map(item -> new ItemData(
                 BuiltInRegistries.ITEM.getId(item), BuiltInRegistries.ITEM.getKey(item).toString(),
                 item.getDefaultMaxStackSize(),
                 item instanceof BlockItem blockItem ? BuiltInRegistries.BLOCK.getId(blockItem.getBlock()) : -1
-            )).toList());
+            )).toList(),
+            soundGroups);
         Path output = generated.resolve("patinamc/block_data.json");
         Files.createDirectories(output.getParent());
         try (var writer = Files.newBufferedWriter(output)) {
@@ -124,13 +140,36 @@ public final class Extract {
             .toList();
     }
 
-    private static BlockData block(Block block) {
+    private static BlockData block(Block block, Map<SoundGroup, Integer> soundGroupIds,
+                                   List<SoundGroup> soundGroups) {
         var state = block.defaultBlockState();
+        int soundGroup = soundGroupId(state.getSoundType(), soundGroupIds, soundGroups);
         return new BlockData(
             BuiltInRegistries.BLOCK.getId(block), BuiltInRegistries.BLOCK.getKey(block).toString(),
             state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), block.getExplosionResistance(),
             block.getFriction(), block.getSpeedFactor(), block.getJumpFactor(),
-            blockEntityType(state), BuiltInRegistries.ITEM.getId(block.asItem()));
+            blockEntityType(state), BuiltInRegistries.ITEM.getId(block.asItem()), soundGroup);
+    }
+
+    private static int soundGroupId(SoundType sound, Map<SoundGroup, Integer> ids, List<SoundGroup> list) {
+        var group = new SoundGroup(
+            sound.getVolume(), sound.getPitch(),
+            soundEventId(sound.getBreakSound()), soundEventId(sound.getStepSound()),
+            soundEventId(sound.getPlaceSound()), soundEventId(sound.getHitSound()),
+            soundEventId(sound.getFallSound()));
+        return ids.computeIfAbsent(group, g -> {
+            int id = list.size();
+            list.add(g);
+            return id;
+        });
+    }
+
+    private static int soundEventId(SoundEvent sound) {
+        int id = BuiltInRegistries.SOUND_EVENT.getId(sound);
+        if (id < 0) {
+            throw new IllegalStateException("Unregistered sound event: " + sound.location());
+        }
+        return id;
     }
 
     private static int blockEntityType(BlockState state) {

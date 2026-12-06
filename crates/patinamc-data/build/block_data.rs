@@ -1,13 +1,32 @@
-use std::{collections::HashMap, fmt::Write as _, fs, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write as _,
+    fs,
+    path::Path,
+};
 
 use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Extracted {
     states: Vec<State>,
     blocks: Vec<Block>,
     items: Vec<Item>,
+    sound_groups: Vec<SoundGroup>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SoundGroup {
+    volume: f32,
+    pitch: f32,
+    break_sound: u16,
+    step_sound: u16,
+    place_sound: u16,
+    hit_sound: u16,
+    fall_sound: u16,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +69,7 @@ struct Block {
     jump_factor: f32,
     block_entity: i32,
     item: u16,
+    sound_group: u8,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +125,7 @@ pub fn generate(
     out_dir: &Path,
     report: &Value,
     registries: &Value,
+    block_tags: &BTreeMap<String, Vec<u32>>,
 ) {
     println!("cargo:rerun-if-changed={}", path.display());
     println!("cargo:rerun-if-changed={}", components_dir.display());
@@ -124,16 +145,30 @@ pub fn generate(
     let items = registry_entries(registries, "minecraft:item");
     let fluid_types = registry_entries(registries, "minecraft:fluid");
     let entity_types = registry_entries(registries, "minecraft:block_entity_type");
+    let sound_events = registry_entries(registries, "minecraft:sound_event");
     assert_eq!(fluid_types["minecraft:empty"]["protocol_id"], 0);
     assert_eq!(report.as_object().unwrap().len(), data.blocks.len());
     assert_eq!(blocks.len(), data.blocks.len());
     assert_eq!(items.len(), data.items.len());
+    assert!(data.sound_groups.len() <= usize::from(u8::MAX));
+    for group in &data.sound_groups {
+        for id in [
+            group.break_sound,
+            group.step_sound,
+            group.place_sound,
+            group.hit_sound,
+            group.fall_sound,
+        ] {
+            assert!(usize::from(id) < sound_events.len());
+        }
+    }
 
     let mut first_state = 0;
     for (id, block) in data.blocks.iter().enumerate() {
         assert_eq!(usize::from(block.id), id);
         assert_eq!(blocks[&block.name]["protocol_id"], id);
         assert!(usize::from(block.item) < data.items.len());
+        assert!(usize::from(block.sound_group) < data.sound_groups.len());
         assert!(
             block.block_entity == -1
                 || (0..entity_types.len() as i32).contains(&block.block_entity)
@@ -193,44 +228,162 @@ pub fn generate(
             state.block, state.light_emission, state.light_block, state.fluid, state.fluid_amount, state.fluid_falling, state.fluid_source,
         ).unwrap();
     }
+    out.push_str("];\nstatic SOUND_GROUPS: &[SoundGroup] = &[\n");
+    for group in &data.sound_groups {
+        writeln!(
+            out,
+            "SoundGroup {{ volume: {:?}, pitch: {:?}, break_sound: SoundEventId({}), step_sound: SoundEventId({}), place_sound: SoundEventId({}), hit_sound: SoundEventId({}), fall_sound: SoundEventId({}) }},",
+            group.volume,
+            group.pitch,
+            group.break_sound,
+            group.step_sound,
+            group.place_sound,
+            group.hit_sound,
+            group.fall_sound,
+        )
+        .unwrap();
+    }
     out.push_str("];\nstatic BLOCK_DATA: &[BlockData] = &[\n");
     for block in &data.blocks {
         writeln!(out,
-            "BlockData {{ destroy_speed: {:?}, explosion_resistance: {:?}, friction: {:?}, speed_factor: {:?}, jump_factor: {:?}, block_entity: {}, item: ItemId({}) }},",
+            "BlockData {{ destroy_speed: {:?}, explosion_resistance: {:?}, friction: {:?}, speed_factor: {:?}, jump_factor: {:?}, block_entity: {}, item: ItemId({}), sound_group: SoundGroupId({}) }},",
             block.destroy_speed, block.explosion_resistance, block.friction, block.speed_factor,
-            block.jump_factor, optional_id(block.block_entity), block.item,
+            block.jump_factor, optional_id(block.block_entity), block.item, block.sound_group,
         ).unwrap();
     }
+    let mut tools = ToolTables::default();
     out.push_str("];\nstatic ITEM_DATA: &[ItemData] = &[\n");
     for (id, item) in data.items.iter().enumerate() {
         assert_eq!(usize::from(item.id), id);
         assert_eq!(items[&item.name]["protocol_id"], id);
         assert!(item.block == -1 || (0..data.blocks.len() as i32).contains(&item.block));
-        let defaults = item_defaults(components_dir, &item.name);
+        let defaults = item_defaults(components_dir, &item.name, blocks, block_tags, &mut tools);
         writeln!(
             out,
-            "ItemData {{ block: {}, max_stack_size: {}, equipment_slot: {}, creative_breaking: {} }},",
+            "ItemData {{ block: {}, max_damage: {}, max_stack_size: {}, equipment_slot: {}, creative_breaking: {}, tool: {} }},",
             optional_id(item.block),
+            defaults.max_damage,
             item.max_stack_size,
             defaults.equipment_slot,
             defaults.creative_breaking,
+            defaults.tool,
         )
         .unwrap();
     }
     out.push_str("];\n");
+    tools.write(&mut out);
     shapes.write(&mut out);
     fs::write(out_dir.join("block_data.rs"), out).unwrap();
+}
+
+#[derive(Default)]
+struct ToolTables {
+    block_set_ids: HashMap<Vec<u16>, usize>,
+    block_sets: Vec<Vec<u16>>,
+    tools: Vec<GeneratedTool>,
+}
+
+enum GeneratedToolBlocks {
+    Single(u16),
+    Set(usize),
+}
+
+struct GeneratedToolRule {
+    blocks: GeneratedToolBlocks,
+    speed: Option<f32>,
+    correct_for_drops: Option<bool>,
+}
+
+struct GeneratedTool {
+    rules: Vec<GeneratedToolRule>,
+    default_mining_speed: f32,
+    damage_per_block: u16,
+}
+
+impl ToolTables {
+    fn intern_blocks(&mut self, mut ids: Vec<u16>) -> GeneratedToolBlocks {
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() == 1 {
+            return GeneratedToolBlocks::Single(ids[0]);
+        }
+        let set_id = *self.block_set_ids.entry(ids.clone()).or_insert_with(|| {
+            let id = self.block_sets.len();
+            self.block_sets.push(ids);
+            id
+        });
+        GeneratedToolBlocks::Set(set_id)
+    }
+
+    fn push_tool(
+        &mut self,
+        rules: Vec<GeneratedToolRule>,
+        default_mining_speed: f32,
+        damage_per_block: u16,
+    ) -> u8 {
+        let index = u8::try_from(self.tools.len()).expect("too many tools for u8 index");
+        assert_ne!(index, u8::MAX, "tool table collided with sentinel");
+        self.tools.push(GeneratedTool {
+            rules,
+            default_mining_speed,
+            damage_per_block,
+        });
+        index
+    }
+
+    fn write(self, out: &mut String) {
+        for (i, set) in self.block_sets.into_iter().enumerate() {
+            write!(out, "static TOOL_BLOCK_SET_{i}: &[BlockId] = &[").unwrap();
+            for id in set {
+                write!(out, "BlockId({id}),").unwrap();
+            }
+            out.push_str("];\n");
+        }
+        out.push_str("static TOOL_DATA: &[ToolData] = &[\n");
+        for tool in self.tools {
+            out.push_str("ToolData { rules: &[");
+            for rule in tool.rules {
+                let blocks = match rule.blocks {
+                    GeneratedToolBlocks::Single(id) => format!("ToolBlocks::Single(BlockId({id}))"),
+                    GeneratedToolBlocks::Set(set_id) => {
+                        format!("ToolBlocks::List(TOOL_BLOCK_SET_{set_id})")
+                    }
+                };
+                write!(
+                    out,
+                    "ToolRule {{ blocks: {blocks}, speed: {:?}, correct_for_drops: {:?} }},",
+                    rule.speed, rule.correct_for_drops,
+                )
+                .unwrap();
+            }
+            writeln!(
+                out,
+                "], default_mining_speed: {:?}, damage_per_block: {} }},",
+                tool.default_mining_speed, tool.damage_per_block,
+            )
+            .unwrap();
+        }
+        out.push_str("];\n");
+    }
 }
 
 struct ItemDefaults {
     /// `EquipmentSlot` as a generated expression.
     equipment_slot: &'static str,
     creative_breaking: bool,
+    max_damage: u16,
+    tool: u8,
 }
 
-/// The default components the server needs to judge inventory clicks and
-/// creative breaking, from the item components report.
-fn item_defaults(dir: &Path, name: &str) -> ItemDefaults {
+/// The default components the server needs to judge inventory clicks,
+/// creative breaking and survival mining, from the item components report.
+fn item_defaults(
+    dir: &Path,
+    name: &str,
+    blocks: &serde_json::Map<String, Value>,
+    block_tags: &BTreeMap<String, Vec<u32>>,
+    tools: &mut ToolTables,
+) -> ItemDefaults {
     let path = dir.join(format!("{}.json", name.strip_prefix("minecraft:").unwrap()));
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let report: Value = serde_json::from_str(&text).unwrap();
@@ -246,12 +399,81 @@ fn item_defaults(dir: &Path, name: &str) -> ItemDefaults {
         Some("saddle") => "Some(EquipmentSlot::Saddle)",
         Some(other) => panic!("{name}: unknown equipment slot {other}"),
     };
-    let creative_breaking = components["minecraft:tool"]["can_destroy_blocks_in_creative"]
-        .as_bool()
-        .unwrap_or(true);
+    let max_damage = components
+        .get("minecraft:max_damage")
+        .map(|v| u16::try_from(v.as_u64().unwrap()).unwrap())
+        .unwrap_or(0);
+    let mut creative_breaking = true;
+    let mut tool = u8::MAX;
+    if let Some(tool_obj) = components.get("minecraft:tool").and_then(Value::as_object) {
+        creative_breaking = tool_obj
+            .get("can_destroy_blocks_in_creative")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let default_mining_speed = tool_obj
+            .get("default_mining_speed")
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0) as f32;
+        let damage_per_block = tool_obj
+            .get("damage_per_block")
+            .and_then(Value::as_u64)
+            .map(|v| u16::try_from(v).unwrap())
+            .unwrap_or(1);
+        let mut rules = Vec::new();
+        for rule in tool_obj["rules"].as_array().unwrap() {
+            let blocks_spec = match &rule["blocks"] {
+                Value::String(spec) => {
+                    if let Some(tag) = spec.strip_prefix('#') {
+                        let ids = block_tags
+                            .get(tag)
+                            .unwrap_or_else(|| panic!("{name}: missing block tag {tag}"))
+                            .iter()
+                            .map(|&id| u16::try_from(id).unwrap())
+                            .collect();
+                        tools.intern_blocks(ids)
+                    } else {
+                        let id = blocks
+                            .get(spec)
+                            .unwrap_or_else(|| panic!("{name}: missing block {spec}"))
+                            ["protocol_id"]
+                            .as_u64()
+                            .unwrap();
+                        GeneratedToolBlocks::Single(u16::try_from(id).unwrap())
+                    }
+                }
+                Value::Array(list) => {
+                    let ids = list
+                        .iter()
+                        .map(|entry| {
+                            let spec = entry.as_str().unwrap();
+                            let id = blocks
+                                .get(spec)
+                                .unwrap_or_else(|| panic!("{name}: missing block {spec}"))
+                                ["protocol_id"]
+                                .as_u64()
+                                .unwrap();
+                            u16::try_from(id).unwrap()
+                        })
+                        .collect();
+                    tools.intern_blocks(ids)
+                }
+                other => panic!("{name}: unexpected tool blocks spec {other}"),
+            };
+            let speed = rule.get("speed").and_then(Value::as_f64).map(|v| v as f32);
+            let correct_for_drops = rule.get("correct_for_drops").and_then(Value::as_bool);
+            rules.push(GeneratedToolRule {
+                blocks: blocks_spec,
+                speed,
+                correct_for_drops,
+            });
+        }
+        tool = tools.push_tool(rules, default_mining_speed, damage_per_block);
+    }
     ItemDefaults {
         equipment_slot,
         creative_breaking,
+        max_damage,
+        tool,
     }
 }
 

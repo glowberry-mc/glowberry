@@ -49,13 +49,14 @@ fn main() {
     let data_root = data_dir.join("data/minecraft");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     ids.extend(gen_synced_registries(&mut out, &data_root, &out_dir));
-    gen_tags(&mut out, &data_root.join("tags"), &ids);
+    let block_tags = gen_tags(&mut out, &data_root.join("tags"), &ids);
     block_data::generate(
         &data_dir.join("patinamc/block_data.json"),
         &data_dir.join("reports/minecraft/components/item"),
         &out_dir,
         &blocks,
         &static_registries,
+        &block_tags,
     );
     properties::generate(&out_dir, &blocks, &static_registries);
 
@@ -365,8 +366,8 @@ fn collect_json_ids(root: &Path, dir: &Path, out: &mut Vec<String>) {
 
 /// Flattens every tag of every networked registry into id lists. Tags for
 /// registries the client never sees (structures, presets, trades) are skipped,
-/// as vanilla does.
-fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) {
+/// as vanilla does. Returns the resolved block tags for tool rule generation.
+fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> BTreeMap<String, Vec<u32>> {
     let mut raw: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     for registry in ids.keys() {
         let dir = tags_root.join(registry.strip_prefix("minecraft:").unwrap());
@@ -382,6 +383,7 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) {
         }
     }
 
+    let mut block_tags = BTreeMap::new();
     out.push_str("/// Vanilla tags with nested tags resolved, by registry.\npub static TAGS: &[crate::RegistryTags] = &[\n");
     for (registry, tags) in &raw {
         let registry_ids = &ids[registry];
@@ -396,10 +398,14 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) {
             resolved.sort_unstable();
             resolved.dedup();
             writeln!(out, "crate::Tag {{ name: {name:?}, ids: &{resolved:?} }},").unwrap();
+            if registry == "minecraft:block" {
+                block_tags.insert(name.clone(), resolved);
+            }
         }
         out.push_str("] },\n");
     }
     out.push_str("];\n");
+    block_tags
 }
 
 fn resolve_tag(

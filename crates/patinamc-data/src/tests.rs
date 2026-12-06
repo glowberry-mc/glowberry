@@ -1,4 +1,7 @@
-use crate::{Aabb, BlockState, EquipmentSlot, ItemId, ParseBlockStateError, block, property::*};
+use crate::{
+    Aabb, BlockState, EquipmentSlot, ItemId, MiningModifiers, ParseBlockStateError, block,
+    mining_time_ticks, property::*,
+};
 
 #[test]
 fn collision_and_occlusion_match_vanilla() {
@@ -235,4 +238,230 @@ fn item_defaults_match_vanilla() {
     assert!(!item("mace").creative_breaking);
     assert!(item("diamond_pickaxe").creative_breaking);
     assert!(item("stone").creative_breaking);
+
+    // Durability (max_damage) matches vanilla.
+    assert_eq!(item("wooden_pickaxe").max_damage(), Some(59));
+    assert_eq!(item("iron_shovel").max_damage(), Some(250));
+    assert_eq!(item("diamond_pickaxe").max_damage(), Some(1561));
+    assert_eq!(item("netherite_pickaxe").max_damage(), Some(2031));
+    assert_eq!(item("shears").max_damage(), Some(238));
+    assert_eq!(item("flint_and_steel").max_damage(), Some(64));
+    assert_eq!(item("stone").max_damage(), None);
+}
+
+#[test]
+fn block_sounds_and_hardness_match_vanilla() {
+    let stone = block::STONE.block().data();
+    assert_eq!(stone.destroy_speed, 1.5);
+    assert_eq!(stone.explosion_resistance, 6.0);
+    let stone_sound = stone.sound_group();
+    assert_eq!(stone_sound.volume, 1.0);
+    assert_eq!(stone_sound.pitch, 1.0);
+    assert_eq!(
+        stone_sound.break_sound.name(),
+        "minecraft:block.stone.break"
+    );
+    assert_eq!(stone_sound.step_sound.name(), "minecraft:block.stone.step");
+    assert_eq!(
+        stone_sound.place_sound.name(),
+        "minecraft:block.stone.place"
+    );
+    assert_eq!(stone_sound.hit_sound.name(), "minecraft:block.stone.hit");
+    assert_eq!(stone_sound.fall_sound.name(), "minecraft:block.stone.fall");
+
+    let obsidian = block::OBSIDIAN.block().data();
+    assert_eq!(obsidian.destroy_speed, 50.0);
+    assert_eq!(obsidian.explosion_resistance, 1200.0);
+    assert_eq!(obsidian.sound_group(), stone_sound);
+
+    let planks_sound = block::OAK_PLANKS.block().data().sound_group();
+    assert_eq!(
+        planks_sound.break_sound.name(),
+        "minecraft:block.wood.break"
+    );
+    assert_eq!(planks_sound.step_sound.name(), "minecraft:block.wood.step");
+
+    let glass_sound = block::GLASS.block().data().sound_group();
+    assert_eq!(
+        glass_sound.break_sound.name(),
+        "minecraft:block.glass.break"
+    );
+    assert_eq!(
+        glass_sound.place_sound.name(),
+        "minecraft:block.glass.place"
+    );
+}
+
+#[test]
+fn tool_components_match_vanilla() {
+    let tool = |name| ItemId::from_name(name).unwrap().tool().unwrap();
+    let stone = block::STONE.block();
+    let obsidian = block::OBSIDIAN.block();
+    let oak_log = block::OAK_LOG.block();
+    let cobweb = block::COBWEB.block();
+
+    let diamond_pick = tool("diamond_pickaxe");
+    assert_eq!(diamond_pick.default_mining_speed, 1.0);
+    assert_eq!(diamond_pick.damage_per_block, 1);
+    assert_eq!(diamond_pick.mining_speed(stone), 8.0);
+    assert_eq!(diamond_pick.mining_speed(obsidian), 8.0);
+    assert_eq!(diamond_pick.mining_speed(oak_log), 1.0);
+
+    // Iron pickaxe mines obsidian at pickaxe speed, but cannot harvest it.
+    let iron_pick = tool("iron_pickaxe");
+    assert_eq!(iron_pick.mining_speed(obsidian), 6.0);
+
+    let sword = tool("diamond_sword");
+    assert_eq!(sword.damage_per_block, 2);
+    assert_eq!(sword.mining_speed(cobweb), 15.0);
+    assert!(sword.mining_speed(block::BAMBOO.block()) > 1e30);
+
+    assert!(ItemId::from_name("stone").unwrap().tool().is_none());
+}
+
+#[test]
+fn mining_time_matches_vanilla() {
+    let item = |name| Some(ItemId::from_name(name).unwrap());
+    let plain = MiningModifiers::default();
+    let stone = block::STONE.block();
+    let obsidian = block::OBSIDIAN.block();
+
+    // Unbreakable and instant-break blocks.
+    assert_eq!(
+        mining_time_ticks(block::BEDROCK.block(), item("netherite_pickaxe"), plain),
+        None
+    );
+    assert_eq!(
+        mining_time_ticks(block::TORCH.block(), None, plain),
+        Some(0)
+    );
+    assert_eq!(
+        mining_time_ticks(block::BAMBOO.block(), item("diamond_sword"), plain),
+        Some(0)
+    );
+
+    // Stone (hardness 1.5, requires pickaxe).
+    assert_eq!(mining_time_ticks(stone, None, plain), Some(150));
+    assert_eq!(
+        mining_time_ticks(stone, item("wooden_pickaxe"), plain),
+        Some(23)
+    );
+    assert_eq!(
+        mining_time_ticks(stone, item("stone_pickaxe"), plain),
+        Some(12)
+    );
+    assert_eq!(
+        mining_time_ticks(stone, item("iron_pickaxe"), plain),
+        Some(8)
+    );
+    assert_eq!(
+        mining_time_ticks(stone, item("diamond_pickaxe"), plain),
+        Some(6)
+    );
+    assert_eq!(
+        mining_time_ticks(stone, item("netherite_pickaxe"), plain),
+        Some(5)
+    );
+    assert_eq!(
+        mining_time_ticks(stone, item("golden_pickaxe"), plain),
+        Some(4)
+    );
+
+    // Efficiency V + Haste II insta-mines stone; Efficiency V + Haste I takes 2 ticks.
+    assert_eq!(
+        mining_time_ticks(
+            stone,
+            item("diamond_pickaxe"),
+            MiningModifiers {
+                efficiency: 5,
+                haste: 2,
+                ..plain
+            }
+        ),
+        Some(0)
+    );
+    assert_eq!(
+        mining_time_ticks(
+            stone,
+            item("diamond_pickaxe"),
+            MiningModifiers {
+                efficiency: 5,
+                haste: 1,
+                ..plain
+            }
+        ),
+        Some(2)
+    );
+
+    // Obsidian (hardness 50, requires diamond+ pickaxe).
+    assert_eq!(mining_time_ticks(obsidian, None, plain), Some(5000));
+    assert_eq!(
+        mining_time_ticks(obsidian, item("iron_pickaxe"), plain),
+        Some(834)
+    );
+    assert_eq!(
+        mining_time_ticks(obsidian, item("diamond_pickaxe"), plain),
+        Some(188)
+    );
+    assert_eq!(
+        mining_time_ticks(obsidian, item("netherite_pickaxe"), plain),
+        Some(167)
+    );
+
+    // Cobweb (hardness 4, requires shears or sword).
+    assert_eq!(
+        mining_time_ticks(block::COBWEB.block(), item("shears"), plain),
+        Some(8)
+    );
+    assert_eq!(
+        mining_time_ticks(block::COBWEB.block(), item("diamond_sword"), plain),
+        Some(8)
+    );
+
+    // Penalties: off ground (/5), submerged (/5), Mining Fatigue I (*0.3) and III (*0.0027).
+    assert_eq!(
+        mining_time_ticks(
+            stone,
+            item("diamond_pickaxe"),
+            MiningModifiers {
+                on_ground: false,
+                ..plain
+            }
+        ),
+        Some(29)
+    );
+    assert_eq!(
+        mining_time_ticks(
+            stone,
+            item("diamond_pickaxe"),
+            MiningModifiers {
+                in_water: true,
+                on_ground: false,
+                ..plain
+            }
+        ),
+        Some(141)
+    );
+    assert_eq!(
+        mining_time_ticks(
+            stone,
+            item("diamond_pickaxe"),
+            MiningModifiers {
+                mining_fatigue: 1,
+                ..plain
+            }
+        ),
+        Some(19)
+    );
+    assert_eq!(
+        mining_time_ticks(
+            stone,
+            item("diamond_pickaxe"),
+            MiningModifiers {
+                mining_fatigue: 3,
+                ..plain
+            }
+        ),
+        Some(2084)
+    );
 }

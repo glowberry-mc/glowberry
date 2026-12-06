@@ -2,14 +2,17 @@
 //! `cargo xtask datagen`. Tables live in static storage without heap allocation.
 
 mod block_data;
+mod mining;
 mod properties;
 #[cfg(test)]
 mod tests;
 
 pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, EquipmentSlot, FluidId,
-    FluidState, ItemData, ItemId, ShapeId,
+    FluidState, ItemData, ItemId, ShapeId, SoundEventId, SoundGroup, SoundGroupId, ToolBlocks,
+    ToolData, ToolRule,
 };
+pub use mining::{MiningModifiers, destroy_progress_per_tick, mining_time_ticks};
 pub use properties::{ParseBlockStateError, Property, PropertyValue, property};
 
 /// A block state's global id, as used in the global palette and on the wire.
