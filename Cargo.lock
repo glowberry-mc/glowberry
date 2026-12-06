@@ -863,6 +863,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "patinamc-features"
+version = "0.1.0"
+dependencies = [
+ "patinamc-data",
+ "serde_json",
+]
+
+[[package]]
 name = "patinamc-light"
 version = "0.1.0"
 dependencies = [
