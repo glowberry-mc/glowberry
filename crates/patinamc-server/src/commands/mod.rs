@@ -3,6 +3,7 @@
 
 mod admin;
 mod arguments;
+mod feedback;
 mod vanilla;
 mod world;
 
@@ -608,9 +609,9 @@ impl<'a> Context<'a> {
 enum Argument<'a> {
     Bool(bool),
     Int(i32),
-    #[allow(dead_code)]
     Float(f32),
     String(&'a str),
+    Component(Text),
     Message(Message<'a>),
     Entity(Selector, bool),
     GameProfile(GameProfileTarget),
@@ -618,6 +619,7 @@ enum Argument<'a> {
     Rotation(Coordinates<2>),
     BlockState(BlockState),
     BlockPredicate(BlockPredicate),
+    Particle(i32, String),
     Eyes(bool),
 }
 
@@ -741,7 +743,12 @@ fn parse_arg<'a>(
                 Argument::GameProfile(GameProfileTarget::Name(name))
             }
         }
+        CommandArgument::Component => Argument::Component(arguments::parse_component(reader)?),
         CommandArgument::Message => Argument::Message(Message::parse(reader, level >= 2)?),
+        CommandArgument::Particle => {
+            let (id, name) = arguments::parse_particle(reader)?;
+            Argument::Particle(id, name)
+        }
         CommandArgument::BlockPos => Argument::Position(Coordinates::parse_block_pos(reader)?),
         CommandArgument::Vec3 => Argument::Position(Coordinates::parse(reader)?),
         CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader)?),

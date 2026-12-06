@@ -618,6 +618,179 @@ impl Clientbound for SystemChat<'_> {
     }
 }
 
+pub struct SetTitleText<'a>(pub &'a Text);
+
+impl Clientbound for SetTitleText<'_> {
+    const ID: i32 = clientbound::SET_TITLE_TEXT;
+    fn write(&self, out: &mut BytesMut) {
+        self.0.to_nbt().write_network(out);
+    }
+}
+
+pub struct SetSubtitleText<'a>(pub &'a Text);
+
+impl Clientbound for SetSubtitleText<'_> {
+    const ID: i32 = clientbound::SET_SUBTITLE_TEXT;
+    fn write(&self, out: &mut BytesMut) {
+        self.0.to_nbt().write_network(out);
+    }
+}
+
+pub struct SetActionBarText<'a>(pub &'a Text);
+
+impl Clientbound for SetActionBarText<'_> {
+    const ID: i32 = clientbound::SET_ACTION_BAR_TEXT;
+    fn write(&self, out: &mut BytesMut) {
+        self.0.to_nbt().write_network(out);
+    }
+}
+
+pub struct SetTitlesAnimation {
+    pub fade_in: i32,
+    pub stay: i32,
+    pub fade_out: i32,
+}
+
+impl Clientbound for SetTitlesAnimation {
+    const ID: i32 = clientbound::SET_TITLES_ANIMATION;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i32(self.fade_in);
+        out.put_i32(self.stay);
+        out.put_i32(self.fade_out);
+    }
+}
+
+pub struct ClearTitles {
+    pub reset: bool,
+}
+
+impl Clientbound for ClearTitles {
+    const ID: i32 = clientbound::CLEAR_TITLES;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_bool(self.reset);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum SoundSource {
+    Master = 0,
+    Music = 1,
+    Records = 2,
+    Weather = 3,
+    Blocks = 4,
+    Hostile = 5,
+    Neutral = 6,
+    Players = 7,
+    Ambient = 8,
+    Voice = 9,
+    Ui = 10,
+}
+
+impl SoundSource {
+    pub const COMMAND_NAMES: [(&'static str, Self); 11] = [
+        ("master", Self::Master),
+        ("music", Self::Music),
+        ("record", Self::Records),
+        ("weather", Self::Weather),
+        ("block", Self::Blocks),
+        ("hostile", Self::Hostile),
+        ("neutral", Self::Neutral),
+        ("player", Self::Players),
+        ("ambient", Self::Ambient),
+        ("voice", Self::Voice),
+        ("ui", Self::Ui),
+    ];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::COMMAND_NAMES
+            .iter()
+            .find_map(|&(key, source)| (key == name).then_some(source))
+    }
+
+    pub fn command_name(self) -> &'static str {
+        Self::COMMAND_NAMES
+            .iter()
+            .find_map(|&(key, source)| (source == self).then_some(key))
+            .expect("every SoundSource has a command name")
+    }
+}
+
+pub struct Sound<'a> {
+    pub id: &'a str,
+    pub source: SoundSource,
+    pub position: [f64; 3],
+    pub volume: f32,
+    pub pitch: f32,
+    pub seed: i64,
+}
+
+impl Clientbound for Sound<'_> {
+    const ID: i32 = clientbound::SOUND;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(0);
+        out.put_string(self.id);
+        out.put_bool(false);
+        out.put_varint(self.source as i32);
+        out.put_i32((self.position[0] * 8.0) as i32);
+        out.put_i32((self.position[1] * 8.0) as i32);
+        out.put_i32((self.position[2] * 8.0) as i32);
+        out.put_f32(self.volume);
+        out.put_f32(self.pitch);
+        out.put_i64(self.seed);
+    }
+}
+
+pub struct StopSound<'a> {
+    pub source: Option<SoundSource>,
+    pub sound: Option<&'a str>,
+}
+
+impl Clientbound for StopSound<'_> {
+    const ID: i32 = clientbound::STOP_SOUND;
+    fn write(&self, out: &mut BytesMut) {
+        let flags = u8::from(self.source.is_some()) | (u8::from(self.sound.is_some()) << 1);
+        out.put_u8(flags);
+        if let Some(source) = self.source {
+            out.put_varint(source as i32);
+        }
+        if let Some(sound) = self.sound {
+            out.put_string(sound);
+        }
+    }
+}
+
+/// Vanilla 26.3's `level_particles` packet for simple (unparameterised) particles.
+pub struct LevelParticles {
+    pub particle_id: i32,
+    pub override_limiter: bool,
+    pub always_show: bool,
+    pub position: [f64; 3],
+    pub delta: [f32; 3],
+    pub speed: f32,
+    pub count: i32,
+}
+
+impl Clientbound for LevelParticles {
+    const ID: i32 = clientbound::LEVEL_PARTICLES;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.particle_id);
+        out.put_bool(self.override_limiter);
+        out.put_bool(self.always_show);
+        out.put_f64(self.position[0]);
+        out.put_f64(self.position[1]);
+        out.put_f64(self.position[2]);
+        out.put_f32(self.delta[0]);
+        out.put_f32(self.delta[1]);
+        out.put_f32(self.delta[2]);
+        out.put_f32(self.speed);
+        out.put_f32(self.speed);
+        out.put_f32(self.speed);
+        out.put_varint(self.count);
+        out.put_varint(0); // RandomizationType::DEFAULT
+    }
+}
+
 /// A player's chat message, as vanilla relays it from a player without a
 /// chat session: unsigned, unfiltered and without decoration.
 pub struct PlayerChat<'a> {

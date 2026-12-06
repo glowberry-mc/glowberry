@@ -19,6 +19,7 @@ pub struct Text {
     insertion: Option<String>,
     click_event: Option<ClickEvent>,
     hover_event: Option<Box<HoverEvent>>,
+    raw: Option<Box<Tag>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +67,14 @@ impl Text {
     pub fn plain(text: impl Into<Cow<'static, str>>) -> Self {
         Self {
             text: text.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Wraps a pre-built NBT text component (for `/tellraw` and `/title`).
+    pub fn from_nbt(tag: Tag) -> Self {
+        Self {
+            raw: Some(Box::new(tag)),
             ..Self::default()
         }
     }
@@ -123,6 +132,9 @@ impl Text {
     }
 
     pub fn to_nbt(&self) -> Tag {
+        if let Some(raw) = &self.raw {
+            return raw.as_ref().clone();
+        }
         let mut fields = Compound::new();
         if let Some((key, args)) = &self.translation {
             fields.insert("translate", *key);

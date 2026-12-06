@@ -1,5 +1,6 @@
-use patinamc_data::{BlockId, BlockState, TAGS};
-use patinamc_protocol::packets::block::BlockPos;
+use patinamc_data::{BlockId, BlockState, StaticRegistry, TAGS};
+use patinamc_nbt::{Compound, Tag};
+use patinamc_protocol::{Text, packets::block::BlockPos};
 use uuid::Uuid;
 
 use super::{CommandError, Game, Player};
@@ -904,6 +905,99 @@ impl BlockPredicate {
     }
 }
 
+pub(super) fn parse_component(reader: &mut Cursor<'_>) -> Result<Text, CommandError> {
+    let start = reader.pos;
+    let rest = reader.rest();
+    if rest.is_empty() {
+        return Err(CommandError::with_args(
+            "argument.component.invalid",
+            ["expected component".to_owned().into()],
+            Some(start),
+        ));
+    }
+    let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<serde_json::Value>();
+    let value = match stream.next() {
+        Some(Ok(value)) => value,
+        Some(Err(err)) => {
+            return Err(CommandError::with_args(
+                "argument.component.invalid",
+                [err.to_string().into()],
+                Some(start),
+            ));
+        }
+        None => {
+            return Err(CommandError::with_args(
+                "argument.component.invalid",
+                ["expected component".to_owned().into()],
+                Some(start),
+            ));
+        }
+    };
+    reader.pos += stream.byte_offset();
+    Ok(Text::from_nbt(json_to_nbt(&value)))
+}
+
+fn json_to_nbt(value: &serde_json::Value) -> Tag {
+    match value {
+        serde_json::Value::Null => Tag::string(""),
+        serde_json::Value::Bool(b) => Tag::Byte(i8::from(*b)),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                if let Ok(i32_val) = i32::try_from(i) {
+                    Tag::Int(i32_val)
+                } else {
+                    Tag::Long(i)
+                }
+            } else {
+                Tag::Double(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        serde_json::Value::String(s) => Tag::string(s.as_str()),
+        serde_json::Value::Array(items) => {
+            // Lists in NBT must be homogeneous; wrap bare strings in compounds if mixed.
+            let has_compound = items.iter().any(|v| v.is_object());
+            let list: Vec<Tag> = items
+                .iter()
+                .map(|item| {
+                    let tag = json_to_nbt(item);
+                    if has_compound {
+                        match tag {
+                            Tag::String(s) => Tag::compound(Compound::new().with("text", s)),
+                            other => other,
+                        }
+                    } else {
+                        tag
+                    }
+                })
+                .collect();
+            Tag::List(list.into())
+        }
+        serde_json::Value::Object(map) => {
+            let mut compound = Compound::new();
+            for (k, v) in map {
+                compound.insert(k.as_str(), json_to_nbt(v));
+            }
+            Tag::compound(compound)
+        }
+    }
+}
+
+pub(super) fn parse_particle(reader: &mut Cursor<'_>) -> Result<(i32, String), CommandError> {
+    let start = reader.pos;
+    let raw = parse_resource_location(reader)?;
+    let full = normalise_id(raw);
+    let id = StaticRegistry::get("minecraft:particle_type")
+        .and_then(|registry| registry.id_of(&full))
+        .ok_or_else(|| {
+            CommandError::with_args(
+                "particle.notFound",
+                [full.as_ref().to_owned().into()],
+                Some(start),
+            )
+        })?;
+    Ok((id as i32, full.into_owned()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1032,5 +1126,28 @@ mod tests {
             .unwrap();
         assert!(pred.matches(oak_planks));
         assert!(!pred.matches(stone));
+
+        let comp = parse_component(&mut Cursor::new(r#"{"text":"hello","color":"gold"}"#, 0))
+            .ok()
+            .unwrap();
+        assert!(matches!(comp.to_nbt(), Tag::Compound(_)));
+        assert_eq!(
+            parse_component(&mut Cursor::new("{bad", 0))
+                .err()
+                .unwrap()
+                .key,
+            "argument.component.invalid"
+        );
+
+        let (id, name) = parse_particle(&mut Cursor::new("flame", 0)).ok().unwrap();
+        assert_eq!(name, "minecraft:flame");
+        assert!(id >= 0);
+        assert_eq!(
+            parse_particle(&mut Cursor::new("not_a_particle", 0))
+                .err()
+                .unwrap()
+                .key,
+            "particle.notFound"
+        );
     }
 }
