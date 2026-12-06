@@ -1,0 +1,195 @@
+//! Primitive encodings: VarInts, strings, UUIDs and friends. Numbers are
+//! big-endian, as everywhere in the protocol.
+
+use bytes::BufMut;
+use uuid::Uuid;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DecodeError {
+    #[error("packet ended early")]
+    UnexpectedEnd,
+    #[error("VarInt is longer than 5 bytes")]
+    VarIntTooLong,
+    #[error("string of {0} bytes is over the limit")]
+    StringTooLong(usize),
+    #[error("string is not valid UTF-8")]
+    InvalidUtf8,
+    #[error("{0}")]
+    Invalid(&'static str),
+}
+
+/// Encoders for protocol primitives, on top of [`BufMut`]'s big-endian numbers.
+pub trait WriteExt: BufMut {
+    fn put_varint(&mut self, value: i32) {
+        let mut value = value as u32;
+        while value >= 0x80 {
+            self.put_u8(value as u8 | 0x80);
+            value >>= 7;
+        }
+        self.put_u8(value as u8);
+    }
+
+    fn put_bool(&mut self, value: bool) {
+        self.put_u8(value.into());
+    }
+
+    fn put_string(&mut self, value: &str) {
+        self.put_varint(value.len() as i32);
+        self.put_slice(value.as_bytes());
+    }
+
+    fn put_uuid(&mut self, value: Uuid) {
+        self.put_u128(value.as_u128());
+    }
+
+    fn put_bitset(&mut self, words: &[u64]) {
+        let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+        self.put_varint(len as i32);
+        self.put_slice(&bytes[..len]);
+    }
+}
+
+impl<B: BufMut + ?Sized> WriteExt for B {}
+
+/// Number of bytes `value` takes as a VarInt.
+pub const fn varint_len(value: i32) -> usize {
+    match value as u32 {
+        0..0x80 => 1,
+        0x80..0x4000 => 2,
+        0x4000..0x20_0000 => 3,
+        0x20_0000..0x1000_0000 => 4,
+        _ => 5,
+    }
+}
+
+/// A bounds-checked cursor over a received packet.
+pub struct Reader<'a> {
+    buf: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(buf: &'a [u8]) -> Self {
+        Self { buf }
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.buf.len()
+    }
+
+    pub fn bytes(&mut self, len: usize) -> Result<&'a [u8], DecodeError> {
+        if self.buf.len() < len {
+            return Err(DecodeError::UnexpectedEnd);
+        }
+        let (head, tail) = self.buf.split_at(len);
+        self.buf = tail;
+        Ok(head)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], DecodeError> {
+        Ok(self.bytes(N)?.try_into().unwrap())
+    }
+
+    pub fn u8(&mut self) -> Result<u8, DecodeError> {
+        Ok(self.array::<1>()?[0])
+    }
+
+    pub fn bool(&mut self) -> Result<bool, DecodeError> {
+        Ok(self.u8()? != 0)
+    }
+
+    pub fn u16(&mut self) -> Result<u16, DecodeError> {
+        Ok(u16::from_be_bytes(self.array()?))
+    }
+
+    pub fn i64(&mut self) -> Result<i64, DecodeError> {
+        Ok(i64::from_be_bytes(self.array()?))
+    }
+
+    pub fn f32(&mut self) -> Result<f32, DecodeError> {
+        Ok(f32::from_be_bytes(self.array()?))
+    }
+
+    pub fn f64(&mut self) -> Result<f64, DecodeError> {
+        Ok(f64::from_be_bytes(self.array()?))
+    }
+
+    pub fn uuid(&mut self) -> Result<Uuid, DecodeError> {
+        Ok(Uuid::from_u128(u128::from_be_bytes(self.array()?)))
+    }
+
+    pub fn varint(&mut self) -> Result<i32, DecodeError> {
+        let mut value = 0u32;
+        for i in 0..5 {
+            let byte = self.u8()?;
+            value |= u32::from(byte & 0x7F) << (7 * i);
+            if byte & 0x80 == 0 {
+                return Ok(value as i32);
+            }
+        }
+        Err(DecodeError::VarIntTooLong)
+    }
+
+    /// A string of at most `max_chars` UTF-16 code units, as vanilla counts them.
+    pub fn string(&mut self, max_chars: usize) -> Result<&'a str, DecodeError> {
+        let len = self.varint()?;
+        let len = usize::try_from(len).map_err(|_| DecodeError::Invalid("negative length"))?;
+        // A UTF-16 code unit is at most 3 bytes of UTF-8.
+        if len > max_chars * 3 {
+            return Err(DecodeError::StringTooLong(len));
+        }
+        let text = std::str::from_utf8(self.bytes(len)?).map_err(|_| DecodeError::InvalidUtf8)?;
+        if text.encode_utf16().count() > max_chars {
+            return Err(DecodeError::StringTooLong(len));
+        }
+        Ok(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn varints_round_trip() {
+        for value in [
+            0,
+            1,
+            127,
+            128,
+            255,
+            25565,
+            2_097_151,
+            i32::MAX,
+            -1,
+            i32::MIN,
+        ] {
+            let mut buf = Vec::new();
+            buf.put_varint(value);
+            assert_eq!(buf.len(), varint_len(value), "{value}");
+            assert_eq!(Reader::new(&buf).varint().unwrap(), value);
+        }
+        // Known encodings from the protocol docs.
+        let mut buf = Vec::new();
+        buf.put_varint(-1);
+        assert_eq!(buf, [0xff, 0xff, 0xff, 0xff, 0x0f]);
+    }
+
+    #[test]
+    fn bitsets_match_java_to_byte_array() {
+        let mut buf = Vec::new();
+        buf.put_bitset(&[0x3FF_FFFE]);
+        assert_eq!(buf, [4, 0xFE, 0xFF, 0xFF, 0x03]);
+        buf.clear();
+        buf.put_bitset(&[0]);
+        assert_eq!(buf, [0]);
+    }
+
+    #[test]
+    fn strings_respect_vanilla_limits() {
+        let mut buf = Vec::new();
+        buf.put_string("Notch");
+        assert_eq!(Reader::new(&buf).string(16).unwrap(), "Notch");
+        assert!(Reader::new(&buf).string(4).is_err());
+    }
+}

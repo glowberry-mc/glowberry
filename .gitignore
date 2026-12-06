@@ -1,0 +1,5 @@
+/target
+# Mojang's jar and everything the data generator produces. Never commit these.
+/data
+# Local server runs
+/run

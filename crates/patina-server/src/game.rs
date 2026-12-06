@@ -1,0 +1,605 @@
+//! The game thread. It owns the world and every player, runs the 20 TPS tick,
+//! and handles packets between ticks, as vanilla's main thread does.
+
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::Ordering,
+        mpsc::{Receiver, RecvTimeoutError},
+    },
+    time::{Duration, Instant},
+};
+
+use bytes::Bytes;
+use patina_data::{StaticRegistry, SyncedRegistry};
+use patina_protocol::{
+    Clientbound, Text, encode,
+    packets::play::{self, GameMode, MovePlayer, PlayerListEntry},
+};
+use tokio::sync::mpsc::UnboundedSender;
+use tracing::{debug, info};
+use uuid::Uuid;
+
+use crate::{
+    Shared,
+    world::{
+        World,
+        chunk::{ChunkPacket, ChunkPos},
+        flat::FlatGenerator,
+    },
+};
+
+pub type ConnId = u64;
+
+pub enum Event {
+    Join(Joining),
+    Packet {
+        conn: ConnId,
+        packet: play::Serverbound,
+    },
+    Leave {
+        conn: ConnId,
+    },
+}
+
+pub struct Joining {
+    pub conn: ConnId,
+    pub uuid: Uuid,
+    pub name: String,
+    pub view_distance: u8,
+    pub out: UnboundedSender<Bytes>,
+}
+
+const TICK: Duration = Duration::from_millis(50);
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
+const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Vanilla stops sending chunks while this many batches are unacknowledged.
+const MAX_BATCHES_IN_FLIGHT: u32 = 10;
+const GAME_MODE: GameMode = GameMode::Creative;
+
+pub fn run(shared: Arc<Shared>, events: Receiver<Event>) {
+    let mut game = Game::new(shared);
+    let mut next_tick = Instant::now();
+    loop {
+        let now = Instant::now();
+        if now >= next_tick {
+            game.tick();
+            next_tick += TICK;
+            // After a stall, carry on from now rather than racing to catch up.
+            if next_tick < now {
+                next_tick = now + TICK;
+            }
+            continue;
+        }
+        match events.recv_timeout(next_tick - now) {
+            Ok(event) => game.handle(event),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+struct Game {
+    shared: Arc<Shared>,
+    world: World,
+    players: Vec<Player>,
+    next_entity_id: i32,
+    ticks: u64,
+    started: Instant,
+    spawn: [f64; 3],
+    dimension_type: i32,
+    player_entity_type: i32,
+}
+
+struct Player {
+    conn: ConnId,
+    entity_id: i32,
+    uuid: Uuid,
+    name: String,
+    out: UnboundedSender<Bytes>,
+    position: [f64; 3],
+    yaw: f32,
+    pitch: f32,
+    on_ground: bool,
+    /// Moved since the last tick, so others need an update.
+    moved: bool,
+    view: View,
+    chunks: ChunkSender,
+    /// Movement is ignored until the client confirms this teleport.
+    awaiting_teleport: Option<i32>,
+    keep_alive_sent: Instant,
+    keep_alive_pending: Option<i64>,
+}
+
+impl Player {
+    fn send<P: Clientbound>(&self, packet: &P) {
+        // A send only fails once the connection is gone; its Leave event follows.
+        let _ = self.out.send(encode(packet));
+    }
+
+    fn send_bytes(&self, body: Bytes) {
+        let _ = self.out.send(body);
+    }
+
+    fn list_entry(&self) -> PlayerListEntry<'_> {
+        PlayerListEntry {
+            uuid: self.uuid,
+            name: &self.name,
+            game_mode: GAME_MODE,
+            latency_ms: 0,
+        }
+    }
+
+    fn add_entity(&self, kind: i32) -> play::AddEntity {
+        play::AddEntity {
+            entity_id: self.entity_id,
+            uuid: self.uuid,
+            kind,
+            position: self.position,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            head_yaw: self.yaw,
+            data: 0,
+        }
+    }
+}
+
+/// The chunks a player can see: vanilla's rounded square around a centre.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct View {
+    center: ChunkPos,
+    radius: i32,
+}
+
+impl View {
+    fn contains(&self, pos: ChunkPos) -> bool {
+        // Distances are measured from the edge of the centre's neighbours.
+        let dx = i64::from(((pos.x - self.center.x).abs() - 1).max(0));
+        let dz = i64::from(((pos.z - self.center.z).abs() - 1).max(0));
+        dx * dx + dz * dz < i64::from(self.radius) * i64::from(self.radius)
+    }
+
+    fn chunks(self) -> impl Iterator<Item = ChunkPos> {
+        let r = self.radius + 1;
+        (-r..=r)
+            .flat_map(move |dx| {
+                (-r..=r).map(move |dz| ChunkPos {
+                    x: self.center.x + dx,
+                    z: self.center.z + dz,
+                })
+            })
+            .filter(move |&pos| self.contains(pos))
+    }
+}
+
+/// Paces chunk sending the way vanilla's chunk batches do: the client says
+/// how many chunks per tick it can take, and acknowledges each batch.
+struct ChunkSender {
+    sent: HashSet<ChunkPos>,
+    /// Waiting to be sent, nearest last so `pop` takes the nearest.
+    pending: Vec<ChunkPos>,
+    batches_in_flight: u32,
+    chunks_per_tick: f32,
+}
+
+impl ChunkSender {
+    fn new() -> Self {
+        Self {
+            sent: HashSet::new(),
+            pending: Vec::new(),
+            batches_in_flight: 0,
+            chunks_per_tick: 9.0,
+        }
+    }
+
+    /// Queues whatever `view` adds and returns chunks the client should forget.
+    fn update(&mut self, view: View) -> Vec<ChunkPos> {
+        let forget: Vec<_> = self
+            .sent
+            .iter()
+            .copied()
+            .filter(|&pos| !view.contains(pos))
+            .collect();
+        for pos in &forget {
+            self.sent.remove(pos);
+        }
+        self.pending.retain(|&pos| view.contains(pos));
+        for pos in view.chunks() {
+            if !self.sent.contains(&pos) && !self.pending.contains(&pos) {
+                self.pending.push(pos);
+            }
+        }
+        let distance = |pos: &ChunkPos| {
+            let (dx, dz) = (
+                i64::from(pos.x - view.center.x),
+                i64::from(pos.z - view.center.z),
+            );
+            dx * dx + dz * dz
+        };
+        self.pending
+            .sort_by_key(|pos| std::cmp::Reverse(distance(pos)));
+        forget
+    }
+}
+
+impl Game {
+    fn new(shared: Arc<Shared>) -> Self {
+        let generator = FlatGenerator::classic();
+        let spawn = [0.5, f64::from(generator.surface_y()), 0.5];
+        let dimension_type = SyncedRegistry::get("minecraft:dimension_type")
+            .and_then(|r| r.id_of("minecraft:overworld"))
+            .expect("vanilla has the overworld") as i32;
+        let player_entity_type = StaticRegistry::get("minecraft:entity_type")
+            .and_then(|r| r.id_of("minecraft:player"))
+            .expect("vanilla has players") as i32;
+        Self {
+            shared,
+            world: World::new(generator),
+            players: Vec::new(),
+            next_entity_id: 1,
+            ticks: 0,
+            started: Instant::now(),
+            spawn,
+            dimension_type,
+            player_entity_type,
+        }
+    }
+
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Join(joining) => self.join(joining),
+            Event::Leave { conn } => self.leave(conn, None),
+            Event::Packet { conn, packet } => {
+                if let Some(index) = self.players.iter().position(|p| p.conn == conn) {
+                    self.handle_packet(index, packet);
+                }
+            }
+        }
+    }
+
+    fn view_for(&self, center: ChunkPos, requested: u8) -> View {
+        let radius = i32::from(requested.clamp(2, self.shared.config.view_distance));
+        View { center, radius }
+    }
+
+    fn join(&mut self, joining: Joining) {
+        // Vanilla kicks the older session when someone logs in twice.
+        if let Some(old) = self
+            .players
+            .iter()
+            .find(|p| p.uuid == joining.uuid)
+            .map(|p| p.conn)
+        {
+            self.leave(old, Some("You logged in from another location"));
+        }
+
+        let entity_id = self.next_entity_id;
+        self.next_entity_id += 1;
+        let center = ChunkPos::containing(self.spawn[0], self.spawn[2]);
+        let mut player = Player {
+            conn: joining.conn,
+            entity_id,
+            uuid: joining.uuid,
+            name: joining.name,
+            out: joining.out,
+            position: self.spawn,
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: true,
+            moved: false,
+            view: self.view_for(center, joining.view_distance),
+            chunks: ChunkSender::new(),
+            awaiting_teleport: Some(1),
+            keep_alive_sent: Instant::now(),
+            keep_alive_pending: None,
+        };
+
+        let config = &self.shared.config;
+        player.send(&play::Login {
+            entity_id,
+            hardcore: false,
+            dimensions: &["minecraft:overworld"],
+            max_players: config.max_players as i32,
+            view_distance: i32::from(config.view_distance),
+            simulation_distance: i32::from(config.simulation_distance),
+            reduced_debug_info: false,
+            show_death_screen: true,
+            limited_crafting: false,
+            spawn: play::SpawnInfo {
+                dimension_type: self.dimension_type,
+                dimension: "minecraft:overworld",
+                hashed_seed: 0,
+                game_mode: GAME_MODE,
+                previous_game_mode: None,
+                is_debug: false,
+                is_flat: true,
+                portal_cooldown: 0,
+                sea_level: -63,
+            },
+            online_mode: false,
+            enforces_secure_chat: false,
+        });
+        player.send(&play::Brand("patina"));
+        player.send(&play::PlayerAbilities::for_game_mode(GAME_MODE));
+
+        // Tab list: everyone to the newcomer, the newcomer to everyone.
+        let mut entries: Vec<_> = self.players.iter().map(Player::list_entry).collect();
+        entries.push(player.list_entry());
+        player.send(&play::PlayerInfoAdd(&entries));
+        let announce = encode(&play::PlayerInfoAdd(&[player.list_entry()]));
+        let spawn_newcomer = encode(&player.add_entity(self.player_entity_type));
+        for other in &self.players {
+            other.send_bytes(announce.clone());
+            other.send_bytes(spawn_newcomer.clone());
+            player.send(&other.add_entity(self.player_entity_type));
+        }
+
+        player.send(&play::PlayerPosition {
+            teleport_id: 1,
+            position: player.position,
+            yaw: 0.0,
+            pitch: 0.0,
+        });
+        player.send(&play::GameEvent {
+            kind: play::GameEventKind::LevelChunksLoadStart,
+            param: 0.0,
+        });
+        player.send(&play::SetChunkCacheCenter {
+            x: center.x,
+            z: center.z,
+        });
+        player.chunks.update(player.view);
+
+        info!(name = %player.name, entity_id, "spawned");
+        let message = Text::plain(format!("{} joined the game", player.name)).color("yellow");
+        self.players.push(player);
+        self.shared
+            .online
+            .store(self.players.len(), Ordering::Relaxed);
+        self.broadcast(&play::SystemChat {
+            text: &message,
+            overlay: false,
+        });
+    }
+
+    /// Removes a player. With a reason, they are kicked with that message.
+    fn leave(&mut self, conn: ConnId, kick_reason: Option<&str>) {
+        let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
+            return;
+        };
+        let player = self.players.remove(index);
+        if let Some(reason) = kick_reason {
+            player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
+        }
+        // Dropping `player` drops its queue, which closes the connection.
+        info!(name = %player.name, "left");
+        self.shared
+            .online
+            .store(self.players.len(), Ordering::Relaxed);
+        self.broadcast(&play::PlayerInfoRemove(&[player.uuid]));
+        self.broadcast(&play::RemoveEntities(&[player.entity_id]));
+        let message = Text::plain(format!("{} left the game", player.name)).color("yellow");
+        self.broadcast(&play::SystemChat {
+            text: &message,
+            overlay: false,
+        });
+    }
+
+    fn broadcast<P: Clientbound>(&self, packet: &P) {
+        let body = encode(packet);
+        self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+    }
+
+    fn handle_packet(&mut self, index: usize, packet: play::Serverbound) {
+        let player = &mut self.players[index];
+        match packet {
+            play::Serverbound::AcceptTeleportation(id) => {
+                if player.awaiting_teleport == Some(id) {
+                    player.awaiting_teleport = None;
+                }
+            }
+            play::Serverbound::MovePlayer(movement) => self.move_player(index, movement),
+            play::Serverbound::KeepAlive(id) => {
+                if player.keep_alive_pending == Some(id) {
+                    player.keep_alive_pending = None;
+                }
+            }
+            play::Serverbound::ChunkBatchReceived { chunks_per_tick } => {
+                let chunks = &mut player.chunks;
+                chunks.batches_in_flight = chunks.batches_in_flight.saturating_sub(1);
+                chunks.chunks_per_tick = if chunks_per_tick.is_finite() {
+                    chunks_per_tick.clamp(0.01, 64.0)
+                } else {
+                    0.01
+                };
+            }
+            play::Serverbound::ClientInformation(info) => {
+                let center = player.view.center;
+                let view = self.view_for(center, info.view_distance);
+                self.set_view(index, view);
+            }
+            play::Serverbound::Chat(message) => {
+                if message.chars().any(|c| c.is_control()) {
+                    let conn = player.conn;
+                    self.leave(conn, Some("Illegal characters in chat"));
+                    return;
+                }
+                let text = Text::plain(format!("<{}> {message}", player.name));
+                info!("{}", text.text);
+                self.broadcast(&play::SystemChat {
+                    text: &text,
+                    overlay: false,
+                });
+            }
+            play::Serverbound::ChatCommand(command) => {
+                let text = Text::plain(format!("Unknown command: /{command}")).color("red");
+                player.send(&play::SystemChat {
+                    text: &text,
+                    overlay: false,
+                });
+            }
+            play::Serverbound::PlayerLoaded => {}
+            play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
+        }
+    }
+
+    fn move_player(&mut self, index: usize, movement: MovePlayer) {
+        let player = &mut self.players[index];
+        if player.awaiting_teleport.is_some() {
+            return;
+        }
+        if let Some(position) = movement.position {
+            if position.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7) {
+                let conn = player.conn;
+                self.leave(conn, Some("Invalid move player packet received"));
+                return;
+            }
+            player.position = position;
+        }
+        if let Some([yaw, pitch]) = movement.rotation
+            && yaw.is_finite()
+            && pitch.is_finite()
+        {
+            player.yaw = yaw;
+            player.pitch = pitch.clamp(-90.0, 90.0);
+        }
+        player.on_ground = movement.on_ground;
+        player.moved = true;
+
+        let center = ChunkPos::containing(player.position[0], player.position[2]);
+        if center != player.view.center {
+            let view = View {
+                center,
+                ..player.view
+            };
+            player.send(&play::SetChunkCacheCenter {
+                x: center.x,
+                z: center.z,
+            });
+            self.set_view(index, view);
+        }
+    }
+
+    fn set_view(&mut self, index: usize, view: View) {
+        let player = &mut self.players[index];
+        if view == player.view {
+            return;
+        }
+        player.view = view;
+        for pos in player.chunks.update(view) {
+            player.send(&play::ForgetLevelChunk { x: pos.x, z: pos.z });
+        }
+    }
+
+    fn tick(&mut self) {
+        self.ticks += 1;
+
+        // Others see movement once per tick, however many packets arrived.
+        for i in 0..self.players.len() {
+            if !std::mem::take(&mut self.players[i].moved) {
+                continue;
+            }
+            let player = &self.players[i];
+            let position = encode(&play::EntityPositionSync {
+                entity_id: player.entity_id,
+                position: player.position,
+                yaw: player.yaw,
+                pitch: player.pitch,
+                on_ground: player.on_ground,
+            });
+            let head = encode(&play::RotateHead {
+                entity_id: player.entity_id,
+                head_yaw: player.yaw,
+            });
+            for other in self.players.iter().filter(|p| p.conn != player.conn) {
+                other.send_bytes(position.clone());
+                other.send_bytes(head.clone());
+            }
+        }
+
+        for i in 0..self.players.len() {
+            self.send_chunks(i);
+        }
+
+        let now = Instant::now();
+        let mut timed_out = Vec::new();
+        for player in &mut self.players {
+            if player.keep_alive_pending.is_some() {
+                if now - player.keep_alive_sent > KEEP_ALIVE_TIMEOUT {
+                    timed_out.push(player.conn);
+                }
+            } else if now - player.keep_alive_sent > KEEP_ALIVE_INTERVAL {
+                let id = (now - self.started).as_millis() as i64;
+                player.keep_alive_pending = Some(id);
+                player.keep_alive_sent = now;
+                player.send(&play::KeepAlive(id));
+            }
+        }
+        for conn in timed_out {
+            self.leave(conn, Some("Timed out"));
+        }
+
+        if self.ticks.is_multiple_of(20) {
+            let players = &self.players;
+            self.world
+                .unload_unless(|pos| players.iter().any(|p| p.view.contains(pos)));
+        }
+        if self.ticks.is_multiple_of(20 * 60) {
+            info!(
+                players = self.players.len(),
+                chunks = self.world.loaded_chunks(),
+                rss_mib = crate::rss_bytes().map(|b| b / (1024 * 1024)),
+                "status"
+            );
+        }
+    }
+
+    /// Sends the next batch of chunks if the client is keeping up.
+    fn send_chunks(&mut self, index: usize) {
+        let player = &mut self.players[index];
+        let Player { chunks, out, .. } = player;
+        if chunks.pending.is_empty() || chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT {
+            return;
+        }
+        let count = (chunks.chunks_per_tick.floor() as usize).clamp(1, chunks.pending.len());
+        let _ = out.send(encode(&play::ChunkBatchStart));
+        for _ in 0..count {
+            let pos = chunks.pending.pop().expect("count is within pending");
+            let chunk = self.world.chunk(pos);
+            let _ = out.send(encode(&ChunkPacket { pos, chunk }));
+            chunks.sent.insert(pos);
+        }
+        chunks.batches_in_flight += 1;
+        let _ = out.send(encode(&play::ChunkBatchFinished {
+            batch_size: count as i32,
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_matches_vanilla_shape() {
+        // The centre's neighbours are free, then distance counts from them,
+        // so small radii are squares and larger ones round off.
+        let small = View {
+            center: ChunkPos { x: 0, z: 0 },
+            radius: 2,
+        };
+        assert!(small.contains(ChunkPos { x: 2, z: 2 }));
+        assert!(!small.contains(ChunkPos { x: 3, z: 0 }));
+        assert_eq!(small.chunks().count(), 25);
+
+        let view = View {
+            center: ChunkPos { x: 5, z: -5 },
+            radius: 10,
+        };
+        assert!(view.contains(ChunkPos { x: 15, z: -5 }));
+        assert!(!view.contains(ChunkPos { x: 16, z: -5 }));
+        assert!(!view.contains(ChunkPos { x: 15, z: 5 }));
+        assert_eq!(view.chunks().count(), 385);
+    }
+}

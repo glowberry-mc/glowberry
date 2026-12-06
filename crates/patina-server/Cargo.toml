@@ -1,0 +1,26 @@
+[package]
+name = "patina-server"
+description = "The Patina Minecraft server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "patina"
+path = "src/main.rs"
+
+[dependencies]
+bytes.workspace = true
+md-5 = "0.10"
+patina-data.workspace = true
+patina-protocol.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

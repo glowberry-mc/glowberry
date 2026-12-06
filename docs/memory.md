@@ -1,0 +1,292 @@
+# Memory layout
+
+Patina's first goal is low RAM. This document says where a vanilla 26.3 server spends memory, what Patina stores instead, which ideas are worth their complexity, and how to measure the result.
+
+Every byte figure for vanilla is an estimate derived from reading the decompiled 26.3 source and assuming a 64-bit JVM with compressed pointers (12 byte object headers, 16 byte array headers). Nothing here has been measured yet. Section 4 is the plan for replacing the estimates with numbers.
+
+The reference scenario throughout: 5 players, view distance (VD) 10, simulation distance 8, a lived-in survival overworld.
+
+## 1. Where vanilla's memory goes
+
+### The JVM itself
+
+This is the largest term and none of it is world data.
+
+- **GC headroom.** G1 needs free heap to run well, so committed heap sits at roughly 2 to 3 times the live set. A 400 MB live set becomes 1 to 1.5 GB of RSS.
+- **Class metadata, JIT code cache, GC bookkeeping, thread stacks, Netty's pooled direct buffers.** Roughly 300 to 500 MB combined.
+- **Object headers and pointers.** Every small object pays 12 to 16 bytes before its fields, and every reference is a separate allocation the GC has to trace.
+
+### Static data built at startup
+
+Vanilla builds its registries as object graphs on the heap. The 35,723 block states are each an object with a property map, a neighbour lookup, a cached collision shape and face sturdiness array. At an estimated 300 to 500 bytes each, that is 11 to 18 MB before items, recipes, loot tables, advancements, tags and worldgen data, which add several times more.
+
+### Per loaded chunk
+
+A chunk holds 24 section objects. Each section has a block state container and a biome container, and each container is a chain of objects: container, data record, bit storage, long array, palette, plus a threading detector with its own lock objects.
+
+| Part | Vanilla layout | Estimate |
+| --- | --- | --- |
+| Block data | Packed longs, entries never span a long. 0 bits for one state, then 4, 5, 6, 7, 8 bits with a local palette, then 16 bits direct | 2,048 B at 4 bits, 2,736 at 5, 3,280 at 6, 3,648 at 7, 4,096 at 8, 8,192 direct. About 10 non-uniform sections, so about 24 KB |
+| Container objects | About 450 B per section across both containers | 11 KB |
+| Biomes | 64 cells per section, 0 to 3 bit palette or direct | Under 100 B of data per section |
+| Light | A 2,048 B nibble array per section per light type, or a null array with a default value while untouched. Kept in two maps per type (updating and visible) that share arrays until written | 14 KB, assuming 3 to 4 sky and 2 to 3 block arrays |
+| Heightmaps | Four on a full chunk, 256 entries of 9 bits (296 B) plus objects, and a fifth of the same shape for sky light sources | 2 KB |
+| Scheduled ticks | Two containers per chunk (blocks, fluids), each a priority queue and a hash set, allocated even when empty. About 90 B per tick | 0.5 KB empty |
+| Block entities | Hash map keyed by position objects. A ticking one gets two wrapper objects and a slot in a level-wide list. Inventories hold one object per item stack plus its component map | 0.3 to 3 KB each |
+| POI | Per-section record objects in a level-wide map of optionals | About 70 B per record |
+| Holder, futures, map entries, structure starts and references | | 2 to 4 KB |
+
+Total: about **55 KB per full chunk** before block entities.
+
+### How many chunks stay loaded
+
+Players hold a loading ticket at entity-ticking level on every chunk within VD. Ticket levels fall off by one per chunk, so chunks stay fully loaded out to VD + 2: 25 x 25 = **625 full chunks per isolated player** at VD 10, against the 441 the client can see. Beyond that, lighter chunk holders exist for roughly ten more rings (the generation pyramid's dependency radius); they only hold data while terrain is generating.
+
+Other ticket types: forced chunks, portal (300 ticks), ender pearl (40 ticks), dragon fight, player spawn search, and a one-tick "unknown" ticket for any chunk game logic touches. Spawn chunks no longer exist in 26.3; an empty server keeps only forced chunks.
+
+With some overlap between 5 players, assume **2,200 full chunks, about 120 MB live**.
+
+### Per entity and per player
+
+
+A player adds inventory, advancement progress (a map over roughly 1,500 advancements), statistics, recipe book sets, a zlib deflater and inflater per connection, and an unbounded outgoing queue. Chunk tracking is cheap (a centre and a radius), but entity tracking keeps a hash set of watchers per entity. Chunk packets are serialised afresh for every player they are sent to; vanilla does not cache them.
+
+### Vanilla total for the scenario
+
+About 400 to 500 MB live (300 MB static and runtime, 120 MB chunks, 20 MB entities and players), which the JVM turns into **2 to 3 GB of RSS**.
+
+## 2. Patina's layouts
+
+The headline: most of the saving comes from not being a JVM and from keeping static data out of the heap. The layouts below are deliberately plain. They remove object overhead and stop there unless a measurement says otherwise.
+
+### Static data and registries
+
+Generated tables live in `.rodata`: file-backed, shared, and only resident where touched.
+
+```rust
+#[repr(transparent)]
+pub struct BlockState(u16);          // newtype, so widening later is one line
+
+pub struct BlockStateData {          // 16 B, 35,723 entries = 572 KB
+    block: BlockId,                  // u16
+    flags: u16,                      // air, solid, opaque, random ticks, has block entity...
+    light_emission: u8,
+    light_block: u8,
+    fluid: u16,
+    collision_shape: ShapeId,        // u16 into a deduplicated shape table
+    occlusion_shape: ShapeId,
+    _reserved: u32,
+}
+
+pub struct Registry<T: 'static> { entries: &'static [T] }
+```
+
+Property reads and writes are mixed-radix arithmetic on the state's offset within its block, so there are no neighbour tables. With no mods, `entries` points straight into rodata. With mods, startup builds one combined table, leaks it and freezes the registry; the copy costs well under 1 MB.
+
+Identifiers are `&'static str` at the edges (NBT, commands, registry sync) and integer newtypes everywhere else. Mod identifiers are leaked once at registration.
+
+Risk to note now: large modpacks can exceed 65,535 block states. The newtype keeps that a contained change, at the price of 16 KB direct sections.
+
+### Chunks and block states
+
+```rust
+pub struct Chunk {
+    sections: Box<[Section]>,              // 24 in the overworld
+    heightmaps: [[u64; 37]; 4],            // 1,184 B inline, wire layout
+    light: Box<[LightPair]>,               // sections + 2
+    block_entities: Vec<BlockEntity>,      // sorted by packed position
+    ticks: Option<Box<ChunkTicks>>,        // None for most chunks
+    poi: Vec<Poi>,                         // 8 B each
+    structures: Option<Box<StructureRefs>>,
+    inhabited_time: u64,
+    dirty: bool,
+}
+
+pub struct Section {                       // 32 B
+    blocks: Blocks,
+    biomes: Biomes,
+    non_air: u16,
+    random_ticking: u16,
+    fluids: u16,
+}
+
+enum Blocks {                              // 16 B
+    Uniform(BlockState),                   // no heap
+    Paletted(Box<Paletted>),
+    Direct(Box<[u16; 4096]>),              // 8,192 B
+}
+
+struct Paletted { bits: u8, palette: Vec<BlockState>, words: Box<[u64]> }
+
+enum Biomes { Uniform(BiomeId), Mixed(Box<[BiomeId; 64]>) }   // 128 B when mixed
+```
+
+`Paletted` uses vanilla's bit widths and vanilla's packing exactly. That makes encoding a chunk packet a copy with a byte swap, makes Anvil save and load equally direct, and costs nothing against vanilla's own data size. The saving here is the 11 KB of objects per chunk, replaced by about 1 KB of inline structs.
+
+Palettes are compacted when a chunk is saved, as vanilla does. A section that drops back to one state becomes `Uniform` at the same point.
+
+Per chunk: about 24 KB of block data plus 1 KB fixed.
+
+### Biomes and heightmaps
+
+Biomes are almost always uniform per section, so the enum above is enough. All four heightmaps stay inline in wire layout: the two the client needs are copied straight into the packet, and deriving the other two lazily would save 600 B per chunk, which is not worth a code path.
+
+### Light
+
+```rust
+```
+
+One copy, owned by the game thread. Vanilla needs two views because lighting runs on its own thread.
+
+Vanilla's null-array trick only covers layers that were never written. Patina also re-collapses: when a chunk is saved, or when the light queue for it drains, any layer whose 2,048 bytes are all equal becomes `Uniform`. That catches sky light above the terrain (all 15), sealed underground sections (all 0) and block light after the last torch is removed.
+
+Estimate: 8 KB per chunk against 14 KB.
+
+Light is not recomputed on load. See the parity traps in section 3.
+
+### Block entities and item stacks
+
+```rust
+struct BlockEntity { pos: u32, kind: BlockEntityKind, data: Box<dyn BlockEntityData> }
+
+struct ItemStack {                       // 16 B, an empty slot is item 0
+    item: ItemId,                        // u16
+    count: u8,
+    components: Option<Arc<ComponentPatch>>,
+}
+```
+
+A sorted `Vec` with binary search replaces the hash map and its position objects. A 27 slot chest is 432 B inline. Component patches are interned by hash, so a chest of identical enchanted books shares one patch; mutation goes through `Arc::make_mut`.
+
+Ticking block entities are listed in one level-wide `Vec` in insertion order, because that order is observable.
+
+### Scheduled ticks
+
+```rust
+    trigger: u64,
+    sub_order: u64,
+    pos: u32,                            // packed chunk-local
+    kind: u16,                           // block or fluid id
+    priority: i8,
+}
+```
+
+Allocated only when a chunk has ticks pending. Ordering is vanilla's: trigger tick, then priority, then the level-wide sub-tick counter.
+
+### Entities
+
+Each registered entity type owns a typed pool, and vanilla and mods register the same way:
+
+```rust
+struct EntityPool<T> { slots: Vec<Slot<T>>, free: Vec<u32> }   // generational
+struct EntityId { type_id: u16, generation: u16, index: u32 }
+
+struct EntityCore {                      // about 160 B, first field of every T
+    pos: DVec3, vel: DVec3, rot: [f32; 2],
+    bbox: Aabb, uuid: u128, network_id: i32,
+    flags: u32, dirty: u64,              // one bit per synched field
+}
+```
+
+Spawning reuses a slot and allocates nothing. The fields are the source of truth, with a dirty mask in place of a second synched copy. AI goals are static per-type tables with a few bytes of per-entity state. Attributes read a per-type default table in rodata and store only overrides and modifiers.
+
+Estimate: 300 B to 1 KB per mob, so about 2 MB for 2,500 entities.
+
+Three things are kept separate from the pools on purpose: a level-wide tick list in insertion order, a monotonically increasing network id that is never reused, and per-section entity lists in insertion order.
+
+### Players
+
+- Chunk view is a centre and a radius, as in vanilla. The pending send list is a `VecDeque<ChunkPos>` bounded by the view area.
+- Entity tracking is a `SmallVec<[PlayerSlot; 4]>` per tracked entity.
+- Advancements store only criteria with progress. The recipe book is two bitsets (about 180 B each). Statistics are a sparse map.
+
+### Chunk residency
+
+Kept, because behaviour depends on it: the simulation area and every other simulation ticket (forced, portal, ender pearl, dragon) with the same timeouts, the one-tick ticket for chunks game logic touches, and every chunk inside a player's view distance.
+
+Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. Patina loads `max(VD, simulation distance + 1)` around each player, since a ticking chunk needs its eight neighbours present. That is 441 chunks per player against 625.
+
+Unloading happens at the end of the tick in which the last reason to stay loaded goes away: the chunk is serialised and handed to the IO task. A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
+
+**Cold tier (deferred).** Chunks loaded only for viewing never tick. They could be held as one LZ4 blob and thawed on first access. With VD 10 and simulation 8 only 80 of 441 chunks per player qualify, so this waits until the simple layout has been measured. At VD 24 it would cover most loaded chunks and should be revisited.
+
+### Network
+
+- **Chunk packets are encoded on demand.** Caching them would roughly double chunk memory (about 50 MB here) to save a copy that takes tens of microseconds. A small per-tick map shares one `Bytes` when several players need the same chunk in the same tick.
+- **Broadcasts are encoded once** and `Bytes::clone`d per recipient. Most are below the compression threshold, so the framed bytes can be shared too.
+- **Compression state belongs to the writer thread, not the connection.** Each packet is compressed independently, so nothing needs to persist between packets.
+- **Send queues are bounded by bytes** (start at 8 MiB). Vanilla's chunk batch protocol already paces chunks: 9 per tick to start, adjusted by client acknowledgements, at most 10 unacknowledged batches. A client over budget is disconnected. Packets are never dropped silently.
+
+### Allocator
+
+Use jemalloc as the global allocator. glibc malloc fragments under many 2 to 4 KB allocations and grows an arena per Tokio worker. jemalloc also supplies the statistics and heap profiling that section 4 relies on. Start with a low arena count, a short `dirty_decay_ms` and the background purge thread enabled at runtime, then tune from measurements.
+
+Paletted arrays land in the 3,072, 3,584 and 4,096 byte size classes with about 10% slack. A pool per bit width would recover that; only build it if the stats show it matters.
+
+### Scenario estimate
+
+| | Vanilla | Patina |
+| --- | --- | --- |
+| Loaded chunks | 2,200 x 55 KB = 120 MB | 1,550 x 34 KB = 53 MB |
+| Entities and players | 20 MB | 3 MB |
+| Static and runtime data | 300 MB heap | 25 MB, mostly rodata |
+| Runtime overhead | 1.5 to 2.5 GB | 20 to 40 MB of allocator slack, stacks and buffers |
+| **RSS** | **2 to 3 GB** | **100 to 150 MB** |
+
+## 3. Ranked ideas
+
+Savings are against vanilla in the reference scenario.
+
+| # | Idea | Saved | Complexity | Risk |
+| --- | --- | --- | --- | --- |
+| 1 | Native binary: no GC headroom, metaspace or code cache | 1.5 to 2.5 GB | None, it is the premise | None |
+| 2 | Static data in rodata, arithmetic block state properties | 250 MB or more | Medium, lives in the generator | Mod registration must run before the freeze |
+| 3 | Flat chunk layout with uniform sections and vanilla packing | 24 MB | Low | None |
+| 4 | Drop the VD + 1 and VD + 2 rings | 36 MB | Low | Border rule when simulation distance is at or above VD |
+| 5 | Pooled entities, dirty mask, static goal tables | 15 MB, and no allocation churn | High, the largest design surface | Tick and lookup order |
+| 6 | Light collapsed to uniform layers, single copy | 9 MB | Low | None, values are identical |
+| 7 | jemalloc, tuned | 10 to 30 MB against glibc malloc | Low | None |
+| 8 | Compact ticks, block entities, item stacks, POI | 5 MB, more in storage-heavy bases | Low | Ordering |
+| 9 | Encode chunk packets on demand, share broadcasts | Avoids 50 MB a cache would cost | Low | None |
+| 10 | Bounded send queues | Caps the worst case | Low | Slow clients are kicked sooner than vanilla would |
+| 11 | Cold tier (LZ4) for view-only chunks | 10 MB here, most of chunk memory at high VD | Medium | Thaw spikes if something sweeps cold chunks |
+| 12 | Palettes narrower than 4 bits, size-class pools | 4 to 6 MB | Medium | Slower packet encoding |
+
+Items 1 to 4, 6 and 7 are simple and deliver nearly all of the win. Item 5 is worth doing for speed as much as for memory. Items 11 and 12 wait for measurements.
+
+### Parity traps
+
+- **Entity tick order.** Vanilla ticks entities in the order they joined the level. Ticking pool by pool would change mob interactions. Tick from the insertion-ordered list.
+- **Block entity tick order.** Also level-wide insertion order, which hopper chains depend on. Do not iterate chunk by chunk.
+- **Scheduled tick order.** The order is global across chunks, with a per-tick cap of 65,536. Sort on the full key rather than draining chunk by chunk.
+- **Entity lookup order.** Area queries return entities section by section in insertion order, which decides collision pushes and target choice. Keep per-section lists.
+- **Network ids.** Clients see them and vanilla never reuses them. Do not send pool indices.
+- **Recomputing light on load.** Tempting, and rejected. Old worlds carry stored lighting that a fresh computation would not reproduce, and mob spawning reads it. Keep what is on disk.
+- **Unloaded versus loaded but idle.** Game logic behaves differently at the edge of loaded terrain. Dropping the outer rings moves that edge only for chunks vanilla holds as an accident of ticket levels, so check each neighbour requirement (entity ticking, lighting, generation) before trusting it.
+- **Deduplicating identical sections across chunks.** Rejected: real terrain rarely repeats, and copy on write adds a failure mode to every block change.
+
+## 4. Measurement plan
+
+### Scenario
+
+A fixed seed and a saved world copied fresh for every run, with the area around five fixed positions generated in advance so worldgen is not measured. Five scripted bot clients (Azalea) join at those positions at VD 10 with simulation distance 8, then follow a replayed path for 10 minutes: idle, walk, place and break blocks, one long flight to force chunk turnover. Record after a 2 minute warm-up, then every 10 seconds.
+
+Checkpoints: empty server after startup, one player idle, five players idle, five players moving, and five minutes after everyone leaves (to confirm memory is returned).
+
+### What to measure
+
+- **RSS and PSS** from `/proc/<pid>/smaps_rollup`, plus `VmHWM` from `/proc/<pid>/status` for the peak. PSS matters because rodata is file-backed.
+- **jemalloc's own counters**, read from Rust after advancing the `epoch`: `stats.allocated`, `stats.active`, `stats.resident`, `stats.mapped`, `stats.metadata`. Active minus allocated is fragmentation; resident minus active is pages not yet purged.
+- **Heap by subsystem.** A `/patina mem` debug command walks live structures and reports bytes for block data, light, block entities, ticks, entities, players and network queues, with counts (loaded chunks, sections per bit width, uniform against nibble light layers). It is cheap, always available, and its histograms decide items 11 and 12.
+- **Allocation sites and churn.** jemalloc heap profiling for live bytes by call stack, and a DHAT-style profiler behind a cargo feature for total allocations per tick. The aim on the game thread is zero steady-state allocations in an idle tick. The exact crates and their current APIs still need checking.
+- **Tick time** (mean and 99th percentile), so a memory saving that costs speed shows up in the same run.
+
+### Comparing with vanilla
+
+Not run yet: it needs the EULA accepted by the owner. When it is:
+
+- Same world copy, same `server.properties` distances, same bot script, same machine.
+- Report vanilla twice. Once with a typical configuration (`-Xmx4G`, G1), since that is what people run. Once with the smallest `-Xmx` that completes the script without tick time degrading, found by bisection, since that is vanilla's honest floor.
+- For vanilla record RSS, then heap used after a forced full GC (`jcmd <pid> GC.run`, then `GC.heap_info`) and native memory tracking (`-XX:NativeMemoryTracking=summary`, `jcmd <pid> VM.native_memory`). Live heap after GC is the fair comparison for `stats.allocated`; RSS against RSS is what the owner pays for.
+- A class histogram (`jcmd <pid> GC.class_histogram`) checks the per-subsystem estimates in section 1 and should replace them once taken.
+- Publish both numbers for both servers and the script that produced them.

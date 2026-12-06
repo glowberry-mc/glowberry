@@ -1,0 +1,3 @@
+# Azalea uses nightly features, so this tool can't share the server's stable toolchain.
+[toolchain]
+channel = "nightly"

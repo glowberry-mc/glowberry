@@ -1,0 +1,37 @@
+# Patina
+
+An MIT-licensed Minecraft Java Edition server in Rust. Targets 26.3 (protocol 777).
+
+Priorities, in order: low RAM, then speed, then vanilla parity. Parity still matters: never trade away vanilla behaviour or update order for a saving without saying so. The codebase has to stay ready for ports of Java mods, so vanilla content and mod content register the same way.
+
+## Licence rules
+
+- Patina is MIT. Never read, fetch or copy source from GPL or AGPL servers (Pumpkin, SteelMC, Temper and similar). Treat any copyleft Minecraft project the same way.
+- Azalea (MIT) is fine to read and adapt. Keep its copyright notice on anything substantial you adapt.
+- Mojang's code is under the Minecraft EULA. Read the decompiled server to understand behaviour, then write our own code. Never paste or line-by-line translate Mojang code.
+- Never commit Mojang's jar, data generator output or assets. `data/` is gitignored for this reason.
+
+## Layout
+
+- `xtask`: `cargo xtask datagen` downloads the server jar and runs Mojang's data generator into `data/generated`. Run it once after cloning and after bumping `MC_VERSION`.
+- `crates/patina-data`: its build script turns the generated data into static Rust (block states, registries, tags, packet ids). Static data lives in rodata, not on the heap.
+- `crates/patina-protocol`: wire format. Framing and compression, primitives, network NBT, text components, packets. Clientbound packets implement `Clientbound`; serverbound packets decode into one enum per phase.
+- `crates/patina-server`: the `patina` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks.
+- `docs/memory.md`: the memory layout design. Read it before changing world storage.
+- `tools/azbot`: an Azalea bot used as a strict test client. Not a workspace member: Azalea needs nightly.
+
+## Design rules
+
+- One game thread owns the world and runs the 20 TPS tick in vanilla's order. Tokio tasks only do networking. The game thread hands each connection encoded packet bodies as `Bytes`; the connection's writer task frames and compresses them.
+- Encode a broadcast once and clone the `Bytes`.
+- Block storage keeps vanilla's palette widths and bit packing, so encoding a chunk is a copy. Uniform sections and light layers cost no heap.
+- No ECS: it would reorder updates that vanilla players can observe.
+
+## Working here
+
+- `cargo test --workspace` and `cargo clippy --workspace --all-targets` must pass.
+- Tests should check behaviour against vanilla (wire bytes, ids, shapes), not restate the code.
+- British English in comments and user-facing text. Comments explain why, briefly.
+- End to end: run the server on a spare port (`PATINA_BIND=127.0.0.1:25599`), then `cargo run --release -- alice 127.0.0.1:25599` in `tools/azbot`. It should spawn at y -60, echo its chat and walk about 21 blocks. Any packet Azalea can't parse shows up as an ERROR line. Azalea never claims vanilla's data pack, so it also covers the full registry data path; a vanilla client covers the known-pack path.
+- Run the server with `cargo run --release -p patina-server`. `PATINA_BIND`, `PATINA_MOTD` and `PATINA_VIEW_DISTANCE` override the defaults.
+- To read vanilla: decompile `data/server-<version>.jar` (the inner jar under `META-INF/versions/`) with Vineflower into a directory outside the repo.

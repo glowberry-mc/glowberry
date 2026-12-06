@@ -1,0 +1,434 @@
+use bytes::{BufMut, BytesMut};
+use patina_data::packets::play::{clientbound, serverbound};
+use uuid::Uuid;
+
+use crate::{
+    Clientbound, DecodeError, Text, WriteExt,
+    packets::{config::ClientInformation, split_id},
+};
+
+#[derive(Debug)]
+pub enum Serverbound {
+    AcceptTeleportation(i32),
+    MovePlayer(MovePlayer),
+    Chat(String),
+    ChatCommand(String),
+    KeepAlive(i64),
+    ChunkBatchReceived { chunks_per_tick: f32 },
+    PlayerLoaded,
+    ClientInformation(ClientInformation),
+    Other(i32),
+}
+
+/// Any of the four `move_player_*` packets. Missing parts haven't changed.
+#[derive(Clone, Copy, Debug)]
+pub struct MovePlayer {
+    pub position: Option<[f64; 3]>,
+    /// Yaw then pitch, in degrees.
+    pub rotation: Option<[f32; 2]>,
+    pub on_ground: bool,
+}
+
+impl Serverbound {
+    pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
+        let (id, mut r) = split_id(body)?;
+        let mut position = || Ok::<_, DecodeError>([r.f64()?, r.f64()?, r.f64()?]);
+        Ok(match id {
+            serverbound::ACCEPT_TELEPORTATION => Self::AcceptTeleportation(r.varint()?),
+            serverbound::MOVE_PLAYER_POS => {
+                let position = Some(position()?);
+                Self::MovePlayer(MovePlayer {
+                    position,
+                    rotation: None,
+                    on_ground: r.u8()? & 1 != 0,
+                })
+            }
+            serverbound::MOVE_PLAYER_POS_ROT => {
+                let position = Some(position()?);
+                let rotation = Some([r.f32()?, r.f32()?]);
+                Self::MovePlayer(MovePlayer {
+                    position,
+                    rotation,
+                    on_ground: r.u8()? & 1 != 0,
+                })
+            }
+            serverbound::MOVE_PLAYER_ROT => {
+                let rotation = Some([r.f32()?, r.f32()?]);
+                Self::MovePlayer(MovePlayer {
+                    position: None,
+                    rotation,
+                    on_ground: r.u8()? & 1 != 0,
+                })
+            }
+            serverbound::MOVE_PLAYER_STATUS_ONLY => Self::MovePlayer(MovePlayer {
+                position: None,
+                rotation: None,
+                on_ground: r.u8()? & 1 != 0,
+            }),
+            // Chat signing is ignored: offline mode can't verify it anyway.
+            serverbound::CHAT => Self::Chat(r.string(256)?.to_owned()),
+            serverbound::CHAT_COMMAND => Self::ChatCommand(r.string(32767)?.to_owned()),
+            serverbound::KEEP_ALIVE => Self::KeepAlive(r.i64()?),
+            serverbound::CHUNK_BATCH_RECEIVED => Self::ChunkBatchReceived {
+                chunks_per_tick: r.f32()?,
+            },
+            serverbound::PLAYER_LOADED => Self::PlayerLoaded,
+            serverbound::CLIENT_INFORMATION => {
+                Self::ClientInformation(ClientInformation::read(&mut r)?)
+            }
+            other => Self::Other(other),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameMode {
+    Survival = 0,
+    Creative = 1,
+    Adventure = 2,
+    Spectator = 3,
+}
+
+/// Packs an angle in degrees into a byte, 256 steps per turn.
+pub fn pack_angle(degrees: f32) -> u8 {
+    (degrees * 256.0 / 360.0).floor() as i32 as u8
+}
+
+/// Puts the player into a world. The first play packet.
+pub struct Login<'a> {
+    pub entity_id: i32,
+    pub hardcore: bool,
+    pub dimensions: &'a [&'a str],
+    pub max_players: i32,
+    pub view_distance: i32,
+    pub simulation_distance: i32,
+    pub reduced_debug_info: bool,
+    pub show_death_screen: bool,
+    pub limited_crafting: bool,
+    pub spawn: SpawnInfo<'a>,
+    pub online_mode: bool,
+    pub enforces_secure_chat: bool,
+}
+
+/// What `login` and `respawn` share: which world the player is in.
+pub struct SpawnInfo<'a> {
+    /// Network id in the `minecraft:dimension_type` registry.
+    pub dimension_type: i32,
+    pub dimension: &'a str,
+    /// First 8 bytes of the SHA-256 of the seed. The client uses it for biome blending.
+    pub hashed_seed: i64,
+    pub game_mode: GameMode,
+    pub previous_game_mode: Option<GameMode>,
+    pub is_debug: bool,
+    pub is_flat: bool,
+    pub portal_cooldown: i32,
+    pub sea_level: i32,
+}
+
+impl Clientbound for Login<'_> {
+    const ID: i32 = clientbound::LOGIN;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i32(self.entity_id);
+        out.put_bool(self.hardcore);
+        out.put_varint(self.dimensions.len() as i32);
+        for dimension in self.dimensions {
+            out.put_string(dimension);
+        }
+        out.put_varint(self.max_players);
+        out.put_varint(self.view_distance);
+        out.put_varint(self.simulation_distance);
+        out.put_bool(self.reduced_debug_info);
+        out.put_bool(self.show_death_screen);
+        out.put_bool(self.limited_crafting);
+        let spawn = &self.spawn;
+        out.put_varint(spawn.dimension_type);
+        out.put_string(spawn.dimension);
+        out.put_i64(spawn.hashed_seed);
+        out.put_varint(spawn.game_mode as i32);
+        // Optional VarInt: 0 for none, otherwise id + 1.
+        out.put_varint(spawn.previous_game_mode.map_or(0, |mode| mode as i32 + 1));
+        out.put_bool(spawn.is_debug);
+        out.put_bool(spawn.is_flat);
+        out.put_bool(false); // no last death location
+        out.put_varint(spawn.portal_cooldown);
+        out.put_varint(spawn.sea_level);
+        out.put_bool(self.online_mode);
+        out.put_bool(self.enforces_secure_chat);
+    }
+}
+
+/// The `minecraft:brand` plugin message, play phase edition.
+pub struct Brand<'a>(pub &'a str);
+
+impl Clientbound for Brand<'_> {
+    const ID: i32 = clientbound::CUSTOM_PAYLOAD;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_string("minecraft:brand");
+        out.put_string(self.0);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+#[repr(u8)]
+pub enum GameEventKind {
+    ChangeGameMode = 3,
+    /// Tells the client chunks are on their way, so it can leave the loading screen once they arrive.
+    LevelChunksLoadStart = 13,
+}
+
+pub struct GameEvent {
+    pub kind: GameEventKind,
+    pub param: f32,
+}
+
+impl Clientbound for GameEvent {
+    const ID: i32 = clientbound::GAME_EVENT;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_u8(self.kind as u8);
+        out.put_f32(self.param);
+    }
+}
+
+/// The chunk the client should centre its chunk cache on.
+pub struct SetChunkCacheCenter {
+    pub x: i32,
+    pub z: i32,
+}
+
+impl Clientbound for SetChunkCacheCenter {
+    const ID: i32 = clientbound::SET_CHUNK_CACHE_CENTER;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.x);
+        out.put_varint(self.z);
+    }
+}
+
+pub struct ChunkBatchStart;
+
+impl Clientbound for ChunkBatchStart {
+    const ID: i32 = clientbound::CHUNK_BATCH_START;
+    fn write(&self, _: &mut BytesMut) {}
+}
+
+pub struct ChunkBatchFinished {
+    pub batch_size: i32,
+}
+
+impl Clientbound for ChunkBatchFinished {
+    const ID: i32 = clientbound::CHUNK_BATCH_FINISHED;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.batch_size);
+    }
+}
+
+pub struct ForgetLevelChunk {
+    pub x: i32,
+    pub z: i32,
+}
+
+impl Clientbound for ForgetLevelChunk {
+    const ID: i32 = clientbound::FORGET_LEVEL_CHUNK;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64((self.x as u32 as i64) | ((self.z as u32 as i64) << 32));
+    }
+}
+
+/// Teleports the player. The client must answer with `accept_teleportation`.
+pub struct PlayerPosition {
+    pub teleport_id: i32,
+    pub position: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl Clientbound for PlayerPosition {
+    const ID: i32 = clientbound::PLAYER_POSITION;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.teleport_id);
+        self.position.iter().for_each(|&v| out.put_f64(v));
+        [0.0; 3].iter().for_each(|&v: &f64| out.put_f64(v)); // velocity
+        out.put_f32(self.yaw);
+        out.put_f32(self.pitch);
+        out.put_i32(0); // nothing is relative
+    }
+}
+
+pub struct PlayerAbilities {
+    pub invulnerable: bool,
+    pub flying: bool,
+    pub can_fly: bool,
+    pub instant_build: bool,
+    pub fly_speed: f32,
+    pub walk_speed: f32,
+}
+
+impl PlayerAbilities {
+    pub fn for_game_mode(mode: GameMode) -> Self {
+        let creative = mode == GameMode::Creative;
+        let spectator = mode == GameMode::Spectator;
+        Self {
+            invulnerable: creative || spectator,
+            flying: spectator,
+            can_fly: creative || spectator,
+            instant_build: creative,
+            fly_speed: 0.05,
+            walk_speed: 0.1,
+        }
+    }
+}
+
+impl Clientbound for PlayerAbilities {
+    const ID: i32 = clientbound::PLAYER_ABILITIES;
+    fn write(&self, out: &mut BytesMut) {
+        let flags = u8::from(self.invulnerable)
+            | u8::from(self.flying) << 1
+            | u8::from(self.can_fly) << 2
+            | u8::from(self.instant_build) << 3;
+        out.put_u8(flags);
+        out.put_f32(self.fly_speed);
+        out.put_f32(self.walk_speed);
+    }
+}
+
+/// One row of the tab list.
+pub struct PlayerListEntry<'a> {
+    pub uuid: Uuid,
+    pub name: &'a str,
+    pub game_mode: GameMode,
+    pub latency_ms: i32,
+}
+
+/// Adds players to the tab list. The client needs this before it can render a player entity.
+pub struct PlayerInfoAdd<'a>(pub &'a [PlayerListEntry<'a>]);
+
+impl Clientbound for PlayerInfoAdd<'_> {
+    const ID: i32 = clientbound::PLAYER_INFO_UPDATE;
+    fn write(&self, out: &mut BytesMut) {
+        // Actions as a bit set: add player (0), game mode (2), listed (3), latency (4).
+        out.put_u8(0b0001_1101);
+        out.put_varint(self.0.len() as i32);
+        for entry in self.0 {
+            out.put_uuid(entry.uuid);
+            out.put_string(entry.name);
+            out.put_varint(0); // profile properties
+            out.put_varint(entry.game_mode as i32);
+            out.put_bool(true);
+            out.put_varint(entry.latency_ms);
+        }
+    }
+}
+
+pub struct PlayerInfoRemove<'a>(pub &'a [Uuid]);
+
+impl Clientbound for PlayerInfoRemove<'_> {
+    const ID: i32 = clientbound::PLAYER_INFO_REMOVE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0.len() as i32);
+        self.0.iter().for_each(|&uuid| out.put_uuid(uuid));
+    }
+}
+
+pub struct AddEntity {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    /// Network id in the `minecraft:entity_type` registry.
+    pub kind: i32,
+    pub position: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub head_yaw: f32,
+    pub data: i32,
+}
+
+impl Clientbound for AddEntity {
+    const ID: i32 = clientbound::ADD_ENTITY;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_uuid(self.uuid);
+        out.put_varint(self.kind);
+        self.position.iter().for_each(|&v| out.put_f64(v));
+        // Velocity in vanilla's low precision format. A zero vector is one zero byte;
+        // the full format can wait until something spawns moving.
+        out.put_u8(0);
+        out.put_u8(pack_angle(self.pitch));
+        out.put_u8(pack_angle(self.yaw));
+        out.put_u8(pack_angle(self.head_yaw));
+        out.put_varint(self.data);
+    }
+}
+
+pub struct RemoveEntities<'a>(pub &'a [i32]);
+
+impl Clientbound for RemoveEntities<'_> {
+    const ID: i32 = clientbound::REMOVE_ENTITIES;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0.len() as i32);
+        self.0.iter().for_each(|&id| out.put_varint(id));
+    }
+}
+
+/// Sets an entity's absolute position and rotation.
+pub struct EntityPositionSync {
+    pub entity_id: i32,
+    pub position: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+}
+
+impl Clientbound for EntityPositionSync {
+    const ID: i32 = clientbound::ENTITY_POSITION_SYNC;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_varint(0); // a linear path: just the end position
+        self.position.iter().for_each(|&v| out.put_f64(v));
+        out.put_f32(self.yaw);
+        out.put_f32(self.pitch);
+        out.put_bool(self.on_ground);
+    }
+}
+
+pub struct RotateHead {
+    pub entity_id: i32,
+    pub head_yaw: f32,
+}
+
+impl Clientbound for RotateHead {
+    const ID: i32 = clientbound::ROTATE_HEAD;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_u8(pack_angle(self.head_yaw));
+    }
+}
+
+pub struct SystemChat<'a> {
+    pub text: &'a Text,
+    /// Shows the message above the hotbar instead of in chat.
+    pub overlay: bool,
+}
+
+impl Clientbound for SystemChat<'_> {
+    const ID: i32 = clientbound::SYSTEM_CHAT;
+    fn write(&self, out: &mut BytesMut) {
+        self.text.to_nbt().write_network(out);
+        out.put_bool(self.overlay);
+    }
+}
+
+pub struct KeepAlive(pub i64);
+
+impl Clientbound for KeepAlive {
+    const ID: i32 = clientbound::KEEP_ALIVE;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.0);
+    }
+}
+
+pub struct Disconnect<'a>(pub &'a Text);
+
+impl Clientbound for Disconnect<'_> {
+    const ID: i32 = clientbound::DISCONNECT;
+    fn write(&self, out: &mut BytesMut) {
+        self.0.to_nbt().write_network(out);
+    }
+}

@@ -1,0 +1,415 @@
+//! Turns the vanilla data generator's output (see `cargo xtask datagen`) into
+//! Rust source. Everything generated here is static data, so it lands in the
+//! binary's read-only section instead of on the heap.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    env,
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use serde_json::Value;
+
+
+fn main() {
+    let data_dir = env::var_os("PATINA_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"));
+    let version_path = data_dir.join("version.json");
+    println!("cargo:rerun-if-env-changed=PATINA_DATA_DIR");
+    println!("cargo:rerun-if-changed={}", version_path.display());
+    if !version_path.exists() {
+        panic!(
+            "no vanilla data at {}. Run `cargo xtask datagen` first.",
+            data_dir.display()
+        );
+    }
+
+    let mut out = String::new();
+    gen_version(&mut out, &read_json(&version_path));
+    gen_packets(&mut out, &read_json(&data_dir.join("reports/packets.json")));
+    gen_blocks(&mut out, &read_json(&data_dir.join("reports/blocks.json")));
+
+    let static_registries = read_json(&data_dir.join("reports/registries.json"));
+    let mut ids = gen_static_registries(&mut out, &static_registries);
+    let data_root = data_dir.join("data/minecraft");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    ids.extend(gen_synced_registries(&mut out, &data_root, &out_dir));
+    gen_tags(&mut out, &data_root.join("tags"), &ids);
+
+    fs::write(out_dir.join("generated.rs"), out).unwrap();
+}
+
+fn read_json(path: &Path) -> Value {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// `minecraft:grass_block` becomes `GRASS_BLOCK`.
+fn const_name(id: &str) -> String {
+    let path = id.strip_prefix("minecraft:").unwrap_or(id);
+    let name = path.replace(['/', '.', '-'], "_").to_uppercase();
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("_{name}")
+    } else {
+        name
+    }
+}
+
+fn gen_version(out: &mut String, version: &Value) {
+    let pack = &version["pack_version"];
+    writeln!(
+        out,
+        "/// The Minecraft release this build targets.\n\
+         pub const VERSION_NAME: &str = {:?};\n\
+         pub const PROTOCOL_VERSION: i32 = {};\n\
+         pub const WORLD_VERSION: i32 = {};\n\
+         pub const DATA_PACK_VERSION: (u32, u32) = ({}, {});\n",
+        version["name"].as_str().unwrap(),
+        version["protocol_version"],
+        version["world_version"],
+        pack["data_major"],
+        pack["data_minor"],
+    )
+    .unwrap();
+}
+
+fn gen_packets(out: &mut String, packets: &Value) {
+    out.push_str("/// Packet ids, by connection phase and direction.\npub mod packets {\n");
+    for (phase, directions) in packets.as_object().unwrap() {
+        writeln!(out, "pub mod {phase} {{").unwrap();
+        for (direction, list) in directions.as_object().unwrap() {
+            writeln!(out, "pub mod {direction} {{").unwrap();
+            for (name, info) in list.as_object().unwrap() {
+                writeln!(
+                    out,
+                    "pub const {}: i32 = {};",
+                    const_name(name),
+                    info["protocol_id"]
+                )
+                .unwrap();
+            }
+            out.push_str("}\n");
+        }
+        out.push_str("}\n");
+    }
+    out.push_str("}\n\n");
+}
+
+fn gen_blocks(out: &mut String, blocks: &Value) {
+    let blocks = blocks.as_object().unwrap();
+    let mut infos = Vec::with_capacity(blocks.len());
+    let mut state_count = 0;
+    for (name, block) in blocks {
+        let states = block["states"].as_array().unwrap();
+        let ids: Vec<u64> = states.iter().map(|s| s["id"].as_u64().unwrap()).collect();
+        let first = *ids.iter().min().unwrap();
+        // Vanilla hands out state ids in one contiguous run per block.
+        assert_eq!(
+            ids.len() as u64,
+            ids.iter().max().unwrap() - first + 1,
+            "{name}"
+        );
+        let default = states
+            .iter()
+            .find(|s| s["default"].as_bool() == Some(true))
+            .map_or(first, |s| s["id"].as_u64().unwrap());
+        state_count += ids.len();
+        infos.push((name.clone(), first, ids.len(), default));
+    }
+    infos.sort_by_key(|info| info.1);
+
+    writeln!(
+        out,
+        "/// Number of block states, and so the size of the global palette."
+    )
+    .unwrap();
+    writeln!(out, "pub const BLOCK_STATE_COUNT: u32 = {state_count};\n").unwrap();
+    out.push_str("/// Default block state of each vanilla block.\npub mod block {\n");
+    for (name, _, _, default) in &infos {
+        writeln!(
+            out,
+            "pub const {}: crate::BlockState = crate::BlockState({default});",
+            const_name(name)
+        )
+        .unwrap();
+    }
+    out.push_str("}\n\n/// Every vanilla block, ordered by its first state id.\npub static BLOCKS: &[crate::BlockInfo] = &[\n");
+    for (name, first, count, default) in &infos {
+        writeln!(
+            out,
+            "crate::BlockInfo {{ name: {name:?}, first_state: {first}, state_count: {count}, default_state: {default} }},"
+        )
+        .unwrap();
+    }
+    out.push_str("];\n\n");
+}
+
+/// Registry name to (entry name to id), for resolving tags.
+type IdMaps = HashMap<String, HashMap<String, u32>>;
+
+fn gen_static_registries(out: &mut String, registries: &Value) -> IdMaps {
+    let mut maps = IdMaps::new();
+    out.push_str("/// Vanilla's built-in registries, with entries indexed by protocol id.\npub static STATIC_REGISTRIES: &[crate::StaticRegistry] = &[\n");
+    for (name, registry) in registries.as_object().unwrap() {
+        let mut entries: Vec<(&String, u32)> = registry["entries"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(entry, info)| (entry, info["protocol_id"].as_u64().unwrap() as u32))
+            .collect();
+        entries.sort_by_key(|(_, id)| *id);
+        for (index, (entry, id)) in entries.iter().enumerate() {
+            assert_eq!(index as u32, *id, "gap in {name} at {entry}");
+        }
+        let mut by_name: Vec<_> = entries.clone();
+        by_name.sort();
+        writeln!(
+            out,
+            "crate::StaticRegistry {{ name: {name:?}, entries: &{:?}, by_name: &{:?} }},",
+            entries.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(),
+            by_name
+                .iter()
+                .map(|(e, id)| (e.as_str(), *id))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        maps.insert(
+            name.clone(),
+            entries.into_iter().map(|(e, id)| (e.clone(), id)).collect(),
+        );
+    }
+    out.push_str("];\n\n");
+    maps
+}
+
+/// Also writes every entry's contents as network NBT into one blob, for
+/// clients that don't have vanilla's data pack and need the full data.
+fn gen_synced_registries(out: &mut String, data_root: &Path, out_dir: &Path) -> IdMaps {
+    let mut maps = IdMaps::new();
+    let mut blob = Vec::new();
+    out.push_str(
+        "/// Data-driven registries sent to the client during configuration, in vanilla's order.\n\
+                  /// Entries are sorted, so an entry's id is its index.\n\
+                  pub static SYNCED_REGISTRIES: &[crate::SyncedRegistry] = &[\n",
+    );
+    for path in SYNCED_REGISTRIES {
+        let dir = data_root.join(path);
+        let mut entries = Vec::new();
+        if dir.exists() {
+            collect_json_ids(&dir, &dir, &mut entries);
+        }
+        entries.sort();
+        let mut spans = Vec::with_capacity(entries.len());
+        for entry in &entries {
+            let file = dir.join(format!(
+                "{}.json",
+                entry.strip_prefix("minecraft:").unwrap()
+            ));
+            let start = blob.len();
+            nbt::write_root(&read_json(&file), &mut blob);
+            spans.push((start as u32, (blob.len() - start) as u32));
+        }
+        let name = format!("minecraft:{path}");
+        writeln!(
+            out,
+            "crate::SyncedRegistry {{ name: {name:?}, entries: &{entries:?}, nbt: &{spans:?} }},"
+        )
+        .unwrap();
+        maps.insert(
+            name,
+            entries
+                .into_iter()
+                .enumerate()
+                .map(|(i, e)| (e, i as u32))
+                .collect(),
+        );
+    }
+    out.push_str("];\n\n");
+    fs::write(out_dir.join("registry_nbt.bin"), blob).unwrap();
+    out.push_str("static REGISTRY_NBT: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/registry_nbt.bin\"));\n\n");
+    maps
+}
+
+/// JSON to network NBT, the way vanilla's NBT ops would encode it: booleans
+/// as bytes, whole numbers as ints (longs if they don't fit), other numbers as
+/// doubles. Client codecs read any numeric tag, so the exact width doesn't
+/// matter. Lists of mixed kinds get each element wrapped in a compound under
+/// the key "", as vanilla does.
+mod nbt {
+    use serde_json::Value;
+
+    const BYTE: u8 = 1;
+    const INT: u8 = 3;
+    const LONG: u8 = 4;
+    const DOUBLE: u8 = 6;
+    const STRING: u8 = 8;
+    const LIST: u8 = 9;
+    const COMPOUND: u8 = 10;
+
+    fn kind(value: &Value) -> u8 {
+        match value {
+            Value::Bool(_) => BYTE,
+            Value::Number(n) if n.is_i64() || n.is_u64() => match n.as_i64() {
+                Some(v) if i32::try_from(v).is_ok() => INT,
+                _ => LONG,
+            },
+            Value::Number(_) => DOUBLE,
+            Value::String(_) => STRING,
+            Value::Array(_) => LIST,
+            Value::Object(_) | Value::Null => COMPOUND,
+        }
+    }
+
+    pub fn write_root(value: &Value, out: &mut Vec<u8>) {
+        out.push(kind(value));
+        payload(value, out);
+    }
+
+    fn string(text: &str, out: &mut Vec<u8>) {
+        // Modified UTF-8. Data pack text is BMP-only in practice; refuse anything else.
+        assert!(
+            !text.contains('\0') && text.chars().all(|c| (c as u32) < 0x10000),
+            "{text:?}"
+        );
+        out.extend_from_slice(&(text.len() as u16).to_be_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
+
+    fn payload(value: &Value, out: &mut Vec<u8>) {
+        match value {
+            Value::Bool(b) => out.push(u8::from(*b)),
+            Value::Number(n) => match kind(value) {
+                INT => out.extend_from_slice(&(n.as_i64().unwrap() as i32).to_be_bytes()),
+                LONG => out.extend_from_slice(&n.as_i64().unwrap().to_be_bytes()),
+                _ => out.extend_from_slice(&n.as_f64().unwrap().to_be_bytes()),
+            },
+            Value::String(s) => string(s, out),
+            Value::Array(items) => {
+                let mut kinds = items.iter().map(kind);
+                let first = kinds.next().unwrap_or(0);
+                let mixed = kinds.any(|k| k != first);
+                // Ints and doubles mixed together become doubles, like vanilla's lists of numbers.
+                let numeric = items.iter().all(|v| v.is_number());
+                if mixed && numeric {
+                    out.push(DOUBLE);
+                    out.extend_from_slice(&(items.len() as i32).to_be_bytes());
+                    for item in items {
+                        out.extend_from_slice(&item.as_f64().unwrap().to_be_bytes());
+                    }
+                    return;
+                }
+                out.push(if mixed { COMPOUND } else { first });
+                out.extend_from_slice(&(items.len() as i32).to_be_bytes());
+                for item in items {
+                    if mixed && !item.is_object() {
+                        out.push(kind(item));
+                        string("", out);
+                        payload(item, out);
+                        out.push(0);
+                    } else {
+                        payload(item, out);
+                    }
+                }
+            }
+            Value::Object(map) => {
+                for (key, item) in map {
+                    out.push(kind(item));
+                    string(key, out);
+                    payload(item, out);
+                }
+                out.push(0);
+            }
+            Value::Null => out.push(0),
+        }
+    }
+}
+
+/// Collects `minecraft:<relative path>` for every JSON file under `dir`.
+fn collect_json_ids(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_json_ids(root, &path, out);
+        } else if path.extension().is_some_and(|e| e == "json") {
+            let relative = path.strip_prefix(root).unwrap().with_extension("");
+            out.push(format!(
+                "minecraft:{}",
+                relative.to_str().unwrap().replace('\\', "/")
+            ));
+        }
+    }
+}
+
+/// Flattens every tag of every networked registry into id lists. Tags for
+/// registries the client never sees (structures, presets, trades) are skipped,
+/// as vanilla does.
+fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) {
+    let mut raw: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+    for registry in ids.keys() {
+        let dir = tags_root.join(registry.strip_prefix("minecraft:").unwrap());
+        if !dir.exists() {
+            continue;
+        }
+        let mut names = Vec::new();
+        collect_json_ids(&dir, &dir, &mut names);
+        let tags = raw.entry(registry.clone()).or_default();
+        for name in names {
+            let file = dir.join(format!("{}.json", name.strip_prefix("minecraft:").unwrap()));
+            tags.insert(name, read_json(&file));
+        }
+    }
+
+    out.push_str("/// Vanilla tags with nested tags resolved, by registry.\npub static TAGS: &[crate::RegistryTags] = &[\n");
+    for (registry, tags) in &raw {
+        let registry_ids = &ids[registry];
+        writeln!(
+            out,
+            "crate::RegistryTags {{ registry: {registry:?}, tags: &["
+        )
+        .unwrap();
+        for name in tags.keys() {
+            let mut resolved = Vec::new();
+            resolve_tag(name, tags, registry_ids, &mut resolved, &mut Vec::new());
+            resolved.sort_unstable();
+            resolved.dedup();
+            writeln!(out, "crate::Tag {{ name: {name:?}, ids: &{resolved:?} }},").unwrap();
+        }
+        out.push_str("] },\n");
+    }
+    out.push_str("];\n");
+}
+
+fn resolve_tag(
+    name: &str,
+    tags: &BTreeMap<String, Value>,
+    ids: &HashMap<String, u32>,
+    out: &mut Vec<u32>,
+    stack: &mut Vec<String>,
+) {
+    assert!(!stack.iter().any(|s| s == name), "tag cycle through {name}");
+    stack.push(name.to_owned());
+    for value in tags[name]["values"].as_array().unwrap() {
+        let (id, required) = match value {
+            Value::String(id) => (id.as_str(), true),
+            other => (
+                other["id"].as_str().unwrap(),
+                other["required"].as_bool().unwrap_or(true),
+            ),
+        };
+        if let Some(tag) = id.strip_prefix('#') {
+            if tags.contains_key(tag) {
+                resolve_tag(tag, tags, ids, out, stack);
+            } else {
+                assert!(!required, "{name} needs missing tag {tag}");
+            }
+        } else if let Some(&entry) = ids.get(id) {
+            out.push(entry);
+        } else {
+            assert!(!required, "{name} needs missing entry {id}");
+        }
+    }
+    stack.pop();
+}

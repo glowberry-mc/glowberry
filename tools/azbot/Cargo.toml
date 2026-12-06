@@ -1,0 +1,16 @@
+# A test client: an Azalea bot that joins, chats, walks and reports. It lives
+# outside the main workspace because Azalea needs nightly Rust.
+[package]
+name = "azbot"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Pinned to the commit that matches the Minecraft version Patina targets.
+azalea = { git = "https://github.com/azalea-rs/azalea", rev = "d3f0ed613c07c9dcf6046271a6b721553ac39034" }
+tokio = { version = "1", features = ["full"] }
+eyre = "0.6"
+
+[workspace]
