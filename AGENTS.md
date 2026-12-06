@@ -33,7 +33,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 
 ## Working here
 
-- `cargo test --workspace` and `cargo clippy --workspace --all-targets` must pass.
+- On pull requests and pushes to `main`, CI checks formatting, runs Clippy with warnings as errors and runs the workspace tests.
 - Tests should check behaviour against vanilla (wire bytes, ids, shapes), not restate the code.
 - British English in comments and user-facing text. Comments explain why, briefly.
 - End to end: run the server in offline mode on a spare port (`PATINAMC_ONLINE_MODE=false PATINAMC_BIND=127.0.0.1:25599`), then `cargo run --release -- alice 127.0.0.1:25599` in `tools/azbot`. On a flat world (`PATINAMC_LEVEL_TYPE=flat`) it should spawn at y -60, echo its chat and walk about 21 blocks. On a normal world it spawns on the surface and stops at the first step up; `PATINAMC_SEED=42` spawns at -31.5 71 0.5, as vanilla does. Any packet Azalea can't parse shows up as an ERROR line. Azalea never claims vanilla's data pack, so it also covers the full registry data path; a vanilla client covers the known-pack path. Azalea has no Microsoft account, so it can't join in online mode; the in-process login tests in `net.rs` cover that path against a fake session server.
