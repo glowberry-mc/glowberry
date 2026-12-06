@@ -437,6 +437,12 @@ async fn authenticate(
             Err(ConnError::Refused("invalid session".into()))
         }
         Ok(Err(auth::Unavailable)) | Err(_) => {
+            // The lookup shares the login deadline. If that is what stopped
+            // it, wait for the login timer so the client hears it was too
+            // slow, as vanilla says, rather than racing it.
+            if Instant::now() >= deadline {
+                std::future::pending::<()>().await;
+            }
             error!("Session service unavailable during login for {name}");
             refuse_login(conn, &translated("multiplayer.disconnect.authservers_down")).await?;
             Err(ConnError::Refused("session server unavailable".into()))
