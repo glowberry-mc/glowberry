@@ -12,24 +12,32 @@ use std::{
 };
 
 use bytes::Bytes;
-use patinamc_data::{StaticRegistry, SyncedRegistry};
+use patinamc_data::{Aabb, StaticRegistry, SyncedRegistry, property::Direction};
 use patinamc_protocol::{
     Clientbound, Text, encode,
+    item::ItemStack,
     packets::{
+        block::{
+            BlockChangedAck, BlockPos, BlockUpdate, Hand, PickItemFromBlock, PlayerAction,
+            PlayerActionKind, SectionBlocksUpdate, UseItemOn,
+        },
         config::ClientInformation,
+        inventory::SetHeldSlot,
         login::ProfileProperty,
         play::{self, EntityData, GameMode, MovePlayer, PlayerListEntry},
     },
 };
 use tokio::sync::mpsc::UnboundedSender;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::{
     Shared,
+    block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult},
+    inventory::Inventory,
     world::{
         World,
-        chunk::{ChunkPacket, ChunkPos},
+        chunk::{ChunkPacket, ChunkPos, HEIGHT, LightUpdate, MIN_Y},
     },
 };
 
@@ -66,6 +74,8 @@ const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Vanilla stops sending chunks while this many batches are unacknowledged.
 const MAX_BATCHES_IN_FLIGHT: u32 = 10;
 const GAME_MODE: GameMode = GameMode::Creative;
+/// The highest block y in the world.
+const MAX_Y: i32 = MIN_Y + HEIGHT - 1;
 /// Vanilla saves the world every five minutes.
 const AUTOSAVE_TICKS: u64 = 6000;
 
@@ -107,6 +117,10 @@ struct Game {
     player_entity_type: i32,
     chat_type: i32,
     commands: commands::Commands,
+    /// What every block and block item does.
+    rules: Rules,
+    /// Block changes this tick, sent at its end.
+    changes: Changes,
 }
 
 struct Player {
@@ -134,12 +148,48 @@ struct Player {
     last_teleport_id: i32,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
+    inventory: Inventory,
+    /// Holding the sneak key.
+    sneaking: bool,
+    flying: bool,
+    /// The latest block change sequence to acknowledge next tick.
+    ack: Option<i32>,
 }
 
 impl Player {
     fn send<P: Clientbound>(&self, packet: &P) {
         // A send only fails once the connection is gone; its Leave event follows.
         let _ = self.out.send(encode(packet));
+    }
+
+    /// A sink for packets that ignores a closed connection, as `send` does.
+    fn sink(out: &UnboundedSender<Bytes>) -> impl FnMut(Bytes) + '_ {
+        |body| {
+            let _ = out.send(body);
+        }
+    }
+
+    /// Crouching lowers the eyes and hitbox; sneaking while flying doesn't.
+    fn crouching(&self) -> bool {
+        self.sneaking && !self.flying
+    }
+
+    fn actor(&self) -> Actor<'_> {
+        Actor {
+            entity_id: self.entity_id,
+            position: self.position,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            sneaking: self.sneaking,
+            crouching: self.crouching(),
+            main_hand: self.inventory.main_hand(),
+            off_hand: self.inventory.off_hand(),
+        }
+    }
+
+    fn hitbox(&self) -> Aabb {
+        let height = if self.crouching() { 1.5 } else { 1.8 };
+        block::bounding_box(self.position, height)
     }
 
     fn send_bytes(&self, body: Bytes) {
@@ -318,6 +368,8 @@ impl Game {
             player_entity_type,
             chat_type,
             commands: commands::Commands::load(),
+            rules: Rules::vanilla(),
+            changes: Changes::default(),
         }
     }
 
@@ -372,6 +424,10 @@ impl Game {
             last_teleport_id: 1,
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
+            inventory: Inventory::new(),
+            sneaking: false,
+            flying: false,
+            ack: None,
         };
 
         let config = &self.shared.config;
@@ -402,6 +458,7 @@ impl Game {
         player.send(&play::Brand("patinamc"));
         player.send(&play::PlayerAbilities::for_game_mode(GAME_MODE));
         self.commands.send_tree(&player);
+        player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
         // Tab list: everyone to the newcomer, the newcomer to everyone.
         let mut entries: Vec<_> = self.players.iter().map(Player::list_entry).collect();
@@ -443,6 +500,8 @@ impl Game {
             z: center.z,
         });
         player.chunks.update(player.view);
+        let Player { inventory, out, .. } = &mut player;
+        inventory.send_all(&mut Player::sink(out));
 
         info!(name = %player.name, entity_id, "spawned");
         let message = Text::translate(
@@ -576,11 +635,35 @@ impl Game {
                 commands::complete(self, index, id, &command);
             }
             play::Serverbound::PlayerLoaded => {}
-            // Inventory handling comes in the next wave.
-            play::Serverbound::SetCreativeModeSlot(_) | play::Serverbound::ContainerClick(_) => {}
+            // Every player is in creative mode.
+            play::Serverbound::SetCreativeModeSlot(set) => {
+                let Player { inventory, out, .. } = player;
+                if !inventory.set_creative(set.slot, set.item, &mut Player::sink(out)) {
+                    debug!(slot = set.slot, "ignored creative slot");
+                }
+            }
+            play::Serverbound::ContainerClick(click) => {
+                let Player { inventory, out, .. } = player;
+                if !inventory.click(&click, &mut Player::sink(out)) {
+                    debug!(slot = click.slot, "ignored container click");
+                }
+            }
+            play::Serverbound::SetCarriedItem(slot) => {
+                if !player.inventory.select(slot) {
+                    warn!(name = %player.name, slot, "tried to select an invalid hotbar slot");
+                }
+            }
+            play::Serverbound::PlayerAction(action) => self.player_action(index, action),
+            play::Serverbound::UseItemOn(packet) => self.use_item_on(index, packet),
+            // Nothing in the air does anything yet, but the client waits for the ack.
+            play::Serverbound::UseItem(packet) => self.acknowledge(index, packet.sequence),
+            play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
+            // Only players are entities so far, and nothing picks a player.
+            play::Serverbound::PickItemFromEntity(_) => {}
+            play::Serverbound::PlayerInput(input) => player.sneaking = input.shift(),
+            // Creative players may fly.
+            play::Serverbound::PlayerAbilities { flying } => player.flying = flying,
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
-            // Block interaction is handled once the world can change.
-            _ => {}
         }
     }
 
@@ -636,6 +719,226 @@ impl Game {
                 z: center.z,
             });
             self.set_view(index, view);
+        }
+    }
+
+    /// Notes a block change sequence for next tick's ack. Sequences never
+    /// go below 0; vanilla drops a client that sends one.
+    fn acknowledge(&mut self, index: usize, sequence: i32) {
+        let player = &mut self.players[index];
+        if sequence < 0 {
+            let conn = player.conn;
+            self.leave(conn, Some("Network Protocol Error"));
+            return;
+        }
+        player.ack = Some(player.ack.map_or(sequence, |ack| ack.max(sequence)));
+    }
+
+    fn player_action(&mut self, index: usize, action: PlayerAction) {
+        let player = &mut self.players[index];
+        match action.action {
+            PlayerActionKind::StartDestroyBlock => {
+                self.creative_break(index, action.pos);
+                self.acknowledge(index, action.sequence);
+            }
+            // Creative breaking is instant, so there is nothing to stop.
+            PlayerActionKind::ChangeDestroyDirection
+            | PlayerActionKind::AbortDestroyBlock
+            | PlayerActionKind::StopDestroyBlock => self.acknowledge(index, action.sequence),
+            // Thrown items vanish until item entities exist.
+            PlayerActionKind::DropItem => {
+                player.inventory.drop_from_hand(false);
+            }
+            PlayerActionKind::DropAllItems => {
+                player.inventory.drop_from_hand(true);
+            }
+            PlayerActionKind::SwapItemWithOffhand => player.inventory.swap_hands(),
+            PlayerActionKind::ReleaseUseItem | PlayerActionKind::Stab => {}
+        }
+    }
+
+    /// A creative player breaks a block, if it is in reach.
+    fn creative_break(&mut self, index: usize, pos: BlockPos) {
+        let Game {
+            players,
+            world,
+            rules,
+            changes,
+            ..
+        } = self;
+        let player = &players[index];
+        let actor = player.actor();
+        if !actor.can_reach(pos) {
+            return;
+        }
+        let broke = pos.y <= MAX_Y && {
+            let mut level = BlockWorld::new(world, rules, changes);
+            let broke = block::player_break(&mut level, &actor, pos);
+            let effects = std::mem::take(&mut level.effects);
+            send_effects(players, effects);
+            broke
+        };
+        if !broke {
+            // Put the block back on the client.
+            player.send(&BlockUpdate {
+                pos,
+                state: world.block(pos),
+            });
+        }
+    }
+
+    /// A right click on a block: place, or nothing. The player always hears
+    /// back about the clicked block and the one in front of its face.
+    fn use_item_on(&mut self, index: usize, packet: UseItemOn) {
+        self.acknowledge(index, packet.sequence);
+        let Game {
+            players,
+            world,
+            rules,
+            changes,
+            ..
+        } = self;
+        let Some(player) = players.get(index) else {
+            return;
+        };
+        let actor = player.actor();
+        let hit = packet.hit;
+        let pos = hit.pos;
+        if !actor.can_reach(pos) {
+            return;
+        }
+        let location = hit.location();
+        let centre = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
+        if (0..3).any(|i| (location[i] - centre[i]).abs() >= 1.0000001) {
+            warn!(name = %player.name, ?location, ?pos, "rejected a click too far from its block");
+            return;
+        }
+        let item = match packet.hand {
+            Hand::Main => actor.main_hand,
+            Hand::Off => actor.off_hand,
+        };
+        let too_high = || build_limit_message("build.tooHigh", MAX_Y);
+        let mut messages = Vec::new();
+        if pos.y > MAX_Y {
+            messages.push(too_high());
+        } else if pos.y < MIN_Y {
+            messages.push(build_limit_message("build.tooLow", MIN_Y));
+        } else if player.awaiting_teleport.is_some() {
+            // Vanilla says this too, oddly, when it ignores the click.
+            messages.push(too_high());
+        } else {
+            let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
+            let mut level = BlockWorld::new(world, rules, changes);
+            let result = block::use_item_on(&mut level, &actor, item, hit, &obstacles);
+            let effects = std::mem::take(&mut level.effects);
+            send_effects(players, effects);
+            // Vanilla checks the top of the world twice over, and says so twice.
+            let placing = result != UseResult::Done && is_placement_attempt(item);
+            let face = hit.face;
+            if placing && face == Direction::Up && pos.y >= MAX_Y {
+                messages.extend([too_high(), too_high()]);
+            } else if placing && face == Direction::Down && pos.y <= MIN_Y {
+                messages.push(build_limit_message("build.tooLow", MIN_Y));
+            }
+        }
+        for text in &messages {
+            player.send(&play::SystemChat {
+                text,
+                overlay: true,
+            });
+        }
+        for pos in [pos, block::relative(pos, hit.face)] {
+            player.send(&BlockUpdate {
+                pos,
+                state: world.block(pos),
+            });
+        }
+    }
+
+    /// Pick block: the block's item into the hand, from the inventory or
+    /// out of nowhere.
+    fn pick_block(&mut self, index: usize, packet: PickItemFromBlock) {
+        let player = &mut self.players[index];
+        if !player.actor().can_reach(packet.pos) {
+            return;
+        }
+        if self.world.loaded(ChunkPos::of_block(packet.pos)).is_none() {
+            return;
+        }
+        // Block entity data would come along with `include_data`; there are
+        // no block entities yet.
+        let item = self.world.block(packet.pos).block().as_item();
+        let stack = ItemStack::new(item, 1, None);
+        if stack.is_empty() {
+            return;
+        }
+        let selected = player.inventory.pick(stack);
+        player.send(&SetHeldSlot(selected as i32));
+        let Player { inventory, out, .. } = player;
+        inventory.send_changes(&mut Player::sink(out));
+    }
+
+    /// Sends this tick's block changes to everyone with the chunk, light
+    /// first, as vanilla does at the end of its tick.
+    fn send_block_changes(&mut self) {
+        for (pos, changed) in std::mem::take(&mut self.changes.chunks) {
+            let sky = self.world.relight(pos);
+            let Some(chunk) = self.world.loaded(pos) else {
+                continue;
+            };
+            let viewers: Vec<&Player> = self
+                .players
+                .iter()
+                .filter(|p| p.chunks.sent.contains(&pos))
+                .collect();
+            if viewers.is_empty() {
+                continue;
+            }
+            let mut bodies = Vec::new();
+            if sky != 0 {
+                bodies.push(encode(&LightUpdate {
+                    pos,
+                    chunk,
+                    sky_sections: sky,
+                    block_sections: 0,
+                }));
+            }
+            let mut changed = changed.into_iter().peekable();
+            while let Some((section_y, first)) = changed.next() {
+                let mut section = vec![first];
+                while let Some((_, rel)) = changed.next_if(|&(y, _)| y == section_y) {
+                    section.push(rel);
+                }
+                let block_at = |rel: u16| {
+                    let (x, z, y) = (
+                        i32::from(rel >> 8),
+                        i32::from(rel >> 4 & 15),
+                        i32::from(rel & 15),
+                    );
+                    BlockPos::new(pos.x * 16 + x, section_y * 16 + y, pos.z * 16 + z)
+                };
+                if let [rel] = section[..] {
+                    let at = block_at(rel);
+                    bodies.push(encode(&BlockUpdate {
+                        pos: at,
+                        state: self.world.block(at),
+                    }));
+                } else {
+                    let states: Vec<_> = section
+                        .iter()
+                        .map(|&rel| (rel, self.world.block(block_at(rel))))
+                        .collect();
+                    bodies.push(encode(&SectionBlocksUpdate {
+                        section: [pos.x, section_y, pos.z],
+                        changes: &states,
+                    }));
+                }
+            }
+            for viewer in viewers {
+                bodies
+                    .iter()
+                    .for_each(|body| viewer.send_bytes(body.clone()));
+            }
         }
     }
 
@@ -713,6 +1016,16 @@ impl Game {
                 other.send_bytes(position.clone());
                 other.send_bytes(head.clone());
             }
+        }
+
+        self.send_block_changes();
+        // Then each player's own bookkeeping: acks and inventory changes.
+        for player in &mut self.players {
+            if let Some(sequence) = player.ack.take() {
+                player.send(&BlockChangedAck(sequence));
+            }
+            let Player { inventory, out, .. } = player;
+            inventory.send_changes(&mut Player::sink(out));
         }
 
         for i in 0..self.players.len() {
@@ -803,6 +1116,47 @@ impl Game {
             batch_size: batch.len() as i32,
         }));
     }
+}
+
+/// Sends `level_event`s to players within 64 blocks, except any the event
+/// leaves out.
+fn send_effects(players: &[Player], effects: Vec<Effect>) {
+    for Effect::Event { except, event } in effects {
+        let body = encode(&event);
+        let at = [event.pos.x, event.pos.y, event.pos.z].map(f64::from);
+        for player in players.iter().filter(|p| Some(p.entity_id) != except) {
+            let distance_sq: f64 = (0..3).map(|i| (at[i] - player.position[i]).powi(2)).sum();
+            if distance_sq < 64.0 * 64.0 {
+                player.send_bytes(body.clone());
+            }
+        }
+    }
+}
+
+/// The red "Height limit for building is ..." line above the hotbar.
+fn build_limit_message(key: &'static str, limit: i32) -> Text {
+    Text::translate(key, [limit.into()]).color("red")
+}
+
+/// Whether the item would have put a block or fluid down: a block item or a
+/// full bucket.
+fn is_placement_attempt(item: &ItemStack) -> bool {
+    if item.is_empty() {
+        return false;
+    }
+    let item = item.item();
+    item.placed_block().is_some()
+        || matches!(
+            item.name(),
+            "minecraft:water_bucket"
+                | "minecraft:lava_bucket"
+                | "minecraft:cod_bucket"
+                | "minecraft:salmon_bucket"
+                | "minecraft:pufferfish_bucket"
+                | "minecraft:tropical_fish_bucket"
+                | "minecraft:axolotl_bucket"
+                | "minecraft:tadpole_bucket"
+        )
 }
 
 #[cfg(test)]
