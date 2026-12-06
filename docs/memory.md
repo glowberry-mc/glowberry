@@ -81,7 +81,7 @@ pub struct BlockStateData {          // 16 B, 35,723 entries = 572 KB
 pub struct Registry<T: 'static> { entries: &'static [T] }
 ```
 
-Property reads and writes are mixed-radix arithmetic on the state's offset within its block, so there are no neighbour tables. With no mods, `entries` points straight into rodata. With mods, startup builds one combined table, leaks it and freezes the registry; the copy costs well under 1 MB.
+Property reads and writes are mixed-radix arithmetic on the state's offset within its block, so there are no neighbour tables. `entries` points straight into rodata. Mod content is merged at build time into the same tables, after vanilla's ids, so mods cost no heap either; see `docs/extensibility.md`.
 
 Identifiers are `&'static str` at the edges (NBT, commands, registry sync) and integer newtypes everywhere else. Mod identifiers are leaked once at registration.
 
