@@ -28,6 +28,44 @@ fn room_above(context: &Placing<'_, '_>) -> bool {
     pos.y < MIN_Y + HEIGHT - 1 && (context.level.rules.behaviour(above).replaceable)(context, above)
 }
 
+/// Remove a paired part before the clicked block so normal neighbour updates
+/// can take care of anything it held up.
+fn remove_companion(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    clicked: BlockState,
+    expected_part: impl FnOnce(BlockState) -> bool,
+    actor: &Actor<'_>,
+) {
+    let companion = level.block(pos);
+    if companion.block() != clicked.block() || !expected_part(companion) {
+        return;
+    }
+    let remains = level.fluid_left_behind(companion);
+    level.set_block(pos, remains, flags::DEFAULT | flags::NO_DROPS);
+    level.level_event(
+        Some(actor.entity_id),
+        LevelEvent::DESTROY_BLOCK,
+        pos,
+        i32::from(companion.id()),
+    );
+}
+
+fn break_vertical_companion(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    clicked: BlockState,
+    actor: &Actor<'_>,
+) {
+    // In survival the lower half goes through the neighbour break and can drop loot.
+        remove_companion(
+            level,
+            relative(pos, Direction::Down),
+            clicked,
+            actor,
+        );
+    }
+}
 
 /// Which side a new door hangs on: the side with more wall, else away from
 /// a door beside it (so the two make a pair), else the side of the door the
@@ -111,7 +149,7 @@ pub static DOOR: Behaviour = Behaviour {
     after_place: |level, pos, state| {
         level.set_block(relative(pos, Direction::Up), upper, flags::DEFAULT);
     },
-    // Only a creative player breaks blocks yet, and they never get drops.
+    before_break: break_vertical_companion,
     ..Behaviour::DEFAULT
 };
 
@@ -148,6 +186,7 @@ pub static DOUBLE_PLANT: Behaviour = Behaviour {
         let upper = set(upper, WATERLOGGED, level.is_water(above));
         level.set_block(above, upper, flags::DEFAULT);
     },
+    before_break: break_vertical_companion,
     ..Behaviour::DEFAULT
 };
 
@@ -184,6 +223,18 @@ pub static BED: Behaviour = Behaviour {
     after_place: |level, pos, state| {
         let head = set(state, PART, Part::Head);
         level.set_block(relative(pos, other_half(state)), head, flags::DEFAULT);
+    },
+    // Breaking the foot clears the head before the neighbour updates.
+    before_break: |level, pos, state, actor| {
+        if state.get(PART) == Some(Part::Foot) {
+            remove_companion(
+                level,
+                relative(pos, other_half(state)),
+                state,
+                |part| part.get(PART) == Some(Part::Head),
+                actor,
+            );
+        }
     },
     ..Behaviour::DEFAULT
 };

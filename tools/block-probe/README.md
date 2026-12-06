@@ -1,0 +1,16 @@
+# Block probe
+
+Runs a temporary headless vanilla game test server without opening a port.
+It changes the block above each wall connection pattern and records whether
+the wall keeps its post. It also breaks both halves of doors and tall plants
+in creative and survival, recording the lower half after the pre-break hook
+and both halves after the full break.
+
+```sh
+tools/block-probe/run.sh /tmp/block-ref
+PATINAMC_VANILLA_DUMP=/tmp/block-ref cargo test -p patinamc-server block::tests::wall_posts_match_vanilla -- --ignored
+PATINAMC_VANILLA_DUMP=/tmp/block-ref cargo test -p patinamc-server block::tests::tall_breaks_match_vanilla -- --ignored
+```
+
+It needs Java 25 and the server jar from `cargo xtask datagen`, either in
+`data/` or next to `PATINAMC_DATA_DIR`. Keep the dumps outside the repository.

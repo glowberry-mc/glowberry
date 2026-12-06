@@ -151,6 +151,7 @@ fn shape_wall(
     let underside = bottom_face(above.data().collision.boxes());
     let covered = |test: [f64; 4]| covers(&underside, &[test]);
     });
+    let post = wall_post(level, above, heights, || covered(POST_TEST));
     let wall = SIDES
         .into_iter()
         .zip(heights)
@@ -160,6 +161,33 @@ fn shape_wall(
     set(wall, UP, post)
 }
 
+/// Posts observed by tools/block-probe for all 16 joined-side masks in N/E/S/W
+/// order. An open top leaves a post everywhere except on the two lines and the cross.
+const EXPOSED_POSTS: u16 = !(1 << 0b0101 | 1 << 0b1010 | 1 << 0b1111);
+
+fn wall_post(
+    level: &BlockWorld<'_>,
+    above: BlockState,
+    centre_covered: impl FnOnce() -> bool,
+) -> bool {
+        heights
+            .into_iter()
+            .enumerate()
+            .fold(0_u8, |bits, (i, side)| {
+                bits | (u8::from(includes(side)) << i)
+            })
+    };
+
+    let exposed_post = EXPOSED_POSTS & (1 << joined) != 0;
+    let stacked_post = level.rules.is(above, &WALL) && above.get(UP) == Some(true);
+    // Opposite tall arms are two bits apart. Together they fill the centre
+    // without a separate post, even under a block that usually adds one.
+    let centre_available = tall & (tall >> 2) == 0;
+    exposed_post
+        || stacked_post
+        || (centre_available
+            && (has(level.rules.vanilla.wall_post_override, above) || centre_covered()))
+}
 
 fn wall_joined(wall: BlockState) -> [bool; 4] {
     SIDES.map(|side| {

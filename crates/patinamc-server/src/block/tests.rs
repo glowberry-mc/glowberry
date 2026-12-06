@@ -19,8 +19,8 @@ use patinamc_protocol::{
 use patinamc_data::property::Direction;
 
 use super::{
-    Actor, Behaviour, BlockWorld, Changes, Effect, Rules, Support, UseResult, horizontal_facing,
-    level::Blocks, nearest_directions, player_break, use_item_on, vanilla::*,
+    Actor, Behaviour, BlockWorld, Changes, Effect, NeighbourChange, Rules, Support, UseResult,
+    horizontal_facing, level::Blocks, nearest_directions, player_break, use_item_on, vanilla::*,
 };
 
 fn dump(name: &str) -> String {
@@ -435,6 +435,39 @@ fn wall_between_walls_drops_its_post_and_grows_tall_under_a_block() {
     );
 }
 
+/// The probe changes the block above every possible wall connection pattern.
+#[test]
+#[ignore = "needs tools/block-probe output"]
+fn wall_posts_match_vanilla() {
+    let rules = Rules::vanilla();
+    let mut store = world(&[]);
+    let mut changes = Changes::default();
+    let level = BlockWorld::new(&mut store, &rules, &mut changes);
+    let dump = dump("wall_posts.txt");
+    assert!(!dump.is_empty());
+    for line in dump.lines() {
+        let [wall, above, expected] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+            panic!("invalid wall probe row {line}");
+        };
+        let wall = BlockState(wall.parse().unwrap());
+        let above = BlockState(above.parse().unwrap());
+        let update = NeighbourChange {
+            pos: at(0, 0, 0),
+            state: wall,
+            direction: Direction::Up,
+            neighbour: above,
+        };
+        let actual = (WALL.reshape)(&level, update);
+        assert_eq!(
+            actual.get(patinamc_data::property::UP),
+            Some(expected.parse::<bool>().unwrap()),
+            "wall {}, above {}",
+            describe(wall),
+            describe(above),
+        );
+    }
+}
+
 #[test]
 fn chest_pairs_with_a_lone_chest_alongside() {
     let mut store = world(&[
@@ -521,6 +554,97 @@ fn door_places_both_halves_and_breaks_as_one() {
     );
     assert_eq!(store.block(at(0, 0, 0)), block::AIR);
     assert_eq!(store.block(at(0, 1, 0)), block::AIR);
+}
+
+#[test]
+fn breaking_the_upper_half_in_survival_can_drop_the_lower_half() {
+    let rules = Rules::vanilla();
+    let hand = ItemStack::EMPTY;
+    let actor = Actor {
+        creative: false,
+        ..LOOKING_SOUTH.actor(&hand, &hand)
+    };
+    let base = at(0, 0, 0);
+    let top = at(0, 1, 0);
+    for (lower, upper) in [
+        ("oak_door[half=lower]", "oak_door[half=upper]"),
+        ("lilac[half=lower]", "lilac[half=upper]"),
+    ] {
+        let mut store = world(&[(at(0, -1, 0), "dirt"), (base, lower), (top, upper)]);
+        let mut changes = Changes::default();
+        let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+
+        assert_eq!(
+            player_break(&mut level, &actor, top),
+            Some((state(upper), true))
+        );
+        assert_eq!(level.block(base), block::AIR);
+        assert_eq!(level.block(top), block::AIR);
+        assert!(level.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Drops { pos, state: broken } if *pos == base && *broken == state(lower)
+        )));
+    }
+}
+
+/// Compare the state immediately after the pre-break hook and again after
+/// vanilla's full break, so clearing both blocks in a different order fails.
+#[test]
+#[ignore = "needs tools/block-probe output"]
+fn tall_breaks_match_vanilla() {
+    let rules = Rules::vanilla();
+    let base = at(0, 0, 0);
+    let top = at(0, 1, 0);
+    let hand = ItemStack::EMPTY;
+    let dump = dump("tall_breaks.txt");
+    assert!(!dump.is_empty());
+    for line in dump.lines() {
+        let [
+            mode,
+            lower,
+            upper,
+            hits_top,
+            after_hook,
+            final_lower,
+            final_upper,
+        ] = line.split_whitespace().collect::<Vec<_>>()[..]
+        else {
+            panic!("invalid tall block probe row {line}");
+        };
+        let parse_state = |value: &str| BlockState(value.parse().unwrap());
+        let (lower, upper) = (parse_state(lower), parse_state(upper));
+        let clicked = if hits_top.parse::<bool>().unwrap() {
+            top
+        } else {
+            base
+        };
+        let actor = Actor {
+            creative: mode == "creative",
+            ..LOOKING_SOUTH.actor(&hand, &hand)
+        };
+        let fixture = || {
+            Scratch(HashMap::from([
+                (at(0, -1, 0), state("dirt")),
+                (base, lower),
+                (top, upper),
+            ]))
+        };
+        let mut changes = Changes::default();
+        let mut store = fixture();
+        let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+        let hit = level.block(clicked);
+        (rules.behaviour(hit).before_break)(&mut level, clicked, hit, &actor);
+        assert_eq!(level.block(base), parse_state(after_hook), "{line}");
+
+        let mut store = fixture();
+        let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+        assert!(
+            player_break(&mut level, &actor, clicked).is_some(),
+            "{line}"
+        );
+        assert_eq!(level.block(base), parse_state(final_lower), "{line}");
+        assert_eq!(level.block(top), parse_state(final_upper), "{line}");
+    }
 }
 
 #[test]

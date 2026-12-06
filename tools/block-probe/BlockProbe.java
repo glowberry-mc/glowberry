@@ -1,0 +1,112 @@
+import com.mojang.authlib.GameProfile;
+import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.util.Util;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.WallSide;
+import net.minecraft.world.level.storage.LevelStorageSource;
+
+/** Observes real block updates and player breaks in a disposable headless world. */
+public final class BlockProbe {
+    public static void main(String[] args) throws Exception {
+        Path out = Path.of(args[0]);
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        try (var storage = LevelStorageSource.createDefault(Path.of(args[1])).createAccess("blocks")) {
+            try (var server = GameTestServer.create(Thread.currentThread(), storage,
+                    ServerPacksSource.createVanillaTrustedRepository(), Optional.empty(), false, 1)) {
+                var initServer = GameTestServer.class.getDeclaredMethod("initServer");
+                initServer.setAccessible(true);
+                initServer.invoke(server);
+                try (var writer = new PrintWriter(Files.newBufferedWriter(out.resolve("wall_posts.txt")))) {
+                    walls(server.overworld(), writer);
+                }
+                try (var writer = new PrintWriter(Files.newBufferedWriter(out.resolve("tall_breaks.txt")))) {
+                    tall(server, writer);
+                }
+            }
+        } finally {
+            Util.shutdownExecutors();
+        }
+    }
+
+    static void walls(ServerLevel level, PrintWriter out) {
+        var pos = level.getRespawnData().pos().atY(96);
+        var overhead = pos.above();
+        var sides = List.of(
+            BlockStateProperties.NORTH_WALL, BlockStateProperties.EAST_WALL,
+            BlockStateProperties.SOUTH_WALL, BlockStateProperties.WEST_WALL
+        );
+        for (Block block : List.of(Blocks.AIR, Blocks.STONE, Blocks.FLOWER_POT, Blocks.OAK_PRESSURE_PLATE,
+                Blocks.COBBLESTONE_WALL, Blocks.OAK_STAIRS, Blocks.STONE_SLAB, Blocks.OAK_FENCE)) {
+            for (var above : block.getStateDefinition().getPossibleStates()) {
+                level.setBlock(overhead, above, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                for (int mask = 0; mask < 16; mask++) {
+                    var initial = Blocks.COBBLESTONE_WALL.defaultBlockState();
+                    for (int i = 0; i < sides.size(); i++) {
+                        initial = initial.setValue(sides.get(i), (mask & (1 << i)) == 0 ? WallSide.NONE : WallSide.LOW);
+                    }
+                    var updated = initial.updateShape(level, level, pos, Direction.UP, overhead, above, level.getRandom());
+                    out.printf("%d %d %b%n", Block.getId(initial), Block.getId(above),
+                        updated.getValue(BlockStateProperties.UP));
+                }
+            }
+        }
+    }
+
+    static void tall(GameTestServer server, PrintWriter out) {
+        var level = server.overworld();
+        var profile = new GameProfile(new UUID(0, 1), "BlockProbe");
+        var player = new ServerPlayer(server, level, profile, ClientInformation.createDefault());
+        var connection = new Connection(PacketFlow.SERVERBOUND);
+        player.connection = new ServerGamePacketListenerImpl(server, connection, player,
+            CommonListenerCookie.createInitial(profile, false));
+        var half = BlockStateProperties.DOUBLE_BLOCK_HALF;
+        var base = level.getRespawnData().pos().atY(96).offset(4, 0, 4);
+        for (var mode : List.of(GameType.CREATIVE, GameType.SURVIVAL)) {
+            player.setGameMode(mode);
+            for (Block block : List.of(Blocks.OAK_DOOR, Blocks.LILAC)) {
+                var lower = block.defaultBlockState().setValue(half, DoubleBlockHalf.LOWER);
+                var upper = lower.setValue(half, DoubleBlockHalf.UPPER);
+                for (boolean hitsTop : List.of(false, true)) {
+                    var top = base.above();
+                    level.setBlock(base.below(), Blocks.DIRT.defaultBlockState(), Block.UPDATE_ALL);
+                    level.setBlock(base, lower, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                    level.setBlock(top, upper, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                    var hit = hitsTop ? top : base;
+                    block.playerWillDestroy(level, hit, hitsTop ? upper : lower, player);
+                    var afterHook = level.getBlockState(base);
+                    level.setBlock(base, lower, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                    level.setBlock(top, upper, Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+                    if (!player.gameMode.destroyBlock(hit)) {
+                        throw new IllegalStateException("Vanilla rejected a break");
+                    }
+                    out.printf("%s %d %d %b %d %d %d%n", mode.getName(), Block.getId(lower),
+                        Block.getId(upper), hitsTop, Block.getId(afterHook),
+                        Block.getId(level.getBlockState(base)), Block.getId(level.getBlockState(top)));
+                }
+            }
+        }
+    }
+}
