@@ -400,7 +400,10 @@ mod tests {
         // Chunks that arrived on different ticks lit into each other.
         world.light_updates(|_| true);
 
-        assert_eq!(world.set_block(BlockPos::new(5, -60, 5), block::TORCH), Some(block::AIR));
+        assert_eq!(
+            world.set_block(BlockPos::new(5, -60, 5), block::TORCH),
+            Some(block::AIR)
+        );
         world.tick();
         let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
         assert_eq!(center.light.level(Channel::Block, 5, -60, 5), 14);

@@ -37,7 +37,7 @@ use crate::{
     inventory::Inventory,
     world::{
         World,
-        chunk::{ChunkPacket, ChunkPos, HEIGHT, LightUpdate, MIN_Y},
+        chunk::{ChunkPacket, ChunkPos, HEIGHT, MIN_Y},
     },
 };
 
@@ -878,14 +878,14 @@ impl Game {
         inventory.send_changes(&mut Player::sink(out));
     }
 
-    /// Sends this tick's block changes to everyone with the chunk, light
-    /// first, as vanilla does at the end of its tick.
+    /// Sends this tick's block changes to everyone with the chunk. Their
+    /// light settled and went out earlier in the tick, so it arrives first,
+    /// as in vanilla.
     fn send_block_changes(&mut self) {
         for (pos, changed) in std::mem::take(&mut self.changes.chunks) {
-            let sky = self.world.relight(pos);
-            let Some(chunk) = self.world.loaded(pos) else {
+            if self.world.loaded(pos).is_none() {
                 continue;
-            };
+            }
             let viewers: Vec<&Player> = self
                 .players
                 .iter()
@@ -895,14 +895,6 @@ impl Game {
                 continue;
             }
             let mut bodies = Vec::new();
-            if sky != 0 {
-                bodies.push(encode(&LightUpdate {
-                    pos,
-                    chunk,
-                    sky_sections: sky,
-                    block_sections: 0,
-                }));
-            }
             let mut changed = changed.into_iter().peekable();
             while let Some((section_y, first)) = changed.next() {
                 let mut section = vec![first];

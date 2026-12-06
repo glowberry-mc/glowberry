@@ -2,7 +2,9 @@
 
 use bytes::{BufMut, BytesMut};
 use patinamc_data::{BlockState, packets::play::clientbound};
-use patinamc_protocol::{Clientbound, WriteExt, packets::play::LightData, packets::block::BlockPos};
+use patinamc_protocol::{
+    Clientbound, WriteExt, packets::block::BlockPos, packets::play::LightData,
+};
 
 use super::{
     palette::{Biomes, Blocks, section_index},
