@@ -18,11 +18,8 @@
 //! has waited [`IDLE`] for a job drops it and trims the heap.
 
 use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    },
+    collections::VecDeque,
+    sync::{Arc, Condvar, Mutex, mpsc::Sender},
     thread::JoinHandle,
     time::Duration,
 };
@@ -115,56 +112,84 @@ pub enum Done {
     },
 }
 
-/// How long a worker waits for a job before it frees its scratch. Workers
-/// wait for the queue one at a time, so with several they time out one after
-/// another, this far apart.
+/// Each worker drops its scratch after this much time with no job.
 const IDLE: Duration = Duration::from_secs(10);
 
-/// Worker threads that run worldgen jobs in the order given.
+struct JobQueue {
+    /// Closed when the pool is dropped.
+    pending: Mutex<Option<VecDeque<Job>>>,
+    ready: Condvar,
+}
+
+enum NextJob {
+    Run(Job),
+    Idle,
+    Closed,
+}
+
+impl JobQueue {
+    fn next(&self, warm: bool) -> NextJob {
+        let pending = self.pending.lock().expect("worldgen job queue");
+        let empty =
+            |pending: &mut Option<VecDeque<Job>>| pending.as_ref().is_some_and(VecDeque::is_empty);
+        // The condition variable releases the queue while each worker waits.
+        let mut pending = if warm {
+            self.ready
+                .wait_timeout_while(pending, IDLE, empty)
+                .expect("worldgen job queue")
+                .0
+        } else {
+            self.ready
+                .wait_while(pending, empty)
+                .expect("worldgen job queue")
+        };
+        match pending.as_mut() {
+            Some(jobs) => jobs.pop_front().map_or(NextJob::Idle, NextJob::Run),
+            None => NextJob::Closed,
+        }
+    }
+}
+
+/// Worker threads that take worldgen jobs in the order given.
 pub struct Pool {
-    jobs: Option<Sender<Job>>,
-    /// Set when the pool is dropped, so queued jobs are skipped.
-    stop: Arc<AtomicBool>,
+    jobs: Arc<JobQueue>,
     threads: Vec<JoinHandle<()>>,
 }
 
 impl Pool {
     pub fn start(overworld: Arc<Overworld>, threads: usize, done: Sender<Request>) -> Self {
-        let (jobs, receiver) = channel();
-        let receiver = Arc::new(Mutex::new(receiver));
-        let stop = Arc::new(AtomicBool::new(false));
+        let jobs = Arc::new(JobQueue {
+            pending: Mutex::new(Some(VecDeque::new())),
+            ready: Condvar::new(),
+        });
         let threads = (0..threads)
             .map(|i| {
-                let (overworld, receiver, stop, done) = (
-                    overworld.clone(),
-                    receiver.clone(),
-                    stop.clone(),
-                    done.clone(),
-                );
+                let (overworld, jobs, done) = (overworld.clone(), jobs.clone(), done.clone());
                 std::thread::Builder::new()
                     .name(format!("worldgen-{i}"))
-                    .spawn(move || work(&overworld, &receiver, &stop, &done))
+                    .spawn(move || work(&overworld, &jobs, &done))
                     .expect("spawning a worldgen thread")
             })
             .collect();
-        Self {
-            jobs: Some(jobs),
-            stop,
-            threads,
-        }
+        Self { jobs, threads }
     }
 
     pub fn submit(&self, job: Job) {
-        if let Some(Err(_)) = self.jobs.as_ref().map(|jobs| jobs.send(job)) {
-            error!("every worldgen thread has stopped");
-        }
+        self.jobs
+            .pending
+            .lock()
+            .expect("worldgen job queue")
+            .as_mut()
+            .expect("the worldgen pool is open")
+            .push_back(job);
+        self.jobs.ready.notify_one();
     }
 }
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.jobs = None;
+        *self.jobs.pending.lock().expect("worldgen job queue") = None;
+        self.jobs.ready.notify_all();
         for thread in self.threads.drain(..) {
             if thread.join().is_err() {
                 error!("a worldgen thread panicked");
@@ -173,40 +198,22 @@ impl Drop for Pool {
     }
 }
 
-fn work(
-    overworld: &Overworld,
-    jobs: &Mutex<Receiver<Job>>,
-    stop: &AtomicBool,
-    done: &Sender<Request>,
-) {
-    let mut scratch = Scratch::default();
-    // Whether the scratch has grown since it was last dropped.
-    let mut warm = false;
+fn work(overworld: &Overworld, jobs: &JobQueue, done: &Sender<Request>) {
+    let mut scratch = None;
     loop {
-        // Held only while waiting, so the other workers can take the next job.
-        let job = jobs
-            .lock()
-            .expect("no worker panics holding it")
-            .recv_timeout(IDLE);
-        let job = match job {
-            Ok(job) => job,
-            Err(RecvTimeoutError::Timeout) => {
-                if warm {
-                    scratch = Scratch::default();
-                    warm = false;
-                    memory::trim();
-                }
+        let job = match jobs.next(scratch.is_some()) {
+            NextJob::Run(job) => job,
+            NextJob::Idle => {
+                scratch = None;
+                memory::trim();
                 continue;
             }
-            Err(RecvTimeoutError::Disconnected) => return,
+            NextJob::Closed => return,
         };
-        if stop.load(Ordering::Relaxed) {
-            return;
-        }
         let result = match job {
             Job::Terrain(pos, saved) => {
-                warm = true;
-                let mut chunk = overworld.terrain(&mut scratch, pos);
+                let mut chunk =
+                    overworld.terrain(scratch.get_or_insert_with(Scratch::default), pos);
                 if let Some(saved) = saved {
                     chunk.retained = saved.retained;
                     chunk.inhabited_time = saved.inhabited_time;
