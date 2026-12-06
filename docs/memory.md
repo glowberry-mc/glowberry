@@ -236,6 +236,8 @@ For now the server uses the system allocator, which on Linux is glibc. glibc kee
 
 On normal terrain with seed 42 (median of three runs) they took an idle server from 12.1 to 8.4 MiB and a settled one-bot server with 385 chunks from 29.9 to 20.0 MiB, or from 47.6 to 30.8 KiB per chunk above idle. `cargo xtask ram --level normal --seed 42` reports both the reading as chunks settle and the settled one after the trims.
 
+Carvers and features raised that run from 22.9 to 32.7 MiB, settled from 19.9 to 29.6 MiB and peak from 26.4 to 43.4 MiB. Idle grows by 1.1 MiB, the parsed carver and feature tables. Block storage grows from 15.3 to 20.3 KiB per chunk, since ores and plants widen section palettes. The rest, about 18 KiB per settled chunk, isn't broken down yet: light for carved and shaded sections and allocator slack from decorating on the worldgen threads are the likely parts. The peak includes the partial chunks a burst holds.
+
 Paletted arrays land in the 3,072, 3,584 and 4,096 byte size classes with about 10% slack. A pool per bit width would recover that; only build it if the stats show it matters.
 
 ### Scenario estimate
