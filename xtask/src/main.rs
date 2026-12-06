@@ -5,6 +5,10 @@
 //! their output in `data/generated`. The
 //! `patina-data` build script turns that output into Rust. None of it is ever
 //! committed: it is Mojang's data, covered by their EULA, not our MIT licence.
+//!
+//! `client <address> [username]` downloads the vanilla client into
+//! `data/client` and launches it in offline mode, joining `address` straight
+//! away. It is a strict test client: see the rig section in AGENTS.md.
 
 use std::{
     env, fs,
@@ -14,6 +18,8 @@ use std::{
 };
 
 use serde_json::Value;
+
+mod client;
 
 /// The Minecraft release Patina targets. Bump this, rerun `cargo xtask datagen`
 /// and fix whatever the generated code breaks.
@@ -26,8 +32,9 @@ fn main() -> ExitCode {
     let task = env::args().nth(1);
     let result = match task.as_deref() {
         Some("datagen") => datagen(),
+        Some("client") => client::run(env::args().skip(2).collect()),
         _ => {
-            eprintln!("usage: cargo xtask datagen");
+            eprintln!("usage: cargo xtask datagen | client <address> [username]");
             return ExitCode::FAILURE;
         }
     };
@@ -154,15 +161,21 @@ fn extract_block_data(
     Ok(())
 }
 
-/// Looks up the server jar's URL and SHA-1 in Mojang's version manifest.
-fn server_jar_download() -> Result<(String, String)> {
+/// Fetches the metadata for `MC_VERSION` from Mojang's version manifest:
+/// downloads, libraries, launch arguments and the asset index.
+fn version_metadata() -> Result<Value> {
     let manifest: Value = ureq::get(MANIFEST_URL).call()?.body_mut().read_json()?;
     let version_url = manifest["versions"]
         .as_array()
         .and_then(|versions| versions.iter().find(|v| v["id"] == MC_VERSION))
         .and_then(|v| v["url"].as_str())
         .ok_or_else(|| format!("{MC_VERSION} is not in the version manifest"))?;
-    let version: Value = ureq::get(version_url).call()?.body_mut().read_json()?;
+    Ok(ureq::get(version_url).call()?.body_mut().read_json()?)
+}
+
+/// Looks up the server jar's URL and SHA-1 in Mojang's version manifest.
+fn server_jar_download() -> Result<(String, String)> {
+    let version = version_metadata()?;
     let server = &version["downloads"]["server"];
     match (server["url"].as_str(), server["sha1"].as_str()) {
         (Some(url), Some(sha1)) => Ok((url.to_owned(), sha1.to_owned())),
