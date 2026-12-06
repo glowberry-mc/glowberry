@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use crate::{
-    biome::{ChunkBiomes, zoom_seed},
+    biome::{self, ChunkBiomes, zoom_seed},
     column,
     density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
     material::{Column, Here, Rule, RuleBuilder, State, World, clay_bands},
@@ -29,14 +29,67 @@ pub struct Section {
 #[derive(Clone)]
 pub struct Chunk {
     pub sections: Vec<Section>,
+    /// One above the highest block that isn't air in each column, indexed
+    /// `z * 16 + x`, or the bottom of the world. The material rules judge
+    /// slopes by it, so [`Self::set_block`] keeps it current.
+    heights: [i32; 256],
 }
 
 impl Chunk {
+    fn new(sections: Vec<Section>) -> Self {
+        let mut chunk = Self {
+            sections,
+            heights: [MIN_Y; 256],
+        };
+        for i in 0..256 {
+            let (x, z) = ((i & 15) as i32, (i >> 4) as i32);
+            chunk.heights[i] = chunk.top_below(x, z, MIN_Y + HEIGHT);
+        }
+        chunk
+    }
+
     /// The block state at chunk-local `x` and `z` and absolute `y`.
     pub fn block(&self, x: i32, y: i32, z: i32) -> u16 {
         let y = y - MIN_Y;
         self.sections[(y >> 4) as usize].blocks[(((y & 15) * 16 + z) * 16 + x) as usize]
     }
+
+    /// Sets the block at chunk-local `x` and `z` and absolute `y`.
+    pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        let i = y - MIN_Y;
+        self.sections[(i >> 4) as usize].blocks[(((i & 15) * 16 + z) * 16 + x) as usize] = state;
+        let height = self.heights[(z * 16 + x) as usize];
+        let height = if !is_air(state) {
+            height.max(y + 1)
+        } else if y + 1 == height {
+            self.top_below(x, z, y)
+        } else {
+            height
+        };
+        self.heights[(z * 16 + x) as usize] = height;
+    }
+
+    /// One above the highest block below `y` in a column that isn't air.
+    fn top_below(&self, x: i32, z: i32, y: i32) -> i32 {
+        (MIN_Y..y)
+            .rev()
+            .find(|&y| !is_air(self.block(x, y, z)))
+            .map_or(MIN_Y, |y| y + 1)
+    }
+}
+
+/// Whether the ground rises four or more blocks across the column at
+/// chunk-local `x`, `z` southward or westward: north and east facing slopes.
+/// `heights` are per column, `z * 16 + x`; columns beyond the chunk count as
+/// the nearest inside it.
+fn steep(heights: &[i32; 256], x: i32, z: i32) -> bool {
+    let height = |x: i32, z: i32| heights[(z.clamp(0, 15) * 16 + x.clamp(0, 15)) as usize];
+    height(x, z + 1) - height(x, z - 1) >= 4 || height(x - 1, z) - height(x + 1, z) >= 4
+}
+
+/// Air, cave air or void air.
+fn is_air(state: State) -> bool {
+    patinamc_data::BlockState(state).data().is_air()
 }
 
 /// The router functions the climate comes from, in climate order.
@@ -268,11 +321,40 @@ impl Generator {
         self.generate_with(&mut Scratch::default(), chunk_x, chunk_z)
     }
 
-    pub fn generate_with(&self, _scratch: &mut Scratch, chunk_x: i32, chunk_z: i32) -> Chunk {
-        self.generate_until(chunk_x, chunk_z, Stage::Surface)
+    pub fn generate_with(&self, scratch: &mut Scratch, chunk_x: i32, chunk_z: i32) -> Chunk {
+        self.generate_carved(scratch, chunk_x, chunk_z, |_, _| {})
     }
 
+    /// As [`Self::generate_with`], then hands the finished terrain to
+    /// `carve` along with what carvers need to know of it.
+    pub fn generate_carved(
+        &self,
+        _scratch: &mut Scratch,
+        chunk_x: i32,
+        chunk_z: i32,
+        carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
+    ) -> Chunk {
+        self.build(chunk_x, chunk_z, Stage::Surface, carve)
+    }
+
+    /// The quart cell whose biome the block at `x`, `y`, `z` takes, with
+    /// `y` in quarts from zero.
+    pub fn biome_cell(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
+        biome::zoom(self.zoom_seed, x, y, z)
+    }
+
+    #[cfg(test)]
     fn generate_until(&self, chunk_x: i32, chunk_z: i32, stage: Stage) -> Chunk {
+        self.build(chunk_x, chunk_z, stage, |_, _| {})
+    }
+
+    fn build(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+        stage: Stage,
+        carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
+    ) -> Chunk {
         let mut biomes = ChunkBiomes::new(self, chunk_x, chunk_z);
         let mut sections = vec![
             Section {
@@ -299,17 +381,39 @@ impl Generator {
             point: Memo::new(&self.graph),
             chunk: Memo::new(&self.graph),
         };
-        self.fill(&mut sections, [chunk_x, chunk_z], &mut lattices, &memos);
-        if stage == Stage::Surface {
-            self.surface(
-                &mut sections,
-                &mut biomes,
-                [chunk_x, chunk_z],
-                &mut lattices,
-                &memos,
-            );
+            &self.graph,
+            &memos.point,
+            &self.router.aquifer,
+            self.aquifer_random,
+            self.sea_level,
+            chunk_x,
+            chunk_z,
+        );
+        self.fill(
+            &mut sections,
+            [chunk_x, chunk_z],
+            &mut lattices,
+            &memos,
+            &mut aquifer,
+        );
+        if stage != Stage::Surface {
+            return Chunk::new(sections);
         }
-        Chunk { sections }
+        self.surface(
+            &mut sections,
+            &mut biomes,
+            [chunk_x, chunk_z],
+            &mut lattices,
+            &memos,
+        );
+        let mut chunk = Chunk::new(sections);
+        let mut carving = Carving {
+            surface: Surface::new(self, &mut biomes, &mut lattices, &memos.chunk),
+            point: &memos.point,
+            aquifer,
+        };
+        carve(&mut chunk, &mut carving);
+        chunk
     }
 
     /// Fills the chunk with stone, air, water and lava from the terrain's
@@ -321,14 +425,6 @@ impl Generator {
         lattices: &mut Lattices,
         memos: &Memos,
     ) {
-            &self.graph,
-            &memos.point,
-            &self.router.aquifer,
-            self.aquifer_random,
-            self.sea_level,
-            chunk_x,
-            chunk_z,
-        );
         // Column by column, so each column is interpolated once. Nothing
         // here depends on the order blocks are visited in.
         let mut densities = [0.0; column::LEN];
@@ -377,18 +473,7 @@ impl Generator {
         lattices: &mut Lattices,
         memos: &Memos,
     ) {
-        let mut world = Surface {
-            generator: self,
-            biomes,
-            lattices,
-            memo: &memos.chunk,
-            column: [i32::MIN; 2],
-            noises: Vec::new(),
-            biomes_ready: 0,
-            column_biomes: [0; column::LEN],
-            values: Vec::new(),
-            buffers: column::Buffers::default(),
-        };
+        let mut world = Surface::new(self, biomes, lattices, &memos.chunk);
         let noises = &self.graph.noises;
         // The top of each column: one above its highest block that isn't air.
         // Pillars and icebergs raise it as they go up, and later columns see
@@ -418,42 +503,8 @@ impl Generator {
                         height,
                     );
                 }
-                let height =
-                    |lx: i32, lz: i32| heights[(lz.clamp(0, 15) * 16 + lx.clamp(0, 15)) as usize];
-                // Steep where the ground rises four or more blocks across the
-                // column southward or westward: north and east facing slopes.
-                let (ilx, ilz) = (lx as i32, lz as i32);
-                let steep = height(ilx, ilz + 1) - height(ilx, ilz - 1) >= 4
-                    || height(ilx - 1, ilz) - height(ilx + 1, ilz) >= 4;
-                let noise = |id: u32| &noises[id as usize];
-                let surface_depth =
-                    (f64::from(noise(self.surface_noise).sample(f64::from(x), 0.0, f64::from(z)))
-                        * 2.75
-                        + 3.0
-                        + self.random.at(x, 0, z).next_double() * 0.25)
-                        .floor() as i32;
-                let info = Column {
-                    x,
-                    z,
-                    surface_depth,
-                    secondary: f64::from(noise(self.secondary_noise).sample(
-                        f64::from(x),
-                        0.0,
-                        f64::from(z),
-                    )),
-                    min_surface: self
-                        .graph
-                        .sample_with(
-                            self.router.chunk_surface,
-                            [x, 0, z],
-                            Mode::Point,
-                            &memos.point,
-                        )
-                        .floor() as i32
-                        + surface_depth
-                        - 8,
-                    steep,
-                };
+                let steep = steep(&heights, lx as i32, lz as i32);
+                let info = self.column_info(x, z, steep, &memos.point);
                 self.apply_rules(&mut world, &mut column, &info);
                 if self.frozen_oceans.contains(&biome) {
                     let height = heights[index];
@@ -472,6 +523,31 @@ impl Generator {
                     );
                 }
             }
+        }
+    }
+
+    /// What the material rules know of the column at `x`, `z`.
+    fn column_info(&self, x: i32, z: i32, steep: bool, point: &Memo) -> Column {
+        let noise = |id: u32| &self.graph.noises[id as usize];
+        let surface_depth =
+            (f64::from(noise(self.surface_noise).sample(f64::from(x), 0.0, f64::from(z))) * 2.75
+                + 3.0
+                + self.random.at(x, 0, z).next_double() * 0.25)
+                .floor() as i32;
+        let preliminary =
+            self.graph
+                .sample_with(self.router.chunk_surface, [x, 0, z], Mode::Point, point);
+        Column {
+            x,
+            z,
+            surface_depth,
+            secondary: f64::from(noise(self.secondary_noise).sample(
+                f64::from(x),
+                0.0,
+                f64::from(z),
+            )),
+            min_surface: preliminary.floor() as i32 + surface_depth - 8,
+            steep,
         }
     }
 
@@ -560,6 +636,55 @@ impl ColumnBlocks for SectionColumn<'_> {
     }
 }
 
+/// What carvers need to know of a chunk's terrain, from
+/// [`Generator::generate_carved`].
+pub struct Carving<'a> {
+    surface: Surface<'a>,
+    /// The point sampling path's memo, for the preliminary surface.
+    point: &'a Memo,
+}
+
+impl Carving<'_> {
+    /// What a carved-out block at `x`, `y`, `z` in the chunk holds: what
+    /// the aquifer puts where the density is zero, or `None` where it keeps
+    /// the block solid.
+    pub fn opened(&mut self, x: i32, y: i32, z: i32) -> Option<State> {
+        let blocks = &self.surface.generator.blocks;
+        match self.aquifer.substance([x, y, z], 0.0) {
+            Substance::Solid => None,
+            Substance::Air => Some(0),
+            Substance::Fluid => Some(blocks.default_fluid),
+            Substance::Lava => Some(blocks.lava),
+        }
+    }
+
+    /// What the material rules put at `x`, `y`, `z` in the chunk as the top
+    /// block of the ground, under fluid or not. Slopes are judged by
+    /// `chunk`'s heights as they are now.
+    pub fn top_material(
+        &mut self,
+        chunk: &Chunk,
+        x: i32,
+        y: i32,
+        z: i32,
+        under_fluid: bool,
+    ) -> Option<State> {
+        let generator = self.surface.generator;
+        if self.surface.column != [x, z] {
+            self.surface.start_column(x, z);
+        }
+        let steep = steep(&chunk.heights, x & 15, z & 15);
+        let info = generator.column_info(x, z, steep, self.point);
+        let here = Here {
+            y,
+            stone_above: 1,
+            stone_below: 1,
+            water: under_fluid.then_some(y + 1),
+        };
+        generator.material.apply(&mut self.surface, &info, &here)
+    }
+}
+
 /// Memos for a chunk's passes, one per sampling path.
 struct Memos {
     point: Memo,
@@ -586,7 +711,27 @@ struct Surface<'a> {
     buffers: column::Buffers,
 }
 
-impl Surface<'_> {
+impl<'a> Surface<'a> {
+    fn new(
+        generator: &'a Generator,
+        biomes: &'a mut ChunkBiomes,
+        lattices: &'a mut Lattices,
+        memo: &'a Memo,
+    ) -> Self {
+        Self {
+            generator,
+            biomes,
+            lattices,
+            memo,
+            column: [i32::MIN; 2],
+            noises: Vec::new(),
+            biomes_ready: 0,
+            column_biomes: [0; column::LEN],
+            values: Vec::new(),
+            buffers: column::Buffers::default(),
+        }
+    }
+
     /// Moves on to the column at `x`, `z`.
     fn start_column(&mut self, x: i32, z: i32) {
         // The material rules' functions are the roots after the first.
@@ -767,6 +912,78 @@ mod tests {
             })
             .collect();
         assert!(total == 0, "{total} wrong:\n{}", report.join("\n"));
+    }
+
+    /// What carvers are told, against `carving.txt`: the aquifer at density
+    /// zero, and the top block the rules give after columns are dug down,
+    /// on finished chunks.
+    #[test]
+    fn carving_matches_vanilla() {
+        let Some(text) = crate::test_util::reference("carving.txt") else {
+            return;
+        };
+        let state = |name: &str| match name {
+            "none" | "solid" => None,
+            name => Some(
+                patinamc_data::BlockId::from_name(name)
+                    .unwrap()
+                    .default_state()
+                    .0,
+            ),
+        };
+        let mut chunks: Vec<(i64, i32, i32, Vec<&str>)> = Vec::new();
+        for line in text.lines() {
+            let w: Vec<&str> = line.split(' ').collect();
+            if w[0] == "chunk" {
+                chunks.push((
+                    w[1].parse().unwrap(),
+                    w[2].parse().unwrap(),
+                    w[3].parse().unwrap(),
+                    Vec::new(),
+                ));
+            } else {
+                chunks.last_mut().unwrap().3.push(line);
+            }
+        }
+        let mut generators: HashMap<i64, Generator> = HashMap::new();
+        let (mut checked, mut wrong) = (0, Vec::new());
+        for (seed, cx, cz, lines) in chunks {
+            let generator = generators
+                .entry(seed)
+                .or_insert_with(|| Generator::new(seed));
+            generator.generate_carved(&mut Scratch::default(), cx, cz, |chunk, carving| {
+                for line in lines {
+                    let w: Vec<&str> = line.split(' ').collect();
+                    let n = |i: usize| w[i].parse::<i32>().unwrap();
+                    let ours = match w[0] {
+                        "carve" => {
+                            let air = state(w[5]).unwrap();
+                            for y in (n(3) - n(4) + 1..=n(3)).rev() {
+                                chunk.set_block(n(1), y, n(2), air);
+                            }
+                            continue;
+                        }
+                        "open" => carving.opened(n(1), n(2), n(3)),
+                        "top" => carving.top_material(chunk, n(1), n(2), n(3), w[4] == "true"),
+                        _ => unreachable!("{line}"),
+                    };
+                    checked += 1;
+                    let theirs = state(w.last().unwrap());
+                    if ours != theirs {
+                        let name = |s: Option<u16>| {
+                            s.map_or("none", |s| patinamc_data::BlockState(s).block().name())
+                        };
+                        wrong.push(format!("{seed} {cx} {cz} {line}: ours {}", name(ours)));
+                    }
+                }
+            });
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} of {checked} wrong:\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(30)].join("\n")
+        );
     }
 
     /// For working things out: prints one column, vanilla's filled and

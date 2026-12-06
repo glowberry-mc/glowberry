@@ -128,6 +128,7 @@ public final class Harness {
             density(out);
             volumes(out);
             chunks(out, pickChunks());
+            carving(out);
          }
          case "random" -> random(out);
          case "noise" -> noise(out);
@@ -136,6 +137,7 @@ public final class Harness {
          case "volumes" -> volumes(out);
          case "chunks" -> chunks(out, pickChunks());
          case "wide" -> chunks(out, widePicks());
+         case "carving" -> carving(out);
          case "chunk" -> chunks(out, List.of(new Pick(Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), "adhoc")));
          case "point" -> {
             RandomState state = randomState(Long.parseLong(args[2]));
@@ -500,6 +502,84 @@ public final class Harness {
             index.flush();
          }
       }
+   }
+
+   /**
+    * What carvers get from the terrain stage, on finished chunks: the aquifer's answer at density zero for
+    * scattered blocks, then, after some columns are dug down from the top, the material rules' top block for
+    * scattered blocks near the surface, under fluid or not.
+    */
+   static void carving(final Path out) throws Exception {
+      List<Pick> picks = new ArrayList<>();
+      for (long seed : new long[]{0L, -4172144997902289642L}) {
+         picks.add(new Pick(seed, 0, 0, "fixed"));
+         picks.add(new Pick(seed, -13, 22, "fixed"));
+      }
+      picks.addAll(biomePicks(42L));
+      Method topMaterial = state0().surfaceSystem().getClass().getMethod("topMaterial",
+         net.minecraft.world.level.levelgen.material.rule.MaterialRule.class, RandomState.class, WorldGenerationContext.class,
+         java.util.function.Function.class, ChunkAccess.class, net.minecraft.world.level.levelgen.densityfunction.DensitySamplerSet.class,
+         BlockPos.class, boolean.class);
+      Map<Long, RandomState> states = new HashMap<>();
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("carving.txt")))) {
+         for (Pick pick : picks) {
+            RandomState state = states.computeIfAbsent(pick.seed(), Harness::randomState);
+            Map<Long, ProtoChunk> region = new HashMap<>();
+            for (int dz = -1; dz <= 1; dz++) {
+               for (int dx = -1; dx <= 1; dx++) {
+                  ChunkPos pos = new ChunkPos(pick.x() + dx, pick.z() + dz);
+                  region.put(pos.pack(), biomeChunk(state, pos));
+               }
+            }
+            ProtoChunk chunk = region.get(ChunkPos.pack(pick.x(), pick.z()));
+            BiomeResolver regionBiomes = (qx, qy, qz) -> region.get(ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiome(qx, qy, qz);
+            BiomeManager biomeManager = new BiomeManager(regionBiomes, BiomeManager.obfuscateSeed(pick.seed()));
+            Set<Holder<Biome>> possibleBiomes = new HashSet<>();
+            for (ProtoChunk c : region.values()) c.collectBiomesInPalette(possibleBiomes);
+            int minX = chunk.getPos().getMinBlockX(), minZ = chunk.getPos().getMinBlockZ();
+            DensityVolume volume = new DensityVolume(16, 384, 16, minX, -64, minZ);
+            try (NoiseChunk noiseChunk = new NoiseChunk(state, null, settings.value(), fluidPicker(), Blender.empty(), volume)) {
+               doFill.invoke(generator, noiseChunk, chunk);
+               WorldGenerationContext context = new WorldGenerationContext(generator, chunk.getHeightAccessorForGeneration());
+               var rule = settings.value().materialRule().value();
+               state.surfaceSystem().buildSurface(state, biomeManager, context, chunk, noiseChunk, rule, possibleBiomes);
+               w.println("chunk " + pick.seed() + " " + pick.x() + " " + pick.z() + " " + pick.tag());
+               java.util.Random random = new java.util.Random(pick.seed() * 31 + pick.x() * 7919L + pick.z());
+               for (int i = 0; i < 150; i++) {
+                  int x = minX + random.nextInt(16), y = random.nextInt(384) - 64, z = minZ + random.nextInt(16);
+                  BlockState b = noiseChunk.aquifer().computeSubstance(x, y, z, 0.0);
+                  w.println("open " + x + " " + y + " " + z + " : " + (b == null ? "solid" : name(b)));
+               }
+               BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+               for (int i = 0; i < 40; i++) {
+                  int lx = random.nextInt(16), lz = random.nextInt(16), depth = 1 + random.nextInt(12);
+                  BlockState air = random.nextInt(3) == 0 ? Blocks.CAVE_AIR.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                  int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz);
+                  for (int y = top; y > top - depth; y--) chunk.setBlockState(pos.set(minX + lx, y, minZ + lz), air);
+                  w.println("carve " + lx + " " + lz + " " + top + " " + depth + " " + name(air));
+               }
+               for (int i = 0; i < 300; i++) {
+                  int lx = random.nextInt(16), lz = random.nextInt(16);
+                  int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz);
+                  int y = random.nextInt(5) == 0 ? random.nextInt(384) - 64 : top - 8 + random.nextInt(10);
+                  boolean under = random.nextBoolean();
+                  @SuppressWarnings("unchecked")
+                  java.util.Optional<BlockState> found = (java.util.Optional<BlockState>)topMaterial.invoke(state.surfaceSystem(), rule, state, context,
+                     (java.util.function.Function<BlockPos, Holder<Biome>>)biomeManager::getBiome, chunk, noiseChunk.cachingSamplers(),
+                     new BlockPos(minX + lx, y, minZ + lz), under);
+                  w.println("top " + (minX + lx) + " " + y + " " + (minZ + lz) + " " + under + " : " + found.map(Harness::name).orElse("none"));
+               }
+            }
+         }
+      }
+   }
+
+   static String name(final BlockState b) {
+      return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b.getBlock()).toString();
+   }
+
+   static RandomState state0() {
+      return randomState(0L);
    }
 
    /** The fluid picker vanilla's own generator built for these settings, read from it reflectively. */

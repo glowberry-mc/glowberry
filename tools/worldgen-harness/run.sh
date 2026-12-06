@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: run.sh <output directory> [all|random|noise|temperature|density|volumes|chunks|wide
+# Usage: run.sh <output directory> [all|random|noise|temperature|density|volumes|chunks|wide|carving
 #        |chunk <seed> <x> <z>|point <seed> <function> <x> <y> <z>]
 set -euo pipefail
 here="$(dirname "$0")"

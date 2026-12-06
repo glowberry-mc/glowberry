@@ -15,4 +15,4 @@ mod temperature;
 #[cfg(test)]
 mod test_util;
 
-pub use generator::{Chunk, Generator, Scratch, Section};
+pub use generator::{Carving, Chunk, Generator, Scratch, Section};
