@@ -52,6 +52,13 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * rtree                           the parameter list's search tree, depth first: "sub N" per
  *                                 node with its child count, "leaf I" per entry by list index
  * trace T H C E D W               which tree nodes a fresh-thread search measures, in order
+ * fluid X Y Z                     the fluid status vanilla's generator gives a block outside aquifers
+ * aq CX CZ X Y Z DENSITY          the aquifer of chunk CX CZ's answer for a block given its density:
+ *                                 the block, or "solid", and "update" if it schedules a fluid tick
+ * aqcall CX CZ NAME ARGS...       calls one of that aquifer's own methods by name with int, double
+ *                                 or fluid status ("LEVEL:BLOCK") arguments, as a black box
+ * aqfield CX CZ NAME              one of its fields, arrays printed in full
+ * aqrand CX CZ X Y Z              the first long of its positional random at a block
  * </pre>
  */
 public final class Probe {
@@ -62,6 +69,8 @@ public final class Probe {
    static HolderLookup.RegistryLookup<NormalNoise> noises;
    static Climate.ParameterList<Holder<Biome>> parameters;
    static final Map<String, DensityFunction> parsed = new HashMap<>();
+   static net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator generator;
+   static final Map<Long, net.minecraft.world.level.levelgen.NoiseChunk> noiseChunks = new HashMap<>();
 
    public static void main(final String[] args) throws Exception {
       SharedConstants.tryDetectVersion();
@@ -78,6 +87,9 @@ public final class Probe {
       @SuppressWarnings("unchecked")
       Climate.ParameterList<Holder<Biome>> list = (Climate.ParameterList<Holder<Biome>>)m.invoke(source);
       parameters = list;
+      generator = new net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator(
+         source, registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD)
+      );
       state = RandomState.create(noises, 0L, settings);
 
       PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false);
@@ -98,7 +110,76 @@ public final class Probe {
       switch (a[0]) {
          case "state" -> {
             state = RandomState.create(noises, Long.parseLong(a[1]), settings);
+            noiseChunks.clear();
             return "ok";
+         }
+         case "fluid" -> {
+            net.minecraft.world.level.levelgen.Aquifer.FluidStatus status =
+               fluidPicker().computeFluid(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]));
+            return status.fluidLevel() + " " + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(status.fluidType().getBlock());
+         }
+         case "aq" -> {
+            int cx = Integer.parseInt(a[1]), cz = Integer.parseInt(a[2]);
+            net.minecraft.world.level.levelgen.NoiseChunk chunk = noiseChunks.computeIfAbsent(
+               net.minecraft.world.level.ChunkPos.pack(cx, cz),
+               k -> {
+                  try {
+                     return new net.minecraft.world.level.levelgen.NoiseChunk(
+                        state, null, settings, fluidPicker(), net.minecraft.world.level.levelgen.blending.Blender.empty(),
+                        new DensityVolume(16, 384, 16, cx * 16, -64, cz * 16)
+                     );
+                  } catch (Exception e) {
+                     throw new RuntimeException(e);
+                  }
+               }
+            );
+            net.minecraft.world.level.levelgen.Aquifer aquifer = chunk.aquifer();
+            if (a.length == 4) return "ok";
+            net.minecraft.world.level.block.state.BlockState block =
+               aquifer.computeSubstance(Integer.parseInt(a[3]), Integer.parseInt(a[4]), Integer.parseInt(a[5]), Double.parseDouble(a[6]));
+            String name = block == null ? "solid" : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block.getBlock()).getPath();
+            return name + (aquifer.shouldScheduleFluidUpdate() ? " update" : "");
+         }
+         case "aqcall", "aqfield", "aqrand" -> {
+            answer(new String[] {"aq", a[1], a[2], "x"});
+            Object aquifer = noiseChunks.get(net.minecraft.world.level.ChunkPos.pack(Integer.parseInt(a[1]), Integer.parseInt(a[2]))).aquifer();
+            Class<?> type = aquifer.getClass();
+            if (a[0].equals("aqfield")) {
+               java.lang.reflect.Field field = type.getDeclaredField(a[3]);
+               field.setAccessible(true);
+               return show(field.get(aquifer));
+            }
+            if (a[0].equals("aqrand")) {
+               java.lang.reflect.Field field = type.getDeclaredField("positionalRandomFactory");
+               field.setAccessible(true);
+               return Long.toString(((net.minecraft.world.level.levelgen.PositionalRandomFactory)field.get(aquifer))
+                  .at(Integer.parseInt(a[3]), Integer.parseInt(a[4]), Integer.parseInt(a[5])).nextLong());
+            }
+            for (java.lang.reflect.Method m : type.getDeclaredMethods()) {
+               if (!m.getName().equals(a[3]) || m.getParameterCount() != a.length - 4) continue;
+               Class<?>[] params = m.getParameterTypes();
+               Object[] args = new Object[params.length];
+               for (int i = 0; i < params.length; i++) {
+                  String v = a[4 + i];
+                  if (params[i] == int.class) args[i] = Integer.parseInt(v);
+                  else if (params[i] == double.class) args[i] = Double.parseDouble(v);
+                  else if (params[i] == org.apache.commons.lang3.mutable.MutableDouble.class) args[i] = new org.apache.commons.lang3.mutable.MutableDouble(v.equals("nan") ? Double.NaN : Double.parseDouble(v));
+                  else if (params[i] == net.minecraft.world.level.levelgen.Aquifer.FluidStatus.class) {
+                     String[] parts = v.split(":", 2);
+                     args[i] = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(
+                        Integer.parseInt(parts[0]),
+                        net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(Identifier.parse(parts[1])).defaultBlockState()
+                     );
+                  } else throw new IllegalArgumentException("argument type " + params[i]);
+               }
+               m.setAccessible(true);
+               Object[] holders = args;
+               Object result = m.invoke(java.lang.reflect.Modifier.isStatic(m.getModifiers()) ? null : aquifer, args);
+               StringBuilder sb = new StringBuilder(show(result));
+               for (Object h : holders) if (h instanceof org.apache.commons.lang3.mutable.MutableDouble d) sb.append(" holder ").append(dd(d.doubleValue()));
+               return sb.toString();
+            }
+            throw new IllegalArgumentException("no method " + a[3]);
          }
          case "noise" -> {
             Noise n = state.getOrCreateNoise(ResourceKey.create(Registries.NOISE, Identifier.parse(a[1])));
@@ -176,6 +257,31 @@ public final class Probe {
          }
          default -> throw new IllegalArgumentException(a[0]);
       }
+   }
+
+   static String show(final Object v) {
+      if (v == null) return "null";
+      if (v instanceof net.minecraft.world.level.levelgen.Aquifer.FluidStatus st)
+         return st.fluidLevel() + ":" + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.fluidType().getBlock()).getPath();
+      if (v instanceof long[] l) return java.util.Arrays.toString(l);
+      if (v instanceof int[] i) return java.util.Arrays.toString(i);
+      if (v instanceof Object[] o) {
+         StringBuilder sb = new StringBuilder("[");
+         for (Object x : o) sb.append(show(x)).append(", ");
+         return sb.append("]").toString();
+      }
+      if (v instanceof Double d) return dd(d);
+      return v.toString();
+   }
+
+   /** The fluid picker vanilla's own generator built, read from it reflectively. */
+   static net.minecraft.world.level.levelgen.Aquifer.FluidPicker fluidPicker() throws Exception {
+      java.lang.reflect.Field field = net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator.class.getDeclaredField("globalFluidPicker");
+      field.setAccessible(true);
+      @SuppressWarnings("unchecked")
+      java.util.function.Supplier<net.minecraft.world.level.levelgen.Aquifer.FluidPicker> picker =
+         (java.util.function.Supplier<net.minecraft.world.level.levelgen.Aquifer.FluidPicker>)field.get(generator);
+      return picker.get();
    }
 
    static String biome(final String[] a) {
@@ -284,5 +390,10 @@ public final class Probe {
 
    static String f(final float v) {
       return Integer.toHexString(Float.floatToRawIntBits(v));
+   }
+
+   /** A double as its value and its bits. */
+   static String dd(final double v) {
+      return v + "/" + Long.toHexString(Double.doubleToRawLongBits(v));
    }
 }

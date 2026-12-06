@@ -23,12 +23,93 @@ use crate::{
 pub type NodeId = u32;
 
 /// Which of vanilla's two sampling paths to reproduce.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
+#[derive(Clone, Copy)]
+pub enum Mode<'a> {
     /// One block at a time.
     Point,
     /// A volume at once.
     Volume,
+    /// A volume at once, within a chunk whose `interpolated` corners are
+    /// already worked out.
+    Chunk(&'a Lattices),
+}
+
+impl Mode<'_> {
+    fn is_volume(self) -> bool {
+        !matches!(self, Mode::Point)
+    }
+}
+
+/// The corner values of a chunk's `interpolated` functions, so each corner
+/// is worked out once rather than once per block.
+pub struct Lattices {
+    /// The chunk's lowest block x and z.
+    origin: [i32; 2],
+    /// The `interpolated` nodes covered, in slot order.
+    nodes: Vec<NodeId>,
+    /// Per node, the corners in `(z * 5 + x) * 49 + y` order.
+    values: Vec<f32>,
+}
+
+impl Lattices {
+    const XZ: usize = 16 / 4 + 1;
+    const Y: usize = 384 / 8 + 1;
+    const SIZE: usize = Self::XZ * Self::XZ * Self::Y;
+
+    /// Works out the corners of every 4 by 8 `interpolated` node `roots`
+    /// reach, for the chunk at `chunk_x`, `chunk_z`.
+    pub fn new(graph: &Graph, roots: &[NodeId], chunk_x: i32, chunk_z: i32) -> Self {
+        let mut nodes = Vec::new();
+        let mut seen = vec![false; graph.nodes.len()];
+        let mut stack = roots.to_vec();
+        while let Some(id) = stack.pop() {
+            if std::mem::replace(&mut seen[id as usize], true) {
+                continue;
+            }
+            let node = &graph.nodes[id as usize];
+            if let Node::Interpolated {
+                cell_xz: 4,
+                cell_y: 8,
+                ..
+            } = node
+            {
+                nodes.push(id);
+            }
+            node.for_each_child(|c| stack.push(c));
+        }
+        nodes.sort_unstable();
+        let origin = [chunk_x * 16, chunk_z * 16];
+        let mut values = Vec::with_capacity(nodes.len() * Self::SIZE);
+        for &id in &nodes {
+            let Node::Interpolated { input, .. } = graph.nodes[id as usize] else {
+                unreachable!()
+            };
+            for z in 0..Self::XZ as i32 {
+                for x in 0..Self::XZ as i32 {
+                    for y in 0..Self::Y as i32 {
+                        let p = [origin[0] + x * 4, -64 + y * 8, origin[1] + z * 4];
+                        values.push(graph.sample(input, p, Mode::Volume));
+                    }
+                }
+            }
+        }
+        Self {
+            origin,
+            nodes,
+            values,
+        }
+    }
+
+    /// The corner of node `id` at block `p`, which must be a corner in the
+    /// chunk, if this covers it.
+    #[inline]
+    fn corner(&self, id: NodeId, p: [i32; 3]) -> Option<f32> {
+        let slot = self.nodes.iter().position(|&n| n == id)?;
+        let x = ((p[0] - self.origin[0]) / 4) as usize;
+        let z = ((p[2] - self.origin[1]) / 4) as usize;
+        let y = ((p[1] + 64) / 8) as usize;
+        Some(self.values[slot * Self::SIZE + (z * Self::XZ + x) * Self::Y + y])
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +299,62 @@ pub enum Node {
         lower: i32,
         cell: i32,
     },
+}
+
+impl Node {
+    /// Calls `f` with each node this one reads.
+    pub fn for_each_child(&self, mut f: impl FnMut(NodeId)) {
+        match self {
+            Node::Constant(_)
+            | Node::Gradient(_)
+            | Node::ShiftA(_)
+            | Node::ShiftB(_)
+            | Node::Blended(_) => {}
+            Node::Noise { shift, .. } => shift.iter().flatten().for_each(|&c| f(c)),
+            Node::Binary(_, a, b) => {
+                f(*a);
+                f(*b);
+            }
+            Node::MulConst(a, _)
+            | Node::Unary(_, a)
+            | Node::Clamp(a, _, _)
+            | Node::Cache(a)
+            | Node::Interpolated { input: a, .. } => f(*a),
+            Node::Lerp {
+                alpha,
+                first,
+                second,
+            } => [alpha, first, second].into_iter().for_each(|&c| f(c)),
+            Node::RangeChoice {
+                input,
+                inside,
+                outside,
+                ..
+            } => [input, inside, outside].into_iter().for_each(|&c| f(c)),
+            Node::IntervalSelect {
+                input, functions, ..
+            } => {
+                f(*input);
+                functions.iter().for_each(|&c| f(c));
+            }
+            Node::Spline(spline) => spline.for_each_input(&mut f),
+            Node::FindTopSurface { density, upper, .. } => {
+                f(*density);
+                f(*upper);
+            }
+        }
+    }
+}
+
+impl Spline {
+    fn for_each_input(&self, f: &mut impl FnMut(NodeId)) {
+        f(self.coordinate);
+        for v in &self.values {
+            if let SplineValue::Spline(s) = v {
+                s.for_each_input(f);
+            }
+        }
+    }
 }
 
 /// Every density function a generator needs, with its noises built for
@@ -591,7 +728,7 @@ impl Graph {
                 y_scale,
                 shift,
             } => {
-                if shift.is_none() && mode == Mode::Volume {
+                if shift.is_none() && mode.is_volume() {
                     return self.noises[*noise as usize].sample_scaled(p, *xz_scale, *y_scale);
                 }
                 let (mut nx, ny, mut nz) = (
@@ -665,7 +802,7 @@ impl Graph {
                 input,
                 cell_xz,
                 cell_y,
-            } => self.interpolate(*input, p, *cell_xz, *cell_y, mode),
+            } => self.interpolate(id, *input, p, *cell_xz, *cell_y, mode),
             Node::Cache(a) => self.sample(*a, p, mode),
             Node::FindTopSurface {
                 density,
@@ -724,6 +861,7 @@ impl Graph {
     /// gives) of the rise each step.
     fn interpolate(
         &self,
+        id: NodeId,
         input: NodeId,
         p: [i32; 3],
         cell_xz: i32,
@@ -737,11 +875,12 @@ impl Graph {
             z.div_euclid(cell_xz) * cell_xz,
         );
         let corner = |i: i32, j: i32, k: i32| {
-            self.sample(
-                input,
-                [x0 + i * cell_xz, y0 + j * cell_y, z0 + k * cell_xz],
-                mode,
-            )
+            let c = [x0 + i * cell_xz, y0 + j * cell_y, z0 + k * cell_xz];
+            match mode {
+                Mode::Chunk(lattices) => lattices.corner(id, c),
+                _ => None,
+            }
+            .unwrap_or_else(|| self.sample(input, c, mode))
         };
         let lerp = crate::noise::lerp;
         let tx = (x - x0) as f32 / cell_xz as f32;
@@ -753,7 +892,7 @@ impl Graph {
                 let along_y = |k| lerp(ty, along_x(0, k), along_x(1, k));
                 lerp(tz, along_y(0), along_y(1))
             }
-            Mode::Volume => {
+            Mode::Volume | Mode::Chunk(_) => {
                 let layer = |j| {
                     let along_z = |i| lerp(tz, corner(i, j, 0), corner(i, j, 1));
                     lerp(tx, along_z(0), along_z(1))

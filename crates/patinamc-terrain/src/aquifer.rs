@@ -1,0 +1,353 @@
+//! Aquifers: which open blocks underground hold water, lava or air.
+//!
+//! Worked out clean room from the Minecraft Wiki's description and from
+//! vanilla treated as a black box through `tools/worldgen-harness`.
+//!
+//! The world is cut into cells 16 blocks wide and 12 high, each with a
+//! centre at a random spot inside it. Every centre gets a fluid level and
+//! kind from the noises and the surface around it. An open block takes the
+//! fluid of its nearest centre, and where two centres are close to
+//! equidistant and disagree, a "pressure" can wall the block in stone.
+
+use crate::{
+    density::{Graph, Mode, NodeId},
+    generator::{HEIGHT, MIN_Y},
+};
+
+/// The level of a centre with no fluid at all.
+const DRY: i32 = -32512;
+/// Below this, the world outside aquifers is a sea of lava.
+const LAVA_LEVEL: i32 = -54;
+
+/// Cell sizes, and how far each block's grid is shifted from the world's.
+const CELL_XZ: i32 = 16;
+const CELL_Y: i32 = 12;
+const SHIFT_XZ: i32 = 5;
+const SHIFT_Y: i32 = 1;
+
+/// The chunks, relative to a centre, whose surface height its fluid
+/// depends on. The centre's own chunk comes first.
+const SURFACE_CHUNKS: [[i32; 2]; 13] = [
+    [0, 0],
+    [-2, -1],
+    [-1, -1],
+    [0, -1],
+    [1, -1],
+    [-3, 0],
+    [-2, 0],
+    [-1, 0],
+    [1, 0],
+    [-2, 1],
+    [-1, 1],
+    [0, 1],
+    [1, 1],
+];
+
+/// What an open block holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Substance {
+    Air,
+    /// The dimension's default fluid: water in the overworld.
+    Fluid,
+    Lava,
+    /// A barrier between aquifers: the default block.
+    Solid,
+}
+
+/// A body of fluid: everything below `level` is the fluid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fluid {
+    level: i32,
+    lava: bool,
+}
+
+impl Fluid {
+    fn at(self, y: i32) -> Substance {
+        match (y < self.level, self.lava) {
+            (false, _) => Substance::Air,
+            (true, false) => Substance::Fluid,
+            (true, true) => Substance::Lava,
+        }
+    }
+}
+
+/// The density functions an aquifer reads, from the noise settings.
+pub struct AquiferFunctions {
+    pub barrier: NodeId,
+    pub floodedness: NodeId,
+    pub spread: NodeId,
+    pub lava: NodeId,
+    pub exclusion: NodeId,
+    pub surface: NodeId,
+}
+
+/// One chunk's aquifer, remembering the centres it has worked out.
+    graph: &'a Graph,
+    functions: &'a AquiferFunctions,
+    sea_level: i32,
+    /// The lowest cell this chunk can reach, and how many there are in x and z.
+    min: [i32; 3],
+    size: [usize; 2],
+    /// Per cell, the centre and its fluid once worked out.
+    cells: Vec<Option<([i32; 3], Option<Fluid>)>>,
+    /// Surface heights by quart column.
+    surfaces: Vec<((i32, i32), i32)>,
+}
+
+    pub fn new(
+        graph: &'a Graph,
+        functions: &'a AquiferFunctions,
+        sea_level: i32,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) -> Self {
+        let grid = |v: i32, shift: i32, cell: i32| (v - shift).div_euclid(cell);
+        let min = [
+            grid(chunk_x * 16, SHIFT_XZ, CELL_XZ),
+            grid(MIN_Y, -SHIFT_Y, CELL_Y) - 1,
+            grid(chunk_z * 16, SHIFT_XZ, CELL_XZ),
+        ];
+        let max = [
+            grid(chunk_x * 16 + 15, SHIFT_XZ, CELL_XZ) + 1,
+            grid(MIN_Y + HEIGHT - 1, -SHIFT_Y, CELL_Y) + 1,
+            grid(chunk_z * 16 + 15, SHIFT_XZ, CELL_XZ) + 1,
+        ];
+        let size = [
+            (max[0] - min[0] + 1) as usize,
+            (max[2] - min[2] + 1) as usize,
+        ];
+        let count = size[0] * size[1] * (max[1] - min[1] + 1) as usize;
+        Self {
+            graph,
+            functions,
+            random,
+            sea_level,
+            min,
+            size,
+            cells: vec![None; count],
+            surfaces: Vec::new(),
+        }
+    }
+
+
+    fn sample(&self, id: NodeId, p: [i32; 3]) -> f32 {
+        self.graph.sample(id, p, Mode::Point)
+    }
+
+    /// What the block at `p` holds, given its terrain density.
+    pub fn substance(&mut self, p: [i32; 3], density: f32) -> Substance {
+        if density > 0.0 {
+            return Substance::Solid;
+        }
+        let [x, y, z] = p;
+        if y < LAVA_LEVEL.min(self.sea_level) {
+        }
+        // The three nearest of the twelve centres around the block. On a
+        // tie the later cell, in x then y then z order, counts as nearer.
+        let mut nearest = [(i64::MAX, 0usize); 3];
+        let base = [
+            (x - SHIFT_XZ).div_euclid(CELL_XZ),
+            (y + SHIFT_Y).div_euclid(CELL_Y) - 1,
+            (z - SHIFT_XZ).div_euclid(CELL_XZ),
+        ];
+        for gx in base[0]..base[0] + 2 {
+            for gy in base[1]..base[1] + 3 {
+                for gz in base[2]..base[2] + 2 {
+                    let index = self.index([gx, gy, gz]);
+                    let c = self.centre(index, [gx, gy, gz]);
+                    let d = [c[0] - x, c[1] - y, c[2] - z]
+                        .map(|v| i64::from(v) * i64::from(v))
+                        .iter()
+                        .sum::<i64>();
+                    let at = nearest.iter().position(|&(n, _)| d <= n);
+                    if let Some(at) = at {
+                        nearest.copy_within(at..2, at + 1);
+                        nearest[at] = (d, index);
+                    }
+                }
+            }
+        }
+        let [(d1, c1), (d2, c2), (d3, c3)] = nearest;
+        let first = self.fluid(c1);
+        let similar12 = similarity(d1, d2);
+        if similar12 > 0.0 {
+            let mut barrier = None;
+            let density = f64::from(density);
+            let second = self.fluid(c2);
+            let mut walled = |this: &mut Self, a: Fluid, b: Fluid, weight: f64| {
+                let pressure = this.pressure(p, &mut barrier, a, b);
+                density + weight * pressure > 0.0
+            };
+            if walled(self, first, second, similar12) {
+                return Substance::Solid;
+            }
+            let third = self.fluid(c3);
+            let similar13 = similarity(d1, d3);
+            if similar13 > 0.0 && walled(self, first, third, similar12 * similar13) {
+                return Substance::Solid;
+            }
+            let similar23 = similarity(d2, d3);
+            if similar23 > 0.0 && walled(self, second, third, similar12 * similar23) {
+                return Substance::Solid;
+            }
+        }
+        first.at(y)
+    }
+
+    fn index(&self, [gx, gy, gz]: [i32; 3]) -> usize {
+        let x = (gx - self.min[0]) as usize;
+        let y = (gy - self.min[1]) as usize;
+        let z = (gz - self.min[2]) as usize;
+        (y * self.size[1] + z) * self.size[0] + x
+    }
+
+    fn centre(&mut self, index: usize, [gx, gy, gz]: [i32; 3]) -> [i32; 3] {
+        if let Some((c, _)) = self.cells[index] {
+            return c;
+        }
+        let mut r = self.random.at(gx, gy, gz);
+        let c = [
+            gx * CELL_XZ + r.next_int_below(10),
+            gy * CELL_Y + r.next_int_below(9),
+            gz * CELL_XZ + r.next_int_below(10),
+        ];
+        self.cells[index] = Some((c, None));
+        c
+    }
+
+    fn fluid(&mut self, index: usize) -> Fluid {
+        let (c, fluid) = self.cells[index].expect("centre worked out first");
+        fluid.unwrap_or_else(|| {
+            let fluid = self.centre_fluid(c);
+            self.cells[index] = Some((c, Some(fluid)));
+            fluid
+        })
+    }
+
+    /// The surface height used for the quart column holding `x`, `z`.
+    fn surface(&mut self, x: i32, z: i32) -> i32 {
+        let key = (x & !3, z & !3);
+        if let Some(&(_, s)) = self.surfaces.iter().find(|(k, _)| *k == key) {
+            return s;
+        }
+        let s = self.sample(self.functions.surface, [key.0, 0, key.1]) as i32;
+        self.surfaces.push((key, s));
+        s
+    }
+
+    /// The fluid of the centre at `c`.
+    fn centre_fluid(&mut self, [x, y, z]: [i32; 3]) -> Fluid {
+        let mut lowest = i32::MAX;
+        let mut own = 0;
+        for (i, [dx, dz]) in SURFACE_CHUNKS.into_iter().enumerate() {
+            let surface = self.surface(x + dx * 16, z + dz * 16) + 8;
+            if i == 0 {
+                own = surface;
+                // The whole cell is above ground.
+                if y - 12 > surface {
+                    return global;
+                }
+            }
+            // The cell reaches up into the sea.
+            if surface < self.sea_level && y + 12 > surface {
+                return global;
+            }
+            lowest = lowest.min(surface);
+        }
+        let dry = Fluid {
+            level: DRY,
+            lava: global.lava,
+        };
+        if self.sample(self.functions.exclusion, [x, y, z]) > 0.0 {
+            return dry;
+        }
+        // Under the sea floor, cells flood easily; deep down or inland,
+        // rarely.
+        let depth = if own >= self.sea_level {
+            1.0
+        } else {
+            (f64::from(lowest - y) / 64.0).clamp(0.0, 1.0)
+        };
+        let flood = f64::from(
+            self.sample(self.functions.floodedness, [x, y, z])
+                .clamp(-1.0, 1.0),
+        );
+        if flood > lerp(depth, -0.3, 0.8) {
+            return global;
+        }
+        if flood <= lerp(depth, -0.8, 0.4) {
+            return dry;
+        }
+        // Partly flooded: a level near the middle of this 40 block band.
+        let band = y.div_euclid(40);
+        let spread = self.sample(
+            self.functions.spread,
+            [x.div_euclid(16), band, z.div_euclid(16)],
+        );
+        let offset = (f64::from(spread) * 10.0 / 3.0).floor() as i32 * 3;
+        let level = (band * 40 + 20 + offset).min(lowest - 8);
+        let lava = global.lava
+            || (level <= -10
+                && self
+                    .sample(
+                        self.functions.lava,
+                        [x.div_euclid(64), band, z.div_euclid(64)],
+                    )
+                    .abs()
+                    > 0.3);
+        Fluid { level, lava }
+    }
+
+    /// How strongly the block at `p` is walled off between two bodies of
+    /// fluid: positive between their levels, falling away above and below.
+    /// `barrier` holds the barrier noise once sampled.
+    fn pressure(&self, p: [i32; 3], barrier: &mut Option<f64>, a: Fluid, b: Fluid) -> f64 {
+        let y = p[1];
+        let (at_a, at_b) = (a.at(y), b.at(y));
+        // Water never touches lava.
+        if matches!(
+            (at_a, at_b),
+            (Substance::Fluid, Substance::Lava) | (Substance::Lava, Substance::Fluid)
+        ) {
+            return 2.0;
+        }
+        if a.level == b.level {
+            return 0.0;
+        }
+        let middle = f64::from(a.level + b.level) / 2.0;
+        let half_gap = f64::from((a.level - b.level).abs()) / 2.0;
+        let above = f64::from(y) + 0.5 - middle;
+        let inside = half_gap - above.abs();
+        let base = if above > 0.0 {
+            if inside > 0.0 {
+                inside / 1.5
+            } else {
+                inside / 2.5
+            }
+        } else {
+            let lifted = 3.0 + inside;
+            if lifted > 0.0 {
+                lifted / 3.0
+            } else {
+                lifted / 10.0
+            }
+        };
+        if base > -2.0 && base < 2.0 {
+            let noise =
+                *barrier.get_or_insert_with(|| f64::from(self.sample(self.functions.barrier, p)));
+            2.0 * (base + noise)
+        } else {
+            2.0 * base
+        }
+    }
+}
+
+/// How close to equidistant two squared distances are: 1 when equal, 0 or
+/// below once they differ by 25 or more.
+fn similarity(nearer: i64, further: i64) -> f64 {
+    1.0 - (further - nearer) as f64 / 25.0
+}
+
+fn lerp(t: f64, a: f64, b: f64) -> f64 {
+    a + t * (b - a)
+}

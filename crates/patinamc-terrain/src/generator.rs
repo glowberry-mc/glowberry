@@ -3,8 +3,7 @@
 use serde_json::Value;
 
 use crate::{
-    density::{Builder, Graph, Mode, NodeId},
-    random::Xoroshiro,
+    density::{Builder, Graph, Lattices, Mode, NodeId},
 };
 
 /// The overworld's height: 384 blocks from y -64.
@@ -38,6 +37,29 @@ impl Chunk {
 /// The router functions the climate comes from, in climate order.
 struct Router {
     climate: [NodeId; 6],
+    final_density: NodeId,
+    aquifer: AquiferFunctions,
+}
+
+/// Block state ids the fill places.
+    default_block: u16,
+    default_fluid: u16,
+    lava: u16,
+}
+
+    fn of(settings: &Value) -> Self {
+        let state = |name: &str| {
+            patinamc_data::BlockId::from_name(name)
+                .unwrap_or_else(|| panic!("unknown block {name}"))
+                .default_state()
+                .id()
+        };
+        Self {
+            default_block: state(settings["default_block"].as_str().unwrap()),
+            default_fluid: state(settings["default_fluid"].as_str().unwrap()),
+            lava: state("minecraft:lava"),
+        }
+    }
 }
 
 /// Generates vanilla overworld terrain for one seed. Immutable once built,
@@ -45,6 +67,8 @@ struct Router {
 pub struct Generator {
     graph: Graph,
     router: Router,
+    sea_level: i32,
+    /// Where each aquifer cell's centre comes from.
     biomes: &'static BiomeSearch,
     /// Biome registry ids by index into [`climate::NAMES`].
     biome_ids: Box<[u16]>,
@@ -62,6 +86,7 @@ impl Generator {
         let mut builder = Builder::new(
             blob["density_function"].as_object().unwrap(),
             blob["noise"].as_object().unwrap(),
+            random,
         );
         let router = &settings["noise_router"];
         let mut function = |name: &str| {
@@ -78,6 +103,21 @@ impl Generator {
             "ridges",
         ]
         .map(&mut function);
+        let final_density = function("final_density");
+        let aquifers = &settings["aquifers"];
+        let mut aquifer_function = |name: &str| {
+            builder
+                .build(&aquifers[name])
+                .unwrap_or_else(|e| panic!("aquifer {name}: {e}"))
+        };
+        let aquifer = AquiferFunctions {
+            barrier: aquifer_function("barrier"),
+            floodedness: aquifer_function("fluid_level_floodedness"),
+            spread: aquifer_function("fluid_level_spread"),
+            lava: aquifer_function("lava"),
+            exclusion: aquifer_function("exclusion"),
+            surface: aquifer_function("surface_level"),
+        };
         let registry = patinamc_data::SyncedRegistry::get("minecraft:worldgen/biome")
             .expect("the biome registry");
         let biome_ids = climate::NAMES
@@ -86,7 +126,12 @@ impl Generator {
             .collect();
         Self {
             graph: builder.finish(),
-            router: Router { climate },
+            router: Router {
+                climate,
+                final_density,
+                aquifer,
+            },
+            sea_level: settings["sea_level"].as_i64().unwrap() as i32,
             biomes: BiomeSearch::get(),
             biome_ids,
         }
@@ -135,6 +180,33 @@ impl Generator {
                 }
             }
         }
+        let lattices = Lattices::new(&self.graph, &[self.router.final_density], chunk_x, chunk_z);
+            &self.graph,
+            &self.router.aquifer,
+            self.aquifer_random,
+            self.sea_level,
+            chunk_x,
+            chunk_z,
+        );
+        for (index, section) in sections.iter_mut().enumerate() {
+            for (i, block) in section.blocks.iter_mut().enumerate() {
+                let (x, z, y) = (i & 15, (i >> 4) & 15, i >> 8);
+                let p = [
+                    chunk_x * 16 + x as i32,
+                    MIN_Y + (index * 16 + y) as i32,
+                    chunk_z * 16 + z as i32,
+                ];
+                let density =
+                    self.graph
+                        .sample(self.router.final_density, p, Mode::Chunk(&lattices));
+                *block = match aquifer.substance(p, density) {
+                    Substance::Solid => self.blocks.default_block,
+                    Substance::Air => 0,
+                    Substance::Fluid => self.blocks.default_fluid,
+                    Substance::Lava => self.blocks.lava,
+                };
+            }
+        }
         Chunk { sections }
     }
 }
@@ -145,6 +217,38 @@ mod tests {
 
     use super::*;
     use crate::test_util::ReferenceChunk;
+
+    #[test]
+    fn fill_matches_vanilla() {
+        let mut generators: HashMap<i64, Generator> = HashMap::new();
+        let mut wrong = Vec::new();
+        for reference in ReferenceChunk::all() {
+            let generator = generators
+                .entry(reference.seed)
+                .or_insert_with(|| Generator::new(reference.seed));
+            let chunk = generator.generate(reference.x, reference.z);
+            for y in -64..320 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        let ours = chunk.block(x as i32, y, z as i32);
+                        let theirs = reference.filled(x, y, z);
+                        if ours != theirs {
+                            wrong.push(format!(
+                                "{} {} {} at {x} {y} {z}: ours {ours} theirs {theirs}",
+                                reference.seed, reference.x, reference.z
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} wrong:\n{}",
+            wrong.len(),
+            wrong[..wrong.len().min(20)].join("\n")
+        );
+    }
 
     #[test]
     fn biomes_match_vanilla() {
