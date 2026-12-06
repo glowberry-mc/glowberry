@@ -228,6 +228,20 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
     }
 
     pub fn sample(&self, x: f64, y: f64, z: f64) -> f32 {
+        self.sample_both([x, y, z], [x * STRETCH, y * STRETCH, z * STRETCH])
+    }
+
+    /// The noise at a block scaled by `xz_scale` and `y_scale`, as vanilla's
+    /// volume path computes it: the second layer's stretch is folded into
+    /// the scale before the block coordinate is multiplied, which rounds
+    /// differently from stretching the scaled coordinate.
+    pub fn sample_scaled(&self, [x, y, z]: [i32; 3], xz_scale: f64, y_scale: f64) -> f32 {
+        let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+        let (sxz, sy) = (xz_scale * STRETCH, y_scale * STRETCH);
+        self.sample_both([x * xz_scale, y * y_scale, z * xz_scale], [x * sxz, y * sy, z * sxz])
+    }
+
+    fn sample_both(&self, [x, y, z]: [f64; 3], [sx, sy, sz]: [f64; 3]) -> f32 {
         let mut total = 0.0f32;
         for octave in &self.octaves {
             let f = octave.frequency;
@@ -235,7 +249,6 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
                 .first
                 .sample(wrap(x * f), wrap(y * f), wrap(z * f));
             total += octave.amplitude * a;
-            let (sx, sy, sz) = (x * STRETCH, y * STRETCH, z * STRETCH);
             let b = octave
                 .second
                 .sample(wrap(sx * f), wrap(sy * f), wrap(sz * f));

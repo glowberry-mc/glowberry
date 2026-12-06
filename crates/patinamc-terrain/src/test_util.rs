@@ -15,3 +15,70 @@ pub fn reference(name: &str) -> Option<String> {
     };
     Some(std::fs::read_to_string(dir.join(name)).unwrap())
 }
+
+/// A chunk vanilla generated, from `chunks.txt` and its file.
+pub struct ReferenceChunk {
+    pub seed: i64,
+    pub x: i32,
+    pub z: i32,
+    pub tag: String,
+    values: Vec<u16>,
+    /// Biome names in the order the file numbers them.
+    pub biome_names: std::rc::Rc<Vec<String>>,
+}
+
+impl ReferenceChunk {
+    const BIOMES: usize = 96 * 16;
+    const BLOCKS: usize = 384 * 256;
+
+    /// Every reference chunk, or none when there are no dumps.
+    pub fn all() -> Vec<Self> {
+        let Some(dir) = reference_dir() else {
+            eprintln!("PATINAMC_WORLDGEN_REF unset: no reference chunks");
+            return Vec::new();
+        };
+        let names = std::rc::Rc::new(
+            std::fs::read_to_string(dir.join("biomes.txt"))
+                .unwrap()
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+        );
+        let only = std::env::var("PATINAMC_REF_ONLY").ok();
+        std::fs::read_to_string(dir.join("chunks.txt"))
+            .unwrap()
+            .lines()
+            .filter(|line| only.as_ref().is_none_or(|o| line.contains(o.as_str())))
+            .map(|line| {
+                let w: Vec<&str> = line.split(' ').collect();
+                let bytes = std::fs::read(dir.join(w[6])).unwrap();
+                Self {
+                    seed: w[1].parse().unwrap(),
+                    x: w[2].parse().unwrap(),
+                    z: w[3].parse().unwrap(),
+                    tag: w[4].to_owned(),
+                    values: bytes
+                        .chunks_exact(2)
+                        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+                        .collect(),
+                    biome_names: names.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// The biome name of a quart cell, `qy` counted from the bottom.
+    pub fn biome(&self, qx: usize, qy: usize, qz: usize) -> &str {
+        &self.biome_names[usize::from(self.values[(qy * 4 + qz) * 4 + qx])]
+    }
+
+    /// The block state after terrain filling, before the surface.
+    pub fn filled(&self, x: usize, y: i32, z: usize) -> u16 {
+        self.values[Self::BIOMES + ((y + 64) as usize * 16 + z) * 16 + x]
+    }
+
+    /// The block state after the surface (material) rules.
+    pub fn surface(&self, x: usize, y: i32, z: usize) -> u16 {
+        self.values[Self::BIOMES + Self::BLOCKS + 256 + ((y + 64) as usize * 16 + z) * 16 + x]
+    }
+}

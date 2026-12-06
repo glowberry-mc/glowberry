@@ -5,6 +5,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
@@ -48,6 +49,9 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * climate X Y Z                   the climate sampler (uncached) at X Y Z
  * biome T H C E D W               the overworld parameter list's answer for quantised values
  * biomefresh T H C E D W          the same on a fresh thread
+ * rtree                           the parameter list's search tree, depth first: "sub N" per
+ *                                 node with its child count, "leaf I" per entry by list index
+ * trace T H C E D W               which tree nodes a fresh-thread search measures, in order
  * </pre>
  */
 public final class Probe {
@@ -152,6 +156,24 @@ public final class Probe {
             t.join();
             return result[0];
          }
+         case "rtree" -> {
+            StringBuilder sb = new StringBuilder();
+            dumpTree(treeRoot(), sb);
+            return sb.toString().trim();
+         }
+         case "trace" -> {
+            String[] result = new String[1];
+            Thread t = new Thread(() -> {
+               try {
+                  result[0] = trace(a);
+               } catch (Exception e) {
+                  result[0] = "error " + e;
+               }
+            });
+            t.start();
+            t.join();
+            return result[0];
+         }
          default -> throw new IllegalArgumentException(a[0]);
       }
    }
@@ -161,6 +183,71 @@ public final class Probe {
          Long.parseLong(a[1]), Long.parseLong(a[2]), Long.parseLong(a[3]), Long.parseLong(a[4]), Long.parseLong(a[5]), Long.parseLong(a[6])
       );
       return parameters.findValue(p).unwrapKey().orElseThrow().identifier().toString();
+   }
+
+   static final Map<Object, Integer> nodeIds = new java.util.IdentityHashMap<>();
+
+   static Object treeRoot() throws Exception {
+      java.lang.reflect.Field index = Climate.ParameterList.class.getDeclaredField("index");
+      index.setAccessible(true);
+      Object tree = index.get(parameters);
+      java.lang.reflect.Field root = tree.getClass().getDeclaredField("root");
+      root.setAccessible(true);
+      return root.get(tree);
+   }
+
+   /** Writes the tree depth first; numbers every node in that order for {@link #trace}. */
+   static void dumpTree(final Object node, final StringBuilder sb) throws Exception {
+      nodeIds.putIfAbsent(node, nodeIds.size());
+      if (node.getClass().getSimpleName().equals("Leaf")) {
+         java.lang.reflect.Field space = node.getClass().getSuperclass().getDeclaredField("parameterSpace");
+         space.setAccessible(true);
+         Climate.Parameter[] ps = (Climate.Parameter[])space.get(node);
+         java.lang.reflect.Field value = node.getClass().getDeclaredField("value");
+         value.setAccessible(true);
+         Object biome = value.get(node);
+         List<com.mojang.datafixers.util.Pair<Climate.ParameterPoint, Holder<Biome>>> values = parameters.values();
+         int found = -1;
+         for (int k = 0; k < values.size(); k++) {
+            Climate.ParameterPoint q = values.get(k).getFirst();
+            Climate.Parameter[] qs = {
+               q.temperature(), q.humidity(), q.continentalness(), q.erosion(), q.depth(), q.weirdness(), new Climate.Parameter(q.offset(), q.offset())
+            };
+            if (values.get(k).getSecond() == biome && java.util.Arrays.equals(qs, ps)) {
+               found = k;
+               break;
+            }
+         }
+         sb.append("leaf ").append(found).append(';');
+         return;
+      }
+      java.lang.reflect.Field children = node.getClass().getDeclaredField("children");
+      children.setAccessible(true);
+      Object[] kids = (Object[])children.get(node);
+      sb.append("sub ").append(kids.length).append(';');
+      for (Object kid : kids) dumpTree(kid, sb);
+   }
+
+   static String trace(final String[] a) throws Exception {
+      if (nodeIds.isEmpty()) dumpTree(treeRoot(), new StringBuilder());
+      Class<?> metricClass = Class.forName("net.minecraft.world.level.biome.Climate$DistanceMetric");
+      java.lang.reflect.Method distance = Class.forName("net.minecraft.world.level.biome.Climate$RTree$Node").getDeclaredMethod("distance", long[].class);
+      distance.setAccessible(true);
+      StringBuilder sb = new StringBuilder();
+      Object metric = java.lang.reflect.Proxy.newProxyInstance(metricClass.getClassLoader(), new Class<?>[]{metricClass}, (proxy, method, args) -> {
+         long d = (Long)distance.invoke(args[0], args[1]);
+         sb.append(nodeIds.get(args[0])).append(':').append(d).append(' ');
+         return d;
+      });
+      Climate.TargetPoint p = new Climate.TargetPoint(
+         Long.parseLong(a[1]), Long.parseLong(a[2]), Long.parseLong(a[3]), Long.parseLong(a[4]), Long.parseLong(a[5]), Long.parseLong(a[6])
+      );
+      java.lang.reflect.Field index = Climate.ParameterList.class.getDeclaredField("index");
+      index.setAccessible(true);
+      Object tree = index.get(parameters);
+      java.lang.reflect.Method search = tree.getClass().getDeclaredMethod("search", Climate.TargetPoint.class, metricClass);
+      Object found = search.invoke(tree, p, metric);
+      return sb.toString().trim() + " -> " + ((Holder<?>)found).unwrapKey().orElseThrow().identifier();
    }
 
    static DensityVolume volume(final String[] a, final int at) {

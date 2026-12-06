@@ -589,6 +589,9 @@ impl Graph {
                 y_scale,
                 shift,
             } => {
+                if shift.is_none() && mode == Mode::Volume {
+                    return self.noises[*noise as usize].sample_scaled(p, *xz_scale, *y_scale);
+                }
                 let (mut nx, ny, mut nz) = (
                     f64::from(x) * xz_scale,
                     f64::from(y) * y_scale,
