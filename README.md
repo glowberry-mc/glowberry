@@ -2,7 +2,7 @@
 
 A Minecraft Java Edition server written in Rust, built to use far less memory than vanilla and to be ready for ported mods.
 
-It targets Minecraft 26.3 and is early: you can join with your Microsoft account, walk around vanilla's terrain, see other players and their skins, and chat. The world is saved in vanilla's format. There are no survival mechanics yet.
+It targets Minecraft 26.3 and is early: you can join with your Microsoft account, walk around vanilla's terrain, see other players and their skins, and chat. Survival has only just started: digging, drops, health and hunger work, but there are no mobs, crafting or XP yet. The world is saved in vanilla's format. If you want a server to play on today, see [Other servers](#other-servers).
 
 ## Running
 
@@ -32,6 +32,41 @@ New terrain matches vanilla's block for block up to the surface: biomes, terrain
 ## Why the data step
 
 PatinaMC's own code is MIT. Vanilla's block states, registries and tags belong to Mojang, so they are never committed. `cargo xtask datagen` runs Mojang's data generator on your machine and the build turns its output into Rust.
+
+## Why PatinaMC exists
+
+My homelab is a tower cobbled (haha) together from second-hand machines I bought off eBay and Facebook Marketplace. RAM is always the first thing to run out, and it isn't cheap at the moment. Every vanilla Minecraft server I host sits on most of a gigabyte before anyone even joins. Almost none of that is the game itself. It's the JVM and an object-heavy design. Paper and Purpur are fast and well tuned, but they're built on vanilla's code, so the same floor sits under them. Getting below it meant starting from scratch.
+
+I started PatinaMC to find out how small a Minecraft server can get when you build it around memory. My priorities, in order: low RAM, then speed, then vanilla behaviour, without giving that last one up. On a flat world, PatinaMC sits at about 6 MiB idle and 12 MiB with one player, compared to vanilla's 651 MiB and 880 MiB. It accepts players in under a tenth of a second, whereas vanilla takes about 10 seconds. In our tests it also filled a new player's view about five times faster than vanilla, though to be fair vanilla does more work per chunk today.
+
+
+## Other servers
+
+PatinaMC is one of several Minecraft servers written in Rust, and some of them are much further along. I looked at the ones below on 2026-12-06, going by each project's README and GitHub page. I haven't run any of them, and the only server I've measured PatinaMC against is vanilla, so I can't tell you which is lighter or faster.
+
+Others do things PatinaMC does not, and one of them may suit you better:
+
+- **The whole game, today.** [Paper](https://papermc.io) or [Purpur](https://purpurmc.org) with their plugins, [Fabric](https://fabricmc.net) or [NeoForge](https://neoforged.net) for mods. If your machine has the RAM, run one of these. PatinaMC's survival is only just getting started.
+- **A Rust server with far more of the game in it.** [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) has inventories, hunger, mobs and a plugin API, ships prebuilt binaries and is adding Bedrock.
+- **Vanilla's full world generation.** [SteelMC](https://github.com/Steel-Foundation/SteelMC) tests its terrain block for block against vanilla in all three dimensions. PatinaMC's stops at the surface for now.
+- **Speed and easy setup.** [Temper](https://github.com/temper-mc/temper), which started as a fork of [FerrumC](https://github.com/ferrumc-rs/ferrumc).
+- **Your own game instead of vanilla's.** [Valence](https://github.com/valence-rs/valence) in Rust or [Minestom](https://minestom.net) in Java. Both give you the parts and leave the rules to you.
+- **Redstone computers.** [MCHPRS](https://github.com/MCHPR/MCHPRS) compiles redstone and runs each plot on its own thread.
+
+Where PatinaMC differs, as far as I could tell:
+
+- **Memory first.** I built it for a homelab of second-hand machines, where RAM runs out before anything else. When memory and speed pull in different directions, memory wins. Temper and FerrumC list low memory among their goals too.
+- **MIT.** You can use it in anything, open or closed. Pumpkin and Temper are GPL and SteelMC is AGPL, which keeps work built on them open. If you're only running a server it makes no difference; if you're building on the code, pick whichever fits what you're doing.
+- **Ported mods.** The plan is for Java mods to be ported as Rust crates that register the same way vanilla's own content does, with sandboxed WASM plugins beside them. [Feather](https://github.com/feather-rs/feather) had WASM plugins years ago. None of this is built yet; there's only a [design](docs/extensibility.md).
+
+This will go out of date. If I've got your project wrong, or it has moved on, open an issue and I'll fix it.
+
+## AI in the loop
+
+A Minecraft server is a huge project for one person. You have the network protocol, world storage, lighting, terrain generation, survival, commands, and all the odd edge cases vanilla has built up over the years. I've been writing software for over a decade, starting with Python Discord bots as a teenager back in 2015, and even so I couldn't build all of this by hand on my own. Coding agents write most of the code here under my direction.
+
+
+If you spot anything that looks copied from vanilla or another project, please open an issue.
 
 ## Licence
 

@@ -41,6 +41,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - A chunk on disk that fails to load is shown empty and never saved, so the stored copy survives for repair. Don't change that to regenerate.
 - Tests against a real vanilla world skip unless `PATINAMC_VANILLA_WORLD` points at a 26.3 world (and `PATINAMC_VANILLA_SAMPLES` at block samples for `blocks_match_vanilla_samples`). `PATINAMC_VANILLA_PLAYER` points at a player's `.dat` from such a world, saved in creative in the overworld, for the player file round trips. Test worlds stay under /tmp.
 - A player file that fails to load is logged, the player starts afresh, and the file is never saved over that session, as with broken chunks. Saved item components PatinaMC has no protocol value for are kept as NBT and written back unchanged; clients don't see them.
+- When bumping `MC_VERSION`, recheck the README's "Other servers" section against each project's README and update its date.
 - No test may call Mojang's servers. Anything live is `#[ignore]`d.
 - To read vanilla: decompile `data/server-<version>.jar` (the inner jar under `META-INF/versions/`) with Vineflower into a directory outside the repo.
 
