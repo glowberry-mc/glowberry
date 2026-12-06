@@ -75,3 +75,4 @@ worldgen growth shows up as the gap between the two per-chunk figures.
 Vanilla runs with JVM defaults and with the smallest heap found at 32 MiB
 resolution that passes the workload repeatedly. Allow several minutes for
 the heap probes. The benchmark uses stock JVM ergonomics apart from the
+reported `-Xmx` cap. Other jobs on a shared machine can affect timing and memory.
