@@ -25,7 +25,7 @@ use patinamc_protocol::{
             PlayerActionKind, SectionBlocksUpdate, UseItemOn,
         },
         config::ClientInformation,
-        inventory::SetHeldSlot,
+        inventory::{RecipeBookAdd, RecipeBookSettings, SetHeldSlot, UpdateRecipes},
         login::ProfileProperty,
         play::{self, EntityData, GameMode, MovePlayer, PlayerListEntry},
     },
@@ -37,6 +37,7 @@ use uuid::Uuid;
 use crate::{
     Shared,
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult},
+    container::OpenContainer,
     entity::Entities,
     inventory::Inventory,
     player_data,
@@ -175,6 +176,10 @@ struct Player {
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
     inventory: Inventory,
+    /// Open container screen (crafting table, chest, barrel), if any.
+    open_container: Option<OpenContainer>,
+    /// Next container id to assign (cycles 1..=100, as vanilla does).
+    next_container_id: i32,
     /// The player's file as last read or saved, with everything PatinaMC
     /// doesn't model. `None` if their file couldn't be read: it is left
     /// alone until someone repairs it.
@@ -597,6 +602,8 @@ impl Game {
             digging: survival::Digging::default(),
             tracking: HashSet::new(),
             ack: None,
+            open_container: None,
+            next_container_id: 0,
         };
 
         let config = &self.shared.config;
@@ -654,6 +661,9 @@ impl Game {
         }
         player.send(&player.abilities());
         self.commands.send_tree(&self.shared, &player);
+        player.send(&UpdateRecipes);
+        player.send(&RecipeBookSettings);
+        player.send(&RecipeBookAdd);
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
         // Tab list: everyone to the newcomer, the newcomer to everyone.
@@ -723,12 +733,52 @@ impl Game {
         });
     }
 
+    /// Opens a container screen for player `index` at block `pos`, closing any
+    /// screen they already have open.
+    pub(super) fn open_menu(&mut self, index: usize, pos: BlockPos) {
+        let name = self.world.block(pos).block().name();
+        if name != "minecraft:crafting_table" {
+            return;
+        }
+        self.close_open_container(index, false);
+        let player = &mut self.players[index];
+        player.next_container_id = player.next_container_id % 100 + 1;
+        let id = player.next_container_id;
+        let Player {
+            inventory,
+            open_container,
+            out,
+            ..
+        } = player;
+        *open_container = Some(OpenContainer::open_crafting_table(
+            id,
+            pos,
+            inventory,
+            &mut Player::sink(out),
+        ));
+    }
+
+    /// Closes player `index`'s open container, returning its cursor and grid
+    /// items to their inventory (or queuing them to be thrown).
+    pub(super) fn close_open_container(&mut self, index: usize, notify: bool) {
+        let Player {
+            inventory,
+            open_container,
+            out,
+            ..
+        } = &mut self.players[index];
+        if let Some(container) = open_container.take() {
+            container.close(inventory, notify, &mut Player::sink(out));
+        }
+    }
+
     /// Removes a player. With a reason, they are kicked with that message.
     fn leave(&mut self, conn: ConnId, kick_reason: Option<&str>) {
         let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
             return;
         };
-        // The cursor and crafting grid go back in, or on the floor.
+        // The cursor, open container and crafting grid go back in, or on the floor.
+        self.close_open_container(index, false);
         self.players[index].inventory.close();
         self.throw_from_inventory(index);
         let mut player = self.players.remove(index);
@@ -936,14 +986,35 @@ impl Game {
                 self.throw_from_inventory(index);
             }
             play::Serverbound::ContainerClick(click) => {
-                let Player { inventory, out, .. } = player;
-                if !inventory.click(&click, &mut Player::sink(out)) {
-                    debug!(slot = click.slot, "ignored container click");
+                let Player {
+                    inventory,
+                    open_container,
+                    out,
+                    ..
+                } = player;
+                let handled = if let Some(container) = open_container.as_mut()
+                    && click.container_id == container.id()
+                {
+                    container.click(inventory, &click, &mut Player::sink(out))
+                } else {
+                    inventory.click(&click, &mut Player::sink(out))
+                };
+                if !handled {
+                    debug!(slot = click.slot, id = click.container_id, "ignored container click");
                 }
                 self.throw_from_inventory(index);
             }
             play::Serverbound::ContainerClose(container_id) => {
-                if container_id == 0 {
+                if player
+                    .open_container
+                    .as_ref()
+                    .is_some_and(|c| c.id() == container_id)
+                {
+                    self.close_open_container(index, false);
+                    let Player { inventory, out, .. } = &mut self.players[index];
+                    inventory.send_changes(&mut Player::sink(out));
+                    self.throw_from_inventory(index);
+                } else if container_id == 0 {
                     let Player { inventory, out, .. } = player;
                     inventory.close();
                     inventory.send_changes(&mut Player::sink(out));
@@ -1330,13 +1401,33 @@ impl Game {
         }
 
         self.send_block_changes();
+        // Validate and sync open containers before syncing player inventories.
+        for i in 0..self.players.len() {
+            let valid = self.players[i].open_container.as_ref().is_none_or(|c| {
+                let world = &self.world;
+                c.still_valid(self.players[i].position, |pos| world.block(pos).block().name())
+            });
+            if !valid {
+                self.close_open_container(i, true);
+                self.throw_from_inventory(i);
+            }
+        }
         // Then each player's own bookkeeping: acks and inventory changes.
         for player in &mut self.players {
             if let Some(sequence) = player.ack.take() {
                 player.send(&BlockChangedAck(sequence));
             }
-            let Player { inventory, out, .. } = player;
-            inventory.send_changes(&mut Player::sink(out));
+            let Player {
+                inventory,
+                open_container,
+                out,
+                ..
+            } = player;
+            if let Some(container) = open_container.as_mut() {
+                container.send_changes(inventory, &mut Player::sink(out));
+            } else {
+                inventory.send_changes(&mut Player::sink(out));
+            }
             player.sync_vitals();
         }
 
@@ -1447,7 +1538,9 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: Vec<Effect>) {
                 let range = 16.0 * f64::from(sound.volume.max(1.0));
                 (except, encode(&sound), sound.position, range)
             }
-            Effect::ScheduleTick { .. } | Effect::Drops { .. } => continue,
+            Effect::ScheduleTick { .. }
+            | Effect::Drops { .. }
+            | Effect::OpenMenu { .. } => continue,
         };
         for player in players.iter().filter(|p| Some(p.entity_id) != except) {
             let distance_sq: f64 = (0..3).map(|i| (at[i] - player.position[i]).powi(2)).sum();

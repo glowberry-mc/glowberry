@@ -18,6 +18,8 @@ mod block_data;
 mod loot;
 #[path = "build/properties.rs"]
 mod properties;
+#[path = "build/recipes.rs"]
+mod recipes;
 
 
 fn main() {
@@ -62,6 +64,7 @@ fn main() {
     );
     properties::generate(&out_dir, &blocks, &static_registries);
     loot::generate(&out_dir, &data_root, &static_registries);
+    recipes::generate(&out_dir, &data_root, &static_registries);
 
     fs::write(out_dir.join("generated.rs"), out).unwrap();
 }

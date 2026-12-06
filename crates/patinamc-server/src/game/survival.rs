@@ -475,6 +475,12 @@ impl Game {
                     for stack in drops {
                     }
                 }
+                block::Effect::OpenMenu { entity_id, pos } => {
+                    if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
+                    {
+                        self.open_menu(index, pos);
+                    }
+                }
                 other => rest.push(other),
             }
         }
@@ -606,7 +612,10 @@ impl Game {
         });
         let player = &mut self.players[index];
         let entity_id = player.entity_id;
-        let items = player.inventory.take_all();
+        let mut items = player.inventory.take_all();
+        if let Some(container) = player.open_container.take() {
+            items.extend(container.take_all_leftovers());
+        }
         player.digging.active = false;
         let body = encode(&play::EntityEvent {
             entity_id,

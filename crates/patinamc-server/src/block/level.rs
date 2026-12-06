@@ -58,6 +58,8 @@ pub enum Effect {
     /// A block broke on its own, as a torch does when its wall goes, and
     /// drops its loot with no tool.
     Drops { pos: BlockPos, state: BlockState },
+    /// A player right-clicked a block that opens a container screen.
+    OpenMenu { entity_id: i32, pos: BlockPos },
 }
 
 /// Somewhere blocks live: the world, or a scratch area in tests.
@@ -239,6 +241,10 @@ impl<'a> BlockWorld<'a> {
     /// Asks for the block's scheduled tick after `delay` ticks.
     pub fn schedule_tick(&mut self, pos: BlockPos, delay: u32) {
         self.effects.push(Effect::ScheduleTick { pos, delay });
+    }
+
+    pub fn open_menu(&mut self, entity_id: i32, pos: BlockPos) {
+        self.effects.push(Effect::OpenMenu { entity_id, pos });
     }
 
     /// A `level_event` for players within 64 blocks.

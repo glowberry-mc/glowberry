@@ -210,3 +210,42 @@ impl Clientbound for ContainerClose {
         out.put_varint(self.0);
     }
 }
+
+/// `update_recipes`: property sets and stonecutter recipes sent on join.
+/// Sent empty so the client initialises its recipe state cleanly.
+pub struct UpdateRecipes;
+
+impl Clientbound for UpdateRecipes {
+    const ID: i32 = clientbound::UPDATE_RECIPES;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(0); // item sets
+        out.put_varint(0); // stonecutter recipes
+    }
+}
+
+/// `recipe_book_settings`: open/filtering flags for the four recipe book tabs
+/// (crafting, furnace, blast furnace, smoker).
+pub struct RecipeBookSettings;
+
+impl Clientbound for RecipeBookSettings {
+    const ID: i32 = clientbound::RECIPE_BOOK_SETTINGS;
+
+    fn write(&self, out: &mut BytesMut) {
+        for _ in 0..8 {
+            out.put_bool(false);
+        }
+    }
+}
+
+/// `recipe_book_add`: initial empty recipe book sync with `replace = true`.
+pub struct RecipeBookAdd;
+
+impl Clientbound for RecipeBookAdd {
+    const ID: i32 = clientbound::RECIPE_BOOK_ADD;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(0); // entries
+        out.put_bool(true); // replace
+    }
+}

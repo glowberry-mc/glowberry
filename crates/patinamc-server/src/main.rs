@@ -4,6 +4,8 @@ mod admin;
 mod auth;
 mod block;
 mod config;
+mod container;
+mod crafting;
 mod entity;
 mod game;
 mod inventory;

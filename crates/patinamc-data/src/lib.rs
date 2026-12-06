@@ -5,6 +5,7 @@ mod block_data;
 pub mod loot;
 mod mining;
 mod properties;
+pub mod recipes;
 #[cfg(test)]
 mod tests;
 

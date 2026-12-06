@@ -873,6 +873,21 @@ impl MenuSlots for PlayerSlots {
         Some(9..45)
     }
 
+    fn on_slot_changed(&mut self, slot: usize) {
+        if CRAFTING.contains(&slot) {
+            self.slots[RESULT] = crate::crafting::evaluate_grid(2, 2, &self.slots[CRAFTING]);
+        }
+    }
+
+    fn on_take_result(&mut self) {
+        let mut remainders = Vec::new();
+        crate::crafting::consume_grid(&mut self.slots[CRAFTING], &mut |rem| remainders.push(rem));
+        for rem in remainders {
+            self.add_or_throw(rem);
+        }
+        self.slots[RESULT] = crate::crafting::evaluate_grid(2, 2, &self.slots[CRAFTING]);
+    }
+
     fn quick_move_slot(&mut self, slot: usize) {
         let stack = self.slots[slot].clone();
         if stack.is_empty() {

@@ -97,6 +97,12 @@ fn take_click(_: &mut BlockWorld<'_>, _: BlockPos, _: BlockState, _: &Actor<'_>)
     true
 }
 
+/// Opens a container screen for the clicking player.
+fn open_menu(level: &mut BlockWorld<'_>, pos: BlockPos, _: BlockState, actor: &Actor<'_>) -> bool {
+    level.open_menu(actor.entity_id, pos);
+    true
+}
+
 fn cycle_delay(
     level: &mut BlockWorld<'_>,
     pos: BlockPos,
@@ -167,11 +173,12 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         "daylight_detector" => invert_detector,
         "note_block" => tune_note_block,
         "lectern" | "jukebox" => when_filled,
-        "crafting_table" | "crafter" | "furnace" | "blast_furnace" | "smoker" | "chest"
-        | "trapped_chest" | "barrel" | "ender_chest" | "shulker_box" | "dispenser" | "dropper"
-        | "hopper" | "brewing_stand" | "enchanting_table" | "anvil" | "chipped_anvil"
-        | "damaged_anvil" | "grindstone" | "stonecutter" | "loom" | "cartography_table"
-        | "smithing_table" | "beacon" | "bell" | "cake" => take_click,
+        "crafting_table" => open_menu,
+        "crafter" | "furnace" | "blast_furnace" | "smoker" | "chest" | "trapped_chest"
+        | "barrel" | "ender_chest" | "shulker_box" | "dispenser" | "dropper" | "hopper"
+        | "brewing_stand" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"
+        | "grindstone" | "stonecutter" | "loom" | "cartography_table" | "smithing_table"
+        | "beacon" | "bell" | "cake" => take_click,
         _ if ends("copper_chest")
             || ends("_shulker_box")
             || ends("_bed")
