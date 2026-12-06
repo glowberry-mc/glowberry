@@ -93,7 +93,7 @@ Risk to note now: large modpacks can exceed 65,535 block states. The newtype kee
 pub struct Chunk {
     sections: Box<[Section]>,              // 24 in the overworld
     heightmaps: [[u64; 37]; 4],            // 1,184 B inline, wire layout
-    light: Box<[LightPair]>,               // sections + 2
+    light: ChunkLight,                     // see Light
     block_entities: Vec<BlockEntity>,      // sorted by packed position
     ticks: Option<Box<ChunkTicks>>,        // None for most chunks
     poi: Vec<Poi>,                         // 8 B each
@@ -134,13 +134,17 @@ Biomes are almost always uniform per section, so the enum above is enough. All f
 ### Light
 
 ```rust
+struct ChunkLight {
+    tops: [u64; 37],                       // open sky height per column, 9 bits
+    // section masks: non empty, stored, written, changed
+}
 ```
 
-One copy, owned by the game thread. Vanilla needs two views because lighting runs on its own thread.
+One copy, owned by the game thread and lit in place by `patinamc-light`. Vanilla needs two views because lighting runs on its own thread.
 
-Vanilla's null-array trick only covers layers that were never written. PatinaMC also re-collapses: when a chunk is saved, or when the light queue for it drains, any layer whose 2,048 bytes are all equal becomes `Uniform`. That catches sky light above the terrain (all 15), sealed underground sections (all 0) and block light after the last torch is removed.
+Vanilla's null-array trick only covers layers that were never written. PatinaMC also re-collapses: when the light queue for a chunk drains, any layer whose 2,048 bytes are all equal becomes `Uniform`. That catches sky light above the terrain (all 15), sealed underground sections (all 0) and block light after the last torch is removed. Sky sections vanilla doesn't store read the bottom row of the stored section above; while that holds they are `Implied` and cost nothing.
 
-Estimate: 8 KB per chunk against 14 KB.
+A lit flat chunk holds one 2,048 B array (the section with the surface in it) and about 1.2 KB of slots and masks: 3.3 KB against 14 KB. A test keeps it under 3,400 B.
 
 Light is not recomputed on load. See the parity traps in section 3.
 
