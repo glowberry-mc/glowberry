@@ -424,9 +424,11 @@ async fn authenticate(
     };
     match result {
         Ok(Ok(Some(joined))) => {
+            info!("Authenticated {name} with UUID {}", joined.uuid);
             Ok(joined)
         }
         Ok(Ok(None)) => {
+            error!("Login refused for {name}: session verification failed");
             refuse_login(
                 conn,
                 &translated("multiplayer.disconnect.unverified_username"),
@@ -435,6 +437,7 @@ async fn authenticate(
             Err(ConnError::Refused("invalid session".into()))
         }
         Ok(Err(auth::Unavailable)) | Err(_) => {
+            error!("Session service unavailable during login for {name}");
             refuse_login(conn, &translated("multiplayer.disconnect.authservers_down")).await?;
             Err(ConnError::Refused("session server unavailable".into()))
         }
