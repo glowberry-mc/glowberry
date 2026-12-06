@@ -3,4 +3,6 @@
 set -euo pipefail
 here="$(dirname "$0")"
 out="$(realpath -m "$1")"
-exec "$here/../run-java.sh" "$here/LightHarness.java" "$out" "$out"
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+"$here/../run-java.sh" "$here/LightHarness.java" "$out" "$out" "$scratch"
