@@ -23,7 +23,7 @@ use patina_protocol::{
     Clientbound, DecodeError, encode,
     frame::{FrameDecoder, FrameEncoder, FrameError, SharedSecret},
     packets::{
-        config::{self, KnownPack},
+        config::{self, ClientInformation, KnownPack},
         handshake::{Intent, Intention},
         login::{self, ProfileProperty},
         play, status,
@@ -193,7 +193,7 @@ struct Profile {
     name: String,
     /// The skin, in online mode.
     properties: Vec<ProfileProperty>,
-    view_distance: u8,
+    client: ClientInformation,
 }
 
 /// Runs the phases before play. `None` means the connection was only a
@@ -233,7 +233,7 @@ async fn before_play(
                     return Err(ConnError::TimedOut);
                 }
             };
-            profile.view_distance = configure(conn).await?;
+            profile.client = configure(conn).await?;
             Ok(Some(profile))
         }
         Intent::Transfer => {
@@ -340,7 +340,7 @@ async fn login(
             uuid,
             name,
             properties,
-            view_distance: 2, // configuration fills this in
+            client: ClientInformation::default(), // configuration fills this in
         }),
         other => Err(unexpected(conn, other).await),
     }
@@ -466,18 +466,18 @@ fn offline_uuid(name: &str) -> Uuid {
 }
 
 /// Offers vanilla's data pack, sends registries (in full if the client lacks
-/// the pack) and tags, and returns the client's view distance.
-async fn configure(conn: &mut Conn) -> Result<u8, ConnError> {
+/// the pack) and tags, and returns the client's settings.
+async fn configure(conn: &mut Conn) -> Result<ClientInformation, ConnError> {
     let core = KnownPack::vanilla_core();
     conn.queue(&config::Brand("patina"));
     conn.queue(&config::UpdateEnabledFeatures(&["minecraft:vanilla"]));
     conn.queue(&config::SelectKnownPacks(std::slice::from_ref(&core)));
     conn.flush().await?;
 
-    let mut view_distance = 2;
+    let mut client = ClientInformation::default();
     loop {
         match config::Serverbound::decode(&conn.read().await?)? {
-            config::Serverbound::ClientInformation(info) => view_distance = info.view_distance,
+            config::Serverbound::ClientInformation(info) => client = info,
             config::Serverbound::SelectKnownPacks(packs) => {
                 let with_contents = !packs.contains(&core);
                 for registry in SYNCED_REGISTRIES {
@@ -490,7 +490,7 @@ async fn configure(conn: &mut Conn) -> Result<u8, ConnError> {
                 conn.queue(&config::FinishConfiguration);
                 conn.flush().await?;
             }
-            config::Serverbound::FinishConfiguration => return Ok(view_distance),
+            config::Serverbound::FinishConfiguration => return Ok(client),
             other => debug!("ignoring {other:?} during configuration"),
         }
     }
@@ -538,7 +538,7 @@ async fn play(
         uuid: profile.uuid,
         name: profile.name,
         properties: profile.properties,
-        view_distance: profile.view_distance,
+        client: profile.client,
         out,
     };
     if events.send(Event::Join(joining)).is_err() {

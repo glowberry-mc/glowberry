@@ -69,16 +69,47 @@ impl Serverbound {
 }
 
 /// Client settings. Only the fields the server uses so far are kept.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientInformation {
     pub view_distance: u8,
+    /// Which skin layers to show, one bit per part: cape, jacket, left and
+    /// right sleeve, left and right trouser leg, hat.
+    pub model_customisation: u8,
+    pub main_hand: MainHand,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainHand {
+    Left = 0,
+    Right = 1,
+}
+
+impl Default for ClientInformation {
+    /// What vanilla assumes until the client says otherwise: no skin layers.
+    fn default() -> Self {
+        Self {
+            view_distance: 2,
+            model_customisation: 0,
+            main_hand: MainHand::Right,
+        }
+    }
 }
 
 impl ClientInformation {
     pub(crate) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         let _language = r.string(16)?;
+        let view_distance = r.u8()?;
+        let _chat_visibility = r.varint()?;
+        let _chat_colours = r.bool()?;
+        let model_customisation = r.u8()?;
+        let main_hand = match r.varint()? {
+            0 => MainHand::Left,
+            _ => MainHand::Right,
+        };
         Ok(Self {
-            view_distance: r.u8()?,
+            view_distance,
+            model_customisation,
+            main_hand,
         })
     }
 }

@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::{
     Clientbound, DecodeError, Text, WriteExt,
     packets::{
-        config::ClientInformation,
+        config::{ClientInformation, MainHand},
         inventory::{ContainerClick, SetCreativeModeSlot},
         login::{ProfileProperty, write_properties},
         split_id,
@@ -429,6 +429,43 @@ impl Clientbound for SystemChat<'_> {
     }
 }
 
+pub const AVATAR_MAIN_HAND: u8 = 15;
+pub const AVATAR_MODEL_CUSTOMISATION: u8 = 16;
+
+/// A value for one entity data slot. Each kind carries vanilla's serializer id.
+#[derive(Clone, Copy, Debug)]
+pub enum EntityData {
+    Byte(u8),
+    MainHand(MainHand),
+}
+
+/// Changes some of an entity's synced data.
+pub struct SetEntityData<'a> {
+    pub entity_id: i32,
+    pub values: &'a [(u8, EntityData)],
+}
+
+impl Clientbound for SetEntityData<'_> {
+    const ID: i32 = clientbound::SET_ENTITY_DATA;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        for &(slot, value) in self.values {
+            out.put_u8(slot);
+            match value {
+                EntityData::Byte(byte) => {
+                    out.put_varint(0);
+                    out.put_u8(byte);
+                }
+                EntityData::MainHand(hand) => {
+                    out.put_varint(42);
+                    out.put_varint(hand as i32);
+                }
+            }
+        }
+        out.put_u8(0xff);
+    }
+}
+
 pub struct KeepAlive(pub i64);
 
 impl Clientbound for KeepAlive {
@@ -444,5 +481,39 @@ impl Clientbound for Disconnect<'_> {
     const ID: i32 = clientbound::DISCONNECT;
     fn write(&self, out: &mut BytesMut) {
         self.0.to_nbt().write_network(out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A packet body without its id.
+    fn body<P: Clientbound>(packet: &P) -> Vec<u8> {
+        let mut out = BytesMut::new();
+        packet.write(&mut out);
+        out.to_vec()
+    }
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    // The expected bytes below come from vanilla 26.3's own stream codecs.
+
+    #[test]
+    fn set_entity_data_matches_vanilla() {
+        let values = [
+            (AVATAR_MAIN_HAND, EntityData::MainHand(MainHand::Left)),
+            (AVATAR_MODEL_CUSTOMISATION, EntityData::Byte(0x7f)),
+        ];
+        let packet = SetEntityData {
+            entity_id: 5,
+            values: &values,
+        };
+        assert_eq!(body(&packet), hex("050f2a0010007fff"));
     }
 }

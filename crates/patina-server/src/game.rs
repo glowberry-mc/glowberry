@@ -16,8 +16,9 @@ use patina_data::{StaticRegistry, SyncedRegistry};
 use patina_protocol::{
     Clientbound, Text, encode,
     packets::{
+        config::ClientInformation,
         login::ProfileProperty,
-        play::{self, GameMode, MovePlayer, PlayerListEntry},
+        play::{self, EntityData, GameMode, MovePlayer, PlayerListEntry},
     },
 };
 use tokio::sync::mpsc::UnboundedSender;
@@ -52,7 +53,8 @@ pub struct Joining {
     pub name: String,
     /// The skin, in online mode.
     pub properties: Vec<ProfileProperty>,
-    pub view_distance: u8,
+    /// Settings from configuration.
+    pub client: ClientInformation,
     pub out: UnboundedSender<Bytes>,
 }
 
@@ -103,6 +105,9 @@ struct Player {
     uuid: Uuid,
     name: String,
     properties: Vec<ProfileProperty>,
+    /// The latest settings: skin layers and main hand are entity data that
+    /// others see.
+    client: ClientInformation,
     out: UnboundedSender<Bytes>,
     position: [f64; 3],
     yaw: f32,
@@ -136,6 +141,36 @@ impl Player {
             game_mode: GAME_MODE,
             latency_ms: 0,
         }
+    }
+
+    /// Encodes the player's entity data that differs from `base`. Vanilla
+    /// sends what differs from the defaults when a player comes into view,
+    /// and what changed after that.
+    fn entity_data_since(&self, base: &ClientInformation) -> Option<Bytes> {
+        let mut values = Vec::new();
+        if self.client.main_hand != base.main_hand {
+            values.push((
+                play::AVATAR_MAIN_HAND,
+                EntityData::MainHand(self.client.main_hand),
+            ));
+        }
+        if self.client.model_customisation != base.model_customisation {
+            values.push((
+                play::AVATAR_MODEL_CUSTOMISATION,
+                EntityData::Byte(self.client.model_customisation),
+            ));
+        }
+        (!values.is_empty()).then(|| {
+            encode(&play::SetEntityData {
+                entity_id: self.entity_id,
+                values: &values,
+            })
+        })
+    }
+
+    /// The entity data an observer needs when this player comes into view.
+    fn pairing_data(&self) -> Option<Bytes> {
+        self.entity_data_since(&ClientInformation::default())
     }
 
     fn add_entity(&self, kind: i32) -> play::AddEntity {
@@ -290,13 +325,14 @@ impl Game {
             uuid: joining.uuid,
             name: joining.name,
             properties: joining.properties,
+            client: joining.client,
             out: joining.out,
             position: self.spawn,
             yaw: 0.0,
             pitch: 0.0,
             on_ground: true,
             moved: false,
-            view: self.view_for(center, joining.view_distance),
+            view: self.view_for(center, joining.client.view_distance),
             chunks: ChunkSender::new(),
             awaiting_teleport: Some(1),
             keep_alive_sent: Instant::now(),
@@ -337,10 +373,22 @@ impl Game {
         player.send(&play::PlayerInfoAdd(&entries));
         let announce = encode(&play::PlayerInfoAdd(&[player.list_entry()]));
         let spawn_newcomer = encode(&player.add_entity(self.player_entity_type));
+        let newcomer_data = player.pairing_data();
         for other in &self.players {
             other.send_bytes(announce.clone());
             other.send_bytes(spawn_newcomer.clone());
+            if let Some(data) = &newcomer_data {
+                other.send_bytes(data.clone());
+            }
             player.send(&other.add_entity(self.player_entity_type));
+            if let Some(data) = other.pairing_data() {
+                player.send_bytes(data);
+            }
+        }
+        // Vanilla syncs a player's own entity data to them too: their skin
+        // layers in third person come from it.
+        if let Some(data) = newcomer_data {
+            player.send_bytes(data);
         }
 
         player.send(&play::PlayerPosition {
@@ -423,7 +471,11 @@ impl Game {
                 };
             }
             play::Serverbound::ClientInformation(info) => {
-                let center = player.view.center;
+                let old = std::mem::replace(&mut player.client, info);
+                if let Some(data) = player.entity_data_since(&old) {
+                    self.players.iter().for_each(|p| p.send_bytes(data.clone()));
+                }
+                let center = self.players[index].view.center;
                 let view = self.view_for(center, info.view_distance);
                 self.set_view(index, view);
             }
