@@ -52,7 +52,7 @@ impl Rng {
     pub fn below(&mut self, bound: u32) -> u32 {
         debug_assert!(bound > 0);
         // Lemire's multiply and shift; the bias is negligible for game use.
-        ((self.next_u64() >> 32) * u64::from(bound) >> 32) as u32
+        (((self.next_u64() >> 32) * u64::from(bound)) >> 32) as u32
     }
 
     /// Uniform in [min, max], or `min` if the range is empty.

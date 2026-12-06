@@ -198,10 +198,12 @@ Estimate: 300 B to 1 KB per mob, so about 2 MB for 2,500 entities.
 
 Three things are kept separate from the pools on purpose: a level-wide tick list in insertion order, a monotonically increasing network id that is never reused, and per-section entity lists in insertion order.
 
+So far (`crates/patinamc-server/src/entity`): item entities only, in one pool of plain structs with a free list and no generations, since nothing holds an entity handle across ticks yet. What viewers were last told sits beside the fields in a small sync state rather than a dirty mask, as items only sync position, motion and their stack.
+
 ### Players
 
 - Chunk view is a centre and a radius, as in vanilla. The pending send list is a `VecDeque<ChunkPos>` bounded by the view area.
-- Entity tracking is a `SmallVec<[PlayerSlot; 4]>` per tracked entity.
+- Entity tracking is a `SmallVec<[PlayerSlot; 4]>` per tracked entity. For now each player keeps a set of the entity ids its client knows instead, which costs nothing per entity.
 - Advancements store only criteria with progress. The recipe book is two bitsets (about 180 B each). Statistics are a sparse map.
 
 ### Chunk residency

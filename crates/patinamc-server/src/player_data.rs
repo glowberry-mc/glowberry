@@ -1,14 +1,20 @@
 //! What PatinaMC keeps of a player between sessions, in vanilla's player
 //! file (`patinamc_anvil::player`): position, rotation, game modes,
-//! abilities, the selected slot and the inventory. Everything else in the
+//! abilities, health and hunger, the selected slot and the inventory. Everything else in the
 //! file is carried along untouched.
 
-use patinamc_anvil::{PlayerData, player::Abilities};
+use patinamc_anvil::{
+    PlayerData,
+    player::{Abilities, Survival},
+};
 use patinamc_data::WORLD_VERSION;
 use patinamc_protocol::{item::ItemStack, nbt::Compound, packets::play::GameMode};
 use tracing::warn;
 
-use crate::inventory::{Inventory, OFF_HAND};
+use crate::{
+    inventory::{Inventory, OFF_HAND},
+    vitals::Vitals,
+};
 
 /// The only dimension PatinaMC has so far.
 pub const OVERWORLD: &str = "minecraft:overworld";
@@ -40,7 +46,10 @@ pub struct Restored {
     /// Yaw then pitch.
     pub rotation: [f32; 2],
     pub abilities: Abilities,
+    /// `None` for a new player, who gets the server's default.
+    pub game_mode: Option<GameMode>,
     pub previous_game_mode: Option<GameMode>,
+    pub vitals: Vitals,
     pub selected: usize,
     pub items: Vec<(usize, ItemStack)>,
 }
@@ -84,7 +93,9 @@ pub fn restore(data: &PlayerData, name: &str) -> Restored {
         position,
         rotation,
         abilities: data.abilities(),
-        previous_game_mode: data.previous_game_mode().and_then(game_mode),
+        game_mode: data.game_mode().and_then(GameMode::from_id),
+        previous_game_mode: data.previous_game_mode().and_then(GameMode::from_id),
+        vitals: vitals(data.survival()),
         selected: data
             .selected_slot()
             .map_or(0, |slot| slot.clamp(0, 8) as usize),
@@ -97,7 +108,9 @@ pub struct Current<'a> {
     pub position: [f64; 3],
     pub rotation: [f32; 2],
     pub game_mode: GameMode,
+    pub previous_game_mode: Option<GameMode>,
     pub flying: bool,
+    pub vitals: &'a Vitals,
     pub inventory: &'a Inventory,
 }
 
@@ -109,6 +122,18 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
     data.set_rotation(current.rotation);
     data.set_dimension(OVERWORLD);
     data.set_game_mode(current.game_mode as i32);
+    data.set_previous_game_mode(current.previous_game_mode.map(|mode| mode as i32));
+    let vitals = current.vitals;
+    data.set_survival(Survival {
+        health: vitals.health,
+        food: vitals.food,
+        saturation: vitals.saturation,
+        exhaustion: vitals.exhaustion,
+        food_timer: vitals.food_timer,
+        fall_distance: vitals.fall_distance,
+        // Dying players respawn before they could be saved mid-animation.
+        death_time: 0,
+    });
     // Speeds aren't changed by anything in PatinaMC, so the file's stand.
     let saved = data.abilities();
     let creative = current.game_mode == GameMode::Creative;
@@ -177,14 +202,22 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
     data.set_equipment(equipment);
 }
 
-fn game_mode(id: i32) -> Option<GameMode> {
-    Some(match id {
-        0 => GameMode::Survival,
-        1 => GameMode::Creative,
-        2 => GameMode::Adventure,
-        3 => GameMode::Spectator,
-        _ => return None,
-    })
+fn vitals(saved: Survival) -> Vitals {
+    let finite = |v: f32, default: f32| if v.is_finite() { v } else { default };
+    Vitals {
+        health: finite(saved.health, crate::vitals::MAX_HEALTH)
+            .clamp(0.0, crate::vitals::MAX_HEALTH),
+        food: saved.food.clamp(0, crate::vitals::MAX_FOOD),
+        saturation: finite(saved.saturation, 5.0).max(0.0),
+        exhaustion: finite(saved.exhaustion, 0.0).clamp(0.0, 40.0),
+        food_timer: saved.food_timer,
+        fall_distance: if saved.fall_distance.is_finite() {
+            saved.fall_distance
+        } else {
+            0.0
+        },
+        ..Vitals::default()
+    }
 }
 
 #[cfg(test)]
@@ -208,7 +241,9 @@ mod tests {
                 position: restored.position.unwrap(),
                 rotation: restored.rotation,
                 game_mode: GameMode::Creative,
+                previous_game_mode: restored.previous_game_mode,
                 flying: restored.abilities.flying,
+                vitals: &restored.vitals,
                 inventory: &inventory,
             },
             "test",

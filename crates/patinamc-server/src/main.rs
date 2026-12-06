@@ -4,6 +4,7 @@ mod admin;
 mod auth;
 mod block;
 mod config;
+mod entity;
 mod game;
 mod inventory;
 mod loot;
@@ -11,6 +12,7 @@ mod memory;
 mod net;
 mod player_data;
 mod rng;
+mod vitals;
 mod world;
 
 use std::{

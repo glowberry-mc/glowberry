@@ -37,8 +37,11 @@ use uuid::Uuid;
 use crate::{
     Shared,
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult},
+    entity::Entities,
     inventory::Inventory,
     player_data,
+    rng::Rng,
+    vitals::Vitals,
     world::{
         World,
         chunk::{ChunkPacket, ChunkPos, HEIGHT, MIN_Y},
@@ -47,6 +50,8 @@ use crate::{
 
 #[path = "commands/mod.rs"]
 mod commands;
+mod items;
+mod survival;
 
 pub type ConnId = u64;
 
@@ -78,7 +83,6 @@ const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Vanilla stops sending chunks while this many batches are unacknowledged.
 const MAX_BATCHES_IN_FLIGHT: u32 = 10;
-const GAME_MODE: GameMode = GameMode::Creative;
 /// The highest block y in the world.
 const MAX_Y: i32 = MIN_Y + HEIGHT - 1;
 /// Vanilla saves the world every five minutes.
@@ -132,6 +136,12 @@ struct Game {
     changes: Changes,
     /// Toggled by `/save-on` and `/save-off`.
     autosave: bool,
+    /// Everything in the world that isn't a player or a block.
+    entities: Entities,
+    rng: Rng,
+    item_entity_type: i32,
+    /// Block ticks waiting for their tick to come, as (tick, position).
+    scheduled: Vec<(u64, BlockPos)>,
 }
 
 struct Player {
@@ -167,7 +177,20 @@ struct Player {
     data: Option<PlayerData>,
     /// Holding the sneak key.
     sneaking: bool,
+    sprinting: bool,
     flying: bool,
+    fly_speed: f32,
+    walk_speed: f32,
+    game_mode: GameMode,
+    previous_game_mode: Option<GameMode>,
+    vitals: Vitals,
+    /// Health, food and whether saturation is gone, as last sent.
+    sent_vitals: Option<(f32, i32, bool)>,
+    /// Ticks left in which a newly spawned player can't be hurt.
+    spawn_protection: u32,
+    digging: survival::Digging,
+    /// Items this player's client knows of.
+    tracking: HashSet<i32>,
     /// The latest block change sequence to acknowledge next tick.
     ack: Option<i32>,
 }
@@ -200,6 +223,8 @@ impl Player {
             crouching: self.crouching(),
             main_hand: self.inventory.main_hand(),
             off_hand: self.inventory.off_hand(),
+            creative: self.game_mode == GameMode::Creative,
+            may_build: self.game_mode.may_build(),
         }
     }
 
@@ -217,7 +242,7 @@ impl Player {
             uuid: self.uuid,
             name: &self.name,
             properties: &self.properties,
-            game_mode: GAME_MODE,
+            game_mode: self.game_mode,
             latency_ms: 0,
         }
     }
@@ -373,6 +398,9 @@ impl Game {
         let player_entity_type = StaticRegistry::get("minecraft:entity_type")
             .and_then(|r| r.id_of("minecraft:player"))
             .expect("vanilla has players") as i32;
+        let item_entity_type = StaticRegistry::get("minecraft:entity_type")
+            .and_then(|r| r.id_of("minecraft:item"))
+            .expect("vanilla has items") as i32;
         let chat_type = SyncedRegistry::get("minecraft:chat_type")
             .and_then(|r| r.id_of("minecraft:chat"))
             .expect("vanilla has the chat chat type") as i32;
@@ -393,6 +421,26 @@ impl Game {
             rules: Rules::vanilla(),
             changes: Changes::default(),
             autosave: true,
+            entities: Entities::default(),
+            rng: Rng::new(),
+            item_entity_type,
+            scheduled: Vec::new(),
+        }
+    }
+
+    /// The world as a login or respawn describes it to the client.
+    fn spawn_info(&self, index: usize) -> play::SpawnInfo<'static> {
+        let player = &self.players[index];
+        play::SpawnInfo {
+            dimension_type: self.dimension_type,
+            dimension: "minecraft:overworld",
+            hashed_seed: 0,
+            game_mode: player.game_mode,
+            previous_game_mode: player.previous_game_mode,
+            is_debug: false,
+            is_flat: self.world.is_flat(),
+            portal_cooldown: 0,
+            sea_level: self.world.sea_level(),
         }
     }
 
@@ -487,10 +535,19 @@ impl Game {
             .unwrap_or(self.spawn);
         let [yaw, pitch] = restored.as_ref().map_or([0.0; 2], |r| r.rotation);
         let abilities = restored.as_ref().map(|r| r.abilities).unwrap_or_default();
+        let game_mode = restored
+            .as_ref()
+            .and_then(|r| r.game_mode)
+            .unwrap_or(self.shared.config.game_mode);
         let mut inventory = Inventory::new();
+        inventory.creative = game_mode == GameMode::Creative;
         if let Some(restored) = restored.as_ref() {
             inventory.restore(restored.items.iter().cloned(), restored.selected);
         }
+        let vitals = restored
+            .as_ref()
+            .map(|r| r.vitals.clone())
+            .unwrap_or_default();
 
         let entity_id = self.next_entity_id;
         self.next_entity_id += 1;
@@ -519,8 +576,21 @@ impl Game {
             inventory,
             data,
             sneaking: false,
-            // Every player is in creative mode, where flying is allowed.
-            flying: abilities.flying,
+            sprinting: false,
+            flying: match game_mode {
+                GameMode::Spectator => true,
+                GameMode::Creative => abilities.flying,
+                _ => false,
+            },
+            fly_speed: abilities.fly_speed,
+            walk_speed: abilities.walk_speed,
+            game_mode,
+            previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
+            vitals,
+            sent_vitals: None,
+            spawn_protection: 60,
+            digging: survival::Digging::default(),
+            tracking: HashSet::new(),
             ack: None,
         };
 
@@ -540,8 +610,8 @@ impl Game {
                 dimension_type: self.dimension_type,
                 dimension: "minecraft:overworld",
                 hashed_seed: 0,
-                game_mode: GAME_MODE,
-                previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
+                game_mode,
+                previous_game_mode: player.previous_game_mode,
                 is_debug: false,
                 is_flat: self.world.is_flat(),
                 portal_cooldown: 0,
@@ -577,12 +647,7 @@ impl Game {
                 param: self.world.thunder_level(),
             });
         }
-        player.send(&play::PlayerAbilities {
-            flying: player.flying,
-            fly_speed: abilities.fly_speed,
-            walk_speed: abilities.walk_speed,
-            ..play::PlayerAbilities::for_game_mode(GAME_MODE)
-        });
+        player.send(&player.abilities());
         self.commands.send_tree(&self.shared, &player);
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
@@ -628,6 +693,14 @@ impl Game {
         player.chunks.update(player.view);
         let Player { inventory, out, .. } = &mut player;
         inventory.send_all(&mut Player::sink(out));
+        player.sync_vitals();
+        if player.vitals.is_dead() {
+            // Saved while dead: straight to the death screen.
+            player.send(&play::PlayerCombatKill {
+                player_id: entity_id,
+                message: &Text::default(),
+            });
+        }
 
         info!(name = %player.name, entity_id, "spawned");
         let message = Text::translate(
@@ -650,11 +723,13 @@ impl Game {
         let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
             return;
         };
+        // The cursor and crafting grid go back in, or on the floor.
+        self.players[index].inventory.close();
+        self.throw_from_inventory(index);
         let mut player = self.players.remove(index);
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
-        player.inventory.close();
         self.save_player(&mut player);
         // Dropping `player` drops its queue, which closes the connection.
         info!(name = %player.name, "left");
@@ -684,8 +759,10 @@ impl Game {
         let current = player_data::Current {
             position: player.position,
             rotation: [player.yaw, player.pitch],
-            game_mode: GAME_MODE,
+            game_mode: player.game_mode,
+            previous_game_mode: player.previous_game_mode,
             flying: player.flying,
+            vitals: &player.vitals,
             inventory: &player.inventory,
         };
         player_data::store(data, current, &player.name);
@@ -843,18 +920,22 @@ impl Game {
                 commands::complete(self, index, id, &command);
             }
             play::Serverbound::PlayerLoaded => {}
-            // Every player is in creative mode.
             play::Serverbound::SetCreativeModeSlot(set) => {
+                if player.game_mode != GameMode::Creative {
+                    return;
+                }
                 let Player { inventory, out, .. } = player;
                 if !inventory.set_creative(set.slot, set.item, &mut Player::sink(out)) {
                     debug!(slot = set.slot, "ignored creative slot");
                 }
+                self.throw_from_inventory(index);
             }
             play::Serverbound::ContainerClick(click) => {
                 let Player { inventory, out, .. } = player;
                 if !inventory.click(&click, &mut Player::sink(out)) {
                     debug!(slot = click.slot, "ignored container click");
                 }
+                self.throw_from_inventory(index);
             }
             play::Serverbound::SetCarriedItem(slot) => {
                 if !player.inventory.select(slot) {
@@ -869,9 +950,16 @@ impl Game {
             // Only players are entities so far, and nothing picks a player.
             play::Serverbound::PickItemFromEntity(_) => {}
             play::Serverbound::PlayerInput(input) => player.sneaking = input.shift(),
-            // Creative players may fly.
-            play::Serverbound::PlayerAbilities { flying } => player.flying = flying,
-            play::Serverbound::PlayerCommand(_) | play::Serverbound::ClientCommand(_) => {}
+            play::Serverbound::PlayerAbilities { flying } => {
+                player.flying = flying && player.may_fly();
+            }
+            play::Serverbound::PlayerCommand(command) => match command {
+                play::PlayerCommand::StartSprinting => player.sprinting = true,
+                play::PlayerCommand::StopSprinting => player.sprinting = false,
+                _ => {}
+            },
+            play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => self.respawn(index),
+            play::Serverbound::ClientCommand(_) => {}
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
         }
     }
@@ -945,54 +1033,22 @@ impl Game {
 
     fn player_action(&mut self, index: usize, action: PlayerAction) {
         let player = &mut self.players[index];
+        let spectator = player.game_mode == GameMode::Spectator;
         match action.action {
-            PlayerActionKind::StartDestroyBlock => {
-                self.creative_break(index, action.pos);
+            PlayerActionKind::StartDestroyBlock
+            | PlayerActionKind::ChangeDestroyDirection
+            | PlayerActionKind::AbortDestroyBlock
+            | PlayerActionKind::StopDestroyBlock => {
+                self.dig(index, action);
                 self.acknowledge(index, action.sequence);
             }
-            // Creative breaking is instant, so there is nothing to stop.
-            PlayerActionKind::ChangeDestroyDirection
-            | PlayerActionKind::AbortDestroyBlock
-            | PlayerActionKind::StopDestroyBlock => self.acknowledge(index, action.sequence),
-            // Thrown items vanish until item entities exist.
-            PlayerActionKind::DropItem => {
-                player.inventory.drop_from_hand(false);
+            PlayerActionKind::DropItem | PlayerActionKind::DropAllItems if !spectator => {
+                let all = action.action == PlayerActionKind::DropAllItems;
+                let stack = player.inventory.drop_from_hand(all);
+                self.drop_from_player(index, stack, false);
             }
-            PlayerActionKind::DropAllItems => {
-                player.inventory.drop_from_hand(true);
-            }
-            PlayerActionKind::SwapItemWithOffhand => player.inventory.swap_hands(),
-            PlayerActionKind::ReleaseUseItem | PlayerActionKind::Stab => {}
-        }
-    }
-
-    /// A creative player breaks a block, if it is in reach.
-    fn creative_break(&mut self, index: usize, pos: BlockPos) {
-        let Game {
-            players,
-            world,
-            rules,
-            changes,
-            ..
-        } = self;
-        let player = &players[index];
-        let actor = player.actor();
-        if !actor.can_reach(pos) {
-            return;
-        }
-        let broke = pos.y <= MAX_Y && {
-            let mut level = BlockWorld::new(world, rules, changes);
-            let broke = block::player_break(&mut level, &actor, pos);
-            let effects = std::mem::take(&mut level.effects);
-            send_effects(players, effects);
-            broke
-        };
-        if !broke {
-            // Put the block back on the client.
-            player.send(&BlockUpdate {
-                pos,
-                state: world.block(pos),
-            });
+            PlayerActionKind::SwapItemWithOffhand if !spectator => player.inventory.swap_hands(),
+            _ => {}
         }
     }
 
@@ -1026,8 +1082,10 @@ impl Game {
             Hand::Main => actor.main_hand,
             Hand::Off => actor.off_hand,
         };
+        let mut placed = false;
         let too_high = || build_limit_message("build.tooHigh", MAX_Y);
         let mut messages = Vec::new();
+        let mut effects_out = Vec::new();
         if pos.y > MAX_Y {
             messages.push(too_high());
         } else if pos.y < MIN_Y {
@@ -1035,12 +1093,13 @@ impl Game {
         } else if player.awaiting_teleport.is_some() {
             // Vanilla says this too, oddly, when it ignores the click.
             messages.push(too_high());
-        } else {
+        } else if player.game_mode != GameMode::Spectator {
             let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
             let mut level = BlockWorld::new(world, rules, changes);
             let result = block::use_item_on(&mut level, &actor, item, hit, &obstacles);
             let effects = std::mem::take(&mut level.effects);
-            send_effects(players, effects);
+            effects_out = effects;
+            placed = result == UseResult::Placed;
             // Vanilla checks the top of the world twice over, and says so twice.
             let placing = result != UseResult::Done && is_placement_attempt(item);
             let face = hit.face;
@@ -1062,6 +1121,11 @@ impl Game {
                 state: world.block(pos),
             });
         }
+        if placed {
+            let off_hand = packet.hand == Hand::Off;
+            self.players[index].inventory.consume(off_hand, 1);
+        }
+        self.apply_effects(effects_out);
     }
 
     /// Pick block: the block's item into the hand, from the inventory or
@@ -1148,6 +1212,7 @@ impl Game {
         if player.awaiting_teleport.is_some() {
             return;
         }
+        let (from, was_on_ground) = (player.position, player.on_ground);
         if let Some(position) = movement.position {
             if position.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7) {
                 let conn = player.conn;
@@ -1165,6 +1230,10 @@ impl Game {
         }
         player.on_ground = movement.on_ground;
         player.moved = true;
+        if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
+            self.moved(index, from, was_on_ground);
+        }
+        let player = &mut self.players[index];
 
         let center = ChunkPos::containing(player.position[0], player.position[2]);
         if center != player.view.center {
@@ -1198,6 +1267,15 @@ impl Game {
         self.apply_time_weather(step);
         self.finish_joins();
         self.send_light_updates();
+        self.run_scheduled_ticks();
+        self.tick_items();
+        for i in 0..self.players.len() {
+            self.tick_digging(i);
+            self.tick_vitals(i);
+            self.pick_up_items(i);
+        }
+        self.sync_items();
+        self.sweep_items();
 
         // Others see movement once per tick, however many packets arrived.
         for i in 0..self.players.len() {
@@ -1230,6 +1308,7 @@ impl Game {
             }
             let Player { inventory, out, .. } = player;
             inventory.send_changes(&mut Player::sink(out));
+            player.sync_vitals();
         }
 
         for i in 0..self.players.len() {
@@ -1267,6 +1346,7 @@ impl Game {
             info!(
                 players = self.players.len(),
                 chunks = self.world.loaded_chunks(),
+                entities = self.entities.len(),
                 rss_mib = crate::rss_bytes().map(|b| b / (1024 * 1024)),
                 "status"
             );
@@ -1323,15 +1403,26 @@ impl Game {
     }
 }
 
-/// Sends `level_event`s to players within 64 blocks, except any the event
-/// leaves out.
-fn send_effects(players: &[Player], effects: Vec<Effect>) {
-    for Effect::Event { except, event } in effects {
-        let body = encode(&event);
-        let at = [event.pos.x, event.pos.y, event.pos.z].map(f64::from);
+/// Sends `level_event`s to players within 64 blocks, and sounds to those
+/// in earshot (16 blocks, further for loud ones), except any left out.
+/// Block ticks and drops are the caller's: see `Game::apply_effects`.
+fn send_effects(players: &[Player], rng: &mut Rng, effects: Vec<Effect>) {
+    for effect in effects {
+        let (except, body, at, range) = match effect {
+            Effect::Event { except, event } => {
+                let at = [event.pos.x, event.pos.y, event.pos.z].map(f64::from);
+                (except, encode(&event), at, 64.0)
+            }
+            Effect::Sound { except, mut sound } => {
+                sound.seed = rng.next_u64() as i64;
+                let range = 16.0 * f64::from(sound.volume.max(1.0));
+                (except, encode(&sound), sound.position, range)
+            }
+            Effect::ScheduleTick { .. } | Effect::Drops { .. } => continue,
+        };
         for player in players.iter().filter(|p| Some(p.entity_id) != except) {
             let distance_sq: f64 = (0..3).map(|i| (at[i] - player.position[i]).powi(2)).sum();
-            if distance_sq < 64.0 * 64.0 {
+            if distance_sq < range * range {
                 player.send_bytes(body.clone());
             }
         }

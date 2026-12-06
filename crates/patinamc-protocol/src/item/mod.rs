@@ -78,6 +78,49 @@ impl ItemStack {
         self.patch.as_ref()
     }
 
+    /// The same stack with `count` items.
+    pub fn with_count(&self, count: i32) -> Self {
+        Self::new(self.item, count, self.patch.clone())
+    }
+
+    /// The same stack with one component set, or with the patch's entry for
+    /// it dropped (`None`) so the item's default applies again.
+    pub fn with_component(&self, kind: ComponentType, value: Option<Component>) -> Self {
+        let patch = self.patch.as_deref();
+        let changes = patch
+            .into_iter()
+            .flat_map(|p| {
+                let added = p.added.iter().map(|(ty, v)| (*ty, Some(v.clone())));
+                added.chain(p.removed.iter().map(|ty| (*ty, None)))
+            })
+            .filter(|(ty, _)| *ty != kind)
+            .chain(value.map(|v| (kind, Some(v))));
+        let kept = patch.map(|p| p.kept.clone()).unwrap_or_default();
+        match ComponentPatch::from_changes_keeping(changes, kept) {
+            Ok(patch) => Self::new(self.item, self.count, patch),
+            // The value came from a valid patch or the caller; keep the stack as it was.
+            Err(_) => self.clone(),
+        }
+    }
+
+    /// The value of an integer component: the patch's, else the item's default.
+    pub fn integer_component(&self, name: &str, default: Option<i32>) -> Option<i32> {
+        let kind = ComponentType::from_name(name)?;
+        match self.patch.as_ref().and_then(|patch| patch.get(kind)) {
+            Some(Some(Component::Integer(value))) => Some(*value),
+            Some(_) => None,
+            None => default,
+        }
+    }
+
+    /// Whether the stack has the component, by patch or by default.
+    pub fn has_unit_component(&self, name: &str) -> bool {
+        let Some(kind) = ComponentType::from_name(name) else {
+            return false;
+        };
+        matches!(self.patch.as_ref().and_then(|p| p.get(kind)), Some(Some(_)))
+    }
+
     pub fn max_stack_size(&self) -> u8 {
         let ty = ComponentType::from_name("minecraft:max_stack_size").unwrap();
         match self.patch.as_ref().and_then(|patch| patch.get(ty)) {

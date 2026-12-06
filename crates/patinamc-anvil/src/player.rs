@@ -57,6 +57,39 @@ impl Default for Abilities {
     }
 }
 
+/// Health, hunger and falling, with vanilla's defaults for missing keys.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Survival {
+    /// `Health`.
+    pub health: f32,
+    /// `foodLevel`.
+    pub food: i32,
+    /// `foodSaturationLevel`.
+    pub saturation: f32,
+    /// `foodExhaustionLevel`.
+    pub exhaustion: f32,
+    /// `foodTickTimer`.
+    pub food_timer: i32,
+    /// `fall_distance`.
+    pub fall_distance: f64,
+    /// `DeathTime`: ticks into the death animation.
+    pub death_time: i16,
+}
+
+impl Default for Survival {
+    fn default() -> Self {
+        Self {
+            health: 20.0,
+            food: 20,
+            saturation: 5.0,
+            exhaustion: 0.0,
+            food_timer: 0,
+            fall_distance: 0.0,
+            death_time: 0,
+        }
+    }
+}
+
 /// The folder vanilla 26.3 keeps player files in.
 pub fn folder(world: &Path) -> PathBuf {
     world.join("players/data")
@@ -254,6 +287,37 @@ impl PlayerData {
         saved.insert("flySpeed", abilities.fly_speed);
         saved.insert("walkSpeed", abilities.walk_speed);
         self.data.insert("abilities", saved);
+    }
+
+    pub fn survival(&self) -> Survival {
+        let default = Survival::default();
+        let data = &self.data;
+        Survival {
+            health: data.float("Health").unwrap_or(default.health),
+            food: data.int("foodLevel").unwrap_or(default.food),
+            saturation: data
+                .float("foodSaturationLevel")
+                .unwrap_or(default.saturation),
+            exhaustion: data
+                .float("foodExhaustionLevel")
+                .unwrap_or(default.exhaustion),
+            food_timer: data.int("foodTickTimer").unwrap_or(default.food_timer),
+            fall_distance: data
+                .double("fall_distance")
+                .unwrap_or(default.fall_distance),
+            death_time: data.short("DeathTime").unwrap_or(default.death_time),
+        }
+    }
+
+    pub fn set_survival(&mut self, survival: Survival) {
+        let data = &mut self.data;
+        data.insert("Health", survival.health);
+        data.insert("foodLevel", survival.food);
+        data.insert("foodSaturationLevel", survival.saturation);
+        data.insert("foodExhaustionLevel", survival.exhaustion);
+        data.insert("foodTickTimer", survival.food_timer);
+        data.insert("fall_distance", survival.fall_distance);
+        data.insert("DeathTime", survival.death_time);
     }
 
     /// The hotbar slot in hand, 0 to 8.

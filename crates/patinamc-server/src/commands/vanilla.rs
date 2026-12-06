@@ -95,6 +95,59 @@ pub(super) fn register(commands: &mut Dispatcher) {
     admin::register(commands);
     world::register(commands);
     feedback::register(commands);
+    commands.register(
+        literal("gamemode").requires(gamemaster).then(
+            argument("gamemode", CommandArgument::GameMode)
+                .executes(gamemode)
+                .then(entity("target", PLAYERS).executes(gamemode)),
+        ),
+    );
+}
+
+fn gamemode(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let Some(&Argument::GameMode(mode)) = context.get("gamemode") else {
+        unreachable!("the parser requires a game mode");
+    };
+    let targets: Vec<_> = select(game, source, context, "target")?
+        .into_iter()
+        .map(|index| game.players[index].conn)
+        .collect();
+    let source_conn = game.players[source].conn;
+    let key = match mode {
+        play::GameMode::Survival => "gameMode.survival",
+        play::GameMode::Creative => "gameMode.creative",
+        play::GameMode::Adventure => "gameMode.adventure",
+        play::GameMode::Spectator => "gameMode.spectator",
+    };
+    let mode_name = || Text::translate(key, []);
+    for conn in targets {
+        let Some(index) = game.players.iter().position(|p| p.conn == conn) else {
+            continue;
+        };
+        // Players already in the mode are left out of the feedback.
+        if !game.set_game_mode(index, mode) {
+            continue;
+        }
+        let target = &game.players[index];
+        if conn == source_conn {
+            feedback(
+                game,
+                source,
+                Text::translate("commands.gamemode.success.self", [mode_name().into()]),
+            );
+        } else {
+            system(
+                target,
+                Text::translate("gameMode.changed", [mode_name().into()]),
+            );
+            let text = Text::translate(
+                "commands.gamemode.success.other",
+                [display_name(target).into(), mode_name().into()],
+            );
+            feedback(game, source, text);
+        }
+    }
+    Ok(())
 }
 
 fn help(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {

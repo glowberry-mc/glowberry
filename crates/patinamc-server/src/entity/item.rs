@@ -1,0 +1,316 @@
+//! Dropped items: vanilla's `minecraft:item` entity.
+
+use patinamc_data::Aabb;
+use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
+
+use super::physics::{self, Terrain};
+use crate::{rng::Rng, world::chunk::MIN_Y};
+
+/// Half the width of an item's box; it is 0.25 wide and 0.25 tall.
+pub const HALF_WIDTH: f64 = 0.125;
+pub const HEIGHT: f64 = 0.25;
+/// Five minutes, after which an item despawns.
+pub const LIFETIME: i16 = 6000;
+/// A pickup delay that never runs out.
+pub const NEVER_PICK_UP: i16 = 32767;
+/// An age that never advances.
+pub const NEVER_DESPAWN: i16 = -32768;
+/// The delay on items blocks drop.
+pub const BLOCK_DROP_DELAY: i16 = 10;
+/// The delay on items players throw or drop on death.
+pub const THROWN_DELAY: i16 = 40;
+
+    /// Network id, never reused.
+    pub id: i32,
+    pub uuid: u128,
+    pub pos: [f64; 3],
+    /// Blocks per tick.
+    pub vel: [f64; 3],
+    pub yaw: f32,
+    pub stack: ItemStack,
+    pub age: i16,
+    pub pickup_delay: i16,
+    pub on_ground: bool,
+    /// Ticks since it was added to the world, as vanilla counts them.
+    pub ticks: u32,
+    pub thrower: Option<u128>,
+    /// Only this player may pick it up.
+    pub owner: Option<u128>,
+    /// Gone, to be removed from the world at the end of the tick.
+    pub removed: bool,
+    pub sync: SyncState,
+}
+
+/// What viewers were last told about an entity.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SyncState {
+    /// Position the next relative move is measured from.
+    pub base: [f64; 3],
+    pub velocity: [f64; 3],
+    pub on_ground: bool,
+    /// Ticks since tracking began, for vanilla's update interval.
+    pub ticks: u32,
+    /// Moves sent since the last absolute position.
+    pub since_teleport: u32,
+    /// Something changed sharply (a bounce or a landing) and viewers should
+    /// hear now rather than at the next interval.
+    pub urgent: bool,
+    /// The stack changed, so viewers need its entity data.
+    pub stack_changed: bool,
+}
+
+    pub fn new(
+        id: i32,
+        uuid: u128,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        stack: ItemStack,
+        rng: &mut Rng,
+    ) -> Self {
+        Self {
+            id,
+            uuid,
+            pos,
+            vel,
+            yaw: rng.next_f32() * 360.0,
+            stack,
+            age: 0,
+            pickup_delay: 0,
+            on_ground: false,
+            ticks: 0,
+            thrower: None,
+            owner: None,
+            removed: false,
+            sync: SyncState {
+                base: pos,
+                velocity: vel,
+                ..SyncState::default()
+            },
+        }
+    }
+
+    pub fn bbox(&self) -> Aabb {
+        let [x, y, z] = self.pos;
+        Aabb {
+            min: [x - HALF_WIDTH, y, z - HALF_WIDTH],
+            max: [x + HALF_WIDTH, y + HEIGHT, z + HALF_WIDTH],
+        }
+    }
+
+    /// Whether it may merge with another item: alive, not fake, not about to
+    /// despawn and not already a full stack.
+    pub fn mergeable(&self) -> bool {
+        !self.removed
+            && self.pickup_delay != NEVER_PICK_UP
+            && self.age != NEVER_DESPAWN
+            && self.age < LIFETIME
+            && self.stack.count() < i32::from(self.stack.max_stack_size())
+    }
+
+    /// One game tick of movement and ageing. Returns whether the item moved
+    /// into another block, which makes it look for stacks to merge with sooner.
+    pub fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) -> bool {
+        self.ticks += 1;
+        if self.stack.is_empty() || self.pos[1] < f64::from(MIN_Y - 64) {
+            self.removed = true;
+            return false;
+        }
+        if self.pickup_delay > 0 && self.pickup_delay != NEVER_PICK_UP {
+            self.pickup_delay -= 1;
+        }
+        let old_pos = self.pos;
+        let old_vel = self.vel;
+
+        match fluid_drag(terrain, self) {
+            Some(drag) => {
+                self.vel[0] *= drag;
+                self.vel[2] *= drag;
+                if self.vel[1] < f64::from(0.06f32) {
+                    self.vel[1] += f64::from(5.0e-4f32);
+                }
+            }
+            None => self.vel[1] -= 0.04,
+        }
+
+        // Inside a block: drift towards the nearest open side instead of colliding.
+        let stuck = physics::is_stuck(terrain, &self.bbox());
+        if stuck {
+            self.push_out(terrain, rng);
+        }
+
+        let resting = self.on_ground
+            && self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] <= f64::from(1.0e-5f32)
+            && (self.ticks as i64 + i64::from(self.id)) % 4 != 0;
+        if !resting {
+            self.step(terrain, stuck);
+        }
+
+        if self.age != NEVER_DESPAWN {
+            self.age = self.age.saturating_add(1);
+        }
+        let change: f64 = (0..3).map(|i| (self.vel[i] - old_vel[i]).powi(2)).sum();
+        if change > 0.01 {
+            self.sync.urgent = true;
+        }
+        if self.age >= LIFETIME {
+            self.removed = true;
+        }
+        (0..3).any(|i| old_pos[i].floor() != self.pos[i].floor())
+    }
+
+    /// Moves by the velocity, then applies friction and bounces.
+    fn step(&mut self, terrain: &dyn Terrain, through_blocks: bool) {
+        let wanted = self.vel;
+        let moved = if through_blocks {
+            physics::Moved {
+                delta: wanted,
+                collided: [false; 3],
+            }
+        } else {
+            physics::collide(terrain, &self.bbox(), wanted)
+        };
+        for i in 0..3 {
+            self.pos[i] += moved.delta[i];
+        }
+        self.on_ground = moved.landed(wanted[1]);
+        if moved.collided[0] {
+            self.vel[0] = 0.0;
+        }
+        if moved.collided[2] {
+            self.vel[2] = 0.0;
+        }
+        if moved.collided[1] {
+            // Slime and beds bounce; everything else stops the fall.
+            self.vel[1] = 0.0;
+        }
+
+        let air = f64::from(0.98f32);
+        let mut ground = air;
+        if self.on_ground {
+            let below = BlockPos::new(
+                self.pos[0].floor() as i32,
+                (self.pos[1] - f64::from(0.999999f32)).floor() as i32,
+                self.pos[2].floor() as i32,
+            );
+            let friction = terrain.block(below).block().data().friction;
+            ground = f64::from(0.98f32 * friction);
+        }
+        self.vel[0] *= ground;
+        self.vel[1] *= air;
+        self.vel[2] *= ground;
+        if self.on_ground && self.vel[1] < 0.0 {
+            self.vel[1] *= -0.5;
+        }
+    }
+
+    /// Vanilla's way out of a block: a push along the nearest open side, or up.
+    fn push_out(&mut self, terrain: &dyn Terrain, rng: &mut Rng) {
+        let bbox = self.bbox();
+        let centre = [self.pos[0], (bbox.min[1] + bbox.max[1]) / 2.0, self.pos[2]];
+        let block = centre.map(|v| v.floor() as i32);
+        let within = std::array::from_fn::<f64, 3, _>(|i| centre[i] - f64::from(block[i]));
+        // North, south, west, east, up: (axis, positive).
+        let sides = [(2, false), (2, true), (0, false), (0, true), (1, true)];
+        let mut best = (1, true);
+        let mut closest = f64::MAX;
+        for (axis, positive) in sides {
+            let mut neighbour = block;
+            neighbour[axis] += if positive { 1 } else { -1 };
+            let state = terrain.block(BlockPos::new(neighbour[0], neighbour[1], neighbour[2]));
+            if physics::is_full_block(state) {
+                continue;
+            }
+            let distance = if positive {
+                1.0 - within[axis]
+            } else {
+                within[axis]
+            };
+            if distance < closest {
+                closest = distance;
+                best = (axis, positive);
+            }
+        }
+        let speed = f64::from(rng.next_f32() * 0.2 + 0.1);
+        let (axis, positive) = best;
+        for v in &mut self.vel {
+            *v *= 0.75;
+        }
+        self.vel[axis] = if positive { speed } else { -speed };
+    }
+}
+
+/// The drag from water or lava the item floats in, if it is deep enough.
+    let [x, y, z] = item.pos;
+    let pos = BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
+    let (surface, water) = physics::fluid_at(terrain, pos)?;
+    if surface - y <= 0.1 {
+        return None;
+    }
+    Some(if water {
+        f64::from(0.99f32)
+    } else {
+        f64::from(0.95f32)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use patinamc_data::{ItemId, block};
+
+    use super::*;
+    use crate::entity::physics::tests::Grid;
+
+        let stack = ItemStack::new(ItemId::from_name("minecraft:stone").unwrap(), 1, None);
+        let mut rng = Rng::seeded(1);
+    }
+
+    #[test]
+    fn falls_with_vanilla_gravity_and_drag() {
+        // In the air, each tick adds -0.04 then keeps 98% of the speed.
+        let grid = Grid::default();
+        let mut entity = item(100.0, [0.0, 0.2, 0.0]);
+        let mut rng = Rng::seeded(1);
+        let mut expected_y = 100.0;
+        let mut expected_vy = 0.2;
+        for _ in 0..10 {
+            entity.tick(&grid, &mut rng);
+            expected_vy -= 0.04;
+            expected_y += expected_vy;
+            expected_vy *= f64::from(0.98f32);
+            assert!((entity.pos[1] - expected_y).abs() < 1e-12);
+            assert!((entity.vel[1] - expected_vy).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn slides_to_a_stop_with_block_friction() {
+        // On stone (friction 0.6) horizontal speed falls by 0.6 * 0.98 a tick.
+        let grid = Grid::floor(block::STONE, 63);
+        let mut entity = item(64.0, [0.1, 0.0, 0.0]);
+        entity.on_ground = true;
+        let mut rng = Rng::seeded(1);
+        entity.tick(&grid, &mut rng);
+        assert!(entity.on_ground);
+        assert_eq!(entity.pos[1], 64.0);
+        assert!((entity.vel[0] - 0.1 * f64::from(0.98f32 * 0.6)).abs() < 1e-9);
+        // Ice keeps far more of it.
+        let ice = Grid::floor(block::ICE, 63);
+        let mut entity = item(64.0, [0.1, 0.0, 0.0]);
+        entity.on_ground = true;
+        entity.tick(&ice, &mut rng);
+        assert!((entity.vel[0] - 0.1 * f64::from(0.98f32 * 0.98)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn despawns_after_five_minutes() {
+        let grid = Grid::floor(block::STONE, 63);
+        let mut entity = item(64.0, [0.0; 3]);
+        let mut rng = Rng::seeded(1);
+        for _ in 0..5999 {
+            entity.tick(&grid, &mut rng);
+        }
+        assert!(!entity.removed);
+        entity.tick(&grid, &mut rng);
+        assert!(entity.removed);
+    }
+}

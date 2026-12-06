@@ -621,6 +621,7 @@ enum Argument<'a> {
     BlockPredicate(BlockPredicate),
     Particle(i32, String),
     Eyes(bool),
+    GameMode(play::GameMode),
 }
 
 enum GameProfileTarget {
@@ -757,6 +758,20 @@ fn parse_arg<'a>(
             Argument::String(arguments::parse_resource_location(reader)?)
         }
         CommandArgument::Time { min } => Argument::Int(arguments::parse_time(reader, min)?),
+        CommandArgument::GameMode => {
+            let start = reader.pos;
+            let name = reader.word();
+            match play::GameMode::from_name(name) {
+                Some(mode) => Argument::GameMode(mode),
+                None => {
+                    return Err(CommandError::with_args(
+                        "argument.gamemode.invalid",
+                        [name.to_owned().into()],
+                        Some(start),
+                    ));
+                }
+            }
+        }
         CommandArgument::EntityAnchor => {
             let start = reader.pos;
             match reader.word() {

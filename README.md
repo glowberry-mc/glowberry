@@ -23,6 +23,7 @@ Settings come from the environment for now:
 - `PATINAMC_LEVEL_TYPE`: `normal` (the default) or `flat`, as vanilla's `level-type`. Only a new world reads it.
 - `PATINAMC_SEED`: the seed for a new world, as vanilla's `level-seed`: a number, or any text, which is hashed. Random when unset.
 - `PATINAMC_WORLDGEN_THREADS`: threads that generate new terrain, a quarter of the cores (one to four) by default.
+- `PATINAMC_GAMEMODE`: the game mode new players start in, as vanilla's `gamemode`: a name or its number, `survival` by default. Players who have played keep theirs; `/gamemode` changes it.
 
 PatinaMC keeps its world in vanilla's 26.3 Anvil layout. It opens worlds saved by vanilla 26.3 and vanilla opens PatinaMC's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from other versions must be opened once in vanilla 26.3 first.
 

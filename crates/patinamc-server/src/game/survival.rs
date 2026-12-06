@@ -1,0 +1,728 @@
+//! Survival on the game thread: game modes, digging blocks over time,
+//! drops and tool wear, damage, hunger, death and respawning.
+
+use patinamc_data::SyncedRegistry;
+use patinamc_data::{BlockState, MiningModifiers, destroy_progress_per_tick, property::Direction};
+use patinamc_protocol::{
+    Text, encode,
+    item::{Component, ComponentType, ItemStack},
+    packets::{
+        block::{
+            BlockDestruction, BlockPos, BlockUpdate, LevelEvent, PlayerAction, PlayerActionKind,
+        },
+        inventory::SetHeldSlot,
+        play::{self, GameMode},
+    },
+};
+
+use super::{Game, MAX_Y, Player, View, send_effects};
+use crate::{
+    block::{self, BlockWorld},
+    entity::{item::BLOCK_DROP_DELAY, physics},
+    loot::{self, Breaking, enchantment_level},
+    vitals::{self, DamageKind, Vitals},
+    world::chunk::{ChunkPos, MIN_Y},
+};
+
+/// Vanilla's per-player digging state.
+pub(super) struct Digging {
+    /// Ticks the player has existed: the clock digging is timed against.
+    ticks: i32,
+    /// Digging the block at `pos` now.
+    active: bool,
+    /// The block last dug, kept after digging stops, as vanilla keeps it.
+    pos: BlockPos,
+    start: i32,
+    direction: Direction,
+    /// A block the client finished before the server thought it could, to
+    /// break once the server agrees, with the value vanilla times it by.
+    delayed: Option<(BlockPos, i32)>,
+    /// The crack stage others were last shown.
+    last_stage: i32,
+}
+
+impl Default for Digging {
+    fn default() -> Self {
+        Self {
+            ticks: 0,
+            active: false,
+            pos: BlockPos::new(0, 0, 0),
+            start: 0,
+            direction: Direction::Down,
+            delayed: None,
+            last_stage: -1,
+        }
+    }
+}
+
+/// Where a direction sits in vanilla's order, which level events carry.
+fn direction_index(direction: Direction) -> i32 {
+    match direction {
+        Direction::Down => 0,
+        Direction::Up => 1,
+        Direction::North => 2,
+        Direction::South => 3,
+        Direction::West => 4,
+        Direction::East => 5,
+    }
+}
+
+/// How much a fall onto `state` hurts, as a share of a normal one.
+fn fall_multiplier(state: BlockState, crouching: bool) -> f32 {
+    let name = state.block().name();
+    match name {
+        "minecraft:hay_block" | "minecraft:honey_block" => 0.2,
+        // Slime bounces players back up unless they crouch.
+        "minecraft:slime_block" if !crouching => 0.0,
+        _ if name.ends_with("_bed") => 0.5,
+        _ => 1.0,
+    }
+}
+
+impl Player {
+    pub(super) fn may_fly(&self) -> bool {
+        matches!(self.game_mode, GameMode::Creative | GameMode::Spectator)
+    }
+
+    pub(super) fn abilities(&self) -> play::PlayerAbilities {
+        play::PlayerAbilities {
+            flying: self.flying,
+            fly_speed: self.fly_speed,
+            walk_speed: self.walk_speed,
+            ..play::PlayerAbilities::for_game_mode(self.game_mode)
+        }
+    }
+
+    fn eye_position(&self) -> [f64; 3] {
+        self.actor().eye_position()
+    }
+
+    /// Sends health and food if they changed since the client last heard,
+    /// as vanilla checks each tick.
+    pub(super) fn sync_vitals(&mut self) {
+        let v = &self.vitals;
+        let now = (v.health, v.food, v.saturation == 0.0);
+        if self.sent_vitals != Some(now) {
+            self.send(&play::SetHealth {
+                health: v.health,
+                food: v.food,
+                saturation: v.saturation,
+            });
+            self.sent_vitals = Some(now);
+        }
+    }
+}
+
+impl Game {
+    /// Puts a player in a game mode. Returns false if they were already in it.
+    pub(super) fn set_game_mode(&mut self, index: usize, mode: GameMode) -> bool {
+        let player = &mut self.players[index];
+        if player.game_mode == mode {
+            return false;
+        }
+        player.previous_game_mode = Some(player.game_mode);
+        player.game_mode = mode;
+        player.inventory.creative = mode == GameMode::Creative;
+        player.flying = match mode {
+            GameMode::Spectator => true,
+            GameMode::Creative => player.flying,
+            _ => false,
+        };
+        player.send(&play::GameEvent {
+            kind: play::GameEventKind::ChangeGameMode,
+            param: mode as i32 as f32,
+        });
+        player.send(&player.abilities());
+        let uuid = player.uuid;
+        self.broadcast(&play::PlayerInfoGameMode(&[(uuid, mode)]));
+        true
+    }
+
+    /// A survival or adventure player's dig packets. Creative players break
+    /// blocks outright on the first.
+    pub(super) fn dig(&mut self, index: usize, action: PlayerAction) {
+        let player = &self.players[index];
+        let pos = action.pos;
+        if !player.actor().can_reach(pos) {
+            if player.digging.active && action.action == PlayerActionKind::AbortDestroyBlock {
+                self.abort_digging(index, pos);
+            }
+            return;
+        }
+        if pos.y > MAX_Y {
+            self.resend_block(index, pos);
+            return;
+        }
+        match action.action {
+            PlayerActionKind::StartDestroyBlock => self.start_digging(index, pos, action.direction),
+            PlayerActionKind::ChangeDestroyDirection => {
+                self.players[index].digging.direction = action.direction;
+            }
+            PlayerActionKind::StopDestroyBlock => self.stop_digging(index, pos),
+            PlayerActionKind::AbortDestroyBlock => self.abort_digging(index, pos),
+            _ => {}
+        }
+    }
+
+    fn resend_block(&self, index: usize, pos: BlockPos) {
+        self.players[index].send(&BlockUpdate {
+            pos,
+            state: self.world.block(pos),
+        });
+    }
+
+    fn start_digging(&mut self, index: usize, pos: BlockPos, direction: Direction) {
+        let mode = self.players[index].game_mode;
+        if mode == GameMode::Creative {
+            if !self.destroy_block(index, pos) {
+                self.resend_block(index, pos);
+            }
+            return;
+        }
+        if !mode.may_build() {
+            self.resend_block(index, pos);
+            return;
+        }
+        let state = self.world.block(pos);
+        let air = state.data().is_air();
+        let progress = if air {
+            1.0
+        } else {
+            self.dig_progress(index, state)
+        };
+        let digging = &mut self.players[index].digging;
+        digging.start = digging.ticks;
+        if !air && progress >= 1.0 {
+            if !self.destroy_block(index, pos) {
+                self.resend_block(index, pos);
+            }
+            return;
+        }
+        if digging.active {
+            let old = digging.pos;
+            self.resend_block(index, old);
+        }
+        let digging = &mut self.players[index].digging;
+        digging.active = true;
+        digging.pos = pos;
+        digging.direction = direction;
+        let stage = (progress * 10.0) as i32;
+        digging.last_stage = stage;
+        self.show_cracks(index, pos, stage);
+    }
+
+    fn stop_digging(&mut self, index: usize, pos: BlockPos) {
+        let digging = &self.players[index].digging;
+        if pos != digging.pos {
+            return;
+        }
+        let spent = digging.ticks - digging.start;
+        let state = self.world.block(pos);
+        if state.data().is_air() {
+            return;
+        }
+        // The client may finish a little early: vanilla allows 70%.
+        let progress = self.dig_progress(index, state) * (spent + 1) as f32;
+        let digging = &mut self.players[index].digging;
+        if progress >= 0.7 {
+            digging.active = false;
+            self.show_cracks(index, pos, -1);
+            if !self.destroy_block(index, pos) {
+                self.resend_block(index, pos);
+            }
+        } else if digging.delayed.is_none() {
+            digging.active = false;
+            digging.delayed = Some((pos, digging.start));
+        }
+    }
+
+    fn abort_digging(&mut self, index: usize, pos: BlockPos) {
+        let digging = &mut self.players[index].digging;
+        digging.active = false;
+        let old = digging.pos;
+        if old != pos {
+            self.show_cracks(index, old, -1);
+        }
+        self.show_cracks(index, pos, -1);
+    }
+
+    /// One tick of digging, as vanilla's per-player game mode ticks it.
+    pub(super) fn tick_digging(&mut self, index: usize) {
+        let digging = &mut self.players[index].digging;
+        digging.ticks = digging.ticks.wrapping_add(1);
+        if let Some((pos, start)) = digging.delayed {
+            let state = self.world.block(pos);
+            if state.data().is_air() {
+                self.players[index].digging.delayed = None;
+            // Vanilla times this by the tick digging started rather than the
+            // ticks since, so it almost always finishes here.
+            } else if self.advance_cracks(index, state, pos, start) >= 1.0 {
+                self.players[index].digging.delayed = None;
+                self.destroy_block(index, pos);
+            }
+        } else if digging.active {
+            let pos = digging.pos;
+            let spent = digging.ticks - digging.start;
+            let direction = digging.direction;
+            let state = self.world.block(pos);
+            if state.data().is_air() {
+                self.show_cracks(index, pos, -1);
+                let digging = &mut self.players[index].digging;
+                digging.last_stage = -1;
+                digging.active = false;
+            } else {
+                let event = if spent % 4 == 0 {
+                    LevelEvent::DIG_SOUND
+                } else {
+                    LevelEvent::DIG_PARTICLES
+                };
+                self.advance_cracks(index, state, pos, spent);
+                let event = LevelEvent {
+                    event,
+                    pos,
+                    data: direction_index(direction),
+                    global: false,
+                };
+                send_effects(
+                    &self.players,
+                    &mut self.rng,
+                    vec![block::Effect::Event {
+                        except: None,
+                        event,
+                    }],
+                );
+            }
+        }
+    }
+
+    fn advance_cracks(
+        &mut self,
+        index: usize,
+        state: BlockState,
+        pos: BlockPos,
+        spent: i32,
+    ) -> f32 {
+        let progress = self.dig_progress(index, state) * (spent as f32 + 1.0);
+        let stage = (progress * 10.0) as i32;
+        if stage != self.players[index].digging.last_stage {
+            self.show_cracks(index, pos, stage);
+            self.players[index].digging.last_stage = stage;
+        }
+        progress
+    }
+
+    /// Shows a player's cracks in a block to everyone else within 32 blocks.
+    fn show_cracks(&self, index: usize, pos: BlockPos, stage: i32) {
+        let breaker = &self.players[index];
+        let body = encode(&BlockDestruction {
+            breaker_id: breaker.entity_id,
+            pos,
+            // Vanilla writes the stage as a byte, so -1 clears.
+            progress: stage as u8,
+        });
+        let at = [pos.x, pos.y, pos.z].map(f64::from);
+        for other in self
+            .players
+            .iter()
+            .filter(|p| p.entity_id != breaker.entity_id)
+        {
+            let distance_sq: f64 = (0..3).map(|i| (at[i] - other.position[i]).powi(2)).sum();
+            if distance_sq < 32.0 * 32.0 {
+                other.send_bytes(body.clone());
+            }
+        }
+    }
+
+    /// The share of the block a player digs each tick.
+    fn dig_progress(&self, index: usize, state: BlockState) -> f32 {
+        let player = &self.players[index];
+        let tool = player.inventory.main_hand();
+        let helmet = player.inventory.slot(5);
+        let modifiers = MiningModifiers {
+            efficiency: enchantment_level(tool, "minecraft:efficiency"),
+            in_water: physics::in_water(&self.world, player.eye_position())
+                && enchantment_level(helmet, "minecraft:aqua_affinity") == 0,
+            on_ground: player.on_ground,
+            ..MiningModifiers::default()
+        };
+        let tool = (!tool.is_empty()).then(|| tool.item());
+        destroy_progress_per_tick(state.block(), tool, modifiers)
+    }
+
+    /// A player breaks a block: the block goes, and in survival the tool
+    /// wears and the loot drops if the tool was right for it. Returns false
+    /// if the block stayed.
+    pub(super) fn destroy_block(&mut self, index: usize, pos: BlockPos) -> bool {
+        let Game {
+            players,
+            world,
+            rules,
+            changes,
+            ..
+        } = self;
+        let player = &players[index];
+        if !player.game_mode.may_build() {
+            return false;
+        }
+        let tool = player.inventory.main_hand().clone();
+        let actor = player.actor();
+        let mut level = BlockWorld::new(world, rules, changes);
+        let broke = block::player_break(&mut level, &actor, pos);
+        let effects = std::mem::take(&mut level.effects);
+        drop(level);
+        self.apply_effects(effects);
+        let Some((state, removed)) = broke else {
+            return false;
+        };
+        if self.players[index].game_mode == GameMode::Creative {
+            return true;
+        }
+        let tool_data = tool.item().tool();
+        self.wear_tool(index, state);
+        if removed && correct {
+            self.players[index].add_exhaustion(0.005);
+            let world = &self.world;
+            let drops = loot::block_drops(
+                &Breaking {
+                    state,
+                    pos,
+                    tool: &tool,
+                    breaker: true,
+                    block_at: &|at| world.block(at),
+                },
+                &mut self.rng,
+            );
+            for stack in drops {
+            }
+        }
+        true
+    }
+
+    /// Mining wears the tool in hand by its `damage_per_block`, unless the
+    /// block breaks instantly or the tool is unbreakable.
+    fn wear_tool(&mut self, index: usize, state: BlockState) {
+        let tool = self.players[index].inventory.main_hand().clone();
+        let Some(data) = tool.item().tool() else {
+            return;
+        };
+        if state.block().data().destroy_speed == 0.0 || data.damage_per_block == 0 {
+            return;
+        }
+        let Some(max) = tool.integer_component(
+            "minecraft:max_damage",
+            tool.item().max_damage().map(i32::from),
+        ) else {
+            return;
+        };
+        if tool.has_unit_component("minecraft:unbreakable") {
+            return;
+        }
+        // Unbreaking spares each point with chance level / (level + 1).
+        let unbreaking = u32::from(enchantment_level(&tool, "minecraft:unbreaking"));
+        let mut amount = 0;
+        for _ in 0..data.damage_per_block {
+            if unbreaking == 0 || self.rng.below(unbreaking + 1) == 0 {
+                amount += 1;
+            }
+        }
+        if amount == 0 {
+            return;
+        }
+        let damage = tool
+            .integer_component("minecraft:damage", Some(0))
+            .unwrap_or(0)
+            + amount;
+        let player = &mut self.players[index];
+        if damage >= max {
+            player.inventory.set_main_hand(ItemStack::EMPTY);
+            // The break animation and sound, for everyone who can see them.
+            let entity_id = player.entity_id;
+            let body = encode(&play::EntityEvent {
+                entity_id,
+                event: 47,
+            });
+            self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+        } else if let Some(kind) = ComponentType::from_name("minecraft:damage") {
+            let worn = tool.with_component(kind, Some(Component::Integer(damage)));
+            player.inventory.set_main_hand(worn);
+        }
+    }
+
+    /// Runs a block's effects: events and sounds to players, scheduled
+    /// ticks, and loot from blocks that broke on their own.
+    pub(super) fn apply_effects(&mut self, effects: Vec<block::Effect>) {
+        let mut rest = Vec::new();
+        for effect in effects {
+            match effect {
+                block::Effect::ScheduleTick { pos, delay } => {
+                    self.scheduled.push((self.ticks + u64::from(delay), pos));
+                }
+                block::Effect::Drops { pos, state } => {
+                    let world = &self.world;
+                    let empty = ItemStack::EMPTY;
+                    let drops = loot::block_drops(
+                        &Breaking {
+                            state,
+                            pos,
+                            tool: &empty,
+                            breaker: false,
+                            block_at: &|at| world.block(at),
+                        },
+                        &mut self.rng,
+                    );
+                    for stack in drops {
+                    }
+                }
+                other => rest.push(other),
+            }
+        }
+        send_effects(&self.players, &mut self.rng, rest);
+    }
+
+    /// Runs the block ticks that came due, oldest first.
+    pub(super) fn run_scheduled_ticks(&mut self) {
+        let now = self.ticks;
+        if !self.scheduled.iter().any(|&(due, _)| due <= now) {
+            return;
+        }
+        let (due, later): (Vec<_>, Vec<_>) =
+            self.scheduled.drain(..).partition(|&(at, _)| at <= now);
+        self.scheduled = later;
+        for (_, pos) in due {
+            if self.world.loaded(ChunkPos::of_block(pos)).is_none() {
+                continue;
+            }
+            let Game {
+                world,
+                rules,
+                changes,
+                ..
+            } = self;
+            let state = world.block(pos);
+            let mut level = BlockWorld::new(world, rules, changes);
+            (rules.behaviour(state).scheduled_tick)(&mut level, pos, state);
+            let effects = std::mem::take(&mut level.effects);
+            drop(level);
+            self.apply_effects(effects);
+        }
+    }
+
+    /// Movement's effect on falling and hunger. `from` is where the player
+    /// was before the move.
+    pub(super) fn moved(&mut self, index: usize, from: [f64; 3], was_on_ground: bool) {
+        let player = &mut self.players[index];
+        let to = player.position;
+        let delta: [f64; 3] = std::array::from_fn(|i| to[i] - from[i]);
+        let in_water = physics::in_water(&self.world, [to[0], to[1] + 0.1, to[2]]);
+        if was_on_ground && !player.on_ground && delta[1] > 0.0 {
+            // A jump.
+            let cost = if player.sprinting { 0.2 } else { 0.05 };
+            player.add_exhaustion(cost);
+        }
+        let horizontal = (delta[0] * delta[0] + delta[2] * delta[2]).sqrt();
+        let centimetres = |d: f64| (d * 100.0).round() as i32;
+        if in_water {
+            let distance = (horizontal * horizontal + delta[1] * delta[1]).sqrt();
+            let cm = centimetres(distance);
+            if cm > 0 {
+                player.add_exhaustion(0.01 * cm as f32 * 0.01);
+            }
+        } else if player.sprinting && player.on_ground {
+            let cm = centimetres(horizontal);
+            if cm > 0 {
+                player.add_exhaustion(0.1 * cm as f32 * 0.01);
+            }
+        }
+
+        if player.flying || in_water {
+            player.vitals.fall_distance = 0.0;
+        }
+        let landed = player.vitals.fall(delta[1], player.on_ground, in_water);
+        if let Some(distance) = landed
+            && !player.may_fly()
+        {
+            let below = BlockPos::new(
+                to[0].floor() as i32,
+                (to[1] - 0.2).floor() as i32,
+                to[2].floor() as i32,
+            );
+            let multiplier = fall_multiplier(self.world.block(below), player.crouching());
+            let damage = vitals::fall_damage(distance, multiplier);
+            if damage > 0.0 {
+                self.players[index].vitals.last_fall_distance = distance;
+                self.hurt(index, DamageKind::Fall, damage);
+            }
+        }
+    }
+
+    /// Hurts a player, minding game mode and recent hits. Everyone near sees
+    /// the hit, and a killing blow kills.
+    pub(super) fn hurt(&mut self, index: usize, kind: DamageKind, amount: f32) {
+        let player = &mut self.players[index];
+        if !kind.bypasses_invulnerability()
+            && (player.game_mode.is_invulnerable() || player.spawn_protection > 0)
+        {
+            return;
+        }
+        if player.vitals.hurt(kind, amount).is_none() {
+            return;
+        }
+        let source_type = SyncedRegistry::get("minecraft:damage_type")
+            .and_then(|r| r.id_of(kind.registry_name()))
+            .expect("vanilla damage type") as i32;
+        let body = encode(&play::DamageEvent {
+            entity_id: player.entity_id,
+            source_type,
+            source_cause_id: None,
+            source_direct_id: None,
+            source_position: None,
+        });
+        self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+        if self.players[index].vitals.is_dead() {
+            self.die(index);
+        }
+    }
+
+    /// The player died: the death screen, the message, their items on the floor.
+    fn die(&mut self, index: usize) {
+        let player = &self.players[index];
+        let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
+        let key = vitals::death_message_key(kind, player.vitals.last_fall_distance);
+        let message = Text::translate(key, [super::commands::display_name(player).into()]);
+        player.send(&play::PlayerCombatKill {
+            player_id: player.entity_id,
+            message: &message,
+        });
+        self.broadcast(&play::SystemChat {
+            text: &message,
+            overlay: false,
+        });
+        let player = &mut self.players[index];
+        let entity_id = player.entity_id;
+        let items = player.inventory.take_all();
+        player.digging.active = false;
+        let body = encode(&play::EntityEvent {
+            entity_id,
+            event: 3,
+        });
+        self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+        for stack in items {
+            self.drop_from_player(index, stack, true);
+        }
+    }
+
+    /// The respawn button: back to world spawn with full health.
+    pub(super) fn respawn(&mut self, index: usize) {
+        if !self.players[index].vitals.is_dead() {
+            return;
+        }
+        let spawn_info = self.spawn_info(index);
+        let spawn = self.spawn;
+        let player = &mut self.players[index];
+        player.send(&play::Respawn {
+            spawn: spawn_info,
+            data_to_keep: 0,
+        });
+        player.vitals = Vitals::default();
+        player.sent_vitals = None;
+        player.spawn_protection = 60;
+        player.digging = Digging::default();
+        player.tracking.clear();
+        player.send(&player.abilities());
+        player.send(&SetHeldSlot(player.inventory.selected() as i32));
+        let Player { inventory, out, .. } = player;
+        inventory.send_all(&mut Player::sink(out));
+        let entity_id = player.entity_id;
+        player.send(&play::GameEvent {
+            kind: play::GameEventKind::LevelChunksLoadStart,
+            param: 0.0,
+        });
+        // The client starts its world afresh, so every chunk goes again.
+        player.chunks.sent.clear();
+        player.chunks.pending.clear();
+        let center = ChunkPos::containing(spawn[0], spawn[2]);
+        let view = View {
+            center,
+            ..player.view
+        };
+        player.view = view;
+        player.send(&play::SetChunkCacheCenter {
+            x: center.x,
+            z: center.z,
+        });
+        player.chunks.update(view);
+        self.teleport_player(index, spawn, [0.0, 0.0], [false; 5]);
+        // Others see the player vanish and appear at spawn.
+        let player = &self.players[index];
+        let remove = encode(&play::RemoveEntities(&[entity_id]));
+        let add = encode(&player.add_entity(self.player_entity_type));
+        let data = player.pairing_data();
+        for other in self.players.iter().filter(|p| p.entity_id != entity_id) {
+            other.send_bytes(remove.clone());
+            other.send_bytes(add.clone());
+            if let Some(data) = &data {
+                other.send_bytes(data.clone());
+            }
+        }
+    }
+
+    /// Hunger, healing, the void and spawn protection for one player.
+    pub(super) fn tick_vitals(&mut self, index: usize) {
+        let player = &mut self.players[index];
+        player.spawn_protection = player.spawn_protection.saturating_sub(1);
+        player.vitals.tick();
+        if player.position[1] < f64::from(MIN_Y - 64) {
+            self.hurt(index, DamageKind::OutOfWorld, 4.0);
+        }
+        let difficulty = self.world.difficulty();
+        let player = &mut self.players[index];
+        if player.vitals.is_dead() {
+            return;
+        }
+        if let Some(damage) = player.vitals.tick_food(difficulty) {
+            self.hurt(index, DamageKind::Starve, damage);
+        }
+    }
+
+        if stack.is_empty() {
+            return;
+        }
+        let rng = &mut self.rng;
+        let half = 0.25;
+        let mut jitter =
+            |base: i32, extra: f64| f64::from(base) + 0.5 + rng.between_f64(-half, half) + extra;
+        let x = jitter(pos.x, 0.0);
+        let y = jitter(pos.y, -0.125);
+        let z = jitter(pos.z, 0.0);
+        let vel = [
+            self.rng.next_f64() * 0.2 - 0.1,
+            0.2,
+            self.rng.next_f64() * 0.2 - 0.1,
+        ];
+        self.spawn_item([x, y, z], vel, stack, BLOCK_DROP_DELAY, None);
+    }
+}
+
+impl Player {
+    /// Hunger from effort. Creative and spectator players don't tire.
+    pub(super) fn add_exhaustion(&mut self, amount: f32) {
+        if !self.game_mode.is_invulnerable() {
+            self.vitals.add_exhaustion(amount);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use patinamc_data::block;
+
+    #[test]
+    fn soft_blocks_cushion_falls() {
+        assert_eq!(fall_multiplier(block::HAY_BLOCK, false), 0.2);
+        assert_eq!(fall_multiplier(block::SLIME_BLOCK, false), 0.0);
+        assert_eq!(fall_multiplier(block::SLIME_BLOCK, true), 1.0);
+        assert_eq!(fall_multiplier(block::RED_BED, false), 0.5);
+        assert_eq!(fall_multiplier(block::STONE, false), 1.0);
+    }
+}

@@ -82,6 +82,11 @@ pub struct Inventory {
     known: [Known; SLOT_COUNT],
     known_carried: Known,
     drag: Option<Drag>,
+    /// Creative players conjure stacks with pick block and middle click,
+    /// and pick up items however full they are.
+    pub creative: bool,
+    /// Stacks thrown out of the inventory, for the game to drop in the world.
+    pub thrown: Vec<ItemStack>,
 }
 
 /// Same item, same count, same components. Patches are interned, so equal
@@ -186,6 +191,8 @@ impl Inventory {
             known: std::array::from_fn(|_| Known::Stack(ItemStack::EMPTY)),
             known_carried: Known::Stack(ItemStack::EMPTY),
             drag: None,
+            creative: false,
+            thrown: Vec::new(),
         }
     }
 
@@ -222,15 +229,57 @@ impl Inventory {
 
     /// Closes the inventory screen as a player leaves: the cursor and the
     /// crafting grid go back into the inventory, as vanilla does. What
-    /// doesn't fit is lost; vanilla would drop it on the ground.
+    /// doesn't fit is thrown.
     pub fn close(&mut self) {
         let carried = std::mem::take(&mut self.carried);
-        self.add(carried);
+        self.add_or_throw(carried);
         for slot in CRAFTING {
             let stack = std::mem::take(&mut self.slots[slot]);
-            self.add(stack);
+            self.add_or_throw(stack);
         }
         self.slots[RESULT] = ItemStack::EMPTY;
+    }
+
+    /// Empties every slot a player drops on death, the main inventory first
+    /// (hotbar, then the rest), then armour and the off hand.
+    pub fn take_all(&mut self) -> Vec<ItemStack> {
+        let mut taken = Vec::new();
+        for slot in HOTBAR.chain(MAIN).chain(ARMOUR.rev()).chain([OFF_HAND]) {
+            let stack = std::mem::take(&mut self.slots[slot]);
+            if !stack.is_empty() {
+                taken.push(stack);
+            }
+        }
+        taken.extend(self.close_leftovers());
+        taken
+    }
+
+    /// The cursor and crafting grid, emptied.
+    fn close_leftovers(&mut self) -> Vec<ItemStack> {
+        let mut taken = vec![std::mem::take(&mut self.carried)];
+        taken.extend(CRAFTING.map(|slot| std::mem::take(&mut self.slots[slot])));
+        self.slots[RESULT] = ItemStack::EMPTY;
+        taken.retain(|stack| !stack.is_empty());
+        taken
+    }
+
+    /// Takes `count` items out of a hand after they were used, as placing a
+    /// block does. Creative players keep theirs.
+    pub fn consume(&mut self, off_hand: bool, count: i32) {
+        if self.creative {
+            return;
+        }
+        let slot = if off_hand {
+            OFF_HAND
+        } else {
+            HOTBAR.start + self.selected
+        };
+        take(&mut self.slots[slot], count);
+    }
+
+    /// Replaces the stack in the main hand, as wearing a tool down does.
+    pub fn set_main_hand(&mut self, stack: ItemStack) {
+        self.slots[HOTBAR.start + self.selected] = stack;
     }
 
     fn next_state_id(&mut self) -> i32 {
@@ -272,9 +321,8 @@ impl Inventory {
         }
     }
 
-    /// A creative player puts a stack straight into a slot. Returns false if
-    /// the slot or stack is invalid; a stack for a slot below 0 would be
-    /// thrown, which needs item entities.
+    /// A creative player puts a stack straight into a slot, or throws it
+    /// with a slot below 0. Returns false if the slot or stack is invalid.
     pub fn set_creative(
         &mut self,
         slot: i16,
@@ -283,6 +331,10 @@ impl Inventory {
     ) -> bool {
         let valid_stack = stack.is_empty() || stack.count() <= max_size(&stack);
         let Ok(slot) = usize::try_from(slot) else {
+            if valid_stack && !stack.is_empty() {
+                self.thrown.push(stack);
+                return true;
+            }
             return false;
         };
         if !(1..SLOT_COUNT).contains(&slot) || !valid_stack {
@@ -309,6 +361,9 @@ impl Inventory {
     /// Takes one item, or the whole stack, out of the hand to throw. The
     /// client already took it, so nothing is sent back.
     pub fn drop_from_hand(&mut self, all: bool) -> ItemStack {
+        if self.slots[HOTBAR.start + self.selected].is_empty() {
+            return ItemStack::EMPTY;
+        }
         let slot = HOTBAR.start + self.selected;
         let count = if all { self.slots[slot].count() } else { 1 };
         let dropped = take(&mut self.slots[slot], count);
@@ -323,7 +378,7 @@ impl Inventory {
 
     /// Pick block: select the hotbar slot holding `stack`, or bring it to the
     /// hotbar from the main inventory, or (creative) conjure one up. Returns
-    /// the new selected slot.
+    /// the selected slot afterwards.
     pub fn pick(&mut self, stack: ItemStack) -> usize {
         // The hotbar comes first, then the main inventory.
         let found = HOTBAR
@@ -335,6 +390,7 @@ impl Inventory {
                 self.selected = self.hotbar_slot_to_replace();
                 self.slots.swap(slot, HOTBAR.start + self.selected);
             }
+            None if !self.creative => {}
             None => {
                 self.selected = self.hotbar_slot_to_replace();
                 let hand = HOTBAR.start + self.selected;
@@ -410,9 +466,11 @@ impl Inventory {
     fn pickup(&mut self, slot: Option<usize>, outside: bool, button: i8) {
         let whole = button == 0;
         if outside {
-            // Thrown out of the window. Item entities don't exist yet.
             let count = if whole { self.carried.count() } else { 1 };
-            take(&mut self.carried, count);
+            let thrown = take(&mut self.carried, count);
+            if !thrown.is_empty() {
+                self.thrown.push(thrown);
+            }
             return;
         }
         let Some(slot) = slot else { return };
@@ -542,7 +600,7 @@ impl Inventory {
                 let displaced = std::mem::replace(&mut target, take(&mut held, limit));
                 self.slots[other] = held;
                 self.slots[slot] = target;
-                self.add(displaced);
+                self.add_or_throw(displaced);
                 return;
             }
         }
@@ -550,35 +608,72 @@ impl Inventory {
         self.slots[slot] = target;
     }
 
-    /// Puts a stack anywhere it fits: onto matching stacks in the hand, the
-    /// off hand, then the inventory, then into the first empty slot. What
-    /// doesn't fit would be thrown.
-    fn add(&mut self, mut stack: ItemStack) {
-        let hand = HOTBAR.start + self.selected;
-        let inventory = HOTBAR.chain(MAIN);
-        let merge_order: Vec<usize> = [hand, OFF_HAND]
-            .into_iter()
-            .chain(inventory.clone())
-            .collect();
-        for slot in merge_order {
-            let target = &self.slots[slot];
-            if !target.is_empty() && same_kind(target, &stack) {
-                let room = max_size(&stack) - target.count();
-                let moved = take(&mut stack, room.max(0));
+    /// Adds a stack as vanilla's inventory does when picking up: onto the
+    /// first stack with room (the hand, the off hand, then the inventory from
+    /// the hotbar on), else into the first empty slot, until it is used up
+    /// or nothing more fits. A damaged item only goes into an empty slot.
+    /// Returns what didn't fit. A creative player who had no room at all
+    /// takes the stack anyway, and it vanishes.
+    pub fn add(&mut self, mut stack: ItemStack) -> ItemStack {
+        let original = stack.count();
+        let damaged = stack
+            .integer_component("minecraft:damage", Some(0))
+            .unwrap_or(0)
+            > 0
+            && stack.item().max_damage().is_some();
+        loop {
+            let before = stack.count();
+            if stack.is_empty() {
+                return ItemStack::EMPTY;
+            }
+            let hand = HOTBAR.start + self.selected;
+            let with_room = |inventory: &Self, slot: usize| {
+                let target = &inventory.slots[slot];
+                !target.is_empty() && same_kind(target, &stack) && target.count() < max_size(target)
+            };
+            let merge = if damaged {
+                None
+            } else {
+                [hand, OFF_HAND]
+                    .into_iter()
+                    .chain(HOTBAR.chain(MAIN))
+                    .find(|&slot| with_room(self, slot))
+            };
+            if let Some(slot) = merge {
+                let room = max_size(&stack) - self.slots[slot].count();
+                let moved = take(&mut stack, room);
                 let target = &mut self.slots[slot];
                 *target = with_count(target, target.count() + moved.count());
+            } else if let Some(free) = HOTBAR.chain(MAIN).find(|&s| self.slots[s].is_empty()) {
+                let count = if damaged {
+                    stack.count()
+                } else {
+                    max_size(&stack)
+                };
+                self.slots[free] = take(&mut stack, count);
+            }
+            if stack.count() == before {
+                break;
             }
         }
-        if !stack.is_empty()
-            && let Some(free) = inventory.clone().find(|&s| self.slots[s].is_empty())
-        {
-            self.slots[free] = stack;
+        if self.creative && stack.count() == original {
+            ItemStack::EMPTY
+        } else {
+            stack
+        }
+    }
+
+    fn add_or_throw(&mut self, stack: ItemStack) {
+        let left = self.add(stack);
+        if !left.is_empty() {
+            self.thrown.push(left);
         }
     }
 
     /// Creative middle click: a full stack of the slot's item on the cursor.
     fn clone_full(&mut self, slot: Option<usize>) {
         if let Some(slot) = slot
+            && self.creative
             && self.carried.is_empty()
             && !self.slots[slot].is_empty()
         {
@@ -598,7 +693,10 @@ impl Inventory {
             } else {
                 self.slots[slot].count()
             };
-            take(&mut self.slots[slot], count);
+            let thrown = take(&mut self.slots[slot], count);
+            if !thrown.is_empty() {
+                self.thrown.push(thrown);
+            }
         }
     }
 
@@ -639,7 +737,7 @@ impl Inventory {
         let spread = match (button >> 2) & 3 {
             0 => Spread::Evenly,
             1 => Spread::One,
-            2 => Spread::Full,
+            2 if self.creative => Spread::Full,
             _ => {
                 self.drag = None;
                 return;
@@ -873,6 +971,7 @@ mod tests {
     #[test]
     fn pick_block_prefers_the_hotbar_then_an_empty_slot() {
         let mut inventory = joined();
+        inventory.creative = true;
         inventory.slots[HOTBAR.start + 3] = stack("stone", 1);
         assert_eq!(inventory.pick(stack("stone", 1)), 3);
         // From the selected slot onwards, the first empty one.
@@ -882,5 +981,40 @@ mod tests {
         inventory.slots[MAIN.start] = stack("glass", 1);
         assert_eq!(inventory.pick(stack("glass", 1)), 5);
         assert!(inventory.slots[MAIN.start].is_empty());
+    }
+
+    #[test]
+    fn pickups_fill_the_hand_then_the_first_free_slot() {
+        let mut inventory = joined();
+        inventory.slots[HOTBAR.start + 2] = stack("stone", 60);
+        inventory.slots[MAIN.start] = stack("stone", 10);
+        // The selected slot is 0 and empty, so the first stack with room fills first.
+        assert!(inventory.add(stack("stone", 20)).is_empty());
+        assert_eq!(inventory.slots[HOTBAR.start + 2].count(), 64);
+        assert_eq!(inventory.slots[MAIN.start].count(), 26);
+        // A full inventory leaves the rest, unless the player is creative.
+        for slot in HOTBAR.chain(MAIN) {
+            inventory.slots[slot] = stack("dirt", 64);
+        }
+        assert_eq!(inventory.add(stack("stone", 5)).count(), 5);
+        inventory.creative = true;
+        assert!(inventory.add(stack("stone", 5)).is_empty());
+    }
+
+    #[test]
+    fn survival_players_cannot_conjure_stacks() {
+        let mut inventory = joined();
+        assert_eq!(inventory.pick(stack("stone", 1)), 0);
+        assert!(inventory.main_hand().is_empty());
+        inventory.slots[MAIN.start] = stack("stone", 3);
+        let middle = click(
+            ContainerInput::Clone,
+            MAIN.start as i16,
+            2,
+            &[],
+            &ItemStack::EMPTY,
+        );
+        inventory.click(&middle, &mut |_| {});
+        assert!(inventory.carried.is_empty());
     }
 }

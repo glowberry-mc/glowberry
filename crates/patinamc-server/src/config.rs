@@ -3,6 +3,8 @@
 
 use std::{env, net::SocketAddr, path::PathBuf};
 
+use patinamc_protocol::packets::play::GameMode;
+
 #[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -28,6 +30,8 @@ pub struct Config {
     pub seed: Option<i64>,
     /// Threads that generate terrain for chunks not on disk yet.
     pub worldgen_threads: usize,
+    /// The game mode new players start in, vanilla's `gamemode`.
+    pub game_mode: GameMode,
 }
 
 /// The world types PatinaMC can generate.
@@ -63,6 +67,18 @@ impl LevelType {
     }
 }
 
+/// Reads `gamemode` as vanilla does: a name or a numeric id, falling back
+/// to survival.
+pub fn parse_game_mode(value: &str) -> GameMode {
+    let value = value.trim();
+    value
+        .parse()
+        .ok()
+        .and_then(GameMode::from_id)
+        .or_else(|| GameMode::from_name(value))
+        .unwrap_or(GameMode::Survival)
+}
+
 /// Reads `level-seed` as vanilla does: blank means random, a whole number is
 /// used as it is, and any other text is hashed the way Java hashes strings.
 pub fn parse_seed(value: &str) -> Option<i64> {
@@ -96,6 +112,7 @@ impl Default for Config {
             level_type: LevelType::Normal,
             seed: None,
             worldgen_threads: default_worldgen_threads(),
+            game_mode: GameMode::Survival,
         }
     }
 }
@@ -112,7 +129,8 @@ fn default_worldgen_threads() -> usize {
 impl Config {
     /// Defaults, with `PATINAMC_BIND`, `PATINAMC_MOTD`, `PATINAMC_VIEW_DISTANCE`,
     /// `PATINAMC_ONLINE_MODE`, `PATINAMC_WORLD`, `PATINAMC_LEVEL_TYPE`,
-    /// `PATINAMC_SEED` and `PATINAMC_WORLDGEN_THREADS` applied.
+    /// `PATINAMC_SEED`, `PATINAMC_WORLDGEN_THREADS` and `PATINAMC_GAMEMODE`
+    /// applied.
     pub fn from_env() -> Result<Self, String> {
         let mut config = Self::default();
         if let Ok(bind) = env::var("PATINAMC_BIND") {
@@ -149,6 +167,9 @@ impl Config {
                 .filter(|&t| (1..=64).contains(&t))
                 .ok_or("PATINAMC_WORLDGEN_THREADS must be 1 to 64")?;
         }
+        if let Ok(mode) = env::var("PATINAMC_GAMEMODE") {
+            config.game_mode = parse_game_mode(&mode);
+        }
         Ok(config)
     }
 }
@@ -167,6 +188,14 @@ mod tests {
         );
         assert_eq!(parse_seed("+7"), Some(7));
         assert_eq!(parse_seed("   "), None);
+    }
+
+    #[test]
+    fn game_modes_parse_like_vanilla() {
+        assert_eq!(parse_game_mode("creative"), GameMode::Creative);
+        assert_eq!(parse_game_mode("3"), GameMode::Spectator);
+        assert_eq!(parse_game_mode("Creative"), GameMode::Survival);
+        assert_eq!(parse_game_mode("7"), GameMode::Survival);
     }
 
     #[test]
