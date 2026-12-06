@@ -102,6 +102,39 @@ pub(super) fn register(commands: &mut Dispatcher) {
                 .then(entity("target", PLAYERS).executes(gamemode)),
         ),
     );
+    commands.register(
+        literal("kill")
+            .requires(gamemaster)
+            .executes(kill)
+            .then(entity("targets", ENTITIES).executes(kill)),
+    );
+}
+
+fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let targets: Vec<_> = select(game, source, context, "targets")?
+        .into_iter()
+        .map(|index| game.players[index].conn)
+        .collect();
+    for &conn in &targets {
+        if let Some(index) = game.players.iter().position(|p| p.conn == conn) {
+            game.kill(index);
+        }
+    }
+    let response = match targets[..] {
+        [conn] => match game.players.iter().find(|p| p.conn == conn) {
+            Some(target) => Text::translate(
+                "commands.kill.success.single",
+                [display_name(target).into()],
+            ),
+            None => return Ok(()),
+        },
+        _ => Text::translate(
+            "commands.kill.success.multiple",
+            [(targets.len() as i32).into()],
+        ),
+    };
+    feedback(game, source, response);
+    Ok(())
 }
 
 fn gamemode(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {

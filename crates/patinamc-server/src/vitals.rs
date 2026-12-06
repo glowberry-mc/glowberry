@@ -18,6 +18,8 @@ pub enum DamageKind {
     /// Below the world.
     OutOfWorld,
     Starve,
+    /// `/kill`.
+    GenericKill,
 }
 
 impl DamageKind {
@@ -27,12 +29,13 @@ impl DamageKind {
             DamageKind::Fall => "minecraft:fall",
             DamageKind::OutOfWorld => "minecraft:out_of_world",
             DamageKind::Starve => "minecraft:starve",
+            DamageKind::GenericKill => "minecraft:generic_kill",
         }
     }
 
     /// Hurts even creative and spectator players.
     pub fn bypasses_invulnerability(self) -> bool {
-        self == DamageKind::OutOfWorld
+        matches!(self, DamageKind::OutOfWorld | DamageKind::GenericKill)
     }
 }
 
@@ -149,6 +152,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::Fall => "death.attack.fall",
         DamageKind::OutOfWorld => "death.attack.outOfWorld",
         DamageKind::Starve => "death.attack.starve",
+        DamageKind::GenericKill => "death.attack.genericKill",
     }
 }
 

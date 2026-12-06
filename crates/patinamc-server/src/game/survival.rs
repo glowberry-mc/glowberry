@@ -584,6 +584,11 @@ impl Game {
     }
 
     /// The player died: the death screen, the message, their items on the floor.
+    /// `/kill`: enough damage to kill anyone, creative players included.
+    pub(crate) fn kill(&mut self, index: usize) {
+        self.hurt(index, DamageKind::GenericKill, f32::MAX);
+    }
+
     fn die(&mut self, index: usize) {
         let player = &self.players[index];
         let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
