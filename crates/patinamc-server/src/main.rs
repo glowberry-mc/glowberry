@@ -4,6 +4,7 @@ mod auth;
 mod block;
 mod config;
 mod game;
+mod inventory;
 mod net;
 mod world;
 
