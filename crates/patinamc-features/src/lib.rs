@@ -1,10 +1,20 @@
 //! Carvers and features: what vanilla adds to the overworld after terrain.
 //!
 
+pub mod block;
 pub mod carver;
 pub mod carving;
 mod data;
 pub mod decoration;
+pub mod feature;
+mod noise;
+mod ore;
+mod placement;
+mod predicate;
+#[cfg(test)]
+mod probe_test;
+mod provider;
 pub mod random;
+mod tree;
 mod trig;
 pub mod value;

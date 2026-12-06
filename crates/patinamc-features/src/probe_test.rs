@@ -1,0 +1,214 @@
+//! Replays the probe's `places` experiments: each placed feature runs on
+//! the same layered terrain with the same seed, and must leave exactly the
+//! blocks vanilla left. The dumps live in `$PATINAMC_FEATURE_PROBE/places`
+//! as `<name>.txt` (the experiments) and `<name>.out` (the probe's output).
+
+use std::collections::{BTreeMap, HashMap};
+
+use patinamc_data::{BlockState, SyncedRegistry};
+use serde_json::Value;
+
+use crate::{
+    data,
+    feature::{Placed, Registries},
+    random::FeatureRandom,
+};
+
+/// Layers of blocks from the bottom of the world, the same in every column.
+struct Layered {
+    layers: Vec<BlockState>,
+    changed: HashMap<[i32; 3], BlockState>,
+    biome: u16,
+}
+
+impl Layered {
+    fn new(spec: &str, biome: &str) -> Self {
+        let mut layers = Vec::new();
+        for layer in spec.split(',') {
+            let (name, count) = layer.split_once('*').unwrap_or((layer, "1"));
+            let state: BlockState = name
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("block {name}"));
+            layers.extend(std::iter::repeat_n(state, count.parse().unwrap()));
+        }
+        let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+        Self {
+            layers,
+            changed: HashMap::new(),
+            biome: biomes.id_of(biome).unwrap() as u16,
+        }
+    }
+
+    fn layer(&self, y: i32) -> BlockState {
+        usize::try_from(y + 64)
+            .ok()
+            .and_then(|i| self.layers.get(i).copied())
+            .unwrap_or(patinamc_data::block::AIR)
+    }
+}
+
+    fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
+        self.changed
+            .get(&[x, y, z])
+            .copied()
+            .unwrap_or_else(|| self.layer(y))
+    }
+
+    fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
+        if (-64..320).contains(&y) {
+            self.changed.insert([x, y, z], state);
+        }
+    }
+
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+        let counts = |state: BlockState| {
+            let data = state.data();
+            match heightmap.kept() {
+                Heightmap::OceanFloor => data.is_ocean_floor(),
+                Heightmap::MotionBlocking => data.is_motion_blocking(),
+                Heightmap::MotionBlockingNoLeaves => data.is_motion_blocking_no_leaves(),
+                _ => !data.is_air(),
+            }
+        };
+        (-64..320)
+            .rev()
+            .find(|&y| counts(self.block(x, y, z)))
+            .map_or(-64, |y| y + 1)
+    }
+
+    fn biome(&self, _: i32, _: i32, _: i32) -> u16 {
+        self.biome
+    }
+
+    fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
+        vec![self.biome]
+    }
+}
+
+fn describe(state: BlockState) -> String {
+    let mut out = state.block().name().to_owned();
+    let properties: Vec<String> = state
+        .properties()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    if !properties.is_empty() {
+        out += &format!("[{}]", properties.join(","));
+    }
+    out
+}
+
+/// Runs every experiment of every dump and lists those whose blocks differ.
+#[test]
+fn places_match_vanilla() {
+    let Ok(dir) = std::env::var("PATINAMC_FEATURE_PROBE") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir).join("places");
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+    };
+    let mut checked = 0;
+    let mut wrong = Vec::new();
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    names.sort();
+    for input in names
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+    {
+        let output = std::fs::read_to_string(input.with_extension("out")).unwrap();
+        // The probe's output, split per experiment run.
+        let mut runs: Vec<(String, BTreeMap<[i32; 3], String>)> = Vec::new();
+        for line in output.lines() {
+            if let Some(rest) = line.strip_prefix("experiment ") {
+                runs.push((rest.to_owned(), BTreeMap::new()));
+            } else if let Some(rest) = line.strip_prefix("final ")
+                && let Some((_, finals)) = runs.last_mut()
+            {
+                let fields: Vec<&str> = rest.splitn(4, ' ').collect();
+                let pos = std::array::from_fn(|i| fields[i].parse().unwrap());
+                finals.insert(pos, fields[3].to_owned());
+            }
+        }
+        let mut runs = runs.into_iter();
+        for line in std::fs::read_to_string(input).unwrap().lines() {
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.splitn(5, '|').map(str::trim).collect();
+            let seeds: Vec<i64> = fields[1].split("..").map(|s| s.parse().unwrap()).collect();
+            let at: Vec<i32> = fields[2].split(' ').map(|s| s.parse().unwrap()).collect();
+            let json = if fields[4].starts_with('{') {
+                serde_json::from_str(fields[4]).unwrap()
+            } else {
+                Value::String(fields[4].to_owned())
+            };
+            let placed = Placed::parse(&json, &registries);
+            for seed in seeds[0]..=*seeds.last().unwrap() {
+                let (name, theirs) = runs.next().expect("a run per seed");
+                let mut level = Layered::new(fields[0], fields[3]);
+                let mut random = FeatureRandom::new(seed);
+                // A registered placed feature passes the biome filter where
+                // the biome lists it, as decoration checks; an inline one never.
+                let listed = fields[4].starts_with("minecraft:")
+                    && data["biome"][fields[3]]["features"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|step| step.as_array().unwrap())
+                        .any(|f| f == fields[4]);
+                placed.place(&mut level, &mut random, [at[0], at[1], at[2]], &|_, _| {
+                    listed
+                });
+                let ours: BTreeMap<[i32; 3], String> = level
+                    .changed
+                    .iter()
+                    .filter(|(pos, state)| **state != level.layer(pos[1]))
+                    .map(|(pos, state)| (*pos, describe(*state)))
+                    .collect();
+                checked += 1;
+                if ours != theirs {
+                    if std::env::var_os("PATINAMC_PROBE_VERBOSE").is_some() {
+                        eprintln!("{name}");
+                        for (pos, state) in &theirs {
+                            if ours.get(pos) != Some(state) {
+                                eprintln!("  {pos:?} theirs {state} ours {:?}", ours.get(pos));
+                            }
+                        }
+                        for (pos, state) in &ours {
+                            if !theirs.contains_key(pos) {
+                                eprintln!("  {pos:?} theirs none ours {state}");
+                            }
+                        }
+                    }
+                    let missing = theirs
+                        .iter()
+                        .filter(|(p, s)| ours.get(*p) != Some(s))
+                        .count();
+                    let extra = ours
+                        .iter()
+                        .filter(|(p, s)| theirs.get(*p) != Some(s))
+                        .count();
+                    wrong.push(format!(
+                        "{}: {} blocks, {missing} missing, {extra} extra; first theirs {:?} ours {:?}",
+                        &name[..name.len().min(150)],
+                        theirs.len(),
+                        theirs.iter().find(|(p, s)| ours.get(*p) != Some(s)),
+                        ours.iter().find(|(p, s)| theirs.get(*p) != Some(s)),
+                    ));
+                }
+            }
+        }
+    }
+    for line in &wrong {
+        eprintln!("{line}");
+    }
+    eprintln!("{checked} runs, {} differ", wrong.len());
+    assert!(wrong.is_empty());
+}

@@ -45,6 +45,12 @@ public final class FeatureProbe {
    public static void main(final String[] args) throws Exception {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
+      // Bind the vanilla data pack's tags to the built-in registries, as a server does on start.
+      var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(
+         net.minecraft.server.packs.PackType.SERVER_DATA, List.of(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource().fullResources()));
+      net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY))
+         .forEach(net.minecraft.core.Registry.PendingTags::apply);
+      net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.forEach(net.minecraft.world.level.block.state.BlockBehaviour.BlockStateBase::initCache);
       registries = VanillaRegistries.createWorldLookup();
       Holder<NoiseGeneratorSettings> settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
       MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
@@ -52,6 +58,70 @@ public final class FeatureProbe {
       );
       generator = new NoiseBasedChunkGenerator(biomeSource, settings);
       switch (args[0]) {
+         case "debug" -> {
+            var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+            System.out.println("solid " + stone.isSolid() + " registry " + net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.size());
+            stone.initCache();
+            System.out.println("solid after " + stone.isSolid());
+            System.out.println("ocean " + net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR.isOpaque().test(stone)
+               + " surface " + net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE.isOpaque().test(stone)
+               + " grass " + net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR.isOpaque().test(net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState()));
+         }
+         case "places" -> {
+            // One experiment per line: terrain | seeds | x y z | biome | placed feature
+            for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(args[1]))) {
+               if (line.isBlank() || line.startsWith("#")) continue;
+               String[] f = line.split("\\|", 5);
+               String[] seeds = f[1].trim().split("\\.\\.");
+               String[] at = f[2].trim().split(" ");
+               long first = Long.parseLong(seeds[0]);
+               long last = seeds.length > 1 ? Long.parseLong(seeds[1]) : first;
+               for (long seed = first; seed <= last; seed++) {
+                  System.out.println("experiment " + f[4].trim() + " seed " + seed);
+                  try {
+                     place(f[4].trim(), f[0].trim(), seed, Integer.parseInt(at[0]), Integer.parseInt(at[1]), Integer.parseInt(at[2]), f[3].trim());
+                  } catch (RuntimeException e) {
+                     System.out.println("failed: " + e);
+                  }
+               }
+            }
+         }
+         case "simplex" -> simplex();
+         case "survival" -> {
+            // For each block whose survival depends on the block below: the blocks it survives on.
+            var all = new ArrayList<net.minecraft.world.level.block.Block>();
+            net.minecraft.core.registries.BuiltInRegistries.BLOCK.forEach(all::add);
+            var grounds = new ArrayList<Fake>();
+            for (var ground : all) {
+               Fake fake = new Fake("air*128," + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(ground), "minecraft:plains", new StringBuilder());
+               fake.quiet = true;
+               grounds.add(fake);
+            }
+            var levels = grounds.stream().map(FeatureProbe::fakeLevel).toList();
+            var at = new net.minecraft.core.BlockPos(0, 65, 0);
+            for (var plant : all) {
+               var state = plant.defaultBlockState();
+               StringBuilder on = new StringBuilder();
+               int count = 0;
+               for (int i = 0; i < all.size(); i++) {
+                  boolean ok;
+                  try { ok = state.canSurvive(levels.get(i), at); } catch (RuntimeException e) { ok = false; }
+                  if (ok) { on.append(' ').append(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(all.get(i))); count++; }
+               }
+               if (count != 0 && count != all.size()) System.out.println("survives " + describe(state) + " " + count + " :" + on);
+            }
+         }
+         case "states" -> {
+            // Per block state id: solid, sturdy faces (down, up, north, south, west, east) as bits.
+            for (var state : net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY) {
+               int faces = 0;
+               for (var direction : net.minecraft.core.Direction.values()) {
+                  if (state.isFaceSturdy(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO, direction)) faces |= 1 << direction.ordinal();
+               }
+               System.out.println("state " + net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.getId(state) + " " + state.isSolid() + " " + faces + " " + describe(state));
+            }
+         }
+         case "decorate" -> decorate(args[1], args[2], args[3], Integer.parseInt(args[4]), Integer.parseInt(args[5]));
          case "pyramid" -> pyramid();
          case "seeds" -> seeds();
          case "order" -> order();
@@ -60,6 +130,15 @@ public final class FeatureProbe {
          case "mth" -> mth();
          case "providers" -> providers(args[1]);
          case "carvers" -> carvers(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]));
+         case "place" -> {
+            String[] seeds = args[3].split("\\.\\.");
+            long first = Long.parseLong(seeds[0]);
+            long last = seeds.length > 1 ? Long.parseLong(seeds[1]) : first;
+            for (long seed = first; seed <= last; seed++) {
+               System.out.println("seed " + seed);
+               place(args[1], args[2], seed, Integer.parseInt(args[4]), Integer.parseInt(args[5]), Integer.parseInt(args[6]), args.length > 7 ? args[7] : "minecraft:plains");
+            }
+         }
          default -> throw new IllegalArgumentException(args[0]);
       }
    }
@@ -262,5 +341,337 @@ public final class FeatureProbe {
             System.out.println("provider " + kind + " " + json + " " + (seed * 7919L + 13) + " : " + value + " " + after + " | " + log.toString().replace('\n', ';'));
          }
       }
+   }
+
+   // ------------------------------------------------------------ features
+
+   static String describe(final net.minecraft.world.level.block.state.BlockState state) {
+      String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+      if (state.getProperties().isEmpty()) return name;
+      StringBuilder sb = new StringBuilder(name).append('[');
+      state.getValues().forEach(p -> sb.append(p.property().getName()).append('=').append(p.valueName()).append(','));
+      sb.setCharAt(sb.length() - 1, ']');
+      return sb.toString();
+   }
+
+   static net.minecraft.world.level.block.state.BlockState parseState(final String text) throws Exception {
+      return net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(
+         registries.lookupOrThrow(Registries.BLOCK), text, false).blockState();
+   }
+
+   /**
+    * A synthetic world behind vanilla's level interface that logs every read and write. Its terrain is
+    * given as layers from the bottom, `block*count,block*count,...`, with air above.
+    */
+   static final class Fake implements java.lang.reflect.InvocationHandler {
+      final Map<ChunkPos, net.minecraft.world.level.chunk.ProtoChunk> chunks = new HashMap<>();
+      final List<net.minecraft.world.level.block.state.BlockState> layers = new ArrayList<>();
+      final Holder<net.minecraft.world.level.biome.Biome> biome;
+      /** When set, the biome outside this chunk. */
+      Holder<net.minecraft.world.level.biome.Biome> outside;
+      ChunkPos inside;
+      final StringBuilder log;
+      boolean quiet;
+
+      Fake(final String terrain, final String biome, final StringBuilder log) throws Exception {
+         for (String layer : terrain.split(",")) {
+            String[] parts = layer.split("\\*");
+            net.minecraft.world.level.block.state.BlockState state = parseState(parts[0]);
+            int count = parts.length > 1 ? Integer.parseInt(parts[1]) : 1;
+            for (int i = 0; i < count; i++) layers.add(state);
+         }
+         this.biome = registries.lookupOrThrow(Registries.BIOME).getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome)));
+         this.log = log;
+      }
+
+      net.minecraft.world.level.block.state.BlockState layer(final int y) {
+         int i = y + 64;
+         return i >= 0 && i < layers.size() ? layers.get(i) : net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+      }
+
+      /** The chunk at `x z`, made from the layers the first time it is asked for. */
+      net.minecraft.world.level.chunk.ProtoChunk chunk(final int x, final int z) {
+         return chunks.computeIfAbsent(new ChunkPos(x, z), pos -> {
+            var chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos, net.minecraft.world.level.chunk.UpgradeData.EMPTY, HEIGHT, factory(biome), null);
+            chunk.fillBiomesFromNoise((qx, qy, qz) -> biomeAt(qx >> 2, qz >> 2));
+            for (int y = -64; y < -64 + layers.size(); y++) {
+               var section = chunk.getSection(chunk.getSectionIndex(y));
+               for (int i = 0; i < 256; i++) section.setBlockState(i & 15, y & 15, i >> 4, layers.get(y + 64), false);
+            }
+            return chunk;
+         });
+      }
+
+      net.minecraft.world.level.block.state.BlockState get(final net.minecraft.core.BlockPos pos) {
+         return chunk(pos.getX() >> 4, pos.getZ() >> 4).getBlockState(pos);
+      }
+
+      Holder<net.minecraft.world.level.biome.Biome> biomeAt(final int chunkX, final int chunkZ) {
+         return outside != null && (chunkX != inside.x() || chunkZ != inside.z()) ? outside : biome;
+      }
+
+      int height(final net.minecraft.world.level.levelgen.Heightmap.Types type, final int x, final int z) {
+         for (int y = 319; y >= -64; y--) {
+            if (type.isOpaque().test(get(new net.minecraft.core.BlockPos(x, y, z)))) return y + 1;
+         }
+         return -64;
+      }
+
+      void line(final String text) {
+         if (!quiet) log.append(text).append('\n');
+      }
+
+      public Object invoke(final Object proxy, final java.lang.reflect.Method method, final Object[] args) throws Throwable {
+         switch (method.getName()) {
+            case "getBlockState": {
+               net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
+               net.minecraft.world.level.block.state.BlockState state = get(pos);
+               line("get " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state));
+               return state;
+            }
+            case "getFluidState": {
+               net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
+               net.minecraft.world.level.block.state.BlockState state = get(pos);
+               line("fluid " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state));
+               return state.getFluidState();
+            }
+            case "isStateAtPosition": {
+               net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
+               net.minecraft.world.level.block.state.BlockState state = get(pos);
+               @SuppressWarnings("unchecked")
+               boolean result = ((java.util.function.Predicate<net.minecraft.world.level.block.state.BlockState>)args[1]).test(state);
+               line("test " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state) + " " + result);
+               return result;
+            }
+            case "isFluidAtPosition": {
+               net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
+               net.minecraft.world.level.block.state.BlockState state = get(pos);
+               @SuppressWarnings("unchecked")
+               boolean result = ((java.util.function.Predicate<net.minecraft.world.level.material.FluidState>)args[1]).test(state.getFluidState());
+               line("testfluid " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state) + " " + result);
+               return result;
+            }
+            case "setBlock": {
+               net.minecraft.core.BlockPos pos = ((net.minecraft.core.BlockPos)args[0]).immutable();
+               net.minecraft.world.level.block.state.BlockState state = (net.minecraft.world.level.block.state.BlockState)args[1];
+               line("set " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state) + " " + args[2]);
+               chunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, state, 0);
+               return true;
+            }
+            case "removeBlock": {
+               net.minecraft.core.BlockPos pos = ((net.minecraft.core.BlockPos)args[0]).immutable();
+               line("remove " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
+               chunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 0);
+               return true;
+            }
+            case "getHeight":
+               if (args == null || args.length == 0) return 384;
+               {
+                  net.minecraft.world.level.levelgen.Heightmap.Types type = (net.minecraft.world.level.levelgen.Heightmap.Types)args[0];
+                  int h = height(type, (Integer)args[1], (Integer)args[2]);
+                  line("height " + type + " " + args[1] + " " + args[2] + " " + h);
+                  return h;
+               }
+            case "getHeightmapPos": {
+               net.minecraft.world.level.levelgen.Heightmap.Types type = (net.minecraft.world.level.levelgen.Heightmap.Types)args[0];
+               net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[1];
+               int h = height(type, pos.getX(), pos.getZ());
+               line("height " + type + " " + pos.getX() + " " + pos.getZ() + " " + h);
+               return new net.minecraft.core.BlockPos(pos.getX(), h, pos.getZ());
+            }
+            case "getMinY": return -64;
+            case "getSeaLevel": return 63;
+            case "getSeed": return 42L;
+            case "getBiome": {
+               net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
+               line("biome " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
+               return biomeAt(pos.getX() >> 4, pos.getZ() >> 4);
+            }
+            case "getNoiseBiome":
+            case "getUncachedNoiseBiome":
+               line("noisebiome " + args[0] + " " + args[1] + " " + args[2]);
+               return biomeAt((Integer)args[0] >> 2, (Integer)args[2] >> 2);
+            case "getChunk":
+               return chunk((Integer)args[0], (Integer)args[1]);
+            case "hasChunk": return true;
+            case "getLevelData": line("leveldata"); return null;
+            case "registryAccess": return access;
+            case "ensureCanWrite": return true;
+            case "setCurrentlyGenerating":
+               @SuppressWarnings("unchecked")
+               String what = args[0] == null ? "nothing" : ((Supplier<String>)args[0]).get();
+               line("generating " + what);
+               return null;
+            case "isClientSide": return false;
+            case "getBlockEntity": line("blockentity"); return method.getReturnType() == java.util.Optional.class ? java.util.Optional.empty() : null;
+            case "scheduleTick": line("tick " + args[0]); return null;
+            case "getRandom": line("levelrandom"); return RandomSource.create(0);
+            case "toString": return "Fake";
+            case "hashCode": return 0;
+            case "equals": return proxy == args[0];
+            default:
+               if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+               throw new UnsupportedOperationException(method.toString());
+         }
+      }
+   }
+
+   static net.minecraft.core.RegistryAccess access;
+   static net.minecraft.world.level.chunk.PalettedContainerFactory factory;
+
+   static net.minecraft.world.level.chunk.PalettedContainerFactory factory(final Holder<net.minecraft.world.level.biome.Biome> fallback) {
+      if (factory == null) {
+         net.minecraft.core.IdMapper<Holder<net.minecraft.world.level.biome.Biome>> biomes = new net.minecraft.core.IdMapper<>();
+         registries.lookupOrThrow(Registries.BIOME).listElements().forEach(biomes::add);
+         factory = new net.minecraft.world.level.chunk.PalettedContainerFactory(
+            net.minecraft.world.level.chunk.Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY),
+            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), null,
+            net.minecraft.world.level.chunk.Strategy.createForBiomes(biomes), fallback, null);
+      }
+      return factory;
+   }
+
+   /** Copies of the worldgen registries the decoration looks things up in, holding the same values. */
+   @SuppressWarnings({"unchecked", "rawtypes"})
+   static net.minecraft.core.RegistryAccess access() {
+      List<net.minecraft.core.Registry<?>> list = new ArrayList<>();
+      for (ResourceKey key : List.of(Registries.PLACED_FEATURE, Registries.STRUCTURE, Registries.BIOME, Registries.FEATURE)) {
+         var registry = new net.minecraft.core.MappedRegistry(key, com.mojang.serialization.Lifecycle.stable());
+         registries.lookupOrThrow(key).listElements().forEach(h -> {
+            var holder = (Holder.Reference)h;
+            registry.register(holder.key(), holder.value(), net.minecraft.core.RegistrationInfo.BUILT_IN);
+         });
+         list.add(registry.freeze());
+      }
+      return new net.minecraft.core.RegistryAccess.ImmutableRegistryAccess(list);
+   }
+
+   static net.minecraft.world.level.WorldGenLevel fakeLevel(final Fake fake) {
+      if (access == null) access = access();
+      return (net.minecraft.world.level.WorldGenLevel)java.lang.reflect.Proxy.newProxyInstance(
+         FeatureProbe.class.getClassLoader(), new Class<?>[]{net.minecraft.world.level.WorldGenLevel.class}, fake);
+   }
+
+   /**
+    * Places one placed feature (a registry id, or inline JSON) at `x y z` on the given terrain, with a feature
+    * random seeded with `seed`, tracing every draw, read and write in order.
+    */
+   static void place(final String feature, final String terrain, final long seed, final int x, final int y, final int z, final String biome) throws Exception {
+      com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops = registries.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+      PlacedFeature placed = feature.startsWith("{")
+         ? PlacedFeature.DIRECT_CODEC.parse(ops, com.google.gson.JsonParser.parseString(feature)).getOrThrow()
+         : registries.lookupOrThrow(Registries.PLACED_FEATURE).getOrThrow(ResourceKey.create(Registries.PLACED_FEATURE, Identifier.parse(feature))).value();
+      StringBuilder log = new StringBuilder();
+      Fake fake = new Fake(terrain, biome, log);
+      Recording random = new Recording(new WorldgenRandom(new XoroshiroRandomSource(seed)), log);
+      net.minecraft.world.level.WorldGenLevel level = fakeLevel(fake);
+      net.minecraft.core.BlockPos origin = new net.minecraft.core.BlockPos(x, y, z);
+      boolean placedAny;
+      String mode = System.getenv().getOrDefault("PROBE_MODE", "auto");
+      boolean biomeCheck = placed.placement().stream().anyMatch(m -> m instanceof net.minecraft.world.level.levelgen.placement.BiomeFilter);
+      if (mode.equals("place") || (mode.equals("auto") && !biomeCheck)) {
+         placedAny = placed.place(level, generator, random, origin);
+      } else {
+         // The placed feature's own modifiers, applied in turn with it as the top feature, so the biome filter
+         // has something to check.
+         var context = new net.minecraft.world.level.levelgen.placement.PlacementContext(level, generator, java.util.Optional.of(placed));
+         List<net.minecraft.core.BlockPos> positions = List.of(origin);
+         if (!mode.equals("breadth")) {
+            boolean[] any = {false};
+            depth(context, random, placed, 0, origin, level, any, log);
+            placedAny = any[0];
+         } else {
+            for (var modifier : placed.placement()) {
+               List<net.minecraft.core.BlockPos> next = new ArrayList<>();
+               for (var pos : positions) modifier.modify(context, random, pos, p -> next.add(p.immutable()));
+               positions = next;
+            }
+            placedAny = false;
+            for (var pos : positions) {
+               log.append("feature ").append(pos.getX()).append(' ').append(pos.getY()).append(' ').append(pos.getZ()).append('\n');
+               placedAny |= placed.feature().value().place(level, generator, random, pos);
+            }
+         }
+      }
+      log.append("result ").append(placedAny).append('\n');
+      finals(fake, log);
+      System.out.print(log);
+   }
+
+   static void depth(final net.minecraft.world.level.levelgen.placement.PlacementContext context, final RandomSource random, final PlacedFeature placed, final int index,
+         final net.minecraft.core.BlockPos pos, final net.minecraft.world.level.WorldGenLevel level, final boolean[] any, final StringBuilder log) {
+      if (index == placed.placement().size()) {
+         log.append("feature ").append(pos.getX()).append(' ').append(pos.getY()).append(' ').append(pos.getZ()).append('\n');
+         any[0] |= placed.feature().value().place(level, generator, random, pos);
+         return;
+      }
+      placed.placement().get(index).modify(context, random, pos, p -> depth(context, random, placed, index + 1, p.immutable(), level, any, log));
+   }
+
+   /**
+    * Runs vanilla's whole decoration of chunk `cx cz` on the fake level, with `biome` in the chunk and `outside`
+    * around it, logging which feature runs and what it touches.
+    */
+   static void decorate(final String terrain, final String biome, final String outside, final int cx, final int cz) throws Exception {
+      StringBuilder log = new StringBuilder();
+      Fake fake = new Fake(terrain, biome, log);
+      fake.inside = new ChunkPos(cx, cz);
+      fake.outside = registries.lookupOrThrow(Registries.BIOME).getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(outside)));
+      var chunk = fake.chunk(cx, cz);
+      net.minecraft.world.level.WorldGenLevel level = fakeLevel(fake);
+      var structures = new net.minecraft.world.level.StructureManager(level, new net.minecraft.world.level.levelgen.WorldOptions(42, false, false), null) {
+         @Override public boolean shouldGenerateStructures() { return false; }
+         @Override public List<net.minecraft.world.level.levelgen.structure.StructureStart> startsForStructure(int x, int z, java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> p) { return List.of(); }
+      };
+      for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) fake.chunk(cx + dx, cz + dz);
+      try {
+         generator.applyBiomeDecoration(level, chunk, structures);
+      } catch (RuntimeException e) {
+         System.out.print(log);
+         Throwable cause = e;
+         while (cause.getCause() != null) cause = cause.getCause();
+         System.out.println("failed: " + cause);
+         for (var frame : cause.getStackTrace()) if (frame.getClassName().startsWith("FeatureProbe")) System.out.println("  at " + frame);
+         return;
+      }
+      finals(fake, log);
+      System.out.print(log);
+   }
+
+   /**
+    * A simplex noise built from a recording random: the draws it makes, then values at scattered points, as
+    * float bits. Then the biome info noise at points, to find how it is built.
+    */
+   static void simplex() {
+      for (long seed : new long[]{0, 2345, -7}) {
+         StringBuilder log = new StringBuilder();
+         var noise = new net.minecraft.world.level.levelgen.synth.SimplexNoise(new Recording(new WorldgenRandom(new LegacyRandomSource(seed)), log));
+         System.out.println("simplex legacy " + seed + " draws " + log.toString().replace('\n', ';'));
+         RandomSource pick = new XoroshiroRandomSource(seed);
+         for (int i = 0; i < 400; i++) {
+            double x = (pick.nextDouble() - 0.5) * (i < 200 ? 20 : 4000);
+            double z = (pick.nextDouble() - 0.5) * (i < 200 ? 20 : 4000);
+            System.out.println("value " + seed + " " + Double.doubleToRawLongBits(x) + " " + Double.doubleToRawLongBits(z) + " : " + Float.floatToRawIntBits(noise.get(x, z)));
+         }
+      }
+      RandomSource pick = new XoroshiroRandomSource(99);
+      for (int i = 0; i < 400; i++) {
+         double x = Math.floor((pick.nextDouble() - 0.5) * 20000);
+         double z = Math.floor((pick.nextDouble() - 0.5) * 20000);
+         System.out.println("info " + Double.doubleToRawLongBits(x) + " " + Double.doubleToRawLongBits(z) + " : " + Float.floatToRawIntBits(net.minecraft.world.level.biome.Biome.BIOME_INFO_NOISE.get(x, z)) + " " + Float.floatToRawIntBits(net.minecraft.world.level.biome.Biome.FROZEN_TEMPERATURE_NOISE.get(x, z)));
+      }
+   }
+
+   /** Every block that differs from the layers, including writes made straight into chunk sections. */
+   static void finals(final Fake fake, final StringBuilder log) {
+      fake.chunks.entrySet().stream().sorted(Comparator.comparing((Map.Entry<ChunkPos, net.minecraft.world.level.chunk.ProtoChunk> e) -> e.getKey().x()).thenComparing(e -> e.getKey().z())).forEach(entry -> {
+         var pos = entry.getKey();
+         var c = entry.getValue();
+         for (int y = -64; y < 320; y++) for (int i = 0; i < 256; i++) {
+            var at = new net.minecraft.core.BlockPos(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
+            var state = c.getBlockState(at);
+            if (state != fake.layer(y)) log.append("final ").append(at.getX()).append(' ').append(y).append(' ').append(at.getZ()).append(' ').append(describe(state)).append('\n');
+         }
+      });
    }
 }

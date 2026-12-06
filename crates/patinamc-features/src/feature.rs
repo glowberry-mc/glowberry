@@ -1,0 +1,230 @@
+//! Configured features: what a placed feature does at each position its
+//! placement yields.
+
+use serde_json::Value;
+
+use crate::{
+    ore::Ore,
+    placement::{self, Modifier},
+    provider::StateProvider,
+    random::FeatureRandom,
+    tree::Tree,
+};
+
+/// Whether a position's biome lists the top placed feature being run.
+pub type InBiome<'a, L> = &'a dyn Fn(&L, [i32; 3]) -> bool;
+
+/// The registries features refer to each other through.
+pub struct Registries<'a> {
+    pub features: &'a Value,
+    pub placed: &'a Value,
+    pub providers: &'a Value,
+}
+
+impl Registries<'_> {
+    pub fn provider(&self, json: &Value) -> StateProvider {
+        StateProvider::parse(json, self.providers)
+    }
+}
+
+/// A feature with the placement that positions it.
+#[derive(Debug)]
+pub struct Placed {
+    pub chain: Box<[Modifier]>,
+    pub feature: Feature,
+}
+
+impl Placed {
+    /// A placed feature by id, or inline.
+    pub fn parse(json: &Value, registries: &Registries<'_>) -> Self {
+        let json = match json {
+            Value::String(id) => registries
+                .placed
+                .get(id)
+                .unwrap_or_else(|| panic!("no placed feature {id}")),
+            inline => inline,
+        };
+        Self {
+            chain: json["placement"]
+                .as_array()
+                .expect("a placement list")
+                .iter()
+                .map(Modifier::parse)
+                .collect(),
+            feature: Feature::parse(&json["feature"], registries),
+        }
+    }
+
+    /// Runs the placement from `origin` and the feature wherever it lands.
+    /// Whether the feature placed anything.
+        &self,
+        level: &mut L,
+        random: &mut FeatureRandom,
+        origin: [i32; 3],
+        in_biome: InBiome<'_, L>,
+    ) -> bool {
+        let mut any = false;
+        placement::run(
+            &self.chain,
+            level,
+            random,
+            origin,
+            in_biome,
+            &mut |level, random, pos| {
+                any |= self.feature.place(level, random, pos, in_biome);
+            },
+        );
+        any
+    }
+}
+
+#[derive(Debug)]
+pub enum Feature {
+    NoOp,
+    SimpleBlock(StateProvider),
+    /// Tries each entry's chance in turn, else the default.
+    RandomSelector(Box<[(f32, Placed)]>, Box<Placed>),
+    SimpleRandomSelector(Box<[Placed]>),
+    /// Entries with cumulative weights, picked by one draw below the total.
+    WeightedSelector(Box<[(Placed, i32)]>, i32),
+    BooleanSelector(Box<[Placed; 2]>),
+    /// Each in turn until one fails.
+    Sequence(Box<[Placed]>),
+    /// Each in turn, whatever happens.
+    Overlay(Box<[Placed]>),
+    Ore(Ore),
+    Tree(Box<Tree>),
+    /// Kinds not done yet. They place nothing.
+    Unsupported(Box<str>),
+}
+
+impl Feature {
+    pub fn parse(json: &Value, registries: &Registries<'_>) -> Self {
+        let json = match json {
+            Value::String(id) => registries
+                .features
+                .get(id)
+                .unwrap_or_else(|| panic!("no feature {id}")),
+            inline => inline,
+        };
+        let placed_list = |value: &Value| -> Box<[Placed]> {
+            match value {
+                Value::Array(list) => list.iter().map(|p| Placed::parse(p, registries)).collect(),
+                single => Box::new([Placed::parse(single, registries)]),
+            }
+        };
+        match json["type"].as_str().expect("a feature type") {
+            "minecraft:no_op" => Self::NoOp,
+            "minecraft:simple_block" => Self::SimpleBlock(registries.provider(&json["to_place"])),
+            "minecraft:random_selector" => Self::RandomSelector(
+                json["features"]
+                    .as_array()
+                    .expect("features")
+                    .iter()
+                    .map(|entry| {
+                        let chance = entry["chance"].as_f64().expect("a chance") as f32;
+                        (chance, Placed::parse(&entry["feature"], registries))
+                    })
+                    .collect(),
+                Box::new(Placed::parse(&json["default"], registries)),
+            ),
+            "minecraft:simple_random_selector" => {
+                Self::SimpleRandomSelector(placed_list(&json["features"]))
+            }
+            "minecraft:weighted_random_selector" => {
+                let mut total = 0;
+                let entries = json["features"]
+                    .as_array()
+                    .expect("features")
+                    .iter()
+                    .map(|entry| {
+                        total += entry["weight"].as_i64().expect("a weight") as i32;
+                        (Placed::parse(&entry["data"], registries), total)
+                    })
+                    .collect();
+                Self::WeightedSelector(entries, total)
+            }
+            "minecraft:random_boolean_selector" => Self::BooleanSelector(Box::new([
+                Placed::parse(&json["feature_true"], registries),
+                Placed::parse(&json["feature_false"], registries),
+            ])),
+            "minecraft:sequence" => Self::Sequence(placed_list(&json["features"])),
+            "minecraft:overlay" => Self::Overlay(placed_list(&json["features"])),
+            "minecraft:ore" => Self::Ore(Ore::parse(json)),
+            "minecraft:tree" => Self::Tree(Box::new(Tree::parse(json, registries))),
+            other => Self::Unsupported(other.into()),
+        }
+    }
+
+        &self,
+        level: &mut L,
+        random: &mut FeatureRandom,
+        pos: [i32; 3],
+        in_biome: InBiome<'_, L>,
+    ) -> bool {
+        match self {
+            Self::NoOp => true,
+            Self::SimpleBlock(provider) => simple_block(provider, level, random, pos),
+            Self::RandomSelector(entries, default) => {
+                for (chance, entry) in entries {
+                    if random.next_f32() < *chance {
+                        return entry.place(level, random, pos, in_biome);
+                    }
+                }
+                default.place(level, random, pos, in_biome)
+            }
+            Self::SimpleRandomSelector(entries) => {
+                let pick = random.below(entries.len() as i32) as usize;
+                entries[pick].place(level, random, pos, in_biome)
+            }
+            Self::WeightedSelector(entries, total) => {
+                let roll = random.below(*total);
+                entries
+                    .iter()
+                    .find(|(_, upto)| roll < *upto)
+                    .is_some_and(|(entry, _)| entry.place(level, random, pos, in_biome))
+            }
+            Self::BooleanSelector(pair) => {
+                let pick = usize::from(!random.next_bool());
+                pair[pick].place(level, random, pos, in_biome)
+            }
+            Self::Sequence(steps) => steps
+                .iter()
+                .all(|step| step.place(level, random, pos, in_biome)),
+            Self::Overlay(layers) => layers.iter().fold(false, |any, layer| {
+                layer.place(level, random, pos, in_biome) | any
+            }),
+            Self::Ore(ore) => ore.place(level, random, pos),
+            Self::Tree(tree) => tree.place(level, random, pos),
+            Self::Unsupported(_) => false,
+        }
+    }
+}
+
+/// One block from `provider`, if it would survive there. Two-block plants
+/// get their top half too, when there is room for it.
+fn simple_block(
+    provider: &StateProvider,
+    random: &mut FeatureRandom,
+    [x, y, z]: [i32; 3],
+) -> bool {
+    let Some(state) = provider.pick(level, random, [x, y, z]) else {
+        return false;
+    };
+    if !crate::predicate::survives(state, level, [x, y, z]) {
+        return false;
+    }
+    if state.get_str("half") == Some("lower") {
+        if !level.block(x, y + 1, z).data().is_air() {
+            return false;
+        }
+        level.set_block(x, y, z, state);
+        let upper = state
+            .with_str("half", "upper")
+            .expect("a two-block plant has an upper half");
+        level.set_block(x, y + 1, z, upper);
+    } else {
+        level.set_block(x, y, z, state);
+    }
+    true
+}

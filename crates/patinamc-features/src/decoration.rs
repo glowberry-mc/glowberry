@@ -1,19 +1,68 @@
 //! Decorating a chunk: running each placed feature its biomes list, step by
 //! step, in vanilla's order and with vanilla's seeds.
+//!
+//! What the probe showed (`decorate`, `order` and `place`):
+//!
+//! - Features run step by step. Within a step the order is a depth-first
+//!   topological sort of every overworld biome's list for that step,
+//!   biomes taken in the biome source's order and each feature's
+//!   successors in the order they were first met.
+//! - A feature runs if a biome near the chunk lists it. Every overworld
+//!   placed feature ends its placement with a biome filter, so which
+//!   nearby biomes count only saves work; the filter decides.
+//! - Each feature is seeded from the chunk's decoration seed, its index in
+//!   the step and the step, and starts at the chunk's lowest corner at the
+//!   bottom of the world.
 
-use patinamc_data::BlockState;
+use std::collections::HashMap;
 
-/// The heightmaps placements and features read.
+use patinamc_data::{BlockState, SyncedRegistry};
+use serde_json::Value;
+
+use crate::{
+    data,
+    feature::{Placed, Registries},
+    random::FeatureRandom,
+    value::OVERWORLD,
+};
+
+/// The heightmaps placements and features read. The worldgen variants
+/// count the same blocks as the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heightmap {
     /// One above the highest block that isn't air.
     WorldSurface,
+    WorldSurfaceWg,
     /// One above the highest block that blocks motion.
     OceanFloor,
+    OceanFloorWg,
     /// One above the highest block that blocks motion or holds fluid.
     MotionBlocking,
     /// As [`Self::MotionBlocking`], ignoring leaves.
     MotionBlockingNoLeaves,
+}
+
+impl Heightmap {
+    pub fn parse(json: &Value) -> Self {
+        match json.as_str().expect("a heightmap name") {
+            "WORLD_SURFACE" => Self::WorldSurface,
+            "WORLD_SURFACE_WG" => Self::WorldSurfaceWg,
+            "OCEAN_FLOOR" => Self::OceanFloor,
+            "OCEAN_FLOOR_WG" => Self::OceanFloorWg,
+            "MOTION_BLOCKING" => Self::MotionBlocking,
+            "MOTION_BLOCKING_NO_LEAVES" => Self::MotionBlockingNoLeaves,
+            other => panic!("unknown heightmap {other}"),
+        }
+    }
+
+    /// The heightmap a chunk keeps that counts the same blocks.
+    pub fn kept(self) -> Self {
+        match self {
+            Self::WorldSurfaceWg => Self::WorldSurface,
+            Self::OceanFloorWg => Self::OceanFloor,
+            other => other,
+        }
+    }
 }
 
 /// The chunks a decoration may read and write: the chunk being decorated
@@ -24,22 +73,202 @@ pub enum Heightmap {
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState);
     /// One above the highest block of the column that counts for `heightmap`.
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32;
-    /// The biome of the 4 by 4 by 4 cell at quart position `x`, `y`, `z`,
-    /// as a network id of the biome registry.
-    fn noise_biome(&self, x: i32, y: i32, z: i32) -> u16;
+    /// The biome at a block, after vanilla's zoom from 4 by 4 by 4 cells, as
+    /// a network id of the biome registry.
+    fn biome(&self, x: i32, y: i32, z: i32) -> u16;
+    /// Every biome of the chunk at `chunk` and its neighbours, in any order,
+    /// possibly repeated.
+    fn biomes_near(&self, chunk: (i32, i32)) -> Vec<u16>;
 }
 
 /// The overworld's features, ready to decorate chunks of one world.
 pub struct Features {
     seed: i64,
+    /// Placed feature ids, by our index.
+    #[cfg(test)]
+    names: Box<[Box<str>]>,
+    /// Placed features by id, in no particular order.
+    placed: Box<[Placed]>,
+    /// Per step, the placed features in the order they run.
+    steps: Box<[Box<[usize]>]>,
+    /// Per biome network id, which placed features it lists.
+    listed: Box<[Box<[bool]>]>,
 }
 
 impl Features {
     pub fn overworld(seed: i64) -> Self {
-        Self { seed }
+        let data = data::worldgen();
+        let registries = Registries {
+            features: &data["feature"],
+            placed: &data["placed_feature"],
+            providers: &data["block_state_provider"],
+        };
+        let biomes: Vec<&str> = data["overworld_biomes"]
+            .as_array()
+            .expect("the overworld's biomes")
+            .iter()
+            .map(|b| b.as_str().unwrap())
+            .collect();
+        let lists = |biome: &str| -> Vec<Vec<&str>> {
+            data["biome"][biome]["features"]
+                .as_array()
+                .expect("a biome's feature steps")
+                .iter()
+                .map(|step| {
+                    step.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|f| f.as_str().unwrap())
+                        .collect()
+                })
+                .collect()
+        };
+        let step_count = biomes.iter().map(|b| lists(b).len()).max().unwrap_or(0);
+        let mut ids: HashMap<&str, usize> = HashMap::new();
+        let mut names = Vec::new();
+        let steps = (0..step_count)
+            .map(|step| {
+                let per_biome: Vec<Vec<&str>> = biomes
+                    .iter()
+                    .map(|b| lists(b).get(step).cloned().unwrap_or_default())
+                    .collect();
+                sort_step(&per_biome)
+                    .into_iter()
+                    .map(|name| {
+                        *ids.entry(name).or_insert_with(|| {
+                            names.push(name);
+                            names.len() - 1
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        let placed = names
+            .iter()
+            .map(|name| Placed::parse(&Value::String((*name).into()), &registries))
+            .collect();
+        let registry = SyncedRegistry::get("minecraft:worldgen/biome").expect("the biome registry");
+        let listed = registry
+            .entries
+            .iter()
+            .map(|biome| {
+                let mut listed = vec![false; names.len()].into_boxed_slice();
+                if let Some(steps) = data["biome"][*biome]["features"].as_array() {
+                    for feature in steps.iter().flat_map(|s| s.as_array().unwrap()) {
+                        if let Some(&id) = ids.get(feature.as_str().unwrap()) {
+                            listed[id] = true;
+                        }
+                    }
+                }
+                listed
+            })
+            .collect();
+        Self {
+            seed,
+            #[cfg(test)]
+            names: names.iter().map(|&n| n.into()).collect(),
+            placed,
+            steps,
+            listed,
+        }
+    }
+
+    fn lists(&self, biome: u16, feature: usize) -> bool {
+        self.listed
+            .get(usize::from(biome))
+            .is_some_and(|listed| listed[feature])
     }
 
     /// Decorates the chunk at `chunk`, writing into it and its neighbours.
-        let _ = (self.seed, chunk, level);
+        let origin = [chunk.0 * 16, OVERWORLD.min_y, chunk.1 * 16];
+        let mut nearby = level.biomes_near(chunk);
+        nearby.sort_unstable();
+        nearby.dedup();
+        let mut random = FeatureRandom::default();
+        let decoration = random.decoration_seed(self.seed, origin[0], origin[2]);
+        for (step, features) in self.steps.iter().enumerate() {
+            for (index, &feature) in features.iter().enumerate() {
+                if !nearby.iter().any(|&b| self.lists(b, feature)) {
+                    continue;
+                }
+                random.feature_seed(decoration, index, step);
+                let in_biome = |level: &_, [x, y, z]: [i32; 3]| {
+                };
+                self.placed[feature].place(level, &mut random, origin, &in_biome);
+            }
+        }
+    }
+}
+
+/// The order features of one step run in, from every biome's list for it.
+fn sort_step<'a>(lists: &[Vec<&'a str>]) -> Vec<&'a str> {
+    let mut nodes: Vec<&str> = Vec::new();
+    let mut after: HashMap<&str, Vec<&str>> = HashMap::new();
+    for list in lists {
+        for &feature in list {
+            if !nodes.contains(&feature) {
+                nodes.push(feature);
+            }
+        }
+        for pair in list.windows(2) {
+            let next = after.entry(pair[0]).or_default();
+            if !next.contains(&pair[1]) {
+                next.push(pair[1]);
+            }
+        }
+    }
+    let first_met = |f: &&str| nodes.iter().position(|n| n == f);
+    for successors in after.values_mut() {
+        successors.sort_by_key(first_met);
+    }
+    // Reverse postorder of a depth-first walk from each feature in turn.
+    let mut done: Vec<&str> = Vec::new();
+    fn visit<'a>(node: &'a str, after: &HashMap<&'a str, Vec<&'a str>>, done: &mut Vec<&'a str>) {
+        if done.contains(&node) {
+            return;
+        }
+        // Mark before descending so a cycle can't loop forever.
+        done.push(node);
+        let index = done.len() - 1;
+        for &next in after.get(node).map_or(&[][..], Vec::as_slice) {
+            visit(next, after, done);
+        }
+        let node = done.remove(index);
+        done.push(node);
+    }
+    for &node in &nodes {
+        visit(node, &after, &mut done);
+    }
+    done.reverse();
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The order of every step against the probe's `order` dump.
+    #[test]
+    fn order_matches_vanilla() {
+        let Ok(dir) = std::env::var("PATINAMC_FEATURE_PROBE") else {
+            return;
+        };
+        let text = std::fs::read_to_string(format!("{dir}/order.txt")).unwrap();
+        let features = Features::overworld(0);
+        let mut lines = 0;
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let [step, index, name] = fields[..] else {
+                continue;
+            };
+            let (Ok(step), Ok(index)) = (step.parse::<usize>(), index.parse::<usize>()) else {
+                continue;
+            };
+            let ours = features.steps[step][index];
+            assert_eq!(&*features.names[ours], name, "step {step} index {index}");
+            lines += 1;
+        }
+        let names: usize = features.steps.iter().map(|s| s.len()).sum();
+        assert_eq!(lines, names);
     }
 }

@@ -80,6 +80,7 @@ impl Overworld {
             centre,
             chunks: region,
             written: [false; 9],
+            generator: &self.generator,
         };
         self.features.decorate((centre.x, centre.z), &mut level);
         level.written
@@ -267,6 +268,8 @@ struct Region<'a> {
     centre: ChunkPos,
     chunks: &'a mut [Option<Box<Chunk>>; 9],
     written: [bool; 9],
+    /// For the biome zoom.
+    generator: &'a Generator,
 }
 
 impl Region<'_> {
@@ -306,24 +309,38 @@ impl Region<'_> {
     }
 
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
-        let kind = match heightmap {
-            Heightmap::WorldSurface => 0,
+        let kind = match heightmap.kept() {
             Heightmap::OceanFloor => 1,
             Heightmap::MotionBlocking => 2,
             Heightmap::MotionBlockingNoLeaves => 3,
+            _ => 0,
         };
         self.locate(x, z)
             .and_then(|(slot, x, z)| Some(self.chunks[slot].as_ref()?.height(kind, x, z)))
             .unwrap_or(MIN_Y)
     }
 
-    fn noise_biome(&self, x: i32, y: i32, z: i32) -> u16 {
-        let quart_y = (y - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);
-        self.locate(x << 2, z << 2)
+    fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
+        let [qx, qy, qz] = self.generator.biome_cell(x, y, z);
+        let quart_y = (qy - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);
+        self.locate(qx << 2, qz << 2)
             .and_then(|(slot, block_x, block_z)| {
                 let chunk = self.chunks[slot].as_ref()?;
                 Some(chunk.biome(block_x >> 2, quart_y as usize, block_z >> 2))
             })
             .unwrap_or(0)
+    }
+
+    fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
+        let mut biomes = Vec::new();
+        for chunk in self.chunks.iter().flatten() {
+            for section in &chunk.sections {
+                match &section.biomes {
+                    Biomes::Uniform(id) => biomes.push(*id),
+                    Biomes::Mixed(cells) => biomes.extend(cells.iter()),
+                }
+            }
+        }
+        biomes
     }
 }

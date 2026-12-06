@@ -1,6 +1,7 @@
 //! Packs the vanilla worldgen data carvers and features need into one
 //! minified JSON file the crate embeds: each biome's carvers and feature
-//! steps, and every carver, configured feature and placed feature by id.
+//! steps, every carver, configured feature, placed feature and block state
+//! provider by id, and the overworld's biomes in its biome source's order.
 
 use std::{
     env, fs,
@@ -23,7 +24,12 @@ fn main() {
     );
     let worldgen = data_dir.join("data/minecraft/worldgen");
     let mut root = Map::new();
-    for registry in ["carver", "feature", "placed_feature"] {
+    for registry in [
+        "carver",
+        "feature",
+        "placed_feature",
+        "block_state_provider",
+    ] {
         let mut entries = Map::new();
         collect(&worldgen.join(registry), "", &mut entries);
         root.insert(registry.into(), Value::Object(entries));
@@ -41,6 +47,17 @@ fn main() {
         biomes.insert(name, Value::Object(kept));
     }
     root.insert("biome".into(), Value::Object(biomes));
+    // The overworld's biomes in the order its biome source lists them, which
+    // decides how features are ordered within a step.
+    let report = data_dir.join("reports/biome_parameters/minecraft/overworld.json");
+    let report: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
+    let mut order: Vec<Value> = Vec::new();
+    for entry in report["biomes"].as_array().expect("a biome list") {
+        if !order.contains(&entry["biome"]) {
+            order.push(entry["biome"].clone());
+        }
+    }
+    root.insert("overworld_biomes".into(), Value::Array(order));
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("features.json");
     fs::write(out, Value::Object(root).to_string()).unwrap();
 }

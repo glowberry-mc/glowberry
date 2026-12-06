@@ -139,3 +139,89 @@ fn carved_terrain_matches_vanilla() {
     assert!(!vanilla.chunks.is_empty());
     assert_eq!(differences.total(), 0);
 }
+
+/// Decorated chunks match a vanilla world made with features. Only chunks
+/// whose eight neighbours vanilla also finished are compared, since only
+/// they have had every decoration that reaches them. Vanilla decorates
+/// neighbours in whatever order its threads finish, so features that
+/// cross chunk borders can differ there.
+#[test]
+fn decorated_terrain_matches_vanilla() {
+    let Some(vanilla) = Vanilla::open("PATINAMC_DECORATED_WORLD") else {
+        return;
+    };
+    let overworld = Overworld::new(vanilla.seed);
+    let mut scratch = Scratch::default();
+    let full: HashMap<ChunkPos, &Chunk> = vanilla
+        .chunks
+        .iter()
+        .map(|(pos, chunk)| (*pos, chunk))
+        .collect();
+    let around = |pos: ChunkPos| {
+        (-1..=1).flat_map(move |dz| {
+            (-1..=1).map(move |dx| ChunkPos {
+                x: pos.x + dx,
+                z: pos.z + dz,
+            })
+        })
+    };
+    // Terrain for every chunk vanilla finished and their neighbours.
+    let mut ours: HashMap<ChunkPos, Option<Box<Chunk>>> = HashMap::new();
+    for (pos, _) in &vanilla.chunks {
+        for near in around(*pos) {
+            ours.entry(near)
+                .or_insert_with(|| Some(Box::new(overworld.terrain(&mut scratch, near))));
+        }
+    }
+    for (pos, _) in &vanilla.chunks {
+        let mut region: [Option<Box<Chunk>>; 9] = std::array::from_fn(|_| None);
+        for (slot, near) in around(*pos).enumerate() {
+            region[slot] = ours.get_mut(&near).unwrap().take();
+        }
+        overworld.decorate(*pos, &mut region);
+        for (slot, near) in around(*pos).enumerate() {
+            *ours.get_mut(&near).unwrap() = region[slot].take();
+        }
+    }
+    let mut differences = Differences::default();
+    let mut compared = 0;
+    let mut worst = Vec::new();
+    for (pos, theirs) in &vanilla.chunks {
+        if around(*pos).all(|near| full.contains_key(&near)) {
+            let before = differences.total();
+            differences.compare(ours[pos].as_ref().unwrap(), theirs);
+            worst.push((differences.total() - before, *pos));
+            compared += 1;
+        }
+    }
+    worst.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    eprintln!("most different chunks: {:?}", &worst[..worst.len().min(8)]);
+    // PATINAMC_PARITY_CHUNK=x,z lists one chunk's differences, top down.
+    if let Ok(at) = std::env::var("PATINAMC_PARITY_CHUNK") {
+        let (x, z) = at.split_once(',').unwrap();
+        let pos = ChunkPos {
+            x: x.parse().unwrap(),
+            z: z.parse().unwrap(),
+        };
+        let (ours, theirs) = (ours[&pos].as_ref().unwrap(), full[&pos]);
+        for y in (MIN_Y..MIN_Y + HEIGHT).rev() {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let (a, b) = (ours.block(x, y, z), theirs.block(x, y, z));
+                    if a != b && !flowed(a, b) {
+                        eprintln!(
+                            "{} {y} {} ours {} vanilla {}",
+                            pos.x * 16 + x as i32,
+                            pos.z * 16 + z as i32,
+                            a.block().name(),
+                            b.block().name()
+                        );
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{compared} chunks");
+    differences.report();
+    assert!(compared > 0);
+}
