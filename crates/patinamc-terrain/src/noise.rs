@@ -36,6 +36,18 @@ fn dot(hash: u8, x: f32, y: f32, z: f32) -> f32 {
     f32::from(gx) * x + f32::from(gy) * y + f32::from(gz) * z
 }
 
+/// `v.floor()` without the library call baseline x86-64 makes for it. Exact
+/// for anything within `i64`'s range, which every noise coordinate is.
+#[inline(always)]
+pub(crate) fn floor(v: f64) -> f64 {
+    let truncated = v as i64 as f64;
+    if truncated > v {
+        truncated - 1.0
+    } else {
+        truncated
+    }
+}
+
 /// Perlin's quintic fade, `6t^5 - 15t^4 + 10t^3`, in vanilla's grouping.
 #[inline(always)]
 pub(crate) fn fade(t: f32) -> f32 {
@@ -74,7 +86,7 @@ impl Gradient {
     /// The noise at a point.
     pub fn sample(&self, x: f64, y: f64, z: f64) -> f32 {
         let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
-        let (fx, fy, fz) = (x.floor(), y.floor(), z.floor());
+        let (fx, fy, fz) = (floor(x), floor(y), floor(z));
         let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
         self.sample_cell(
             [ix, iy, iz],
@@ -87,7 +99,7 @@ impl Gradient {
     /// non-negative), while the fade still follows the true y.
     pub fn sample_smeared(&self, x: f64, y: f64, z: f64, y_step: f64, y_cap: f64) -> f32 {
         let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
-        let (fx, fy, fz) = (x.floor(), y.floor(), z.floor());
+        let (fx, fy, fz) = (floor(x), floor(y), floor(z));
         let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
         let ty = y - fy;
         let snap = if y_step == 0.0 {
@@ -98,7 +110,7 @@ impl Gradient {
             } else {
                 ty
             };
-            (capped / y_step + 1.0e-7).floor() * y_step
+            floor(capped / y_step + 1.0e-7) * y_step
         };
         self.sample_cell_fade(
             [ix, iy, iz],
@@ -147,7 +159,7 @@ impl Gradient {
 #[inline(always)]
 pub fn wrap(v: f64) -> f64 {
     const PERIOD: f64 = 33_554_432.0;
-    v - (v / PERIOD + 0.5).floor() * PERIOD
+    v - floor(v / PERIOD + 0.5) * PERIOD
 }
 
 /// A noise's shape as the data pack gives it.

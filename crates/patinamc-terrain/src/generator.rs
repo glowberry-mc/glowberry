@@ -4,7 +4,8 @@ use serde_json::Value;
 
 use crate::{
     biome::{ChunkBiomes, zoom_seed},
-    density::{Builder, Graph, Lattices, Mode, NodeId},
+    column,
+    density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
     material::{Column, Here, Rule, RuleBuilder, State, World, clay_bands},
     pillars::{ColumnBlocks, PillarBlocks, PillarNoises},
     temperature::Temperature,
@@ -222,16 +223,34 @@ impl Generator {
             .map(|f| climate::quantise(self.graph.sample(f, [x, y, z], Mode::Point)))
     }
 
+    /// As [`Self::climate`], remembering column values in a memo kept for
+    /// one-block sampling.
+        self.router
+            .climate
+            .map(|f| climate::quantise(self.graph.sample_with(f, [x, y, z], Mode::Point, memo)))
+    }
+
     /// The parameter list entry for a quart cell, `qyi` counted from the
     /// bottom. `last` carries the previous answer between lookups.
-    pub(crate) fn biome_entry(&self, [qx, qyi, qz]: [i32; 3], last: &mut Option<u16>) -> u16 {
+    pub(crate) fn biome_entry(
+        &self,
+        [qx, qyi, qz]: [i32; 3],
+        last: &mut Option<u16>,
+        memo: &Memo,
+    ) -> u16 {
+        let climate = self.climate_with([qx * 4, (qyi - 16) * 4, qz * 4], memo);
         self.biomes.nearest_entry(&climate, last) as u16
     }
 
     /// The entry for a cell looked up afresh, and whether a previous answer
     /// could have changed it.
-    pub(crate) fn biome_entry_alone(&self, [qx, qyi, qz]: [i32; 3]) -> (u16, bool) {
+    pub(crate) fn biome_entry_alone(&self, [qx, qyi, qz]: [i32; 3], memo: &Memo) -> (u16, bool) {
+        let climate = self.climate_with([qx * 4, (qyi - 16) * 4, qz * 4], memo);
         self.biomes.nearest_alone(&climate)
+    }
+
+    pub(crate) fn graph(&self) -> &Graph {
+        &self.graph
     }
 
     /// A biome's temperature at a block, by registry id.
@@ -270,41 +289,72 @@ impl Generator {
         }
         let mut roots = vec![self.router.final_density];
         self.material.for_each_function(&mut |f| roots.push(f));
-        let lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
-        self.fill(&mut sections, chunk_x, chunk_z, &lattices);
+        let mut lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
+        let memos = Memos {
+            point: Memo::new(&self.graph),
+            chunk: Memo::new(&self.graph),
+        };
+        self.fill(&mut sections, [chunk_x, chunk_z], &mut lattices, &memos);
         if stage == Stage::Surface {
-            self.surface(&mut sections, &mut biomes, chunk_x, chunk_z, &lattices);
+            self.surface(
+                &mut sections,
+                &mut biomes,
+                [chunk_x, chunk_z],
+                &mut lattices,
+                &memos,
+            );
         }
         Chunk { sections }
     }
 
     /// Fills the chunk with stone, air, water and lava from the terrain's
     /// density and the aquifers.
-    fn fill(&self, sections: &mut [Section], chunk_x: i32, chunk_z: i32, lattices: &Lattices) {
+    fn fill(
+        &self,
+        sections: &mut [Section],
+        [chunk_x, chunk_z]: [i32; 2],
+        lattices: &mut Lattices,
+        memos: &Memos,
+    ) {
             &self.graph,
+            &memos.point,
             &self.router.aquifer,
             self.aquifer_random,
             self.sea_level,
             chunk_x,
             chunk_z,
         );
-        for (index, section) in sections.iter_mut().enumerate() {
-            for (i, block) in section.blocks.iter_mut().enumerate() {
-                let (x, z, y) = (i & 15, (i >> 4) & 15, i >> 8);
-                let p = [
-                    chunk_x * 16 + x as i32,
-                    MIN_Y + (index * 16 + y) as i32,
-                    chunk_z * 16 + z as i32,
-                ];
-                let density =
-                    self.graph
-                        .sample(self.router.final_density, p, Mode::Chunk(lattices));
-                *block = match aquifer.substance(p, density) {
+        // Column by column, so each column is interpolated once. Nothing
+        // here depends on the order blocks are visited in.
+        let mut densities = [0.0; column::LEN];
+        let mut buffers = column::Buffers::default();
+        for column in 0..256 {
+            let (lx, lz) = (column & 15, column >> 4);
+            let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
+            lattices.focus(x, z);
+            let pass = column::Column {
+                graph: &self.graph,
+                lattices,
+                memo: &memos.chunk,
+                x,
+                z,
+            };
+            pass.eval(
+                self.router.final_density,
+                &mut densities,
+                &column::ALL,
+                &mut buffers,
+            );
+            let mut blocks = SectionColumn::new(sections, lx, lz, 0);
+            for (y, &density) in (MIN_Y..).zip(densities.iter()) {
+                let p = [x, y, z];
+                let state = match aquifer.substance(p, density) {
                     Substance::Solid => self.blocks.default_block,
                     Substance::Air => 0,
                     Substance::Fluid => self.blocks.default_fluid,
                     Substance::Lava => self.blocks.lava,
                 };
+                blocks.set(y, state);
             }
         }
     }
@@ -316,14 +366,21 @@ impl Generator {
         &self,
         sections: &mut [Section],
         biomes: &mut ChunkBiomes,
-        chunk_x: i32,
-        chunk_z: i32,
-        lattices: &Lattices,
+        [chunk_x, chunk_z]: [i32; 2],
+        lattices: &mut Lattices,
+        memos: &Memos,
     ) {
         let mut world = Surface {
             generator: self,
             biomes,
             lattices,
+            memo: &memos.chunk,
+            column: [i32::MIN; 2],
+            noises: Vec::new(),
+            biomes_ready: false,
+            column_biomes: [0; column::LEN],
+            values: Vec::new(),
+            buffers: column::Buffers::default(),
         };
         let noises = &self.graph.noises;
         // The top of each column: one above its highest block that isn't air.
@@ -341,6 +398,7 @@ impl Generator {
                 let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
                 let index = lz * 16 + lx;
                 let mut column = SectionColumn::new(sections, lx, lz, self.blocks.default_block);
+                world.start_column(x, z);
                 let height = heights[index];
                 let biome = world.biome(x, height, z);
                 if biome == self.eroded_badlands {
@@ -378,7 +436,12 @@ impl Generator {
                     )),
                     min_surface: self
                         .graph
-                        .sample(self.router.chunk_surface, [x, 0, z], Mode::Point)
+                        .sample_with(
+                            self.router.chunk_surface,
+                            [x, 0, z],
+                            Mode::Point,
+                            &memos.point,
+                        )
                         .floor() as i32
                         + surface_depth
                         - 8,
@@ -490,11 +553,42 @@ impl ColumnBlocks for SectionColumn<'_> {
     }
 }
 
+/// Memos for a chunk's passes, one per sampling path.
+struct Memos {
+    point: Memo,
+    chunk: Memo,
+}
+
 /// The material rules' view of a chunk being generated.
 struct Surface<'a> {
     generator: &'a Generator,
     biomes: &'a mut ChunkBiomes,
-    lattices: &'a Lattices,
+    lattices: &'a mut Lattices,
+    memo: &'a Memo,
+    /// The column the rules are working down, and what has been worked out
+    /// for it so far.
+    column: [i32; 2],
+    /// Two dimensional noise values, by noise.
+    noises: Vec<(u32, f32)>,
+    /// Biome registry ids up the column, once `biomes_ready`.
+    biomes_ready: bool,
+    column_biomes: [u16; column::LEN],
+    /// Density functions' values up the column, by node.
+    values: Vec<(NodeId, Box<column::Values>)>,
+    buffers: column::Buffers,
+}
+
+impl Surface<'_> {
+    /// Moves on to the column at `x`, `z`.
+    fn start_column(&mut self, x: i32, z: i32) {
+        self.lattices.focus(x, z);
+        self.column = [x, z];
+        self.noises.clear();
+        self.biomes_ready = false;
+        while let Some((_, buffer)) = self.values.pop() {
+            self.buffers.give(buffer);
+        }
+    }
 }
 
 impl World for Surface<'_> {
@@ -503,11 +597,60 @@ impl World for Surface<'_> {
     }
 
     fn mode(&self) -> Mode<'_> {
-        Mode::Chunk(self.lattices)
+        Mode::Chunk(&*self.lattices)
+    }
+
+    fn memo(&self) -> &Memo {
+        self.memo
+    }
+
+    fn noise_2d(&mut self, id: u32, x: i32, z: i32) -> f32 {
+        let sample =
+            || self.generator.graph.noises[id as usize].sample(f64::from(x), 0.0, f64::from(z));
+        if self.column != [x, z] {
+            return sample();
+        }
+        if let Some(&(_, v)) = self.noises.iter().find(|n| n.0 == id) {
+            return v;
+        }
+        let v = sample();
+        self.noises.push((id, v));
+        v
     }
 
     fn biome(&mut self, x: i32, y: i32, z: i32) -> u16 {
-        self.generator.biome_ids[self.biomes.at_block(self.generator, x, y, z)]
+        let g = self.generator;
+        if self.column != [x, z] || !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+            return g.biome_ids[self.biomes.at_block(g, x, y, z)];
+        }
+        if !self.biomes_ready {
+            let mut indices = [0; column::LEN];
+            self.biomes.column(g, x, z, &mut indices);
+            for (id, index) in self.column_biomes.iter_mut().zip(indices) {
+                *id = g.biome_ids[index];
+            }
+            self.biomes_ready = true;
+        }
+        self.column_biomes[(y - MIN_Y) as usize]
+    }
+
+    fn column_value(&mut self, id: NodeId, y: i32) -> f32 {
+        let i = (y - MIN_Y) as usize;
+        if let Some((_, values)) = self.values.iter().find(|v| v.0 == id) {
+            return values[i];
+        }
+        let mut values = self.buffers.take();
+        let pass = column::Column {
+            graph: &self.generator.graph,
+            lattices: self.lattices,
+            memo: self.memo,
+            x: self.column[0],
+            z: self.column[1],
+        };
+        pass.eval(id, &mut values, &column::ALL, &mut self.buffers);
+        let v = values[i];
+        self.values.push((id, values));
+        v
     }
 
     fn cold(&mut self, x: i32, y: i32, z: i32) -> bool {
@@ -515,11 +658,10 @@ impl World for Surface<'_> {
         Temperature::cold(self.generator.temperature_of(biome, [x, y, z]))
     }
 
-    fn band(&self, x: i32, y: i32, z: i32) -> State {
+    fn band(&mut self, x: i32, y: i32, z: i32) -> State {
         let g = self.generator;
-        let noise = &g.graph.noises[g.band_offset_noise as usize];
         let offset =
-            (f64::from(noise.sample(f64::from(x), 0.0, f64::from(z))) * 4.0 + 0.5).floor() as i32;
+            (f64::from(self.noise_2d(g.band_offset_noise, x, z)) * 4.0 + 0.5).floor() as i32;
         g.bands[(y + offset).rem_euclid(192) as usize]
     }
 

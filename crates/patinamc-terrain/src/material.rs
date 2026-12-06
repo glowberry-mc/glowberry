@@ -9,7 +9,7 @@
 use serde_json::{Map, Value};
 
 use crate::{
-    density::{Builder, Graph, Mode, NodeId},
+    density::{Builder, Graph, Memo, Mode, NodeId},
     generator::{HEIGHT, MIN_Y},
 };
 
@@ -307,12 +307,19 @@ pub trait World {
         &self.graph().noises[id as usize]
     }
     fn mode(&self) -> Mode<'_>;
+    /// Column values for [`Self::mode`].
+    fn memo(&self) -> &Memo;
+    /// A noise at `(x, 0, z)`.
+    fn noise_2d(&mut self, id: u32, x: i32, z: i32) -> f32;
+    /// A density function at height `y` in the column the rules are working
+    /// down, as [`Self::mode`] gives it.
+    fn column_value(&mut self, id: NodeId, y: i32) -> f32;
     /// The biome registry id at a block.
     fn biome(&mut self, x: i32, y: i32, z: i32) -> u16;
     /// Whether a biome is cold enough to snow at a block.
     fn cold(&mut self, x: i32, y: i32, z: i32) -> bool;
     /// The badlands band at a block.
-    fn band(&self, x: i32, y: i32, z: i32) -> State;
+    fn band(&mut self, x: i32, y: i32, z: i32) -> State;
     /// The random ore veins draw from.
 }
 
@@ -348,9 +355,7 @@ impl Rule {
 
 impl OreVein {
     fn apply(&self, w: &mut impl World, p: [i32; 3]) -> Option<State> {
-        let graph = w.graph();
-        let mode = w.mode();
-        let density = graph.sample(self.density, p, mode);
+        let density = w.column_value(self.density, p[1]);
         if density <= 0.0 {
             return None;
         }
@@ -358,8 +363,10 @@ impl OreVein {
         if random.next_float() > density {
             return None;
         }
-        let richness = graph.sample(self.richness, p, mode);
-        if random.next_float() < richness && graph.sample(self.gap, p, mode) <= 0.0 {
+        let richness = w.column_value(self.richness, p[1]);
+        if random.next_float() < richness
+            && w.graph().sample_with(self.gap, p, w.mode(), w.memo()) <= 0.0
+        {
             return Some(if random.next_float() < self.raw_ore_chance {
                 self.raw_ore
             } else {
@@ -381,8 +388,12 @@ impl Condition {
                 max,
                 three_d,
             } => {
-                let y = if *three_d { f64::from(h.y) } else { 0.0 };
-                let v = f64::from(w.noise(*noise).sample(f64::from(c.x), y, f64::from(c.z)));
+                let v = f64::from(if *three_d {
+                    w.noise(*noise)
+                        .sample(f64::from(c.x), f64::from(h.y), f64::from(c.z))
+                } else {
+                    w.noise_2d(*noise, c.x, c.z)
+                });
                 v >= *min && v <= *max
             }
             Condition::Gradient {

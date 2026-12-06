@@ -3,6 +3,7 @@ mod aquifer;
 mod biome;
 mod blended;
 pub mod climate;
+mod column;
 mod data;
 pub mod density;
 mod generator;

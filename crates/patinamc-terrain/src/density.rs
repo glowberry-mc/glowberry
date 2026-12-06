@@ -41,20 +41,30 @@ impl Mode<'_> {
 }
 
 /// The corner values of a chunk's `interpolated` functions, so each corner
-/// is worked out once rather than once per block.
+/// is worked out once rather than once per block, and the values all the
+/// way down one column, so a pass that goes column by column interpolates
+/// each block once.
 pub struct Lattices {
     /// The chunk's lowest block x and z.
     origin: [i32; 2],
     /// The `interpolated` nodes covered, in slot order.
     nodes: Vec<NodeId>,
+    /// Per graph node, its slot, or `NONE`.
+    slots: Box<[u8]>,
     /// Per node, the corners in `(z * 5 + x) * 49 + y` order.
     values: Vec<f32>,
+    /// The column [`Self::focus`] last worked out, and per node its values
+    /// from the bottom of the world up.
+    column: [i32; 2],
+    column_values: Vec<f32>,
 }
 
 impl Lattices {
     const XZ: usize = 16 / 4 + 1;
     const Y: usize = 384 / 8 + 1;
     const SIZE: usize = Self::XZ * Self::XZ * Self::Y;
+    const HEIGHT: usize = 384;
+    const NONE: u8 = u8::MAX;
 
     /// Works out the corners of every 4 by 8 `interpolated` node `roots`
     /// reach, for the chunk at `chunk_x`, `chunk_z`.
@@ -78,7 +88,12 @@ impl Lattices {
             node.for_each_child(|c| stack.push(c));
         }
         nodes.sort_unstable();
+        let mut slots = vec![Self::NONE; graph.nodes.len()].into_boxed_slice();
+        for (slot, &id) in nodes.iter().enumerate() {
+            slots[id as usize] = u8::try_from(slot).expect("fewer than 255 interpolated nodes");
+        }
         let origin = [chunk_x * 16, chunk_z * 16];
+        let memo = Memo::new(graph);
         let mut values = Vec::with_capacity(nodes.len() * Self::SIZE);
         for &id in &nodes {
             let Node::Interpolated { input, .. } = graph.nodes[id as usize] else {
@@ -88,15 +103,19 @@ impl Lattices {
                 for x in 0..Self::XZ as i32 {
                     for y in 0..Self::Y as i32 {
                         let p = [origin[0] + x * 4, -64 + y * 8, origin[1] + z * 4];
-                        values.push(graph.sample(input, p, Mode::Volume));
+                        values.push(graph.sample_with(input, p, Mode::Volume, &memo));
                     }
                 }
             }
         }
+        let column_values = vec![0.0; nodes.len() * Self::HEIGHT];
         Self {
             origin,
             nodes,
+            slots,
             values,
+            column: [i32::MIN; 2],
+            column_values,
         }
     }
 
@@ -104,11 +123,132 @@ impl Lattices {
     /// chunk, if this covers it.
     #[inline]
     fn corner(&self, id: NodeId, p: [i32; 3]) -> Option<f32> {
-        let slot = self.nodes.iter().position(|&n| n == id)?;
+        let slot = self.slots[id as usize];
+        if slot == Self::NONE {
+            return None;
+        }
         let x = ((p[0] - self.origin[0]) / 4) as usize;
         let z = ((p[2] - self.origin[1]) / 4) as usize;
         let y = ((p[1] + 64) / 8) as usize;
-        Some(self.values[slot * Self::SIZE + (z * Self::XZ + x) * Self::Y + y])
+        Some(self.values[usize::from(slot) * Self::SIZE + (z * Self::XZ + x) * Self::Y + y])
+    }
+
+    /// Interpolates every node down the column at block `x`, `z` in the
+    /// chunk, the way vanilla's volume path does, for the blocks there to
+    /// read.
+    pub fn focus(&mut self, x: i32, z: i32) {
+        if self.column == [x, z] {
+            return;
+        }
+        self.column = [x, z];
+        let lerp = crate::noise::lerp;
+        let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
+        let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
+        let (tx, tz) = ((lx % 4) as f32 / 4.0, (lz % 4) as f32 / 4.0);
+        for slot in 0..self.nodes.len() {
+            let corners = &self.values[slot * Self::SIZE..(slot + 1) * Self::SIZE];
+            let at = |i: usize, k: usize, j: usize| {
+                corners[((cz + k) * Self::XZ + cx + i) * Self::Y + j]
+            };
+            let layer = |j: usize| {
+                let along_z = |i| lerp(tz, at(i, 0, j), at(i, 1, j));
+                lerp(tx, along_z(0), along_z(1))
+            };
+            let out = &mut self.column_values[slot * Self::HEIGHT..(slot + 1) * Self::HEIGHT];
+            let mut floor = layer(0);
+            for (cell, blocks) in out.chunks_mut(8).enumerate() {
+                let ceiling = layer(cell + 1);
+                let step = (ceiling - floor) / 8.0;
+                let mut v = floor;
+                blocks[0] = v;
+                for b in &mut blocks[1..] {
+                    v += step;
+                    *b = v;
+                }
+                floor = ceiling;
+            }
+        }
+    }
+
+    /// Copies node `id`'s values down the focused column into `out`, if this
+    /// covers the node.
+    pub(crate) fn copy_column(&self, id: NodeId, out: &mut [f32; Self::HEIGHT]) -> bool {
+        let slot = self.slots[id as usize];
+        if slot == Self::NONE {
+            return false;
+        }
+        let start = usize::from(slot) * Self::HEIGHT;
+        out.copy_from_slice(&self.column_values[start..start + Self::HEIGHT]);
+        true
+    }
+
+    /// Node `id`'s value at block `p`, if `p` is in the focused column and
+    /// this covers the node.
+    #[inline]
+    fn in_column(&self, id: NodeId, p: [i32; 3]) -> Option<f32> {
+        let slot = self.slots[id as usize];
+        if slot == Self::NONE || self.column != [p[0], p[2]] {
+            return None;
+        }
+        Some(self.column_values[usize::from(slot) * Self::HEIGHT + (p[1] + 64) as usize])
+    }
+}
+
+/// Remembers the values of functions that depend only on the column, so a
+/// pass over many blocks works each out once per column rather than once
+/// per block. Vanilla's data marks the costly ones with `cache`, and every
+/// such value here is one of those or cheaper. Each node keeps one value
+/// for each of 16 columns. The slot comes from the block's position in steps
+/// of 4 within a chunk, so a chunk's 16 biome columns get one each, and from
+/// which chunk it is in, so the four corners of a chunk do too. Passes that
+/// finish a column before moving on hit every time.
+pub struct Memo {
+    /// Per node, where its slots start, or `NONE` if it isn't remembered.
+    first: Box<[u32]>,
+    /// Each slot holds the column's x and z and the value.
+    slots: Box<[std::cell::Cell<(i32, i32, f32)>]>,
+}
+
+impl Memo {
+    const NONE: u32 = u32::MAX;
+    const PER_NODE: usize = 16;
+    const EMPTY: (i32, i32, f32) = (i32::MIN, i32::MIN, 0.0);
+
+    pub fn new(graph: &Graph) -> Self {
+        let mut count = 0;
+        let first = graph
+            .nodes
+            .iter()
+            .zip(&graph.axes)
+            .map(|(node, axes)| {
+                let cheap = matches!(node, Node::Constant(_) | Node::Gradient(_));
+                if axes & AXIS_Y != 0 || cheap {
+                    return Self::NONE;
+                }
+                count += 1;
+                ((count - 1) * Self::PER_NODE) as u32
+            })
+            .collect();
+        Self {
+            first,
+            slots: vec![std::cell::Cell::new(Self::EMPTY); count * Self::PER_NODE].into(),
+        }
+    }
+
+    /// Forgets everything, so the memo can serve another pass.
+    pub fn clear(&self) {
+        self.slots.iter().for_each(|s| s.set(Self::EMPTY));
+    }
+
+    #[inline(always)]
+    fn slot(&self, id: NodeId, [x, _, z]: [i32; 3]) -> Option<&std::cell::Cell<(i32, i32, f32)>> {
+        let first = self.first[id as usize];
+        if first == Self::NONE {
+            return None;
+        }
+        let column =
+            (((x >> 2) & 3) | (((z >> 2) & 3) << 2)) ^ (((x >> 4) & 1) * 5) ^ (((z >> 4) & 1) * 10);
+        Some(&self.slots[first as usize + column as usize])
     }
 }
 
@@ -718,6 +858,32 @@ impl Graph {
 
     /// The value of `id` at a block, as vanilla's `mode` path would give it.
     pub fn sample(&self, id: NodeId, p: [i32; 3], mode: Mode) -> f32 {
+        self.eval(id, p, mode, None)
+    }
+
+    /// As [`Self::sample`], remembering column-only values in `memo`, which
+    /// must only ever be used with the one `mode`.
+    pub fn sample_with(&self, id: NodeId, p: [i32; 3], mode: Mode, memo: &Memo) -> f32 {
+        self.eval(id, p, mode, Some(memo))
+    }
+
+    #[inline]
+    fn eval(&self, id: NodeId, p: [i32; 3], mode: Mode, memo: Option<&Memo>) -> f32 {
+        if let Some(memo) = memo
+            && let Some(slot) = memo.slot(id, p)
+        {
+            let (x, z, v) = slot.get();
+            if x == p[0] && z == p[2] {
+                return v;
+            }
+            let v = self.compute(id, p, mode, Some(memo));
+            slot.set((p[0], p[2], v));
+            return v;
+        }
+        self.compute(id, p, mode, memo)
+    }
+
+    fn compute(&self, id: NodeId, p: [i32; 3], mode: Mode, memo: Option<&Memo>) -> f32 {
         let [x, y, z] = p;
         match &self.nodes[id as usize] {
             Node::Constant(c) => *c,
@@ -737,8 +903,8 @@ impl Graph {
                     f64::from(z) * xz_scale,
                 );
                 if let Some([sx, sz]) = shift {
-                    nx += f64::from(self.sample(*sx, p, mode));
-                    nz += f64::from(self.sample(*sz, p, mode));
+                    nx += f64::from(self.eval(*sx, p, mode, memo));
+                    nz += f64::from(self.eval(*sz, p, mode, memo));
                 }
                 self.noises[*noise as usize].sample(nx, ny, nz)
             }
@@ -752,25 +918,25 @@ impl Graph {
             }
             Node::Blended(b) => self.blended[*b as usize].sample(x, y, z),
             Node::Binary(op, a, b) => {
-                let a = self.sample(*a, p, mode);
+                let a = self.eval(*a, p, mode, memo);
                 if matches!(op, Binary::Mul) && a == 0.0 {
                     return 0.0;
                 }
-                op.apply(a, self.sample(*b, p, mode))
+                op.apply(a, self.eval(*b, p, mode, memo))
             }
-            Node::MulConst(a, c) => self.sample(*a, p, mode) * c,
-            Node::Unary(op, a) => op.apply(self.sample(*a, p, mode)),
-            Node::Clamp(a, min, max) => self.sample(*a, p, mode).clamp(*min, *max),
+            Node::MulConst(a, c) => self.eval(*a, p, mode, memo) * c,
+            Node::Unary(op, a) => op.apply(self.eval(*a, p, mode, memo)),
+            Node::Clamp(a, min, max) => self.eval(*a, p, mode, memo).clamp(*min, *max),
             Node::Lerp {
                 alpha,
                 first,
                 second,
             } => {
-                let t = self.sample(*alpha, p, mode);
+                let t = self.eval(*alpha, p, mode, memo);
                 lerp_exact(
                     t,
-                    || self.sample(*first, p, mode),
-                    || self.sample(*second, p, mode),
+                    || self.eval(*first, p, mode, memo),
+                    || self.eval(*second, p, mode, memo),
                 )
             }
             Node::RangeChoice {
@@ -780,40 +946,40 @@ impl Graph {
                 inside,
                 outside,
             } => {
-                let v = self.sample(*input, p, mode);
+                let v = self.eval(*input, p, mode, memo);
                 let pick = if v >= *min && v < *max {
                     inside
                 } else {
                     outside
                 };
-                self.sample(*pick, p, mode)
+                self.eval(*pick, p, mode, memo)
             }
             Node::IntervalSelect {
                 input,
                 thresholds,
                 functions,
             } => {
-                let v = self.sample(*input, p, mode);
+                let v = self.eval(*input, p, mode, memo);
                 let index = thresholds.iter().take_while(|&&t| v >= t).count();
-                self.sample(functions[index], p, mode)
+                self.eval(functions[index], p, mode, memo)
             }
-            Node::Spline(spline) => self.spline(spline, p, mode),
+            Node::Spline(spline) => self.spline(spline, p, mode, memo),
             Node::Interpolated {
                 input,
                 cell_xz,
                 cell_y,
-            } => self.interpolate(id, *input, p, *cell_xz, *cell_y, mode),
-            Node::Cache(a) => self.sample(*a, p, mode),
+            } => self.interpolate(id, *input, p, [*cell_xz, *cell_y], mode, memo),
+            Node::Cache(a) => self.eval(*a, p, mode, memo),
             Node::FindTopSurface {
                 density,
                 upper,
                 lower,
                 cell,
             } => {
-                let top = self.sample(*upper, p, mode).floor() as i32;
+                let top = self.eval(*upper, p, mode, memo).floor() as i32;
                 let mut y = top.div_euclid(*cell) * cell;
                 while y >= *lower {
-                    if self.sample(*density, [x, y, z], mode) > 0.0 {
+                    if self.eval(*density, [x, y, z], mode, memo) > 0.0 {
                         return y as f32;
                     }
                     y -= cell;
@@ -823,15 +989,22 @@ impl Graph {
         }
     }
 
-    pub fn spline(&self, spline: &Spline, p: [i32; 3], mode: Mode) -> f32 {
-        let x = self.sample(spline.coordinate, p, mode);
-        self.spline_at(spline, x, p, mode)
+    fn spline(&self, spline: &Spline, p: [i32; 3], mode: Mode, memo: Option<&Memo>) -> f32 {
+        let x = self.eval(spline.coordinate, p, mode, memo);
+        self.spline_at(spline, x, p, mode, memo)
     }
 
-    fn spline_at(&self, spline: &Spline, x: f32, p: [i32; 3], mode: Mode) -> f32 {
+    fn spline_at(
+        &self,
+        spline: &Spline,
+        x: f32,
+        p: [i32; 3],
+        mode: Mode,
+        memo: Option<&Memo>,
+    ) -> f32 {
         let value = |i: usize| match &spline.values[i] {
             SplineValue::Constant(c) => *c,
-            SplineValue::Spline(s) => self.spline(s, p, mode),
+            SplineValue::Spline(s) => self.spline(s, p, mode, memo),
         };
         let locations = &spline.locations;
         let last = locations.len() - 1;
@@ -864,10 +1037,15 @@ impl Graph {
         id: NodeId,
         input: NodeId,
         p: [i32; 3],
-        cell_xz: i32,
-        cell_y: i32,
+        [cell_xz, cell_y]: [i32; 2],
         mode: Mode,
+        memo: Option<&Memo>,
     ) -> f32 {
+        if let Mode::Chunk(lattices) = mode
+            && let Some(v) = lattices.in_column(id, p)
+        {
+            return v;
+        }
         let [x, y, z] = p;
         let (x0, y0, z0) = (
             x.div_euclid(cell_xz) * cell_xz,
@@ -880,7 +1058,7 @@ impl Graph {
                 Mode::Chunk(lattices) => lattices.corner(id, c),
                 _ => None,
             }
-            .unwrap_or_else(|| self.sample(input, c, mode))
+            .unwrap_or_else(|| self.eval(input, c, mode, memo))
         };
         let lerp = crate::noise::lerp;
         let tx = (x - x0) as f32 / cell_xz as f32;

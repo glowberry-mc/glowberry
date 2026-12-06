@@ -10,7 +10,7 @@
 //! equidistant and disagree, a "pressure" can wall the block in stone.
 
 use crate::{
-    density::{Graph, Mode, NodeId},
+    density::{Graph, Memo, Mode, NodeId},
     generator::{HEIGHT, MIN_Y},
 };
 
@@ -83,6 +83,7 @@ pub struct AquiferFunctions {
 
 /// One chunk's aquifer, remembering the centres it has worked out.
     graph: &'a Graph,
+    memo: &'a Memo,
     functions: &'a AquiferFunctions,
     sea_level: i32,
     /// The lowest cell this chunk can reach, and how many there are in x and z.
@@ -90,12 +91,16 @@ pub struct AquiferFunctions {
     size: [usize; 2],
     /// Per cell, the centre and its fluid once worked out.
     cells: Vec<Option<([i32; 3], Option<Fluid>)>>,
+    /// Per cell, as the lowest of the twelve around a block: whether all
+    /// twelve hold the same fluid, once known.
+    uniform: Vec<Option<Option<Fluid>>>,
     /// Surface heights by quart column.
     surfaces: Vec<((i32, i32), i32)>,
 }
 
     pub fn new(
         graph: &'a Graph,
+        memo: &'a Memo,
         functions: &'a AquiferFunctions,
         sea_level: i32,
         chunk_x: i32,
@@ -119,19 +124,21 @@ pub struct AquiferFunctions {
         let count = size[0] * size[1] * (max[1] - min[1] + 1) as usize;
         Self {
             graph,
+            memo,
             functions,
             random,
             sea_level,
             min,
             size,
             cells: vec![None; count],
+            uniform: vec![None; count],
             surfaces: Vec::new(),
         }
     }
 
 
     fn sample(&self, id: NodeId, p: [i32; 3]) -> f32 {
-        self.graph.sample(id, p, Mode::Point)
+        self.graph.sample_with(id, p, Mode::Point, self.memo)
     }
 
     /// What the block at `p` holds, given its terrain density.
@@ -142,14 +149,20 @@ pub struct AquiferFunctions {
         let [x, y, z] = p;
         if y < LAVA_LEVEL.min(self.sea_level) {
         }
-        // The three nearest of the twelve centres around the block. On a
-        // tie the later cell, in x then y then z order, counts as nearer.
-        let mut nearest = [(i64::MAX, 0usize); 3];
         let base = [
             (x - SHIFT_XZ).div_euclid(CELL_XZ),
             (y + SHIFT_Y).div_euclid(CELL_Y) - 1,
             (z - SHIFT_XZ).div_euclid(CELL_XZ),
         ];
+        // Where all twelve centres hold the same fluid, every wall between
+        // them has no pressure, so the nearest's fluid is the answer
+        // without measuring which is nearest.
+        if let Some(fluid) = self.uniform(base) {
+            return fluid.at(y);
+        }
+        // The three nearest of the twelve centres around the block. On a
+        // tie the later cell, in x then y then z order, counts as nearer.
+        let mut nearest = [(i64::MAX, 0usize); 3];
         for gx in base[0]..base[0] + 2 {
             for gy in base[1]..base[1] + 3 {
                 for gz in base[2]..base[2] + 2 {
@@ -192,6 +205,29 @@ pub struct AquiferFunctions {
             }
         }
         first.at(y)
+    }
+
+    /// The fluid all twelve cells from `base` hold, if they agree.
+    fn uniform(&mut self, base: [i32; 3]) -> Option<Fluid> {
+        let index = self.index(base);
+        if let Some(known) = self.uniform[index] {
+            return known;
+        }
+        let mut agreed = None;
+        let mut all = true;
+        for gx in base[0]..base[0] + 2 {
+            for gy in base[1]..base[1] + 3 {
+                for gz in base[2]..base[2] + 2 {
+                    let cell = self.index([gx, gy, gz]);
+                    self.centre(cell, [gx, gy, gz]);
+                    let fluid = self.fluid(cell);
+                    all &= *agreed.get_or_insert(fluid) == fluid;
+                }
+            }
+        }
+        let known = agreed.filter(|_| all);
+        self.uniform[index] = Some(known);
+        known
     }
 
     fn index(&self, [gx, gy, gz]: [i32; 3]) -> usize {
