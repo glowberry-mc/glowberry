@@ -19,18 +19,30 @@ static RAM_READY: AtomicBool = AtomicBool::new(false);
 async fn main() -> AppExit {
     let name = std::env::args().nth(1).unwrap_or("bot".into());
     let addr = std::env::args().nth(2).unwrap_or("127.0.0.1:25599".into());
-    let mut args = std::env::args().skip(3);
+    let mut args = std::env::args().skip(3).peekable();
     let mut state = State::default();
-    if args.next().as_deref() == Some("--ram") {
-        let coordinates = args.next().and_then(|x| {
-            let z = args.next()?;
-            Some((x.parse().ok()?, z.parse().ok()?))
-        });
-        let Some(coordinates) = coordinates else {
-            eprintln!("usage: azbot <name> <address> --ram <x> <z>");
-            std::process::exit(2);
-        };
-        state.ram_position = Some(coordinates);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--ram" => {
+                let coordinates = args.next().and_then(|x| {
+                    let z = args.next()?;
+                    Some((x.parse().ok()?, z.parse().ok()?))
+                });
+                let Some(coordinates) = coordinates else {
+                    eprintln!("usage: azbot <name> <address> --ram <x> <z>");
+                    std::process::exit(2);
+                };
+                state.ram_position = Some(coordinates);
+            }
+            "--cmd" => {
+                let Some(cmd) = args.next() else {
+                    eprintln!("usage: azbot <name> <address> --cmd <command>");
+                    std::process::exit(2);
+                };
+                state.commands.push(cmd);
+            }
+            _ => {}
+        }
     }
     ClientBuilder::new()
         .set_handler(handle)
@@ -43,6 +55,7 @@ async fn main() -> AppExit {
 pub struct State {
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
+    commands: Vec<String>,
 }
 
 async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
@@ -94,12 +107,25 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         Event::Login => println!("[{}] login", bot.username()),
         Event::Spawn => {
             println!("[{}] spawned at {:?}", bot.username(), bot.position());
-            bot.chat(format!("hello from {}", bot.username()));
-            bot.walk(WalkDirection::Forward);
+            if state.commands.is_empty() {
+                bot.chat(format!("hello from {}", bot.username()));
+                bot.walk(WalkDirection::Forward);
+            } else {
+                for cmd in &state.commands {
+                    bot.write_command_packet(cmd);
+                }
+            }
         }
         Event::Chat(m) => println!("[{}] chat: {}", bot.username(), m.message()),
         Event::Tick => {
             let t = TICKS.fetch_add(1, Ordering::Relaxed);
+            if !state.commands.is_empty() {
+                if t == 60 {
+                    println!("[{}] done", bot.username());
+                    std::process::exit(0);
+                }
+                return Ok(());
+            }
             if t == 100 {
                 bot.walk(WalkDirection::None);
                 println!("[{}] after walking: {:?}", bot.username(), bot.position());
