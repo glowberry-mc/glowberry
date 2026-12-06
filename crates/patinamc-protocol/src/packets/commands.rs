@@ -25,6 +25,7 @@ pub enum CommandArgument {
     EntityAnchor,
     Time { min: i32 },
     GameMode,
+    ItemStack,
 }
 
 impl CommandArgument {
@@ -47,6 +48,7 @@ impl CommandArgument {
             Self::EntityAnchor => "minecraft:entity_anchor",
             Self::Time { .. } => "minecraft:time",
             Self::GameMode => "minecraft:gamemode",
+            Self::ItemStack => "minecraft:item_stack",
         };
         let id = StaticRegistry::get("minecraft:command_argument_type")
             .and_then(|registry| registry.id_of(name))

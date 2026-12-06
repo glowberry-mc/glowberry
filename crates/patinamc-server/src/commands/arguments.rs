@@ -1,6 +1,12 @@
-use patinamc_data::{BlockId, BlockState, StaticRegistry, TAGS};
+use std::collections::HashSet;
+
+use patinamc_data::{BlockId, BlockState, ItemId, StaticRegistry, TAGS};
 use patinamc_nbt::{Compound, Tag};
-use patinamc_protocol::{Text, packets::block::BlockPos};
+use patinamc_protocol::{
+    Text,
+    item::{ComponentType, ItemStack},
+    packets::block::BlockPos,
+};
 use uuid::Uuid;
 
 use super::{CommandError, Game, Player};
@@ -998,6 +1004,311 @@ pub(super) fn parse_particle(reader: &mut Cursor<'_>) -> Result<(i32, String), C
     Ok((id as i32, full.into_owned()))
 }
 
+/// Parses a vanilla `minecraft:item_stack` argument such as `diamond_sword` or
+/// `diamond_sword[minecraft:damage=5,!minecraft:attribute_modifiers]`.
+pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, CommandError> {
+    let id_start = reader.pos;
+    let raw_id = parse_resource_location(reader)?;
+    let full_id = if raw_id.contains(':') {
+        raw_id.to_owned()
+    } else {
+        format!("minecraft:{raw_id}")
+    };
+    let Some(item) = ItemId::from_name(&full_id) else {
+        return Err(CommandError::with_args(
+            "argument.item.id.invalid",
+            [full_id.into()],
+            Some(id_start),
+        ));
+    };
+    if item.0 == 0 {
+        return Err(CommandError::with_args(
+            "argument.item.id.invalid",
+            [full_id.into()],
+            Some(id_start),
+        ));
+    }
+
+    if !reader.eat('[') {
+        return Ok(ItemStack::new(item, 1, None));
+    }
+
+    let mut components = Compound::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut added_keys: Vec<(String, usize)> = Vec::new();
+    reader.skip_whitespace();
+    if !reader.eat(']') {
+        loop {
+            reader.skip_whitespace();
+            let comp_start = reader.pos;
+            let removal = reader.eat('!');
+            let raw_comp = parse_resource_location(reader)?;
+            let full_comp = if raw_comp.contains(':') {
+                raw_comp.to_owned()
+            } else {
+                format!("minecraft:{raw_comp}")
+            };
+            if ComponentType::from_name(&full_comp).is_none() {
+                return Err(CommandError::with_args(
+                    "arguments.item.component.unknown",
+                    [full_comp.into()],
+                    Some(comp_start),
+                ));
+            }
+            if !seen.insert(full_comp.clone()) {
+                return Err(CommandError::with_args(
+                    "arguments.item.component.repeated",
+                    [full_comp.into()],
+                    Some(comp_start),
+                ));
+            }
+            reader.skip_whitespace();
+            if removal {
+                components.insert(format!("!{full_comp}"), Compound::new());
+            } else {
+                if !reader.eat('=') {
+                    return Err(reader.error("arguments.item.component.expected"));
+                }
+                reader.skip_whitespace();
+                let val_start = reader.pos;
+                let tag = parse_snbt(reader)?;
+                components.insert(full_comp.clone(), tag);
+                added_keys.push((full_comp, val_start));
+            }
+            reader.skip_whitespace();
+            if reader.eat(',') {
+                reader.skip_whitespace();
+                if reader.eat(']') {
+                    break;
+                }
+                continue;
+            }
+            if reader.eat(']') {
+                break;
+            }
+            return Err(reader.error("arguments.item.component.expected"));
+        }
+    }
+
+    let mut nbt = Compound::new().with("id", full_id).with("count", 1i32);
+    if !components.is_empty() {
+        nbt.insert("components", components);
+    }
+    let stack = ItemStack::from_nbt(&nbt)
+        .map_err(|_| CommandError::at("argument.item.id.invalid", id_start))?;
+    // Reject components whose value didn't match our codec (which from_nbt puts in `kept`).
+    if let Some(patch) = stack.patch() {
+        for (key, val_start) in added_keys {
+            if patch.kept().get(&key).is_some() {
+                return Err(CommandError::with_args(
+                    "arguments.item.component.malformed",
+                    [key.into(), "invalid value".to_owned().into()],
+                    Some(val_start),
+                ));
+            }
+        }
+    }
+    Ok(stack)
+}
+
+/// Parses one SNBT tag value (compound, list, typed array, string, boolean,
+/// or numeric literal with optional type suffix).
+fn parse_snbt(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
+    reader.skip_whitespace();
+    match reader.peek() {
+        Some('{') => parse_snbt_compound(reader),
+        Some('[') => parse_snbt_list_or_array(reader),
+        Some('"' | '\'') => Ok(Tag::string(reader.string()?)),
+        Some(_) => parse_snbt_scalar(reader),
+        None => Err(reader.error("parsing.expected.value")),
+    }
+}
+
+fn parse_snbt_compound(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
+    reader.eat('{');
+    let mut compound = Compound::new();
+    reader.skip_whitespace();
+    if reader.eat('}') {
+        return Ok(Tag::compound(compound));
+    }
+    loop {
+        reader.skip_whitespace();
+        let key = if matches!(reader.peek(), Some('"' | '\'')) {
+            reader.string()?
+        } else {
+            let start = reader.pos;
+            while reader
+                .peek()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+' | ':'))
+            {
+                reader.read();
+            }
+            let k = &reader.input[start..reader.pos];
+            if k.is_empty() {
+                return Err(reader.error("parsing.expected.key"));
+            }
+            k.to_owned()
+        };
+        reader.skip_whitespace();
+        if !reader.eat(':') {
+            return Err(reader.error("parsing.expected.colon"));
+        }
+        let value = parse_snbt(reader)?;
+        compound.insert(key, value);
+        reader.skip_whitespace();
+        if reader.eat(',') {
+            reader.skip_whitespace();
+            if reader.eat('}') {
+                break;
+            }
+            continue;
+        }
+        if reader.eat('}') {
+            break;
+        }
+        return Err(reader.error("parsing.expected.end"));
+    }
+    Ok(Tag::compound(compound))
+}
+
+fn parse_snbt_list_or_array(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
+    reader.eat('[');
+    reader.skip_whitespace();
+    if reader.eat(']') {
+        return Ok(Tag::list(Vec::new()));
+    }
+    // Check for typed array prefix: B; I; L;
+    let rest = reader.rest();
+    if rest.len() >= 2 && rest.as_bytes()[1] == b';' {
+        let kind = rest.as_bytes()[0];
+        if matches!(kind, b'B' | b'I' | b'L') {
+            reader.pos += 2;
+            let mut items = Vec::new();
+            reader.skip_whitespace();
+            if !reader.eat(']') {
+                loop {
+                    items.push(parse_snbt(reader)?);
+                    reader.skip_whitespace();
+                    if reader.eat(',') {
+                        reader.skip_whitespace();
+                        if reader.eat(']') {
+                            break;
+                        }
+                        continue;
+                    }
+                    if reader.eat(']') {
+                        break;
+                    }
+                    return Err(reader.error("parsing.expected.end"));
+                }
+            }
+            return match kind {
+                b'B' => {
+                    let mut out = Vec::with_capacity(items.len());
+                    for t in items {
+                        let Tag::Byte(v) = t else {
+                            return Err(reader.error("parsing.array.invalid"));
+                        };
+                        out.push(v);
+                    }
+                    Ok(Tag::ByteArray(out.into()))
+                }
+                b'I' => {
+                    let mut out = Vec::with_capacity(items.len());
+                    for t in items {
+                        let Tag::Int(v) = t else {
+                            return Err(reader.error("parsing.array.invalid"));
+                        };
+                        out.push(v);
+                    }
+                    Ok(Tag::IntArray(out.into()))
+                }
+                _ => {
+                    let mut out = Vec::with_capacity(items.len());
+                    for t in items {
+                        let Tag::Long(v) = t else {
+                            return Err(reader.error("parsing.array.invalid"));
+                        };
+                        out.push(v);
+                    }
+                    Ok(Tag::LongArray(out.into()))
+                }
+            };
+        }
+    }
+
+    let mut list = Vec::new();
+    loop {
+        list.push(parse_snbt(reader)?);
+        reader.skip_whitespace();
+        if reader.eat(',') {
+            reader.skip_whitespace();
+            if reader.eat(']') {
+                break;
+            }
+            continue;
+        }
+        if reader.eat(']') {
+            break;
+        }
+        return Err(reader.error("parsing.expected.end"));
+    }
+    Ok(Tag::list(list))
+}
+
+fn parse_snbt_scalar(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
+    let start = reader.pos;
+    while reader.peek().is_some_and(|ch| {
+        ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+' | ':')
+    }) {
+        reader.read();
+    }
+    let token = &reader.input[start..reader.pos];
+    if token.is_empty() {
+        return Err(reader.error("parsing.expected.value"));
+    }
+    if token == "true" {
+        return Ok(Tag::Byte(1));
+    }
+    if token == "false" {
+        return Ok(Tag::Byte(0));
+    }
+    if let Some(body) = token.strip_suffix(['b', 'B'])
+        && let Ok(v) = body.parse::<i8>()
+    {
+        return Ok(Tag::Byte(v));
+    }
+    if let Some(body) = token.strip_suffix(['s', 'S'])
+        && let Ok(v) = body.parse::<i16>()
+    {
+        return Ok(Tag::Short(v));
+    }
+    if let Some(body) = token.strip_suffix(['l', 'L'])
+        && let Ok(v) = body.parse::<i64>()
+    {
+        return Ok(Tag::Long(v));
+    }
+    if let Some(body) = token.strip_suffix(['f', 'F'])
+        && let Ok(v) = body.parse::<f32>()
+    {
+        return Ok(Tag::Float(v));
+    }
+    if let Some(body) = token.strip_suffix(['d', 'D'])
+        && let Ok(v) = body.parse::<f64>()
+    {
+        return Ok(Tag::Double(v));
+    }
+    if let Ok(v) = token.parse::<i32>() {
+        return Ok(Tag::Int(v));
+    }
+    if token.contains('.')
+        && let Ok(v) = token.parse::<f64>()
+    {
+        return Ok(Tag::Double(v));
+    }
+    Ok(Tag::string(token))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1148,6 +1459,59 @@ mod tests {
                 .unwrap()
                 .key,
             "particle.notFound"
+        );
+    }
+
+    #[test]
+    fn item_stack_parser_handles_components_removals_and_errors() {
+        let mut cursor = Cursor::new("diamond_sword[minecraft:damage=5,unbreakable={}]", 0);
+        let sword = parse_item_stack(&mut cursor).ok().unwrap();
+        assert_eq!(sword.item().name(), "minecraft:diamond_sword");
+        assert_eq!(sword.integer_component("minecraft:damage", Some(0)), Some(5));
+        assert!(sword.has_unit_component("minecraft:unbreakable"));
+
+        let mut cursor = Cursor::new("minecraft:stone[max_stack_size=16,!minecraft:rarity]", 0);
+        let stone = parse_item_stack(&mut cursor).ok().unwrap();
+        assert_eq!(stone.max_stack_size(), 16);
+
+        // Unknown item, air, unknown component, duplicate component and malformed value all error.
+        assert_eq!(
+            parse_item_stack(&mut Cursor::new("not_an_item", 0))
+                .err()
+                .unwrap()
+                .key,
+            "argument.item.id.invalid"
+        );
+        assert_eq!(
+            parse_item_stack(&mut Cursor::new("air", 0))
+                .err()
+                .unwrap()
+                .key,
+            "argument.item.id.invalid"
+        );
+        assert_eq!(
+            parse_item_stack(&mut Cursor::new("stone[nope=1]", 0))
+                .err()
+                .unwrap()
+                .key,
+            "arguments.item.component.unknown"
+        );
+        assert_eq!(
+            parse_item_stack(&mut Cursor::new(
+                "diamond_sword[damage=1,minecraft:damage=2]",
+                0
+            ))
+            .err()
+            .unwrap()
+            .key,
+            "arguments.item.component.repeated"
+        );
+        assert_eq!(
+            parse_item_stack(&mut Cursor::new("diamond_sword[damage=\"oops\"]", 0))
+                .err()
+                .unwrap()
+                .key,
+            "arguments.item.component.malformed"
         );
     }
 }

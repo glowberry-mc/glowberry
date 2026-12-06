@@ -1,6 +1,7 @@
 use std::time::SystemTime;
 
-use patinamc_data::SyncedRegistry;
+use patinamc_data::{SoundEventId, SyncedRegistry};
+use patinamc_protocol::packets::block::Sound;
 
 use super::*;
 
@@ -108,6 +109,120 @@ pub(super) fn register(commands: &mut Dispatcher) {
             .executes(kill)
             .then(entity("targets", ENTITIES).executes(kill)),
     );
+    commands.register(
+        literal("give").requires(gamemaster).then(
+            entity("targets", PLAYERS).then(
+                argument("item", CommandArgument::ItemStack)
+                    .executes(give)
+                    .then(
+                        argument(
+                            "count",
+                            CommandArgument::Integer {
+                                min: Some(1),
+                                max: None,
+                            },
+                        )
+                        .executes(give),
+                    ),
+            ),
+        ),
+    );
+}
+
+fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let Some(Argument::ItemStack(template)) = context.get("item") else {
+        unreachable!("the parser requires an item stack");
+    };
+    let count = match context.get("count") {
+        Some(&Argument::Int(n)) => n,
+        _ => 1,
+    };
+    let max_stack = i32::from(template.max_stack_size());
+    let limit = max_stack * 100;
+    let display = item_display_name(template);
+    if count > limit {
+        return Err(CommandError::with_args(
+            "commands.give.failed.toomanyitems",
+            [limit.into(), display.into()],
+            None,
+        ));
+    }
+    let targets = select(game, source, context, "targets")?;
+    let pickup_sound = SoundEventId::from_name("minecraft:entity.item.pickup");
+    for &target in &targets {
+        let mut remaining = count;
+        while remaining > 0 {
+            let chunk = remaining.min(max_stack);
+            remaining -= chunk;
+            let stack = crate::inventory::with_count(template, chunk);
+            let left = game.players[target].inventory.add(stack);
+            if left.is_empty() {
+                if let Some(sound) = pickup_sound {
+                    let pos = game.players[target].position;
+                    let pitch = ((game.rng.next_f32() - game.rng.next_f32()) * 0.7 + 1.0) * 2.0;
+                    let seed = game.rng.next_u64() as i64;
+                    // Sound source 7 is PLAYERS in vanilla.
+                    let body = patinamc_protocol::encode(&Sound {
+                        sound,
+                        source: 7,
+                        position: pos,
+                        volume: 0.2,
+                        pitch,
+                        seed,
+                    });
+                    for viewer in &game.players {
+                        let dist_sq: f64 = (0..3)
+                            .map(|i| (pos[i] - viewer.position[i]).powi(2))
+                            .sum();
+                        if dist_sq < 16.0 * 16.0 {
+                            viewer.send_bytes(body.clone());
+                        }
+                    }
+                }
+            } else {
+                game.drop_given_item(target, left);
+            }
+        }
+    }
+    let response = if targets.len() == 1 {
+        Text::translate(
+            "commands.give.success.single",
+            [
+                count.into(),
+                display.into(),
+                display_name(&game.players[targets[0]]).into(),
+            ],
+        )
+    } else {
+        Text::translate(
+            "commands.give.success.multiple",
+            [
+                count.into(),
+                display.into(),
+                TranslationArg::Number(targets.len() as i32),
+            ],
+        )
+    };
+    feedback(game, source, response);
+    Ok(())
+}
+
+/// Vanilla's `[Item Name]` display text used in `/give` feedback and errors.
+fn item_display_name(stack: &ItemStack) -> Text {
+    let item = stack.item();
+    let path = item
+        .name()
+        .strip_prefix("minecraft:")
+        .unwrap_or(item.name());
+    let key = if item.placed_block().is_some() {
+        format!("block.minecraft.{path}")
+    } else {
+        format!("item.minecraft.{path}")
+    };
+    let item_text = Text::from_nbt(patinamc_nbt::Tag::compound(
+        patinamc_nbt::Compound::new().with("translate", key),
+    ));
+    Text::translate("chat.square_brackets", [item_text.into()])
 }
 
 fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {

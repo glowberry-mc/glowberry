@@ -10,6 +10,7 @@ mod world;
 use patinamc_data::BlockState;
 use patinamc_protocol::{
     Text, encode,
+    item::ItemStack,
     packets::commands::{
         CommandArgument, CommandNode, CommandSuggestions, DeclareCommands, NodeKind, Suggestion,
     },
@@ -622,6 +623,7 @@ enum Argument<'a> {
     Particle(i32, String),
     Eyes(bool),
     GameMode(play::GameMode),
+    ItemStack(ItemStack),
 }
 
 enum GameProfileTarget {
@@ -772,6 +774,7 @@ fn parse_arg<'a>(
                 }
             }
         }
+        CommandArgument::ItemStack => Argument::ItemStack(arguments::parse_item_stack(reader)?),
         CommandArgument::EntityAnchor => {
             let start = reader.pos;
             match reader.word() {

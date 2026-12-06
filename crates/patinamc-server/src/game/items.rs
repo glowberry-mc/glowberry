@@ -61,6 +61,7 @@ impl Game {
         }
     }
 
+
     /// A player walking over items picks up what fits.
     pub(super) fn pick_up_items(&mut self, index: usize) {
         let player = &self.players[index];
