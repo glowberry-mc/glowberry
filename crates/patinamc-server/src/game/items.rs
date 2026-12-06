@@ -17,6 +17,7 @@ use super::Game;
 use crate::{
     entity::{
         Slot,
+        item::{DroppedItem, SyncState, THROWN_DELAY},
     },
     world::chunk::ChunkPos,
 };
@@ -45,6 +46,7 @@ impl Game {
         let uuid = (u128::from(self.rng.next_u64()) << 64 | u128::from(self.rng.next_u64()))
             & !(0xF000 << 64 | 0xC000 << 48)
             | (0x4000 << 64 | 0x8000 << 48);
+        let mut entity = DroppedItem::new(id, uuid, pos, vel, stack, &mut self.rng);
         entity.pickup_delay = pickup_delay;
         entity.thrower = thrower;
         self.entities.add_item(entity);
@@ -194,6 +196,7 @@ impl Game {
 
 /// What a player needs when an item comes into view: the entity where
 /// viewers last saw it, and its stack.
+fn pairing(item: &DroppedItem, kind: i32) -> [Bytes; 2] {
     let add = encode(&play::AddEntity {
         entity_id: item.id,
         uuid: Uuid::from_u128(item.uuid),
@@ -208,6 +211,7 @@ impl Game {
     [add, stack_data(item)]
 }
 
+fn stack_data(item: &DroppedItem) -> Bytes {
     encode(&play::SetEntityData {
         entity_id: item.id,
         values: &[(play::ITEM_ENTITY_ITEM, EntityData::ItemStack(&item.stack))],
@@ -217,6 +221,7 @@ impl Game {
 /// The packets that bring viewers up to date with an item this tick, as
 /// vanilla's entity tracker sends them: every 20 ticks, or at once after a
 /// sharp change or a new stack.
+fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
     let mut out = Vec::new();
     let sync = &mut item.sync;
     let due = sync.urgent || sync.ticks.is_multiple_of(20) || sync.stack_changed;

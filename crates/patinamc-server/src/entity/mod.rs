@@ -15,6 +15,7 @@ use patinamc_data::Aabb;
 use patinamc_protocol::item::ItemStack;
 
 use crate::rng::Rng;
+use item::DroppedItem;
 use physics::Terrain;
 
 /// A 16 block cube of the world, packed for use as a key.
@@ -32,6 +33,7 @@ pub struct Slot(u32);
 
 #[derive(Default)]
 pub struct Entities {
+    items: Vec<Option<DroppedItem>>,
     free: Vec<u32>,
     /// Tick order: every live entity, oldest first.
     order: Vec<Slot>,
@@ -46,9 +48,11 @@ impl Entities {
         self.order.len()
     }
 
+    pub fn item(&self, slot: Slot) -> &DroppedItem {
         self.items[slot.0 as usize].as_ref().expect("live slot")
     }
 
+    pub fn item_mut(&mut self, slot: Slot) -> &mut DroppedItem {
         self.items[slot.0 as usize].as_mut().expect("live slot")
     }
 
@@ -57,6 +61,7 @@ impl Entities {
         self.order.iter().copied()
     }
 
+    pub fn add_item(&mut self, entity: DroppedItem) -> Slot {
         let section = section_of(entity.pos);
         let slot = match self.free.pop() {
             Some(index) => {
@@ -244,6 +249,7 @@ mod tests {
         let grid = Grid::floor(block::STONE, 63);
         let mut rng = Rng::seeded(5);
         let mut entities = Entities::default();
+        let small = entities.add_item(DroppedItem::new(
             1,
             1,
             [0.5, 64.0, 0.5],
@@ -251,6 +257,7 @@ mod tests {
             stone(3),
             &mut rng,
         ));
+        let big = entities.add_item(DroppedItem::new(
             2,
             2,
             [0.9, 64.0, 0.5],
@@ -274,6 +281,7 @@ mod tests {
         let mut rng = Rng::seeded(6);
         let mut entities = Entities::default();
         let dirt = ItemStack::new(ItemId::from_name("minecraft:dirt").unwrap(), 1, None);
+        entities.add_item(DroppedItem::new(
             1,
             1,
             [0.5, 64.0, 0.5],
@@ -281,6 +289,7 @@ mod tests {
             stone(64),
             &mut rng,
         ));
+        entities.add_item(DroppedItem::new(
             2,
             2,
             [0.6, 64.0, 0.5],
@@ -288,6 +297,7 @@ mod tests {
             stone(1),
             &mut rng,
         ));
+        entities.add_item(DroppedItem::new(
             3,
             3,
             [0.7, 64.0, 0.5],

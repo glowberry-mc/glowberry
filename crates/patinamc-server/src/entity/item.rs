@@ -20,6 +20,7 @@ pub const BLOCK_DROP_DELAY: i16 = 10;
 /// The delay on items players throw or drop on death.
 pub const THROWN_DELAY: i16 = 40;
 
+pub struct DroppedItem {
     /// Network id, never reused.
     pub id: i32,
     pub uuid: u128,
@@ -59,6 +60,7 @@ pub struct SyncState {
     pub stack_changed: bool,
 }
 
+impl DroppedItem {
     pub fn new(
         id: i32,
         uuid: u128,
@@ -240,6 +242,7 @@ pub struct SyncState {
 }
 
 /// The drag from water or lava the item floats in, if it is deep enough.
+fn fluid_drag(terrain: &dyn Terrain, item: &DroppedItem) -> Option<f64> {
     let [x, y, z] = item.pos;
     let pos = BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
     let (surface, water) = physics::fluid_at(terrain, pos)?;
@@ -260,8 +263,10 @@ mod tests {
     use super::*;
     use crate::entity::physics::tests::Grid;
 
+    fn item(grid_y: f64, vel: [f64; 3]) -> DroppedItem {
         let stack = ItemStack::new(ItemId::from_name("minecraft:stone").unwrap(), 1, None);
         let mut rng = Rng::seeded(1);
+        DroppedItem::new(1, 1, [0.5, grid_y, 0.5], vel, stack, &mut rng)
     }
 
     #[test]
