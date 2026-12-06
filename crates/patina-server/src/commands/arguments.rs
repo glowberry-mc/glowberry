@@ -1,0 +1,632 @@
+use uuid::Uuid;
+
+use super::{CommandError, Game, Player};
+
+pub(super) struct Cursor<'a> {
+    pub input: &'a str,
+    pub pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    pub fn new(input: &'a str, pos: usize) -> Self {
+        Self { input, pos }
+    }
+
+    pub fn rest(&self) -> &'a str {
+        &self.input[self.pos..]
+    }
+
+    pub fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    pub fn read(&mut self) -> Option<char> {
+        let ch = self.peek()?;
+        self.pos += ch.len_utf8();
+        Some(ch)
+    }
+
+    pub fn eat(&mut self, ch: char) -> bool {
+        if self.peek() == Some(ch) {
+            self.read();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn skip_whitespace(&mut self) {
+        while self.peek().is_some_and(char::is_whitespace) {
+            self.read();
+        }
+    }
+
+    pub fn word(&mut self) -> &'a str {
+        let start = self.pos;
+        while self
+            .peek()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+'))
+        {
+            self.read();
+        }
+        &self.input[start..self.pos]
+    }
+
+    fn string(&mut self) -> Result<String, CommandError> {
+        let Some(quote @ ('\'' | '"')) = self.peek() else {
+            return Ok(self.word().to_owned());
+        };
+        self.read();
+        let mut value = String::new();
+        while let Some(ch) = self.read() {
+            match ch {
+                ch if ch == quote => return Ok(value),
+                '\\' => match self.read() {
+                    Some(ch) if ch == quote || ch == '\\' => value.push(ch),
+                    Some(ch) => {
+                        return Err(CommandError::with_args(
+                            "parsing.quote.escape",
+                            [ch.to_string().into()],
+                            Some(self.pos - ch.len_utf8()),
+                        ));
+                    }
+                    None => break,
+                },
+                _ => value.push(ch),
+            }
+        }
+        Err(self.error("parsing.quote.expected.end"))
+    }
+
+    pub fn error(&self, key: &'static str) -> CommandError {
+        CommandError::at(key, self.pos)
+    }
+
+    fn number(&mut self) -> Result<f64, CommandError> {
+        let start = self.pos;
+        while self
+            .peek()
+            .is_some_and(|ch| ch.is_ascii_digit() || matches!(ch, '-' | '.'))
+        {
+            self.read();
+        }
+        let value = &self.input[start..self.pos];
+        if value.is_empty() {
+            return Err(self.error("parsing.double.expected"));
+        }
+        value.parse().map_err(|_| {
+            CommandError::with_args(
+                "parsing.double.invalid",
+                [value.to_owned().into()],
+                Some(start),
+            )
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Axis {
+    value: f64,
+    relative: bool,
+}
+
+impl Axis {
+    fn apply(self, origin: f64) -> f64 {
+        self.value + if self.relative { origin } else { 0.0 }
+    }
+}
+
+impl Default for Axis {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            relative: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Coordinates<const N: usize> {
+    axes: [Axis; N],
+    local: bool,
+}
+
+impl<const N: usize> Coordinates<N> {
+    pub fn parse(reader: &mut Cursor<'_>) -> Result<Self, CommandError> {
+        let start = reader.pos;
+        let local = N == 3 && reader.peek() == Some('^');
+        let incomplete = if N == 3 {
+            "argument.pos3d.incomplete"
+        } else {
+            "argument.rotation.incomplete"
+        };
+        let mut axes = [Axis::default(); N];
+        for (index, axis) in axes.iter_mut().enumerate() {
+            if index > 0 && !reader.eat(' ') {
+                return Err(CommandError::at(incomplete, start));
+            }
+            let Some(ch) = reader.peek() else {
+                return Err(reader.error("argument.pos.missing.double"));
+            };
+            if (ch == '^') != local {
+                return Err(CommandError::at(
+                    "argument.pos.mixed",
+                    if local { start } else { reader.pos },
+                ));
+            }
+            let relative = reader.eat(if local { '^' } else { '~' });
+            let number_start = reader.pos;
+            let mut value = match reader.peek() {
+                None | Some(' ') => 0.0,
+                Some(_) => reader.number()?,
+            };
+            if N == 3
+                && index != 1
+                && !relative
+                && !reader.input[number_start..reader.pos].contains('.')
+            {
+                value += 0.5;
+            }
+            *axis = Axis { value, relative };
+        }
+        Ok(Self { axes, local })
+    }
+
+    pub fn relative(self) -> [bool; N] {
+        self.axes.map(|axis| axis.relative)
+    }
+}
+
+impl Coordinates<3> {
+    pub fn position(self, origin: [f64; 3], yaw: f32, pitch: f32) -> [f64; 3] {
+        if !self.local {
+            return std::array::from_fn(|axis| self.axes[axis].apply(origin[axis]));
+        }
+        // Vanilla samples a 65,536-entry sine table using float angles.
+        fn sin(angle: f32) -> f32 {
+            let index = (angle * 10_430.378) as i32 & 65535;
+            (f64::from(index) * std::f64::consts::TAU / 65536.0).sin() as f32
+        }
+        fn cos(angle: f32) -> f32 {
+            let index = (angle * 10_430.378 + 16_384.0) as i32 & 65535;
+            (f64::from(index) * std::f64::consts::TAU / 65536.0).sin() as f32
+        }
+        let yaw = (yaw + 90.0).to_radians();
+        let up_angle = (-pitch + 90.0).to_radians();
+        let pitch = (-pitch).to_radians();
+        let direction =
+            |angle| [cos(yaw) * cos(angle), sin(angle), sin(yaw) * cos(angle)].map(f64::from);
+        let forward = direction(pitch);
+        let up = direction(up_angle);
+        let left = std::array::from_fn::<_, 3, _>(|i| {
+            let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+            up[j] * forward[k] - up[k] * forward[j]
+        });
+        let [l, u, f] = self.axes.map(|axis| axis.value);
+        std::array::from_fn(|i| origin[i] + (f * forward[i] + u * up[i] + l * left[i]))
+    }
+}
+
+impl Coordinates<2> {
+    pub fn rotation(self, [yaw, pitch]: [f32; 2]) -> [f32; 2] {
+        [
+            self.axes[0].apply(yaw.into()) as f32,
+            self.axes[1].apply(pitch.into()) as f32,
+        ]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    Arbitrary,
+    Nearest,
+    Furthest,
+    Random,
+}
+
+pub(super) enum Selector {
+    Name(String),
+    Id(Uuid),
+    Query(Box<Query>),
+}
+
+pub(super) struct Query {
+    only_players: bool,
+    source_only: bool,
+    limit: usize,
+    order: Order,
+    name: Option<(String, bool)>,
+    origin: [Option<f64>; 3],
+    min_distance: f64,
+    max_distance: f64,
+}
+
+pub(super) const SELECTORS: [(&str, &str); 6] = [
+    ("@p", "argument.entity.selector.nearestPlayer"),
+    ("@a", "argument.entity.selector.allPlayers"),
+    ("@r", "argument.entity.selector.randomPlayer"),
+    ("@s", "argument.entity.selector.self"),
+    ("@e", "argument.entity.selector.allEntities"),
+    ("@n", "argument.entity.selector.nearestEntity"),
+];
+
+impl Selector {
+    pub fn parse(
+        reader: &mut Cursor<'_>,
+        allow_selectors: bool,
+        single: bool,
+        players_only: bool,
+    ) -> Result<Self, CommandError> {
+        let start = reader.pos;
+        if reader.peek() == Some('@') {
+            if !allow_selectors {
+                return Err(reader.error("argument.entity.selector.not_allowed"));
+            }
+            let query = Query::parse(reader)?;
+            if single && query.limit > 1 {
+                let key = if players_only {
+                    "argument.player.toomany"
+                } else {
+                    "argument.entity.toomany"
+                };
+                return Err(CommandError::at(key, 0));
+            }
+            if players_only && !query.only_players && !query.source_only {
+                return Err(CommandError::at("argument.player.entities", 0));
+            }
+            return Ok(Self::Query(Box::new(query)));
+        }
+        let name = reader.string()?;
+        if let Ok(id) = Uuid::try_parse(&name) {
+            if players_only {
+                return Err(CommandError::at("argument.player.entities", 0));
+            }
+            return Ok(Self::Id(id));
+        }
+        if name.is_empty() || name.encode_utf16().count() > 16 {
+            return Err(CommandError::at("argument.entity.invalid", start));
+        }
+        Ok(Self::Name(name))
+    }
+
+    pub fn select(&self, game: &Game, source: usize) -> Vec<usize> {
+        let players = &game.players;
+        match self {
+            Self::Name(name) => players
+                .iter()
+                .position(|p| p.name.eq_ignore_ascii_case(name))
+                .into_iter()
+                .collect(),
+            Self::Id(uuid) => players
+                .iter()
+                .position(|p| p.uuid == *uuid)
+                .into_iter()
+                .collect(),
+            Self::Query(query) => query.select(game, source),
+        }
+    }
+}
+
+impl Query {
+    fn parse(reader: &mut Cursor<'_>) -> Result<Self, CommandError> {
+        reader.eat('@');
+        let pos = reader.pos;
+        let Some(kind) = reader.read() else {
+            return Err(reader.error("argument.entity.selector.missing"));
+        };
+        let (limit, order, only_players, source_only) = match kind {
+            'a' => (i32::MAX as usize, Order::Arbitrary, true, false),
+            'e' => (i32::MAX as usize, Order::Arbitrary, false, false),
+            'p' => (1, Order::Nearest, true, false),
+            'n' => (1, Order::Nearest, false, false),
+            'r' => (1, Order::Random, true, false),
+            's' => (1, Order::Arbitrary, false, true),
+            _ => {
+                return Err(CommandError::with_args(
+                    "argument.entity.selector.unknown",
+                    [format!("@{kind}").into()],
+                    Some(pos),
+                ));
+            }
+        };
+        let mut query = Self {
+            only_players,
+            source_only,
+            limit,
+            order,
+            name: None,
+            origin: [None; 3],
+            min_distance: 0.0,
+            max_distance: f64::INFINITY,
+        };
+        if reader.eat('[') {
+            query.options(reader)?;
+        }
+        Ok(query)
+    }
+
+    fn options(&mut self, reader: &mut Cursor<'_>) -> Result<(), CommandError> {
+        let mut seen = 0u16;
+        loop {
+            reader.skip_whitespace();
+            if reader.eat(']') {
+                return Ok(());
+            }
+            if reader.peek().is_none() {
+                return Err(reader.error("argument.entity.options.unterminated"));
+            }
+            let start = reader.pos;
+            let key = reader.string()?;
+            let option = match key.as_str() {
+                "name" => 0,
+                "x" => 1,
+                "y" => 2,
+                "z" => 3,
+                "distance" => 4,
+                "limit" => 5,
+                "sort" => 6,
+                _ => {
+                    return Err(CommandError::with_args(
+                        "argument.entity.options.unknown",
+                        [key.into()],
+                        Some(start),
+                    ));
+                }
+            };
+            if seen & (1 << option) != 0 || (self.source_only && matches!(option, 5 | 6)) {
+                return Err(CommandError::with_args(
+                    "argument.entity.options.inapplicable",
+                    [key.into()],
+                    Some(start),
+                ));
+            }
+            seen |= 1 << option;
+            reader.skip_whitespace();
+            if !reader.eat('=') {
+                return Err(CommandError::with_args(
+                    "argument.entity.options.valueless",
+                    [key.into()],
+                    Some(start),
+                ));
+            }
+            reader.skip_whitespace();
+            let value_start = reader.pos;
+            match option {
+                0 => {
+                    let inverted = reader.eat('!');
+                    reader.skip_whitespace();
+                    self.name = Some((reader.string()?, inverted));
+                }
+                1..=3 => self.origin[option - 1] = Some(reader.number()?),
+                4 => {
+                    (self.min_distance, self.max_distance) = distance_range(reader)?;
+                }
+                5 => {
+                    let start = reader.pos;
+                    while reader
+                        .peek()
+                        .is_some_and(|ch| ch.is_ascii_digit() || ch == '-')
+                    {
+                        reader.read();
+                    }
+                    let value = &reader.input[start..reader.pos];
+                    let limit: i32 = value.parse().map_err(|_| {
+                        if value.is_empty() {
+                            reader.error("parsing.int.expected")
+                        } else {
+                            CommandError::with_args(
+                                "parsing.int.invalid",
+                                [value.to_owned().into()],
+                                Some(start),
+                            )
+                        }
+                    })?;
+                    if limit < 1 {
+                        return Err(CommandError::at(
+                            "argument.entity.options.limit.toosmall",
+                            value_start,
+                        ));
+                    }
+                    self.limit = limit as usize;
+                }
+                6 => {
+                    self.order = match reader.word() {
+                        "nearest" => Order::Nearest,
+                        "furthest" => Order::Furthest,
+                        "arbitrary" => Order::Arbitrary,
+                        "random" => Order::Random,
+                        other => {
+                            return Err(CommandError::with_args(
+                                "argument.entity.options.sort.irreversible",
+                                [other.to_owned().into()],
+                                Some(value_start),
+                            ));
+                        }
+                    };
+                }
+                _ => unreachable!(),
+            }
+            reader.skip_whitespace();
+            if reader.eat(']') {
+                return Ok(());
+            }
+            if !reader.eat(',') {
+                return Err(reader.error("argument.entity.options.unterminated"));
+            }
+        }
+    }
+
+    fn select(&self, game: &Game, source: usize) -> Vec<usize> {
+        let origin: [f64; 3] =
+            std::array::from_fn(|i| self.origin[i].unwrap_or(game.players[source].position[i]));
+        let distance = |p: &Player| {
+            p.position
+                .into_iter()
+                .zip(origin)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f64>()
+        };
+        let filter = |p: &Player| {
+            self.name
+                .as_ref()
+                .is_none_or(|(name, inverted)| (p.name == *name) != *inverted)
+                && (self.min_distance.powi(2)..=self.max_distance.powi(2)).contains(&distance(p))
+        };
+        if self.source_only {
+            return filter(&game.players[source])
+                .then_some(source)
+                .into_iter()
+                .collect();
+        }
+        let mut candidates: Vec<_> = game
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| filter(p))
+            .map(|(i, _)| i)
+            .collect();
+        match self.order {
+            Order::Arbitrary => {}
+            Order::Nearest | Order::Furthest => candidates.sort_by(|&a, &b| {
+                let cmp = distance(&game.players[a]).total_cmp(&distance(&game.players[b]));
+                if self.order == Order::Nearest {
+                    cmp
+                } else {
+                    cmp.reverse()
+                }
+            }),
+            Order::Random => {
+                for i in (1..candidates.len()).rev() {
+                    let Ok(random) = getrandom::u64() else {
+                        break;
+                    };
+                    candidates.swap(i, (random % (i as u64 + 1)) as usize);
+                }
+            }
+        }
+        candidates.truncate(self.limit);
+        candidates
+    }
+}
+
+fn distance_range(reader: &mut Cursor<'_>) -> Result<(f64, f64), CommandError> {
+    let start = reader.pos;
+    let bound = |reader: &mut Cursor<'_>| {
+        let start = reader.pos;
+        while reader.peek().is_some_and(|ch| {
+            ch.is_ascii_digit() || ch == '-' || (ch == '.' && !reader.rest().starts_with(".."))
+        }) {
+            reader.read();
+        }
+        let value = &reader.input[start..reader.pos];
+        if value.is_empty() {
+            return Ok(None);
+        }
+        value.parse::<f64>().map(Some).map_err(|_| {
+            CommandError::with_args(
+                "parsing.double.invalid",
+                [value.to_owned().into()],
+                Some(start),
+            )
+        })
+    };
+    let min = bound(reader)?;
+    let max = if reader.rest().starts_with("..") {
+        reader.pos += 2;
+        bound(reader)?
+    } else {
+        min
+    };
+    let key = match (min, max) {
+        (None, None) => "argument.range.empty",
+        (Some(min), Some(max)) if min > max => "argument.range.swapped",
+        (min, max) if min.or(max).is_some_and(|n| n < 0.0) => {
+            "argument.entity.options.distance.negative"
+        }
+        (min, max) => return Ok((min.unwrap_or(0.0), max.unwrap_or(f64::INFINITY))),
+    };
+    Err(CommandError::at(key, start))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vec3_matches_vanilla_coordinate_reader() {
+        let origin = [10.0, 20.0, 30.0];
+        for (input, position, relative) in [
+            ("1 -60 ~", [1.5, -60.0, 30.0], [false, false, true]),
+            ("1.0 2 3.0", [1.0, 2.0, 3.0], [false; 3]),
+            ("~ ~1 ~-2", [10.0, 21.0, 28.0], [true; 3]),
+            ("^1 ^2 ^3", [11.0, 22.0, 33.0], [true; 3]),
+        ] {
+            let mut reader = Cursor::new(input, 0);
+            let parsed = Coordinates::<3>::parse(&mut reader).ok().unwrap();
+            assert_eq!(parsed.position(origin, 0.0, 0.0), position, "{input}");
+            assert_eq!(parsed.relative(), relative, "{input}");
+            assert_eq!(reader.pos, input.len());
+        }
+
+        for (input, key, cursor) in [
+            ("1 ^2 3", "argument.pos.mixed", 2),
+            ("^1 2 ^3", "argument.pos.mixed", 0),
+            ("~ ~", "argument.pos3d.incomplete", 0),
+            ("~ ~ ", "argument.pos.missing.double", 4),
+            ("nope 0 0", "parsing.double.expected", 0),
+            ("1e2 0 0", "argument.pos3d.incomplete", 0),
+        ] {
+            let error = Coordinates::<3>::parse(&mut Cursor::new(input, 0))
+                .err()
+                .unwrap();
+            assert_eq!(error.key, key, "{input}");
+            assert_eq!(error.cursor, Some(cursor), "{input}");
+        }
+    }
+
+    #[test]
+    fn entity_cardinality_matches_vanilla() {
+        // Vanilla checks a selector's maximum result count, even when only
+        // one player is online. @s can be used for a players-only argument.
+        for input in [
+            "@s",
+            "@p",
+            "Alice",
+            "\"Alice\"",
+            "@a[limit=1]",
+            "@p[distance=..5]",
+        ] {
+            assert!(
+                Selector::parse(&mut Cursor::new(input, 0), true, true, false).is_ok(),
+                "{input}"
+            );
+            assert!(
+                Selector::parse(&mut Cursor::new(input, 0), true, false, true).is_ok(),
+                "{input}"
+            );
+        }
+        for (input, single, players_only, cursor, key) in [
+            ("@a", true, false, 0, "argument.entity.toomany"),
+            ("@e", false, true, 0, "argument.player.entities"),
+            ("@", false, true, 1, "argument.entity.selector.missing"),
+            (
+                "12345678901234567",
+                false,
+                true,
+                0,
+                "argument.entity.invalid",
+            ),
+        ] {
+            let error = Selector::parse(&mut Cursor::new(input, 0), true, single, players_only)
+                .err()
+                .unwrap();
+            assert_eq!(error.key, key, "{input}");
+            assert_eq!(error.cursor, Some(cursor), "{input}");
+        }
+        assert!(Selector::parse(&mut Cursor::new("@a", 0), true, false, true).is_ok());
+        let error = Selector::parse(&mut Cursor::new("@s", 0), false, true, false)
+            .err()
+            .unwrap();
+        assert_eq!(error.key, "argument.entity.selector.not_allowed");
+    }
+}

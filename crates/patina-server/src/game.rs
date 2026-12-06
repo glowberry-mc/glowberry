@@ -33,6 +33,9 @@ use crate::{
     },
 };
 
+#[path = "commands/mod.rs"]
+mod commands;
+
 pub type ConnId = u64;
 
 pub enum Event {
@@ -103,6 +106,7 @@ struct Game {
     dimension_type: i32,
     player_entity_type: i32,
     chat_type: i32,
+    commands: commands::Commands,
 }
 
 struct Player {
@@ -127,6 +131,7 @@ struct Player {
     chunks: ChunkSender,
     /// Movement is ignored until the client confirms this teleport.
     awaiting_teleport: Option<i32>,
+    last_teleport_id: i32,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
 }
@@ -297,6 +302,7 @@ impl Game {
             dimension_type,
             player_entity_type,
             chat_type,
+            commands: commands::Commands::load(),
         }
     }
 
@@ -348,6 +354,7 @@ impl Game {
             view: self.view_for(center, joining.client.view_distance),
             chunks: ChunkSender::new(),
             awaiting_teleport: Some(1),
+            last_teleport_id: 1,
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
         };
@@ -379,6 +386,7 @@ impl Game {
         });
         player.send(&play::Brand("patina"));
         player.send(&play::PlayerAbilities::for_game_mode(GAME_MODE));
+        self.commands.send_tree(&player);
 
         // Tab list: everyone to the newcomer, the newcomer to everyone.
         let mut entries: Vec<_> = self.players.iter().map(Player::list_entry).collect();
@@ -409,6 +417,7 @@ impl Game {
             position: player.position,
             yaw: 0.0,
             pitch: 0.0,
+            relative_flags: 0,
         });
         player.send(&play::GameEvent {
             kind: play::GameEventKind::LevelChunksLoadStart,
@@ -421,7 +430,11 @@ impl Game {
         player.chunks.update(player.view);
 
         info!(name = %player.name, entity_id, "spawned");
-        let message = Text::plain(format!("{} joined the game", player.name)).color("yellow");
+        let message = Text::translate(
+            "multiplayer.player.joined",
+            [commands::display_name(&player).into()],
+        )
+        .color("yellow");
         self.players.push(player);
         self.shared
             .online
@@ -448,7 +461,11 @@ impl Game {
             .store(self.players.len(), Ordering::Relaxed);
         self.broadcast(&play::PlayerInfoRemove(&[player.uuid]));
         self.broadcast(&play::RemoveEntities(&[player.entity_id]));
-        let message = Text::plain(format!("{} left the game", player.name)).color("yellow");
+        let message = Text::translate(
+            "multiplayer.player.left",
+            [commands::display_name(&player).into()],
+        )
+        .color("yellow");
         self.broadcast(&play::SystemChat {
             text: &message,
             overlay: false,
@@ -472,6 +489,8 @@ impl Game {
                 timestamp,
                 chat_type: self.chat_type,
                 sender_name: &name,
+                target_name: None,
+                decorated_content: None,
             });
             player.chat_index += 1;
         }
@@ -524,23 +543,82 @@ impl Game {
                 self.broadcast_chat(index, &message);
             }
             play::Serverbound::ChatCommand(command) => {
-                // Trim echoed commands so replies stay compact and well under
-                // NBT's 65,535 modified UTF-8 byte string limit.
-                const MAX_ECHO_CHARS: usize = 256;
-                let echoed = match command.char_indices().nth(MAX_ECHO_CHARS) {
-                    Some((idx, _)) => format!("{}...", &command[..idx]),
-                    None => command,
-                };
-                let text = Text::plain(format!("Unknown command: /{echoed}")).color("red");
-                player.send(&play::SystemChat {
-                    text: &text,
-                    overlay: false,
-                });
+                if command
+                    .chars()
+                    .any(|c| matches!(c, '\0'..='\u{1f}' | '\u{7f}' | '§'))
+                {
+                    let conn = player.conn;
+                    player.send(&play::Disconnect(&Text::translate(
+                        "multiplayer.disconnect.illegal_characters",
+                        [],
+                    )));
+                    self.leave(conn, None);
+                    return;
+                }
+                commands::execute(self, index, &command);
+            }
+            play::Serverbound::CommandSuggestion { id, command } => {
+                commands::complete(self, index, id, &command);
             }
             play::Serverbound::PlayerLoaded => {}
             // Inventory handling comes in the next wave.
             play::Serverbound::SetCreativeModeSlot(_) | play::Serverbound::ContainerClick(_) => {}
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
+        }
+    }
+
+    fn teleport_player(
+        &mut self,
+        index: usize,
+        position: [f64; 3],
+        rotation: [f32; 2],
+        relative: [bool; 5],
+    ) {
+        let player = &mut self.players[index];
+        player.last_teleport_id = if player.last_teleport_id == i32::MAX - 1 {
+            0
+        } else {
+            player.last_teleport_id + 1
+        };
+        let id = player.last_teleport_id;
+        let previous = [player.yaw, player.pitch];
+        let delta = std::array::from_fn(|i| {
+            position[i] - if relative[i] { player.position[i] } else { 0.0 }
+        });
+        let angles = std::array::from_fn::<_, 2, _>(|i| {
+            commands::wrap_degrees(rotation[i] - if relative[i + 3] { previous[i] } else { 0.0 })
+        });
+        let relative_flags = relative
+            .into_iter()
+            .enumerate()
+            .fold(0, |flags, (index, set)| flags | (i32::from(set) << index));
+        // Relative position also retains the client's velocity along that axis.
+        let relative_flags = relative_flags | ((relative_flags & 7) << 5);
+        player.send(&play::PlayerPosition {
+            teleport_id: id,
+            position: delta,
+            yaw: angles[0],
+            pitch: angles[1],
+            relative_flags,
+        });
+        player.awaiting_teleport = Some(id);
+        player.position = position;
+        player.yaw = angles[0] + if relative[3] { previous[0] } else { 0.0 };
+        player.pitch = (angles[1] + if relative[4] { previous[1] } else { 0.0 }).clamp(-90.0, 90.0);
+        player.moved = true;
+        player.on_ground = true;
+
+        let center = ChunkPos::containing(position[0], position[2]);
+        if center != player.view.center {
+            let view = View {
+                center,
+                ..player.view
+            };
+            player.send(&play::SetChunkCacheCenter {
+                x: center.x,
+                z: center.z,
+            });
+            self.set_view(index, view);
         }
     }
 
