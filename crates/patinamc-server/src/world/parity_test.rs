@@ -231,6 +231,21 @@ fn decorated_terrain_matches_vanilla() {
     eprintln!("{compared} chunks");
     differences.report();
     decorated.report();
+    // A second vanilla run of the same seed shows how far vanilla agrees
+    // with itself where decoration order matters.
+    if let Some(again) = Vanilla::open("PATINAMC_DECORATED_WORLD_AGAIN") {
+        let again: HashMap<ChunkPos, &Chunk> = again.chunks.iter().map(|(p, c)| (*p, c)).collect();
+        let mut agreed = Decorated::default();
+        for (pos, theirs) in &vanilla.chunks {
+            if let Some(other) = again.get(pos)
+                && around(*pos).all(|near| full.contains_key(&near))
+            {
+                agreed.compare(&terrain[pos], other, theirs);
+            }
+        }
+        eprintln!("vanilla against itself:");
+        agreed.report();
+    }
     assert!(compared > 0);
 }
 
