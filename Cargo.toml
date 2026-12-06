@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 patina-data = { path = "crates/patina-data" }
+patina-nbt = { path = "crates/patina-nbt" }
 patina-protocol = { path = "crates/patina-protocol" }
 
 bytes = "1"
