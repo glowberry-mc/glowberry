@@ -441,7 +441,14 @@ impl Game {
                 });
             }
             play::Serverbound::ChatCommand(command) => {
-                let text = Text::plain(format!("Unknown command: /{command}")).color("red");
+                // Trim echoed commands so replies stay compact and well under
+                // NBT's 65,535 modified UTF-8 byte string limit.
+                const MAX_ECHO_CHARS: usize = 256;
+                let echoed = match command.char_indices().nth(MAX_ECHO_CHARS) {
+                    Some((idx, _)) => format!("{}...", &command[..idx]),
+                    None => command,
+                };
+                let text = Text::plain(format!("Unknown command: /{echoed}")).color("red");
                 player.send(&play::SystemChat {
                     text: &text,
                     overlay: false,
