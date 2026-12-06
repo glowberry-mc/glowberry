@@ -5,6 +5,9 @@
 //! Loading and saving happen on the chunk IO thread (`io.rs`); the game
 //! thread asks for chunks, installs them once they arrive and hands over
 //! chunks to save.
+//!
+//! Light is settled once per tick by the light engine, after new chunks are
+//! installed, so every chunk is lit before it is sent.
 
 pub mod chunk;
 pub mod flat;
@@ -15,20 +18,61 @@ mod storage;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
+    hash::{BuildHasherDefault, Hasher},
     io::Write,
     path::{Path, PathBuf},
 };
 
-use chunk::{Chunk, ChunkPos};
+use bytes::Bytes;
+use chunk::{Chunk, ChunkPos, LIGHT_HEIGHT, MIN_Y};
 use flat::FlatGenerator;
-use io::{Io, Loaded, Request};
+use io::{Io, Request};
 use patinamc_anvil::{LevelData, level::Spawn};
+use patinamc_data::BlockState;
 use patinamc_data::{VERSION_NAME, WORLD_VERSION};
 use patinamc_nbt::Limits;
+use patinamc_protocol::{encode, packets::play::LightUpdate};
 use tracing::{error, info};
 
+/// Chunk positions hash with a rotate and a multiply: the light engine
+/// looks chunks up for every voxel it crosses a chunk border into.
+#[derive(Default)]
+pub struct ChunkHasher(u64);
+
+impl Hasher for ChunkHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&b| self.write_u64(u64::from(b)));
+    }
+
+    fn write_i32(&mut self, value: i32) {
+        self.write_u64(u64::from(value as u32));
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+
+/// The loaded chunks, as the light engine sees them.
+
+impl LightWorld for Loaded<'_> {
+    type Chunk = Chunk;
+
+    fn chunk(&self, x: i32, z: i32) -> Option<&Chunk> {
+        self.0.get(&ChunkPos { x, z })
+    }
+
+    fn chunk_mut(&mut self, x: i32, z: i32) -> Option<&mut Chunk> {
+        self.0.get_mut(&ChunkPos { x, z })
+    }
+}
+
 pub struct World {
-    chunks: HashMap<ChunkPos, Chunk>,
     /// Asked of the IO thread and not back yet.
     loading: HashSet<ChunkPos>,
     /// On disk but unreadable. Shown as empty and never saved, so the stored
@@ -88,7 +132,6 @@ impl World {
             pitch: 0.0,
         });
         Ok(Self {
-            chunks: HashMap::new(),
             loading: HashSet::new(),
             failed: HashSet::new(),
             io: Io::start(dir.to_owned(), generator),
@@ -114,22 +157,79 @@ impl World {
         if self.flat { -63 } else { 63 }
     }
 
-    /// Advances game time and installs chunks the IO thread has finished.
+    /// Advances game time, installs chunks the IO thread has finished and
+    /// settles light.
     pub fn tick(&mut self) {
         self.time += 1;
         for loaded in self.io.loaded() {
-            match loaded {
-                Loaded::Chunk(pos, chunk) => {
-                    self.loading.remove(&pos);
+            let pos = match loaded {
+                io::Loaded::Chunk(pos, chunk) => {
                     self.chunks.insert(pos, *chunk);
+                    pos
                 }
-                Loaded::Failed(pos) => {
-                    self.loading.remove(&pos);
+                io::Loaded::Failed(pos) => {
                     self.failed.insert(pos);
                     self.chunks.insert(pos, Chunk::empty());
+                    pos
                 }
+            };
+            self.loading.remove(&pos);
+            self.light.chunk_loaded(pos.x, pos.z);
+        }
+        self.light.drain(&mut Loaded(&mut self.chunks));
+    }
+
+    /// Sets a block and queues its light, which settles on the next tick.
+    /// Returns the block that was there, or `None` if the chunk isn't loaded
+    /// or `y` is outside the world.
+    ///
+    /// Every block change in the world goes through here.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "block placing and breaking will call this")
+    )]
+    pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) -> Option<BlockState> {
+        if !(MIN_Y..MIN_Y + chunk::HEIGHT).contains(&y) {
+            return None;
+        }
+        let chunk = self.chunks.get_mut(&ChunkPos {
+            x: x >> 4,
+            z: z >> 4,
+        })?;
+        let old = chunk.set_block((x & 15) as usize, y, (z & 15) as usize, state);
+        if old != state {
+            self.light.block_changed(x, y, z);
+        }
+        Some(old)
+    }
+
+    /// `light_update` packets for chunks whose light changed since the last
+    /// call, for those `wanted` asks for. Each is encoded once, to be sent to
+    /// every player that needs it.
+    pub fn light_updates(
+        &mut self,
+        mut wanted: impl FnMut(ChunkPos) -> bool,
+    ) -> Vec<(ChunkPos, Bytes)> {
+        let mut updates = Vec::new();
+        for [x, z] in self.light.changed_chunks() {
+            let pos = ChunkPos { x, z };
+            let Some(chunk) = self.chunks.get_mut(&pos) else {
+                continue;
+            };
+            let changed = chunk.light.take_changed();
+            if changed != [0, 0] && wanted(pos) {
+                let light = chunk.light.packet_data(changed);
+                updates.push((
+                    pos,
+                    encode(&LightUpdate {
+                        x,
+                        z,
+                        light: &light,
+                    }),
+                ));
             }
         }
+        updates
     }
 
     /// The chunk if it is loaded. If not, starts loading it.
@@ -151,8 +251,8 @@ impl World {
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
         let unload: Vec<_> = self.chunks.keys().copied().filter(|&p| !keep(p)).collect();
         for pos in unload {
-            let chunk = self.chunks.remove(&pos).expect("listed above");
-            if !self.failed.remove(&pos) && chunk.dirty {
+            let mut chunk = self.chunks.remove(&pos).expect("listed above");
+            if !self.failed.remove(&pos) && chunk.needs_saving() {
                 self.io.send(Request::Save {
                     pos,
                     chunk: Box::new(chunk),
@@ -168,8 +268,7 @@ impl World {
     pub fn save_all(&mut self) {
         let mut saved = 0;
         for (&pos, chunk) in &mut self.chunks {
-            if chunk.dirty && !self.failed.contains(&pos) {
-                chunk.dirty = false;
+            if chunk.needs_saving() && !self.failed.contains(&pos) {
                 self.io.send(Request::Save {
                     pos,
                     chunk: Box::new(chunk.clone()),
@@ -191,8 +290,8 @@ impl World {
     pub fn shutdown(mut self) {
         let failed = std::mem::take(&mut self.failed);
         let mut saved = 0;
-        for (pos, chunk) in self.chunks.drain() {
-            if chunk.dirty && !failed.contains(&pos) {
+        for (pos, mut chunk) in self.chunks.drain() {
+            if chunk.needs_saving() && !failed.contains(&pos) {
                 self.io.send(Request::Save {
                     pos,
                     chunk: Box::new(chunk),
@@ -252,4 +351,60 @@ fn is_flat(dir: &Path) -> bool {
         .and_then(|o| o.compound("generator"))
         .and_then(|g| g.str("type"));
     generator.is_none_or(|kind| kind == "minecraft:flat")
+}
+
+#[cfg(test)]
+mod tests {
+    use patinamc_data::block;
+    use patinamc_light::Channel;
+
+    use super::*;
+
+    /// A new world lights its chunks before they can be sent, a placed torch
+    /// lights up on the next tick, and the change becomes a light update.
+    #[test]
+    fn chunks_are_lit_and_edits_relight() {
+        let dir = std::env::temp_dir().join(format!("patinamc-light-world-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut world = World::open(&dir).unwrap();
+        let positions: Vec<_> = (-1..=1)
+            .flat_map(|x| (-1..=1).map(move |z| ChunkPos { x, z }))
+            .collect();
+        while positions.iter().any(|&p| world.chunk(p).is_none()) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            world.tick();
+        }
+        let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
+        assert!(center.light.is_lit());
+        // One array for the section holding the surface; every other layer
+        // is uniform. Within the budget in docs/memory.md.
+        let bytes = size_of::<patinamc_light::ChunkLight>() + center.light.heap_bytes();
+        assert!(bytes <= 3400, "{bytes} bytes of light in a flat chunk");
+        // Classic flat: grass at y -61, open sky from -60 up.
+        assert_eq!(center.light.level(Channel::Sky, 3, -60, 3), 15);
+        assert_eq!(center.light.level(Channel::Sky, 3, -61, 3), 0);
+        // Chunks that arrived on different ticks lit into each other.
+        world.light_updates(|_| true);
+
+        assert_eq!(world.set_block(5, -60, 5, block::TORCH), Some(block::AIR));
+        world.tick();
+        let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
+        assert_eq!(center.light.level(Channel::Block, 5, -60, 5), 14);
+        assert_eq!(center.light.level(Channel::Block, 5, -59, 7), 11);
+        // Torch light reaches 13 blocks: into the four chunks beside this one
+        // and the one north-west, which is 12 steps from the torch.
+        let mut updated: Vec<_> = world
+            .light_updates(|_| true)
+            .into_iter()
+            .map(|(pos, _)| (pos.x, pos.z))
+            .collect();
+        updated.sort_unstable();
+        assert_eq!(
+            updated,
+            [(-1, -1), (-1, 0), (0, -1), (0, 0), (0, 1), (1, 0)]
+        );
+
+        world.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

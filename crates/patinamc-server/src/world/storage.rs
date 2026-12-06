@@ -11,7 +11,8 @@ use patinamc_nbt::{Compound, Tag};
 
 use super::{
     chunk::{
-        SECTIONS, Section,
+        Chunk, ChunkPos, HEIGHTMAP_WORDS, HEIGHTMAPS, Heightmap, LIGHT_HEIGHT, LIGHT_SECTIONS,
+        MIN_Y, SECTIONS, Section,
     },
     palette::{Biomes, Blocks, DiskContainer},
 };
@@ -145,7 +146,8 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
     }
     let full = &*data.status == FULL;
     let mut chunk = Chunk::empty();
-    chunk.sky_light.iter_mut().for_each(|l| *l = None);
+    let mut sky_light = vec![None; LIGHT_SECTIONS];
+    let mut block_light = vec![None; LIGHT_SECTIONS];
     // Vanilla fills sections missing from disk with air in plains.
     chunk.fill_biome(biomes().id_of("minecraft:plains").expect("plains") as u16);
     let mut retained = Retained {
@@ -166,6 +168,8 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
             continue;
         }
         let light_index = light_index as usize;
+        sky_light[light_index] = section.sky_light;
+        block_light[light_index] = section.block_light;
         if !section.extra.is_empty() {
             retained.section_extra.push((section.y, section.extra));
         }
@@ -194,7 +198,7 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
         chunk.prime_heightmaps(missing);
     }
 
-    chunk.light_on = data.light_on;
+    chunk.light = ChunkLight::from_saved(LIGHT_HEIGHT, data.light_on, sky_light, block_light);
     chunk.inhabited_time = data.inhabited_time;
     chunk.retained = Some(Box::new(retained));
     // Vanilla marks every full chunk it loads as unsaved, so each one is
@@ -228,10 +232,12 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         let section = light_index
             .checked_sub(1)
             .and_then(|index| chunk.sections.get(index));
-        let sky_light = chunk.sky_light[light_index]
-            .as_ref()
-        let block_light = chunk.block_light[light_index]
-            .as_ref()
+        let sky_light = chunk
+            .light
+            .saved_layer(Channel::Sky, light_index)
+        let block_light = chunk
+            .light
+            .saved_layer(Channel::Block, light_index)
         if section.is_none() && sky_light.is_none() && block_light.is_none() {
             continue;
         }
@@ -291,7 +297,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         status,
         last_update: time,
         inhabited_time: chunk.inhabited_time,
-        light_on: chunk.light_on,
+        light_on: chunk.light.is_lit(),
         heightmaps,
         sections,
         extra,

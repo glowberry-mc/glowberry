@@ -2,7 +2,7 @@
 
 use bytes::{BufMut, BytesMut};
 use patinamc_data::{BlockState, packets::play::clientbound};
-use patinamc_protocol::{Clientbound, WriteExt};
+use patinamc_protocol::{Clientbound, WriteExt, packets::play::LightData};
 
 use super::{
     palette::{Biomes, Blocks, section_index},
@@ -15,6 +15,7 @@ pub const HEIGHT: i32 = 384;
 pub const SECTIONS: usize = (HEIGHT / 16) as usize;
 /// Light also covers one section below and one above the world.
 pub const LIGHT_SECTIONS: usize = SECTIONS + 2;
+pub const LIGHT_HEIGHT: Height = Height::new(MIN_Y, SECTIONS);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ChunkPos {
@@ -57,44 +58,6 @@ impl Section {
             }
         });
         section
-    }
-}
-
-#[derive(Clone)]
-    Uniform(u8),
-    /// Two 4 bit values per byte, low nibble first, in section index order.
-    Nibbles(Box<[u8; 2048]>),
-}
-
-    /// Collapses a stored layer to `Uniform` when every value is the same.
-    pub fn from_nibbles(nibbles: Box<[u8; 2048]>) -> Self {
-        let first = nibbles[0];
-        if first >> 4 == first & 0xF && nibbles.iter().all(|&b| b == first) {
-        } else {
-        }
-    }
-
-    pub fn to_nibbles(&self) -> Box<[u8; 2048]> {
-        match self {
-        }
-    }
-
-    #[cfg(test)]
-    fn get(&self, index: usize) -> u8 {
-        match self {
-        }
-    }
-
-    fn set(&mut self, index: usize, level: u8) {
-            if *current == level {
-                return;
-            }
-        }
-            unreachable!()
-        };
-        let shift = (index & 1) * 4;
-        let byte = &mut nibbles[index >> 1];
-        *byte = (*byte & !(0xF << shift)) | (level << shift);
     }
 }
 
@@ -146,10 +109,8 @@ impl Heightmap {
 pub struct Chunk {
     pub(super) sections: Box<[Section]>,
     pub(super) heightmaps: [Heightmap; 4],
-    /// `None` where nothing is stored, as vanilla leaves layers it never
-    /// needed. The client fills those in itself.
-    /// Vanilla's `isLightOn`: the stored light is complete.
-    pub(super) light_on: bool,
+    /// Block and sky light, worked out by the light engine.
+    pub(super) light: ChunkLight,
     pub(super) inhabited_time: i64,
     /// What a loaded chunk carries that PatinaMC doesn't model yet.
     pub(super) retained: Option<Box<Retained>>,
@@ -168,14 +129,17 @@ impl Chunk {
         Self {
             sections: (0..SECTIONS).map(|_| section()).collect(),
             heightmaps: std::array::from_fn(|_| Heightmap([0; HEIGHTMAP_WORDS])),
-            sky_light: (0..LIGHT_SECTIONS)
-                .collect(),
-            block_light: (0..LIGHT_SECTIONS).map(|_| None).collect(),
-            light_on: false,
+            light: ChunkLight::new(LIGHT_HEIGHT),
             inhabited_time: 0,
             retained: None,
             dirty: false,
         }
+    }
+
+    /// Whether blocks or light changed since the last save, clearing both.
+    pub fn needs_saving(&mut self) -> bool {
+        let light = self.light.take_unsaved();
+        std::mem::take(&mut self.dirty) | light
     }
 
     /// Sets the biome of every section.
@@ -199,7 +163,31 @@ impl Chunk {
         section.non_air = section.non_air + new_solid - old_solid;
         section.fluids = section.fluids + new_fluid - old_fluid;
         self.dirty = true;
+        if old != state {
+            self.update_heightmaps(x, y, z, state);
+        }
         old
+    }
+
+    /// Keeps each heightmap right for one column after a block there changed.
+    fn update_heightmaps(&mut self, x: usize, y: i32, z: usize, state: BlockState) {
+        let matches = heightmap_matches(state);
+        let height = (y + 1 - MIN_Y) as u16;
+        for kind in 0..4 {
+            let current = self.heightmaps[kind].get(x, z);
+            if matches[kind] {
+                if height > current {
+                    self.heightmaps[kind].set(x, z, height);
+                }
+            } else if height == current {
+                // The top block stopped counting: find the next one down.
+                let below = (MIN_Y..y)
+                    .rev()
+                    .find(|&below| heightmap_matches(self.block(x, below, z))[kind])
+                    .map_or(0, |below| (below + 1 - MIN_Y) as u16);
+                self.heightmaps[kind].set(x, z, below);
+            }
+        }
     }
 
     pub fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
@@ -233,36 +221,28 @@ impl Chunk {
             }
         }
     }
+}
 
-    /// Rebuilds the heightmaps and sky light from the blocks.
-    ///
-    /// Sky light here is the simple form: full above the surface, dark below,
-    /// with no sideways spread. That is exact for flat worlds and a stand-in
-    /// until the real light engine lands, so the chunk isn't marked as lit:
-    /// vanilla relights it when it loads the chunk.
-    pub fn relight(&mut self) {
-        self.prime_heightmaps([true; 4]);
-        let surface = &self.heightmaps[0];
-        let heights = (0..256).map(|i| surface.get(i % 16, i / 16));
-        let (lowest, highest) = heights.fold((u16::MAX, 0), |(lo, hi), h| (lo.min(h), hi.max(h)));
-        for (light_index, layer) in self.sky_light.iter_mut().enumerate() {
-            // Light section 0 is the one below the world. Heights count from MIN_Y.
-            let bottom = (light_index as i32 - 1) * 16;
-            *layer = Some(if bottom >= i32::from(highest) {
-            } else if bottom + 16 <= i32::from(lowest) {
-            } else {
-                for y in 0..16 {
-                    for z in 0..16 {
-                        for x in 0..16 {
-                            if bottom + y as i32 >= i32::from(surface.get(x, z)) {
-                                layer.set(section_index(x, y, z), 15);
-                            }
-                        }
-                    }
-                }
-                layer
-            });
-        }
+    fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
+        Chunk::block(self, x, y, z)
+    }
+
+    fn is_section_empty(&self, section: usize) -> bool {
+        self.sections[section].non_air == 0
+    }
+
+    fn may_emit_light(&self, section: usize) -> bool {
+        self.sections[section]
+            .blocks
+            .any_state(|state| state.data().light_emission > 0)
+    }
+
+    fn light(&self) -> &ChunkLight {
+        &self.light
+    }
+
+    fn light_mut(&mut self) -> &mut ChunkLight {
+        &mut self.light
     }
 }
 
@@ -302,38 +282,10 @@ impl Clientbound for ChunkPacket<'_> {
 
         out.put_varint(0); // block entities
 
-        write_light(out, &chunk.sky_light, &chunk.block_light);
-    }
-}
-
-/// Light masks, then the non-empty layers. A layer of all zeroes goes in the
-/// empty mask instead of being sent, and a missing one in neither.
-        let (mut present, mut empty) = (0u64, 0u64);
-        for (i, layer) in layers.iter().enumerate() {
-            match layer {
-                None => {}
-                Some(_) => present |= 1 << i,
-            }
-        }
-        (present, empty)
-    };
-    let (sky_present, sky_empty) = masks(sky);
-    let (block_present, block_empty) = masks(block);
-    out.put_bitset(&[sky_present]);
-    out.put_bitset(&[block_present]);
-    out.put_bitset(&[sky_empty]);
-    out.put_bitset(&[block_empty]);
-    for layers in [sky, block] {
-        let present: Vec<_> = layers
-            .iter()
-            .flatten()
-            .collect();
-        out.put_varint(present.len() as i32);
-        for layer in present {
-            out.put_varint(2048);
-            match layer {
-            }
-        }
+        chunk
+            .light
+            .packet_data([LIGHT_HEIGHT.light_mask(); 2])
+            .write_light(out);
     }
 }
 
@@ -351,23 +303,6 @@ mod tests {
         map.set(15, 15, 384);
         map.set(3, 0, 4);
         assert_eq!((map.get(15, 15), map.get(3, 0), map.get(4, 0)), (384, 4, 0));
-    }
-
-    #[test]
-    fn relight_splits_sky_at_the_surface() {
-        let mut chunk = Chunk::empty();
-        for x in 0..16 {
-            for z in 0..16 {
-                chunk.set_block(x, MIN_Y, z, block::BEDROCK);
-            }
-        }
-        chunk.relight();
-        assert_eq!(chunk.heightmaps[0].get(0, 0), 1);
-        // Below the world is dark, the bedrock section is mixed, the rest is sky.
-        let sky = |i: usize| chunk.sky_light[i].as_ref().unwrap();
-        assert_eq!(sky(1).get(section_index(0, 0, 0)), 0);
-        assert_eq!(sky(1).get(section_index(0, 1, 0)), 15);
-        assert_eq!(chunk.sections[0].non_air, 256);
     }
 
     #[test]

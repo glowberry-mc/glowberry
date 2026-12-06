@@ -16,6 +16,7 @@ getrandom = { version = "0.4", features = ["sys_rng"] }
 md-5 = "0.10"
 patinamc-anvil.workspace = true
 patinamc-data.workspace = true
+patinamc-light.workspace = true
 patinamc-nbt.workspace = true
 patinamc-protocol.workspace = true
 rsa = { version = "0.10", features = ["pkcs1v15"] }

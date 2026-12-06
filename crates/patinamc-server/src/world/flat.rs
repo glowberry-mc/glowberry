@@ -38,7 +38,7 @@ impl FlatGenerator {
                 }
             }
         }
-        chunk.relight();
+        chunk.prime_heightmaps([true; 4]);
         chunk
     }
 }

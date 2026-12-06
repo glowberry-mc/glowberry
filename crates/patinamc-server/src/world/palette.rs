@@ -231,6 +231,16 @@ impl Blocks {
         old
     }
 
+    /// Whether `f` holds for any state the palette can hold. A local palette
+    /// may still list a state no entry uses any more.
+    pub fn any_state(&self, mut f: impl FnMut(BlockState) -> bool) -> bool {
+        match self {
+            Blocks::Uniform(state) => f(*state),
+            Blocks::Packed(packed) if packed.is_global() => (0..ENTRIES).any(|i| f(packed.get(i))),
+            Blocks::Packed(packed) => packed.palette.iter().any(|&state| f(state)),
+        }
+    }
+
     /// Calls `f` with each state present and how many entries hold it.
     pub fn count(&self, mut f: impl FnMut(BlockState, u16)) {
         match self {

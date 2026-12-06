@@ -248,6 +248,21 @@ impl ChunkSender {
         }
     }
 
+    /// Whether the client has this chunk but not all eight around it.
+    /// Vanilla sends light updates only to such players; the rest see the
+    /// change through block updates and light it themselves.
+    fn on_border(&self, pos: ChunkPos) -> bool {
+        self.sent.contains(&pos)
+            && (-1..=1).any(|dx| {
+                (-1..=1).any(|dz| {
+                    !self.sent.contains(&ChunkPos {
+                        x: pos.x + dx,
+                        z: pos.z + dz,
+                    })
+                })
+            })
+    }
+
     /// Queues whatever `view` adds and returns chunks the client should forget.
     fn update(&mut self, view: View) -> Vec<ChunkPos> {
         let forget: Vec<_> = self
@@ -673,6 +688,7 @@ impl Game {
     fn tick(&mut self) {
         self.ticks += 1;
         self.world.tick();
+        self.send_light_updates();
 
         // Others see movement once per tick, however many packets arrived.
         for i in 0..self.players.len() {
@@ -734,6 +750,19 @@ impl Game {
                 rss_mib = crate::rss_bytes().map(|b| b / (1024 * 1024)),
                 "status"
             );
+        }
+    }
+
+    /// Light that changed in chunks players already have.
+    fn send_light_updates(&mut self) {
+        let players = &self.players;
+        let updates = self
+            .world
+            .light_updates(|pos| players.iter().any(|p| p.chunks.on_border(pos)));
+        for (pos, packet) in updates {
+            for player in players.iter().filter(|p| p.chunks.on_border(pos)) {
+                player.send_bytes(packet.clone());
+            }
         }
     }
 

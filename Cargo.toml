@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 patinamc-anvil = { path = "crates/patinamc-anvil" }
 patinamc-data = { path = "crates/patinamc-data" }
+patinamc-light = { path = "crates/patinamc-light" }
 patinamc-nbt = { path = "crates/patinamc-nbt" }
 patinamc-protocol = { path = "crates/patinamc-protocol" }
 
