@@ -664,6 +664,11 @@ impl Game {
                 other.send_bytes(data.clone());
             }
         }
+        // The respawn keeps no entity data, so the player's own client resets
+        // their skin layers and main hand until it hears them again.
+        if let Some(data) = data {
+            player.send_bytes(data);
+        }
     }
 
     /// Hunger, healing, the void and spawn protection for one player.
