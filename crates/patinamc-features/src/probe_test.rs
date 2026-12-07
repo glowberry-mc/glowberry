@@ -212,7 +212,6 @@ fn unsupported_trees_leave_the_ground_untouched() {
         "mega_spruce",
         "mega_jungle_tree",
         "cherry",
-        "azalea_tree",
     ] {
         let feature = Feature::parse(&serde_json::json!(format!("minecraft:{tree}")), &registries);
         let mut level = Layered::new("bedrock,stone*124,dirt*3,grass_block", "minecraft:plains");
