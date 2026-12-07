@@ -17,6 +17,9 @@
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
+//! With `--recipe` it unlocks, places and crafts recipes from the recipe
+//! book; `--recipe-dump <file> <recipe folder>` writes the whole book for
+//! diffing.
 use std::{
     collections::HashSet,
     sync::{
@@ -29,6 +32,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 
 mod buckets;
 mod creeper;
+mod recipe;
 mod skeleton;
 mod zombie;
 
@@ -64,6 +68,12 @@ async fn main() -> AppExit {
             "--zombie" => state.zombie = true,
             "--creeper" => state.creeper = true,
             "--skeleton" => state.skeleton = true,
+            "--recipe" => state.recipe = true,
+            "--recipe-dump" => {
+                state.recipe = true;
+                // The output file, then the recipe folder to give from.
+                state.recipe_dump = args.next().zip(args.next()).map(|(file, folder)| format!("{file}\n{folder}"));
+            }
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -93,6 +103,9 @@ pub struct State {
     zombie: bool,
     creeper: bool,
     skeleton: bool,
+    recipe: bool,
+    recipe_dump: Option<String>,
+    book: recipe::Book,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -172,6 +185,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.craft {
         return craft(bot, event).await;
+    }
+    if state.recipe {
+        return recipe::handle(bot, event, state.book, state.recipe_dump).await;
     }
     match event {
         Event::Login => println!("[{}] login", bot.username()),

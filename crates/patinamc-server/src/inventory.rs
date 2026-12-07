@@ -1345,6 +1345,39 @@ mod tests {
     }
 
     #[test]
+    fn a_placed_recipe_crafts_from_the_2x2_grid() {
+        let mut inventory = joined();
+        inventory.inner.slots[HOTBAR.start] = stack("minecraft:oak_log", 1);
+        let planks = patinamc_data::recipe_book::book_recipe("minecraft:oak_planks").unwrap();
+        let recipe = &patinamc_data::recipe_book::BOOK_RECIPES[usize::from(planks)];
+        assert_eq!(inventory.place_recipe(recipe, None, false), Placed::Filled);
+        inventory.refresh_result();
+        assert_eq!(
+            look(&inventory.inner.slots[1]),
+            look(&stack("minecraft:oak_log", 1))
+        );
+        assert_eq!(
+            look(&inventory.inner.slots[RESULT]),
+            look(&stack("minecraft:oak_planks", 4))
+        );
+        sent(|send| inventory.send_changes(&mut |b| send(b)));
+        let quick = ContainerClick {
+            state_id: inventory.sync.state_id,
+            ..click(ContainerInput::QuickMove, 0, 0, &[], &ItemStack::EMPTY)
+        };
+        sent(|send| assert!(inventory.click(&quick, &mut |b| send(b))));
+        assert!(
+            inventory.inner.slots[CRAFTING]
+                .iter()
+                .all(ItemStack::is_empty)
+        );
+        assert_eq!(
+            look(&inventory.inner.slots[44]),
+            look(&stack("minecraft:oak_planks", 4))
+        );
+    }
+
+    #[test]
     fn right_click_picks_up_the_bigger_half() {
         let mut inventory = joined();
         inventory.inner.slots[9] = stack("stone", 5);
