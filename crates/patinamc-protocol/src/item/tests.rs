@@ -390,8 +390,6 @@ fn reads_items_vanilla_saved() {
     assert!(stack.patch().unwrap().kept().is_empty());
     assert_eq!(stack.to_nbt(|_| panic!()), Some(shulker));
 
-    // PatinaMC has no protocol value for potion contents yet: the component
-    // is kept as saved and hidden from clients.
     let potion = compound(&[
         ("id", "minecraft:potion".into()),
         ("count", 1.into()),
@@ -405,11 +403,30 @@ fn reads_items_vanilla_saved() {
         ),
     ]);
     let stack = ItemStack::from_nbt(&potion).unwrap();
+    let contents = ComponentType::from_name("minecraft:potion_contents").unwrap();
+    assert!(
+        stack
+            .patch()
+            .unwrap()
+            .get(contents)
+            .is_some_and(|value| value.is_some())
+    );
+    assert_eq!(stack.to_nbt(|_| panic!()), Some(potion.clone()));
+
+    // A potion outside the registry still round-trips without a wire value.
+    let mut unknown = potion;
+    unknown
+        .compound_mut("components")
+        .unwrap()
+        .compound_mut("minecraft:potion_contents")
+        .unwrap()
+        .insert("potion", "patinamc:unknown");
+    let stack = ItemStack::from_nbt(&unknown).unwrap();
     assert_eq!(stack.patch().unwrap().kept().len(), 1);
     let mut wire = BytesMut::new();
     stack.encode_optional(&mut wire, StackCodec::Trusted);
     assert_eq!(&wire[wire.len() - 2..], [0, 0], "no components on the wire");
-    assert_eq!(stack.to_nbt(|_| panic!()), Some(potion));
+    assert_eq!(stack.to_nbt(|_| panic!()), Some(unknown));
 
     for broken in [
         compound(&[("id", "minecraft:air".into())]),

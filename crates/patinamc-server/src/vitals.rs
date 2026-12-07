@@ -21,6 +21,8 @@ pub enum DamageKind {
     MobAttack,
     Explosion,
     SourcedExplosion,
+    Arrow,
+    OnFire,
     /// `/kill`.
     GenericKill,
 }
@@ -35,6 +37,8 @@ impl DamageKind {
             DamageKind::MobAttack => "minecraft:mob_attack",
             DamageKind::Explosion => "minecraft:explosion",
             DamageKind::SourcedExplosion => "minecraft:player_explosion",
+            DamageKind::Arrow => "minecraft:arrow",
+            DamageKind::OnFire => "minecraft:on_fire",
             DamageKind::GenericKill => "minecraft:generic_kill",
         }
     }
@@ -43,8 +47,9 @@ impl DamageKind {
         matches!(self, Self::Explosion | Self::SourcedExplosion)
     }
 
+    /// Vanilla's `bypasses_armor` tag lists none of these.
     pub fn uses_armour(self) -> bool {
-        self == Self::MobAttack || self.is_explosion()
+        matches!(self, Self::MobAttack | Self::Arrow) || self.is_explosion()
     }
 
     /// Hurts even creative and spectator players.
@@ -181,6 +186,8 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::MobAttack => "death.attack.mob",
         DamageKind::Explosion => "death.attack.explosion",
         DamageKind::SourcedExplosion => "death.attack.explosion.player",
+        DamageKind::Arrow => "death.attack.arrow",
+        DamageKind::OnFire => "death.attack.onFire",
         DamageKind::GenericKill => "death.attack.genericKill",
     }
 }

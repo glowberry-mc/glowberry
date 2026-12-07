@@ -176,6 +176,10 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         }
         "dyed_color" => Component::Other(ComponentValue::Int(tag.as_int()?)),
         "map_id" => Component::Other(ComponentValue::VarInt(tag.as_int()?)),
+        "potion_contents" => Component::Other(potion(tag.as_compound()?)?),
+        "potion_duration_scale" => {
+            Component::Other(ComponentValue::Float(tag.as_float()?.to_bits()))
+        }
         "rarity" => {
             let rarity = ["common", "uncommon", "rare", "epic"]
                 .iter()
@@ -184,6 +188,67 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         }
         _ => return None,
     })
+}
+
+fn potion(saved: &Compound) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let potion = if let Some(name) = saved.get("potion") {
+        Some(Box::new(V::VarInt(registry_id(
+            "minecraft:potion",
+            name.as_str()?,
+        )?)))
+    } else {
+        None
+    };
+    let colour = saved
+        .int("custom_color")
+        .map(|colour| Box::new(V::Int(colour)));
+    let effects = saved
+        .list("custom_effects")
+        .unwrap_or_default()
+        .iter()
+        .map(|effect| {
+            let saved = effect.as_compound()?;
+            let id = registry_id("minecraft:mob_effect", saved.str("id")?)?;
+            Some(V::Record([V::VarInt(id), effect_details(saved, 0)?].into()))
+        })
+        .collect::<Option<_>>()?;
+    let name = saved
+        .str("custom_name")
+        .map(|name| Box::new(V::String(name.into())));
+    Some(V::Record(
+        [
+            V::Optional(potion),
+            V::Optional(colour),
+            V::List(effects),
+            V::Optional(name),
+        ]
+        .into(),
+    ))
+}
+
+fn effect_details(saved: &Compound, depth: u8) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    if depth == 16 {
+        return None;
+    }
+    let particles = saved.bool("show_particles").unwrap_or(true);
+    let hidden = if let Some(saved) = saved.compound("hidden_effect") {
+        Some(Box::new(effect_details(saved, depth + 1)?))
+    } else {
+        None
+    };
+    Some(V::Record(
+        [
+            V::VarInt(i32::from(saved.byte("amplifier").unwrap_or(0) as u8)),
+            V::VarInt(saved.int("duration").unwrap_or(0)),
+            V::Bool(saved.bool("ambient").unwrap_or(false)),
+            V::Bool(particles),
+            V::Bool(saved.bool("show_icon").unwrap_or(particles)),
+            V::Optional(hidden),
+        ]
+        .into(),
+    ))
 }
 
 fn registry_id(registry: &str, name: &str) -> Option<i32> {

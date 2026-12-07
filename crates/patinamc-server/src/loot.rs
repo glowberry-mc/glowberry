@@ -539,12 +539,25 @@ pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = 
                 }
                 farm_stack(name, 1)
             });
-        [Some(farm_stack(loot.common, common)), rare, None]
+        let secondary = loot.secondary.map(|item| {
+            let count = rng.below(3) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
+            farm_stack(item, count)
+        });
+        let player_bonus = loot
+            .player_bonus
+            .filter(|_| mob.player_damage_ticks > 0)
+            .map(|drop| drop(looting, rng));
+        [
+            Some(farm_stack(loot.common, common)),
+            secondary,
+            rare,
+            player_bonus,
+        ]
     } else {
         mob.ty
             .loot
             .filter(|_| mob.age >= 0)
-            .map_or([None, None, None], |loot| {
+            .map_or([None, None, None, None], |loot| {
                 let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
                 let other = loot.byproduct.map(|item| {
                     let count = rng.below(3) as i32 + bonus(rng);
@@ -553,7 +566,7 @@ pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = 
                 let count = rng.between(1, loot.meat_max) as i32 + bonus(rng);
                 let meat = farm_stack(if mob.fire > 0 { loot.cooked } else { loot.raw }, count);
                 let extra = loot.extra.and_then(|extra| extra(mob));
-                [other, Some(meat), extra]
+                [other, Some(meat), extra, None]
             })
     };
     stacks

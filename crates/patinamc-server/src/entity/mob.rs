@@ -359,9 +359,49 @@ pub struct MobSync {
     pub base: [f64; 3],
     pub velocity: [f64; 3],
     pub angles: [u8; 3],
-    pub on_ground: bool,
     pub dirty: bool,
-    pub urgent: bool,
+    flags: u8,
+    pub arrows_stuck: u8,
+    arrow_decay: u16,
+}
+
+impl MobSync {
+    const ON_GROUND: u8 = 1;
+    const URGENT: u8 = 2;
+    const ARROWS_CHANGED: u8 = 4;
+
+    pub fn on_ground(self) -> bool {
+        self.flags & Self::ON_GROUND != 0
+    }
+
+    pub fn set_on_ground(&mut self, on_ground: bool) {
+        self.flags = (self.flags & !Self::ON_GROUND) | u8::from(on_ground);
+    }
+
+    pub fn urgent(self) -> bool {
+        self.flags & Self::URGENT != 0
+    }
+
+    pub fn mark_urgent(&mut self) {
+        self.flags |= Self::URGENT;
+    }
+
+    pub fn clear_urgent(&mut self) {
+        self.flags &= !Self::URGENT;
+    }
+
+    pub fn arrows_changed(self) -> bool {
+        self.flags & Self::ARROWS_CHANGED != 0
+    }
+
+    pub fn clear_arrows_changed(&mut self) {
+        self.flags &= !Self::ARROWS_CHANGED;
+    }
+
+    fn mark_arrows_changed(&mut self) {
+        self.flags |= Self::ARROWS_CHANGED;
+        self.dirty = true;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -377,6 +417,8 @@ pub enum Pursuit {
     Breed,
     Parent,
     Melee,
+    Ranged,
+    Strafe { backwards: bool, clockwise: bool },
 }
 
 #[derive(Clone, Copy)]
@@ -451,9 +493,10 @@ impl Mob {
                 base: pos,
                 velocity: [0.0; 3],
                 angles: [0; 3],
-                on_ground: false,
                 dirty: false,
-                urgent: false,
+                flags: 0,
+                arrows_stuck: 0,
+                arrow_decay: 0,
             },
             ticks: 0,
             player_damage_ticks: 0,
@@ -589,7 +632,17 @@ impl Mob {
             && (self.pos[2] - z).abs() <= range.min(self.ty.tracking_range)
     }
 
+    #[cfg(test)]
     pub fn hurt(&mut self, damage: f32, bypass: bool) -> Option<Hurt> {
+        self.hurt_mitigated(damage, bypass, |damage| damage)
+    }
+
+    pub fn hurt_mitigated(
+        &mut self,
+        damage: f32,
+        bypass: bool,
+        mitigate: impl FnOnce(f32) -> f32,
+    ) -> Option<Hurt> {
         if self.health <= 0.0 || damage <= 0.0 || (self.flags.invulnerable() && !bypass) {
             return None;
         }
@@ -608,7 +661,7 @@ impl Mob {
         if self.ty.breeding.is_some() {
             self.goals.set_in_love(0);
         }
-        self.health = (self.health - taken).max(0.0);
+        self.health = (self.health - mitigate(taken)).max(0.0);
         self.sync.dirty = true;
         Some(Hurt {
             animate,
@@ -627,7 +680,12 @@ impl Mob {
         if self.on_ground {
             self.vel[1] = (self.vel[1] * 0.5 + strength).min(0.4);
         }
-        self.sync.urgent = true;
+        self.sync.mark_urgent();
+    }
+
+    pub fn stick_arrow(&mut self) {
+        self.sync.arrows_stuck = self.sync.arrows_stuck.saturating_add(1);
+        self.sync.mark_arrows_changed();
     }
 
     pub fn flee(&mut self) {
@@ -654,6 +712,17 @@ impl Mob {
         self.hurt_ticks = self.hurt_ticks.saturating_sub(1);
         self.cooldown = self.cooldown.saturating_sub(1);
         self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
+        if self.sync.arrows_stuck != 0 {
+            if self.sync.arrow_decay == 0 {
+                self.sync.arrow_decay =
+                    20 * u16::from(30_u8.saturating_sub(self.sync.arrows_stuck).max(1));
+            }
+            self.sync.arrow_decay -= 1;
+            if self.sync.arrow_decay == 0 {
+                self.sync.arrows_stuck -= 1;
+                self.sync.mark_arrows_changed();
+            }
+        }
         let mut result = MobTick::default();
         if self.health > 0.0 {
             // Start the ambient clock at a random offset so a batch of mobs
@@ -847,7 +916,11 @@ impl Mob {
                 let acceleration = step.speed * if self.on_ground { 0.45 } else { 0.08 };
                 self.vel[0] += x * acceleration;
                 self.vel[2] += z * acceleration;
-                self.yaw = approach_angle(self.yaw, heading(x, z), 30.0);
+                if !target
+                    .is_some_and(|target| matches!(target.pursuit, Some(Pursuit::Strafe { .. })))
+                {
+                    self.yaw = approach_angle(self.yaw, heading(x, z), 30.0);
+                }
             }
         }
         if let Some((target, eyes)) = target
@@ -855,9 +928,14 @@ impl Mob {
             .and_then(|target| target.eyes.map(|y| (target, y)))
         {
             let [dx, dz] = [target.feet[0] - self.pos[0], target.feet[2] - self.pos[2]];
-            self.head_yaw = approach_angle(self.head_yaw, heading(dx, dz), 10.0);
+            let strafing = matches!(target.pursuit, Some(Pursuit::Strafe { .. }));
+            if strafing {
+                self.yaw = approach_angle(self.yaw, heading(dx, dz), 30.0);
+            }
+            let turn = if strafing { 30.0 } else { 10.0 };
+            self.head_yaw = approach_angle(self.head_yaw, heading(dx, dz), turn);
             let pitch = -(eyes - self.pos[1] - eye).atan2(dx.hypot(dz)).to_degrees() as f32;
-            self.pitch += (pitch - self.pitch).clamp(-10.0, 10.0);
+            self.pitch += (pitch - self.pitch).clamp(-turn, turn);
         } else {
             self.head_yaw = approach_angle(self.head_yaw, self.yaw, 10.0);
             self.pitch *= 0.8;

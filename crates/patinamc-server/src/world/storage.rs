@@ -216,7 +216,7 @@ fn with_namespace(name: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-fn block_state(entry: &BlockStateEntry) -> Result<BlockState, String> {
+pub(crate) fn block_state(entry: &BlockStateEntry) -> Result<BlockState, String> {
     let block =
         BlockId::from_name(&entry.name).ok_or_else(|| format!("unknown block {:?}", entry.name))?;
     let mut state = block.default_state();
@@ -228,7 +228,7 @@ fn block_state(entry: &BlockStateEntry) -> Result<BlockState, String> {
     Ok(state)
 }
 
-fn block_entry(state: BlockState) -> BlockStateEntry {
+pub(crate) fn block_entry(state: BlockState) -> BlockStateEntry {
     let block = state.block();
     let mut entry = BlockStateEntry::new(block.name());
     // Vanilla writes the default state as its bare id.

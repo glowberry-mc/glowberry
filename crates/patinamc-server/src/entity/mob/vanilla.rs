@@ -11,6 +11,8 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:chicken", &CHICKEN);
     registry.register("minecraft:zombie", &zombie::ZOMBIE);
     registry.register("minecraft:creeper", &creeper::CREEPER);
+    registry.register("minecraft:skeleton", &skeleton::SKELETON);
+    registry.register("minecraft:stray", &skeleton::STRAY);
 }
 
 macro_rules! sounds {
@@ -25,6 +27,7 @@ macro_rules! sounds {
 }
 
 mod creeper;
+mod skeleton;
 mod zombie;
 
 static PIG: MobType = MobType {

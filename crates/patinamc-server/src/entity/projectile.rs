@@ -1,0 +1,77 @@
+//! Launch and flight parameters shared by registered projectiles.
+
+use patinamc_data::Aabb;
+use patinamc_protocol::packets::block::BlockPos;
+
+use super::physics::{Terrain, fluid_at};
+use crate::rng::Rng;
+
+use super::arrow;
+
+pub struct ProjectileType {
+    pub name: &'static str,
+    pub pool: usize,
+}
+
+pub const ARROW: ProjectileType = ProjectileType {
+    name: arrow::NAME,
+    pool: super::ARROWS,
+};
+
+pub const TYPES: &[ProjectileType] = &[ARROW];
+
+pub struct Flight {
+    pub gravity: f64,
+    pub air_drag: f64,
+    pub water_drag: f64,
+}
+
+impl Flight {
+    pub fn apply_drag(&self, velocity: &mut [f64; 3], wet: bool) {
+        let drag = if wet { self.water_drag } else { self.air_drag };
+        for speed in velocity {
+            *speed *= drag;
+        }
+    }
+}
+
+pub fn length_squared(vector: [f64; 3]) -> f64 {
+    vector.into_iter().map(|v| v * v).sum()
+}
+
+pub fn launch(direction: [f64; 3], speed: f32, spread: f32, rng: &mut Rng) -> [f64; 3] {
+    let length = length_squared(direction).sqrt();
+    direction.map(|axis| {
+        let aim = if length < 1.0e-5 { 0.0 } else { axis / length };
+        let noise = (rng.next_f64() - rng.next_f64()) * (0.0172275 * f64::from(spread));
+        (aim + noise) * f64::from(speed)
+    })
+}
+
+pub fn angles([x, y, z]: [f64; 3]) -> [f32; 2] {
+    [
+        x.atan2(z).to_degrees() as f32,
+        y.atan2(x.hypot(z)).to_degrees() as f32,
+    ]
+}
+
+/// Full water columns cover the gap above a fluid's exposed surface.
+pub fn touches_water(terrain: &dyn Terrain, bounds: Aabb) -> bool {
+    let min = bounds.min.map(|v| (v + 0.001).floor() as i32);
+    let max = bounds.max.map(|v| (v - 0.001).floor() as i32);
+    for x in min[0]..=max[0] {
+        for z in min[2]..=max[2] {
+            for y in min[1]..=max[1] {
+                let pos = BlockPos::new(x, y, z);
+                if let Some((surface, true)) = fluid_at(terrain, pos)
+                    && (surface >= bounds.min[1] + 0.001
+                        || fluid_at(terrain, BlockPos::new(x, y + 1, z))
+                            .is_some_and(|(_, water)| water))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}

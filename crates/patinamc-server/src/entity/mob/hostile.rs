@@ -6,6 +6,7 @@ pub struct Hostile {
     pub targeting: PlayerTargeting,
     pub despawn: Despawn,
     pub melee: Option<Melee>,
+    pub ranged: Option<Ranged>,
     pub burns_in_daylight: bool,
     pub water_breathing: bool,
     pub baby: Option<Baby>,
@@ -35,6 +36,35 @@ pub struct PlayerTargeting {
     pub disguise: Option<&'static str>,
 }
 
+/// A ranged goal can share targeting and supply its own projectile and ammunition.
+pub struct Ranged {
+    pub weapon: &'static str,
+    pub projectile: &'static crate::entity::projectile::ProjectileType,
+    pub ammunition: fn() -> patinamc_protocol::item::ItemStack,
+    pub range: f64,
+    pub speed: f64,
+    pub draw: u8,
+    pub intervals: [u8; 2],
+    pub velocity: f32,
+    pub aim_lift: f64,
+    pub base_damage: fn(crate::vitals::Difficulty, &mut crate::rng::Rng) -> f64,
+    pub spread: fn(crate::vitals::Difficulty) -> f32,
+    pub sound: &'static str,
+}
+
+impl Ranged {
+    pub fn hand(&self, mob: &Mob) -> Option<patinamc_protocol::packets::block::Hand> {
+        use patinamc_protocol::packets::block::Hand;
+        if mob.equipment("mainhand").item().name() == self.weapon {
+            Some(Hand::Main)
+        } else if mob.equipment("offhand").item().name() == self.weapon {
+            Some(Hand::Off)
+        } else {
+            None
+        }
+    }
+}
+
 pub struct Melee {
     pub damage: f32,
     pub speed: f64,
@@ -53,6 +83,8 @@ pub struct Baby {
 
 pub struct Loot {
     pub common: &'static str,
+    pub secondary: Option<&'static str>,
+    pub player_bonus: Option<fn(u8, &mut crate::rng::Rng) -> patinamc_protocol::item::ItemStack>,
     pub rare: &'static [&'static str],
     pub cooked: Option<(&'static str, &'static str)>,
 }

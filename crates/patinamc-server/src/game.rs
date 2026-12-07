@@ -54,6 +54,7 @@ use crate::{
     },
 };
 
+mod bows;
 mod bubbles;
 mod buckets;
 #[path = "commands/mod.rs"]
@@ -64,6 +65,7 @@ mod furnaces;
 mod items;
 pub(crate) mod mobs;
 mod orbs;
+mod projectiles;
 mod ray;
 mod stats;
 mod survival;
@@ -216,6 +218,13 @@ struct Player {
     orb_delay: u8,
     last_attack: Option<u64>,
     attack_item: patinamc_data::ItemId,
+    draw: Option<bows::Draw>,
+    sent_hands: [ItemStack; 2],
+    last_tick_position: [f64; 3],
+    known_movement: [f64; 3],
+    projectile_fire: i16,
+    arrows_stuck: u8,
+    arrow_decay: u16,
     /// Health, food and whether saturation is gone, as last sent.
     sent_vitals: Option<(f32, i32, bool)>,
     /// Ticks left in which a newly spawned player can't be hurt.
@@ -306,7 +315,19 @@ impl Player {
 
     /// The entity data an observer needs when this player comes into view.
     fn pairing_data(&self) -> Option<Bytes> {
-        self.entity_data_since(&ClientInformation::default())
+        let mut values = Vec::from(self.hands_metadata());
+        values.push((
+            play::AVATAR_MAIN_HAND,
+            EntityData::MainHand(self.client.main_hand),
+        ));
+        values.push((
+            play::AVATAR_MODEL_CUSTOMISATION,
+            EntityData::Byte(self.client.model_customisation),
+        ));
+        Some(encode(&play::SetEntityData {
+            entity_id: self.entity_id,
+            values: &values,
+        }))
     }
 
     fn add_entity(&self, kind: i32) -> play::AddEntity {
@@ -567,6 +588,10 @@ impl Game {
         let entity_id = self.next_entity_id;
         self.next_entity_id += 1;
         let center = ChunkPos::containing(position[0], position[2]);
+        let projectile_fire = data
+            .as_ref()
+            .and_then(|data| data.data.short("Fire"))
+            .unwrap_or(0);
         let mut player = Player {
             conn: joining.conn,
             ip: joining.ip,
@@ -608,6 +633,13 @@ impl Game {
             orb_delay: 0,
             last_attack: None,
             attack_item: patinamc_data::ItemId(0),
+            draw: None,
+            sent_hands: [ItemStack::EMPTY; 2],
+            last_tick_position: position,
+            known_movement: [0.0; 3],
+            projectile_fire,
+            arrows_stuck: 0,
+            arrow_decay: 0,
             sent_vitals: None,
             spawn_protection: 60,
             digging: survival::Digging::default(),
@@ -690,7 +722,15 @@ impl Game {
             if let Some(data) = &newcomer_data {
                 other.send_bytes(data.clone());
             }
+            other.send(&play::SetEquipment {
+                entity_id,
+                slots: &player.hand_equipment(),
+            });
             player.send(&other.add_entity(self.player_entity_type));
+            player.send(&play::SetEquipment {
+                entity_id: other.entity_id,
+                slots: &other.hand_equipment(),
+            });
             if let Some(data) = other.pairing_data() {
                 player.send_bytes(data);
             }
@@ -1037,6 +1077,7 @@ impl Game {
             inventory: &player.inventory,
         };
         player_data::store(data, current, &player.name);
+        data.data.insert("Fire", player.projectile_fire);
         self.world.save_player(player.uuid.as_u128(), data.clone());
     }
 
@@ -1245,8 +1286,13 @@ impl Game {
                 }
             }
             play::Serverbound::SetCarriedItem(slot) => {
+                let old = player.inventory.selected();
                 if !player.inventory.select(slot) {
                     warn!(name = %player.name, slot, "tried to select an invalid hotbar slot");
+                } else if player.inventory.selected() != old
+                    && player.draw.as_ref().is_some_and(|draw| draw.main_hand())
+                {
+                    self.cancel_bow(index);
                 }
             }
             play::Serverbound::PlayerAction(action) => self.player_action(index, action),
@@ -1260,7 +1306,7 @@ impl Game {
                 player.sneaking = secondary;
                 self.interact_mob(index, entity_id, hand);
             }
-            play::Serverbound::UseItem(packet) => self.use_bucket(index, packet),
+            play::Serverbound::UseItem(packet) => self.use_equipped_item(index, packet),
             play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
             // Only players are entities so far, and nothing picks a player.
             play::Serverbound::PickItemFromEntity(_) => {}
@@ -1315,6 +1361,8 @@ impl Game {
         });
         player.awaiting_teleport = Some(id);
         player.position = position;
+        player.last_tick_position = position;
+        player.known_movement = [0.0; 3];
         player.yaw = angles[0] + if relative[3] { previous[0] } else { 0.0 };
         player.pitch = (angles[1] + if relative[4] { previous[1] } else { 0.0 }).clamp(-90.0, 90.0);
         player.moved = true;
@@ -1362,7 +1410,11 @@ impl Game {
                 let stack = player.inventory.drop_from_hand(all);
                 self.drop_from_player(index, stack, false);
             }
-            PlayerActionKind::SwapItemWithOffhand if !spectator => player.inventory.swap_hands(),
+            PlayerActionKind::SwapItemWithOffhand if !spectator => {
+                player.inventory.swap_hands();
+                self.cancel_bow(index);
+            }
+            PlayerActionKind::ReleaseUseItem if !spectator => self.release_bow(index),
             _ => {}
         }
     }
@@ -1642,8 +1694,11 @@ impl Game {
         for i in 0..self.players.len() {
             self.tick_digging(i);
             self.tick_vitals(i);
+            self.tick_player_use(i);
+            self.tick_player_projectiles(i);
             self.tick_player_bubbles(i);
             self.pick_up_items(i);
+            self.pick_up_arrows(i);
         }
         self.pick_up_orbs();
         self.sync_entities();

@@ -25,6 +25,7 @@ enum Intent {
     Breed,
     Parent,
     Melee,
+    Ranged,
 }
 
 #[derive(Clone)]
@@ -158,7 +159,7 @@ impl SearchScratch {
         let range = mob.follow_range().max(16.0) as f32;
         let pursuit = matches!(
             goal,
-            Intent::Parent | Intent::Tempt | Intent::Breed | Intent::Melee
+            Intent::Parent | Intent::Tempt | Intent::Breed | Intent::Melee | Intent::Ranged
         );
         let (end, expanded) = self.search(
             terrain,
@@ -365,6 +366,35 @@ impl Mob {
                         .as_ref()
                         .map_or(1.0, |melee| melee.speed),
                 ),
+                Pursuit::Ranged => (
+                    Intent::Ranged,
+                    self.ty
+                        .hostile
+                        .as_ref()
+                        .unwrap()
+                        .ranged
+                        .as_ref()
+                        .unwrap()
+                        .speed,
+                ),
+                Pursuit::Strafe {
+                    backwards,
+                    clockwise,
+                } => {
+                    self.reset_navigation();
+                    let x = feet[0] - self.pos[0];
+                    let z = feet[2] - self.pos[2];
+                    let progress = if backwards { -1.0 } else { 1.0 };
+                    let side = if clockwise { 1.0 } else { -1.0 };
+                    return Some(Step {
+                        point: [
+                            self.pos[0] + x * progress - z * side,
+                            self.pos[1],
+                            self.pos[2] + z * progress + x * side,
+                        ],
+                        speed: self.ty.speed * 0.25 * 0.5_f64.sqrt(),
+                    });
+                }
                 Pursuit::Breed => (Intent::Breed, 1.0),
                 Pursuit::Parent => (
                     Intent::Parent,
@@ -410,7 +440,7 @@ impl Mob {
         if can_search && wants_route && update {
             self.nav_delay = match goal {
                 Intent::Parent => 10,
-                Intent::Melee => {
+                Intent::Melee | Intent::Ranged => {
                     let distance = distance_squared(
                         self.pos,
                         target.map_or(self.pos, |pos| [pos.x, pos.y, pos.z].map(f64::from)),
@@ -430,7 +460,7 @@ impl Mob {
             let invalid = self.path.as_ref().filter(|path| path.invalid);
             let destination = target.or_else(|| invalid.map(|path| path.target));
             let route = finder.find(terrain, self, goal, destination, rng);
-            if goal == Intent::Melee && route.is_none() {
+            if matches!(goal, Intent::Melee | Intent::Ranged) && route.is_none() {
                 self.nav_delay += 15;
             }
             if route.is_some() || invalid.is_some() {

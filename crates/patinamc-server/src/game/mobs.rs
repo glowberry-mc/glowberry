@@ -2,6 +2,8 @@
 
 mod breeding;
 pub(super) mod hostile;
+pub(super) use hostile::mob_damage;
+mod ranged;
 
 use bytes::Bytes;
 use patinamc_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry};
@@ -17,13 +19,13 @@ use patinamc_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{Game, Player, items::position_sync};
+use super::{Game, Player, items::position_sync, projectiles::HitSource};
 use crate::{
     entity::{
-        ITEMS, ORBS, Slot,
+        ARROWS, Entities, ITEMS, ORBS, Slot,
         item::BLOCK_DROP_DELAY,
         mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target},
-        physics,
+        physics, projectile,
         saved::{self, StoredEntity},
     },
     loot,
@@ -42,13 +44,16 @@ impl Game {
             .mob_registry()
             .names()
             .chain([saved::ITEM, saved::ORB])
+            .chain(projectile::TYPES.iter().map(|ty| ty.name))
     }
 
     pub(crate) fn summonable_name(&self, name: &str) -> Option<&'static str> {
         let id = EntityTypeId::from_name(name)?;
         let name = id.name();
-        (matches!(name, saved::ITEM | saved::ORB) || self.world.mob_registry().get(id).is_some())
-            .then_some(name)
+        (matches!(name, saved::ITEM | saved::ORB)
+            || projectile::TYPES.iter().any(|ty| ty.name == name)
+            || self.world.mob_registry().get(id).is_some())
+        .then_some(name)
     }
 
     pub(crate) fn summon(
@@ -69,6 +74,7 @@ impl Game {
             StoredEntity::Mob(mob) => mob.uuid.as_u128(),
             StoredEntity::Item(item) => item.uuid,
             StoredEntity::Orb(orb) => orb.uuid,
+            StoredEntity::Arrow(arrow) => arrow.uuid,
             StoredEntity::Raw(_) => return Err(SummonError::InvalidData),
         };
         if self.players.iter().any(|p| p.uuid.as_u128() == uuid)
@@ -104,6 +110,11 @@ impl Game {
                 self.entities.add_orb(orb);
                 default_name("entity.minecraft.experience_orb")
             }
+            StoredEntity::Arrow(mut arrow) => {
+                arrow.id = id;
+                self.entities.add_arrow(arrow);
+                default_name("entity.minecraft.arrow")
+            }
             StoredEntity::Raw(_) => unreachable!("raw entity rejected above"),
         })
     }
@@ -121,6 +132,7 @@ impl Game {
                     self.bubble_particles(bubbles);
                 }
                 ORBS => self.tick_orb(slot),
+                ARROWS => self.tick_arrow(slot),
                 _ => self.tick_mob(slot),
             }
         }
@@ -241,7 +253,7 @@ impl Game {
             return None;
         }
         let slot = self.entities.by_id(id)?;
-        if matches!(slot.pool(), ITEMS | ORBS) {
+        if !Entities::is_mob(slot) {
             return None;
         }
         let mob = self.entities.mob(slot);
@@ -347,62 +359,106 @@ impl Game {
         looting: u8,
         bypass: bool,
     ) -> bool {
+        self.damage_mob_from(
+            slot,
+            amount,
+            source,
+            HitSource::melee(attacker),
+            looting,
+            bypass,
+        )
+    }
+
+    pub(super) fn damage_mob_from(
+        &mut self,
+        slot: Slot,
+        amount: f32,
+        source: &str,
+        attack: HitSource,
+        looting: u8,
+        bypass: bool,
+    ) -> bool {
+        let arrow = source == "minecraft:arrow";
+        let player_attack = source == "minecraft:player_attack"
+            || arrow
+                && attack
+                    .cause
+                    .is_some_and(|(id, _)| self.players.iter().any(|p| p.entity_id == id));
         let mob = self.entities.mob_mut(slot);
         let explosion = matches!(source, "minecraft:explosion" | "minecraft:player_explosion");
-        let amount = if explosion
-            || (mob.ty.hostile.is_some() && source == "minecraft:player_attack")
-        {
-            let base = mob
+        let mut defence = [0.0; 2];
+        let mut protection = 0;
+        if arrow || explosion || source == "minecraft:player_attack" && mob.ty.hostile.is_some() {
+            let armour_points = mob
                 .ty
                 .hostile
                 .as_ref()
                 .map_or(0.0, |hostile| hostile.armour);
-            let mut points = mob.attribute("minecraft:armor", f64::from(base)) as f32;
-            let mut toughness = mob.attribute("minecraft:armor_toughness", 0.0) as f32;
-            let mut protection = 0;
+            defence[0] = mob.attribute("minecraft:armor", f64::from(armour_points)) as f32;
+            defence[1] = mob.attribute("minecraft:armor_toughness", 0.0) as f32;
             for (slot, _, equipment) in mob.equipped() {
                 if (2..=5).contains(&slot) {
-                    let [p, t] = armour(&equipment, i32::from(slot) + 2);
-                    points += p;
-                    toughness += t;
-                    if explosion {
+                    let [points, toughness] = armour(&equipment, i32::from(slot) + 2);
+                    defence[0] += points;
+                    defence[1] += toughness;
+                    let special = if arrow {
+                        Some("minecraft:projectile_protection")
+                    } else if explosion {
+                        Some("minecraft:blast_protection")
+                    } else {
+                        None
+                    };
+                    if let Some(special) = special {
                         protection +=
-                            u16::from(loot::enchantment_level(&equipment, "minecraft:protection"))
-                                + 2 * u16::from(loot::enchantment_level(
-                                    &equipment,
-                                    "minecraft:blast_protection",
-                                ));
+                            u16::from(loot::enchantment_level(&equipment, "minecraft:protection"));
+                        protection += 2 * u16::from(loot::enchantment_level(&equipment, special));
                     }
                 }
             }
-            crate::vitals::after_armour(amount, points, toughness)
+        }
+        let mitigate = |damage| {
+            crate::vitals::after_armour(damage, defence[0], defence[1])
                 * (1.0 - f32::from(protection.min(20)) / 25.0)
-        } else {
-            amount
         };
-        let Some(hurt) = mob.hurt(amount, bypass) else {
+        let damage = if arrow { amount } else { mitigate(amount) };
+        let Some(hurt) =
+            mob.hurt_mitigated(
+                damage,
+                bypass,
+                |hit| if arrow { mitigate(hit) } else { hit },
+            )
+        else {
             return false;
         };
         let (id, pos) = (mob.id, mob.pos);
-        if source == "minecraft:player_attack"
-            && let Some((_, at)) = attacker
-        {
+        if player_attack {
             mob.player_damage_ticks = 100;
-            let mut away = [pos[0] - at[0], pos[2] - at[2]];
+        }
+        if mob.ty.hostile.is_none() {
+            mob.flee();
+        }
+        // A blast pushes with its own impulse, so only direct hits knock back here.
+        if hurt.animate
+            && !explosion
+            && let Some((_, at)) = attack.cause
+        {
+            let mut away = attack.direction.unwrap_or([pos[0] - at[0], pos[2] - at[2]]);
             if away[0].hypot(away[1]) < 0.001 {
                 away = [
                     self.rng.between_f64(-1.0, 1.0),
                     self.rng.between_f64(-1.0, 1.0),
                 ];
             }
-            if mob.ty.hostile.is_none() {
-                mob.flee();
+            let scale = if arrow {
+                1.0 - mob
+                    .attribute("minecraft:knockback_resistance", 0.0)
+                    .clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            if scale > 0.0 {
+                mob.knockback(away, f64::from(0.4_f32) * scale, &mut self.rng);
             }
-            if hurt.animate {
-                mob.knockback(away, f64::from(0.4_f32), &mut self.rng);
-            }
-        } else if mob.ty.hostile.is_none() {
-            mob.flee();
         }
         if hurt.animate {
             let damage_type = SyncedRegistry::get("minecraft:damage_type")
@@ -413,8 +469,8 @@ impl Game {
                 encode(&play::DamageEvent {
                     entity_id: id,
                     source_type: damage_type,
-                    source_cause_id: attacker.map(|(id, _)| id),
-                    source_direct_id: attacker.map(|(id, _)| id),
+                    source_cause_id: attack.cause.map(|(id, _)| id),
+                    source_direct_id: attack.direct,
                     source_position: None,
                 }),
             );
@@ -429,6 +485,16 @@ impl Game {
             );
         }
         if hurt.killed {
+            let mob = self.entities.mob_mut(slot);
+            if mob
+                .ty
+                .hostile
+                .as_ref()
+                .is_some_and(|hostile| hostile.ranged.is_some())
+            {
+                ranged::clear(mob);
+                mob.set_aggressive(false);
+            }
             self.broadcast_entity(
                 id,
                 encode(&play::EntityEvent {
@@ -525,11 +591,11 @@ impl Game {
         self.entity_sound_from(sound, pos, volume, pitch, source);
     }
 
-    fn entity_sound(&mut self, name: &str, pos: [f64; 3], volume: f32, pitch: f32) {
+    pub(super) fn entity_sound(&mut self, name: &str, pos: [f64; 3], volume: f32, pitch: f32) {
         self.entity_sound_from(name, pos, volume, pitch, 6); // Neutral creatures.
     }
 
-    fn entity_sound_from(
+    pub(super) fn entity_sound_from(
         &mut self,
         name: &str,
         pos: [f64; 3],
@@ -577,8 +643,9 @@ impl Game {
             updates.push(metadata(mob, false));
         }
         mob.sync.dirty = false;
+        mob.sync.clear_arrows_changed();
         let sync = &mut mob.sync;
-        if sync.urgent || mob.ticks.is_multiple_of(3) || !has_viewers {
+        if sync.urgent() || mob.ticks.is_multiple_of(3) || !has_viewers {
             let moving = distance_squared(sync.base, pos) >= 7.629_394_5e-6;
             let turning = angles[..2] != sync.angles[..2];
             if has_viewers {
@@ -587,7 +654,7 @@ impl Game {
                         (pos[i] * 4096.0).round() as i64 - (sync.base[i] * 4096.0).round() as i64,
                     )
                 });
-                let movement = if ground != sync.on_ground {
+                let movement = if ground != sync.on_ground() {
                     Some(position_sync(id, pos, [yaw, pitch], ground))
                 } else if moving {
                     match delta {
@@ -624,7 +691,7 @@ impl Game {
                         head_yaw,
                     }));
                 }
-                if sync.urgent || distance_squared(sync.velocity, velocity) > 1.0e-7 {
+                if sync.urgent() || distance_squared(sync.velocity, velocity) > 1.0e-7 {
                     updates.push(encode(&play::SetEntityMotion {
                         entity_id: id,
                         velocity,
@@ -634,12 +701,12 @@ impl Game {
             } else {
                 sync.velocity = velocity;
             }
-            if moving || ground != sync.on_ground || !has_viewers {
+            if moving || ground != sync.on_ground() || !has_viewers {
                 sync.base = pos;
             }
             sync.angles = angles;
-            sync.on_ground = ground;
-            sync.urgent = false;
+            sync.set_on_ground(ground);
+            sync.clear_urgent();
         }
         for body in updates {
             self.broadcast_entity(id, body);
@@ -739,6 +806,23 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     ]);
     if mob.ty.hostile.is_none() {
         values.push((play::MOB_BABY, EntityData::Bool(mob.age < 0)));
+    }
+    if mob
+        .ty
+        .hostile
+        .as_ref()
+        .is_some_and(|hostile| hostile.ranged.is_some())
+    {
+        values.push((
+            play::LIVING_HAND_STATES,
+            EntityData::Byte(ranged::hand_state(mob)),
+        ));
+    }
+    if mob.sync.arrows_stuck != 0 || mob.sync.arrows_changed() {
+        values.push((
+            play::LIVING_ARROW_COUNT,
+            EntityData::VarInt(i32::from(mob.sync.arrows_stuck)),
+        ));
     }
     if let Some(write) = mob.ty.hooks.metadata {
         write(mob, &mut values);

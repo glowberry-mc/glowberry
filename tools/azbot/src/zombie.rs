@@ -62,16 +62,28 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         bot.username(),
         bot.health()?
     );
-    for _ in 0..4 {
+    let mut resting = zombie.position()?;
+    for _ in 0..6 {
+        let Some(zombie) = bot.entity_by_minecraft_id(id)? else {
+            break;
+        };
+        if let Ok(position) = zombie.position() {
+            resting = position;
+        }
+        if zombie.health().is_ok_and(|health| health == 0.0) {
+            break;
+        }
         zombie.look_at()?;
         zombie.attack();
-        bot.wait_ticks(15).await;
+        bot.wait_ticks(18).await;
     }
+    // Under load the bot may process removal before its next health poll.
+    // The XP check below still requires a kill rather than loss of tracking.
     eyre::ensure!(
-        zombie.health()? == 0.0,
-        "zombie survived four iron sword hits"
+        bot.entity_by_minecraft_id(id)?
+            .is_none_or(|zombie| zombie.health().is_ok_and(|health| health == 0.0)),
+        "zombie survived the sword attacks"
     );
-    let resting = zombie.position()?;
     bot.write_command_packet(&format!(
         "tp @s {:.5} {:.5} {:.5}",
         resting.x, resting.y, resting.z

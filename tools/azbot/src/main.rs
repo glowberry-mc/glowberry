@@ -16,6 +16,7 @@
 //! With `--path` it leads a cow around a wall with wheat.
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
+//! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
 use std::{
     collections::HashSet,
     sync::{
@@ -28,6 +29,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 
 mod buckets;
 mod creeper;
+mod skeleton;
 mod zombie;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -61,6 +63,7 @@ async fn main() -> AppExit {
             "--path" => state.path = true,
             "--zombie" => state.zombie = true,
             "--creeper" => state.creeper = true,
+            "--skeleton" => state.skeleton = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -89,6 +92,7 @@ pub struct State {
     path: bool,
     zombie: bool,
     creeper: bool,
+    skeleton: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -150,6 +154,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.creeper {
         return creeper::handle(bot, event).await;
+    }
+    if state.skeleton {
+        return skeleton::handle(bot, event).await;
     }
     if state.zombie {
         return zombie::handle(bot, event).await;

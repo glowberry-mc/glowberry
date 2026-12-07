@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::Game;
 use crate::{
     entity::{
-        Entities, ITEMS, ORBS, Slot,
+        ARROWS, Entities, ITEMS, ORBS, Slot,
         item::{DroppedItem, SyncState, THROWN_DELAY},
     },
     world::chunk::ChunkPos,
@@ -149,6 +149,9 @@ impl Game {
                             .pairing(self.orb_entity_type)
                             .into_iter()
                             .collect(),
+                        ARROWS => super::projectiles::pairing(entities.arrow(slot))
+                            .into_iter()
+                            .collect(),
                         _ => super::mobs::pairing(entities.mob(slot)),
                     });
                     for packet in packets {
@@ -163,6 +166,7 @@ impl Game {
                     }
                 }
                 ORBS => {}
+                ARROWS => self.sync_arrow(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
             }
         }
@@ -209,6 +213,7 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
                 && (x - px).powi(2) + (z - pz).powi(2) <= range.min(TRACKING_RANGE).powi(2)
         }
         ORBS => entities.orb(slot).count > 0 && entities.orb(slot).visible(player),
+        ARROWS => super::projectiles::visible(entities.arrow(slot), player, range),
         _ => entities.mob(slot).visible_from(player.position, range),
     }
 }

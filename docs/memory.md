@@ -187,14 +187,15 @@ four-byte slot packs an eight-bit pool and a 24-bit index. Only the game thread 
 and only for the duration of an operation. The client sees a separate
 monotonically increasing network id, indexed in a hash map.
 
-Items, experience orbs and registered mobs share one insertion-ordered tick
+Items, experience orbs, arrows and registered mobs share one insertion-ordered tick
 list. New entities begin ticking on the next pass. Per-section lists preserve
 arrival order for area queries.
 
 At world startup, the vanilla registration function adds pigs, cows,
-sheep, chickens, zombies and creepers through `MobRegistry::register`. A small
-table indexed by the baked `minecraft:entity_type` id resolves each definition
-and its dense pool number. The game and IO threads share that table. Dimensions, health,
+sheep, chickens, zombies, creepers, skeletons and strays through
+`MobRegistry::register`. A small table indexed by the baked
+`minecraft:entity_type` id resolves each definition and its dense pool
+number. The game and IO threads share that table. Dimensions, health,
 movement settings, loot pools, sounds and function pointers live in static
 definitions. Each mob holds a reference to its definition and keeps movement
 intent, timers and two variant ids inline. Five more inline bytes hold
@@ -204,12 +205,20 @@ NBT allocates a shared compound only where a mob has extra data, such as
 equipment or active zombie conversion counters. Breeding and hostile goals
 share five inline bytes for timers, so `Mob` is still 232 B. Creepers keep the
 fuse length, current swell and blast radius in their five type bytes and
-use the otherwise idle appearance byte for flags.
+use the otherwise idle appearance byte for flags. Skeletons and strays use
+four type-specific bytes for ranged goals. Default summoned bows share one
+saved equipment compound.
 
 Explosions reuse game-thread buffers for the cells reached by rays,
 shuffled block positions, affected entities, loot and player impulses.
 Those buffers allocate on demand. Block writes, drops and light updates
 use the same storage as other edits.
+
+Arrows occupy 192 B in their own pool. Flight, pickup, ownership and ground
+state stay inline. Enchanted weapons and tipped ammunition share item
+component patches. Extra save fields and pierced-target lists allocate only
+when present. Stuck arrows reuse their support check until a block edit or
+chunk change invalidates it.
 
 The IO thread reads entity regions alongside block chunks. The game thread
 installs live entities into their pools in file order. A sparse map keeps
@@ -325,6 +334,40 @@ on the busy host, so the mean tick regression needs a quieter comparison.
 
 Run the wall-clock benchmark with
 `CARGO_BUILD_JOBS=2 cargo test --release -p patinamc-server explosion_benchmark -- --ignored --nocapture`.
+
+The timed thread used the Linux thread CPU clock because competing jobs
+made wall times vary considerably. The harness normally reports wall time.
+Heap includes pool capacity, entity indexes and navigation state. The
+fighting skeletons track a moving synthetic survival player and stay
+invulnerable so friendly fire cannot reduce the workload. The phase
+includes their arrow pools and deflections. Each run fired 3,872 arrows.
+The flight phase resets the arrows every 20 ticks outside the measurement.
+
+| 1,000 entities | Heap (KiB) | Mean CPU time per tick (ms) | p99 CPU time (ms) |
+| --- | ---: | ---: | ---: |
+| Idle skeletons | 349.9 | 3.39 | 8.40 |
+| Fighting skeletons | 1,234.5 | 7.45 | 35.41 |
+| Arrows in flight | 232.9 | 0.863 | 1.02 |
+| Stuck arrows | 225.5 | 0.054 | 0.079 |
+
+Run the phases with `cargo test --release -p patinamc-server skeleton_benchmark
+-- --ignored --nocapture` and the same command with `arrow_benchmark`.
+
+Four further interleaved runs compared the pig and zombie benchmarks with
+`ea5a5ae`, using the same CPU clock after the other builds had finished.
+Each pig run held 213 active routes and each zombie run held 958 during the
+chase. Heap differed by at most 240 B across the 1,000 entities in each
+phase. The first three runs had larger timing swings. In the quieter
+repeats, pig mean tick times were within 0.006 ms of the baseline. The
+zombie idle and chase means rose by 0.045 ms and 0.086 ms respectively.
+
+| 1,000 entities | Heap before (KiB) | Heap after (KiB) | Mean CPU before (ms) | Mean CPU after (ms) | p99 CPU before (ms) | p99 CPU after (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pigs, NoAI | 273.8 | 273.8 | 0.433 | 0.428 | 0.619 | 0.660 |
+| Pigs, wandering | 355.4 | 355.3 | 0.851 | 0.847 | 1.397 | 1.389 |
+| Zombies, NoAI | 269.3 | 269.3 | 0.716 | 0.720 | 1.130 | 1.023 |
+| Zombies, idle with AI | 352.1 | 351.8 | 0.876 | 0.921 | 1.264 | 1.361 |
+| Zombies, chasing | 686.9 | 686.6 | 1.883 | 1.969 | 16.433 | 16.886 |
 
 ### Players
 

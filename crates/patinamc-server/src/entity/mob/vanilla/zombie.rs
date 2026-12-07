@@ -27,6 +27,7 @@ pub(super) static ZOMBIE: MobType = MobType {
             reach: 0.828_285_648_512_600_4, // sqrt(2.04f) minus 0.6f
             raise_arms_after: 5,
         }),
+        ranged: None,
         burns_in_daylight: true,
         water_breathing: true,
         baby: Some(Baby {
@@ -38,6 +39,8 @@ pub(super) static ZOMBIE: MobType = MobType {
         experience: 5,
         loot: Some(Loot {
             common: "rotten_flesh",
+            secondary: None,
+            player_bonus: None,
             rare: &["iron_ingot", "carrot", "potato"],
             cooked: Some(("potato", "baked_potato")),
         }),

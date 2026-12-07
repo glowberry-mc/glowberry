@@ -376,6 +376,7 @@ pub enum GameEventKind {
     StartRaining = 1,
     StopRaining = 2,
     ChangeGameMode = 3,
+    ArrowHitSound = 6,
     RainLevelChange = 7,
     ThunderLevelChange = 8,
     /// Whether the death screen is skipped: 1 skips it.
@@ -1026,6 +1027,11 @@ pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EXPERIENCE_ORB_VALUE: u8 = 8;
 
 /// Entity data slots on living entities.
+pub const ARROW_FLAGS: u8 = 8;
+pub const ARROW_PIERCE_LEVEL: u8 = 9;
+pub const ARROW_IN_GROUND: u8 = 10;
+pub const ARROW_EFFECT_COLOUR: u8 = 11;
+
 pub const LIVING_HAND_STATES: u8 = 8;
 pub const LIVING_HEALTH: u8 = 9;
 pub const MOB_FLAGS: u8 = 15;

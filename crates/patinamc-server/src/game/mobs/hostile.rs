@@ -186,6 +186,9 @@ impl Game {
             state.melee_ticks = 0;
             state.attack_cooldown = 0;
             mob.reset_navigation();
+            if hostile.ranged.is_some() {
+                super::ranged::clear(mob);
+            }
         }
         if let Some(pursue) = mob.ty.hooks.hostile_pursuit {
             let distance =
@@ -225,6 +228,13 @@ impl Game {
             eyes: Some(player.actor().eye_position()[1]),
             pursuit: None,
         };
+        if let Some(ranged) = &hostile.ranged
+            && let Some(hand) = ranged.hand(mob)
+        {
+            let visible = sight.unwrap_or_else(|| can_see(mob, player));
+            mob.goals.set_hostile(state);
+            return Some(self.ranged_goal(slot, index, ranged, hand, visible, target));
+        }
         let Some(melee) = &hostile.melee else {
             mob.goals.set_hostile(state);
             return Some(target);

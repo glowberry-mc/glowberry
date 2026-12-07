@@ -27,6 +27,7 @@ pub(super) static CREEPER: MobType = MobType {
         },
         despawn: Despawn::MONSTER,
         melee: None,
+        ranged: None,
         burns_in_daylight: false,
         water_breathing: false,
         baby: None,
@@ -34,6 +35,8 @@ pub(super) static CREEPER: MobType = MobType {
         experience: 5,
         loot: Some(Loot {
             common: "gunpowder",
+            secondary: None,
+            player_bonus: None,
             rare: &[],
             cooked: None,
         }),

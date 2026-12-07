@@ -35,6 +35,7 @@ pub mod pregen;
 pub(crate) mod scheduled;
 mod spawn;
 mod storage;
+pub(crate) use storage::{block_entry, block_state};
 mod view;
 
 pub use view::View;

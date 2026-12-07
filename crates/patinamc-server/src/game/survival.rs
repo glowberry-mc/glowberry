@@ -15,7 +15,7 @@ use patinamc_protocol::{
     },
 };
 
-use super::{Game, MAX_Y, Player, View, send_effects};
+use super::{Game, MAX_Y, Player, View, projectiles::HitSource, send_effects};
 use crate::{
     block::{self, BlockWorld},
     entity::{item::BLOCK_DROP_DELAY, physics},
@@ -650,11 +650,21 @@ impl Game {
         amount: f32,
         attacker: Option<(i32, [f64; 3])>,
     ) {
+        self.hurt_with_source(index, kind, amount, HitSource::melee(attacker));
+    }
+
+    pub(super) fn hurt_with_source(
+        &mut self,
+        index: usize,
+        kind: DamageKind,
+        amount: f32,
+        attack: HitSource,
+    ) -> bool {
         let player = &mut self.players[index];
         if !kind.bypasses_invulnerability()
             && (player.game_mode.is_invulnerable() || player.spawn_protection > 0)
         {
-            return;
+            return false;
         }
         let animate = player.vitals.invulnerable_ticks <= 10;
         let mut defence = [0.0; 2];
@@ -670,17 +680,22 @@ impl Game {
                     protection +=
                         2 * u16::from(enchantment_level(stack, "minecraft:blast_protection"));
                 }
+                if kind == DamageKind::Arrow {
+                    protection +=
+                        2 * u16::from(enchantment_level(stack, "minecraft:projectile_protection"));
+                }
             }
         }
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
             vitals::after_armour(hit, defence[0], defence[1])
                 * (1.0 - f32::from(protection.min(20)) / 25.0)
         }) else {
-            return;
+            return false;
         };
-        if attacker.is_some() || kind.is_explosion() {
+        if attack.cause.is_some() || kind.is_explosion() {
             player.add_exhaustion(0.1);
         }
+        let mut motion = attack.push;
         if animate {
             let source_type = SyncedRegistry::get("minecraft:damage_type")
                 .and_then(|r| r.id_of(kind.registry_name()))
@@ -688,34 +703,42 @@ impl Game {
             let body = encode(&play::DamageEvent {
                 entity_id: player.entity_id,
                 source_type,
-                source_cause_id: attacker.map(|(id, _)| id),
-                source_direct_id: attacker.map(|(id, _)| id),
+                source_cause_id: attack.cause.map(|(id, _)| id),
+                source_direct_id: attack.direct,
                 source_position: None,
             });
-            if kind == DamageKind::MobAttack
-                && let Some((_, pos)) = attacker
+            // A blast pushes with its own impulse, so only direct hits knock back here.
+            if !kind.is_explosion()
+                && let Some((_, pos)) = attack.cause
             {
-                let mut dx = player.position[0] - pos[0];
-                let mut dz = player.position[2] - pos[2];
+                let [mut dx, mut dz] = attack
+                    .direction
+                    .unwrap_or([player.position[0] - pos[0], player.position[2] - pos[2]]);
                 while dx * dx + dz * dz < 1.0e-5 {
                     dx = (self.rng.next_f64() - self.rng.next_f64()) * 0.01;
                     dz = (self.rng.next_f64() - self.rng.next_f64()) * 0.01;
                 }
                 let scale = f64::from(0.4_f32) / dx.hypot(dz);
+                motion[0] += dx * scale;
+                motion[1] += if player.on_ground { 0.4 } else { 0.0 };
+                motion[2] += dz * scale;
                 player.send(&play::SetEntityMotion {
                     entity_id: player.entity_id,
-                    velocity: [
-                        dx * scale,
-                        if player.on_ground { 0.4 } else { 0.0 },
-                        dz * scale,
-                    ],
+                    velocity: motion,
                 });
+                motion = [0.0; 3];
                 player.send(&play::HurtAnimation {
                     entity_id: player.entity_id,
                     yaw: (dz.atan2(dx).to_degrees() as f32 - player.yaw).rem_euclid(360.0),
                 });
             }
             self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+        }
+        if motion != [0.0; 3] {
+            self.players[index].send(&play::SetEntityMotion {
+                entity_id: self.players[index].entity_id,
+                velocity: motion,
+            });
         }
         if kind.uses_armour() {
             let wear = (taken / 4.0).max(1.0) as u16;
@@ -725,8 +748,9 @@ impl Game {
         }
         self.players[index].sync_vitals();
         if self.players[index].vitals.is_dead() {
-            self.die(index, attacker.map(|(id, _)| id));
+            self.die(index, attack.cause.map(|(id, _)| id));
         }
+        true
     }
 
     /// The player died: the death screen, the message, their items on the floor.
@@ -740,6 +764,8 @@ impl Game {
         let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
         let key = vitals::death_message_key(kind, player.vitals.last_fall_distance);
         let name = super::commands::display_name(player);
+        let attacker_player =
+            attacker.and_then(|id| self.players.iter().find(|p| p.entity_id == id));
         let mob = attacker
             .and_then(|id| self.entities.by_id(id))
             .filter(|slot| slot.is_mob())
@@ -754,6 +780,21 @@ impl Game {
                         .into(),
                 ],
             )
+        } else if kind == DamageKind::Arrow {
+            if let Some(attacker) = attacker_player {
+                Text::translate(
+                    key,
+                    [name.into(), super::commands::display_name(attacker).into()],
+                )
+            } else {
+                Text::translate(
+                    key,
+                    [
+                        name.into(),
+                        Text::translate("entity.minecraft.arrow", []).into(),
+                    ],
+                )
+            }
         } else {
             Text::translate(key, [name.into()])
         };
@@ -779,7 +820,11 @@ impl Game {
             level.saturating_mul(7).min(100)
         };
         self.spawn_experience(position, experience);
+        self.cancel_bow(index);
         let player = &mut self.players[index];
+        player.projectile_fire = 0;
+        player.arrows_stuck = 0;
+        player.arrow_decay = 0;
         let entity_id = player.entity_id;
         let mut items = if keep_inventory {
             Vec::new()

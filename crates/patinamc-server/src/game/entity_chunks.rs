@@ -42,6 +42,11 @@ impl Game {
                                 self.entities.add_orb(orb);
                                 state.saved_live = true;
                             }
+                            StoredEntity::Arrow(mut arrow) => {
+                                arrow.id = id;
+                                self.entities.add_arrow(arrow);
+                                state.saved_live = true;
+                            }
                             StoredEntity::Mob(mut mob) => {
                                 mob.id = id;
                                 self.entities.add_mob(mob, self.world.mob_registry());
@@ -705,6 +710,338 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn arrows_follow_vanilla_water_flight_and_stick_until_support_breaks() {
+        use crate::entity::arrow::Arrow;
+        use patinamc_data::block;
+        use patinamc_protocol::packets::block::BlockPos;
+
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-arrow-flight-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        for x in 0..8 {
+            for y in 93..99 {
+                game.world.set_block(BlockPos::new(x, y, 8), block::WATER);
+            }
+        }
+        let mut arrow = Arrow::new(1, [1.5, 95.0, 8.5], [1.25, 0.0, 0.0]);
+        arrow.id = 1;
+        let water = game.entities.add_arrow(arrow);
+        // Captured by stepping a submerged arrow in a vanilla 26.3 test level.
+        let trace = [
+            (2.75, 95.0, 0.7500000298023224, -0.05),
+            (
+                3.5000000298023224,
+                94.95,
+                0.4500000357627876,
+                -0.0800000011920929,
+            ),
+            (
+                3.95000006556511,
+                94.86999999880791,
+                0.2700000321865095,
+                -0.0980000026226044,
+            ),
+        ];
+        for (x, y, dx, dy) in trace {
+            game.tick_arrow(water);
+            let arrow = game.entities.arrow(water);
+            for (actual, expected) in [
+                (arrow.pos[0], x),
+                (arrow.pos[1], y),
+                (arrow.velocity[0], dx),
+                (arrow.velocity[1], dy),
+            ] {
+                assert!((actual - expected).abs() < 1e-10, "{actual} vs {expected}");
+            }
+        }
+
+        let mut arrow = Arrow::new(3, [1.5, 95.0, 1.5], [1.25, 0.5, 0.0]);
+        arrow.id = 3;
+        let air = game.entities.add_arrow(arrow);
+        for (x, y) in [
+            (2.75, 95.5),
+            (3.987500011920929, 95.94500000476837),
+            (5.212625035524368, 96.33555001373291),
+        ] {
+            game.tick_arrow(air);
+            let [actual_x, actual_y, _] = game.entities.arrow(air).pos;
+            assert!((actual_x - x).abs() < 1e-10);
+            assert!((actual_y - y).abs() < 1e-10);
+        }
+
+        let wall = BlockPos::new(6, 94, 4);
+        game.world.set_block(wall, block::STONE);
+        let mut arrow = Arrow::new(2, [1.5, 94.5, 4.5], [1.25, 0.0, 0.0]);
+        arrow.id = 2;
+        arrow.critical = true;
+        let dry = game.entities.add_arrow(arrow);
+        for _ in 0..4 {
+            game.tick_arrow(dry);
+        }
+        let arrow = game.entities.arrow(dry);
+        assert_eq!(arrow.pos[0], 6.0 - f64::from(0.05_f32));
+        assert_eq!(arrow.velocity, [0.0; 3]);
+        assert!(arrow.in_ground && !arrow.critical);
+        assert_eq!((arrow.shake, arrow.life), (7, 0));
+        for _ in 0..7 {
+            game.tick_arrow(dry);
+        }
+        assert_eq!(game.entities.arrow(dry).shake, 0);
+        game.world.set_block(wall, block::AIR);
+        game.tick_arrow(dry);
+        let arrow = game.entities.arrow(dry);
+        assert!(!arrow.in_ground);
+        assert_eq!(arrow.life, 0);
+        game.tick_arrow(dry);
+        assert_eq!(game.entities.arrow(dry).velocity, [0.0, -0.05, 0.0]);
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn arrow_damage_and_rejected_impact_match_vanilla() {
+        use crate::entity::arrow::Arrow;
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-arrow-impact-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        game.summon(
+            "minecraft:pig",
+            [3.5, 94.5, 6.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+        let pig = game.entities.at(0);
+        for index in 0..2 {
+            let mut arrow = Arrow::new(100 + index, [1.5, 95.0, 6.5], [1.25, 0.0, 0.0]);
+            arrow.id = 100 + index as i32;
+            let slot = game.entities.add_arrow(arrow);
+            game.tick_arrow(slot);
+            game.tick_arrow(slot);
+            let arrow = game.entities.arrow(slot);
+            assert_eq!(game.entities.mob(pig).health, 7.0);
+            if index == 0 {
+                assert!(arrow.removed);
+                assert_eq!(game.entities.mob(pig).sync.arrows_stuck, 1);
+            } else {
+                assert!(!arrow.removed);
+                assert!((arrow.velocity[0] - (-0.12251250236034395)).abs() < 1.0e-10);
+            }
+        }
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn infinity_keeps_ordinary_ammo_and_creative_only_pickup() {
+        use crate::entity::arrow::{Pickup, plain_arrow, slowness_arrow};
+        use patinamc_protocol::packets::block::{Hand, UseItem};
+
+        let dir = TestWorld(std::env::temp_dir().join(format!("patinamc-bow-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        join_probe(&mut game, [0.5, -60.0, 0.5]);
+        game.players[0].awaiting_teleport = None;
+        let bow = ItemStack::from_nbt(&Compound::new().with("id", "minecraft:bow").with(
+            "components",
+            Compound::new().with(
+                "minecraft:enchantments",
+                Compound::new().with("minecraft:infinity", 1_i32),
+            ),
+        ))
+        .unwrap();
+        game.players[0].inventory.set_slot(36, bow);
+        let use_bow = |game: &mut Game, held| {
+            game.use_equipped_item(
+                0,
+                UseItem {
+                    hand: Hand::Main,
+                    sequence: 1,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                },
+            );
+            game.ticks += held;
+            game.release_bow(0);
+        };
+        use_bow(&mut game, 20);
+        assert_eq!(game.entities.len(), 0);
+        game.players[0].inventory.set_slot(37, plain_arrow());
+        use_bow(&mut game, 2);
+        assert_eq!(game.entities.len(), 0);
+        use_bow(&mut game, 20);
+        let infinite = game.entities.at(0);
+        assert!(game.entities.arrow(infinite).critical);
+        assert_eq!(game.entities.arrow(infinite).pickup, Pickup::Creative);
+        assert_eq!(game.players[0].inventory.slot(37).count(), 1);
+        assert_eq!(
+            game.players[0]
+                .inventory
+                .slot(36)
+                .integer_component("minecraft:damage", None),
+            Some(1)
+        );
+
+        game.players[0]
+            .inventory
+            .set_slot(37, slowness_arrow(true, 1));
+        use_bow(&mut game, 20);
+        let tipped = game.entities.at(1);
+        assert_eq!(game.entities.arrow(tipped).pickup, Pickup::Allowed);
+        assert!(game.players[0].inventory.slot(37).is_empty());
+        let player_pos = game.players[0].position;
+        for slot in [infinite, tipped] {
+            let arrow = game.entities.arrow_mut(slot);
+            let before = arrow.pos;
+            arrow.pos = player_pos;
+            arrow.in_ground = true;
+            game.entities.refile(slot, before);
+        }
+        game.pick_up_arrows(0);
+        assert!(!game.entities.arrow(infinite).removed);
+        assert!(game.entities.arrow(tipped).removed);
+        assert_eq!(
+            game.players[0].inventory.slot(37).item().name(),
+            "minecraft:tipped_arrow"
+        );
+        game.world.shutdown();
+    }
+
+    #[test]
+    #[ignore = "release-mode heap and tick benchmark"]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn skeleton_benchmark() {
+        const COUNT: usize = 1000;
+        crate::memory::configure_allocator();
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-skeleton-bench-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        game.rng = crate::rng::Rng::seeded(42);
+        game.world.set_day_time(18_000);
+        game.world
+            .set_difficulty(patinamc_anvil::Difficulty::Normal);
+        for x in -2..2 {
+            for z in -2..2 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+        join_probe(&mut game, [8.5, -60.0, 0.5]);
+        game.players[0].game_mode = super::super::GameMode::Creative;
+        benchmark_phase(&mut game, |_, _| {});
+        let before = heap_bytes();
+        for index in 0..COUNT {
+            let pos = [
+                (index % 25) as f64 * 0.5 - 6.0,
+                -60.0,
+                (index / 25) as f64 * 0.5 - 10.0,
+            ];
+            game.summon("minecraft:skeleton", pos, Compound::new())
+                .unwrap();
+        }
+        let idle = benchmark_phase(&mut game, |_, _| {});
+        let idle_bytes = heap_bytes().saturating_sub(before);
+        // A dense firing line hits its own ranks. Keep the full workload alive
+        // for all samples, including the cost of deflected shots.
+        for index in 0..COUNT {
+            let slot = game.entities.at(index);
+            game.entities.mob_mut(slot).flags = crate::entity::mob::MobFlags::new(true, false);
+        }
+        let first_arrow = game.next_entity_id;
+        game.players[0].game_mode = super::super::GameMode::Survival;
+        game.players[0].spawn_protection = 0;
+        let fighting = benchmark_phase(&mut game, |game, i| {
+            let player = &mut game.players[0];
+            player.position[0] = if (i / 80).is_multiple_of(2) {
+                8.5
+            } else {
+                -8.5
+            };
+            player.vitals.health = 20.0;
+            player.vitals.tick();
+        });
+        let fighting_bytes = heap_bytes().saturating_sub(before);
+        let shots = game.next_entity_id - first_arrow;
+        assert!(shots >= COUNT as i32, "fired only {shots} arrows");
+        assert_eq!(game.entities.mob_slots().count(), COUNT);
+        eprintln!(
+            "skeleton struct {} B, {shots} arrows fired",
+            std::mem::size_of::<crate::entity::mob::Mob>()
+        );
+        for (name, bytes, (mean, p99, max)) in [
+            ("idle", idle_bytes, idle),
+            ("fighting", fighting_bytes, fighting),
+        ] {
+            eprintln!(
+                "{name}: {} B heap, {mean:.0} ns/tick mean, {p99} ns p99, {max} ns maximum",
+                bytes
+            );
+        }
+        game.world.shutdown();
+    }
+
+    #[test]
+    #[ignore = "release-mode heap and tick benchmark"]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn arrow_benchmark() {
+        use crate::entity::arrow::Arrow;
+        const COUNT: usize = 1000;
+        crate::memory::configure_allocator();
+        for stuck in [false, true] {
+            let dir = TestWorld(
+                std::env::temp_dir().join(format!("patinamc-arrow-bench-{}", Uuid::new_v4())),
+            );
+            let mut game = open_game(&dir.0);
+            for x in 0..5 {
+                for z in 0..2 {
+                    load(&mut game, ChunkPos { x, z });
+                }
+            }
+            benchmark_phase(&mut game, |_, _| {});
+            let before = heap_bytes();
+            let velocity = if stuck { [0.0; 3] } else { [1.3, 0.5, 0.0] };
+            let origin = |index: usize| {
+                [
+                    (index % 40) as f64 + 0.5,
+                    if stuck { -59.95 } else { -40.0 },
+                    (index / 40) as f64 + 0.5,
+                ]
+            };
+            for index in 0..COUNT {
+                let mut arrow = Arrow::new(index as u128 + 1, origin(index), velocity);
+                arrow.id = index as i32 + 1;
+                arrow.in_ground = stuck;
+                arrow.last_block = stuck.then_some(patinamc_data::block::GRASS_BLOCK);
+                game.entities.add_arrow(arrow);
+            }
+            let (mean, p99, max) = benchmark_phase(&mut game, |game, tick| {
+                // Reuse 20-tick flights, resetting outside the timed region.
+                if !stuck && tick.is_multiple_of(20) {
+                    for index in 0..COUNT {
+                        let slot = game.entities.at(index);
+                        let arrow = game.entities.arrow_mut(slot);
+                        let before = arrow.pos;
+                        arrow.pos = origin(index);
+                        arrow.velocity = velocity;
+                        arrow.flight_ticks = 0;
+                        game.entities.refile(slot, before);
+                    }
+                }
+            });
+            let bytes = heap_bytes().saturating_sub(before);
+            assert_eq!(game.entities.len(), COUNT);
+            assert_eq!(game.entities.arrow(game.entities.at(0)).in_ground, stuck);
+            let phase = if stuck { "stuck" } else { "flight" };
+            eprintln!(
+                "arrow struct {} B; {phase}: {bytes} B heap, {mean:.0} ns/tick mean, {p99} ns p99, {max} ns maximum",
+                std::mem::size_of::<Arrow>()
+            );
+            game.world.shutdown();
+        }
+    }
+
+    #[test]
     fn sunlight_burns_adult_and_baby_zombies_with_exposed_heads() {
         use patinamc_data::block;
         use patinamc_protocol::packets::block::BlockPos;
@@ -758,7 +1095,7 @@ pub(super) mod tests {
             TestWorld(std::env::temp_dir().join(format!("patinamc-entities-{}", Uuid::new_v4())));
         let region_path = overworld_folder(&dir.0);
         let dormant = Compound::new()
-            .with("id", "minecraft:skeleton")
+            .with("id", "minecraft:wither_skeleton")
             .with(
                 "Pos",
                 vec![Tag::Double(17.0), Tag::Double(-60.0), Tag::Double(0.5)],

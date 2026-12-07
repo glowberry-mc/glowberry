@@ -1,0 +1,613 @@
+//! Projectile targeting, impacts and tracking on the game thread.
+
+use bytes::Bytes;
+use patinamc_data::{Aabb, EntityTypeId};
+use patinamc_protocol::{
+    encode,
+    item::ItemStack,
+    packets::play::{self, EntityData, GameMode},
+};
+use smallvec::SmallVec;
+use uuid::Uuid;
+
+use super::{Game, Player, items::position_sync, ray::Ray};
+use crate::{
+    entity::{
+        ARROWS, Entities, Slot,
+        arrow::{self, Arrow, FLIGHT, Pickup},
+        intersects,
+        mob::block_at,
+        physics,
+        projectile::{self, ProjectileType, length_squared},
+    },
+    loot::enchantment_level,
+    vitals::DamageKind,
+    world::chunk::{ChunkPos, MIN_Y},
+};
+
+pub(super) struct Shot {
+    pub owner: (i32, u128),
+    pub position: [f64; 3],
+    pub direction: [f64; 3],
+    pub inherited: [f64; 3],
+    pub speed: f32,
+    pub spread: f32,
+    pub base_damage: f64,
+    pub critical: bool,
+    pub pickup: Pickup,
+    pub ammunition: ItemStack,
+    pub weapon: ItemStack,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct HitSource {
+    pub cause: Option<(i32, [f64; 3])>,
+    pub direct: Option<i32>,
+    pub direction: Option<[f64; 2]>,
+    pub push: [f64; 3],
+}
+
+impl HitSource {
+    pub fn melee(attacker: Option<(i32, [f64; 3])>) -> Self {
+        Self {
+            cause: attacker,
+            direct: attacker.map(|(id, _)| id),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Target {
+    Player(usize),
+    Mob(Slot),
+}
+
+impl Game {
+    pub(super) fn launch_projectile(&mut self, ty: &ProjectileType, shot: Shot) {
+        match ty.pool {
+            ARROWS => {
+                let velocity =
+                    projectile::launch(shot.direction, shot.speed, shot.spread, &mut self.rng);
+                let id = self.next_entity_id;
+                self.next_entity_id += 1;
+                let mut arrow = Arrow::new(Uuid::new_v4().as_u128(), shot.position, velocity);
+                arrow.velocity = std::array::from_fn(|axis| velocity[axis] + shot.inherited[axis]);
+                arrow.id = id;
+                (arrow.owner_id, arrow.owner) = shot.owner;
+                arrow.base_damage = shot.base_damage;
+                arrow.critical = shot.critical;
+                arrow.pickup = shot.pickup;
+                arrow.set_stack(shot.ammunition);
+                arrow.fire = if enchantment_level(&shot.weapon, "minecraft:flame") > 0 {
+                    2000
+                } else {
+                    0
+                };
+                arrow.weapon = shot.weapon;
+                self.entities.add_arrow(arrow);
+            }
+            _ => unreachable!("unregistered projectile pool"),
+        }
+    }
+
+    fn arrow_owner(&self, arrow: &Arrow) -> Option<(i32, [f64; 3], Aabb, bool)> {
+        if arrow.owner == 0 {
+            return None;
+        }
+        if let Some(slot) = self
+            .entities
+            .by_id(arrow.owner_id)
+            .filter(|&slot| Entities::is_mob(slot))
+        {
+            let mob = self.entities.mob(slot);
+            return Some((mob.id, mob.pos, mob.bbox(), false));
+        }
+        if let Some(player) = self
+            .players
+            .iter()
+            .find(|p| p.uuid.as_u128() == arrow.owner)
+        {
+            return Some((player.entity_id, player.position, player.hitbox(), true));
+        }
+        if arrow.owner_id != 0 {
+            return None;
+        }
+        self.entities.find_mob_by_uuid(arrow.owner).map(|slot| {
+            let mob = self.entities.mob(slot);
+            (mob.id, mob.pos, mob.bbox(), false)
+        })
+    }
+
+    pub(super) fn tick_arrow(&mut self, slot: Slot) {
+        let arrow = self.entities.arrow(slot);
+        let before = arrow.pos;
+        if arrow.removed
+            || !self
+                .world
+                .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
+        {
+            return;
+        }
+        let ground_pos = block_at(before);
+        let wet = (!arrow.in_ground || arrow.fire > 0)
+            && projectile::touches_water(&self.world, arrow.hitbox());
+        let arrow = self.entities.arrow_mut(slot);
+        if !arrow.in_ground {
+            let state = self.world.block(ground_pos);
+            let block = [ground_pos.x, ground_pos.y, ground_pos.z].map(f64::from);
+            if state.data().collision.boxes().iter().any(|shape| {
+                (0..3).all(|axis| {
+                    let local = before[axis] - block[axis];
+                    shape.min[axis] <= local && local < shape.max[axis]
+                })
+            }) {
+                arrow.velocity = [0.0; 3];
+                arrow.in_ground = true;
+                if arrow.flight_ticks != 0 && arrow.shake == 0 {
+                    arrow.shake = 7;
+                }
+                arrow.changed = true;
+            }
+        }
+        arrow.shake = arrow.shake.saturating_sub(1);
+        if arrow.fire > 0 && (wet || self.world.rains_at(ground_pos)) {
+            arrow.fire = 0;
+            arrow.changed = true;
+        }
+        if arrow.in_ground {
+            let revision = self.world.navigation_revision();
+            if arrow.support_revision != revision {
+                let state = self.world.block(ground_pos);
+                if arrow.last_block != Some(state)
+                    && !physics::is_stuck(
+                        &self.world,
+                        &Aabb {
+                            min: before.map(|v| v - 0.06),
+                            max: before.map(|v| v + 0.06),
+                        },
+                    )
+                {
+                    arrow.in_ground = false;
+                    arrow.life = 0;
+                    arrow.potion_ticks = 0;
+                    arrow.velocity = arrow
+                        .velocity
+                        .map(|v| v * f64::from(self.rng.next_f32() * 0.2));
+                    arrow.changed = true;
+                    return;
+                }
+                // Support cannot change between block edits or chunk changes.
+                arrow.support_revision = revision;
+            }
+            arrow.life = arrow.life.saturating_add(1);
+            arrow.flight_ticks = arrow.flight_ticks.saturating_add(1);
+            arrow.removed = arrow.life >= 1200;
+            if arrow.colour >= 0 {
+                arrow.potion_ticks += 1;
+                if arrow.potion_ticks == 600 {
+                    let id = arrow.id;
+                    arrow.set_stack(arrow::plain_arrow());
+                    arrow.changed = true;
+                    self.broadcast_entity(
+                        id,
+                        encode(&play::EntityEvent {
+                            entity_id: id,
+                            event: 0,
+                        }),
+                    );
+                }
+            }
+            return;
+        }
+
+        // Water changes impact speed in this tick. The sweep still uses the
+        // displacement measured before drag.
+        let end = arrow.next_position();
+        let rotation = projectile::angles(arrow.velocity);
+        for (angle, target) in arrow.rotation.iter_mut().zip(rotation) {
+            *angle += (target - *angle + 180.0)
+                .rem_euclid(360.0)
+                .mul_add(0.2, -36.0);
+        }
+        if wet {
+            FLIGHT.apply_drag(&mut arrow.velocity, true);
+        }
+        self.move_arrow(slot, end);
+        let arrow = self.entities.arrow_mut(slot);
+        arrow.finish_flight(wet);
+        if arrow.fire > 0 {
+            arrow.fire -= 1;
+            arrow.changed |= arrow.fire == 0;
+        }
+        arrow.removed |= arrow.pos[1] < f64::from(MIN_Y - 64);
+        self.entities.refile(slot, before);
+    }
+
+    fn move_arrow(&mut self, slot: Slot, end: [f64; 3]) {
+        while self.move_arrow_step(slot, end) {}
+    }
+
+    /// A piercing arrow can continue along this tick's remaining sweep.
+    fn move_arrow_step(&mut self, slot: Slot, end: [f64; 3]) -> bool {
+        let arrow = self.entities.arrow(slot);
+        let origin = arrow.pos;
+        let ray = Ray::between(origin, end);
+        let block = ray.collision(&self.world);
+        let stop = block.map_or(end, |(_, time)| ray.point(time));
+        let path = Ray::between(origin, stop);
+        let bounds = arrow.hitbox();
+        let area = Aabb {
+            min: std::array::from_fn(|axis| {
+                bounds.min[axis] + (end[axis] - origin[axis]).min(0.0) - 1.0
+            }),
+            max: std::array::from_fn(|axis| {
+                bounds.max[axis] + (end[axis] - origin[axis]).max(0.0) + 1.0
+            }),
+        };
+        let owner = self.arrow_owner(arrow);
+        let skip_owner =
+            !arrow.left_owner && owner.is_some_and(|(_, _, bounds, _)| intersects(&area, &bounds));
+        let owner_id = owner.map_or(0, |(id, ..)| id);
+        let margin = f64::from((f32::from(arrow.flight_ticks.saturating_sub(1)) / 20.0).min(0.3));
+        let mut hit = None;
+        let mut consider = |target, id, position: [f64; 3], bounds: Aabb| {
+            if arrow
+                .pierced
+                .as_ref()
+                .is_some_and(|hits| hits.contains(&id))
+                || !intersects(&area, &bounds)
+            {
+                return;
+            }
+            // Vanilla compares the positions of the entities, even when the
+            // arrow crosses a farther entity's hitbox first.
+            let distance =
+                length_squared(std::array::from_fn(|axis| position[axis] - origin[axis]));
+            if hit.is_some_and(|(_, _, best)| distance >= best) {
+                return;
+            }
+            let time = path.entry(&bounds).or_else(|| {
+                if margin == 0.0 {
+                    return None;
+                }
+                let inflated = Aabb {
+                    min: bounds.min.map(|v| v - margin),
+                    max: bounds.max.map(|v| v + margin),
+                };
+                let contact = path.entry(&inflated)?;
+                let centre =
+                    std::array::from_fn(|axis| (bounds.min[axis] + bounds.max[axis]) * 0.5);
+                let toward = Ray::between(path.point(contact), centre);
+                let surface = toward.entry(&bounds)?;
+                if toward
+                    .collision(&self.world)
+                    .is_some_and(|(_, block)| block <= surface)
+                {
+                    return None;
+                }
+                Some(contact)
+            });
+            if let Some(time) = time {
+                hit = Some((target, time, distance));
+            }
+        };
+        for (index, player) in self.players.iter().enumerate() {
+            if !player.vitals.is_dead()
+                && player.game_mode != GameMode::Spectator
+                && !(skip_owner && player.entity_id == owner_id)
+            {
+                consider(
+                    Target::Player(index),
+                    player.entity_id,
+                    player.position,
+                    player.hitbox(),
+                );
+            }
+        }
+        self.entities.visit_sections(&area, |slot| {
+            if Entities::is_mob(slot) {
+                let mob = self.entities.mob(slot);
+                if mob.health > 0.0 && mob.death_ticks < 20 && !(skip_owner && mob.id == owner_id) {
+                    consider(Target::Mob(slot), mob.id, mob.pos, mob.bbox());
+                }
+            }
+        });
+        let arrow = self.entities.arrow_mut(slot);
+        arrow.owner_id = owner_id;
+        arrow.left_owner |= !skip_owner;
+
+        if let Some((target, time, _)) = hit {
+            arrow.pos = path.point(time);
+            return self.arrow_hit_entity(slot, target, owner);
+        } else if let Some((pos, _)) = block {
+            let velocity_sign = |v: f64| if v == 0.0 { 0.0 } else { v.signum() };
+            arrow.pos = std::array::from_fn(|axis| {
+                stop[axis] - velocity_sign(arrow.velocity[axis]) * f64::from(0.05_f32)
+            });
+            arrow.last_block = Some(self.world.block(pos));
+            arrow.support_revision = u64::MAX;
+            arrow.velocity = [0.0; 3];
+            arrow.in_ground = true;
+            arrow.shake = 7;
+            arrow.critical = false;
+            arrow.pierce = 0;
+            arrow.pierced = None;
+            arrow.changed = true;
+            self.arrow_hit_sound(slot);
+        } else {
+            arrow.pos = end;
+        }
+        false
+    }
+
+    fn arrow_hit_entity(
+        &mut self,
+        slot: Slot,
+        target: Target,
+        owner: Option<(i32, [f64; 3], Aabb, bool)>,
+    ) -> bool {
+        let target_id = match target {
+            Target::Player(index) => self.players[index].entity_id,
+            Target::Mob(slot) => self.entities.mob(slot).id,
+        };
+        let arrow = self.entities.arrow_mut(slot);
+        let piercing = arrow.pierce as i8 > 0;
+        if piercing {
+            let hit = std::sync::Arc::make_mut(arrow.pierced.get_or_insert_with(Default::default));
+            if hit.len() > usize::from(arrow.pierce) {
+                arrow.removed = true;
+                return false;
+            }
+            hit.push(target_id);
+        }
+        let id = arrow.id;
+        let [x, _, z] = arrow.velocity;
+        let punch = f64::from(enchantment_level(&arrow.weapon, "minecraft:punch")) * 0.6;
+        let horizontal = x.hypot(z);
+        let push = if punch > 0.0 && horizontal >= 1.0e-5 {
+            [x / horizontal * punch, 0.1, z / horizontal * punch]
+        } else {
+            [0.0; 3]
+        };
+        let source = HitSource {
+            cause: owner
+                .map(|(id, position, ..)| (id, position))
+                .or(Some((id, arrow.pos))),
+            direct: Some(id),
+            direction: Some([x, z]),
+            push,
+        };
+        let damage = arrow.damage(&mut self.rng);
+        let burning = arrow.fire > 0;
+        let landed = match target {
+            Target::Player(index) => {
+                let damage = if owner.is_some_and(|(_, _, _, is_player)| !is_player) {
+                    super::mobs::mob_damage(damage, self.world.difficulty())
+                } else {
+                    damage
+                };
+                let landed = self.hurt_with_source(index, DamageKind::Arrow, damage, source);
+                if landed {
+                    self.arrow_stuck_in_player(index, !piercing, burning);
+                    if let Some((owner_id, _, _, true)) = owner
+                        && self.players[index].entity_id != owner_id
+                        && let Some(shooter) = self.players.iter().find(|p| p.entity_id == owner_id)
+                    {
+                        shooter.send(&play::GameEvent {
+                            kind: play::GameEventKind::ArrowHitSound,
+                            param: 0.0,
+                        });
+                    }
+                }
+                landed
+            }
+            Target::Mob(victim) => {
+                let mob = self.entities.mob_mut(victim);
+                let previous_fire = mob.fire;
+                if burning {
+                    mob.ignite(100);
+                }
+                let landed =
+                    self.damage_mob_from(victim, damage, "minecraft:arrow", source, 0, false);
+                let mob = self.entities.mob_mut(victim);
+                if landed {
+                    if !piercing {
+                        mob.stick_arrow();
+                    }
+                    if push != [0.0; 3] {
+                        let scale = 1.0
+                            - mob
+                                .attribute("minecraft:knockback_resistance", 0.0)
+                                .clamp(0.0, 1.0);
+                        if scale > 0.0 {
+                            mob.vel[0] += push[0] * scale;
+                            mob.vel[1] += push[1];
+                            mob.vel[2] += push[2] * scale;
+                            mob.sync.mark_urgent();
+                        }
+                    }
+                } else {
+                    mob.fire = previous_fire;
+                }
+                landed
+            }
+        };
+        let arrow = self.entities.arrow_mut(slot);
+        if landed {
+            arrow.removed = !piercing;
+            self.arrow_hit_sound(slot);
+            return piercing;
+        } else {
+            arrow.velocity = arrow.velocity.map(|v| v * -0.1);
+            arrow.rotation[0] += 170.0 + self.rng.next_f32() * 20.0;
+            arrow.changed = true;
+            if length_squared(arrow.velocity) < 1.0e-7 {
+                arrow.removed = true;
+                if arrow.pickup == Pickup::Allowed {
+                    let mut position = arrow.pos;
+                    position[1] += f64::from(0.1_f32);
+                    let stack = arrow.stack.clone();
+                    self.spawn_item(position, [0.0; 3], stack, 10, None);
+                }
+            }
+        }
+        false
+    }
+
+    fn arrow_hit_sound(&mut self, slot: Slot) {
+        let arrow = self.entities.arrow(slot);
+        let source = arrow.extra.as_ref();
+        if source.is_some_and(|nbt| nbt.bool("Silent") == Some(true)) {
+            return;
+        }
+        let sounds = patinamc_data::StaticRegistry::get("minecraft:sound_event").unwrap();
+        let name = source
+            .and_then(|nbt| nbt.str("SoundEvent"))
+            .and_then(|name| sounds.id_of(name))
+            .map_or("minecraft:entity.arrow.hit", |id| {
+                sounds.entries[id as usize]
+            });
+        let position = arrow.pos;
+        let pitch = 1.2 / (self.rng.next_f32() * 0.2 + 0.9);
+        self.entity_sound(name, position, 1.0, pitch);
+    }
+
+    pub(super) fn pick_up_arrows(&mut self, index: usize) {
+        let player = &self.players[index];
+        if player.vitals.is_dead()
+            || player.game_mode == GameMode::Spectator
+            || !self.entities.has_arrows()
+        {
+            return;
+        }
+        let b = player.hitbox();
+        let area = Aabb {
+            min: [b.min[0] - 1.0, b.min[1] - 0.5, b.min[2] - 1.0],
+            max: [b.max[0] + 1.0, b.max[1] + 0.5, b.max[2] + 1.0],
+        };
+        let mut reachable = SmallVec::<[Slot; 4]>::new();
+        self.entities.visit_sections(&area, |slot| {
+            if slot.pool() == ARROWS {
+                let arrow = self.entities.arrow(slot);
+                if !arrow.removed
+                    && arrow.in_ground
+                    && arrow.shake == 0
+                    && intersects(&area, &arrow.hitbox())
+                {
+                    reachable.push(slot);
+                }
+            }
+        });
+        let collector = player.entity_id;
+        for slot in reachable {
+            let player = &mut self.players[index];
+            let arrow = self.entities.arrow_mut(slot);
+            match arrow.pickup {
+                Pickup::Disallowed => continue,
+                Pickup::Creative if player.game_mode != GameMode::Creative => continue,
+                Pickup::Allowed => {
+                    let leftover = player.inventory.add(arrow.stack.clone());
+                    if !leftover.is_empty() && player.game_mode != GameMode::Creative {
+                        arrow.stack = leftover;
+                        continue;
+                    }
+                }
+                Pickup::Creative => {}
+            }
+            arrow.removed = true;
+            let id = arrow.id;
+            let body = encode(&play::TakeItemEntity {
+                item_entity_id: id,
+                collector_entity_id: collector,
+                amount: 1,
+            });
+            for viewer in self.players.iter().filter(|p| p.tracking.contains(&id)) {
+                viewer.send_bytes(body.clone());
+            }
+        }
+    }
+
+    pub(super) fn sync_arrow(&mut self, slot: Slot, viewers: bool) {
+        let arrow = self.entities.arrow_mut(slot);
+        let changed = std::mem::take(&mut arrow.changed);
+        if !viewers || arrow.removed {
+            return;
+        }
+        let id = arrow.id;
+        if changed || (!arrow.in_ground && self.ticks.is_multiple_of(20)) {
+            let motion = encode(&play::SetEntityMotion {
+                entity_id: id,
+                velocity: arrow.velocity,
+            });
+            let position = position_sync(id, arrow.pos, arrow.rotation, arrow.on_ground);
+            let data = changed.then(|| metadata(arrow));
+            self.broadcast_entity(id, motion);
+            self.broadcast_entity(id, position);
+            if let Some(data) = data {
+                self.broadcast_entity(id, data);
+            }
+        }
+    }
+}
+
+pub(super) fn visible(arrow: &Arrow, player: &Player, range: f64) -> bool {
+    let [x, _, z] = arrow.pos;
+    let [px, _, pz] = player.position;
+    !arrow.removed && (x - px).abs() <= range.min(64.0) && (z - pz).abs() <= range.min(64.0)
+}
+
+pub(super) fn pairing(arrow: &Arrow) -> [Bytes; 2] {
+    let add = encode(&play::AddEntity {
+        entity_id: arrow.id,
+        uuid: Uuid::from_u128(arrow.uuid),
+        kind: i32::from(EntityTypeId::from_name(arrow::NAME).unwrap().0),
+        position: arrow.pos,
+        pitch: arrow.rotation[1],
+        yaw: arrow.rotation[0],
+        head_yaw: 0.0,
+        data: arrow.owner_id,
+        velocity: arrow.velocity,
+    });
+    [add, metadata(arrow)]
+}
+
+fn metadata(arrow: &Arrow) -> Bytes {
+    encode(&play::SetEntityData {
+        entity_id: arrow.id,
+        values: &[
+            (
+                play::ENTITY_SHARED_FLAGS,
+                EntityData::Byte(u8::from(arrow.fire > 0)),
+            ),
+            (play::ENTITY_NO_GRAVITY, EntityData::Bool(arrow.no_gravity)),
+            (
+                play::ARROW_FLAGS,
+                EntityData::Byte(u8::from(arrow.critical)),
+            ),
+            (play::ARROW_PIERCE_LEVEL, EntityData::Byte(arrow.pierce)),
+            (play::ARROW_IN_GROUND, EntityData::Bool(arrow.in_ground)),
+            (play::ARROW_EFFECT_COLOUR, EntityData::VarInt(arrow.colour)),
+        ],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrow_flags_and_embedded_state_use_vanilla_metadata_slots() {
+        let mut arrow = Arrow::new(42, [0.0; 3], [0.0; 3]);
+        arrow.id = 42;
+        arrow.critical = true;
+        arrow.in_ground = true;
+        assert_eq!(
+            &metadata(&arrow)[..],
+            &[
+                101, 42, 0, 0, 0, 5, 8, 0, 8, 0, 1, 9, 0, 0, 10, 8, 1, 11, 1, 255, 255, 255, 255,
+                15, 255
+            ]
+        );
+    }
+}

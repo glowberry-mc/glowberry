@@ -247,7 +247,7 @@ impl Game {
                     );
                     let mob = self.entities.mob_mut(slot);
                     push(&mut mob.vel, impact.impulse);
-                    mob.sync.urgent = true;
+                    mob.sync.mark_urgent();
                 }
                 _ => {}
             }

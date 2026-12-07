@@ -8,9 +8,11 @@ use patinamc_nbt::{Compound, Limits, Tag};
 use patinamc_protocol::item::ItemStack;
 
 use super::{
+    arrow::{self, Arrow, Pickup},
     item::{DroppedItem, SyncState},
     mob::{Mob, MobRegistry, RegisteredMob},
     orb::Orb,
+    projectile,
 };
 
 pub(crate) const ITEM: &str = "minecraft:item";
@@ -52,6 +54,7 @@ impl SavedFields {
 pub enum StoredEntity {
     Item(DroppedItem),
     Orb(Orb),
+    Arrow(Arrow),
     Mob(Mob),
     Raw(Arc<[u8]>),
 }
@@ -75,6 +78,12 @@ impl StoredEntity {
         match name {
             ITEM => read_item(nbt, base).map(Self::Item),
             ORB => Some(Self::Orb(read_orb(nbt, base))),
+            name if projectile::TYPES
+                .iter()
+                .any(|ty| ty.name == name && ty.pool == super::ARROWS) =>
+            {
+                Some(Self::Arrow(read_arrow(nbt, base)))
+            }
             name if name.contains(':') => {
                 let ty = mobs.get(EntityTypeId::from_name(name)?)?;
                 Some(Self::Mob(read_mob(nbt, base, ty)))
@@ -87,6 +96,7 @@ impl StoredEntity {
         match self {
             Self::Item(item) => Ok(write_item(item)),
             Self::Orb(orb) => Ok(write_orb(orb)),
+            Self::Arrow(arrow) => Ok(write_arrow(arrow)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Raw(bytes) => Ok(patinamc_nbt::read_disk_compound_slice(
                 &mut &bytes[..],
@@ -318,6 +328,124 @@ fn write_orb(orb: Orb) -> Compound {
     .with("Count", orb.count)
 }
 
+fn read_arrow(nbt: &Compound, base: Base) -> Arrow {
+    let mut arrow = Arrow::new(base.uuid, base.pos, base.velocity);
+    arrow.rotation = base.rotation;
+    arrow.on_ground = base.on_ground;
+    arrow.owner = read_uuid(nbt, "Owner").unwrap_or(0);
+    arrow.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
+    arrow.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
+    arrow.life = nbt.short("life").unwrap_or(0);
+    arrow.shake = nbt.byte("shake").unwrap_or(0) as u8;
+    arrow.in_ground = nbt.bool("inGround").unwrap_or(false);
+    arrow.base_damage = nbt
+        .double("damage")
+        .filter(|damage| damage.is_finite())
+        .unwrap_or(2.0);
+    arrow.pickup = Pickup::from_saved(nbt.byte("pickup").unwrap_or(0));
+    arrow.critical = nbt.bool("crit").unwrap_or(false);
+    arrow.pierce = nbt.byte("PierceLevel").unwrap_or(0) as u8;
+    arrow.fire = nbt.short("Fire").unwrap_or(0);
+    arrow.no_gravity = nbt.bool("NoGravity").unwrap_or(false);
+    if let Some(stack) = nbt
+        .compound("item")
+        .and_then(|stack| ItemStack::from_nbt(stack).ok())
+        && !stack.is_empty()
+    {
+        arrow.set_stack(stack);
+    }
+    arrow.weapon = nbt
+        .compound("weapon")
+        .and_then(|stack| ItemStack::from_nbt(stack).ok())
+        .unwrap_or_default();
+    arrow.last_block = nbt
+        .get("inBlockState")
+        .and_then(|state| patinamc_anvil::BlockStateEntry::from_tag(state.clone()).ok())
+        .and_then(|state| crate::world::block_state(&state).ok());
+    let mut extra = SavedFields::read(
+        nbt,
+        &[
+            "Owner",
+            "LeftOwner",
+            "HasBeenShot",
+            "life",
+            "shake",
+            "inGround",
+            "damage",
+            "pickup",
+            "crit",
+            "PierceLevel",
+            "Fire",
+            "item",
+            "weapon",
+        ],
+        None,
+    )
+    .extra;
+    if let Some(extra) = &mut extra {
+        let extra = Arc::make_mut(extra);
+        if arrow.last_block.is_some() {
+            extra.remove("inBlockState");
+        }
+        if extra.str("SoundEvent") == Some("minecraft:entity.arrow.hit") {
+            extra.remove("SoundEvent");
+        }
+    }
+    arrow.extra = extra.filter(|nbt| !nbt.is_empty());
+    arrow
+}
+
+fn write_arrow(arrow: Arrow) -> Compound {
+    let mut nbt = Base {
+        uuid: arrow.uuid,
+        pos: arrow.pos,
+        velocity: arrow.velocity,
+        rotation: arrow.rotation,
+        on_ground: arrow.on_ground,
+    }
+    .write(
+        arrow::NAME,
+        SavedFields {
+            no_gravity: arrow.no_gravity,
+            extra: arrow.extra,
+            ..SavedFields::default()
+        },
+    );
+    nbt.remove("Health");
+    nbt.insert("HasBeenShot", arrow.has_been_shot);
+    nbt.insert("life", arrow.life);
+    nbt.insert("shake", arrow.shake as i8);
+    nbt.insert("inGround", arrow.in_ground);
+    nbt.insert("damage", arrow.base_damage);
+    nbt.insert("pickup", arrow.pickup as i8);
+    nbt.insert("crit", arrow.critical);
+    nbt.insert("PierceLevel", arrow.pierce as i8);
+    nbt.insert("Fire", arrow.fire);
+    if !nbt.contains("SoundEvent") {
+        nbt.insert("SoundEvent", "minecraft:entity.arrow.hit");
+    }
+    if arrow.owner != 0 {
+        nbt.insert("Owner", uuid_words(arrow.owner));
+    }
+    if arrow.left_owner {
+        nbt.insert("LeftOwner", true);
+    }
+    if let Some(state) = arrow.last_block {
+        nbt.insert("inBlockState", crate::world::block_entry(state).into_tag());
+    }
+    for (key, stack) in [("item", arrow.stack), ("weapon", arrow.weapon)] {
+        if let Some(stack) = stack.to_nbt(|component| {
+            tracing::warn!(
+                component = component.name(),
+                "arrow component has no saved form"
+            );
+        }) {
+            nbt.insert(key, stack);
+        }
+    }
+    nbt
+}
+
 fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     let mut mob = Mob::new(ty, base.uuid, base.pos);
     mob.vel = base.velocity;
@@ -400,7 +528,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
     mob.sync.base = mob.pos;
     mob.sync.velocity = mob.vel;
-    mob.sync.on_ground = mob.on_ground;
+    mob.sync.set_on_ground(mob.on_ground);
     mob.sync.angles =
         [mob.yaw, mob.pitch, mob.head_yaw].map(patinamc_protocol::packets::play::pack_angle);
     mob
@@ -607,6 +735,7 @@ mod tests {
                         StoredEntity::Item(_) => items += 1,
                         StoredEntity::Orb(_) => orbs += 1,
                         StoredEntity::Mob(_) => mobs += 1,
+                        StoredEntity::Arrow(_) => {}
                         StoredEntity::Raw(_) => raw += 1,
                     }
                     assert_eq!(entry.into_nbt().unwrap(), nbt, "entity in chunk {x} {z}");
@@ -622,6 +751,58 @@ mod tests {
 #[cfg(test)]
 mod hostile_tests {
     use super::*;
+
+    #[test]
+    fn arrow_and_stray_round_trip_vanilla_fields() {
+        let registry = MobRegistry::vanilla();
+        let mut nbt = Compound::new()
+            .with("inGround", true)
+            .with("inBlockState", "minecraft:stone")
+            .with("life", 1199_i16)
+            .with("shake", 3_i8)
+            .with("pickup", 2_i8)
+            .with("damage", 3.5)
+            .with("Owner", vec![1_i32, 2, 3, 4])
+            .with("LeftOwner", true)
+            .with(
+                "item",
+                arrow::slowness_arrow(false, 1).to_nbt(|_| {}).unwrap(),
+            );
+        let entry = summoned(arrow::NAME, [0.0, 64.0, 0.0], 13, &mut nbt, &registry).unwrap();
+        let StoredEntity::Arrow(arrow) = &entry else {
+            panic!("arrow stayed dormant")
+        };
+        assert_eq!(arrow.colour, 9_154_528);
+        assert_eq!(arrow.pickup, Pickup::Creative);
+        let saved = entry.into_nbt().unwrap();
+        for key in [
+            "inGround",
+            "inBlockState",
+            "life",
+            "shake",
+            "pickup",
+            "damage",
+            "Owner",
+            "LeftOwner",
+        ] {
+            assert_eq!(saved.get(key), nbt.get(key), "{key}");
+        }
+        assert_eq!(saved.compound("item"), nbt.compound("item"));
+
+        let mut nbt = Compound::new().with("StrayConversionTime", 78_i32);
+        let entry = summoned(
+            "minecraft:skeleton",
+            [0.0, 64.0, 0.0],
+            15,
+            &mut nbt,
+            &registry,
+        )
+        .unwrap();
+        assert_eq!(
+            entry.into_nbt().unwrap().int("StrayConversionTime"),
+            Some(78)
+        );
+    }
 
     #[test]
     fn baby_zombie_round_trips_vanilla_conversion_and_equipment_tags() {

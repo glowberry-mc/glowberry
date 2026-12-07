@@ -6,10 +6,12 @@
 //! section by section with each section in insertion order, and network ids
 //! are handed out once and never reused.
 
+pub mod arrow;
 pub mod item;
 pub mod mob;
 pub mod orb;
 pub mod physics;
+pub mod projectile;
 pub mod saved;
 
 use std::collections::HashMap;
@@ -18,6 +20,7 @@ use patinamc_data::Aabb;
 use patinamc_protocol::item::ItemStack;
 
 use crate::{rng::Rng, world::chunk::ChunkPos};
+use arrow::Arrow;
 use item::DroppedItem;
 use mob::{Mob, MobRegistry};
 use orb::Orb;
@@ -58,7 +61,8 @@ impl Slot {
 
 pub const ITEMS: usize = 0;
 pub const ORBS: usize = 1;
-const FIRST_MOB: usize = 2;
+pub const ARROWS: usize = 2;
+const FIRST_MOB: usize = 3;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -103,6 +107,7 @@ impl<T> Pool<T> {
 pub struct Entities {
     items: Pool<DroppedItem>,
     orbs: Pool<Orb>,
+    arrows: Pool<Arrow>,
     mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
@@ -149,6 +154,31 @@ impl Entities {
         self.orbs.get_mut(slot)
     }
 
+    pub fn arrow(&self, slot: Slot) -> &Arrow {
+        debug_assert_eq!(slot.pool(), ARROWS);
+        self.arrows.get(slot)
+    }
+
+    pub fn arrow_mut(&mut self, slot: Slot) -> &mut Arrow {
+        debug_assert_eq!(slot.pool(), ARROWS);
+        self.arrows.get_mut(slot)
+    }
+
+    pub fn has_arrows(&self) -> bool {
+        self.arrows.entries.len() != self.arrows.free.len()
+    }
+
+    pub fn find_mob_by_uuid(&self, uuid: u128) -> Option<Slot> {
+        self.order
+            .iter()
+            .copied()
+            .find(|&slot| Self::is_mob(slot) && self.mob(slot).uuid.as_u128() == uuid)
+    }
+
+    pub fn is_mob(slot: Slot) -> bool {
+        slot.pool() >= FIRST_MOB
+    }
+
     pub fn mob(&self, slot: Slot) -> &Mob {
         self.mobs[slot.pool() - FIRST_MOB].get(slot)
     }
@@ -192,6 +222,12 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn add_arrow(&mut self, entity: Arrow) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.arrows.add(ARROWS, entity);
+        self.insert(slot, id, pos)
+    }
+
     pub fn add_mob(&mut self, entity: Mob, mobs: &MobRegistry) -> Slot {
         let ty = mobs.get(entity.type_id).expect("registered mob type");
         let pool = usize::from(ty.pool);
@@ -217,6 +253,10 @@ impl Entities {
                 let orb = self.orb(slot);
                 (orb.count > 0).then(|| StoredEntity::Orb(orb.clone()))
             }
+            ARROWS => {
+                let arrow = self.arrow(slot);
+                (!arrow.removed).then(|| StoredEntity::Arrow(arrow.clone()))
+            }
             _ => {
                 let mob = self.mob_mut(slot);
                 (mob.health > 0.0).then(|| StoredEntity::Mob(mob.save_snapshot()))
@@ -234,6 +274,10 @@ impl Entities {
                 let orb = self.orb(slot);
                 (orb.id, orb.uuid, orb.pos)
             }
+            ARROWS => {
+                let arrow = self.arrow(slot);
+                (arrow.id, arrow.uuid, arrow.pos)
+            }
             _ => {
                 let mob = self.mob(slot);
                 (mob.id, mob.uuid.as_u128(), mob.pos)
@@ -245,6 +289,7 @@ impl Entities {
         self.remove_where(|entities, slot| match slot.pool() {
             ITEMS => entities.item(slot).removed,
             ORBS => entities.orb(slot).count <= 0,
+            ARROWS => entities.arrow(slot).removed,
             _ => entities.mob(slot).death_ticks >= 20,
         })
     }
@@ -266,6 +311,7 @@ impl Entities {
             match slot.pool() {
                 ITEMS => self.items.remove(slot),
                 ORBS => self.orbs.remove(slot),
+                ARROWS => self.arrows.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
             gone.push(id);

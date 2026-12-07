@@ -48,6 +48,21 @@ impl Ray {
         include_sources: bool,
     ) -> Option<(BlockPos, Direction)> {
         self.trace(world, include_sources, true)
+            .map(|(pos, face, _)| (pos, face))
+    }
+
+    pub(super) fn collision(&self, world: &dyn block::Blocks) -> Option<(BlockPos, f64)> {
+        self.trace(world, false, false)
+            .map(|(pos, _, time)| (pos, time))
+    }
+
+    pub(super) fn point(&self, time: f64) -> [f64; 3] {
+        std::array::from_fn(|axis| self.origin[axis] + self.direction[axis] * time)
+    }
+
+    pub(super) fn entry(&self, bounds: &Aabb) -> Option<f64> {
+        let (time, _) = self.clip([0.0; 3], bounds)?;
+        (time > 0.0).then_some(time)
     }
 
     fn trace(
@@ -55,7 +70,7 @@ impl Ray {
         world: &dyn block::Blocks,
         include_sources: bool,
         selectable: bool,
-    ) -> Option<(BlockPos, Direction)> {
+    ) -> Option<(BlockPos, Direction, f64)> {
         let mut cell = self.origin.map(|value| value.floor() as i32);
         let mut crossings = [f64::INFINITY; 3];
         let stride = self.direction.map(|step| step.abs().recip());
@@ -110,8 +125,8 @@ impl Ray {
                     best = Some(liquid);
                 }
             }
-            if let Some((_, face)) = best {
-                return Some((pos, face));
+            if let Some((time, face)) = best {
+                return Some((pos, face, time));
             }
             // Ties advance Z, then Y, then X, as on a grid edge in vanilla.
             let axis = (0..3)

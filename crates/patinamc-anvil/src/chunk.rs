@@ -397,7 +397,7 @@ impl<T> Paletted<T> {
 }
 
 impl BlockStateEntry {
-    fn from_tag(tag: Tag) -> Result<Self> {
+    pub fn from_tag(tag: Tag) -> Result<Self> {
         let entry = match tag {
             Tag::String(name) => Self::new(name),
             Tag::Compound(state) => {
@@ -426,7 +426,7 @@ impl BlockStateEntry {
         Ok(entry)
     }
 
-    fn into_tag(self) -> Tag {
+    pub fn into_tag(self) -> Tag {
         match self.properties {
             None => Tag::String(self.name),
             Some(properties) => {
