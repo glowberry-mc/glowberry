@@ -1,0 +1,2 @@
+# Wind shifts both cave formations. Columns grow past intervening pointed dripstone.
+bedrock,deepslate*40,air*14,deepslate*30 / 2..7 -7..5 : bedrock,deepslate*44,air*15,tuff*30 / -3..1 -8..-3 : bedrock,deepslate*40,water*5,air*11,deepslate*30 / -4..-2 -2..0 : bedrock,deepslate*40,cave_air*5,pointed_dripstone,cave_air*8,deepslate*30 | 8..11 | 0 -15 0 | minecraft:dripstone_caves | {"feature":"minecraft:large_dripstone","placement":[]}

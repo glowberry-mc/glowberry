@@ -5,7 +5,7 @@ use patinamc_data::{
 use serde_json::Value;
 
 use crate::{
-    block::{Blocks, Direction, is_solid, is_water, state},
+    block::{Blocks, Direction, is_water, state},
     random::FeatureRandom,
     value::{FloatProvider, IntProvider},
 };
@@ -298,12 +298,15 @@ impl Cluster {
         }
     }
 
+        let floor = get(level, pos).block();
         let fill = |at| {
             let state = get(level, at);
             state.block() != self.stone.base.block()
                 && (is_water(state) || self.stone.replaceable.contains(state))
         };
-        fill(pos)
+        // The floor can be an ore or lava. The enclosing blocks need the configured rock or water.
+        floor != self.stone.base.block()
+            && floor != self.stone.pointed.block()
             && !is_water(get(level, add(pos, [0, 1, 0])))
             && Direction::HORIZONTAL
                 .into_iter()
@@ -407,14 +410,14 @@ impl Large {
             && lower.bluntness >= self.wind_bluntness
         {
             let speed = self.wind.sample(random);
-            let angle = f64::from(random.next_f32() * std::f32::consts::TAU);
-            wind.dx = -f64::from(speed * crate::trig::sin(angle));
-            wind.dz = f64::from(speed * crate::trig::cos(angle));
+            let angle = f64::from(random.next_f32() * std::f32::consts::PI);
+            wind.dx = -f64::from(speed * crate::trig::cos(angle));
+            wind.dz = -f64::from(speed * crate::trig::sin(angle));
         }
         let upper = upper.anchor_in(level, wind);
         let lower = lower.anchor_in(level, wind);
         for formation in [upper, lower].into_iter().flatten() {
-            formation.place(level, random, wind);
+            formation.place(level, random, wind, &self.replaceable);
         }
         true
     }
@@ -538,7 +541,7 @@ impl Formation {
                     if hollow(block) || block.block() == LAVA.block() {
                         set(level, at, DRIPSTONE_BLOCK);
                         entered_cave = true;
-                    } else if entered_cave && is_solid(block) {
+                    } else if entered_cave && rock.contains(block) {
                         break;
                     }
                 }
