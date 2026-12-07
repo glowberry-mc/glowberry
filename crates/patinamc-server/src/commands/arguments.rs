@@ -1124,6 +1124,15 @@ fn parse_snbt(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
     }
 }
 
+pub(super) fn parse_compound(reader: &mut Cursor<'_>) -> Result<Compound, CommandError> {
+    if reader.peek() != Some('{') {
+        return Err(reader.error("parsing.expected.compound"));
+    }
+    Ok(parse_snbt_compound(reader)?
+        .into_compound()
+        .expect("parsed compound"))
+}
+
 fn parse_snbt_compound(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
     reader.eat('{');
     let mut compound = Compound::new();
@@ -1133,21 +1142,11 @@ fn parse_snbt_compound(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
     }
     loop {
         reader.skip_whitespace();
-        let key = if matches!(reader.peek(), Some('"' | '\'')) {
-            reader.string()?
-        } else {
-            let start = reader.pos;
-            while reader.peek().is_some_and(|ch| {
-                ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '+' | ':')
-            }) {
-                reader.read();
-            }
-            let k = &reader.input[start..reader.pos];
-            if k.is_empty() {
-                return Err(reader.error("parsing.expected.key"));
-            }
-            k.to_owned()
-        };
+        let start = reader.pos;
+        let key = reader.string()?;
+        if reader.pos == start {
+            return Err(reader.error("parsing.expected.key"));
+        }
         reader.skip_whitespace();
         if !reader.eat(':') {
             return Err(reader.error("parsing.expected.colon"));
@@ -1312,6 +1311,21 @@ fn parse_snbt_scalar(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summon_snbt_accepts_unquoted_keys_and_nested_compounds() {
+        let mut input = Cursor::new(
+            r#"{Health:7.5f,NoAI:1b,Item:{id:"minecraft:egg",count:2}}"#,
+            0,
+        );
+        let tag = parse_compound(&mut input).unwrap_or_else(|e| panic!("{}", e.key));
+        assert_eq!(tag.float("Health"), Some(7.5));
+        assert_eq!(tag.bool("NoAI"), Some(true));
+        let item = tag.compound("Item").unwrap();
+        assert_eq!(item.str("id"), Some("minecraft:egg"));
+        assert_eq!(item.int("count"), Some(2));
+        assert_eq!(input.rest(), "");
+    }
 
     #[test]
     fn vec3_matches_vanilla_coordinate_reader() {

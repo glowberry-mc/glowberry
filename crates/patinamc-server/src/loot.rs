@@ -493,6 +493,68 @@ fn int<R: LootRandom>(number: LootNumber, rng: &mut R) -> i64 {
     }
 }
 
+/// The four farm animal entity tables. Each entry is an independent pool
+/// with one roll, using the same count ranges as the generated vanilla data.
+pub fn farm_drops(
+    mob: &crate::entity::mob::Mob,
+    looting: u8,
+    rng: &mut Rng,
+) -> impl Iterator<Item = ItemStack> + use<> {
+    use crate::entity::mob::MobKind;
+
+    let (raw, cooked, meat_max, byproduct) = match mob.kind {
+        MobKind::Pig => ("porkchop", "cooked_porkchop", 3, None),
+        MobKind::Cow => ("beef", "cooked_beef", 3, Some("leather")),
+        MobKind::Sheep => ("mutton", "cooked_mutton", 2, None),
+        MobKind::Chicken => ("chicken", "cooked_chicken", 1, Some("feather")),
+    };
+    let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
+    let other = byproduct.map(|item| {
+        let count = rng.below(3) as i32 + bonus(rng);
+        farm_stack(item, count)
+    });
+    let meat = (mob.age >= 0).then(|| {
+        let count = rng.between(1, meat_max) as i32 + bonus(rng);
+        farm_stack(if mob.fire > 0 { cooked } else { raw }, count)
+    });
+    let wool = (mob.kind == MobKind::Sheep && mob.wool & 16 == 0).then(|| sheep_wool(mob.wool, 1));
+    [
+        other.filter(|_| mob.age >= 0),
+        meat,
+        wool.filter(|_| mob.age >= 0),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|stack| !stack.is_empty())
+}
+
+pub fn farm_stack(path: &str, count: i32) -> ItemStack {
+    let id = ItemId::from_name(&format!("minecraft:{path}")).expect("vanilla farm drop");
+    ItemStack::new(id, count, None)
+}
+
+pub fn sheep_wool(colour: u8, count: i32) -> ItemStack {
+    let colours = [
+        "white_wool",
+        "orange_wool",
+        "magenta_wool",
+        "light_blue_wool",
+        "yellow_wool",
+        "lime_wool",
+        "pink_wool",
+        "gray_wool",
+        "light_gray_wool",
+        "cyan_wool",
+        "purple_wool",
+        "blue_wool",
+        "brown_wool",
+        "green_wool",
+        "red_wool",
+        "black_wool",
+    ];
+    farm_stack(colours[usize::from(colour & 15)], count)
+}
+
 #[cfg(test)]
 mod tests {
     use patinamc_data::BlockId;
@@ -643,5 +705,38 @@ mod tests {
             let n = drops(block("minecraft:glowstone"), &fortune, &mut rng)[0].1;
             assert!((2..=4).contains(&n), "{n}");
         }
+    }
+}
+
+#[cfg(test)]
+mod farm_tests {
+    use super::*;
+    use crate::entity::mob::{Mob, MobKind};
+
+    #[test]
+    fn farm_drops_match_vanilla_pool_bounds() {
+        let mut rng = Rng::seeded(42);
+        let mut pig = Mob::new(MobKind::Pig, 1, [0.0; 3]);
+        pig.fire = 20;
+        let mut counts = [false; 4];
+        for _ in 0..100 {
+            let drops: Vec<_> = farm_drops(&pig, 0, &mut rng).collect();
+            assert_eq!(drops.len(), 1);
+            assert_eq!(drops[0].item().name(), "minecraft:cooked_porkchop");
+            let count = drops[0].count() as usize;
+            assert!((1..=3).contains(&count));
+            counts[count] = true;
+        }
+        assert_eq!(counts, [false, true, true, true]);
+
+        let mut sheep = Mob::new(MobKind::Sheep, 2, [0.0; 3]);
+        sheep.wool = 14;
+        let drops: Vec<_> = farm_drops(&sheep, 0, &mut rng).collect();
+        assert_eq!(drops[1].item().name(), "minecraft:red_wool");
+        assert_eq!(drops[1].count(), 1);
+        sheep.wool |= 16;
+        assert_eq!(farm_drops(&sheep, 0, &mut rng).count(), 1);
+        sheep.age = -1;
+        assert_eq!(farm_drops(&sheep, 0, &mut rng).count(), 0);
     }
 }

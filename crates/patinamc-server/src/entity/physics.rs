@@ -4,6 +4,7 @@
 
 use patinamc_data::{Aabb, BlockState};
 use patinamc_protocol::packets::block::BlockPos;
+use smallvec::SmallVec;
 
 use crate::world::chunk::ChunkPos;
 
@@ -76,11 +77,11 @@ impl Moved {
 }
 
 /// Every block collision box touching `area`, in world coordinates.
-fn colliders(terrain: &dyn Terrain, area: &Aabb) -> Vec<Aabb> {
+fn colliders(terrain: &dyn Terrain, area: &Aabb) -> SmallVec<[Aabb; 8]> {
     let lo = area.min.map(|v| (v - EPSILON).floor() as i32);
     // Fences and walls stick up past their block, so look one lower.
     let hi = area.max.map(|v| (v + EPSILON).floor() as i32);
-    let mut boxes = Vec::new();
+    let mut boxes = SmallVec::new();
     for x in lo[0]..=hi[0] {
         for z in lo[2]..=hi[2] {
             for y in lo[1] - 1..=hi[1] {
@@ -160,6 +161,23 @@ pub fn collide(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3]) -> Moved {
         delta: done,
         collided: std::array::from_fn(|i| done[i] != delta[i]),
     }
+}
+
+/// Try a small step, clipping up before moving sideways, then settling down.
+pub fn step_up(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3], height: f64) -> Moved {
+    let mut raised = collide(terrain, bbox, [delta[0], height, delta[2]]);
+    let stepped = Aabb {
+        min: std::array::from_fn(|i| bbox.min[i] + raised.delta[i]),
+        max: std::array::from_fn(|i| bbox.max[i] + raised.delta[i]),
+    };
+    let down = collide(
+        terrain,
+        &stepped,
+        [0.0, delta[1].min(0.0) - raised.delta[1], 0.0],
+    );
+    raised.delta[1] += down.delta[1];
+    raised.collided[1] = down.collided[1];
+    raised
 }
 
 /// Whether any block collision box overlaps `bbox`.

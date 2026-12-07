@@ -465,6 +465,20 @@ impl Game {
         if state.block().data().destroy_speed == 0.0 || data.damage_per_block == 0 {
             return;
         }
+        self.damage_held_item(index, false, data.damage_per_block);
+    }
+
+    pub(super) fn damage_held_item(&mut self, index: usize, off_hand: bool, cost: u16) {
+        let player = &self.players[index];
+        if cost == 0 || player.game_mode == GameMode::Creative {
+            return;
+        }
+        let slot = if off_hand {
+            crate::inventory::OFF_HAND
+        } else {
+            36 + player.inventory.selected()
+        };
+        let tool = player.inventory.slot(slot).clone();
         let Some(max) = tool.integer_component(
             "minecraft:max_damage",
             tool.item().max_damage().map(i32::from),
@@ -477,7 +491,7 @@ impl Game {
         // Unbreaking spares each point with chance level / (level + 1).
         let unbreaking = u32::from(enchantment_level(&tool, "minecraft:unbreaking"));
         let mut amount = 0;
-        for _ in 0..data.damage_per_block {
+        for _ in 0..cost {
             if unbreaking == 0 || self.rng.below(unbreaking + 1) == 0 {
                 amount += 1;
             }
@@ -491,17 +505,17 @@ impl Game {
             + amount;
         let player = &mut self.players[index];
         if damage >= max {
-            player.inventory.set_main_hand(ItemStack::EMPTY);
+            player.inventory.set_slot(slot, ItemStack::EMPTY);
             // The break animation and sound, for everyone who can see them.
             let entity_id = player.entity_id;
             let body = encode(&play::EntityEvent {
                 entity_id,
-                event: 47,
+                event: if off_hand { 48 } else { 47 },
             });
             self.players.iter().for_each(|p| p.send_bytes(body.clone()));
         } else if let Some(kind) = ComponentType::from_name("minecraft:damage") {
             let worn = tool.with_component(kind, Some(Component::Integer(damage)));
-            player.inventory.set_main_hand(worn);
+            player.inventory.set_slot(slot, worn);
         }
     }
 

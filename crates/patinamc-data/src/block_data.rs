@@ -86,6 +86,21 @@ impl ItemId {
         self.data().max_stack_size
     }
 
+    /// Attack attributes with this item in the main hand.
+    pub fn melee(self) -> MeleeData {
+        ITEM_MELEE
+            .binary_search_by_key(&self.0, |&(id, _)| id)
+            .map_or(
+                MeleeData {
+                    damage: 1.0,
+                    speed: 4.0,
+                    durability: 0,
+                    piercing: false,
+                },
+                |index| ITEM_MELEE[index].1,
+            )
+    }
+
     /// Maximum durability from the default `max_damage` component, if any.
     pub fn max_damage(self) -> Option<u16> {
         self.data().max_damage()
@@ -186,6 +201,14 @@ impl BlockData {
     pub fn sound_group(&self) -> &'static SoundGroup {
         self.sound_group.group()
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MeleeData {
+    pub damage: f64,
+    pub speed: f64,
+    pub durability: u8,
+    pub piercing: bool,
 }
 
 #[derive(Debug)]

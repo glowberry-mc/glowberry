@@ -2,8 +2,6 @@
 //! players about them. Each update is encoded once and cloned to every
 //! viewer.
 
-use std::collections::HashSet;
-
 use bytes::Bytes;
 use patinamc_data::Aabb;
 use patinamc_protocol::{
@@ -16,7 +14,7 @@ use uuid::Uuid;
 use super::Game;
 use crate::{
     entity::{
-        Slot,
+        Entities, ITEMS, ORBS, Slot,
         item::{DroppedItem, SyncState, THROWN_DELAY},
     },
     world::chunk::ChunkPos,
@@ -108,88 +106,69 @@ impl Game {
         }
     }
 
-    /// Ticks every item, then brings each player's view of them up to date.
-    pub(super) fn tick_items(&mut self) {
-        self.entities.tick(&self.world, &mut self.rng);
-    }
-
-    /// Who sees which item, then each item's changes to its viewers, then
-    /// removals.
-    pub(super) fn sync_items(&mut self) {
-        // Players start and stop seeing items.
-        for index in 0..self.players.len() {
-            let player = &self.players[index];
-            let range = TRACKING_RANGE.min(f64::from((player.view.radius - 1) * 16));
-            let [px, _, pz] = player.position;
-            let visible: Vec<(i32, Slot)> = self
-                .entities
-                .slots()
-                .filter(|&slot| {
-                    let item = self.entities.item(slot);
-                    let (dx, dz) = (item.pos[0] - px, item.pos[2] - pz);
-                    !item.removed
-                        && dx * dx + dz * dz <= range * range
-                        && player
-                            .chunks
-                            .sent
-                            .contains(&ChunkPos::containing(item.pos[0], item.pos[2]))
-                })
-                .map(|slot| (self.entities.item(slot).id, slot))
-                .collect();
-            let orbs: Vec<_> = self.orbs.iter().filter(|orb| orb.visible(player)).collect();
-            let ids: HashSet<i32> = visible
-                .iter()
-                .map(|&(id, _)| id)
-                .chain(orbs.iter().map(|orb| orb.id()))
-                .collect();
-            let player = &mut self.players[index];
-            let gone: Vec<i32> = player
-                .tracking
-                .iter()
-                .copied()
-                .filter(|id| !ids.contains(id))
-                .collect();
+    /// Pair newly visible entities once, then broadcast their changes.
+    pub(super) fn sync_entities(&mut self) {
+        for player in &mut self.players {
+            let mut gone = Vec::new();
+            let entities = &self.entities;
+            let player_view = &*player;
+            for &id in &player_view.tracking {
+                if !entities
+                    .by_id(id)
+                    .is_some_and(|slot| visible(entities, slot, player_view))
+                {
+                    gone.push(id);
+                }
+            }
             if !gone.is_empty() {
                 for id in &gone {
                     player.tracking.remove(id);
                 }
                 player.send(&play::RemoveEntities(&gone));
             }
-            for (id, slot) in visible {
-                if player.tracking.insert(id) {
-                    for body in pairing(self.entities.item(slot), self.item_entity_type) {
-                        player.send_bytes(body);
-                    }
-                }
-            }
-            for orb in orbs {
-                if player.tracking.insert(orb.id()) {
-                    for packet in orb.pairing(self.orb_entity_type) {
-                        player.send_bytes(packet);
-                    }
-                }
-            }
         }
 
-        // Then what changed, once per item, to everyone who sees it.
-        let slots: Vec<_> = self.entities.slots().collect();
-        for slot in slots {
-            let item = self.entities.item_mut(slot);
-            let bodies = changes(item);
-            if bodies.is_empty() {
-                continue;
+        for index in 0..self.entities.len() {
+            let slot = self.entities.at(index);
+            let (id, _, _) = self.entities.identity(slot);
+            let mut pairing_packets = None;
+            let entities = &self.entities;
+            let mut has_viewers = false;
+            for player in &mut self.players {
+                if player.tracking.contains(&id) {
+                    has_viewers = true;
+                } else if visible(entities, slot, player) {
+                    has_viewers = true;
+                    player.tracking.insert(id);
+                    let packets = pairing_packets.get_or_insert_with(|| match slot.pool() {
+                        ITEMS => pairing(entities.item(slot), self.item_entity_type),
+                        ORBS => entities.orb(slot).pairing(self.orb_entity_type),
+                        _ => super::mobs::pairing(entities.mob(slot)),
+                    });
+                    for packet in packets {
+                        player.send_bytes(packet.clone());
+                    }
+                }
             }
-            let id = item.id;
-            for viewer in self.players.iter().filter(|p| p.tracking.contains(&id)) {
-                bodies
-                    .iter()
-                    .for_each(|body| viewer.send_bytes(body.clone()));
+            match slot.pool() {
+                ITEMS => {
+                    for body in changes(self.entities.item_mut(slot)) {
+                        self.broadcast_entity(id, body);
+                    }
+                }
+                ORBS => {}
+                _ => self.sync_mob(slot, has_viewers),
             }
         }
     }
 
-    /// Takes removed items out of the world and off every screen.
-    pub(super) fn sweep_items(&mut self) {
+    pub(super) fn broadcast_entity(&self, id: i32, body: Bytes) {
+        for viewer in self.players.iter().filter(|p| p.tracking.contains(&id)) {
+            viewer.send_bytes(body.clone());
+        }
+    }
+
+    pub(super) fn sweep_entities(&mut self) {
         let gone = self.entities.sweep();
         self.untrack_entities(&gone);
     }
@@ -208,6 +187,23 @@ impl Game {
                 player.send(&play::RemoveEntities(&seen));
             }
         }
+    }
+}
+
+fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
+    let range = f64::from((player.view.radius - 1) * 16);
+    let (_, _, [x, _, z]) = entities.identity(slot);
+    if !player.chunks.sent.contains(&ChunkPos::containing(x, z)) {
+        return false;
+    }
+    match slot.pool() {
+        ITEMS => {
+            let [px, _, pz] = player.position;
+            !entities.item(slot).removed
+                && (x - px).powi(2) + (z - pz).powi(2) <= range.min(TRACKING_RANGE).powi(2)
+        }
+        ORBS => entities.orb(slot).count > 0 && entities.orb(slot).visible(player),
+        _ => entities.mob(slot).visible_from(player.position, range),
     }
 }
 

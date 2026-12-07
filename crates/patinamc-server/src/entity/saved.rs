@@ -8,6 +8,7 @@ use patinamc_protocol::item::ItemStack;
 
 use super::{
     item::{DroppedItem, SyncState},
+    mob::{Mob, MobKind},
     orb::Orb,
 };
 
@@ -34,6 +35,7 @@ impl Default for SavedFields {
 pub enum StoredEntity {
     Item(DroppedItem),
     Orb(Orb),
+    Mob(Mob),
     Raw(Arc<[u8]>),
 }
 
@@ -41,8 +43,7 @@ impl StoredEntity {
     pub fn read(nbt: Compound) -> patinamc_anvil::Result<Self> {
         // Until we simulate riding, keep these roots and their passengers intact.
         let kind = nbt.str("id");
-        if matches!(kind, Some(ITEM | ORB))
-            && !nbt.contains("Passengers")
+        if !nbt.contains("Passengers")
             && let Some(base) = Base::read(&nbt)
         {
             match kind {
@@ -52,7 +53,12 @@ impl StoredEntity {
                     }
                 }
                 Some(ORB) => return Ok(Self::Orb(read_orb(&nbt, base))),
-                _ => {}
+                Some(name) => {
+                    if let Some(kind) = MobKind::from_name(name) {
+                        return Ok(Self::Mob(read_mob(&nbt, base, kind)));
+                    }
+                }
+                None => {}
             }
         }
         let encoded = patinamc_nbt::to_disk_bytes("", &Tag::compound(nbt))?;
@@ -63,11 +69,31 @@ impl StoredEntity {
         match self {
             Self::Item(item) => Ok(write_item(item)),
             Self::Orb(orb) => Ok(write_orb(orb)),
+            Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Raw(bytes) => Ok(patinamc_nbt::read_disk_compound_slice(
                 &mut &bytes[..],
                 Limits::unlimited(),
             )?),
         }
+    }
+}
+
+/// Package command input into the same format as a loaded entity. The
+/// command's type and resolved position take precedence over its NBT.
+pub fn summoned(kind: &str, pos: [f64; 3], uuid: u128, mut nbt: Compound) -> Option<StoredEntity> {
+    let uuid = read_uuid(&nbt, "UUID").unwrap_or(uuid);
+    nbt.insert("UUID", uuid_words(uuid));
+    nbt.insert("id", kind);
+    nbt.insert("Pos", pos.map(Tag::Double).to_vec());
+    if !nbt.contains("Motion") {
+        nbt.insert("Motion", vec![Tag::Double(0.0); 3]);
+    }
+    if !nbt.contains("Rotation") {
+        nbt.insert("Rotation", vec![Tag::Float(0.0); 2]);
+    }
+    match StoredEntity::read(nbt).ok()? {
+        StoredEntity::Raw(_) => None,
+        stored => Some(stored),
     }
 }
 
@@ -92,9 +118,10 @@ impl Base {
                 0.0
             }
         });
-        let &[Tag::Float(yaw), Tag::Float(pitch)] = nbt.list("Rotation")? else {
+        let [yaw, pitch] = nbt.list("Rotation")? else {
             return None;
         };
+        let (yaw, pitch) = (yaw.as_float()?, pitch.as_float()?);
         if !yaw.is_finite() || !pitch.is_finite() {
             return None;
         }
@@ -270,9 +297,196 @@ fn write_orb(orb: Orb) -> Compound {
     .with("Count", orb.count)
 }
 
+fn read_mob(nbt: &Compound, base: Base, kind: MobKind) -> Mob {
+    let mut mob = Mob::new(kind, base.uuid, base.pos);
+    mob.vel = base.velocity;
+    [mob.yaw, mob.pitch] = base.rotation;
+    mob.head_yaw = mob.yaw;
+    mob.on_ground = base.on_ground;
+    mob.max_health = nbt
+        .list("attributes")
+        .into_iter()
+        .flatten()
+        .filter_map(Tag::as_compound)
+        .find(|entry| entry.str("id") == Some("minecraft:max_health"))
+        .and_then(|entry| entry.double("base"))
+        .filter(|value| value.is_finite())
+        .map_or(mob.max_health, |value| value.clamp(1.0, 1024.0) as f32);
+    mob.health = nbt
+        .float("Health")
+        .filter(|value| value.is_finite())
+        .unwrap_or(mob.max_health)
+        .clamp(0.0, mob.max_health);
+    mob.hurt_ticks = nbt.short("HurtTime").unwrap_or(0).clamp(0, 10) as u8;
+    mob.death_ticks = nbt.short("DeathTime").unwrap_or(0).clamp(0, 20) as u8;
+    mob.air = nbt.short("Air").unwrap_or(300);
+    mob.fall = nbt
+        .double("fall_distance")
+        .filter(|n| n.is_finite())
+        .unwrap_or(0.0);
+    mob.fire = nbt.short("Fire").unwrap_or(0);
+    mob.invulnerable = nbt.bool("Invulnerable").unwrap_or(false);
+    mob.no_gravity = nbt.bool("NoGravity").unwrap_or(false);
+    mob.no_ai = nbt.bool("NoAI").unwrap_or(false);
+    mob.silent = nbt.bool("Silent").unwrap_or(false);
+    mob.age_locked = nbt.bool("AgeLocked").unwrap_or(false);
+    mob.age = nbt.int("Age").unwrap_or(0);
+    if kind == MobKind::Sheep {
+        mob.wool = (nbt.byte("Color").unwrap_or(0) as u8 & 15)
+            | (u8::from(nbt.bool("Sheared").unwrap_or(false)) << 4);
+    }
+    if kind == MobKind::Chicken {
+        mob.egg_timer = nbt.int("EggLayTime").unwrap_or(mob.egg_timer);
+        mob.jockey = nbt.bool("IsChickenJockey").unwrap_or(false);
+    }
+    let defaults = mob_defaults();
+    let mut extra = Compound::new();
+    for (key, value) in nbt.iter() {
+        let handled = match key {
+            "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
+            | "DeathTime" | "Air" | "fall_distance" | "Fire" | "Invulnerable" | "NoGravity"
+            | "NoAI" | "Silent" | "Age" | "AgeLocked" => true,
+            "Color" | "Sheared" => kind == MobKind::Sheep,
+            "EggLayTime" | "IsChickenJockey" => kind == MobKind::Chicken,
+            "variant" | "sound_variant" => {
+                let sound = key == "sound_variant";
+                value
+                    .as_str()
+                    .and_then(|name| kind.variant_id(name, sound))
+                    .is_some_and(|id| {
+                        if sound {
+                            mob.voice = id;
+                        } else {
+                            mob.variant = id;
+                        }
+                        true
+                    })
+            }
+            "attributes" => {
+                mob.follow_bonus = follow_bonus(value);
+                mob.follow_bonus.is_some() || defaults.get(key) == Some(value)
+            }
+            _ => defaults.get(key) == Some(value),
+        };
+        if !handled {
+            extra.insert(key, value.clone());
+        }
+    }
+    mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
+    mob.sync.base = mob.pos;
+    mob.sync.velocity = mob.vel;
+    mob.sync.on_ground = mob.on_ground;
+    mob.sync.angles =
+        [mob.yaw, mob.pitch, mob.head_yaw].map(patinamc_protocol::packets::play::pack_angle);
+    mob
+}
+
+fn write_mob(mob: Mob) -> Compound {
+    let mut nbt = Base {
+        uuid: mob.uuid,
+        pos: mob.pos,
+        velocity: mob.vel,
+        rotation: [mob.yaw, mob.pitch],
+        on_ground: mob.on_ground,
+    }
+    .write(mob.kind.definition().name, SavedFields::default());
+    for (key, value) in mob_defaults().iter() {
+        nbt.insert(key, value.clone());
+    }
+    nbt.insert("fall_distance", mob.fall);
+    nbt.insert("Fire", mob.fire);
+    nbt.insert("Air", mob.air);
+    nbt.insert("Invulnerable", mob.invulnerable);
+    nbt.insert("Health", mob.health);
+    nbt.insert("HurtTime", i16::from(mob.hurt_ticks));
+    nbt.insert("DeathTime", i16::from(mob.death_ticks));
+    nbt.insert("Age", mob.age);
+    nbt.insert("AgeLocked", mob.age_locked);
+    for (key, value) in [
+        ("NoAI", mob.no_ai),
+        ("NoGravity", mob.no_gravity),
+        ("Silent", mob.silent),
+    ] {
+        if value {
+            nbt.insert(key, value);
+        }
+    }
+    if mob.kind == MobKind::Sheep {
+        nbt.insert("Color", (mob.wool & 15) as i8);
+        nbt.insert("Sheared", mob.wool & 16 != 0);
+    }
+    if mob.kind == MobKind::Chicken {
+        nbt.insert("EggLayTime", mob.egg_timer);
+        nbt.insert("IsChickenJockey", mob.jockey);
+    }
+    if let Some(bonus) = mob.follow_bonus {
+        nbt.insert("attributes", follow_attribute(bonus));
+    }
+    if let Some(variant) = mob.kind.variant_name(mob.variant, false) {
+        nbt.insert("variant", variant);
+    }
+    if let Some(voice) = mob.kind.variant_name(mob.voice, true) {
+        nbt.insert("sound_variant", voice);
+    }
+    if let Some(extra) = mob.extra {
+        for (key, value) in extra.iter() {
+            nbt.insert(key, value.clone());
+        }
+    }
+    nbt
+}
+
+fn mob_defaults() -> &'static Compound {
+    static DEFAULTS: std::sync::LazyLock<Compound> = std::sync::LazyLock::new(|| {
+        Compound::new()
+            .with("Brain", Compound::new().with("memories", Compound::new()))
+            .with("attributes", Vec::<Tag>::new())
+            .with("FallFlying", false)
+            .with("ForcedAge", 0_i32)
+            .with("InLove", 0_i32)
+            .with("AbsorptionAmount", 0.0_f32)
+            .with("current_impulse_context_reset_grace_time", 0_i32)
+            .with("PersistenceRequired", false)
+            .with("CanPickUpLoot", false)
+            .with("LeftHanded", false)
+            .with("PortalCooldown", 0_i32)
+    });
+    &DEFAULTS
+}
+
+/// The usual vanilla spawn bonus fits in the mob. Other attribute layouts
+/// stay in the saved extras, including modded attributes we don't simulate.
+fn follow_bonus(value: &Tag) -> Option<f64> {
+    let [attribute] = value.as_list()? else {
+        return None;
+    };
+    let [modifier] = attribute.as_compound()?.list("modifiers")? else {
+        return None;
+    };
+    let amount = modifier.as_compound()?.double("amount")?;
+    (*value == follow_attribute(amount)).then_some(amount)
+}
+
+fn follow_attribute(amount: f64) -> Tag {
+    Tag::list(vec![Tag::compound(
+        Compound::new()
+            .with("id", "minecraft:follow_range")
+            .with("base", 16.0_f64)
+            .with(
+                "modifiers",
+                vec![Tag::compound(
+                    Compound::new()
+                        .with("id", "minecraft:random_spawn_bonus")
+                        .with("amount", amount)
+                        .with("operation", "add_multiplied_base"),
+                )],
+            ),
+    )])
+}
+
 fn doubles(nbt: &Compound, key: &str) -> Option<[f64; 3]> {
     match nbt.list(key)? {
-        [Tag::Double(x), Tag::Double(y), Tag::Double(z)] => Some([*x, *y, *z]),
+        [x, y, z] => Some([x.as_double()?, y.as_double()?, z.as_double()?]),
         _ => None,
     }
 }
@@ -309,7 +523,7 @@ mod tests {
             eprintln!("no entity regions in {}, skipping", dir.display());
             return;
         }
-        let (mut items, mut orbs, mut raw) = (0, 0, 0);
+        let (mut items, mut orbs, mut mobs, mut raw) = (0, 0, 0, 0);
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|e| e != "mca") {
@@ -329,15 +543,26 @@ mod tests {
                 };
                 for nbt in EntityChunk::from_bytes(&bytes).unwrap().entities {
                     let entry = StoredEntity::read(nbt.clone()).unwrap();
+                    if nbt.str("id").and_then(MobKind::from_name).is_some()
+                        && !nbt.contains("Passengers")
+                    {
+                        assert!(
+                            matches!(entry, StoredEntity::Mob(_)),
+                            "farm animal in chunk {x} {z} stayed dormant"
+                        );
+                    }
                     match &entry {
                         StoredEntity::Item(_) => items += 1,
                         StoredEntity::Orb(_) => orbs += 1,
+                        StoredEntity::Mob(_) => mobs += 1,
                         StoredEntity::Raw(_) => raw += 1,
                     }
                     assert_eq!(entry.into_nbt().unwrap(), nbt, "entity in chunk {x} {z}");
                 }
             }
         }
-        eprintln!("{items} items, {orbs} orbs and {raw} dormant roots matched vanilla NBT");
+        eprintln!(
+            "{items} items, {orbs} orbs, {mobs} mobs and {raw} dormant roots matched vanilla NBT"
+        );
     }
 }

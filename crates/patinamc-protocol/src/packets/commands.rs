@@ -22,6 +22,8 @@ pub enum CommandArgument {
     Message,
     Particle,
     Rotation,
+    Resource(&'static str),
+    NbtCompound,
     EntityAnchor,
     Time { min: i32 },
     GameMode,
@@ -45,6 +47,8 @@ impl CommandArgument {
             Self::Message => "minecraft:message",
             Self::Particle => "minecraft:particle",
             Self::Rotation => "minecraft:rotation",
+            Self::Resource(_) => "minecraft:resource",
+            Self::NbtCompound => "minecraft:nbt_compound_tag",
             Self::EntityAnchor => "minecraft:entity_anchor",
             Self::Time { .. } => "minecraft:time",
             Self::GameMode => "minecraft:gamemode",
@@ -82,6 +86,7 @@ impl CommandArgument {
                 out.put_u8(u8::from(single) | (u8::from(players_only) << 1));
             }
             Self::Time { min } => out.put_i32(min),
+            Self::Resource(registry) => out.put_string(registry),
             _ => {}
         }
     }

@@ -252,12 +252,16 @@ pub fn generate(
         ).unwrap();
     }
     let mut tools = ToolTables::default();
+    let mut melee = Vec::new();
     out.push_str("];\nstatic ITEM_DATA: &[ItemData] = &[\n");
     for (id, item) in data.items.iter().enumerate() {
         assert_eq!(usize::from(item.id), id);
         assert_eq!(items[&item.name]["protocol_id"], id);
         assert!(item.block == -1 || (0..data.blocks.len() as i32).contains(&item.block));
         let defaults = item_defaults(components_dir, &item.name, blocks, block_tags, &mut tools);
+        if defaults.melee != (1.0, 4.0, 0, false) {
+            melee.push((id, defaults.melee));
+        }
         writeln!(
             out,
             "ItemData {{ block: {}, max_damage: {}, max_stack_size: {}, equipment_slot: {}, creative_breaking: {}, tool: {} }},",
@@ -269,6 +273,11 @@ pub fn generate(
             defaults.tool,
         )
         .unwrap();
+    }
+    out.push_str("];\n");
+    out.push_str("static ITEM_MELEE: &[(u16, MeleeData)] = &[\n");
+    for (id, (damage, speed, durability, piercing)) in melee {
+        writeln!(out, "({id}, MeleeData {{ damage: {damage:?}, speed: {speed:?}, durability: {durability}, piercing: {piercing} }}),").unwrap();
     }
     out.push_str("];\n");
     tools.write(&mut out);
@@ -373,6 +382,7 @@ struct ItemDefaults {
     creative_breaking: bool,
     max_damage: u16,
     tool: u8,
+    melee: (f64, f64, u8, bool),
 }
 
 /// The default components the server needs to judge inventory clicks,
@@ -469,11 +479,36 @@ fn item_defaults(
         }
         tool = tools.push_tool(rules, default_mining_speed, damage_per_block);
     }
+    let (mut damage, mut speed) = (1.0, 4.0);
+    for modifier in components["minecraft:attribute_modifiers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let value = match modifier["type"].as_str() {
+            Some("minecraft:attack_damage") => &mut damage,
+            Some("minecraft:attack_speed") => &mut speed,
+            _ => continue,
+        };
+        assert_eq!(modifier["slot"], "mainhand");
+        assert_eq!(modifier["operation"], "add_value");
+        *value += modifier["amount"].as_f64().unwrap();
+    }
+    let durability = components.get("minecraft:weapon").map_or(0, |weapon| {
+        weapon["item_damage_per_attack"].as_u64().unwrap_or(1) as u8
+    });
+    let melee = (
+        damage,
+        speed,
+        durability,
+        components.get("minecraft:piercing_weapon").is_some(),
+    );
     ItemDefaults {
         equipment_slot,
         creative_breaking,
         max_damage,
         tool,
+        melee,
     }
 }
 

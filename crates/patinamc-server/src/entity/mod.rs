@@ -7,6 +7,7 @@
 //! are handed out once and never reused.
 
 pub mod item;
+pub mod mob;
 pub mod orb;
 pub mod physics;
 pub mod saved;
@@ -18,7 +19,10 @@ use patinamc_protocol::item::ItemStack;
 
 use crate::{rng::Rng, world::chunk::ChunkPos};
 use item::DroppedItem;
+use mob::{Mob, MobKind};
+use orb::Orb;
 use physics::Terrain;
+use saved::StoredEntity;
 
 /// A 16 block cube of the world, packed for use as a key.
 type SectionKey = u64;
@@ -29,20 +33,76 @@ fn section_of(pos: [f64; 3]) -> SectionKey {
     ((x as u64 & 0x3F_FFFF) << 42) | ((z as u64 & 0x3F_FFFF) << 20) | (y as u64 & 0xF_FFFF)
 }
 
-/// Where an entity lives in its pool.
+/// Pool and index are packed into four bytes in the tick and section lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot(u32);
 
+impl Slot {
+    fn new(pool: usize, index: usize) -> Self {
+        assert!(index < 1 << 24);
+        Self(((pool as u32) << 24) | index as u32)
+    }
+
+    pub fn pool(self) -> usize {
+        (self.0 >> 24) as usize
+    }
+
+    fn index(self) -> usize {
+        (self.0 & 0xff_ffff) as usize
+    }
+}
+
+pub const ITEMS: usize = 0;
+pub const ORBS: usize = 1;
+const FIRST_MOB: usize = 2;
+
+struct Pool<T> {
+    entries: Vec<Option<T>>,
+    free: Vec<u32>,
+}
+
+impl<T> Default for Pool<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            free: Vec::new(),
+        }
+    }
+}
+
+impl<T> Pool<T> {
+    fn add(&mut self, pool: usize, value: T) -> Slot {
+        let index = self.free.pop().map_or(self.entries.len(), |i| i as usize);
+        if index == self.entries.len() {
+            self.entries.push(Some(value));
+        } else {
+            self.entries[index] = Some(value);
+        }
+        Slot::new(pool, index)
+    }
+
+    fn get(&self, slot: Slot) -> &T {
+        self.entries[slot.index()].as_ref().expect("live slot")
+    }
+
+    fn get_mut(&mut self, slot: Slot) -> &mut T {
+        self.entries[slot.index()].as_mut().expect("live slot")
+    }
+
+    fn remove(&mut self, slot: Slot) {
+        self.entries[slot.index()] = None;
+        self.free.push(slot.index() as u32);
+    }
+}
+
 #[derive(Default)]
 pub struct Entities {
-    items: Vec<Option<DroppedItem>>,
-    free: Vec<u32>,
-    /// Tick order: every live entity, oldest first.
+    items: Pool<DroppedItem>,
+    orbs: Pool<Orb>,
+    mobs: [Pool<Mob>; MobKind::COUNT],
     order: Vec<Slot>,
-    /// Each section's entities, oldest first.
     sections: HashMap<SectionKey, Vec<Slot>>,
-    /// The section each item is filed under.
-    filed: Vec<SectionKey>,
+    by_id: HashMap<i32, Slot>,
 }
 
 impl Entities {
@@ -50,120 +110,216 @@ impl Entities {
         self.order.len()
     }
 
+    pub fn at(&self, index: usize) -> Slot {
+        self.order[index]
+    }
+
+    pub fn by_id(&self, id: i32) -> Option<Slot> {
+        self.by_id.get(&id).copied()
+    }
+
     pub fn item(&self, slot: Slot) -> &DroppedItem {
-        self.items[slot.0 as usize].as_ref().expect("live slot")
+        debug_assert_eq!(slot.pool(), ITEMS);
+        self.items.get(slot)
     }
 
     pub fn item_mut(&mut self, slot: Slot) -> &mut DroppedItem {
-        self.items[slot.0 as usize].as_mut().expect("live slot")
+        debug_assert_eq!(slot.pool(), ITEMS);
+        self.items.get_mut(slot)
     }
 
-    /// Every live entity, in tick order.
+    pub fn orb(&self, slot: Slot) -> &Orb {
+        debug_assert_eq!(slot.pool(), ORBS);
+        self.orbs.get(slot)
+    }
+
+    pub fn orb_mut(&mut self, slot: Slot) -> &mut Orb {
+        debug_assert_eq!(slot.pool(), ORBS);
+        self.orbs.get_mut(slot)
+    }
+
+    pub fn mob(&self, slot: Slot) -> &Mob {
+        self.mobs[slot.pool() - FIRST_MOB].get(slot)
+    }
+
+    pub fn mob_mut(&mut self, slot: Slot) -> &mut Mob {
+        self.mobs[slot.pool() - FIRST_MOB].get_mut(slot)
+    }
+
+    #[cfg(test)]
     pub fn slots(&self) -> impl Iterator<Item = Slot> + '_ {
-        self.order.iter().copied()
+        self.order
+            .iter()
+            .copied()
+            .filter(|slot| slot.pool() == ITEMS)
+    }
+
+    pub fn orb_slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.order
+            .iter()
+            .copied()
+            .filter(|slot| slot.pool() == ORBS)
+    }
+
+    #[cfg(test)]
+    pub fn mob_slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.order
+            .iter()
+            .copied()
+            .filter(|slot| slot.pool() >= FIRST_MOB)
     }
 
     pub fn add_item(&mut self, entity: DroppedItem) -> Slot {
-        let section = section_of(entity.pos);
-        let slot = match self.free.pop() {
-            Some(index) => {
-                self.items[index as usize] = Some(entity);
-                self.filed[index as usize] = section;
-                Slot(index)
-            }
-            None => {
-                self.items.push(Some(entity));
-                self.filed.push(section);
-                Slot(self.items.len() as u32 - 1)
-            }
-        };
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.items.add(ITEMS, entity);
+        self.insert(slot, id, pos)
+    }
+
+    pub fn add_orb(&mut self, entity: Orb) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.orbs.add(ORBS, entity);
+        self.insert(slot, id, pos)
+    }
+
+    pub fn add_mob(&mut self, entity: Mob) -> Slot {
+        let (id, pos, kind) = (entity.id, entity.pos, entity.kind as usize);
+        let slot = self.mobs[kind].add(kind + FIRST_MOB, entity);
+        self.insert(slot, id, pos)
+    }
+
+    fn insert(&mut self, slot: Slot, id: i32, pos: [f64; 3]) -> Slot {
         self.order.push(slot);
-        self.sections.entry(section).or_default().push(slot);
+        self.sections.entry(section_of(pos)).or_default().push(slot);
+        self.by_id.insert(id, slot);
         slot
     }
 
-    /// Takes out every entity marked removed and returns their network ids.
-    pub fn sweep(&mut self) -> Vec<i32> {
-        self.remove_where(|entity| entity.removed)
+    pub fn snapshot(&self, slot: Slot) -> Option<StoredEntity> {
+        match slot.pool() {
+            ITEMS => {
+                let item = self.item(slot);
+                (!item.removed).then(|| StoredEntity::Item(item.clone()))
+            }
+            ORBS => {
+                let orb = self.orb(slot);
+                (orb.count > 0).then(|| StoredEntity::Orb(orb.clone()))
+            }
+            _ => {
+                let mob = self.mob(slot);
+                (mob.health > 0.0).then(|| StoredEntity::Mob(mob.clone()))
+            }
+        }
     }
 
-    /// Removes matching items without disturbing the order of survivors.
-    pub fn remove_where(&mut self, mut remove: impl FnMut(&DroppedItem) -> bool) -> Vec<i32> {
-        let mut gone = Vec::new();
-        let items = &mut self.items;
-        let sections = &mut self.sections;
-        let filed = &self.filed;
-        let free = &mut self.free;
-        self.order.retain(|&slot| {
-            let index = slot.0 as usize;
-            let removed = remove(items[index].as_ref().expect("live slot"));
-            if removed {
-                if let Some(entity) = items[index].take() {
-                    gone.push(entity.id);
-                }
-                unfile(sections, filed[index], slot);
-                free.push(slot.0);
+    pub fn identity(&self, slot: Slot) -> (i32, u128, [f64; 3]) {
+        match slot.pool() {
+            ITEMS => {
+                let item = self.item(slot);
+                (item.id, item.uuid, item.pos)
             }
-            !removed
-        });
+            ORBS => {
+                let orb = self.orb(slot);
+                (orb.id, orb.uuid, orb.pos)
+            }
+            _ => {
+                let mob = self.mob(slot);
+                (mob.id, mob.uuid, mob.pos)
+            }
+        }
+    }
+
+    pub fn sweep(&mut self) -> Vec<i32> {
+        self.remove_where(|entities, slot| match slot.pool() {
+            ITEMS => entities.item(slot).removed,
+            ORBS => entities.orb(slot).count <= 0,
+            _ => entities.mob(slot).death_ticks >= 20,
+        })
+    }
+
+    /// Removes matching entities without disturbing the order of survivors.
+    pub fn remove_where(&mut self, mut remove: impl FnMut(&Self, Slot) -> bool) -> Vec<i32> {
+        let mut gone = Vec::new();
+        let mut kept = 0;
+        for index in 0..self.order.len() {
+            let slot = self.order[index];
+            if !remove(self, slot) {
+                self.order[kept] = slot;
+                kept += 1;
+                continue;
+            }
+            let (id, _, pos) = self.identity(slot);
+            unfile(&mut self.sections, section_of(pos), slot);
+            self.by_id.remove(&id);
+            match slot.pool() {
+                ITEMS => self.items.remove(slot),
+                ORBS => self.orbs.remove(slot),
+                pool => self.mobs[pool - FIRST_MOB].remove(slot),
+            }
+            gone.push(id);
+        }
+        self.order.truncate(kept);
         gone
     }
 
     /// Moves an entity to the section list for where it now is.
-    fn refile(&mut self, slot: Slot) {
-        let index = slot.0 as usize;
-        let section = section_of(self.item(slot).pos);
-        if self.filed[index] != section {
-            unfile(&mut self.sections, self.filed[index], slot);
-            self.sections.entry(section).or_default().push(slot);
-            self.filed[index] = section;
+    pub fn refile(&mut self, slot: Slot, before: [f64; 3]) {
+        let from = section_of(before);
+        let to = section_of(self.identity(slot).2);
+        if from != to {
+            unfile(&mut self.sections, from, slot);
+            self.sections.entry(to).or_default().push(slot);
         }
     }
 
     /// Entities whose boxes meet `area`, section by section, each section
-    /// oldest first, as vanilla's lookups return them.
+    /// in arrival order.
     pub fn items_in(&self, area: &Aabb) -> Vec<Slot> {
+        let mut items = Vec::new();
+        self.visit_sections(area, |slot| {
+            if slot.pool() == ITEMS {
+                let item = self.item(slot);
+                if !item.removed && intersects(area, &item.bbox()) {
+                    items.push(slot);
+                }
+            }
+        });
+        items
+    }
+
+    pub fn visit_sections(&self, area: &Aabb, mut visit: impl FnMut(Slot)) {
         let lo = area.min.map(|v| ((v - 2.0).floor() as i64) >> 4);
         let hi = area.max.map(|v| ((v + 2.0).floor() as i64) >> 4);
-        let mut found = Vec::new();
         for x in lo[0]..=hi[0] {
             for z in lo[2]..=hi[2] {
                 for y in lo[1]..=hi[1] {
                     let key = section_of([x, y, z].map(|c| (c * 16) as f64));
-                    let Some(slots) = self.sections.get(&key) else {
-                        continue;
-                    };
-                    for &slot in slots {
-                        let entity = self.item(slot);
-                        let b = entity.bbox();
-                        if !entity.removed
-                            && (0..3).all(|i| b.max[i] > area.min[i] && b.min[i] < area.max[i])
-                        {
-                            found.push(slot);
-                        }
+                    if let Some(slots) = self.sections.get(&key) {
+                        slots.iter().copied().for_each(&mut visit);
                     }
                 }
             }
         }
-        found
     }
 
-    /// Ticks every entity in tick order. Entities added meanwhile wait for
-    /// the next tick, as in vanilla.
-    pub fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) {
-        let order = self.order.clone();
-        for slot in order {
-            let item = self.item(slot);
-            if item.removed || !terrain.is_loaded(ChunkPos::containing(item.pos[0], item.pos[2])) {
-                continue;
-            }
-            let moved = self.item_mut(slot).tick(terrain, rng);
-            self.refile(slot);
-            let entity = self.item(slot);
-            let rate = if moved { 2 } else { 40 };
-            if !entity.removed && entity.ticks.is_multiple_of(rate) && entity.mergeable() {
-                self.merge_neighbours(slot);
-            }
+    pub fn tick_item(&mut self, slot: Slot, terrain: &dyn Terrain, rng: &mut Rng) {
+        let item = self.item(slot);
+        let before = item.pos;
+        if item.removed || !terrain.is_loaded(ChunkPos::containing(before[0], before[2])) {
+            return;
+        }
+        let moved = self.item_mut(slot).tick(terrain, rng);
+        self.refile(slot, before);
+        let entity = self.item(slot);
+        let rate = if moved { 2 } else { 40 };
+        if !entity.removed && entity.ticks.is_multiple_of(rate) && entity.mergeable() {
+            self.merge_neighbours(slot);
+        }
+    }
+
+    #[cfg(test)]
+    fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) {
+        for index in 0..self.len() {
+            self.tick_item(self.at(index), terrain, rng);
         }
     }
 
@@ -217,6 +373,10 @@ impl Entities {
             source.removed = true;
         }
     }
+}
+
+pub fn intersects(a: &Aabb, b: &Aabb) -> bool {
+    (0..3).all(|i| a.min[i] < b.max[i] && b.min[i] < a.max[i])
 }
 
 fn unfile(sections: &mut HashMap<SectionKey, Vec<Slot>>, key: SectionKey, slot: Slot) {

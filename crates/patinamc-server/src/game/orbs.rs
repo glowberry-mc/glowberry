@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{Game, Player, items::position_sync};
 use crate::{
-    entity::{orb::Orb, physics},
+    entity::{ORBS, Slot, intersects, orb::Orb, physics},
     inventory::OFF_HAND,
     loot::enchantment_level,
     world::{
@@ -40,10 +40,6 @@ impl Orb {
         let [x, _, z] = self.pos;
         (x - player.position[0]).powi(2) + (z - player.position[2]).powi(2) <= range.powi(2)
             && player.chunks.sent.contains(&ChunkPos::containing(x, z))
-    }
-
-    pub(super) fn id(&self) -> i32 {
-        self.id
     }
 
     pub(super) fn pairing(&self, kind: i32) -> [Bytes; 2] {
@@ -153,12 +149,15 @@ impl Game {
                     min: pos.map(|v| v - 0.5),
                     max: pos.map(|v| v + 0.5),
                 };
-                if let Some(orb) = self.orbs.iter_mut().find(|orb| {
+                let merge = self.entities.orb_slots().find(|&slot| {
+                    let orb = self.entities.orb(slot);
                     orb.count > 0
                         && orb.id % MERGE_GROUPS == group
                         && orb.points == points
-                        && intersects(nearby, orb.hitbox())
-                }) {
+                        && intersects(&nearby, &orb.hitbox())
+                });
+                if let Some(slot) = merge {
+                    let orb = self.entities.orb_mut(slot);
                     orb.count = orb.count.saturating_add(1);
                     orb.age = 0;
                     continue;
@@ -195,43 +194,56 @@ impl Game {
                     }
                     player.tracking.insert(orb.id);
                 }
-                self.orbs.push(orb);
+                self.entities.add_orb(orb);
             }
         }
     }
 
-    pub(super) fn tick_orbs(&mut self) {
-        for index in 0..self.orbs.len() {
-            let (before, rest) = self.orbs.split_at_mut(index);
-            let (orb, after) = rest.split_first_mut().unwrap();
-            if orb.count == 0
-                || !self
-                    .world
-                    .has_entity_chunk(ChunkPos::containing(orb.pos[0], orb.pos[2]))
-            {
-                continue;
-            }
-            if orb.ticks.is_multiple_of(20) {
-                let area = orb.hitbox();
-                let area = Aabb {
-                    min: area.min.map(|v| v - 0.5),
-                    max: area.max.map(|v| v + 0.5),
-                };
-                for other in before.iter_mut().chain(after) {
-                    if other.count > 0
-                        && other.points == orb.points
-                        && (other.id - orb.id) % MERGE_GROUPS == 0
-                        && intersects(area, other.hitbox())
+    pub(super) fn tick_orb(&mut self, slot: Slot) {
+        let orb = self.entities.orb(slot);
+        let before = orb.pos;
+        if orb.count <= 0
+            || !self
+                .world
+                .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
+        {
+            return;
+        }
+        if orb.ticks.is_multiple_of(20) {
+            let area = orb.hitbox();
+            let area = Aabb {
+                min: area.min.map(|v| v - 0.5),
+                max: area.max.map(|v| v + 0.5),
+            };
+            let mut merges = smallvec::SmallVec::<[Slot; 4]>::new();
+            self.entities.visit_sections(&area, |other| {
+                if other != slot && other.pool() == ORBS {
+                    let other_orb = self.entities.orb(other);
+                    if other_orb.count > 0
+                        && other_orb.points == orb.points
+                        && (other_orb.id - orb.id) % MERGE_GROUPS == 0
+                        && intersects(&area, &other_orb.hitbox())
                     {
-                        orb.count = orb.count.saturating_add(std::mem::take(&mut other.count));
-                        orb.age = orb.age.min(other.age);
+                        merges.push(other);
                     }
                 }
+            });
+            for other in merges {
+                let other = self.entities.orb_mut(other);
+                let (age, count) = (other.age, std::mem::take(&mut other.count));
+                let orb = self.entities.orb_mut(slot);
+                orb.count = orb.count.saturating_add(count);
+                orb.age = orb.age.min(age);
             }
-            orb.tick(&self.world, &self.players, &mut self.rng);
         }
+        self.entities
+            .orb_mut(slot)
+            .tick(&self.world, &self.players, &mut self.rng);
+        self.entities.refile(slot, before);
+    }
 
-        if self.orbs.is_empty() {
+    pub(super) fn pick_up_orbs(&mut self) {
+        if self.entities.orb_slots().next().is_none() {
             for player in &mut self.players {
                 player.orb_delay = 0;
             }
@@ -259,10 +271,10 @@ impl Game {
                     bounds.max[2] + 1.0,
                 ],
             };
-            let mut candidates = self
-                .orbs
-                .iter_mut()
-                .filter(|orb| orb.count > 0 && intersects(area, orb.hitbox()));
+            let mut candidates = self.entities.orb_slots().filter(|&slot| {
+                let orb = self.entities.orb(slot);
+                orb.count > 0 && intersects(&area, &orb.hitbox())
+            });
             let Some(first) = candidates.next() else {
                 continue;
             };
@@ -273,6 +285,7 @@ impl Game {
                 }
             }
             player.orb_delay = 2;
+            let picked = self.entities.orb_mut(picked);
             picked.count -= 1;
             pickups.push((picked.id, player.entity_id));
             let points = mend(player, &mut self.rng, picked.points);
@@ -291,12 +304,12 @@ impl Game {
                 player.send_bytes(packet.clone());
             }
         }
-        self.orbs.retain(|orb| orb.count > 0);
     }
 
     pub(super) fn sync_orb_movement(&self) {
-        for orb in &self.orbs {
-            if !orb.ticks.is_multiple_of(20) {
+        for slot in self.entities.orb_slots() {
+            let orb = self.entities.orb(slot);
+            if orb.count <= 0 || !orb.ticks.is_multiple_of(20) {
                 continue;
             }
             let position = position_sync(orb.id, orb.pos, orb.rotation, orb.on_ground);
@@ -347,8 +360,4 @@ fn mend(player: &mut Player, rng: &mut crate::rng::Rng, mut points: i32) -> i32 
 
 fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
-}
-
-fn intersects(a: Aabb, b: Aabb) -> bool {
-    (0..3).all(|i| a.min[i] < b.max[i] && b.min[i] < a.max[i])
 }

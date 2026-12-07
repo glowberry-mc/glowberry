@@ -39,7 +39,12 @@ impl Game {
                             }
                             StoredEntity::Orb(mut orb) => {
                                 orb.id = id;
-                                self.orbs.push(orb);
+                                self.entities.add_orb(orb);
+                                state.saved_live = true;
+                            }
+                            StoredEntity::Mob(mut mob) => {
+                                mob.id = id;
+                                self.entities.add_mob(mob);
                                 state.saved_live = true;
                             }
                             StoredEntity::Raw(bytes) => state.raw.push((id, bytes)),
@@ -82,26 +87,15 @@ impl Game {
                 .or_default()
                 .push((id, entry));
         };
-        let mut gone = self.entities.remove_where(|item| {
-            if !selected(ChunkPos::containing(item.pos[0], item.pos[2])) {
+        let gone = self.entities.remove_where(|entities, slot| {
+            let (id, _, pos) = entities.identity(slot);
+            if !selected(ChunkPos::containing(pos[0], pos[2])) {
                 return false;
             }
-            if !item.removed {
-                add(item.id, item.pos, StoredEntity::Item(item.clone()));
+            if let Some(entry) = entities.snapshot(slot) {
+                add(id, pos, entry);
             }
             unload
-        });
-        self.orbs.retain(|orb| {
-            if !selected(ChunkPos::containing(orb.pos[0], orb.pos[2])) {
-                return true;
-            }
-            if orb.count > 0 {
-                add(orb.id, orb.pos, StoredEntity::Orb(orb.clone()));
-            }
-            if unload {
-                gone.push(orb.id);
-            }
-            !unload
         });
 
         for (&pos, state) in &self.entity_chunks {
@@ -222,12 +216,115 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "release-mode heap and tick benchmark"]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn farm_mob_benchmark() {
+        #[allow(unsafe_code)]
+        fn heap_bytes() -> usize {
+            #[repr(C)]
+            struct MallocInfo {
+                values: [usize; 10],
+            }
+            unsafe extern "C" {
+                fn mallinfo2() -> MallocInfo;
+            }
+            // SAFETY: mallinfo2 has no arguments and returns ten size_t fields.
+            let info = unsafe { mallinfo2() };
+            info.values[7] + info.values[4] // In-use heap plus mmap allocations.
+        }
+
+        const MOBS: usize = 1000;
+        const SAMPLES: usize = 300;
+        crate::memory::configure_allocator();
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("patinamc-mob-bench-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        game.rng = crate::rng::Rng::seeded(42);
+        for x in -2..10 {
+            for z in -2..7 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+        for _ in 0..10 {
+            game.world.tick();
+            game.install_entities();
+        }
+        let phase = |game: &mut Game| {
+            for _ in 0..100 {
+                game.tick_entities();
+                game.sync_entities();
+                game.sweep_entities();
+            }
+            let mut ns = [0_u128; SAMPLES];
+            for ns in &mut ns {
+                let start = Instant::now();
+                game.tick_entities();
+                game.sync_entities();
+                game.sweep_entities();
+                *ns = start.elapsed().as_nanos();
+            }
+            ns.sort_unstable();
+            (
+                ns.iter().sum::<u128>() as f64 / SAMPLES as f64,
+                ns[SAMPLES * 99 / 100],
+            )
+        };
+        let (empty_ns, _) = phase(&mut game);
+        let before = heap_bytes();
+        for index in 0..MOBS {
+            let pos = [
+                (index % 40 * 3) as f64 + 0.5,
+                -60.0,
+                (index / 40 * 3) as f64 + 0.5,
+            ];
+            assert!(
+                game.summon("minecraft:pig", pos, Compound::new().with("NoAI", true))
+                    .is_ok()
+            );
+        }
+        let (idle_ns, idle_p99) = phase(&mut game);
+        let idle_bytes = heap_bytes().saturating_sub(before);
+        for index in 0..MOBS {
+            let slot = game.entities.at(index);
+            game.entities.mob_mut(slot).no_ai = false;
+        }
+        let origins: [[f64; 3]; MOBS] =
+            std::array::from_fn(|index| game.entities.mob(game.entities.at(index)).pos);
+        let (wander_ns, wander_p99) = phase(&mut game);
+        let wander_bytes = heap_bytes().saturating_sub(before);
+        let moved = origins
+            .iter()
+            .enumerate()
+            .filter(|&(index, origin)| game.entities.mob(game.entities.at(index)).pos != *origin)
+            .count();
+        assert!(moved > MOBS * 3 / 4, "only {moved} pigs wandered");
+        assert_eq!(game.entities.mob_slots().count(), MOBS);
+        eprintln!(
+            "pig struct {} B; empty {:.0} ns/tick; {moved}/{MOBS} wandered",
+            std::mem::size_of::<crate::entity::mob::Mob>(),
+            empty_ns
+        );
+        for (name, bytes, ns, p99) in [
+            ("idle", idle_bytes, idle_ns, idle_p99),
+            ("wandering", wander_bytes, wander_ns, wander_p99),
+        ] {
+            eprintln!(
+                "{name}: {bytes} B heap, {:.1} B/pig; {:.0} ns/tick mean, {p99} ns p99, {:.1} ns/pig mean above empty",
+                bytes as f64 / MOBS as f64,
+                ns,
+                (ns - empty_ns).max(0.0) / MOBS as f64,
+            );
+        }
+        game.world.shutdown();
+    }
+
+    #[test]
     fn crossing_an_unloaded_chunk_then_restarting_preserves_both_entities() {
         let dir =
             TestWorld(std::env::temp_dir().join(format!("patinamc-entities-{}", Uuid::new_v4())));
         let region_path = overworld_folder(&dir.0);
-        let pig = Compound::new()
-            .with("id", "minecraft:pig")
+        let dormant = Compound::new()
+            .with("id", "minecraft:zombie")
             .with(
                 "Pos",
                 vec![Tag::Double(17.0), Tag::Double(-60.0), Tag::Double(0.5)],
@@ -238,7 +335,7 @@ mod tests {
         let existing = EntityChunk {
             data_version: WORLD_VERSION,
             position: [1, 0],
-            entities: vec![pig.clone()],
+            entities: vec![dormant.clone()],
             extra: extra.clone(),
         };
         storage.write(1, 0, &existing.to_bytes().unwrap()).unwrap();
@@ -254,30 +351,29 @@ mod tests {
             Some(123),
         );
         game.spawn_experience([0.5, -58.0, 0.5], 7);
-        game.orbs[0].count = 4;
-        let orb_uuid = game.orbs[0].uuid;
+        let orb_slot = game.entities.orb_slots().next().unwrap();
+        game.entities.orb_mut(orb_slot).count = 4;
+        let orb_uuid = game.entities.orb(orb_slot).uuid;
         let slot = game.entities.slots().next().unwrap();
         let item_uuid = game.entities.item(slot).uuid;
         game.save_entities();
-        game.tick_items();
+        game.tick_entities();
         assert!(game.entities.item(slot).pos[0] > 16.0);
         assert!(game.world.loaded(EAST).is_none());
         game.unload_entities();
         game.world.unload_unless(|_| false);
         assert_eq!(game.entities.len(), 0);
-        assert!(game.orbs.is_empty());
+        assert!(game.entities.orb_slots().next().is_none());
         game.world.shutdown();
 
         let mut game = open_game(&dir.0);
         load(&mut game, ORIGIN);
-        assert_eq!(game.entities.len(), 0);
-        assert_eq!(game.orbs.len(), 1);
-        assert_eq!(
-            (game.orbs[0].uuid, game.orbs[0].points, game.orbs[0].count),
-            (orb_uuid, 7, 4)
-        );
-        load(&mut game, EAST);
         assert_eq!(game.entities.len(), 1);
+        let orb_slot = game.entities.orb_slots().next().unwrap();
+        let orb = game.entities.orb(orb_slot);
+        assert_eq!((orb.uuid, orb.points, orb.count), (orb_uuid, 7, 4));
+        load(&mut game, EAST);
+        assert_eq!(game.entities.len(), 2);
         let slot = game.entities.slots().next().unwrap();
         let item = game.entities.item_mut(slot);
         assert_eq!(item.uuid, item_uuid);
@@ -288,13 +384,13 @@ mod tests {
         assert_eq!(item.stack.count(), 3);
 
         item.removed = true;
-        game.orbs[0].count = 0;
+        game.entities.orb_mut(orb_slot).count = 0;
         game.save_entities();
         game.shutdown_entities();
         game.world.shutdown();
         assert_eq!(storage.read(0, 0).unwrap(), None);
         let eastern = EntityChunk::from_bytes(&storage.read(1, 0).unwrap().unwrap()).unwrap();
-        assert_eq!(eastern.entities, [pig]);
+        assert_eq!(eastern.entities, [dormant]);
         assert_eq!(eastern.extra, extra);
     }
 }

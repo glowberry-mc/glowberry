@@ -7,8 +7,8 @@ use crate::{
     item::{ItemStack, StackCodec},
     packets::{
         block::{
-            BlockPos, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput, UseItem,
-            UseItemOn,
+            BlockPos, Hand, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput,
+            UseItem, UseItemOn,
         },
         config::{ClientInformation, MainHand},
         inventory::{ContainerClick, ContainerClose, SetCreativeModeSlot},
@@ -45,6 +45,12 @@ pub enum Serverbound {
     UseItem(UseItem),
     PickItemFromBlock(PickItemFromBlock),
     PickItemFromEntity(PickItemFromEntity),
+    Attack(i32),
+    Interact {
+        entity_id: i32,
+        hand: Hand,
+        secondary: bool,
+    },
     PlayerInput(PlayerInput),
     /// `player_abilities`: the client started or stopped flying.
     PlayerAbilities {
@@ -136,6 +142,24 @@ impl Serverbound {
             }
             serverbound::PICK_ITEM_FROM_ENTITY => {
                 Self::PickItemFromEntity(PickItemFromEntity::read(&mut r)?)
+            }
+            serverbound::ATTACK => Self::Attack(r.varint()?),
+            serverbound::INTERACT => {
+                let entity_id = r.varint()?;
+                let hand = Hand::read(&mut r)?;
+                // The interaction position is only needed for position-specific actions.
+                let prefix = r.u8()?;
+                if prefix != 0 {
+                    r.bytes(5)?;
+                    if prefix & 4 != 0 {
+                        r.varint()?;
+                    }
+                }
+                Self::Interact {
+                    entity_id,
+                    hand,
+                    secondary: r.bool()?,
+                }
             }
             serverbound::PLAYER_INPUT => Self::PlayerInput(PlayerInput(r.u8()?)),
             serverbound::PLAYER_ABILITIES => Self::PlayerAbilities {
@@ -962,6 +986,10 @@ pub const EXPERIENCE_ORB_VALUE: u8 = 8;
 /// Entity data slots on living entities.
 pub const LIVING_HAND_STATES: u8 = 8;
 pub const LIVING_HEALTH: u8 = 9;
+pub const MOB_FLAGS: u8 = 15;
+pub const MOB_BABY: u8 = 16;
+pub const MOB_AGE_LOCKED: u8 = 17;
+pub const SHEEP_WOOL: u8 = 18;
 pub const LIVING_EFFECT_AMBIENCE: u8 = 11;
 pub const LIVING_ARROW_COUNT: u8 = 12;
 pub const LIVING_STINGER_COUNT: u8 = 13;
@@ -991,6 +1019,12 @@ pub enum EntityData<'a> {
     OptionalUnsignedInt(Option<u32>),
     Pose(EntityPose),
     MainHand(MainHand),
+    CowVariant(u8),
+    CowSound(u8),
+    PigVariant(u8),
+    PigSound(u8),
+    ChickenVariant(u8),
+    ChickenSound(u8),
 }
 
 /// Changes some of an entity's synced data.
@@ -1068,10 +1102,21 @@ impl Clientbound for SetEntityData<'_> {
                     out.put_varint(42);
                     out.put_varint(hand as i32);
                 }
+                EntityData::CowVariant(id) => write_variant(out, 23, id),
+                EntityData::CowSound(id) => write_variant(out, 24, id),
+                EntityData::PigVariant(id) => write_variant(out, 28, id),
+                EntityData::PigSound(id) => write_variant(out, 29, id),
+                EntityData::ChickenVariant(id) => write_variant(out, 30, id),
+                EntityData::ChickenSound(id) => write_variant(out, 31, id),
             }
         }
         out.put_u8(0xff);
     }
+}
+
+fn write_variant(out: &mut BytesMut, serialiser: i32, id: u8) {
+    out.put_varint(serialiser);
+    out.put_varint(i32::from(id));
 }
 
 pub struct KeepAlive(pub i64);
@@ -1183,6 +1228,46 @@ mod tests {
                 "0568656c6c6f0000018bcfe568000000000000000000",
                 "00000001080005416c69636500"
             ))
+        );
+    }
+
+    #[test]
+    fn mob_attack_interaction_and_damage_match_vanilla_26_3() {
+        assert!(matches!(
+            Serverbound::decode(&[1, 0xac, 2]).unwrap(),
+            Serverbound::Attack(300)
+        ));
+        assert!(matches!(
+            Serverbound::decode(&[26, 0xac, 2, 1, 0, 1]).unwrap(),
+            Serverbound::Interact {
+                entity_id: 300,
+                hand: Hand::Off,
+                secondary: true
+            }
+        ));
+        assert_eq!(
+            body(&DamageEvent {
+                entity_id: 300,
+                source_type: 20,
+                source_cause_id: Some(127),
+                source_direct_id: Some(127),
+                source_position: None,
+            }),
+            [0xac, 2, 20, 0x80, 1, 0x80, 1, 0]
+        );
+        assert_eq!(
+            body(&RotateHead {
+                entity_id: 300,
+                head_yaw: 90.0
+            }),
+            [0xac, 2, 64]
+        );
+        assert_eq!(
+            body(&EntityEvent {
+                entity_id: 300,
+                event: 3
+            }),
+            [0, 0, 1, 44, 3]
         );
     }
 

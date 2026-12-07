@@ -62,7 +62,7 @@ pub enum Hand {
 }
 
 impl Hand {
-    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         // Vanilla maps unknown ids to the main hand.
         Ok(if r.varint()? == 1 {
             Self::Off

@@ -1063,11 +1063,6 @@ impl Inventory {
         take(&mut self.inner.slots[slot], count);
     }
 
-    /// Replaces the stack in the main hand, as wearing a tool down does.
-    pub fn set_main_hand(&mut self, stack: ItemStack) {
-        self.inner.slots[HOTBAR.start + self.inner.selected] = stack;
-    }
-
     /// Sends the whole inventory, and forgets what the client had.
     pub fn send_all(&mut self, send: &mut impl FnMut(Bytes)) {
         self.sync.send_all(&self.inner, &self.carried, send);

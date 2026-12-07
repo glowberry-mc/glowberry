@@ -95,6 +95,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("tp").requires(gamemaster).redirect(teleport_node));
     admin::register(commands);
     world::register(commands);
+    summon::register(commands);
     feedback::register(commands);
     commands.register(
         literal("gamemode").requires(gamemaster).then(
@@ -207,7 +208,7 @@ fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
 }
 
 /// Vanilla's `[Item Name]` display text used in `/give` feedback and errors.
-fn item_display_name(stack: &ItemStack) -> Text {
+pub(crate) fn item_display_name(stack: &ItemStack) -> Text {
     let item = stack.item();
     let path = item
         .name()

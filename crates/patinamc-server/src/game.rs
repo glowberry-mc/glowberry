@@ -42,7 +42,7 @@ use crate::{
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult, flags},
     block_entity::{BlockEntityData, StorageBlockEntity, StorageKind, furnace::FurnaceKind},
     container::{OpenContainer, container_sound_pos, is_chest_blocked_by, resolve_chest_pair},
-    entity::{Entities, orb::Orb},
+    entity::Entities,
     experience::Experience,
     inventory::Inventory,
     player_data,
@@ -60,6 +60,7 @@ mod commands;
 mod entity_chunks;
 mod furnaces;
 mod items;
+pub(crate) mod mobs;
 mod orbs;
 mod stats;
 mod survival;
@@ -157,7 +158,6 @@ struct Game {
     rng: Rng,
     item_entity_type: i32,
     orb_entity_type: i32,
-    orbs: Vec<Orb>,
     entity_chunks: HashMap<ChunkPos, entity_chunks::EntityChunkState>,
     /// Number of players currently viewing each open chest or barrel.
     open_counts: HashMap<BlockPos, u32>,
@@ -209,12 +209,14 @@ struct Player {
     vitals: Vitals,
     experience: Experience,
     orb_delay: u8,
+    last_attack: Option<u64>,
+    attack_item: patinamc_data::ItemId,
     /// Health, food and whether saturation is gone, as last sent.
     sent_vitals: Option<(f32, i32, bool)>,
     /// Ticks left in which a newly spawned player can't be hurt.
     spawn_protection: u32,
     digging: survival::Digging,
-    /// Items this player's client knows of.
+    /// Entities this player's client knows of.
     tracking: HashSet<i32>,
     /// The latest block change sequence to acknowledge next tick.
     ack: Option<i32>,
@@ -427,7 +429,6 @@ impl Game {
             rng: Rng::new(),
             item_entity_type,
             orb_entity_type,
-            orbs: Vec::new(),
             entity_chunks: HashMap::new(),
             open_counts: HashMap::new(),
         }
@@ -596,6 +597,8 @@ impl Game {
                 .as_ref()
                 .map_or_else(Experience::default, |r| r.experience),
             orb_delay: 0,
+            last_attack: None,
+            attack_item: patinamc_data::ItemId(0),
             sent_vitals: None,
             spawn_protection: 60,
             digging: survival::Digging::default(),
@@ -1238,6 +1241,15 @@ impl Game {
             }
             play::Serverbound::PlayerAction(action) => self.player_action(index, action),
             play::Serverbound::UseItemOn(packet) => self.use_item_on(index, packet),
+            play::Serverbound::Attack(id) => self.attack_mob(index, id),
+            play::Serverbound::Interact {
+                entity_id,
+                hand,
+                secondary,
+            } => {
+                player.sneaking = secondary;
+                self.interact_mob(index, entity_id, hand);
+            }
             play::Serverbound::UseItem(packet) => self.use_bucket(index, packet),
             play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
             // Only players are entities so far, and nothing picks a player.
@@ -1616,15 +1628,15 @@ impl Game {
         self.finish_joins();
         self.send_light_updates();
         self.run_scheduled_ticks();
-        self.tick_items();
+        self.tick_entities();
         for i in 0..self.players.len() {
             self.tick_digging(i);
             self.tick_vitals(i);
             self.pick_up_items(i);
         }
-        self.tick_orbs();
-        self.sync_items();
-        self.sweep_items();
+        self.pick_up_orbs();
+        self.sync_entities();
+        self.sweep_entities();
         self.sync_orb_movement();
         self.tick_block_entities();
 
@@ -1724,7 +1736,7 @@ impl Game {
             info!(
                 players = self.players.len(),
                 chunks = self.world.loaded_chunks(),
-                entities = self.entities.len() + self.orbs.len(),
+                entities = self.entities.len(),
                 rss_mib = crate::rss_bytes().map(|b| b / (1024 * 1024)),
                 "status"
             );

@@ -4,6 +4,7 @@
 mod admin;
 mod arguments;
 mod feedback;
+mod summon;
 mod vanilla;
 mod world;
 
@@ -20,6 +21,8 @@ use uuid::Uuid;
 
 use super::{ConnId, Game, Player, play};
 use crate::Shared;
+
+pub(super) use vanilla::item_display_name;
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
 
@@ -624,6 +627,7 @@ enum Argument<'a> {
     Eyes(bool),
     GameMode(play::GameMode),
     ItemStack(ItemStack),
+    NbtCompound(patinamc_nbt::Compound),
 }
 
 enum GameProfileTarget {
@@ -759,6 +763,7 @@ fn parse_arg<'a>(
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
             Argument::String(arguments::parse_resource_location(reader)?)
         }
+        CommandArgument::NbtCompound => Argument::NbtCompound(arguments::parse_compound(reader)?),
         CommandArgument::Time { min } => Argument::Int(arguments::parse_time(reader, min)?),
         CommandArgument::GameMode => {
             let start = reader.pos;
