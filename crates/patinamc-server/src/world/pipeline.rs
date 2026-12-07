@@ -93,7 +93,7 @@ pub struct Pipeline {
     was_busy: bool,
 }
 
-fn around(pos: ChunkPos, radius: i32) -> impl DoubleEndedIterator<Item = ChunkPos> {
+pub(super) fn around(pos: ChunkPos, radius: i32) -> impl DoubleEndedIterator<Item = ChunkPos> {
     (-radius..=radius).flat_map(move |dz| {
         (-radius..=radius).map(move |dx| ChunkPos {
             x: pos.x + dx,

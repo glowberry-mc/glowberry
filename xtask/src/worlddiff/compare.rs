@@ -20,7 +20,12 @@ const HEIGHT: usize = (MAX_Y - MIN_Y + 1) as usize;
 const SECTIONS: usize = HEIGHT / 16;
 const COLUMNS: usize = 256;
 const SEA_LEVEL: i32 = 63;
-const HEIGHTMAPS: [&str; 3] = ["WORLD_SURFACE", "OCEAN_FLOOR", "MOTION_BLOCKING"];
+const HEIGHTMAPS: [&str; 4] = [
+    "WORLD_SURFACE",
+    "OCEAN_FLOOR",
+    "MOTION_BLOCKING",
+    "MOTION_BLOCKING_NO_LEAVES",
+];
 
 #[derive(Default, Serialize)]
 pub struct Match {
@@ -90,6 +95,7 @@ pub struct Report {
     pub by_sea_level: BTreeMap<&'static str, Match>,
     pub by_left_class: BTreeMap<&'static str, Match>,
     pub heightmaps: BTreeMap<&'static str, Heightmap>,
+    pub saved_data: SavedData,
     pub confusions: Vec<Confusion>,
     pub same_id_state_mismatches: BTreeMap<String, u64>,
     pub block_counts: Vec<BlockCounts>,
@@ -98,6 +104,95 @@ pub struct Report {
     pub skipped_chunks: Vec<SkippedChunk>,
 }
 
+#[derive(Default, Serialize)]
+pub struct SavedData {
+    pub sky_light: Match,
+    pub block_light: Match,
+    pub chunks_with_light_on: [u64; 2],
+    pub block_entities: Match,
+    pub block_ticks: Match,
+    pub fluid_ticks: Match,
+}
+
+impl SavedData {
+    fn compare(&mut self, chunks: [&ChunkData; 2]) {
+        for (count, chunk) in self.chunks_with_light_on.iter_mut().zip(chunks) {
+            *count += u64::from(chunk.light_on);
+        }
+        if chunks.iter().all(|chunk| chunk.light_on) {
+            compare_lighting(chunks, &mut self.sky_light, &mut self.block_light);
+        }
+
+        let [left, right] = chunks.map(|chunk| {
+            let mut entities: Vec<_> = chunk
+                .extra
+                .list("block_entities")
+                .unwrap_or_default()
+                .iter()
+                .collect();
+            entities.sort_by_key(|entity| {
+                let tag = entity.as_compound();
+                ["x", "y", "z"].map(|axis| tag.and_then(|tag| tag.int(axis)))
+            });
+            entities
+        });
+        self.block_entities.record(left != right);
+        for (name, stats) in [
+            ("block_ticks", &mut self.block_ticks),
+            ("fluid_ticks", &mut self.fluid_ticks),
+        ] {
+            // The saved tick order breaks ties once the chunk starts ticking.
+            let [left, right] = chunks.map(|chunk| chunk.extra.list(name).unwrap_or_default());
+            stats.record(left != right);
+        }
+    }
+}
+
+fn compare_lighting(chunks: [&ChunkData; 2], sky: &mut Match, block: &mut Match) {
+    let mut sky_rows = [[0xff; 128]; 2];
+    let mut layers = [[None; SECTIONS + 1]; 2];
+    for (chunk, out) in chunks.into_iter().zip(&mut layers) {
+        for section in &chunk.sections {
+            let y = i32::from(section.y) - MIN_Y.div_euclid(16);
+            if let Some(entry) = usize::try_from(y).ok().and_then(|y| out.get_mut(y)) {
+                *entry = Some(section);
+            }
+        }
+    }
+    // An absent sky layer repeats the lowest row of the nearest layer above.
+    // An absent block layer is dark. Decode the extra sky section above first.
+    for y in (0..=SECTIONS).rev() {
+        let sections = layers.map(|layers| layers[y]);
+        let sky_layers = sections.map(|s| s.and_then(|s| s.sky_light.as_deref()));
+        let block_layers = sections.map(|s| s.and_then(|s| s.block_light.as_deref()));
+        for (layer, row) in sky_layers.iter().zip(&mut sky_rows) {
+            if let Some(layer) = layer {
+                row.copy_from_slice(&layer[..128]);
+            }
+        }
+        if y == SECTIONS {
+            continue;
+        }
+        compare_light_layer(sky, sky_layers, &sky_rows);
+        compare_light_layer(block, block_layers, &[[0; 128]; 2]);
+    }
+}
+
+fn compare_light_layer(
+    stats: &mut Match,
+    layers: [Option<&[u8; 2048]>; 2],
+    implied: &[[u8; 128]; 2],
+) {
+    stats.total += 4096;
+    if layers[0] == layers[1] && (layers[0].is_some() || implied[0] == implied[1]) {
+        return;
+    }
+    for i in 0..2048 {
+        let value = |side: usize| layers[side].map_or(implied[side][i % 128], |layer| layer[i]);
+        let different = value(0) ^ value(1);
+        stats.mismatches += u64::from(different & 0xf != 0) + u64::from(different >> 4 != 0);
+    }
+}
 impl Report {
     pub fn complete(&self) -> bool {
         self.skipped_chunks.is_empty()
@@ -258,6 +353,7 @@ impl Comparison {
         for name in HEIGHTMAPS {
             compare_heights(sides, name, self.report.heightmaps.entry(name).or_default())?;
         }
+        self.report.saved_data.compare(sides);
 
         let mut column_diffs = [0u16; COLUMNS];
         let mut surface_y = [[None; COLUMNS]; 2];

@@ -48,3 +48,30 @@ With `--twice`, both servers regenerate from scratch with reversed request
 order. Vanilla reverses the order of its forceload tiles. Compare each
 server's self-diff with the cross-server diff to judge how much this order
 change affects that seed and area.
+
+## Exact decoration order
+
+```sh
+cargo xtask worlddiff --seed 42 --radius 8 --exact-order --twice
+```
+
+`--exact-order` runs the offline Java probe against the server classes unpacked
+by `cargo xtask datagen`. The probe opens a fresh vanilla world without a
+listener or a tick loop. It waits for each chunk to reach the features stage,
+in rows from north to south and west to east. Once decoration has finished,
+the probe requests full chunks and runs their generation post-processing.
+Flight Recorder records the features stages vanilla actually ran. The probe
+fails if their order differs from its requests and saves the verified order
+in `decoration-order.txt`. PatinaMC replays those rows using its terrain,
+carver, feature and lighting code through its offline pregenerator.
+
+In this mode, `--twice` runs the same sequence a second time on both sides.
+Worlddiff writes both self-comparisons and fails if either changes a block
+state. The generation phases here isolate decoration from lighting and
+ordinary world ticks. They represent one particular order. The ticket-based
+mode above is useful for studying how a live server interleaves those phases.
+
+The comparison includes both light channels in chunks saved with lighting on.
+It expands implicit light values and compares positions within the build
+height. The block entity and tick rows count chunks whose saved lists differ.
+Block entities are compared by position. Pending ticks retain list order.

@@ -1,16 +1,25 @@
-//! Offline pregeneration for worlddiff. Uses the normal chunk and lighting pipeline.
+//! Offline pregeneration for worlddiff through tickets or a recorded decoration order.
 
-use std::{fs, thread, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+    thread,
+    time::Duration,
+};
 
-use super::{ChunkPos, World, entity_storage::EntityWrite};
+use super::{ChunkPos, Loaded, World, entity_storage::EntityWrite, pipeline::around, storage};
 use crate::config::Config;
 
 pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), String> {
     let args: Vec<_> = args.collect();
-    let usage = "usage: patinamc pregen <min-x> <min-z> <max-x> <max-z> [--reverse]";
-    let (coords, reverse) = match args.as_slice() {
-        [coords @ .., flag] if coords.len() == 4 && flag == "--reverse" => (coords, true),
-        coords if coords.len() == 4 => (coords, false),
+    let usage = "usage: patinamc pregen <min-x> <min-z> <max-x> <max-z> [--reverse | --decoration-order FILE]";
+    let (coords, reverse, order) = match args.as_slice() {
+        [coords @ .., flag, file] if coords.len() == 4 && flag == "--decoration-order" => {
+            (coords, false, Some(Path::new(file)))
+        }
+        [coords @ .., flag] if coords.len() == 4 && flag == "--reverse" => (coords, true, None),
+        coords if coords.len() == 4 => (coords, false, None),
         _ => return Err(usage.into()),
     };
     let [min_x, min_z, max_x, max_z] =
@@ -24,11 +33,19 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         return Err("pregen requires ordered chunk bounds within the world border".into());
     }
 
+    let positions = (min_z..=max_z).flat_map(|z| (min_x..=max_x).map(move |x| ChunkPos { x, z }));
+    let order = order
+        .map(|path| read_order(path, positions.clone()))
+        .transpose()?;
     // Refuse to open an existing world, even accidentally through the default path.
     fs::create_dir(&config.world)
         .map_err(|e| format!("creating fresh world {}: {e}", config.world.display()))?;
     let mut world = World::open(config)?;
-    let positions = (min_z..=max_z).flat_map(|z| (min_x..=max_x).map(move |x| ChunkPos { x, z }));
+    if let Some(order) = order {
+        generate_in_order(&mut world, positions, order)?;
+        world.shutdown();
+        return Ok(());
+    }
     if reverse {
         for pos in positions.rev() {
             world.chunk(pos);
@@ -44,19 +61,7 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         // save the newly promoted animals.
         for (pos, read) in world.entity_reads() {
             if let Ok(read) = read {
-                world.save_entities(
-                    pos,
-                    EntityWrite {
-                        entries: read
-                            .entries
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, entry)| (index as i32, entry))
-                            .collect(),
-                        extra: read.extra,
-                        append: false,
-                    },
-                );
+                save_entities(&world, pos, read.entries, read.extra);
             }
         }
         thread::sleep(Duration::from_millis(10));
@@ -67,4 +72,101 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         return Err(format!("could not load {failed} chunks"));
     }
     Ok(())
+}
+
+fn read_order(
+    path: &Path,
+    finished: impl Iterator<Item = ChunkPos>,
+) -> Result<Vec<ChunkPos>, String> {
+    let mut missing: HashSet<_> = finished.flat_map(|pos| around(pos, 1)).collect();
+    let file = fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+    let mut order = Vec::with_capacity(missing.len());
+    for (index, line) in file.lines().enumerate() {
+        let position = line.split_once(' ').and_then(|(x, z)| {
+            Some(ChunkPos {
+                x: x.parse().ok()?,
+                z: z.parse().ok()?,
+            })
+        });
+        let Some(pos) = position.filter(|pos| missing.remove(pos)) else {
+            return Err(format!(
+                "invalid or repeated chunk in {} at line {}",
+                path.display(),
+                index + 1
+            ));
+        };
+        order.push(pos);
+    }
+    if !missing.is_empty() {
+        return Err(format!(
+            "{} is missing {} decoration steps",
+            path.display(),
+            missing.len()
+        ));
+    }
+    Ok(order)
+}
+
+fn generate_in_order(
+    world: &mut World,
+    finished: impl Iterator<Item = ChunkPos> + Clone,
+    order: Vec<ChunkPos>,
+) -> Result<(), String> {
+    let generator = world
+        .overworld
+        .as_ref()
+        .ok_or("ordered pregeneration requires a normal world")?;
+    let mut terrain = HashMap::new();
+    let mut scratch = patinamc_terrain::Scratch::default();
+    for centre in order {
+        let mut neighbours = around(centre, 1);
+        let mut region = std::array::from_fn(|_| {
+            let pos = neighbours.next().unwrap();
+            Some(
+                terrain
+                    .remove(&pos)
+                    .unwrap_or_else(|| Box::new(generator.terrain(&mut scratch, pos))),
+            )
+        });
+        generator.decorate(centre, &mut region);
+        terrain.extend(around(centre, 1).zip(region.into_iter().flatten()));
+    }
+    for pos in finished.clone() {
+        let mut chunk = terrain
+            .remove(&pos)
+            .expect("the decoration order covers the sample");
+        chunk.finish_bubble_columns(&world.block_rules);
+        world.chunks.insert(pos, *chunk);
+        world.light.chunk_loaded(pos.x, pos.z);
+    }
+    drop(terrain);
+    world.light.drain(&mut Loaded(&mut world.chunks));
+    for pos in finished {
+        let entries = world.generated_mobs(pos);
+        if !entries.is_empty() {
+            save_entities(world, pos, entries, None);
+        }
+        storage::finish_generating(world.chunks.get_mut(&pos).unwrap());
+    }
+    Ok(())
+}
+
+fn save_entities(
+    world: &World,
+    pos: ChunkPos,
+    entries: Vec<crate::entity::saved::StoredEntity>,
+    extra: Option<std::sync::Arc<patinamc_nbt::Compound>>,
+) {
+    world.save_entities(
+        pos,
+        EntityWrite {
+            entries: entries
+                .into_iter()
+                .enumerate()
+                .map(|(index, entry)| (index as i32, entry))
+                .collect(),
+            extra,
+            append: false,
+        },
+    );
 }

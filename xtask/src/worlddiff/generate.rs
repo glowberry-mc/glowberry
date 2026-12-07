@@ -12,7 +12,7 @@ use std::{
 use patinamc_anvil::{ChunkData, Compression, RegionStorage, WorldGenSettings};
 
 use super::Square;
-use crate::Result;
+use crate::{Result, workspace_root};
 
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const POLL: Duration = Duration::from_millis(250);
@@ -45,7 +45,14 @@ pub fn build_server(root: &Path, out: &Path) -> Result<PathBuf> {
     Ok(target.join("release/patinamc"))
 }
 
-pub fn patina(dir: &Path, server: &Path, seed: i64, square: Square, reverse: bool) -> Result<()> {
+pub fn patina(
+    dir: &Path,
+    server: &Path,
+    seed: i64,
+    square: Square,
+    reverse: bool,
+    order: Option<&Path>,
+) -> Result<()> {
     fs::create_dir(dir)?;
     let mut command = Command::new("nice");
     command
@@ -59,11 +66,37 @@ pub fn patina(dir: &Path, server: &Path, seed: i64, square: Square, reverse: boo
         .env("PATINAMC_SEED", seed.to_string())
         .env("PATINAMC_ONLINE_MODE", "false")
         .env("PATINAMC_WORLDGEN_THREADS", "2");
-    if reverse {
+    if let Some(order) = order {
+        command.args(["--decoration-order"]).arg(order);
+    } else if reverse {
         command.arg("--reverse");
     }
     ChildRun::start(command, dir.join("server.log"))?.finish()?;
     verify_seed(dir, seed)
+}
+
+pub fn vanilla_ordered(dir: &Path, seed: i64, square: Square) -> Result<PathBuf> {
+    fs::create_dir(dir)?;
+    fs::write(dir.join("eula.txt"), "eula=true\n")?;
+    fs::write(
+        dir.join("server.properties"),
+        format!(
+            "level-seed={seed}\ngenerate-structures=false\ndifficulty=peaceful\n\
+             view-distance=2\nsimulation-distance=2\nsync-chunk-writes=false\n"
+        ),
+    )?;
+    let tools = workspace_root().join("tools");
+    let mut command = Command::new(tools.join("run-java.sh"));
+    command
+        .arg(tools.join("worlddiff-probe/WorldDiffProbe.java"))
+        .arg(dir)
+        .args(square.bounds().map(|coord| coord.to_string()))
+        .env_remove("JDK_JAVA_OPTIONS")
+        .env_remove("JAVA_TOOL_OPTIONS")
+        .env_remove("_JAVA_OPTIONS");
+    ChildRun::start(command, dir.join("server.log"))?.finish()?;
+    verify_seed(dir, seed)?;
+    Ok(dir.join("decoration-order.txt"))
 }
 
 pub fn vanilla(dir: &Path, jar: &Path, seed: i64, square: Square, reverse: bool) -> Result<()> {

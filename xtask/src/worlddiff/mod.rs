@@ -17,7 +17,8 @@ const MIN_Y: i32 = -64;
 const MAX_Y: i32 = 319;
 const MARGIN: i32 = 2;
 const USAGE: &str = "usage: cargo xtask worlddiff [--seed 42,123] [--radius 8] \
-                     [--center 0,0] [--slice -20,0,40] [--twice] [--out /tmp/new-directory]";
+                     [--center 0,0] [--slice -20,0,40] [--exact-order] [--twice] \
+                     [--out /tmp/new-directory]";
 
 #[derive(Clone, Copy)]
 struct Square {
@@ -53,6 +54,7 @@ struct Options {
     seeds: Vec<i64>,
     square: Square,
     slices: Vec<i32>,
+    exact_order: bool,
     twice: bool,
     out: PathBuf,
 }
@@ -67,12 +69,17 @@ impl Options {
                 radius: 8,
             },
             slices: Vec::new(),
+            exact_order: false,
             twice: false,
             out: temp_path("patinamc-worlddiff"),
         };
         while let Some(arg) = args.next() {
             if arg == "--twice" {
                 options.twice = true;
+                continue;
+            }
+            if arg == "--exact-order" {
+                options.exact_order = true;
                 continue;
             }
             let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -144,12 +151,16 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let jar = env::var_os("PATINAMC_SERVER_JAR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
-    let jar = jar.canonicalize().map_err(|error| {
-        format!(
-            "{}: {error}. Run cargo xtask datagen or set PATINAMC_SERVER_JAR",
-            jar.display()
-        )
-    })?;
+    let jar = if options.exact_order {
+        jar
+    } else {
+        jar.canonicalize().map_err(|error| {
+            format!(
+                "{}: {error}. Run cargo xtask datagen or set PATINAMC_SERVER_JAR",
+                jar.display()
+            )
+        })?
+    };
     generate::handle_interrupts()?;
     fs::create_dir(&options.out)?;
     let out = options.out.canonicalize()?;
@@ -184,11 +195,20 @@ fn run_seed(
         let bounds = options.square.with_margin();
         println!("Seed {seed}, run {}: generating vanilla", trial + 1);
         let time = Instant::now();
-        generate::vanilla(&vanilla, jar, seed, bounds, trial > 0)?;
+        let order = if options.exact_order {
+            let order = generate::vanilla_ordered(&vanilla, seed, bounds)?;
+            if trial == 0 {
+                fs::copy(&order, out.join("decoration-order.txt"))?;
+            }
+            Some(order)
+        } else {
+            generate::vanilla(&vanilla, jar, seed, bounds, trial > 0)?;
+            None
+        };
         let vanilla_seconds = time.elapsed().as_secs_f64();
         println!("Seed {seed}, run {}: generating PatinaMC", trial + 1);
         let time = Instant::now();
-        generate::patina(&patina, server, seed, bounds, trial > 0)?;
+        generate::patina(&patina, server, seed, bounds, trial > 0, order.as_deref())?;
         generation_seconds.push([vanilla_seconds, time.elapsed().as_secs_f64()]);
         worlds.push((vanilla, patina));
     }
@@ -213,7 +233,7 @@ fn run_seed(
     report::write(
         out,
         seed,
-        options.square,
+        options,
         elapsed,
         generation_seconds,
         &primary,
@@ -231,6 +251,16 @@ fn run_seed(
             "seed {seed}: some requested chunks were missing or incomplete; see the report"
         )
         .into());
+    }
+    if options.exact_order
+        && noise
+            .iter()
+            .flatten()
+            .any(|report| report.blocks.mismatches != 0)
+    {
+        return Err(
+            format!("seed {seed}: ordered generation was not repeatable; see the report").into(),
+        );
     }
     Ok(())
 }

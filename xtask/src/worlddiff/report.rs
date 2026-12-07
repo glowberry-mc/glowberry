@@ -8,7 +8,7 @@ use std::{
 use serde::Serialize;
 
 use super::{
-    MARGIN, Square,
+    MARGIN, Options,
     compare::{Match, Report},
 };
 use crate::{MC_VERSION, Result};
@@ -20,6 +20,7 @@ struct Summary<'a> {
     centre: [i32; 2],
     radius: i32,
     margin: i32,
+    exact_order: bool,
     bounds: [i32; 4],
     elapsed_seconds: f64,
     generation_seconds_vanilla_patina: Vec<[f64; 2]>,
@@ -34,18 +35,20 @@ struct Summary<'a> {
 pub fn write(
     out: &Path,
     seed: i64,
-    square: Square,
+    options: &Options,
     elapsed: f64,
     generation_seconds: Vec<[f64; 2]>,
     primary: &Report,
     noise: Option<&[Report; 2]>,
 ) -> Result<()> {
+    let square = options.square;
     let summary = Summary {
         minecraft_version: MC_VERSION,
         seed,
         centre: [square.x, square.z],
         radius: square.radius,
         margin: MARGIN,
+        exact_order: options.exact_order,
         bounds: square.bounds(),
         elapsed_seconds: elapsed,
         generation_seconds_vanilla_patina: generation_seconds,
@@ -84,13 +87,39 @@ pub fn write(
     ] {
         match_row(&mut md, name, stat)?;
     }
+    let saved = &primary.saved_data;
+    for (name, stat) in [
+        ("Sky light values", &saved.sky_light),
+        ("Block light values", &saved.block_light),
+        ("Block entities by chunk", &saved.block_entities),
+        ("Block tick queues by chunk", &saved.block_ticks),
+        ("Fluid tick queues by chunk", &saved.fluid_ticks),
+    ] {
+        match_row(&mut md, name, stat)?;
+    }
+    let [vanilla_lit, patina_lit] = saved.chunks_with_light_on;
+    writeln!(
+        md,
+        "\nSaved with light on: {vanilla_lit} vanilla chunks, {patina_lit} PatinaMC chunks."
+    )?;
 
-    if let Some([vanilla, patina]) = noise {
-        writeln!(md, "\n## Generation order noise\n")?;
+    if options.exact_order {
         writeln!(
             md,
-            "The second run reverses the ticket order. Vanilla reverses its forceload tiles."
+            "\nBoth worlds replayed the [recorded decoration order](decoration-order.txt)."
         )?;
+    }
+    if let Some([vanilla, patina]) = noise {
+        if options.exact_order {
+            writeln!(md, "\n## Repeatability\n")?;
+            writeln!(md, "The second run uses the same decoration order.")?;
+        } else {
+            writeln!(md, "\n## Generation order noise\n")?;
+            writeln!(
+                md,
+                "The second run reverses the ticket order. Vanilla reverses its forceload tiles."
+            )?;
+        }
         writeln!(md, "Each server is compared with its own first run.\n")?;
         match_header(&mut md)?;
         for (name, diff) in [("Vanilla", vanilla), ("PatinaMC", patina)] {

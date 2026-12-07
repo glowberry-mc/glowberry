@@ -1,0 +1,145 @@
+import com.mojang.serialization.Lifecycle;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Optional;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
+import net.minecraft.SharedConstants;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.Services;
+import net.minecraft.server.WorldLoader;
+import net.minecraft.server.WorldStem;
+import net.minecraft.server.dedicated.DedicatedPlayerList;
+import net.minecraft.server.dedicated.DedicatedServer;
+import net.minecraft.server.dedicated.DedicatedServerSettings;
+import net.minecraft.server.notifications.NotificationManager;
+import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.util.profiling.jfr.event.ChunkGenerationEvent;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.WorldDimensions;
+import net.minecraft.world.level.levelgen.WorldGenSettings;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.level.storage.LevelDataAndDimensions;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.level.storage.PrimaryLevelData;
+
+/** Requests individual vanilla chunk statuses and verifies the actual decoration order. */
+public final class WorldDiffProbe {
+   public static void main(String[] args) {
+      try {
+         run(Integer.parseInt(args[0]), Integer.parseInt(args[1]),
+            Integer.parseInt(args[2]), Integer.parseInt(args[3]));
+      } catch (Exception error) {
+         error.printStackTrace();
+         System.exit(1);
+      }
+      // The dedicated server owns background executors even without a tick loop.
+      System.exit(0);
+   }
+
+   private static void run(int minX, int minZ, int maxX, int maxZ) throws Exception {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      var settings = new DedicatedServerSettings(Path.of("server.properties"));
+      var requested = new ArrayList<ChunkPos>();
+      Path trace = Path.of("generation.jfr");
+      try (var storage = LevelStorageSource.createDefault(Path.of(".")).validateAndCreateAccess("world");
+           var recording = new Recording()) {
+         recording.enable(ChunkGenerationEvent.class).withThreshold(Duration.ZERO);
+         recording.start();
+         var packs = ServerPacksSource.createPackRepository(storage);
+         var server = new OfflineServer(storage, packs, loadWorld(packs, settings), settings);
+         try {
+            server.open(storage);
+            var level = server.overworld();
+            var chunks = level.getChunkSource();
+            for (int z = minZ - 1; z <= maxZ + 1; z++) {
+               for (int x = minX - 1; x <= maxX + 1; x++) {
+                  chunks.getChunk(x, z, ChunkStatus.FEATURES, true);
+                  requested.add(new ChunkPos(x, z));
+               }
+            }
+            for (int z = minZ; z <= maxZ; z++) {
+               for (int x = minX; x <= maxX; x++) {
+                  chunks.getChunk(x, z, ChunkStatus.FULL, true);
+               }
+            }
+            // Leave one full ring for shape updates that read across chunk borders.
+            for (int z = minZ + 1; z < maxZ; z++) {
+               for (int x = minX + 1; x < maxX; x++) {
+                  ((LevelChunk) chunks.getChunk(x, z, ChunkStatus.FULL, true)).postProcessGeneration(level);
+               }
+            }
+         } finally {
+            server.close();
+         }
+         recording.stop();
+         recording.dump(trace);
+      }
+
+      var actual = RecordingFile.readAllEvents(trace).stream()
+         .filter(event -> event.getEventType().getName().equals(ChunkGenerationEvent.EVENT_NAME))
+         .filter(event -> event.getString("status").equals(ChunkStatus.FEATURES.getName()))
+         .sorted(Comparator.comparing(event -> event.getStartTime()))
+         .map(event -> new ChunkPos(event.getInt("chunkPosX"), event.getInt("chunkPosZ")))
+         .toList();
+      if (!requested.equals(actual)) {
+         throw new IllegalStateException("Expected " + requested.size() + " decoration steps, observed "
+            + actual.size() + "; see " + trace);
+      }
+      Files.write(Path.of("decoration-order.txt"), actual.stream().map(pos -> pos.x() + " " + pos.z()).toList());
+      Files.delete(trace);
+   }
+
+   private static WorldStem loadWorld(PackRepository packs, DedicatedServerSettings settings) {
+      var config = new WorldLoader.InitConfig(
+         new WorldLoader.PackConfig(packs, WorldDataConfiguration.DEFAULT, false, true),
+         Commands.CommandSelection.DEDICATED, settings.getProperties().functionPermissions);
+      return WorldLoader.load(config, context -> {
+         var dimensions = WorldPresets.createNormalWorldDimensions(context.datapackWorldRegistries())
+            .bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
+         var worldSettings = new LevelSettings("Worlddiff", GameType.SURVIVAL,
+            new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false),
+            true, context.dataConfiguration());
+         var data = new PrimaryLevelData(worldSettings, dimensions.specialWorldProperty(), Lifecycle.stable());
+         // Skip spawn selection, which otherwise requests chunks before the sample.
+         data.setInitialized(true);
+         var generation = new WorldGenSettings(settings.getProperties().worldOptions,
+            new WorldDimensions(dimensions.dimensions()));
+         return new WorldLoader.DataLoadOutput<>(
+            new LevelDataAndDimensions.WorldDataAndGenSettings(data, generation),
+            dimensions.dimensionsRegistryAccess());
+      }, WorldStem::new, Runnable::run, Runnable::run).join();
+   }
+
+   private static final class OfflineServer extends DedicatedServer {
+      private final WorldStem stem;
+
+      OfflineServer(LevelStorageSource.LevelStorageAccess storage, PackRepository packs,
+                    WorldStem stem, DedicatedServerSettings settings) {
+         super(Thread.currentThread(), storage, packs, stem, Optional.empty(), settings,
+            DataFixers.getDataFixer(), new Services(null, null, null, null, null),
+            null, new NotificationManager());
+         this.stem = stem;
+      }
+
+      void open(LevelStorageSource.LevelStorageAccess storage) {
+         setPlayerList(new DedicatedPlayerList(this, stem.registries(), storage.createPlayerStorage()));
+         createLevels();
+      }
+   }
+}
