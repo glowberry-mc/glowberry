@@ -65,6 +65,9 @@ public final class StructureProbe {
       world.registries().forEach(e -> all.add(e.value()));
       access = new RegistryAccess.ImmutableRegistryAccess(all);
       registries = access;
+      // Vaults load their trial key item when their first block entity is made.
+      net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(access)
+         .forEach(net.minecraft.core.component.DataComponentInitializers.PendingComponents::apply);
       Holder<NoiseGeneratorSettings> settings = access.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
       MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
          access.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD));

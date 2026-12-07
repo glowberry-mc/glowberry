@@ -125,6 +125,7 @@ pub fn place(
         pivot: PIVOT,
         clip,
         known_shape: false,
+        keep_water: true,
     };
     template.place(
         world,

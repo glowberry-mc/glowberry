@@ -294,12 +294,19 @@ impl Structures {
         let definition = &STRUCTURES[usize::from(structure)];
         let mut random = CarverRandom::default();
         random.chunk_seed(self.seed, chunk.0, chunk.1);
-        let begun = pieces::begin(&definition.kind, terrain, &mut random, chunk, |reference| {
-            let cell = reference.map(|block| block >> 2);
-            self.biomes[usize::from(structure)]
-                .binary_search(&terrain.biome(cell))
-                .is_ok()
-        })?;
+        let begun = pieces::begin(
+            &definition.kind,
+            terrain,
+            &mut random,
+            chunk,
+            self.seed,
+            |reference| {
+                let cell = reference.map(|block| block >> 2);
+                self.biomes[usize::from(structure)]
+                    .binary_search(&terrain.biome(cell))
+                    .is_ok()
+            },
+        )?;
         Some(Start {
             structure,
             chunk,

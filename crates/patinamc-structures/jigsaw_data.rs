@@ -69,7 +69,13 @@ impl Element {
 pub fn pools(worldgen: &Path, blocks: &Value) -> String {
     let root = worldgen.join("template_pool");
     let mut pools = BTreeMap::new();
-    for name in ["village", "pillager_outpost", "trail_ruins", "ancient_city"] {
+    for name in [
+        "village",
+        "pillager_outpost",
+        "trail_ruins",
+        "ancient_city",
+        "trial_chambers",
+    ] {
         let dir = root.join(name);
         println!("cargo:rerun-if-changed={}", dir.display());
         collect(&dir, &format!("{name}/"), &mut pools);
@@ -177,6 +183,42 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
     }
     output.push_str("];\n");
     output
+}
+
+pub fn aliases(json: &Value) -> String {
+    let mut code = String::from("&[");
+    for binding in json.as_array().into_iter().flatten() {
+        let choice = |maps: &str, weight: &Value| {
+            format!("crate::pieces::jigsaw::AliasChoice {{ maps: &[{maps}], weight: {weight} }},")
+        };
+        code.push_str("&[");
+        match binding["type"].as_str().unwrap() {
+            "minecraft:random" => {
+                for entry in binding["targets"].as_array().unwrap() {
+                    let map = format!("({}, {})", binding["alias"], entry["data"]);
+                    code.push_str(&choice(&map, &entry["weight"]));
+                }
+            }
+            "minecraft:random_group" => {
+                for entry in binding["groups"].as_array().unwrap() {
+                    let maps: Vec<_> = entry["data"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|map| {
+                            assert_eq!(map["type"], "minecraft:direct");
+                            format!("({}, {})", map["alias"], map["target"])
+                        })
+                        .collect();
+                    code.push_str(&choice(&maps.join(", "), &entry["weight"]));
+                }
+            }
+            other => panic!("unknown jigsaw pool alias {other}"),
+        }
+        code.push_str("],");
+    }
+    code.push(']');
+    code
 }
 
 fn rule(blocks: &Value, value: &Value) -> String {

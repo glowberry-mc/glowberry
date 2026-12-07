@@ -30,13 +30,14 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 8] = [
+const TEMPLATE_DIRS: [(&str, Baked); 9] = [
     ("ancient_city", Baked::Whole),
     ("igloo", Baked::Whole),
     ("pillager_outpost", Baked::Solid),
     ("ruined_portal", Baked::Whole),
     ("shipwreck", Baked::Whole),
     ("trail_ruins", Baked::Whole),
+    ("trial_chambers", Baked::Whole),
     ("underwater_ruin", Baked::Solid),
     ("village", Baked::Solid),
 ];
@@ -181,12 +182,14 @@ fn kind(id: &str, json: &Value) -> String {
                     "minecraft:pillager_outpost"
                         | "minecraft:trail_ruins"
                         | "minecraft:ancient_city"
+                        | "minecraft:trial_chambers"
                 ) =>
         {
             let adjustment = match json["terrain_adaptation"].as_str().unwrap() {
                 "beard_thin" => "Thin",
                 "beard_box" => "Box",
                 "bury" => "Bury",
+                "encapsulate" => "Encapsulate",
                 other => panic!("unexpected jigsaw terrain adjustment {other}"),
             };
             let project = json.get("project_start_to_heightmap").is_some();
@@ -196,12 +199,24 @@ fn kind(id: &str, json: &Value) -> String {
             let anchor = json["start_jigsaw_name"]
                 .as_str()
                 .map_or_else(|| "None".into(), |name| format!("Some({name:?})"));
+            let height = &json["start_height"];
+            let heights = if let Some(height) = height["absolute"].as_i64() {
+                [height, height]
+            } else {
+                assert_eq!(height["type"], "minecraft:uniform");
+                [
+                    height["min_inclusive"]["absolute"].as_i64().unwrap(),
+                    height["max_inclusive"]["absolute"].as_i64().unwrap(),
+                ]
+            };
+            let padding = json["dimension_padding"].as_i64().unwrap_or_default();
+            let keep_water = json["liquid_settings"] != "ignore_waterlogging";
+            let aliases = jigsaw_data::aliases(&json["pool_aliases"]);
             format!(
-                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, height: {}, reserve: {}, project: {project}, anchor: {anchor}, adjustment: patinamc_terrain::Adjustment::{adjustment} }})",
+                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, heights: {heights:?}, reserve: {}, project: {project}, anchor: {anchor}, padding: {padding}, keep_water: {keep_water}, aliases: {aliases}, adjustment: patinamc_terrain::Adjustment::{adjustment} }})",
                 json["start_pool"],
                 json["size"],
                 json["max_distance_from_center"],
-                json["start_height"]["absolute"],
                 json["use_expansion_hack"],
             )
         }

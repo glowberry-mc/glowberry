@@ -202,6 +202,7 @@ pub fn place(
         pivot: PIVOT,
         clip,
         known_shape: false,
+        keep_water: true,
     };
     let decay = if warm {
         Decay {

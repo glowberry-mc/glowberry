@@ -25,7 +25,7 @@ use patinamc_features::{
     block_entity::{default_data, with_metadata},
     random::{CarverRandom, FeatureRandom},
 };
-use patinamc_nbt::{Compound, Limits, read_disk_compound_slice};
+use patinamc_nbt::{Compound, Limits, Tag, read_disk_compound_slice};
 use patinamc_structures::{
     Bounds, LevelRandoms, Start, Terrain, World,
     definition::{Kind, STRUCTURES},
@@ -339,13 +339,35 @@ fn mob_summary(nbt: &Compound, persistence: bool) -> String {
 }
 
 /// What of a block entity must match.
-fn block_entity_summary(nbt: &Compound) -> String {
-    format!(
-        "{} {:?} {:?}",
-        nbt.str("id").unwrap_or("?"),
+fn block_entity_summary(nbt: &Compound) -> (String, Compound) {
+    let id = nbt.str("id").unwrap_or("?");
+    let loot = format!(
+        "{id} {:?} {:?}",
         nbt.str("LootTable"),
         nbt.long("LootTableSeed")
-    )
+    );
+    let keys: &[&str] = match id {
+        "minecraft:trial_spawner" => &["normal_config", "ominous_config"],
+        "minecraft:vault" => &["config"],
+        "minecraft:decorated_pot" => &["sherds"],
+        _ => &[],
+    };
+    let mut data = Compound::new();
+    for &key in keys {
+        if key == "config"
+            && let Some(config) = nbt.compound(key)
+        {
+            // Vanilla leaves the standard vault loot table out when it saves.
+            let mut config = config.clone();
+            if config.str("loot_table").is_none() {
+                config.insert("loot_table", "minecraft:chests/trial_chambers/reward");
+            }
+            data.insert(key, Tag::compound(config));
+        } else if let Some(value) = nbt.get(key) {
+            data.insert(key, value.clone());
+        }
+    }
+    (loot, data)
 }
 
 /// Replays one dump, returning what differs.
@@ -377,7 +399,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     let mut wrong = Vec::new();
     let mut last_tag = None;
     let mut blocks: BTreeMap<[i32; 3], String> = BTreeMap::new();
-    let mut block_entities: BTreeMap<[i32; 3], String> = BTreeMap::new();
+    let mut block_entities = BTreeMap::new();
     let mut entities = Vec::new();
     let mut ticks = BTreeSet::new();
     for line in lines {
@@ -392,8 +414,9 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                 if matches!(kind, Kind::Jigsaw(_)) {
                     let mut random = CarverRandom::default();
                     random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);
-                    let ours = pieces::begin(&kind, &world, &mut random, vanilla.chunk, |_| true)
-                        .expect("a jigsaw start");
+                    let ours =
+                        pieces::begin(&kind, &world, &mut random, vanilla.chunk, seed, |_| true)
+                            .expect("a jigsaw start");
                     if ours.pieces != vanilla.pieces {
                         let first = ours
                             .pieces
@@ -459,7 +482,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
             wrong.push(format!("{pos:?}: ours {ours}, theirs untouched"));
         }
     }
-    let ours: BTreeMap<[i32; 3], String> = world
+    let ours: BTreeMap<_, _> = world
         .block_entities
         .iter()
         .map(|(&pos, nbt)| (pos, block_entity_summary(nbt)))

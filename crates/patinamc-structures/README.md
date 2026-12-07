@@ -19,6 +19,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Pillager outposts | yes, including the village exclusion | yes, with the watchtower's overgrowth, loot chest, side buildings and caged mobs |
 | Trail ruins | yes | yes, including buried terrain blending, the weathered brick and gravel, and archaeology loot |
 | Ancient cities | yes | yes, with the city centre, walls and side rooms, weathering, sculk and seeded loot |
+| Trial chambers | yes | yes, with the spawner pools, vault configurations, copper weathering and seeded loot |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -84,7 +85,9 @@ all the same, for checking them against vanilla.
   without replacing gravel already made suspicious. An ancient city's
   centre lines up its named connector with the start height underground.
   The city's templates can have their own water, which does not waterlog
-  the blocks alongside it during placement.
+  the blocks alongside it during placement. Trial chambers sample their
+  depth and choose their mob pools from the world seed and start position.
+  Their templates drain the water they replace.
 
 ## Clean room
 
@@ -162,3 +165,5 @@ second.
   grown by its jigsaw features. In a full world, the surrounding deep
   dark also grows sculk across the city's rooms and walls. The seed 42
   comparison still finds sculk differences inside the piece boxes.
+- Trial spawners and vaults keep their vanilla configuration on disk.
+  PatinaMC does not run their gameplay yet.

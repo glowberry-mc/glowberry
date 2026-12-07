@@ -155,6 +155,7 @@ const TEMPLATE_FOLDERS: &[&str] = &[
     "shipwreck",
     "spring",
     "trail_ruins",
+    "trial_chambers",
     "underwater_ruin",
     "village",
 ];

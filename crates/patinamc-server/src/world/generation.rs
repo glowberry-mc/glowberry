@@ -37,7 +37,6 @@ use std::{
 
 use patinamc_data::{BlockId, BlockState, FluidId, block, property::Direction};
 use patinamc_features::{
-    block::supports_seagrass,
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
     random::FeatureRandom,
@@ -96,6 +95,17 @@ impl World {
                 || before.block() == block::WATER.block()
                 || before.block() == block::LAVA.block()
             {
+                continue;
+            }
+            if before.block() == block::GLOW_LICHEN.block()
+                || before.block() == block::SCULK_VEIN.block()
+            {
+                // Faces resting on blocks placed after them are dropped together.
+                let refreshed = self.generated_faces(pos, before);
+                if refreshed != before {
+                    let chunk = self.chunks.get_mut(&at).unwrap();
+                    chunk.set_block(local.x(), local.y(), local.z(), refreshed);
+                }
                 continue;
             }
             let level = BlockWorld::new(self, &rules, &mut changes);
@@ -163,6 +173,32 @@ impl World {
             (crate::block::bubble::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
             let effects = level.effects;
             self.schedule_generation_effects(effects);
+        }
+    }
+
+    /// Decoration in another chunk can remove the wall a growth attached to.
+    fn generated_faces(&self, pos: BlockPos, state: BlockState) -> BlockState {
+        let mut refreshed = state;
+        let mut supported = false;
+        for face in Direction::ALL {
+            if state.get_str(face.name()) != Some("true") {
+                continue;
+            }
+            let [dx, dy, dz] = face.offset();
+            let neighbour = self.block(BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz));
+                supported = true;
+            } else {
+                refreshed = refreshed
+                    .with_str(face.name(), "false")
+                    .unwrap_or(refreshed);
+            }
+        }
+        if supported {
+            refreshed
+        } else if state.get_str("waterlogged") == Some("true") {
+            block::WATER
+        } else {
+            block::AIR
         }
     }
 

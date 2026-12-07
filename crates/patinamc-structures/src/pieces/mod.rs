@@ -103,6 +103,7 @@ pub fn begin(
     terrain: &impl Terrain,
     random: &mut CarverRandom,
     chunk: (i32, i32),
+    seed: i64,
     allows: impl FnOnce([i32; 3]) -> bool,
 ) -> Option<Begun> {
     let corner = [chunk.0 * 16, LAYOUT_Y, chunk.1 * 16];
@@ -190,7 +191,9 @@ pub fn begin(
             }
         }
         Kind::RuinedPortal { setups } => ruined_portal::begin(terrain, random, corner, setups),
-        Kind::Jigsaw(settings) => return jigsaw::begin(terrain, random, corner, settings, allows),
+        Kind::Jigsaw(settings) => {
+            return jigsaw::begin(terrain, random, corner, seed, settings, allows);
+        }
         Kind::Unsupported => return None,
     };
     allows(begun.reference).then_some(begun)

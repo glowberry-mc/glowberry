@@ -10,6 +10,7 @@ use patinamc_features::{
     decoration::Heightmap,
     feature::Placed,
     random::{CarverRandom, FeatureRandom},
+    value::OVERWORLD,
 };
 use patinamc_nbt::{Compound, Tag};
 use patinamc_terrain::{
@@ -38,11 +39,48 @@ pub struct Settings {
     pub pool: &'static str,
     pub depth: u8,
     pub distance: i32,
-    pub height: i32,
+    pub heights: [i32; 2],
     pub reserve: bool,
     pub project: bool,
     pub anchor: Option<&'static str>,
+    pub padding: i32,
+    pub keep_water: bool,
+    pub aliases: &'static [&'static [AliasChoice]],
     pub adjustment: Adjustment,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AliasChoice {
+    pub maps: &'static [(&'static str, &'static str)],
+    pub weight: i32,
+}
+
+/// Each group chooses one set of pool substitutions. This uses the world
+/// seed and the sampled start position without advancing the layout random.
+fn select_aliases(
+    groups: &[&[AliasChoice]],
+    seed: i64,
+    [x, y, z]: [i32; 3],
+) -> Vec<(&'static str, &'static str)> {
+    if groups.is_empty() {
+        return Vec::new();
+    }
+    groups
+        .iter()
+        .flat_map(|choices| {
+            let mut roll = random.next_int_below(choices.iter().map(|choice| choice.weight).sum());
+            choices
+                .iter()
+                .find(|choice| {
+                    roll -= choice.weight;
+                    roll < 0
+                })
+                .expect("a weighted pool alias")
+                .maps
+                .iter()
+                .copied()
+        })
+        .collect()
 }
 
 /// One socket in a template, stored in its file's order before shuffling.
@@ -478,6 +516,7 @@ fn place_element(
         pivot: [0; 2],
         clip,
         known_shape: true,
+        keep_water: piece.keep_water,
     };
     let processors = PROCESSORS
         .binary_search_by_key(&element.processors, |&(id, _)| id)
@@ -551,6 +590,7 @@ pub struct JigsawPiece {
     origin: [i32; 3],
     rotation: Rotation,
     ground: i32,
+    keep_water: bool,
     junctions: Vec<Junction>,
 }
 
@@ -585,7 +625,8 @@ impl JigsawPiece {
         }
     }
     pub(crate) fn nbt(&self, tag: Compound) -> Compound {
-        tag.with("id", "minecraft:jigsaw")
+        let tag = tag
+            .with("id", "minecraft:jigsaw")
             .with("O", -1i32)
             .with("PosX", self.origin[0])
             .with("PosY", self.origin[1])
@@ -601,7 +642,12 @@ impl JigsawPiece {
                         .map(|link| Tag::compound(link.nbt()))
                         .collect::<Vec<_>>(),
                 ),
-            )
+            );
+        if self.keep_water {
+            tag
+        } else {
+            tag.with("liquid_settings", "ignore_waterlogging")
+        }
     }
 
     pub(crate) fn read(tag: &Compound) -> Option<Self> {
@@ -615,6 +661,7 @@ impl JigsawPiece {
             origin: [tag.int("PosX")?, tag.int("PosY")?, tag.int("PosZ")?],
             rotation: Rotation::from_name(tag.str("rotation")?)?,
             ground: tag.int("ground_level_delta")?,
+            keep_water: tag.str("liquid_settings") != Some("ignore_waterlogging"),
             junctions,
         })
     }
@@ -679,6 +726,7 @@ impl Part {
 
 struct Layout {
     settings: Settings,
+    aliases: Vec<(&'static str, &'static str)>,
     parts: Vec<Part>,
     spaces: Vec<Space>,
     /// Higher connector priorities go first. Equal ones retain insertion order.
@@ -701,7 +749,12 @@ impl Layout {
             .shuffled(&mut parents, part.layout.rotation, random);
         let mut inside = None;
         for socket in parents.iter().copied() {
-            let Some(pool) = Pool::find(socket.pool) else {
+            let name = self
+                .aliases
+                .iter()
+                .find_map(|&(alias, target)| (socket.pool == alias).then_some(target))
+                .unwrap_or(socket.pool);
+            let Some(pool) = Pool::find(name) else {
                 continue;
             };
             choices.clear();
@@ -777,6 +830,7 @@ impl Layout {
                             origin,
                             rotation,
                             ground,
+                            keep_water: self.settings.keep_water,
                             junctions: vec![into_parent],
                         };
                         return Some((
@@ -877,9 +931,17 @@ pub(super) fn begin(
     terrain: &impl Terrain,
     random: &mut CarverRandom,
     [x, _, z]: [i32; 3],
+    seed: i64,
     settings: Settings,
     allows: impl FnOnce([i32; 3]) -> bool,
 ) -> Option<Begun> {
+    let [lowest, highest] = settings.heights;
+    let height = if lowest == highest {
+        lowest
+    } else {
+        random.between(lowest, highest)
+    };
+    let aliases = select_aliases(settings.aliases, seed, [x, height, z]);
     let rotation = Rotation::ALL[random.below(4) as usize];
     let element = Pool::find(settings.pool)?.first(random)?;
     let first = &ELEMENTS[usize::from(element)];
@@ -893,7 +955,7 @@ pub(super) fn begin(
     } else {
         [0; 3]
     };
-    let mut origin = minus([x, settings.height, z], offset);
+    let mut origin = minus([x, height, z], offset);
     let unadjusted = first.bounds(origin, rotation);
     let [middle_x, _, middle_z] =
         std::array::from_fn(|axis| (unadjusted.min[axis] + unadjusted.max[axis]) / 2);
@@ -902,30 +964,42 @@ pub(super) fn begin(
     } else {
         0
     };
-    let reference = [middle_x, settings.height + surface, middle_z];
+    let reference = [middle_x, height + surface, middle_z];
     if !allows(reference) {
         return None;
     }
     origin[1] += surface - 1;
     let bounds = unadjusted.raised(surface - 1);
+    let reach = [settings.distance; 3];
+    let mut limit = Bounds::spanning(minus(reference, reach), plus(reference, reach));
+    if settings.padding != 0 {
+        let bottom = OVERWORLD.min_y + settings.padding;
+        let top = OVERWORLD.max_y - settings.padding;
+        if unadjusted.min[1] < bottom || unadjusted.max[1] > top {
+            return None;
+        }
+        limit.min[1] = limit.min[1].max(bottom);
+        limit.max[1] = limit.max[1].min(top);
+    }
     let root = Part {
         layout: JigsawPiece {
             element,
             origin,
             rotation,
             ground: 1,
+            keep_water: settings.keep_water,
             junctions: Vec::new(),
         },
         bounds,
         depth: 0,
         space: 0,
     };
-    let reach = [settings.distance; 3];
     let mut layout = Layout {
         settings,
+        aliases,
         parts: vec![root],
         spaces: vec![Space {
-            limit: Bounds::spanning(minus(reference, reach), plus(reference, reach)),
+            limit,
             used: vec![bounds],
         }],
         pending: BinaryHeap::from([(0, Reverse(0))]),

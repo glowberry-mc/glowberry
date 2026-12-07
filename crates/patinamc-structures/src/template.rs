@@ -163,6 +163,7 @@ pub struct Laying<'a> {
     pub pivot: [i32; 2],
     pub clip: &'a Bounds,
     pub known_shape: bool,
+    pub keep_water: bool,
 }
 
 impl Laying<'_> {
@@ -230,6 +231,7 @@ fn holds_loot(state: BlockState) -> bool {
         "minecraft:chest"
             | "minecraft:trapped_chest"
             | "minecraft:barrel"
+            | "minecraft:decorated_pot"
             | "minecraft:dispenser"
             | "minecraft:dropper"
             | "minecraft:hopper"
@@ -500,7 +502,9 @@ impl Template {
             let state = laying.rotation.state(laying.mirror.state(processed));
             // A block that can hold water keeps the source it replaces.
             let [x, y, z] = pos;
-            let wet = if state.data().fluid == water {
+            let wet = if !laying.keep_water {
+                None
+            } else if state.data().fluid == water {
                 authored_water.push(pos);
                 None
             } else {
@@ -536,7 +540,9 @@ impl Template {
             }
             placed.push(pos);
         }
-        soak(world, &placed, &authored_water);
+        if laying.keep_water {
+            soak(world, &placed, &authored_water);
+        }
         if !laying.known_shape {
             settle(world, &placed);
         }
@@ -619,7 +625,8 @@ mod tests {
                 let jigsaw = name.starts_with("minecraft:village/")
                     || name.starts_with("minecraft:pillager_outpost/")
                     || name.starts_with("minecraft:trail_ruins/")
-                    || name.starts_with("minecraft:ancient_city/");
+                    || name.starts_with("minecraft:ancient_city/")
+                    || name.starts_with("minecraft:trial_chambers/");
                 (jigsaw, bytes)
             })
             .fold((0, 0), |(base, jigsaw), (pooled, size)| {
