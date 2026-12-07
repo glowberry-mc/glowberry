@@ -1069,6 +1069,22 @@ mod tests {
         });
     }
 
+    #[test]
+    fn aquifer_keeps_water_at_the_lava_floor() {
+        // The probe's answers on the floor and the layer immediately above it.
+        let generator = Generator::new(-7_201_781_277_196_754_223);
+        generator.generate_carved(&mut Scratch::default(), 5, -8, |_, carving| {
+            for (y, density, expected) in [
+                (-55, 0.0, (Substance::Lava, false)),
+                (-54, 0.0, (Substance::Fluid, true)),
+                (-54, 0.03, (Substance::Solid, false)),
+                (-53, 0.0, (Substance::Solid, false)),
+            ] {
+                assert_eq!(carving.aquifer.substance([91, y, -118], density), expected);
+            }
+        });
+    }
+
     /// What carvers are told, against `carving.txt`: the aquifer at density
     /// zero, and the top block the rules give after columns are dug down,
     /// on finished chunks.

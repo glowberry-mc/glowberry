@@ -154,7 +154,7 @@ pub struct AquiferFunctions {
         ];
         let origin = self.index(base);
         match self.uniform(base, origin) {
-            Some(fluid) => (fluid.at(y), false),
+            Some(fluid) => self.without_pressure(fluid, y),
             None => self.between_centres(p, density, origin),
         }
     }
@@ -180,7 +180,7 @@ pub struct AquiferFunctions {
                 uniform = self.uniform(base, origin);
             }
             match uniform {
-                Some(fluid) => (fluid.at(y), false),
+                Some(fluid) => self.without_pressure(fluid, y),
                 None => self.between_centres([x, y, z], density, origin),
             }
         }
@@ -194,6 +194,15 @@ pub struct AquiferFunctions {
         } else {
             None
         }
+    }
+
+    fn without_pressure(&self, fluid: Fluid, y: i32) -> (Substance, bool) {
+        let substance = fluid.at(y);
+        (substance, self.meets_lava_floor(y, substance))
+    }
+
+    fn meets_lava_floor(&self, y: i32, substance: Substance) -> bool {
+        y == LAVA_LEVEL.min(self.sea_level) && substance == Substance::Fluid
     }
 
     fn between_centres(&mut self, p: [i32; 3], density: f32, origin: usize) -> (Substance, bool) {
@@ -227,13 +236,19 @@ pub struct AquiferFunctions {
         }
         let [(d1, c1), (d2, c2), (d3, c3), (d4, c4)] = nearest;
         let first = self.fluid(c1);
+        let substance = first.at(y);
         let similar12 = similarity(d1, d2);
         // An open block near the edge between two different aquifers
         // needs a fluid update once the surrounding terrain is ready.
         const UPDATE_DISTANCE: i32 = 44;
         if similar12 <= 0.0 {
             let update = d2 - d1 <= UPDATE_DISTANCE && first != self.fluid(c2);
-            return (first.at(y), update);
+            return (substance, update || self.meets_lava_floor(y, substance));
+        }
+        // Water directly over the global lava does not get walled in by
+        // another centre's pressure. The fluid update resolves the contact.
+        if self.meets_lava_floor(y, substance) {
+            return (Substance::Fluid, true);
         }
         let mut barrier = None;
         let density = f64::from(density);
@@ -257,7 +272,7 @@ pub struct AquiferFunctions {
         let update = first != second
             || (d3 - d2 <= UPDATE_DISTANCE && second != third)
             || (d4 - d1 <= UPDATE_DISTANCE && first != self.fluid(c4));
-        (first.at(y), update)
+        (substance, update)
     }
 
     /// The fluid all twelve cells from `base` hold, if they agree. With no
