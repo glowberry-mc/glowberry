@@ -112,6 +112,10 @@ impl AdminLists {
             .map_or(0, |entry| entry.level)
     }
 
+    pub fn has_operators(&self) -> bool {
+        !self.ops.is_empty()
+    }
+
     pub fn is_operator(&self, uuid: Uuid) -> bool {
         self.ops.iter().any(|entry| entry.uuid == uuid)
     }

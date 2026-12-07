@@ -104,7 +104,7 @@ impl World {
         }
     }
 
-    fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState) {
+    pub(crate) fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState) {
         if let Some(liquid) = Liquid::of(state) {
             self.schedule_tick(
                 Kind::Fluid,

@@ -3,7 +3,10 @@
 use bytes::{BufMut, BytesMut};
 use patinamc_data::packets::play::clientbound;
 
-use crate::{Clientbound, WriteExt, packets::play::pack_angle};
+use crate::{
+    Clientbound, WriteExt,
+    packets::{block::Hand, play::pack_angle},
+};
 
 /// Encodes a position delta in vanilla's 1/4096-block fixed-point units,
 /// returning `None` if any axis overflows `i16` (roughly 8 blocks).
@@ -164,6 +167,23 @@ impl Clientbound for Animate {
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.entity_id);
         out.put_u8(self.action as u8);
+    }
+}
+
+/// `swing_animation`: the standard item interaction swing.
+pub struct HandSwing {
+    pub entity_id: i32,
+    pub hand: Hand,
+}
+
+impl Clientbound for HandSwing {
+    const ID: i32 = clientbound::SWING_ANIMATION;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_varint(i32::from(self.hand == Hand::Off));
+        out.put_varint(1); // Whack
+        out.put_varint(6); // Duration in ticks
     }
 }
 

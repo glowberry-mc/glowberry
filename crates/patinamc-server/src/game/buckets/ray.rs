@@ -1,0 +1,148 @@
+//! Traverses the short eye ray one block at a time and clips local shapes.
+
+use patinamc_data::{Aabb, block as blocks, property::Direction};
+
+use super::{Actor, BlockPos, block};
+
+const UNIT_BOX: Aabb = Aabb {
+    min: [0.0; 3],
+    max: [1.0; 3],
+};
+const LOW_FACES: [Direction; 3] = [Direction::West, Direction::Down, Direction::North];
+const HIGH_FACES: [Direction; 3] = [Direction::East, Direction::Up, Direction::South];
+
+pub(super) struct Ray {
+    origin: [f64; 3],
+    direction: [f64; 3],
+    reach: f64,
+}
+
+impl Ray {
+    pub(super) fn from_actor(actor: &Actor<'_>) -> Self {
+        let (yaw_sin, yaw_cos) = f64::from(actor.yaw).to_radians().sin_cos();
+        let (pitch_sin, pitch_cos) = f64::from(actor.pitch).to_radians().sin_cos();
+        Self {
+            origin: actor.eye_position(),
+            direction: [-yaw_sin * pitch_cos, -pitch_sin, yaw_cos * pitch_cos],
+            reach: if actor.creative { 5.0 } else { 4.5 },
+        }
+    }
+
+    pub(super) fn target(
+        &self,
+        world: &dyn block::Blocks,
+        include_sources: bool,
+    ) -> Option<(BlockPos, Direction)> {
+        let mut cell = self.origin.map(|value| value.floor() as i32);
+        let mut crossings = [f64::INFINITY; 3];
+        let stride = self.direction.map(|step| step.abs().recip());
+        let signs = self.direction.map(|step| if step < 0.0 { -1 } else { 1 });
+        for axis in 0..3 {
+            if self.direction[axis] != 0.0 {
+                let boundary = cell[axis] + i32::from(signs[axis] > 0);
+                crossings[axis] = (f64::from(boundary) - self.origin[axis]) / self.direction[axis];
+            }
+        }
+        loop {
+            let [x, y, z] = cell;
+            let pos = BlockPos::new(x, y, z);
+            let state = world.block(pos);
+            let fluid = state.data().fluid;
+            // The block data currently supplies collision boxes. Powder snow
+            // has no ordinary collision but is fully selectable.
+            let boxes = if state == blocks::POWDER_SNOW {
+                std::slice::from_ref(&UNIT_BOX)
+            } else {
+                state.data().collision.boxes()
+            };
+            let origin = cell.map(f64::from);
+            let mut best = boxes
+                .iter()
+                .filter_map(|shape| self.clip(origin, shape))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if include_sources && fluid.is_source() {
+                let above = world
+                    .block(block::relative(pos, Direction::Up))
+                    .data()
+                    .fluid
+                    .kind()
+                    .name();
+                let covered = matches!(
+                    (fluid.kind().name(), above),
+                    (
+                        "minecraft:water",
+                        "minecraft:water" | "minecraft:flowing_water"
+                    ) | (
+                        "minecraft:lava",
+                        "minecraft:lava" | "minecraft:flowing_lava"
+                    )
+                );
+                let mut shape = UNIT_BOX;
+                if !covered {
+                    shape.max[1] = f64::from(8.0f32 / 9.0);
+                }
+                if let Some(liquid) = self.clip(origin, &shape)
+                    && best.is_none_or(|solid| liquid.0 < solid.0)
+                {
+                    best = Some(liquid);
+                }
+            }
+            if let Some((_, face)) = best {
+                return Some((pos, face));
+            }
+            // Ties advance Z, then Y, then X, as on a grid edge in vanilla.
+            let axis = (0..3)
+                .rev()
+                .min_by(|&a, &b| crossings[a].total_cmp(&crossings[b]))
+                .unwrap();
+            if crossings[axis] > self.reach {
+                return None;
+            }
+            cell[axis] += signs[axis];
+            crossings[axis] += stride[axis];
+        }
+    }
+
+    fn clip(&self, block: [f64; 3], shape: &Aabb) -> Option<(f64, Direction)> {
+        let mut entry = f64::NEG_INFINITY;
+        let mut exit = self.reach;
+        let mut face = Direction::Up;
+        for axis in 0..3 {
+            let low = block[axis] + shape.min[axis];
+            let high = block[axis] + shape.max[axis];
+            let eye = self.origin[axis];
+            let velocity = self.direction[axis];
+            if velocity == 0.0 {
+                if eye < low || eye > high {
+                    return None;
+                }
+                continue;
+            }
+            let a = (low - eye) / velocity;
+            let b = (high - eye) / velocity;
+            if a.min(b) > entry {
+                entry = a.min(b);
+                face = if velocity > 0.0 {
+                    LOW_FACES[axis]
+                } else {
+                    HIGH_FACES[axis]
+                };
+            }
+            exit = exit.min(a.max(b));
+        }
+        if exit <= 0.0 || entry > exit {
+            return None;
+        }
+        if entry < 0.0 {
+            let axis = (0..3)
+                .max_by(|&a, &b| self.direction[a].abs().total_cmp(&self.direction[b].abs()))
+                .unwrap();
+            face = if self.direction[axis] > 0.0 {
+                LOW_FACES[axis]
+            } else {
+                HIGH_FACES[axis]
+            };
+        }
+        Some((entry.max(0.0), face))
+    }
+}

@@ -54,6 +54,7 @@ use crate::{
     },
 };
 
+mod buckets;
 #[path = "commands/mod.rs"]
 mod commands;
 mod furnaces;
@@ -1219,8 +1220,7 @@ impl Game {
             }
             play::Serverbound::PlayerAction(action) => self.player_action(index, action),
             play::Serverbound::UseItemOn(packet) => self.use_item_on(index, packet),
-            // Nothing in the air does anything yet, but the client waits for the ack.
-            play::Serverbound::UseItem(packet) => self.acknowledge(index, packet.sequence),
+            play::Serverbound::UseItem(packet) => self.use_bucket(index, packet),
             play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
             // Only players are entities so far, and nothing picks a player.
             play::Serverbound::PickItemFromEntity(_) => {}
@@ -1331,6 +1331,10 @@ impl Game {
     /// back about the clicked block and the one in front of its face.
     fn use_item_on(&mut self, index: usize, packet: UseItemOn) {
         self.acknowledge(index, packet.sequence);
+        if packet.sequence < 0 {
+            return;
+        }
+        let protected = self.spawn_protects(index, packet.hit.pos);
         let Game {
             players,
             world,
@@ -1357,6 +1361,7 @@ impl Game {
             Hand::Main => actor.main_hand,
             Hand::Off => actor.off_hand,
         };
+        let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = false;
         let too_high = || build_limit_message("build.tooHigh", MAX_Y);
         let mut messages = Vec::new();
@@ -1365,16 +1370,32 @@ impl Game {
             messages.push(too_high());
         } else if pos.y < MIN_Y {
             messages.push(build_limit_message("build.tooLow", MIN_Y));
+        } else if protected {
+            messages.push(spawn_protection_message(pos));
         } else if player.awaiting_teleport.is_some() {
             // Vanilla says this too, oddly, when it ignores the click.
             messages.push(too_high());
         } else if player.game_mode != GameMode::Spectator {
             let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
             let mut level = BlockWorld::new(world, rules, changes);
+            let old = level.block(pos);
             let result = block::use_item_on(&mut level, &actor, item, hit, &obstacles);
-            let effects = std::mem::take(&mut level.effects);
-            effects_out = effects;
             placed = result == UseResult::Placed;
+            if powder_bucket && placed {
+                let at = if level.block(pos) != old {
+                    pos
+                } else {
+                    block::relative(pos, hit.face)
+                };
+                level.play_sound(
+                    Some(actor.entity_id),
+                    at,
+                    "minecraft:item.bucket.empty_powder_snow",
+                    1.0,
+                    1.0,
+                );
+            }
+            effects_out = level.effects;
             // Vanilla checks the top of the world twice over, and says so twice.
             let placing = result != UseResult::Done && is_placement_attempt(item);
             let face = hit.face;
@@ -1398,7 +1419,11 @@ impl Game {
         }
         if placed {
             let off_hand = packet.hand == Hand::Off;
-            self.players[index].inventory.consume(off_hand, 1);
+            if powder_bucket {
+                self.finish_bucket(index, packet.hand, buckets::empty_bucket());
+            } else {
+                self.players[index].inventory.consume(off_hand, 1);
+            }
             // Initialise storage block entities immediately on placement so
             // they are saved and sent in chunk packets even while empty.
             for at in [pos, block::relative(pos, hit.face)] {
@@ -1768,6 +1793,11 @@ fn build_limit_message(key: &'static str, limit: i32) -> Text {
     Text::translate(key, [limit.into()]).color("red")
 }
 
+fn spawn_protection_message(pos: BlockPos) -> Text {
+    let coordinates = format!("{}, {}, {}", pos.x, pos.y, pos.z);
+    Text::translate("build.spawn_protection", [coordinates.into()]).color("red")
+}
+
 /// Whether the item would have put a block or fluid down: a block item or a
 /// full bucket.
 fn is_placement_attempt(item: &ItemStack) -> bool {
@@ -1775,18 +1805,7 @@ fn is_placement_attempt(item: &ItemStack) -> bool {
         return false;
     }
     let item = item.item();
-    item.placed_block().is_some()
-        || matches!(
-            item.name(),
-            "minecraft:water_bucket"
-                | "minecraft:lava_bucket"
-                | "minecraft:cod_bucket"
-                | "minecraft:salmon_bucket"
-                | "minecraft:pufferfish_bucket"
-                | "minecraft:tropical_fish_bucket"
-                | "minecraft:axolotl_bucket"
-                | "minecraft:tadpole_bucket"
-        )
+    item.placed_block().is_some() || buckets::is_liquid_bucket(item)
 }
 
 #[cfg(test)]

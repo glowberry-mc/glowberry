@@ -10,6 +10,7 @@
 //! crafting table in the 2x2 player grid, and verifies `crafting_table x1`
 //! landed in its inventory.
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
+//! With `--bucket` it places and collects water, then makes obsidian with lava.
 use std::{
     collections::HashSet,
     sync::{
@@ -19,6 +20,8 @@ use std::{
 };
 
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
+
+mod buckets;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
 static RAM_READY: AtomicBool = AtomicBool::new(false);
@@ -45,6 +48,7 @@ async fn main() -> AppExit {
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
             "--smelt" => state.smelt = true,
+            "--bucket" => state.bucket = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -67,6 +71,7 @@ pub struct State {
     survival: bool,
     craft: bool,
     smelt: bool,
+    bucket: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -119,6 +124,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.survival {
         return survival(bot, event).await;
+    }
+    if state.bucket {
+        return buckets::handle(bot, event).await;
     }
     if state.smelt {
         return smelt(bot, event).await;
