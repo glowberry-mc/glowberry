@@ -25,6 +25,11 @@ pub const STORAGE_SLOTS: usize = 27;
 pub struct LocalPos(u32);
 
 impl LocalPos {
+    pub(crate) fn from_index(index: u32) -> Self {
+        debug_assert!(index < (HEIGHT as u32) << 8);
+        Self(index)
+    }
+
     pub fn from_block(pos: BlockPos) -> Option<Self> {
         if !(MIN_Y..MIN_Y + HEIGHT).contains(&pos.y) {
             return None;

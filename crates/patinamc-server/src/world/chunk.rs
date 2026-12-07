@@ -182,67 +182,62 @@ impl Chunk {
             .for_each(|s| s.biomes = Biomes::Uniform(biome));
     }
 
-    /// Refresh marked blocks after all neighbouring features have run.
-    pub(super) fn finish_generated_shapes(&mut self, rules: &crate::block::Rules) {
-        if let Some(proto) = &mut self.generation {
-            let mut positions = std::mem::take(&mut proto.post_processing);
-            // Vanilla visits sections from the bottom, preserving each list's order.
-            positions.sort_by_key(|pos| pos.y().div_euclid(16));
-            for pos in positions {
-                let [x, z] = [pos.x(), pos.z()];
-                let y = pos.y();
-                let state = self.block(x, y, z);
-                let below = self.block(x, y - 1, z);
-                let unsupported = match state.block() {
-                    kind if kind == block::SNOW.block() => {
-                        !crate::block::snow_rests_on(rules, below)
-                    }
-                    kind if kind == block::SHORT_GRASS.block() => {
-                        !crate::block::has(rules.vanilla.supports_vegetation, below)
-                    }
-                    kind if kind == block::TALL_GRASS.block() => {
-                            below.block() != kind
-                        } else {
-                            let above = self.block(x, y + 1, z);
-                            !crate::block::has(rules.vanilla.supports_vegetation, below)
-                                || above.block() != kind
-                        }
-                    }
-                    _ => false,
-                };
-                if unsupported {
-                    self.set_block(x, y, z, block::AIR);
-                }
-            }
-        }
-        self.finish_bubble_columns(rules);
+    pub(super) fn take_generation_updates(&mut self) -> Vec<LocalPos> {
+        let mut positions = self
+            .generation
+            .as_mut()
+            .map_or_else(Vec::new, |proto| std::mem::take(&mut proto.post_processing));
+        // Vanilla visits sections from the bottom, preserving each list's order.
+        positions.sort_by_key(|pos| pos.y().div_euclid(16));
+        positions
     }
 
-    fn finish_bubble_columns(&mut self, rules: &crate::block::Rules) {
-        for section in 0..self.sections.len() {
-            if !self.sections[section]
-                .blocks
-                .any_state(|state| rules.bubble_base(state).is_some())
-            {
-                continue;
+    pub(super) fn refresh_generated_shape(&mut self, pos: LocalPos, rules: &crate::block::Rules) {
+        let [x, z] = [pos.x(), pos.z()];
+        let y = pos.y();
+        let state = self.block(x, y, z);
+        let below = self.block(x, y - 1, z);
+        let unsupported = match state.block() {
+            kind if kind == block::SNOW.block() => !crate::block::snow_rests_on(rules, below),
+            kind if kind == block::SHORT_GRASS.block() => {
+                !crate::block::has(rules.vanilla.supports_vegetation, below)
             }
-            let bottom = MIN_Y + (section as i32) * 16;
-            for y in bottom..bottom + 16 {
-                for z in 0..16 {
-                    for x in 0..16 {
-                        let Some(drag) = rules.bubble_base(self.block(x, y, z)) else {
-                            continue;
-                        };
-                        let column = crate::block::bubble::column(drag);
-                        let mut above = y + 1;
-                        while self.block(x, above, z) == patinamc_data::block::WATER {
-                            self.set_block(x, above, z, column);
-                            above += 1;
-                        }
-                    }
+            kind if kind == block::TALL_GRASS.block() => {
+                    below.block() != kind
+                } else {
+                    let above = self.block(x, y + 1, z);
+                    !crate::block::has(rules.vanilla.supports_vegetation, below)
+                        || above.block() != kind
                 }
             }
+            _ => false,
+        };
+        if unsupported {
+            self.set_block(x, y, z, block::AIR);
         }
+    }
+
+    pub(super) fn bubble_bases<'a>(
+        &'a self,
+        rules: &'a crate::block::Rules,
+    ) -> impl Iterator<Item = (usize, i32, usize)> + 'a {
+        self.sections
+            .iter()
+            .enumerate()
+            .filter(|(_, section)| {
+                section
+                    .blocks
+                    .any_state(|state| rules.bubble_base(state).is_some())
+            })
+            .flat_map(move |(section, _)| {
+                let bottom = MIN_Y + (section as i32) * 16;
+                (0..4096).filter_map(move |index| {
+                    let (x, y, z) = (index & 15, bottom + (index >> 8) as i32, (index >> 4) & 15);
+                    (rules.bubble_base(self.block(x, y, z)).is_some()
+                        && self.block(x, y + 1, z) == block::WATER)
+                        .then_some((x, y, z))
+                })
+            })
     }
 
     /// Sets a block from chunk-local x and z (0 to 15) and a world y.
@@ -466,7 +461,10 @@ mod tests {
             .unwrap()
             .post_processing
             .push(marked);
-        chunk.finish_generated_shapes(&crate::block::Rules::vanilla());
+        let rules = crate::block::Rules::vanilla();
+        for pos in chunk.take_generation_updates() {
+            chunk.refresh_generated_shape(pos, &rules);
+        }
         // Both cases occur in vanilla seed 4. Only the ice patch queues a refresh.
         assert_eq!(chunk.block(0, 65, 0), block::AIR);
         assert_eq!(chunk.block(1, 65, 0), block::SNOW);
@@ -492,7 +490,10 @@ mod tests {
                     .push(mark);
             }
         }
-        chunk.finish_generated_shapes(&crate::block::Rules::vanilla());
+        let rules = crate::block::Rules::vanilla();
+        for pos in chunk.take_generation_updates() {
+            chunk.refresh_generated_shape(pos, &rules);
+        }
         // Both marked halves above sand disappear in vanilla seed 7.
         assert_eq!(chunk.block(0, 63, 0), block::AIR);
         assert_eq!(chunk.block(0, 64, 0), block::AIR);

@@ -135,11 +135,16 @@ fn generate_in_order(
         let mut chunk = terrain
             .remove(&pos)
             .expect("the decoration order covers the sample");
-        chunk.finish_generated_shapes(&world.block_rules);
+        if let Some(ticks) = &mut chunk.ticks {
+            ticks.activate(world.time);
+        }
         world.chunks.insert(pos, *chunk);
         world.light.chunk_loaded(pos.x, pos.z);
     }
     drop(terrain);
+    for pos in finished.clone() {
+        world.finish_generated_shapes(pos);
+    }
     world.light.drain(&mut Loaded(&mut world.chunks));
     for pos in finished {
         let entries = world.generated_mobs(pos);

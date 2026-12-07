@@ -29,6 +29,9 @@ pub struct Section {
 #[derive(Clone)]
 pub struct Chunk {
     pub sections: Vec<Section>,
+    /// Aquifer positions to update after decoration, in generation order.
+    /// Each entry indexes one of the 4,096 blocks per section.
+    pub fluid_updates: Vec<u32>,
     /// One above the highest block that isn't air in each column, indexed
     /// `z * 16 + x`, or the bottom of the world. The material rules judge
     /// slopes by it, so [`Self::set_block`] keeps it current.
@@ -36,9 +39,10 @@ pub struct Chunk {
 }
 
 impl Chunk {
-    fn new(sections: Vec<Section>) -> Self {
+    fn new(sections: Vec<Section>, fluid_updates: Vec<u32>) -> Self {
         let mut chunk = Self {
             sections,
+            fluid_updates,
             heights: [MIN_Y; 256],
         };
         for i in 0..256 {
@@ -46,6 +50,11 @@ impl Chunk {
             chunk.heights[i] = chunk.top_below(x, z, MIN_Y + HEIGHT);
         }
         chunk
+    }
+
+    pub fn mark_fluid_update(&mut self, x: i32, y: i32, z: i32) {
+        self.fluid_updates
+            .push(((y - MIN_Y) as u32) << 8 | (z as u32 & 15) << 4 | (x as u32 & 15));
     }
 
     /// The block state at chunk-local `x` and `z` and absolute `y`.
@@ -408,7 +417,7 @@ impl Generator {
             .iter()
             .zip(MIN_Y..)
             .map(
-                |(&density, y)| match aquifer.substance([x, y, z], density) {
+                |(&density, y)| match aquifer.substance([x, y, z], density).0 {
                     Substance::Solid => Estimate::Solid,
                     Substance::Air => Estimate::Air,
                     Substance::Fluid => Estimate::Water,
@@ -475,7 +484,7 @@ impl Generator {
             chunk_x,
             chunk_z,
         );
-        self.fill(
+        let fluid_updates = self.fill(
             &mut sections,
             [chunk_x, chunk_z],
             &mut lattices,
@@ -483,7 +492,7 @@ impl Generator {
             &mut aquifer,
         );
         if stage != Stage::Surface {
-            return Chunk::new(sections);
+            return Chunk::new(sections, fluid_updates);
         }
         self.surface(
             &mut sections,
@@ -492,7 +501,7 @@ impl Generator {
             &mut lattices,
             &memos,
         );
-        let mut chunk = Chunk::new(sections);
+        let mut chunk = Chunk::new(sections, fluid_updates);
         let mut carving = Carving {
             surface: Surface::new(self, &mut biomes, &mut lattices, &memos.chunk),
             point: &memos.point,
@@ -510,11 +519,12 @@ impl Generator {
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &mut Lattices,
         memos: &Memos,
-    ) {
-        // Column by column, so each column is interpolated once. Nothing
-        // here depends on the order blocks are visited in.
+    ) -> Vec<u32> {
+        // Visit columns in storage order, then downwards. Marked fluids
+        // replay in the order vanilla visited them.
         let mut densities = [0.0; column::LEN];
         let mut buffers = column::Buffers::default();
+        let mut fluid_updates = Vec::new();
         // The final density is the first root.
         let density_slots = lattices.reach(0..1);
         for column in 0..256 {
@@ -535,17 +545,22 @@ impl Generator {
                 &mut buffers,
             );
             let mut blocks = SectionColumn::new(sections, lx, lz, 0);
-            for (y, &density) in (MIN_Y..).zip(densities.iter()) {
+            for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {
                 let p = [x, y, z];
-                let state = match aquifer.substance(p, density) {
+                let (substance, update) = aquifer.substance(p, density);
+                let state = match substance {
                     Substance::Solid => self.blocks.default_block,
                     Substance::Air => 0,
                     Substance::Fluid => self.blocks.default_fluid,
                     Substance::Lava => self.blocks.lava,
                 };
                 blocks.set(y, state);
+                if update && matches!(substance, Substance::Fluid | Substance::Lava) {
+                    fluid_updates.push(((y - MIN_Y) as u32) << 8 | column as u32);
+                }
             }
         }
+        fluid_updates
     }
 
     /// Runs the material rules down each column, turning stone into
@@ -733,15 +748,20 @@ pub struct Carving<'a> {
 impl Carving<'_> {
     /// What a carved-out block at `x`, `y`, `z` in the chunk holds: what
     /// the aquifer puts where the density is zero, or `None` where it keeps
-    /// the block solid.
-    pub fn opened(&mut self, x: i32, y: i32, z: i32) -> Option<State> {
+    /// the block solid. The second value marks fluid due a generation update.
+    pub fn opened(&mut self, x: i32, y: i32, z: i32) -> (Option<State>, bool) {
         let blocks = &self.surface.generator.blocks;
-        match self.aquifer.substance([x, y, z], 0.0) {
+        let (substance, update) = self.aquifer.substance([x, y, z], 0.0);
+        let state = match substance {
             Substance::Solid => None,
             Substance::Air => Some(0),
             Substance::Fluid => Some(blocks.default_fluid),
             Substance::Lava => Some(blocks.lava),
-        }
+        };
+        (
+            state,
+            update && matches!(substance, Substance::Fluid | Substance::Lava),
+        )
     }
 
     /// What the material rules put at `x`, `y`, `z` in the chunk as the top
@@ -1037,6 +1057,25 @@ mod tests {
         assert!(total == 0, "{total} wrong:\n{}", report.join("\n"));
     }
 
+    #[test]
+    fn aquifer_marks_fluid_near_different_cells() {
+        // The worldgen probe's aquifer answers at density -0.2 in seed 7.
+        let generator = Generator::new(7);
+        generator.generate_carved(&mut Scratch::default(), -23, 26, |_, carving| {
+            for (pos, update) in [
+                ([-368, 40, 419], true),
+                ([-353, 46, 428], true),
+                ([-356, 54, 431], false),
+            ] {
+                assert_eq!(
+                    carving.aquifer.substance(pos, -0.2),
+                    (Substance::Fluid, update),
+                    "{pos:?}"
+                );
+            }
+        });
+    }
+
     /// What carvers are told, against `carving.txt`: the aquifer at density
     /// zero, and the top block the rules give after columns are dug down,
     /// on finished chunks.
@@ -1086,7 +1125,7 @@ mod tests {
                             }
                             continue;
                         }
-                        "open" => carving.opened(n(1), n(2), n(3)),
+                        "open" => carving.opened(n(1), n(2), n(3)).0,
                         "top" => carving.top_material(chunk, n(1), n(2), n(3), w[4] == "true"),
                         _ => unreachable!("{line}"),
                     };

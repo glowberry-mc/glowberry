@@ -141,10 +141,10 @@ pub struct AquiferFunctions {
         self.graph.sample_with(id, p, Mode::Point, self.memo)
     }
 
-    /// What the block at `p` holds, given its terrain density.
-    pub fn substance(&mut self, p: [i32; 3], density: f32) -> Substance {
+    /// What the block holds, and whether it needs a fluid update after generation.
+    pub fn substance(&mut self, p: [i32; 3], density: f32) -> (Substance, bool) {
         if density > 0.0 {
-            return Substance::Solid;
+            return (Substance::Solid, false);
         }
         let [x, y, z] = p;
         if y < LAVA_LEVEL.min(self.sea_level) {
@@ -158,11 +158,11 @@ pub struct AquiferFunctions {
         // them has no pressure, so the nearest's fluid is the answer
         // without measuring which is nearest.
         if let Some(fluid) = self.uniform(base) {
-            return fluid.at(y);
+            return (fluid.at(y), false);
         }
-        // The three nearest of the twelve centres around the block. On a
+        // The four nearest of the twelve centres around the block. On a
         // tie the later cell, in x then y then z order, counts as nearer.
-        let mut nearest = [(i64::MAX, 0usize); 3];
+        let mut nearest = [(i64::MAX, 0usize); 4];
         for gx in base[0]..base[0] + 2 {
             for gy in base[1]..base[1] + 3 {
                 for gz in base[2]..base[2] + 2 {
@@ -174,16 +174,23 @@ pub struct AquiferFunctions {
                         .sum::<i64>();
                     let at = nearest.iter().position(|&(n, _)| d <= n);
                     if let Some(at) = at {
-                        nearest.copy_within(at..2, at + 1);
+                        nearest.copy_within(at..3, at + 1);
                         nearest[at] = (d, index);
                     }
                 }
             }
         }
-        let [(d1, c1), (d2, c2), (d3, c3)] = nearest;
+        let [(d1, c1), (d2, c2), (d3, c3), (d4, c4)] = nearest;
         let first = self.fluid(c1);
         let similar12 = similarity(d1, d2);
-        if similar12 > 0.0 {
+        // An open block near the edge between two different aquifers
+        // needs a fluid update once the surrounding terrain is ready.
+        const UPDATE_DISTANCE: i64 = 44;
+        if similar12 <= 0.0 {
+            let update = d2 - d1 <= UPDATE_DISTANCE && first != self.fluid(c2);
+            return (first.at(y), update);
+        }
+        let update = {
             let mut barrier = None;
             let density = f64::from(density);
             let second = self.fluid(c2);
@@ -192,19 +199,22 @@ pub struct AquiferFunctions {
                 density + weight * pressure > 0.0
             };
             if walled(self, first, second, similar12) {
-                return Substance::Solid;
+                return (Substance::Solid, false);
             }
             let third = self.fluid(c3);
             let similar13 = similarity(d1, d3);
             if similar13 > 0.0 && walled(self, first, third, similar12 * similar13) {
-                return Substance::Solid;
+                return (Substance::Solid, false);
             }
             let similar23 = similarity(d2, d3);
             if similar23 > 0.0 && walled(self, second, third, similar12 * similar23) {
-                return Substance::Solid;
+                return (Substance::Solid, false);
             }
-        }
-        first.at(y)
+            first != second
+                || (d3 - d2 <= UPDATE_DISTANCE && second != third)
+                || (d4 - d1 <= UPDATE_DISTANCE && first != self.fluid(c4))
+        };
+        (first.at(y), update)
     }
 
     /// The fluid all twelve cells from `base` hold, if they agree.

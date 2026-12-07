@@ -122,6 +122,7 @@ impl Multiface {
         }
         let state = state.with_str(face.name(), "true").unwrap();
         set(level, pos, state);
+        level.mark_post_processing(pos[0], pos[1], pos[2]);
         true
     }
 

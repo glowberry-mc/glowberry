@@ -435,11 +435,10 @@ impl World {
     pub fn tick(&mut self) {
         self.time += 1;
         let start = Instant::now();
-        let mut replies = self.io.loaded();
         loop {
             let mut entity_chunks = smallvec::SmallVec::<[_; LIGHT_BATCH_SIZE]>::new();
             let mut count = 0;
-            for loaded in replies.by_ref() {
+            for loaded in self.io.loaded() {
                 let pos = match loaded {
                     io::Loaded::Chunk {
                         pos,
@@ -447,9 +446,6 @@ impl World {
                         entities,
                         promote,
                     } => {
-                        if promote {
-                            chunk.finish_generated_shapes(&self.block_rules);
-                        }
                         if promote || !matches!(entities, Ok(None)) {
                             entity_chunks.push((pos, entities, promote));
                         }
@@ -488,6 +484,11 @@ impl World {
                 count += 1;
                 if count == LIGHT_BATCH_SIZE {
                     break;
+                }
+            }
+            for &(pos, _, promote) in &entity_chunks {
+                if promote {
+                    self.finish_generated_shapes(pos);
                 }
             }
             // The first pass also settles any edits from the previous tick.

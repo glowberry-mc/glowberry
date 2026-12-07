@@ -31,7 +31,7 @@ use std::{
     time::Duration,
 };
 
-use patinamc_data::{BlockId, BlockState, FluidId};
+use patinamc_data::{BlockId, BlockState, FluidId, block};
 use patinamc_features::{
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
@@ -45,11 +45,13 @@ use patinamc_terrain::{Carving, Generator, Scratch};
 use tracing::error;
 
 use crate::{
+    block::{BlockWorld, Changes, Effect},
     block_entity::{BlockEntityData, LocalPos},
     memory,
 };
 
 use super::{
+    World,
     chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y, Section},
     flat::FlatGenerator,
     io::Request,
@@ -57,6 +59,61 @@ use super::{
     scheduled::{ChunkTicks, Kind},
     storage,
 };
+
+impl World {
+    /// Refreshes shapes and immediately updates each marked fluid before the
+    /// new chunk is lit. Any further flow stays queued for the game tick.
+    pub(super) fn finish_generated_shapes(&mut self, at: ChunkPos) {
+        let rules = Arc::clone(&self.block_rules);
+        let water_sources = self.water_source_conversion();
+        let updates = self.chunks.get_mut(&at).unwrap().take_generation_updates();
+        let mut changes = Changes::default();
+        for local in updates {
+            let pos = local.world_pos(at);
+            let state = self.block(pos);
+            let fluid = state.data().fluid;
+            if !fluid.is_empty() {
+                let mut level = BlockWorld::new(self, &rules, &mut changes);
+                super::fluid::tick(&mut level, pos, fluid.kind().0, water_sources);
+                let effects = level.effects;
+                self.schedule_generation_effects(effects);
+                let kind = state.block();
+                if kind != block::WATER.block()
+                    && kind != block::LAVA.block()
+                    && kind != block::TALL_SEAGRASS.block()
+                {
+                    self.schedule_fluid(pos, self.block(pos));
+                }
+            }
+            self.chunks
+                .get_mut(&at)
+                .unwrap()
+                .refresh_generated_shape(local, &rules);
+        }
+        let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
+        for (x, y, z) in bases {
+            let pos = BlockPos::new(at.x * 16 + x as i32, y + 1, at.z * 16 + z as i32);
+            let mut level = BlockWorld::new(self, &rules, &mut changes);
+            (crate::block::bubble::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
+            let effects = level.effects;
+            self.schedule_generation_effects(effects);
+        }
+    }
+
+    fn schedule_generation_effects(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::ScheduleTick { pos, block, delay } => {
+                    self.schedule_block_tick(pos, block, delay);
+                }
+                Effect::ScheduleFluid { pos, fluid, delay } => {
+                    self.schedule_tick(Kind::Fluid, pos, fluid.0, delay);
+                }
+                _ => {}
+            }
+        }
+    }
+}
 
 /// Vanilla's overworld for one seed: terrain, carvers, structures and
 /// features.
@@ -130,6 +187,11 @@ impl Overworld {
             });
         let mut chunk = convert(&generated);
         chunk.freeze_worldgen_heightmaps();
+        chunk.generation.as_mut().unwrap().post_processing = generated
+            .fluid_updates
+            .into_iter()
+            .map(LocalPos::from_index)
+            .collect();
         chunk
     }
 
@@ -443,7 +505,11 @@ impl Carvable for CarvedTerrain<'_, '_> {
     }
 
     fn opened(&mut self, x: i32, y: i32, z: i32) -> Option<u16> {
-        self.carving.opened(x, y, z)
+        let (state, update) = self.carving.opened(x, y, z);
+        if update {
+            self.chunk.mark_fluid_update(x, y, z);
+        }
+        state
     }
 
     fn top_material(&mut self, x: i32, y: i32, z: i32, under_fluid: bool) -> Option<u16> {

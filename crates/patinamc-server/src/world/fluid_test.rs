@@ -11,6 +11,55 @@ use super::tests::scratch_world;
 
 const LAYOUTS: &str = include_str!("../../../../tools/fluid-probe/layouts.txt");
 
+#[test]
+fn marked_water_flows_once_before_saving() {
+    scratch_world("generation-fluid", |world| {
+        let at = super::ChunkPos { x: 3, z: -112 };
+        let chunk = world.chunks.entry(at).or_insert_with(super::Chunk::empty);
+        chunk.freeze_worldgen_heightmaps();
+        // The marked source in seed 4 feeds just the open block to its south.
+        for (x, y, z, state) in [
+            (4, 55, 9, block::WATER),
+            (4, 54, 9, block::STONE),
+            (3, 55, 9, block::STONE),
+            (5, 55, 9, block::STONE),
+            (4, 55, 8, block::STONE),
+            (3, 55, 10, block::STONE),
+            (5, 55, 10, block::STONE),
+            (4, 55, 11, block::STONE),
+            (4, 54, 10, block::STONE),
+        ] {
+            chunk.set_block(x, y, z, state);
+        }
+        chunk
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(crate::block_entity::LocalPos::from_block(BlockPos::new(52, 55, -1783)).unwrap());
+
+        world.finish_generated_shapes(at);
+        let flowed = BlockPos::new(52, 55, -1782);
+        assert_eq!(world.block(flowed), block::WATER.with(LEVEL, 1).unwrap());
+        let saved = super::storage::save(at, &world.chunks[&at], world.time);
+        assert!(
+            saved
+                .extra
+                .list("fluid_ticks")
+                .unwrap()
+                .iter()
+                .any(|entry| {
+                    let tick = entry.as_compound().unwrap();
+                    tick.int("x") == Some(flowed.x)
+                        && tick.int("y") == Some(flowed.y)
+                        && tick.int("z") == Some(flowed.z)
+                        && tick.str("i") == Some("minecraft:flowing_water")
+                        && tick.int("t") == Some(5)
+                })
+        );
+    });
+}
+
 fn state(text: &str) -> BlockState {
     let (name, properties) = text.split_once('[').unwrap_or((text, ""));
     let mut state = BlockId::from_name(name).unwrap().default_state();
