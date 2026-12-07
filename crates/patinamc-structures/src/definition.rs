@@ -46,6 +46,7 @@ pub enum Kind {
         mesa: bool,
     },
     Monument,
+    Mansion,
     Unsupported,
 }
 
@@ -116,6 +117,7 @@ impl Kind {
                 | Kind::Stronghold
                 | Kind::Mineshaft { .. }
                 | Kind::Monument
+                | Kind::Mansion
         )
     }
 }

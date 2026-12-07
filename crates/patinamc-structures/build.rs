@@ -30,7 +30,7 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 9] = [
+const TEMPLATE_DIRS: [(&str, Baked); 10] = [
     ("ancient_city", Baked::Whole),
     ("igloo", Baked::Whole),
     ("pillager_outpost", Baked::Solid),
@@ -40,6 +40,7 @@ const TEMPLATE_DIRS: [(&str, Baked); 9] = [
     ("trial_chambers", Baked::Whole),
     ("underwater_ruin", Baked::Solid),
     ("village", Baked::Solid),
+    ("woodland_mansion", Baked::Whole),
 ];
 
 /// Vanilla's decoration steps, in order.
@@ -185,6 +186,7 @@ fn kind(id: &str, json: &Value) -> String {
         "minecraft:buried_treasure" => "Kind::BuriedTreasure".into(),
         "minecraft:stronghold" => "Kind::Stronghold".into(),
         "minecraft:ocean_monument" => "Kind::Monument".into(),
+        "minecraft:woodland_mansion" => "Kind::Mansion".into(),
         "minecraft:mineshaft" => format!(
             "Kind::Mineshaft {{ mesa: {} }}",
             json["mineshaft_type"] == "mesa"

@@ -192,6 +192,10 @@ pub enum PieceKind {
     Stronghold(HoldPiece),
     Mineshaft(MinePiece),
     Monument(Facing),
+    Mansion {
+        placed: Placed,
+        mirror: Mirror,
+    },
 }
 
 /// How a ruined portal has aged, as its start decided.
@@ -270,6 +274,17 @@ impl Piece {
             PieceKind::Stronghold(piece) => piece.nbt(tag),
             PieceKind::Mineshaft(piece) => piece.nbt(tag),
             PieceKind::Monument(face) => tag.with("id", "minecraft:omb").with("O", *face as i32),
+            PieceKind::Mansion { placed, mirror } => placed
+                .write(tag)
+                .with(
+                    "Template",
+                    placed
+                        .template
+                        .name()
+                        .trim_start_matches("minecraft:woodland_mansion/"),
+                )
+                .with("Mi", mirror.name())
+                .with("id", "minecraft:wmp"),
             PieceKind::Igloo(placed) => placed.write(tag).with("id", "minecraft:iglu"),
             PieceKind::Shipwreck {
                 placed,
@@ -407,6 +422,17 @@ impl Piece {
                 }
             }
             "minecraft:omb" => PieceKind::Monument(Facing::from_saved(tag.int("O")?)?),
+            "minecraft:wmp" => PieceKind::Mansion {
+                placed: Placed {
+                    template: template::find(&format!(
+                        "minecraft:woodland_mansion/{}",
+                        tag.str("Template")?
+                    ))?,
+                    rotation: Rotation::from_name(tag.str("Rot")?)?,
+                    origin: [tag.int("TPX")?, tag.int("TPY")?, tag.int("TPZ")?],
+                },
+                mirror: Mirror::from_name(tag.str("Mi")?)?,
+            },
             id if id.starts_with("minecraft:ms") => PieceKind::Mineshaft(MinePiece::read(id, tag)?),
             id => PieceKind::Stronghold(HoldPiece::read(id, tag)?),
         };
@@ -519,6 +545,9 @@ impl Start {
             if piece.bounds.touches(clip) {
                 pieces::place(piece, world, random, clip);
             }
+        }
+        if matches!(STRUCTURES[usize::from(self.structure)].kind, Kind::Mansion) {
+            pieces::mansion_foundation(world, clip, self.bounds(), &self.pieces);
         }
     }
 

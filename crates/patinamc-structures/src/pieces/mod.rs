@@ -18,8 +18,10 @@ use crate::{
 pub mod built;
 pub mod igloo;
 pub mod jigsaw;
+mod mansion;
 pub mod mineshaft;
 pub mod monument;
+pub(crate) use mansion::foundation as mansion_foundation;
 pub mod ocean_ruin;
 pub mod pyramid;
 pub mod ruined_portal;
@@ -95,6 +97,9 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
         }
         PieceKind::Mineshaft(layout) => mineshaft::place(layout, world, random, clip, piece.bounds),
         PieceKind::Monument(facing) => monument::place(world, random, clip, piece.bounds, *facing),
+        PieceKind::Mansion { placed, mirror } => {
+            mansion::place(world, random, clip, placed, *mirror)
+        }
     }
 }
 
@@ -205,6 +210,7 @@ pub fn begin(
         Kind::Stronghold => return stronghold::begin(terrain, corner, seed, allows),
         Kind::Mineshaft { mesa } => mineshaft::begin(terrain, random, corner, mesa),
         Kind::Monument => monument::begin(terrain, random, corner)?,
+        Kind::Mansion => mansion::begin(terrain, random, corner)?,
         Kind::Unsupported => return None,
     };
     allows(begun.reference).then_some(begun)

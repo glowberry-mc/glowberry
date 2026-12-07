@@ -50,6 +50,10 @@ chunk, the blocks that differ from the terrain at the end, block entities,
 entities and every block or fluid tick that was asked for
 (`final tick x y z block|fluid <id>`).
 
+`place` also accepts a seed range such as `1..64`. Pass `none` for its
+chunks to capture just the start and piece records, in the same format the
+placement replay reads.
+
 Set `PROBE_PIECE` to a zero-based piece number or comma-separated list to
 trace placement one piece at a time. Use `first` as the chunk selection with
 `PROBE_WHOLE=1` to see the whole piece seeded from its first chunk.
@@ -65,6 +69,7 @@ block's position.
 `PROBE_DIFFICULTY` (`peaceful`, `easy`, `normal` or `hard`; normal by
 default) sets the difficulty of the fake level, which decides whether a
 structure's hostile mobs appear at all.
+`PROBE_BRIGHTNESS` sets the light seen by plants in placed templates.
 
 `spawn` takes its biome from `PROBE_BIOME` too, which picks the variant of
 what a mob rides. The replay test reads every file under `spawn/`:
@@ -77,6 +82,8 @@ PROBE_BIOME=minecraft:cold_ocean tools/structure-probe/run.sh spawn minecraft:dr
 `<directory>/place`, four at a time, or only those whose names start with
 the prefix. The `monument` group covers all four facings, dry ground
 protruding through a frozen sea and a peaceful run without elder guardians.
+The `mansion` group covers mirrored rooms, stepped foundations, loot and
+mob markers, and a peaceful run.
 
 ## What the fake level leaves out
 

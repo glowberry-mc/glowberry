@@ -305,4 +305,10 @@ done
 place monument_frozen minecraft:monument 8 \
     "$monument_water / 18..28 63..81 : bedrock,stone*82,water*43,ice / 58..80 80..100 : bedrock,stone*117,water*9,packed_ice / 28..32 83..90 : bedrock,stone*127,blue_ice" minecraft:deep_frozen_ocean
 PROBE_DIFFICULTY=peaceful place monument_peaceful minecraft:monument 1 "$monument_water" minecraft:deep_ocean
+place mansion_flat minecraft:mansion 1 "$flat" minecraft:dark_forest
+place mansion_stepped minecraft:mansion 2 \
+    "bedrock,stone*120,dirt*2,grass_block / 48..62 80..94 : $flat / 0..20 50..100 : bedrock,stone*118,water*6" minecraft:dark_forest
+place mansion_mirrors minecraft:mansion 5 "$flat" minecraft:dark_forest
+PROBE_BRIGHTNESS=15 place mansion_mushrooms minecraft:mansion 6 "$flat" minecraft:dark_forest
+PROBE_DIFFICULTY=peaceful place mansion_peaceful minecraft:mansion 3 "$flat" minecraft:dark_forest
 wait

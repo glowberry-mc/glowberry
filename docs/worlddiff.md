@@ -85,6 +85,12 @@ inside its box, its start, 16 reference chunks and three elder guardians.
 Across all 81 compared chunks, block states, biomes, heightmaps and both
 light channels agree. The saved tick queues still differ in some chunks.
 
+The seed 7 mansion at `(197, 126)` matches all 103,308 blocks inside its
+pieces, its start, 30 reference chunks, nine block entities and 17 mobs.
+The mansion at `(-214, -155)` matches its start, block entities and mobs,
+and 100,436 of 100,449 blocks. The remaining positions are leaves, leaf
+litter and four wall states beside the trees.
+
 ## Generation order
 
 With `--twice`, both servers regenerate from scratch with reversed request

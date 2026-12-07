@@ -391,6 +391,8 @@ tracks a newly placed cave spider spawner until its chunk is saved, so a
 corridor spanning several chunks can place only one.
 An ocean monument keeps one piece record. Its room graph and layout are
 rebuilt in fixed-size arrays during decoration, with no per-monument cache.
+Mansions draw their floor plans in fixed-size arrays and save their
+ordered templates through the same bounded start cache.
 
 Templates are baked into rodata by the crate's build script: positions as
 three bytes, a palette index, and the save data of the few blocks and
@@ -400,7 +402,7 @@ without their air and the 13 ruined portals with theirs, which a buried
 portal carves out of the rock, come to about 276 KB. The 483 village,
 11 outpost, 84 trail ruin, 58 ancient city and 191 trial chamber templates
 also keep their connectors. Villages and outposts leave empty air out of
-their tables.
+their tables. Mansions keep air in their 73 templates to clear the rooms.
 The pool entries and their processors live in rodata. Generation keeps
 temporary space for the layout, nearby density adjustments and the trail
 ruins' archaeology shuffle.

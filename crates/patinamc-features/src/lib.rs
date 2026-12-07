@@ -28,3 +28,5 @@ mod tree;
 mod trig;
 mod underground;
 pub mod value;
+
+pub use predicate::survives;

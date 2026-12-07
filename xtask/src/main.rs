@@ -158,6 +158,7 @@ const TEMPLATE_FOLDERS: &[&str] = &[
     "trial_chambers",
     "underwater_ruin",
     "village",
+    "woodland_mansion",
 ];
 
 fn extract_templates(server_jar: &Path, generated: &Path) -> Result<()> {

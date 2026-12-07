@@ -14,6 +14,7 @@ pub mod transform;
 use patinamc_nbt::Compound;
 
 pub use placement::{Structures, Terrain};
+pub use shape::wall_under_foliage;
 pub use start::{Bounds, Piece, PieceKind, Start};
 
 /// What placing a structure needs of the world beyond what features do.

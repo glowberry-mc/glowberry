@@ -53,7 +53,7 @@ struct Reacting {
     logs: Blocks,
     doors: Blocks,
     vegetation_support: Blocks,
-    falling: [BlockId; 5],
+    falling: [BlockId; 8],
     /// What turns the water above it into a column of bubbles.
     bubbling: [BlockId; 2],
 }
@@ -74,10 +74,23 @@ fn reacting() -> &'static Reacting {
             block::GRAVEL,
             block::SUSPICIOUS_SAND,
             block::SUSPICIOUS_GRAVEL,
+            block::ANVIL,
+            block::CHIPPED_ANVIL,
+            block::DAMAGED_ANVIL,
         ]
         .map(BlockState::block),
         bubbling: [block::MAGMA_BLOCK, block::SOUL_SAND].map(BlockState::block),
     })
+}
+
+/// Dry walls can refresh after the vegetation around them has been placed.
+pub(crate) fn dry_wall(state: BlockState) -> bool {
+    state.data().fluid.is_empty() && reacting().walls.contains(state)
+}
+
+/// Leaves grown by a later decoration step can cover a template's wall.
+pub fn wall_under_foliage(state: BlockState, above: impl FnOnce() -> BlockState) -> bool {
+    dry_wall(state) && reacting().leaves.contains(above())
 }
 
 fn beside([x, y, z]: [i32; 3], side: Direction) -> [i32; 3] {
@@ -145,7 +158,24 @@ pub fn updated(
         world.schedule_fluid_tick(x, y, z, fluid.kind());
     }
     let kelp = [block::KELP, block::KELP_PLANT].map(BlockState::block);
-    if block == block::TALL_GRASS.block() || block == block::TALL_SEAGRASS.block() {
+    if block == block::LADDER.block() {
+        let facing = Direction::parse(state.get_str("facing").expect("a ladder faces out"));
+            return block::AIR;
+        }
+    } else if block == block::WHEAT.block() {
+        if world.light_level(pos) < 8 || world.block(x, y - 1, z).block() != block::FARMLAND.block()
+        {
+            return block::AIR;
+        }
+    } else if block == block::BROWN_MUSHROOM.block() || block == block::RED_MUSHROOM.block() {
+        if !patinamc_features::survives(state, world, pos) {
+            return block::AIR;
+        }
+    } else if block == block::CHEST.block() || block == block::TRAPPED_CHEST.block() {
+        if sideways {
+            return chest_side(state, side, neighbour);
+        }
+    } else if block == block::TALL_GRASS.block() || block == block::TALL_SEAGRASS.block() {
         // A template can overwrite one half of a plant across its boundary.
         let (other, wanted) = match state.get_str("half") {
             Some("lower") => (Direction::Up, "upper"),
@@ -260,6 +290,40 @@ pub fn updated(
         }
             return block::AIR;
         }
+    }
+    state
+}
+
+/// A chest splits when the half it expects on one side is missing. A
+/// single chest can pair with a newly placed half pointing back at it.
+fn chest_side(state: BlockState, side: Direction, neighbour: BlockState) -> BlockState {
+    let facing = state.get_str("facing").expect("a chest faces sideways");
+    let facing_side = Direction::parse(facing);
+    let connected = |kind| match kind {
+        Some("left") => Some(left_of(facing_side).opposite()),
+        Some("right") => Some(left_of(facing_side)),
+        _ => None,
+    };
+    let same = neighbour.block() == state.block() && neighbour.get_str("facing") == Some(facing);
+    let kind = state.get_str("type");
+    if same && kind == Some("single") {
+        let other = neighbour.get_str("type");
+        if connected(other) == Some(side.opposite()) {
+            return state
+                .with_str(
+                    "type",
+                    if other == Some("left") {
+                        "right"
+                    } else {
+                        "left"
+                    },
+                )
+                .expect("a chest can be paired");
+        }
+    } else if !same && connected(kind) == Some(side) {
+        return state
+            .with_str("type", "single")
+            .expect("a chest can be single");
     }
     state
 }

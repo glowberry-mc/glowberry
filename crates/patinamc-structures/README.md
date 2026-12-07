@@ -23,6 +23,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Strongholds | yes, in concentric rings | yes, including the library, prison and portal room, with its silverfish spawner and eyes |
 | Mineshafts, including badlands | yes | yes, with rails, timber supports, hanging chains, cave spider spawners and seeded chest minecarts |
 | Ocean monuments | yes | yes, with terraced walls, flooded rooms, wet sponges, the gold vault and elder guardians |
+| Woodland mansions | yes | yes, with corridors, hidden rooms, foundations, loot chests, vindicators, evokers and groups of allays |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -105,6 +106,11 @@ all the same, for checking them against vanilla.
   The shell floods the building and steps out into the surrounding water,
   retaining its ice. Each room builds and places its contents inside the
   current chunk.
+- **Mansions draw a floor plan before choosing templates.** Corridors grow
+  around the entrance, rooms share edges with their neighbours, and stairs
+  lead to a third floor where there is room. The exterior follows each
+  floor's outline. Cobblestone carries the ground floor down to solid
+  terrain.
 
 ## Clean room
 
@@ -182,3 +188,5 @@ second.
   PatinaMC does not run their gameplay yet.
 - Ocean monuments save their elder guardians. PatinaMC has no guardian
   simulation or monument-specific natural spawning during play.
+- Mansion vindicators, evokers and allays save as entity data until
+  PatinaMC supports those mobs.

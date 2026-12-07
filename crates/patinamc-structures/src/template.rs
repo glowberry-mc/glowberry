@@ -55,7 +55,7 @@ use patinamc_terrain::random::{Legacy, Rng, hash};
 use crate::{
     World,
     pieces::jigsaw::Connector,
-    shape::{AROUND, updated},
+    shape::{AROUND, dry_wall, updated},
     spawn,
     start::Bounds,
     transform::{Mirror, Rotation},
@@ -359,6 +359,9 @@ fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
         }
         if now != was {
             world.set_block(x, y, z, now);
+        }
+        if dry_wall(now) {
+            world.mark_post_processing(x, y, z);
         }
     }
 }

@@ -49,6 +49,7 @@ struct Layered {
     seed: i64,
     flat_depth: bool,
     peaceful: bool,
+    brightness: u8,
     /// The level's own random for the chunk being placed.
     random: Xoroshiro,
 }
@@ -104,6 +105,7 @@ impl Layered {
             seed,
             flat_depth: false,
             peaceful: false,
+            brightness: 0,
             random: Xoroshiro::from_seed(0),
         }
     }
@@ -213,7 +215,7 @@ impl Layered {
     }
 
     fn light_level(&self, _: [i32; 3]) -> u8 {
-        0
+        self.brightness
     }
 
     fn biome(&self, _: i32, _: i32, _: i32) -> u16 {
@@ -312,7 +314,7 @@ fn describe(state: BlockState) -> String {
 
 /// What of an entity must match: its kind, where it is and how it faces,
 /// and for a ruin's drowned and what it rides, what [`mob_summary`] lists.
-fn entity_summary(nbt: &Compound) -> String {
+fn entity_summary(nbt: &Compound, kind: Kind) -> String {
     let id = nbt.str("id").unwrap_or("?");
     let mob = match id {
         "minecraft:drowned" | "minecraft:zombie_nautilus" | "minecraft:chicken" => {
@@ -321,8 +323,11 @@ fn entity_summary(nbt: &Compound) -> String {
         "minecraft:chest_minecart" => {
             format!("{:?} {:?}", nbt.str("LootTable"), nbt.long("LootTableSeed"))
         }
-        "minecraft:elder_guardian" => {
-            format!("{:?} {}", nbt.float("Health"), mob_summary(nbt, true),)
+        "minecraft:elder_guardian" | "minecraft:vindicator" | "minecraft:evoker" => {
+            format!("{:?} {}", nbt.float("Health"), mob_summary(nbt, true))
+        }
+        "minecraft:allay" if kind == Kind::Mansion => {
+            format!("{:?} {}", nbt.float("Health"), mob_summary(nbt, true))
         }
         _ => String::new(),
     };
@@ -427,6 +432,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         .position(|entry| entry.id == fields[0])
         .unwrap();
     let step = STRUCTURES[structure].step;
+    let kind = STRUCTURES[structure].kind;
     let index = STRUCTURES[..structure]
         .iter()
         .filter(|entry| entry.step == step)
@@ -434,6 +440,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
 
     let mut world = Layered::new(terrain, biome, seed);
     world.peaceful = parts.next() == Some("peaceful");
+    world.brightness = parts.next().map_or(0, |value| value.parse().unwrap());
     // The probe's flat generator supplies the depth of built underground structures.
     world.flat_depth = matches!(
         STRUCTURES[structure].kind,
@@ -455,10 +462,13 @@ fn replay(name: &str, text: &str) -> Vec<String> {
             "nbt" if start.is_none() && fields.len() == 2 => {
                 let tag = unhex(fields[1]);
                 let vanilla = Start::from_nbt(&tag).expect("a start this crate builds");
-                let kind = STRUCTURES[structure].kind;
                 if matches!(
                     kind,
-                    Kind::Jigsaw(_) | Kind::Stronghold | Kind::Mineshaft { .. } | Kind::Monument
+                    Kind::Jigsaw(_)
+                        | Kind::Stronghold
+                        | Kind::Mineshaft { .. }
+                        | Kind::Monument
+                        | Kind::Mansion
                 ) {
                     let mut random = CarverRandom::default();
                     random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);
@@ -497,7 +507,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
             "final" if fields[1] == "entity" => {
                 let entity = unhex(fields[2]);
                 if !entity.is_empty() {
-                    entities.push(entity_summary(&entity));
+                    entities.push(entity_summary(&entity, kind));
                 }
             }
             "final" if fields[1] == "tick" => {
@@ -544,7 +554,11 @@ fn replay(name: &str, text: &str) -> Vec<String> {
             "block entities: ours {ours:?}, theirs {block_entities:?}"
         ));
     }
-    let mut ours: Vec<String> = world.entities.iter().map(entity_summary).collect();
+    let mut ours: Vec<String> = world
+        .entities
+        .iter()
+        .map(|entity| entity_summary(entity, kind))
+        .collect();
     ours.sort();
     entities.sort();
     if ours != entities {

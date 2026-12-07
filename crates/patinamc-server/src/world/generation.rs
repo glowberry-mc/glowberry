@@ -130,7 +130,11 @@ impl World {
                 {
                     state = before.with_str("thickness", "tip").unwrap();
                 }
-            } else if patinamc_structures::pieces::built::refresh_after_decoration(current) {
+            } else if patinamc_structures::pieces::built::refresh_after_decoration(current)
+                || patinamc_structures::wall_under_foliage(current, || {
+                    self.block(BlockPos::new(pos.x, pos.y + 1, pos.z))
+                })
+            {
                 let refreshed = self.refresh_structure_shape(pos, current, &rules, &mut changes);
                 if refreshed != current {
                     self.chunks.get_mut(&at).unwrap().set_block(

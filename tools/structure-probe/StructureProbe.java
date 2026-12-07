@@ -88,8 +88,11 @@ public final class StructureProbe {
          case "shuffle" -> shuffle(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]));
          case "place" -> {
             String selected = System.getenv("PROBE_PIECE");
-            for (String piece : selected == null ? new String[] { "" } : selected.split(",")) {
-               place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], false, piece);
+            String[] seeds = args[2].split("\\.\\.");
+            for (long seed = Long.parseLong(seeds[0]); seed <= Long.parseLong(seeds[seeds.length - 1]); seed++) {
+               for (String piece : selected == null ? new String[] { "" } : selected.split(",")) {
+                  place(args[1], seed, Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], false, piece);
+               }
             }
          }
          case "draws" -> {
@@ -347,8 +350,9 @@ public final class StructureProbe {
       String biomeName = System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains");
       Fake fake = new Fake(terrain, biomeName, log);
       String difficulty = System.getenv().getOrDefault("PROBE_DIFFICULTY", "normal");
+      String brightness = System.getenv().getOrDefault("PROBE_BRIGHTNESS", "0");
       System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain + " | " + biomeName +
-         (difficulty.equals("normal") ? "" : " | " + difficulty));
+         (difficulty.equals("normal") && brightness.equals("0") ? "" : " | " + difficulty + " | " + brightness));
       fake.seed = seed;
       worldSeed = seed;
       fake.quiet = !System.getenv().containsKey("PROBE_TRACE");
@@ -366,6 +370,10 @@ public final class StructureProbe {
       }
       System.out.println("tag " + start.createTag(context, origin));
       System.out.println("nbt " + hex(start.createTag(context, origin)));
+      if (chunks.equals("none")) {
+         System.out.println("nbt after " + hex(start.createTag(context, origin)));
+         return;
+      }
       // Where the structure comes in its step, which seeds it.
       int index = 0;
       for (Structure other : registry) {

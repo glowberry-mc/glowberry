@@ -68,6 +68,30 @@ pub(crate) fn elder_guardian(world: &mut impl World, pos: [i32; 3]) {
     }
 }
 
+pub(crate) fn mansion_mob(world: &mut impl World, pos: [i32; 3], id: &'static str) {
+    let allay = id == "minecraft:allay";
+    if !allay && world.peaceful() {
+        return;
+    }
+    let left_handed = handedness(world.random());
+    if id == "minecraft:vindicator" {
+        // Whether it can pick up equipment, which fresh chunks have no chance of.
+        world.random().next_float();
+    }
+    let mob = body(id, pos, left_handed)
+        .with("Health", if allay { 20.0f32 } else { 24.0f32 })
+        .with("PersistenceRequired", true);
+    let mob = match id {
+        "minecraft:vindicator" => mob.with("CanJoinRaid", true).with(
+            "equipment",
+            Compound::new().with("mainhand", item("minecraft:iron_axe")),
+        ),
+        "minecraft:evoker" => mob.with("CanJoinRaid", true),
+        _ => mob,
+    };
+    world.add_entity(mob);
+}
+
 /// The drowned an ocean ruin spawns at `pos`, as the entity to add: the
 /// drowned itself, or what it rides with the drowned on its back. `None`
 /// on peaceful, where vanilla spawns nothing and draws nothing.
