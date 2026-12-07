@@ -26,6 +26,7 @@ use tracing::{debug, error, info};
 use super::{
     View,
     chunk::{Chunk, ChunkPos},
+    entity_storage::{EntityRead, EntityStorage, EntityWrite},
     flat::FlatGenerator,
     generation::{Done, Pool, Terrain},
     pipeline::{Pipeline, Stage, Stored},
@@ -43,6 +44,7 @@ pub enum Request {
         chunk: Box<Chunk>,
         time: i64,
     },
+    SaveEntities(ChunkPos, Box<EntityWrite>),
     Level(Box<LevelData>),
     /// Reads a player's file for the connection `conn`.
     LoadPlayer {
@@ -63,7 +65,7 @@ pub enum Request {
 }
 
 pub enum Loaded {
-    Chunk(ChunkPos, Box<Chunk>),
+    Chunk(ChunkPos, Box<Chunk>, Result<Option<Box<EntityRead>>, ()>),
     /// The chunk is on disk but can't be used. It must not be overwritten.
     Failed(ChunkPos),
     /// Allows the game to ask again if the chunk comes back into view.
@@ -103,6 +105,7 @@ impl Io {
                     ))),
                 };
                 let worker = Worker {
+                    entities: EntityStorage::new(&world),
                     world,
                     storage: RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
                     generation,
@@ -159,6 +162,7 @@ type Pending = (Box<Chunk>, i64, Option<Stage>);
 struct Worker {
     world: PathBuf,
     storage: RegionStorage,
+    entities: EntityStorage,
     generation: Generation,
     pending: HashMap<ChunkPos, Pending>,
     /// Pending writes, oldest first.
@@ -198,7 +202,7 @@ impl Worker {
             if let Request::Shutdown { inbox, time } = request {
                 self.stop_generating(&requests);
                 for loaded in inbox.try_iter() {
-                    if let Loaded::Chunk(pos, mut chunk) = loaded
+                    if let Loaded::Chunk(pos, mut chunk, _) = loaded
                         && chunk.needs_saving()
                     {
                         self.queue_write(pos, chunk, time, None);
@@ -239,6 +243,7 @@ impl Worker {
                 }
             }
             Request::Save { pos, chunk, time } => self.queue_write(pos, chunk, time, None),
+            Request::SaveEntities(pos, write) => self.entities.save(pos, *write),
             Request::Level(level) => {
                 if let Err(e) = level.write(&self.world) {
                     error!("saving level.dat: {e}");
@@ -284,7 +289,8 @@ impl Worker {
                 self.order.retain(|&queued| queued != pos);
             }
             storage::finish_generating(&mut chunk);
-            let _ = self.loaded.send(Loaded::Chunk(pos, chunk));
+            let loaded = self.with_entities(pos, chunk);
+            let _ = self.loaded.send(loaded);
         }
         for (pos, chunk, stage) in partials {
             self.queue_write(pos, chunk, 0, Some(stage));
@@ -326,7 +332,7 @@ impl Worker {
                 Ok(None) if pipeline.handed_off(pos) => return Some(Loaded::Failed(pos)),
                 Ok(None) => Stored::Absent,
                 Ok(Some(chunk)) => match storage::status(&chunk) {
-                    Status::Full => return Some(Loaded::Chunk(pos, chunk)),
+                    Status::Full => return Some(self.with_entities(pos, chunk)),
                     _ if pipeline.handed_off(pos) => return Some(Loaded::Failed(pos)),
                     status => for_generation(chunk, status),
                 },
@@ -343,7 +349,7 @@ impl Worker {
                         "showing a chunk vanilla hasn't finished generating"
                     );
                 }
-                Some(Loaded::Chunk(pos, chunk))
+                Some(self.with_entities(pos, chunk))
             }
             Ok(None) => {
                 let Generation::Flat(flat) = &self.generation else {
@@ -351,10 +357,14 @@ impl Worker {
                 };
                 let mut chunk = flat.generate();
                 chunk.dirty = true;
-                Some(Loaded::Chunk(pos, Box::new(chunk)))
+                Some(self.with_entities(pos, Box::new(chunk)))
             }
             Err(()) => Some(Loaded::Failed(pos)),
         }
+    }
+
+    fn with_entities(&mut self, pos: ChunkPos, chunk: Box<Chunk>) -> Loaded {
+        Loaded::Chunk(pos, chunk, self.entities.load(pos))
     }
 
     fn write_next(&mut self) {
@@ -491,6 +501,7 @@ mod tests {
             let worker = Worker {
                 world: self.0.clone(),
                 storage: self.storage(),
+                entities: EntityStorage::new(&self.0),
                 generation: Generation::Staged(Box::new(Pipeline::new(pool))),
                 pending: HashMap::new(),
                 order: VecDeque::new(),
@@ -537,7 +548,7 @@ mod tests {
         let world = TestWorld::new();
         let (mut worker, requests, inbox) = world.worker();
         generate(&mut worker, &requests, ORIGIN);
-        let Loaded::Chunk(ORIGIN, mut chunk) = inbox.try_recv().unwrap() else {
+        let Loaded::Chunk(ORIGIN, mut chunk, _) = inbox.try_recv().unwrap() else {
             panic!("the first chunk should be finished");
         };
         chunk.set_block(0, 200, 0, block::GLASS);
@@ -592,7 +603,7 @@ mod tests {
         assert!(!worker.is_generating());
         assert!(matches!(
             inbox.try_recv().unwrap(),
-            Loaded::Chunk(ORIGIN, _)
+            Loaded::Chunk(ORIGIN, _, _)
         ));
     }
 
@@ -633,7 +644,7 @@ mod tests {
         write_chunk(&mut worker.storage, early);
 
         generate(&mut worker, &requests, ORIGIN);
-        let Loaded::Chunk(ORIGIN, chunk) = inbox.try_recv().unwrap() else {
+        let Loaded::Chunk(ORIGIN, chunk, _) = inbox.try_recv().unwrap() else {
             panic!("the early chunk should advance to full");
         };
         assert_eq!(chunk.block(0, MIN_Y, 0), block::BEDROCK);

@@ -42,7 +42,7 @@ use crate::{
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult, flags},
     block_entity::{BlockEntityData, StorageBlockEntity, StorageKind, furnace::FurnaceKind},
     container::{OpenContainer, container_sound_pos, is_chest_blocked_by, resolve_chest_pair},
-    entity::Entities,
+    entity::{Entities, orb::Orb},
     experience::Experience,
     inventory::Inventory,
     player_data,
@@ -57,6 +57,7 @@ use crate::{
 mod buckets;
 #[path = "commands/mod.rs"]
 mod commands;
+mod entity_chunks;
 mod furnaces;
 mod items;
 mod orbs;
@@ -119,6 +120,7 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
             // The network side has stopped: save and stop too.
             Err(RecvTimeoutError::Disconnected) => {
                 game.save_players();
+                game.shutdown_entities();
                 game.world.shutdown();
                 return;
             }
@@ -155,7 +157,8 @@ struct Game {
     rng: Rng,
     item_entity_type: i32,
     orb_entity_type: i32,
-    orbs: Vec<orbs::Orb>,
+    orbs: Vec<Orb>,
+    entity_chunks: HashMap<ChunkPos, entity_chunks::EntityChunkState>,
     /// Number of players currently viewing each open chest or barrel.
     open_counts: HashMap<BlockPos, u32>,
 }
@@ -425,6 +428,7 @@ impl Game {
             item_entity_type,
             orb_entity_type,
             orbs: Vec::new(),
+            entity_chunks: HashMap::new(),
             open_counts: HashMap::new(),
         }
     }
@@ -1606,6 +1610,7 @@ impl Game {
     fn tick(&mut self) {
         self.ticks += 1;
         self.world.tick();
+        self.install_entities();
         let step = self.world.step_time_and_weather();
         self.apply_time_weather(step);
         self.finish_joins();
@@ -1705,12 +1710,14 @@ impl Game {
         }
 
         if self.ticks.is_multiple_of(20) {
+            self.unload_entities();
             let players = &self.players;
             self.world
                 .unload_unless(|pos| players.iter().any(|p| p.view.contains(pos)));
         }
         if self.autosave && self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
             self.save_players();
+            self.save_entities();
             self.world.save_all();
         }
         if self.ticks.is_multiple_of(20 * 60) {

@@ -648,6 +648,7 @@ fn save_all(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), Comma
         Text::translate("commands.save.saving", []),
     );
     game.save_players();
+    game.save_entities();
     game.world.save_all();
     feedback(game, source, Text::translate("commands.save.success", []));
     Ok(())

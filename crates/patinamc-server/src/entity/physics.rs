@@ -5,14 +5,24 @@
 use patinamc_data::{Aabb, BlockState};
 use patinamc_protocol::packets::block::BlockPos;
 
+use crate::world::chunk::ChunkPos;
+
 /// Read access to blocks, so physics runs against the world or a test grid.
 pub trait Terrain {
     fn block(&self, pos: BlockPos) -> BlockState;
+
+    fn is_loaded(&self, _pos: ChunkPos) -> bool {
+        true
+    }
 }
 
 impl Terrain for crate::world::World {
     fn block(&self, pos: BlockPos) -> BlockState {
         crate::world::World::block(self, pos)
+    }
+
+    fn is_loaded(&self, pos: ChunkPos) -> bool {
+        self.has_entity_chunk(pos)
     }
 }
 

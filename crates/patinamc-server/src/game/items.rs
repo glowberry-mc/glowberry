@@ -191,6 +191,10 @@ impl Game {
     /// Takes removed items out of the world and off every screen.
     pub(super) fn sweep_items(&mut self) {
         let gone = self.entities.sweep();
+        self.untrack_entities(&gone);
+    }
+
+    pub(super) fn untrack_entities(&mut self, gone: &[i32]) {
         if gone.is_empty() {
             return;
         }
@@ -216,7 +220,7 @@ fn pairing(item: &DroppedItem, kind: i32) -> [Bytes; 2] {
         kind,
         position: item.sync.base,
         yaw: item.yaw,
-        pitch: 0.0,
+        pitch: item.pitch,
         head_yaw: 0.0,
         data: 0,
         velocity: item.sync.velocity,
@@ -249,7 +253,12 @@ fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
         let movement = if sync.since_teleport > 400 || sync.on_ground != item.on_ground {
             sync.on_ground = item.on_ground;
             sync.since_teleport = 0;
-            Some(position_sync(item.id, item.pos, item.yaw, item.on_ground))
+            Some(position_sync(
+                item.id,
+                item.pos,
+                [item.yaw, item.pitch],
+                item.on_ground,
+            ))
         } else if send_position {
             Some(match relative_move(sync, item.pos) {
                 Some(delta) => encode(&play::MoveEntityPos {
@@ -257,7 +266,7 @@ fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
                     delta,
                     on_ground: item.on_ground,
                 }),
-                None => position_sync(item.id, item.pos, item.yaw, item.on_ground),
+                None => position_sync(item.id, item.pos, [item.yaw, item.pitch], item.on_ground),
             })
         } else {
             None
@@ -299,14 +308,14 @@ fn relative_move(sync: &SyncState, pos: [f64; 3]) -> Option<[i16; 3]> {
 pub(super) fn position_sync(
     entity_id: i32,
     position: [f64; 3],
-    yaw: f32,
+    [yaw, pitch]: [f32; 2],
     on_ground: bool,
 ) -> Bytes {
     encode(&play::EntityPositionSync {
         entity_id,
         position,
         yaw,
-        pitch: 0.0,
+        pitch,
         on_ground,
     })
 }

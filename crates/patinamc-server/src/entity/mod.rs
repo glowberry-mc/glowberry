@@ -4,17 +4,19 @@
 //! with slots reused through a free list, entities tick in the order they
 //! joined the level (a level-wide list, not pool by pool), area lookups go
 //! section by section with each section in insertion order, and network ids
-//! are handed out once and never reused. Items are the only type so far.
+//! are handed out once and never reused.
 
 pub mod item;
+pub mod orb;
 pub mod physics;
+pub mod saved;
 
 use std::collections::HashMap;
 
 use patinamc_data::Aabb;
 use patinamc_protocol::item::ItemStack;
 
-use crate::rng::Rng;
+use crate::{rng::Rng, world::chunk::ChunkPos};
 use item::DroppedItem;
 use physics::Terrain;
 
@@ -82,6 +84,11 @@ impl Entities {
 
     /// Takes out every entity marked removed and returns their network ids.
     pub fn sweep(&mut self) -> Vec<i32> {
+        self.remove_where(|entity| entity.removed)
+    }
+
+    /// Removes matching items without disturbing the order of survivors.
+    pub fn remove_where(&mut self, mut remove: impl FnMut(&DroppedItem) -> bool) -> Vec<i32> {
         let mut gone = Vec::new();
         let items = &mut self.items;
         let sections = &mut self.sections;
@@ -89,7 +96,7 @@ impl Entities {
         let free = &mut self.free;
         self.order.retain(|&slot| {
             let index = slot.0 as usize;
-            let removed = items[index].as_ref().is_none_or(|e| e.removed);
+            let removed = remove(items[index].as_ref().expect("live slot"));
             if removed {
                 if let Some(entity) = items[index].take() {
                     gone.push(entity.id);
@@ -146,7 +153,8 @@ impl Entities {
     pub fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) {
         let order = self.order.clone();
         for slot in order {
-            if self.item(slot).removed {
+            let item = self.item(slot);
+            if item.removed || !terrain.is_loaded(ChunkPos::containing(item.pos[0], item.pos[2])) {
                 continue;
             }
             let moved = self.item_mut(slot).tick(terrain, rng);

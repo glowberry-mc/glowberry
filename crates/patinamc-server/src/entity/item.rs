@@ -3,7 +3,10 @@
 use patinamc_data::Aabb;
 use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 
-use super::physics::{self, Terrain};
+use super::{
+    physics::{self, Terrain},
+    saved::SavedFields,
+};
 use crate::{rng::Rng, world::chunk::MIN_Y};
 
 /// Half the width of an item's box; it is 0.25 wide and 0.25 tall.
@@ -20,6 +23,7 @@ pub const BLOCK_DROP_DELAY: i16 = 10;
 /// The delay on items players throw or drop on death.
 pub const THROWN_DELAY: i16 = 40;
 
+#[derive(Clone)]
 pub struct DroppedItem {
     /// Network id, never reused.
     pub id: i32,
@@ -28,6 +32,7 @@ pub struct DroppedItem {
     /// Blocks per tick.
     pub vel: [f64; 3],
     pub yaw: f32,
+    pub pitch: f32,
     pub stack: ItemStack,
     pub age: i16,
     pub pickup_delay: i16,
@@ -40,6 +45,7 @@ pub struct DroppedItem {
     /// Gone, to be removed from the world at the end of the tick.
     pub removed: bool,
     pub sync: SyncState,
+    pub saved: SavedFields,
 }
 
 /// What viewers were last told about an entity.
@@ -75,6 +81,7 @@ impl DroppedItem {
             pos,
             vel,
             yaw: rng.next_f32() * 360.0,
+            pitch: 0.0,
             stack,
             age: 0,
             pickup_delay: 0,
@@ -88,6 +95,7 @@ impl DroppedItem {
                 velocity: vel,
                 ..SyncState::default()
             },
+            saved: SavedFields::default(),
         }
     }
 
@@ -131,7 +139,8 @@ impl DroppedItem {
                     self.vel[1] += f64::from(5.0e-4f32);
                 }
             }
-            None => self.vel[1] -= 0.04,
+            None if !self.saved.no_gravity => self.vel[1] -= 0.04,
+            None => {}
         }
 
         // Inside a block: drift towards the nearest open side instead of colliding.

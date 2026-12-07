@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::{Game, Player, items::position_sync};
 use crate::{
-    entity::physics,
+    entity::{orb::Orb, physics},
     inventory::OFF_HAND,
     loot::enchantment_level,
     world::{
@@ -25,19 +25,6 @@ const VALUES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
 const SIZE: f64 = 0.5;
 const MERGE_GROUPS: i32 = 40;
 const TRACKING_RANGE: f64 = 96.0;
-
-pub(super) struct Orb {
-    id: i32,
-    uuid: Uuid,
-    pos: [f64; 3],
-    velocity: [f64; 3],
-    points: i32,
-    count: u32,
-    age: u16,
-    ticks: u16,
-    target: Option<i32>,
-    on_ground: bool,
-}
 
 impl Orb {
     fn hitbox(&self) -> Aabb {
@@ -62,11 +49,11 @@ impl Orb {
     pub(super) fn pairing(&self, kind: i32) -> [Bytes; 2] {
         let add = encode(&play::AddEntity {
             entity_id: self.id,
-            uuid: self.uuid,
+            uuid: Uuid::from_u128(self.uuid),
             kind,
             position: self.pos,
-            yaw: 0.0,
-            pitch: 0.0,
+            yaw: self.rotation[0],
+            pitch: self.rotation[1],
             head_yaw: 0.0,
             data: 0,
             velocity: self.velocity,
@@ -102,7 +89,7 @@ impl Orb {
             self.velocity[0] *= 0.99;
             self.velocity[1] = (self.velocity[1] + 0.0005).min(0.06);
             self.velocity[2] *= 0.99;
-        } else if !physics::is_stuck(world, &self.hitbox()) {
+        } else if !self.saved.no_gravity && !physics::is_stuck(world, &self.hitbox()) {
             self.velocity[1] -= 0.03;
         }
         if let Some((_, false)) = physics::fluid_at(world, block) {
@@ -148,7 +135,7 @@ impl Orb {
         } else if moved.collided[1] {
             self.velocity[1] = 0.0;
         }
-        self.age += 1;
+        self.age = self.age.saturating_add(1);
         self.ticks = self.ticks.wrapping_add(1);
         if self.age >= 6000 || self.pos[1] < f64::from(MIN_Y - 64) {
             self.count = 0;
@@ -178,11 +165,10 @@ impl Game {
                 }
                 let id = self.next_entity_id;
                 self.next_entity_id += 1;
-                let uuid = Uuid::from_u128(
-                    (u128::from(self.rng.next_u64()) << 64 | u128::from(self.rng.next_u64()))
-                        & !(0xF000 << 64 | 0xC000 << 48)
-                        | (0x4000 << 64 | 0x8000 << 48),
-                );
+                let uuid = (u128::from(self.rng.next_u64()) << 64
+                    | u128::from(self.rng.next_u64()))
+                    & !(0xF000 << 64 | 0xC000 << 48)
+                    | (0x4000 << 64 | 0x8000 << 48);
                 let velocity = [
                     self.rng.between_f64(-0.2, 0.2),
                     self.rng.between_f64(0.0, 0.4),
@@ -193,12 +179,14 @@ impl Game {
                     uuid,
                     pos,
                     velocity,
+                    rotation: [0.0; 2],
                     points,
                     count: 1,
                     age: 0,
                     ticks: 0,
                     target: None,
                     on_ground: false,
+                    saved: Default::default(),
                 };
                 let mut pairing = None;
                 for player in self.players.iter_mut().filter(|p| orb.visible(p)) {
@@ -217,12 +205,10 @@ impl Game {
             let (before, rest) = self.orbs.split_at_mut(index);
             let (orb, after) = rest.split_first_mut().unwrap();
             if orb.count == 0
-                || self
+                || !self
                     .world
-                    .loaded(ChunkPos::containing(orb.pos[0], orb.pos[2]))
-                    .is_none()
+                    .has_entity_chunk(ChunkPos::containing(orb.pos[0], orb.pos[2]))
             {
-                orb.count = 0;
                 continue;
             }
             if orb.ticks.is_multiple_of(20) {
@@ -313,7 +299,7 @@ impl Game {
             if !orb.ticks.is_multiple_of(20) {
                 continue;
             }
-            let position = position_sync(orb.id, orb.pos, 0.0, orb.on_ground);
+            let position = position_sync(orb.id, orb.pos, orb.rotation, orb.on_ground);
             let motion = encode(&play::SetEntityMotion {
                 entity_id: orb.id,
                 velocity: orb.velocity,

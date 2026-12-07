@@ -201,7 +201,11 @@ Estimate: 300 B to 1 KB per mob, so about 2 MB for 2,500 entities.
 
 Three things are kept separate from the pools on purpose: a level-wide tick list in insertion order, a monotonically increasing network id that is never reused, and per-section entity lists in insertion order.
 
-So far (`crates/patinamc-server/src/entity`): item entities only, in one pool of plain structs with a free list and no generations, since nothing holds an entity handle across ticks yet. What viewers were last told sits beside the fields in a small sync state rather than a dirty mask, as items only sync position, motion and their stack.
+So far (`crates/patinamc-server/src/entity`): items live in a pool of plain structs with a free list and no generations, since nothing holds an item handle across ticks yet. What viewers were last told sits beside the fields in a small sync state. Experience orbs live in a separate vector in insertion order.
+
+The IO thread reads entity regions alongside block chunks. The game thread installs live items and orbs into their pools in file order. A sparse map keeps encoded NBT for dormant entities and tracks chunks with saved live entities that may have moved or despawned. Empty entity chunks allocate no per-chunk heap storage. Live entities with extra NBT share it with their save snapshot.
+
+Autosave and unload group live entities by their current chunk coordinates. An entity crossing out of loaded terrain stops ticking. The IO thread can append it to the destination without replacing entities already saved there. A chunk that has lost its last entity drops its region entry once saved, unless it has extra chunk NBT to retain.
 
 ### Players
 

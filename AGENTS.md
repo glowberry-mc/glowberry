@@ -18,7 +18,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - `xtask`: `cargo xtask datagen` downloads the server jar and runs Mojang's data generator into `data/generated`. Run it once after cloning and after bumping `MC_VERSION`.
 - `crates/patinamc-data`: its build script turns the generated data into static Rust (block states, registries, tags, packet ids). Static data lives in rodata, not on the heap.
 - `crates/patinamc-protocol`: wire format. Framing and compression, primitives, network NBT, text components, packets. Clientbound packets implement `Clientbound`; serverbound packets decode into one enum per phase.
-- `crates/patinamc-anvil`: region files, chunk compression, the 26.3 chunk NBT model and player files (`players/data/<uuid>.dat`), with no server dependencies. Unmodelled NBT is kept so saving is lossless.
+- `crates/patinamc-anvil`: region files, chunk compression, the 26.3 block and entity chunk NBT models and player files (`players/data/<uuid>.dat`), with no server dependencies. Unmodelled NBT is kept so saving is lossless.
 - `crates/patinamc-server`: the `patinamc` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks, `world/io.rs` is the chunk IO thread, `world/pipeline.rs` steps new chunks through terrain and features, and `world/generation.rs` runs those jobs on its worldgen threads.
 - `docs/memory.md`: the memory layout design. Read it before changing world storage.
 - `tools/azbot`: an Azalea bot used as a strict test client. Not a workspace member: Azalea needs nightly.
@@ -31,6 +31,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Block storage keeps vanilla's palette widths and bit packing, so encoding a chunk is a copy. Uniform sections and light layers cost no heap.
 - Feature block entities travel with the chunk through decoration, including writes across chunk boundaries. Dungeon chests save their loot table and seed until opened or broken. Spawners save their mob and send it in the chunk packet. Bee nests save their occupants.
 - Pending block and fluid ticks belong to their chunks. The game thread runs block ticks before fluid ticks, then proceeds to entities. Chunk NBT stores both queues as relative delays. New springs queue a fluid tick during decoration.
+- Dropped items and experience orbs load with their chunks and save to `dimensions/minecraft/overworld/entities/` on the chunk IO thread. The current position determines the save slot. Unsupported entities keep their encoded NBT, including passengers, without joining the simulation. Leave unreadable entity chunks untouched on disk.
 - No ECS: it would reorder updates that vanilla players can observe.
 
 ## Working here
@@ -42,6 +43,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Run the server with `cargo run --release -p patinamc-server`. `PATINAMC_BIND`, `PATINAMC_MOTD`, `PATINAMC_VIEW_DISTANCE`, `PATINAMC_ONLINE_MODE` (default `true`), `PATINAMC_WORLD` (default `world`), `PATINAMC_LEVEL_TYPE` (`normal` or `flat`), `PATINAMC_SEED`, `PATINAMC_WORLDGEN_THREADS`, `PATINAMC_GAMEMODE` (default `survival`) and `PATINAMC_TAB_STATS` (default `false`) override the defaults. Point `PATINAMC_WORLD` at a folder under /tmp for test runs.
 - A chunk on disk that fails to load is shown empty and never saved, so the stored copy survives for repair. Don't change that to regenerate.
 - Tests against a real vanilla world skip unless `PATINAMC_VANILLA_WORLD` points at a 26.3 world (and `PATINAMC_VANILLA_SAMPLES` at block samples for `blocks_match_vanilla_samples`). `PATINAMC_VANILLA_PLAYER` points at a player's `.dat` from such a world, saved in creative in the overworld, for the player file round trips. Test worlds stay under /tmp.
+- To cover the entity NBT codecs with `PATINAMC_VANILLA_WORLD`, freeze ticks in a vanilla 26.3 test world, force-load a chunk, summon an item, an experience orb and a mob with a passenger, then save and stop.
 - Run `cargo xtask worlddiff --seed 42 --radius 8` for a headless vanilla comparison. See [World generation comparisons](docs/worlddiff.md) for slices and generation order checks.
 - A player file that fails to load is logged, the player starts afresh, and the file is never saved over that session, as with broken chunks. Saved item components PatinaMC has no protocol value for are kept as NBT and written back unchanged; clients don't see them.
 - When bumping `MC_VERSION`, recheck the README's "Other servers" section against each project's README and update its date.

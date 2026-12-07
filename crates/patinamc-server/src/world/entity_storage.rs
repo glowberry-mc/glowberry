@@ -1,0 +1,117 @@
+//! The chunk IO thread's access to the overworld's separate entity regions.
+
+use std::{path::Path, sync::Arc};
+
+use patinamc_anvil::{Compression, EntityChunk, RegionStorage, entities::overworld_folder};
+use patinamc_data::{VERSION_NAME, WORLD_VERSION};
+use patinamc_nbt::Compound;
+use tracing::error;
+
+use super::chunk::ChunkPos;
+use crate::entity::saved::StoredEntity;
+
+pub struct EntityRead {
+    pub entries: Vec<StoredEntity>,
+    pub extra: Option<Arc<Compound>>,
+}
+
+pub struct EntityWrite {
+    /// Network ids give the insertion order across the separate pools.
+    pub entries: Vec<(i32, StoredEntity)>,
+    pub extra: Option<Arc<Compound>>,
+    /// An entity can leave the loaded area before its destination has been
+    /// read. Keep whatever the destination already holds in that case.
+    pub append: bool,
+}
+
+pub struct EntityStorage(RegionStorage);
+
+impl EntityStorage {
+    pub fn new(world: &Path) -> Self {
+        Self(RegionStorage::new(
+            overworld_folder(world),
+            Compression::default(),
+            4,
+        ))
+    }
+
+    fn read_chunk(&mut self, pos: ChunkPos) -> Result<Option<EntityChunk>, String> {
+        let Some(bytes) = self.0.read(pos.x, pos.z).map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        let chunk = EntityChunk::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        if chunk.position != [pos.x, pos.z] {
+            return Err(format!(
+                "entity chunk is misplaced, with Position {:?}",
+                chunk.position
+            ));
+        }
+        if chunk.data_version != WORLD_VERSION {
+            return Err(format!(
+                "entity chunk has data version {}, expected {WORLD_VERSION}. +                 Open the world in vanilla {VERSION_NAME} once to upgrade it",
+                chunk.data_version
+            ));
+        }
+        Ok(Some(chunk))
+    }
+
+    pub fn load(&mut self, pos: ChunkPos) -> Result<Option<Box<EntityRead>>, ()> {
+        let result = self.read_chunk(pos).and_then(|chunk| {
+            let Some(chunk) = chunk else { return Ok(None) };
+            if chunk.entities.is_empty() && chunk.extra.is_empty() {
+                return Ok(None);
+            }
+            let entries = chunk
+                .entities
+                .into_iter()
+                .map(StoredEntity::read)
+                .collect::<patinamc_anvil::Result<_>>()
+                .map_err(|e| e.to_string())?;
+            Ok(Some(Box::new(EntityRead {
+                entries,
+                extra: (!chunk.extra.is_empty()).then(|| Arc::new(chunk.extra)),
+            })))
+        });
+        result.map_err(|e| {
+            error!(
+                x = pos.x,
+                z = pos.z,
+                "ENTITY CHUNK FAILED TO LOAD: {e}. Its data is left on disk"
+            );
+        })
+    }
+
+    pub fn save(&mut self, pos: ChunkPos, write: EntityWrite) {
+        if let Err(e) = self.write(pos, write) {
+            error!(x = pos.x, z = pos.z, "saving entity chunk: {e}");
+        }
+    }
+
+    fn write(&mut self, pos: ChunkPos, mut write: EntityWrite) -> Result<(), String> {
+        let mut chunk = if write.append {
+            self.read_chunk(pos)?
+        } else {
+            None
+        }
+        .unwrap_or_else(|| EntityChunk {
+            data_version: WORLD_VERSION,
+            position: [pos.x, pos.z],
+            entities: Vec::new(),
+            extra: write.extra.map(Arc::unwrap_or_clone).unwrap_or_default(),
+        });
+        write.entries.sort_unstable_by_key(|&(order, _)| order);
+        for (_, entry) in write.entries {
+            chunk
+                .entities
+                .push(entry.into_nbt().map_err(|e| e.to_string())?);
+        }
+        if chunk.entities.is_empty() && chunk.extra.is_empty() {
+            self.0.clear(pos.x, pos.z).map_err(|e| e.to_string())
+        } else {
+            let bytes = chunk.to_bytes().map_err(|e| e.to_string())?;
+            self.0
+                .write(pos.x, pos.z, &bytes)
+                .map_err(|e| e.to_string())
+        }
+    }
+}

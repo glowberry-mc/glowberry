@@ -84,6 +84,27 @@ fn sectors_are_reused_first_fit() {
 }
 
 #[test]
+fn clearing_an_entity_chunk_releases_its_region_slot() {
+    let dir = TempDir::new("clear");
+    let path = dir.0.join("r.0.0.mca");
+    let mut region = RegionFile::open(&path, true).unwrap().unwrap();
+    let big = bytes(255 * SECTOR - 4, 9);
+    region.write(0, 0, Compression::Uncompressed, &big).unwrap();
+    assert!(dir.0.join("c.0.0.mcc").exists());
+    region.clear(0, 0).unwrap();
+    assert_eq!(region.read(0, 0).unwrap(), None);
+    assert!(!dir.0.join("c.0.0.mcc").exists());
+    region
+        .write(1, 0, Compression::Uncompressed, b"remaining")
+        .unwrap();
+    drop(region);
+
+    let file = fs::read(&path).unwrap();
+    assert_eq!(location(&file, 0, 0), (0, 0));
+    assert_eq!(location(&file, 1, 0), (2, 1));
+}
+
+#[test]
 fn chunks_over_a_mebibyte_go_to_mcc() {
     let dir = TempDir::new("mcc");
     let path = dir.0.join("r.0.-1.mca");

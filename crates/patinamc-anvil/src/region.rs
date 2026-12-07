@@ -202,6 +202,27 @@ impl RegionFile {
         Ok(())
     }
 
+    /// Clears the region slot before releasing its sectors or external file.
+    pub fn clear(&mut self, x: i32, z: i32) -> Result<()> {
+        let slot = index(x, z);
+        let old = self.locations[slot];
+        if old == 0 {
+            return Ok(());
+        }
+        let timestamp = self.timestamps[slot];
+        self.locations[slot] = 0;
+        self.timestamps[slot] = now();
+        if let Err(error) = self.write_header() {
+            self.locations[slot] = old;
+            self.timestamps[slot] = timestamp;
+            return Err(error);
+        }
+        let (start, count) = split(old);
+        self.mark(start, count, false);
+        remove_if_present(&self.external_path(x, z))?;
+        Ok(())
+    }
+
     fn external_path(&self, x: i32, z: i32) -> PathBuf {
         self.path.with_file_name(format!("c.{x}.{z}.mcc"))
     }
@@ -326,6 +347,14 @@ impl RegionStorage {
         let data = compression.compress(nbt);
         let region = self.region(x, z, true)?.expect("created");
         region.write(x, z, compression, &data)
+    }
+
+    /// Removes a chunk, leaving a missing region file absent.
+    pub fn clear(&mut self, x: i32, z: i32) -> Result<()> {
+        if let Some(region) = self.region(x, z, false)? {
+            region.clear(x, z)?;
+        }
+        Ok(())
     }
 
     /// Closes every open region file.

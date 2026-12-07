@@ -6,6 +6,7 @@
 //!   block framing.
 //! - [`chunk`]: chunk NBT to and from a plain data model. Anything the model
 //!   doesn't cover is kept as raw NBT and written back unchanged.
+//! - [`entities`]: the parallel entity region files.
 //! - [`level`]: the world's `level.dat`.
 //! - [`gen_settings`]: `world_gen_settings.dat`, the seed and generators.
 //! - [`player`]: each player's `players/data/<uuid>.dat`.
@@ -15,6 +16,7 @@
 
 pub mod chunk;
 mod compression;
+pub mod entities;
 pub mod gamerules;
 pub mod gen_settings;
 pub mod level;
@@ -25,6 +27,7 @@ pub mod world_state;
 
 pub use chunk::{BlockStateEntry, ChunkData, Paletted, SectionData};
 pub use compression::Compression;
+pub use entities::EntityChunk;
 pub use gamerules::{GameRules, RuleDef, RuleKind, RuleValue, VANILLA_RULES};
 pub use gen_settings::WorldGenSettings;
 pub use level::{Difficulty, LevelData};

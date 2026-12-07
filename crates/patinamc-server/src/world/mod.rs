@@ -4,8 +4,8 @@
 //! `level.dat`, then `dimensions/minecraft/overworld/region/r.<x>.<z>.mca`.
 //! Loading and saving happen on the chunk IO thread (`io.rs`); the game
 //! thread asks for chunks, installs them once they arrive and hands over
-//! chunks to save. Player files (`players/data/<uuid>.dat`) are read and
-//! written there too.
+//! chunks to save. Entity regions and player files are read and written
+//! there too.
 //!
 //! The light engine settles block edits each tick and lights new chunks
 //! in small batches, before the rest of the game thread can use them.
@@ -18,6 +18,7 @@
 //! gain structures later.
 
 pub mod chunk;
+pub(crate) mod entity_storage;
 pub mod flat;
 pub(crate) mod fluid;
 #[cfg(test)]
@@ -48,6 +49,7 @@ use std::{
 
 use bytes::Bytes;
 use chunk::{Chunk, ChunkPos, LIGHT_HEIGHT, MIN_Y};
+use entity_storage::{EntityRead, EntityWrite};
 use flat::FlatGenerator;
 use generation::{Overworld, Terrain};
 pub use io::PlayerRead;
@@ -147,6 +149,8 @@ pub struct World {
     thunder_level: f32,
     /// Player files read since the game thread last asked.
     players_read: Vec<PlayerRead>,
+    /// Only non-empty entity chunks and read errors need a game-thread reply.
+    entities_read: Vec<(ChunkPos, Result<Box<EntityRead>, ()>)>,
     /// Held for as long as the world is open.
     _lock: File,
 }
@@ -231,6 +235,7 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
+            entities_read: Vec::new(),
             _lock: lock,
         })
     }
@@ -405,7 +410,10 @@ impl World {
             let mut count = 0;
             for loaded in replies.by_ref() {
                 let pos = match loaded {
-                    io::Loaded::Chunk(pos, mut chunk) => {
+                    io::Loaded::Chunk(pos, mut chunk, entities) => {
+                        if let Some(entities) = entities.transpose() {
+                            self.entities_read.push((pos, entities));
+                        }
                         if let Some(ticks) = &mut chunk.ticks {
                             ticks.activate(self.time);
                             self.ticking.insert(pos);
@@ -472,6 +480,22 @@ impl World {
     /// A chunk that is already loaded, without asking for it to load.
     pub fn loaded(&self, pos: ChunkPos) -> Option<&Chunk> {
         self.chunks.get(&pos)
+    }
+
+    pub fn entity_reads(&mut self) -> Vec<(ChunkPos, Result<Box<EntityRead>, ()>)> {
+        std::mem::take(&mut self.entities_read)
+    }
+
+    pub fn save_entities(&self, pos: ChunkPos, write: EntityWrite) {
+        self.io.send(Request::SaveEntities(pos, Box::new(write)));
+    }
+
+    pub fn is_loading(&self, pos: ChunkPos) -> bool {
+        self.loading.contains(&pos)
+    }
+
+    pub fn has_entity_chunk(&self, pos: ChunkPos) -> bool {
+        self.chunks.contains_key(&pos) && !self.failed.contains(&pos)
     }
 
     /// The block at a world position. Outside the world, or in a chunk that
