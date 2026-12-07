@@ -102,7 +102,7 @@ impl MonsterRoom {
                         if cur.block() != CHEST.block() && !cannot_replace.contains(cur) {
                             level.set_block(x, y, z, CAVE_AIR);
                         }
-                    } else if y >= oy && !block::is_solid(level.block(x, y - 1, z)) {
+                    } else if !block::is_solid(level.block(x, y - 1, z)) {
                         if !cannot_replace.contains(cur) {
                             level.set_block(x, y, z, CAVE_AIR);
                         }
