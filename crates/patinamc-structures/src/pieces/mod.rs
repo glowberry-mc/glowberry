@@ -18,7 +18,9 @@ use crate::{
 pub mod built;
 pub mod igloo;
 pub mod ocean_ruin;
+pub mod pyramid;
 pub mod shipwreck;
+pub mod temple;
 pub mod treasure;
 
 /// A structure's pieces, and the block whose biome decides whether it may
@@ -40,11 +42,24 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
             built::swamp_hut(world, clip, &mut piece.bounds, built, witch, cat);
         }
         PieceKind::BuriedTreasure => treasure::place(world, random, &mut piece.bounds, clip),
+        PieceKind::DesertPyramid { built, chests } => {
+            pyramid::place(world, random, clip, &mut piece.bounds, built, chests);
+        }
+        PieceKind::JungleTemple {
+            built,
+            main_chest,
+            hidden_chest,
+            traps,
+        } => {
+            let placed = temple::Placed {
+                main_chest,
+                hidden_chest,
+                traps,
+            };
+            temple::place(world, random, clip, &mut piece.bounds, built, placed);
+        }
         // Not built yet: their starts are worked out, nothing is placed.
-        PieceKind::Shipwreck { .. }
-        | PieceKind::OceanRuin { .. }
-        | PieceKind::DesertPyramid { .. }
-        | PieceKind::JungleTemple { .. } => {}
+        PieceKind::Shipwreck { .. } | PieceKind::OceanRuin { .. } => {}
     }
 }
 

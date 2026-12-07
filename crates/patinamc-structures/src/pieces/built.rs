@@ -93,6 +93,33 @@ impl<'a, W: World> Frame<'a, W> {
         }
     }
 
+    /// Sets a block as it is, whichever way the piece faces.
+    pub fn set_unturned(&mut self, pos: [i32; 3], state: BlockState) {
+        let [x, y, z] = self.at(pos);
+        if self.clip.contains([x, y, z]) {
+            self.world.set_block(x, y, z, state);
+        }
+    }
+
+    /// Fills a box with `inside`, and its outermost layer with `shell`.
+    pub fn hollow(&mut self, from: [i32; 3], to: [i32; 3], shell: BlockState, inside: BlockState) {
+        for y in from[1]..=to[1] {
+            for x in from[0]..=to[0] {
+                for z in from[2]..=to[2] {
+                    let pos = [x, y, z];
+                    let edge = (0..3).any(|axis| pos[axis] == from[axis] || pos[axis] == to[axis]);
+                    self.set(pos, if edge { shell } else { inside });
+                }
+            }
+        }
+    }
+
+    /// The middle of the piece's box, as vanilla rounds it.
+    pub fn centre(&self) -> [i32; 3] {
+        let size = self.bounds.size();
+        std::array::from_fn(|axis| self.bounds.min[axis] + size[axis] / 2)
+    }
+
     /// Carries a column on downwards from `pos` through air and fluid
     /// until it stands on something.
     pub fn support(&mut self, [x, mut y, z]: [i32; 3], state: BlockState) {
@@ -115,7 +142,7 @@ impl<'a, W: World> Frame<'a, W> {
 /// The ground a piece settles on: the mean height of the columns of its
 /// box that fall in the chunk being decorated, found once and kept.
 pub fn settle(world: &impl World, clip: &Bounds, bounds: &mut Bounds, built: &mut Built) -> bool {
-    if built.ground.is_none() {
+    if !built.settled() {
         let (mut total, mut columns) = (0, 0);
         for z in bounds.min[2]..=bounds.max[2] {
             for x in bounds.min[0]..=bounds.max[0] {
@@ -136,7 +163,7 @@ pub fn settle(world: &impl World, clip: &Bounds, bounds: &mut Bounds, built: &mu
 }
 
 /// A state of `base` with one property set.
-fn with(base: BlockState, name: &str, value: &str) -> BlockState {
+pub(super) fn with(base: BlockState, name: &str, value: &str) -> BlockState {
     base.with_str(name, value)
         .unwrap_or_else(|| panic!("{} has no {name}={value}", base.block().name()))
 }

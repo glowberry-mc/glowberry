@@ -10,7 +10,8 @@ with, and the blocks, block entities and entities those pieces place.
 | Igloo | yes | yes, with the basement, its chest's loot table and seed, and the villager and zombie villager |
 | Swamp hut | yes | yes, with the witch and the black cat |
 | Buried treasure | yes | yes, with the chest's loot table and seed and the packing around it |
-| Desert pyramid, jungle temple | yes | no |
+| Desert pyramid | yes | yes, with its four chests, the buried room and its suspicious sand |
+| Jungle temple | yes | yes, with both chests and both arrow traps |
 | Shipwreck, beached shipwreck | yes | no |
 | Ocean ruins | start chunk and main piece | no; the small ruins around a large one aren't worked out |
 | Everything else | no | no |
@@ -50,7 +51,8 @@ all the same, for checking them against vanilla.
   black box and prints what they return: every start in an area with its
   saved NBT, heights and biomes of the terrain's estimate, every block state
   under each rotation and mirror, and every read, write and random draw of a
-  structure placed on a layered fake level;
+  structure placed on a layered fake level, with the level's own random
+  and a whole structure placed in one go where the order of writes matters;
 - real vanilla worlds, through `cargo xtask worlddiff --structures`, which
   compares the saved starts, references and everything inside each shared
   structure's boxes.
@@ -77,6 +79,12 @@ second.
 - A built piece joins its fences to their neighbours as it places them.
   Vanilla does that when the chunk is finished, so a block a later feature
   puts against a fence joins in vanilla and not here.
+- A desert pyramid over ground below y 0 looks for its ground again in
+  every chunk, as vanilla's does, but vanilla also fills the buried room
+  where the last chunk left it. No desert is that low.
+- Vanilla doesn't save which block of a pyramid's roof holds suspicious
+  sand, so a world saved halfway through a pyramid loses it. PatinaMC
+  works it out again from the seed.
 - The witch, the cat, the villager and the zombie villager are saved as
   vanilla saves them and stay encoded until PatinaMC has those mobs.
 - The weighted choice between a set's structures follows the data, but no

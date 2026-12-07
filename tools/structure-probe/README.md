@@ -21,6 +21,7 @@ under `/tmp`: they never go in the repository.
 | `rotations` | `rotations.txt` | Every block state under each rotation and mirror |
 | `place <structure> <seed> cx cz <terrain> <chunks>` | `place/<name>.txt` | A structure started in a chunk of a flat world and placed on a fake level, chunk by chunk |
 | `decorate <structure> <seed> cx cz <terrain> <chunks>` | | The same through vanilla's own decoration of each chunk, which finds the box and seeds the random itself |
+| `shuffle <seed> x y z <count>` | | The first draws of the random a world seed and a block make, and the numbers below `count` as vanilla shuffles them with it |
 
 `starts` runs vanilla's own start search over the real overworld generator,
 so it needs no world: 512 by 512 chunks take a couple of minutes.
@@ -32,13 +33,18 @@ column for the start's own questions. Boxes of other columns can follow the
 terrain, each as ` / x1..x2 z1..z2 : layers`, and a later box wins where two
 overlap. `chunks` is `all` for every chunk the structure's box touches, or a
 list such as `3:5,4:5` to choose the order. With `PROBE_TRACE=1` the dump has
-every random draw, block read, block write and height read in order. Without
+every random draw, block read, block write and height read in order, draws
+from the level's own random marked `level`. That random is seeded for each
+chunk as a real chunk's decoration seeds it. With `PROBE_WHOLE=1` a chunk's
+placement isn't held to the chunk, so one chunk shows the whole structure
+in the order vanilla writes it. Without
 it, it has what the replay test needs: the start's NBT before and after each
 chunk, the blocks that differ from the terrain at the end, block entities
 and entities.
 
-`places.sh <directory>` writes the dumps the replay test reads into
-`<directory>/place`.
+`places.sh <directory> [prefix]` writes the dumps the replay test reads into
+`<directory>/place`, four at a time, or only those whose names start with
+the prefix.
 
 ## What the fake level leaves out
 

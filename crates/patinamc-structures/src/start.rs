@@ -183,6 +183,13 @@ pub struct Built {
 }
 
 impl Built {
+    /// Whether the piece has found its ground. Vanilla saves -1 for "not
+    /// yet" and takes any level below zero the same way: a pyramid probed
+    /// over a pit down to y -3 settled again in its next chunk.
+    pub fn settled(&self) -> bool {
+        self.ground.is_some_and(|ground| ground >= 0)
+    }
+
     fn write(&self, tag: Compound) -> Compound {
         tag.with("O", self.facing as i32)
             .with("Width", self.size[0])

@@ -79,6 +79,7 @@ public final class StructureProbe {
          case "columns" -> columns(Long.parseLong(args[1]), args);
          case "biomes" -> biomes(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
          case "rotations" -> rotations();
+         case "shuffle" -> shuffle(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]));
          case "place" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], false);
          case "decorate" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], true);
          default -> throw new IllegalArgumentException(args[0]);
@@ -210,6 +211,20 @@ public final class StructureProbe {
       }
    }
 
+   /**
+    * A random made from a seed and a block, as a level's seed and a position make one: its first draws, and
+    * the numbers below `count` as vanilla shuffles them with it.
+    */
+   static void shuffle(final long seed, final int x, final int y, final int z, final int count) {
+      RandomSource random = RandomSource.create(seed).forkPositional().at(x, y, z);
+      System.out.println("draws " + random.nextInt(1000) + " " + random.nextInt(1000) + " " + random.nextLong());
+      random = RandomSource.create(seed).forkPositional().at(x, y, z);
+      var list = new it.unimi.dsi.fastutil.objects.ObjectArrayList<Integer>();
+      for (int i = 0; i < count; i++) list.add(i);
+      net.minecraft.util.Util.shuffle(list, random);
+      System.out.println("shuffled " + list + " then " + random.nextInt(1000));
+   }
+
    /** A tag as the bytes of an unnamed binary NBT file, in hex. */
    static String hex(final net.minecraft.nbt.CompoundTag tag) {
       var bytes = new java.io.ByteArrayOutputStream();
@@ -293,6 +308,10 @@ public final class StructureProbe {
       for (ChunkPos target : targets) {
          log.append("chunk ").append(target.x()).append(' ').append(target.z()).append('\n');
          for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) fake.chunk(target.x() + dx, target.z() + dz);
+         // The level's own random, as a chunk's decoration has it: one per chunk, from the world seed.
+         RandomSource region = randomState.getOrCreateRandomFactory(Identifier.withDefaultNamespace("worldgen_region_random"))
+            .at(target.getMinBlockX(), 0, target.getMinBlockZ());
+         fake.levelRandom = fake.quiet ? region : new Recording(region, log, "level ");
          try {
             if (decorate) {
                flat.applyBiomeDecoration(level, fake.chunk(target.x(), target.z()), manager);
@@ -300,8 +319,9 @@ public final class StructureProbe {
                WorldgenRandom inner = new WorldgenRandom(new XoroshiroRandomSource(0));
                long decoration = inner.setDecorationSeed(seed, target.getMinBlockX(), target.getMinBlockZ());
                inner.setFeatureSeed(decoration, index, structure.step().ordinal());
-               RandomSource random = fake.quiet ? inner : new Recording(inner, log);
-               BoundingBox box = new BoundingBox(target.getMinBlockX(), -64, target.getMinBlockZ(), target.getMaxBlockX(), 319, target.getMaxBlockZ());
+               RandomSource random = fake.quiet ? inner : new Recording(inner, log, "");
+               BoundingBox box = System.getenv().containsKey("PROBE_WHOLE") ? BoundingBox.infinite()
+                  : new BoundingBox(target.getMinBlockX(), -64, target.getMinBlockZ(), target.getMaxBlockX(), 319, target.getMaxBlockZ());
                start.placeInChunk(level, manager, flat, random, box, target);
             }
          } catch (RuntimeException e) {
@@ -324,22 +344,25 @@ public final class StructureProbe {
    static final class Recording implements RandomSource {
       final RandomSource inner;
       final StringBuilder log;
+      /** Goes before each line, to tell one source's draws from another's. */
+      final String prefix;
 
-      Recording(final RandomSource inner, final StringBuilder log) {
+      Recording(final RandomSource inner, final StringBuilder log, final String prefix) {
          this.inner = inner;
          this.log = log;
+         this.prefix = prefix;
       }
 
-      public RandomSource fork() { log.append("fork\n"); return inner.fork(); }
-      public PositionalRandomFactory forkPositional() { log.append("forkPositional\n"); return inner.forkPositional(); }
-      public void setSeed(long seed) { log.append("setSeed ").append(seed).append('\n'); inner.setSeed(seed); }
-      public int nextInt() { int v = inner.nextInt(); log.append("int ").append(v).append('\n'); return v; }
-      public int nextInt(int bound) { int v = inner.nextInt(bound); log.append("int(").append(bound).append(") ").append(v).append('\n'); return v; }
-      public long nextLong() { long v = inner.nextLong(); log.append("long ").append(v).append('\n'); return v; }
-      public boolean nextBoolean() { boolean v = inner.nextBoolean(); log.append("bool ").append(v).append('\n'); return v; }
-      public float nextFloat() { float v = inner.nextFloat(); log.append("float ").append(v).append('\n'); return v; }
-      public double nextDouble() { double v = inner.nextDouble(); log.append("double ").append(v).append('\n'); return v; }
-      public double nextGaussian() { double v = inner.nextGaussian(); log.append("gaussian ").append(v).append('\n'); return v; }
+      public RandomSource fork() { log.append(prefix).append("fork\n"); return inner.fork(); }
+      public PositionalRandomFactory forkPositional() { log.append(prefix).append("forkPositional\n"); return inner.forkPositional(); }
+      public void setSeed(long seed) { log.append(prefix).append("setSeed ").append(seed).append('\n'); inner.setSeed(seed); }
+      public int nextInt() { int v = inner.nextInt(); log.append(prefix).append("int ").append(v).append('\n'); return v; }
+      public int nextInt(int bound) { int v = inner.nextInt(bound); log.append(prefix).append("int(").append(bound).append(") ").append(v).append('\n'); return v; }
+      public long nextLong() { long v = inner.nextLong(); log.append(prefix).append("long ").append(v).append('\n'); return v; }
+      public boolean nextBoolean() { boolean v = inner.nextBoolean(); log.append(prefix).append("bool ").append(v).append('\n'); return v; }
+      public float nextFloat() { float v = inner.nextFloat(); log.append(prefix).append("float ").append(v).append('\n'); return v; }
+      public double nextDouble() { double v = inner.nextDouble(); log.append(prefix).append("double ").append(v).append('\n'); return v; }
+      public double nextGaussian() { double v = inner.nextGaussian(); log.append(prefix).append("gaussian ").append(v).append('\n'); return v; }
    }
 
    static String describe(final net.minecraft.world.level.block.state.BlockState state) {
@@ -375,6 +398,8 @@ public final class StructureProbe {
       boolean quiet;
       long seed = 42;
       final List<String> entities = new ArrayList<>();
+      /** What the level hands out as its own random. */
+      RandomSource levelRandom = RandomSource.create(0);
 
       record Box(int x1, int x2, int z1, int z2, List<net.minecraft.world.level.block.state.BlockState> layers) {}
 
@@ -531,7 +556,7 @@ public final class StructureProbe {
             case "getSeaLevel": return 63;
             case "getBrightness":
             case "getRawBrightness": return brightness;
-            case "getSeed": return seed;
+            case "getSeed": line("seed"); return seed;
             case "getCurrentDifficultyAt": return new net.minecraft.world.DifficultyInstance(net.minecraft.world.Difficulty.NORMAL, 0L, 0L, 0.0F);
             case "addFreshEntity": {
                var entity = (net.minecraft.world.entity.Entity)args[0];
@@ -576,7 +601,7 @@ public final class StructureProbe {
             case "scheduleTick": line("tick " + args[0]); return null;
             case "playSound":
             case "levelEvent": return null;
-            case "getRandom": line("levelrandom"); return RandomSource.create(0);
+            case "getRandom": return levelRandom;
             case "toString": return "Fake";
             case "hashCode": return 0;
             case "equals": return proxy == args[0];

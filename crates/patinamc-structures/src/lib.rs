@@ -18,4 +18,30 @@ pub use start::{Bounds, Piece, PieceKind, Start};
     /// Adds an entity from its save data, which holds its `id` and `Pos`.
     /// The world gives it an identity of its own.
     fn add_entity(&mut self, data: Compound);
+    /// The level's own random, which a few pieces draw from instead of
+    /// the one their placement is handed. A chunk's decoration has one,
+    /// made by [`LevelRandoms`].
+    fn random(&mut self) -> &mut Xoroshiro;
+}
+
+/// Makes the random a level hands out while one chunk is decorated.
+///
+/// `tools/structure-probe` gave its fake level this random and a real
+/// vanilla world agreed on what a desert pyramid drew from it: the world
+/// seed's positional random named `minecraft:worldgen_region_random`, at
+/// the chunk's lowest corner and y 0.
+#[derive(Clone, Copy, Debug)]
+
+impl LevelRandoms {
+    pub fn new(seed: i64) -> Self {
+        Self(
+            Xoroshiro::from_seed(seed)
+                .from_name("minecraft:worldgen_region_random")
+        )
+    }
+
+    /// The random for the decoration of `chunk`.
+    pub fn of_chunk(&self, chunk: (i32, i32)) -> Xoroshiro {
+        self.0.at(chunk.0 * 16, 0, chunk.1 * 16)
+    }
 }

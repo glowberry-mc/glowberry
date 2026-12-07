@@ -9,8 +9,6 @@ publish.workspace = true
 patinamc-data.workspace = true
 patinamc-features.workspace = true
 patinamc-nbt.workspace = true
-
-[dev-dependencies]
 patinamc-terrain.workspace = true
 
 [build-dependencies]

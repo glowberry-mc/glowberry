@@ -18,7 +18,8 @@ use patinamc_features::{
     random::FeatureRandom,
 };
 use patinamc_nbt::{Compound, Limits, read_disk_compound_slice};
-use patinamc_structures::{Bounds, Start, World, definition::STRUCTURES};
+use patinamc_structures::{Bounds, LevelRandoms, Start, World, definition::STRUCTURES};
+use patinamc_terrain::random::Xoroshiro;
 
 /// The probe's fake level: layers of blocks from the bottom of the world,
 /// the same in every column but for boxes of columns with layers of their
@@ -30,10 +31,13 @@ struct Layered {
     block_entities: BTreeMap<[i32; 3], Compound>,
     entities: Vec<Compound>,
     biome: u16,
+    seed: i64,
+    /// The level's own random for the chunk being placed.
+    random: Xoroshiro,
 }
 
 impl Layered {
-    fn new(spec: &str, biome: &str) -> Self {
+    fn new(spec: &str, biome: &str, seed: i64) -> Self {
         let layers = |spec: &str| {
             let mut layers = Vec::new();
             for layer in spec.trim().split(',') {
@@ -66,6 +70,8 @@ impl Layered {
             block_entities: BTreeMap::new(),
             entities: Vec::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
+            seed,
+            random: Xoroshiro::from_seed(0),
         }
     }
 
@@ -156,11 +162,19 @@ impl Layered {
     fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
         vec![self.biome]
     }
+
+    fn seed(&self) -> i64 {
+        self.seed
+    }
 }
 
 impl World for Layered {
     fn add_entity(&mut self, data: Compound) {
         self.entities.push(data);
+    }
+
+    fn random(&mut self) -> &mut Xoroshiro {
+        &mut self.random
     }
 }
 
@@ -234,7 +248,8 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         .filter(|entry| entry.step == step)
         .count();
 
-    let mut world = Layered::new(terrain, biome);
+    let mut world = Layered::new(terrain, biome, seed);
+    let level_randoms = LevelRandoms::new(seed);
     let mut start: Option<Start> = None;
     let mut last_tag = None;
     let mut blocks: BTreeMap<[i32; 3], String> = BTreeMap::new();
@@ -254,6 +269,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                 let mut random = FeatureRandom::default();
                 let decoration = random.decoration_seed(seed, chunk.0 * 16, chunk.1 * 16);
                 random.feature_seed(decoration, index, step);
+                world.random = level_randoms.of_chunk(chunk);
                 start.as_mut().expect("a start before its chunks").place(
                     &mut world,
                     &mut random,

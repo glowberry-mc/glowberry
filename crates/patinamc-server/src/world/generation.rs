@@ -41,7 +41,7 @@ use patinamc_features::{
 };
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::packets::block::BlockPos;
-use patinamc_structures::{Bounds, Start, Structures};
+use patinamc_structures::{Bounds, LevelRandoms, Start, Structures};
 use patinamc_terrain::{Carving, Generator, Scratch};
 use tracing::error;
 
@@ -185,6 +185,7 @@ pub struct Overworld {
     features: Features,
     /// `None` in a world made without structures.
     structures: Option<Structures>,
+    level_randoms: LevelRandoms,
     seed: i64,
 }
 
@@ -213,6 +214,7 @@ impl Overworld {
             carvers: Carvers::overworld(),
             features: Features::overworld(seed),
             structures: Some(Structures::overworld(seed)),
+            level_randoms: LevelRandoms::new(seed),
             seed,
         }
     }
@@ -265,6 +267,8 @@ impl Overworld {
             chunks: region,
             written: [false; 9],
             generator: &self.generator,
+            seed: self.seed,
+            random: self.level_randoms.of_chunk((centre.x, centre.z)),
         };
         let at = (centre.x, centre.z);
         let touching = self.structures.as_ref().map_or(Vec::new(), |structures| {
@@ -587,6 +591,9 @@ struct Region<'a> {
     written: [bool; 9],
     /// For the biome zoom.
     generator: &'a Generator,
+    seed: i64,
+    /// The level's own random for this chunk's decoration.
+    random: patinamc_terrain::random::Xoroshiro,
 }
 
 impl Region<'_> {
@@ -662,6 +669,10 @@ impl Region<'_> {
 }
 
 impl patinamc_structures::World for Region<'_> {
+    fn random(&mut self) -> &mut patinamc_terrain::random::Xoroshiro {
+        &mut self.random
+    }
+
     fn add_entity(&mut self, mut data: Compound) {
         let Some([Tag::Double(x), _, Tag::Double(z)]) = data.list("Pos") else {
             return;
@@ -779,6 +790,10 @@ impl patinamc_structures::World for Region<'_> {
 
     fn sea_level(&self) -> i32 {
         self.generator.sea_level()
+    }
+
+    fn seed(&self) -> i64 {
+        self.seed
     }
 
     fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {

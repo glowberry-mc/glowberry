@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Usage: places.sh <directory>. Writes the `place` dumps that
-# `cargo test -p patinamc-structures` replays into <directory>/place.
+# Usage: places.sh <directory> [prefix]. Writes the `place` dumps that
+# `cargo test -p patinamc-structures` replays into <directory>/place, or
+# only those whose name starts with the prefix. Four run at a time.
 set -euo pipefail
 here="$(dirname "$0")"
 out="$1/place"
+only="${2:-}"
 mkdir -p "$out"
 
 # Layers from y -64 up: the ground is at y 65.
@@ -15,9 +17,11 @@ hole="$flat / 51..51 85..85 : bedrock,stone*10"
 
 # place <name> <structure> <seed> <terrain> <biome>
 place() {
-    PROBE_BIOME="$5" "$here/run.sh" place "$2" "$3" 3 5 "$4" all 2>/dev/null \
+    case "$1" in "$only"*) ;; *) return ;; esac
+    while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
+    PROBE_BIOME="$5" PATINAMC_PROBE_WORK="${PATINAMC_PROBE_WORK:-/tmp/structure-probe}/$1" "$here/run.sh" place "$2" "$3" 3 5 "$4" all 2>/dev/null \
         | sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //' \
-        | grep -E '^(run|tag|nbt|chunk|tag after|nbt after|final|block entity|start) ' > "$out/$1.txt" || echo "$1: nothing dumped" >&2
+        | grep -E '^(run|tag|nbt|chunk|tag after|nbt after|final|block entity|start) ' > "$out/$1.txt" || echo "$1: nothing dumped" >&2 &
 }
 
 for seed in 1 2 3 4 5 6; do
@@ -58,3 +62,33 @@ treasure sea_plants 'bedrock,stone*60,sandstone*3,water*4 / 57..57 88..88 : bedr
 treasure wall_south "$sand / 57..57 88..88 : $glass / 58..58 89..89 : $glass / 56..56 89..89 : $glass"
 treasure wall_north "$sand / 57..57 90..90 : $glass / 58..58 89..89 : $glass / 56..56 89..89 : $glass"
 treasure wall_east "$sand / 57..57 90..90 : $glass / 57..57 88..88 : $glass / 56..56 89..89 : $glass"
+
+# Desert pyramids: the box is 48..68 by 80..100. Flat ground for every way
+# of facing, a cave where the buried room goes, pits and a pool under the
+# base, and a slope.
+desert='bedrock,stone*100,sandstone*20,sand*8'
+pyramid() {
+    place "pyramid_$1" minecraft:desert_pyramid "$2" "$3" minecraft:desert
+}
+for seed in 1 2 3 4 5 6 7 8; do
+    pyramid "flat_$seed" "$seed" "$desert"
+done
+for seed in 1 2 3 5; do
+    pyramid "cave_$seed" "$seed" "$desert / 53..67 82..96 : bedrock,stone*100,sandstone*20,air*5,sand*3"
+    pyramid "pits_$seed" "$seed" "$desert / 48..52 80..84 : bedrock,stone*70 / 60..64 95..104 : bedrock,stone*100,sandstone*10,water*18"
+    pyramid "slope_$seed" "$seed" "$desert / 40..55 70..110 : bedrock,stone*100,sandstone*20,sand*12 / 64..80 70..110 : bedrock,stone*100,sandstone*20,sand*5"
+done
+
+# Jungle temples: 12 by 15 from the chunk's corner, so always in one chunk.
+jungle='bedrock,stone*126,dirt*2,grass_block'
+temple() {
+    place "temple_$1" minecraft:jungle_pyramid "$2" "$3" minecraft:jungle
+}
+for seed in 1 2 3 4 5 6; do
+    temple "flat_$seed" "$seed" "$jungle"
+done
+for seed in 1 2 3 5; do
+    temple "slope_$seed" "$seed" "$jungle / 40..53 70..110 : bedrock,stone*126,dirt*8,grass_block / 58..80 70..110 : bedrock,stone*120,dirt*2,grass_block"
+    temple "pond_$seed" "$seed" "$jungle / 50..57 82..90 : bedrock,stone*110,air*8,stone*5,water*6"
+done
+wait
