@@ -80,7 +80,9 @@ impl Heightmap {
     fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, id: FluidId);
     /// One above the highest block of the column that counts for `heightmap`.
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32;
-    /// The raw brightness available while the feature runs.
+    /// The light level a block sees while the feature runs, sky or block
+    /// light, whichever is brighter.
+    fn light_level(&self, pos: [i32; 3]) -> u8;
     /// The biome at a block, after vanilla's zoom from 4 by 4 by 4 cells, as
     /// a network id of the biome registry.
     fn biome(&self, x: i32, y: i32, z: i32) -> u16;
@@ -116,6 +118,8 @@ struct Seeded<'a, L>(&'a mut L, i64);
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         self.0.height(heightmap, x, z)
     }
+    fn light_level(&self, pos: [i32; 3]) -> u8 {
+        self.0.light_level(pos)
     }
     fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
         self.0.biome(x, y, z)

@@ -485,7 +485,8 @@ impl Region<'_> {
         }
     }
 
-        // Before the light stage, vanilla's missing sky light reads as full brightness.
+    fn light_level(&self, _: [i32; 3]) -> u8 {
+        // Before the light stage, missing sky light reads as full light, as in vanilla.
         15
     }
 

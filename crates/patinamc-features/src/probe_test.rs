@@ -129,6 +129,7 @@ impl Layered {
             .map_or(-64, |y| y + 1)
     }
 
+    fn light_level(&self, _: [i32; 3]) -> u8 {
         self.brightness
     }
 
