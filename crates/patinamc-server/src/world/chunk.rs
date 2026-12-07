@@ -1,10 +1,7 @@
 //! A 16 block wide column of sections, plus its heightmaps and light.
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::{
-    BlockState, block,
-    packets::play::clientbound,
-};
+use patinamc_data::{BlockState, block, packets::play::clientbound};
 use patinamc_protocol::{
     Clientbound, WriteExt, packets::block::BlockPos, packets::play::LightData,
 };
@@ -190,33 +187,6 @@ impl Chunk {
         // Vanilla visits sections from the bottom, preserving each list's order.
         positions.sort_by_key(|pos| pos.y().div_euclid(16));
         positions
-    }
-
-    pub(super) fn refresh_generated_shape(&mut self, pos: LocalPos, rules: &crate::block::Rules) {
-        let [x, z] = [pos.x(), pos.z()];
-        let y = pos.y();
-        let state = self.block(x, y, z);
-        let unsupported = match state.block() {
-            kind if kind == block::SNOW.block() => {
-                !crate::block::snow_rests_on(rules, self.block(x, y - 1, z))
-            }
-            kind if kind == block::SHORT_GRASS.block() => {
-                !crate::block::has(rules.vanilla.supports_vegetation, self.block(x, y - 1, z))
-            }
-            kind if kind == block::TALL_GRASS.block() => {
-                let below = self.block(x, y - 1, z);
-                    below.block() != kind
-                } else {
-                    let above = self.block(x, y + 1, z);
-                    !crate::block::has(rules.vanilla.supports_vegetation, below)
-                        || above.block() != kind
-                }
-            }
-            _ => false,
-        };
-        if unsupported {
-            self.set_block(x, y, z, block::AIR);
-        }
     }
 
     pub(super) fn bubble_bases<'a>(
@@ -447,61 +417,6 @@ mod tests {
     use patinamc_data::block;
 
     use super::*;
-
-    #[test]
-    fn disk_shape_refresh_removes_only_marked_snow_above_packed_ice() {
-        let mut chunk = Chunk::empty();
-        chunk.freeze_worldgen_heightmaps();
-        for x in [0, 1] {
-            chunk.set_block(x, 64, 0, block::PACKED_ICE);
-            chunk.set_block(x, 65, 0, block::SNOW);
-        }
-        let marked = LocalPos::from_block(BlockPos::new(0, 65, 0)).unwrap();
-        chunk
-            .generation
-            .as_mut()
-            .unwrap()
-            .post_processing
-            .push(marked);
-        let rules = crate::block::Rules::vanilla();
-        for pos in chunk.take_generation_updates() {
-            chunk.refresh_generated_shape(pos, &rules);
-        }
-        // Both cases occur in vanilla seed 4. Only the ice patch queues a refresh.
-        assert_eq!(chunk.block(0, 65, 0), block::AIR);
-        assert_eq!(chunk.block(1, 65, 0), block::SNOW);
-    }
-
-    #[test]
-    fn disk_shape_refresh_removes_both_halves_of_grass_above_sand() {
-        let mut chunk = Chunk::empty();
-        chunk.freeze_worldgen_heightmaps();
-        let upper = block::TALL_GRASS
-            .unwrap();
-        for (x, ground) in [(0, block::SAND), (1, block::GRASS_BLOCK)] {
-            chunk.set_block(x, 62, 0, ground);
-            chunk.set_block(x, 63, 0, block::TALL_GRASS);
-            chunk.set_block(x, 64, 0, upper);
-            for y in [63, 64] {
-                let mark = LocalPos::from_block(BlockPos::new(x as i32, y, 0)).unwrap();
-                chunk
-                    .generation
-                    .as_mut()
-                    .unwrap()
-                    .post_processing
-                    .push(mark);
-            }
-        }
-        let rules = crate::block::Rules::vanilla();
-        for pos in chunk.take_generation_updates() {
-            chunk.refresh_generated_shape(pos, &rules);
-        }
-        // Both marked halves above sand disappear in vanilla seed 7.
-        assert_eq!(chunk.block(0, 63, 0), block::AIR);
-        assert_eq!(chunk.block(0, 64, 0), block::AIR);
-        assert_eq!(chunk.block(1, 63, 0), block::TALL_GRASS);
-        assert_eq!(chunk.block(1, 64, 0), upper);
-    }
 
     #[test]
     fn heightmap_packing_matches_vanilla_width() {

@@ -60,6 +60,56 @@ fn marked_water_flows_once_before_saving() {
     });
 }
 
+#[test]
+fn generation_refreshes_marked_plants_and_snow() {
+
+    scratch_world("generation-shapes", |world| {
+        let at = super::ChunkPos { x: 32, z: -48 };
+        let chunk = world.chunks.entry(at).or_insert_with(super::Chunk::empty);
+        chunk.freeze_worldgen_heightmaps();
+        let upper = block::TALL_GRASS
+            .unwrap();
+        // The dandelion is the one left by a sand disk in seed 12345.
+        for (x, y, z, state, refresh) in [
+            (0, 62, 9, block::SAND, false),
+            (0, 63, 9, block::DANDELION, true),
+            (1, 62, 9, block::GRASS_BLOCK, false),
+            (1, 63, 9, block::DANDELION, true),
+            (2, 62, 9, block::SAND, false),
+            (2, 63, 9, block::TALL_GRASS, true),
+            (2, 64, 9, upper, true),
+            (3, 64, 9, block::PACKED_ICE, false),
+            (3, 65, 9, block::SNOW, true),
+            (4, 64, 9, block::PACKED_ICE, false),
+            (4, 65, 9, block::SNOW, false),
+        ] {
+            chunk.set_block(x, y, z, state);
+            if refresh {
+                let mark = crate::block_entity::LocalPos::from_block(BlockPos::new(
+                    at.x * 16 + x as i32,
+                    y,
+                    at.z * 16 + z as i32,
+                ))
+                .unwrap();
+                chunk
+                    .generation
+                    .as_mut()
+                    .unwrap()
+                    .post_processing
+                    .push(mark);
+            }
+        }
+        world.finish_generated_shapes(at);
+        let chunk = &world.chunks[&at];
+        assert_eq!(chunk.block(0, 63, 9), block::AIR);
+        assert_eq!(chunk.block(1, 63, 9), block::DANDELION);
+        assert_eq!(chunk.block(2, 63, 9), block::AIR);
+        assert_eq!(chunk.block(2, 64, 9), block::AIR);
+        assert_eq!(chunk.block(3, 65, 9), block::AIR);
+        assert_eq!(chunk.block(4, 65, 9), block::SNOW);
+    });
+}
+
 fn state(text: &str) -> BlockState {
     let (name, properties) = text.split_once('[').unwrap_or((text, ""));
     let mut state = BlockId::from_name(name).unwrap().default_state();

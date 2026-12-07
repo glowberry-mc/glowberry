@@ -45,7 +45,7 @@ use patinamc_terrain::{Carving, Generator, Scratch};
 use tracing::error;
 
 use crate::{
-    block::{BlockWorld, Changes, Effect},
+    block::{BlockWorld, Changes, Effect, NEIGHBOUR_ORDER, NeighbourChange, relative},
     block_entity::{BlockEntityData, LocalPos},
     memory,
 };
@@ -85,10 +85,39 @@ impl World {
                     self.schedule_fluid(pos, self.block(pos));
                 }
             }
-            self.chunks
-                .get_mut(&at)
-                .unwrap()
-                .refresh_generated_shape(local, &rules);
+            let before = self.block(pos);
+            if before.data().is_air()
+                || before.block() == block::WATER.block()
+                || before.block() == block::LAVA.block()
+            {
+                continue;
+            }
+            let level = BlockWorld::new(self, &rules, &mut changes);
+            let mut state = before;
+            for direction in NEIGHBOUR_ORDER {
+                let neighbour = level.block(relative(pos, direction));
+                state = (rules.behaviour(state).reshape)(
+                    &level,
+                    NeighbourChange {
+                        pos,
+                        state,
+                        direction,
+                        neighbour,
+                    },
+                );
+                if state.data().is_air() {
+                    state = level.fluid_left_behind(before);
+                    break;
+                }
+            }
+            if state != before {
+                // The other marked blocks get their own turn in this pass.
+                let chunk = self.chunks.get_mut(&at).unwrap();
+                chunk.set_block(local.x(), local.y(), local.z(), state);
+                if state.block() != before.block() {
+                    chunk.remove_block_entity(local);
+                }
+            }
         }
         let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
         for (x, y, z) in bases {
