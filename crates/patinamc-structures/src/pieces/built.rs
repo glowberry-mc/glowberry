@@ -10,7 +10,7 @@ use patinamc_data::{BlockState, block};
 use patinamc_features::decoration::Heightmap;
 
 use crate::{
-    World, shape,
+    World,
     start::{Bounds, Built, Facing},
     transform::{Mirror, Rotation},
 };
@@ -23,8 +23,6 @@ pub struct Frame<'a, W> {
     /// The piece's box, at its final height.
     bounds: Bounds,
     facing: Facing,
-    /// The piece's depth, before turning.
-    depth: i32,
 }
 
 impl<'a, W: World> Frame<'a, W> {
@@ -34,24 +32,12 @@ impl<'a, W: World> Frame<'a, W> {
             clip,
             bounds,
             facing: built.facing,
-            depth: built.size[2],
         }
     }
 
     /// Where a block of the piece is in the world.
     pub fn at(&self, [x, y, z]: [i32; 3]) -> [i32; 3] {
-        let far = self.depth - 1;
-        let [x, z] = match self.facing {
-            Facing::South => [x, z],
-            Facing::North => [x, far - z],
-            Facing::West => [far - z, x],
-            Facing::East => [z, x],
-        };
-        [
-            self.bounds.min[0] + x,
-            self.bounds.min[1] + y,
-            self.bounds.min[2] + z,
-        ]
+        world_position(self.bounds, self.facing, [x, y, z])
     }
 
     /// A south-facing state turned to the way the piece faces.
@@ -79,6 +65,9 @@ impl<'a, W: World> Frame<'a, W> {
         if self.clip.contains([x, y, z]) {
             let state = self.turned(state);
             self.world.set_block(x, y, z, state);
+            if refresh_after_decoration(state) {
+                self.world.mark_post_processing(x, y, z);
+            }
         }
     }
 
@@ -139,6 +128,29 @@ impl<'a, W: World> Frame<'a, W> {
     }
 }
 
+/// Blocks in built pieces that are refreshed once neighbouring chunks are decorated.
+pub fn refresh_after_decoration(state: BlockState) -> bool {
+    [
+        block::IRON_BARS,
+        block::LADDER,
+        block::OAK_FENCE,
+        block::TORCH,
+        block::WALL_TORCH,
+    ]
+    .into_iter()
+    .any(|marked| state.block() == marked.block())
+}
+
+pub(crate) fn world_position(bounds: Bounds, facing: Facing, [x, y, z]: [i32; 3]) -> [i32; 3] {
+    let [wx, wz] = match facing {
+        Facing::South => [bounds.min[0] + x, bounds.min[2] + z],
+        Facing::North => [bounds.min[0] + x, bounds.max[2] - z],
+        Facing::West => [bounds.max[0] - z, bounds.min[2] + x],
+        Facing::East => [bounds.min[0] + z, bounds.min[2] + x],
+    };
+    [wx, bounds.min[1] + y, wz]
+}
+
 /// The ground a piece settles on: the mean height of the columns of its
 /// box that fall in the chunk being decorated, found once and kept.
 pub fn settle(world: &impl World, clip: &Bounds, bounds: &mut Bounds, built: &mut Built) -> bool {
@@ -196,7 +208,6 @@ pub fn swamp_hut<W: World>(
         frame.fill([x, 0, z], [x, 3, z], block::OAK_LOG);
     }
     // Windows and what stands in them.
-    let fences = [[2, 3, 2], [3, 3, 7], [1, 2, 1], [5, 2, 1]];
     frame.set([2, 3, 2], block::OAK_FENCE);
     frame.set([3, 3, 7], block::OAK_FENCE);
     frame.set([1, 3, 4], block::AIR);
@@ -219,12 +230,6 @@ pub fn swamp_hut<W: World>(
     frame.set([6, 4, 8], with(stairs("north"), "shape", "outer_left"));
     for [x, z] in [[1, 2], [5, 2], [1, 7], [5, 7]] {
         frame.support([x, -1, z], block::OAK_LOG);
-    }
-    // Every fence is joined again, in whichever chunk it stands: the hut
-    // beside one may only now have arrived.
-    for fence in fences {
-        let at = frame.at(fence);
-        shape::join_fence(frame.world, at);
     }
     // The witch and her cat stand in the same spot, each spawned once.
     let home = [2, 2, 5];

@@ -384,8 +384,13 @@ impl Generator {
 
     /// Samples a quart cell when the chunk that owns its stored biome is absent.
     pub fn biome_at_quart(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.biome_at_quart_with_previous([x, y, z], &mut None)
+    }
+
+    /// Preserves the previous parameter entry within a scan, so it wins ties.
+    pub fn biome_at_quart_with_previous(&self, [x, y, z]: [i32; 3], last: &mut Option<u16>) -> u16 {
         let climate = self.climate(x * 4, y * 4, z * 4);
-        self.biome_ids[self.biomes.biome_index(&climate, &mut None)]
+        self.biome_ids[self.biomes.biome_index(&climate, last)]
     }
 
     /// The generator's estimate of the column at `x`, `z` from the bottom

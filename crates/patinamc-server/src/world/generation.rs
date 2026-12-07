@@ -130,6 +130,16 @@ impl World {
                 {
                     state = before.with_str("thickness", "tip").unwrap();
                 }
+            } else if patinamc_structures::pieces::built::refresh_after_decoration(current) {
+                let refreshed = self.refresh_structure_shape(pos, current, &rules, &mut changes);
+                if refreshed != current {
+                    self.chunks.get_mut(&at).unwrap().set_block(
+                        local.x(),
+                        local.y(),
+                        local.z(),
+                        refreshed,
+                    );
+                }
             } else {
                 for direction in NEIGHBOUR_ORDER {
                     let neighbour = level.block(relative(pos, direction));
@@ -174,6 +184,37 @@ impl World {
             let effects = level.effects;
             self.schedule_generation_effects(effects);
         }
+    }
+
+    fn refresh_structure_shape(
+        &mut self,
+        pos: BlockPos,
+        mut state: BlockState,
+        rules: &crate::block::Rules,
+        changes: &mut Changes,
+    ) -> BlockState {
+        let neighbours = NEIGHBOUR_ORDER.map(|direction| {
+            let other = relative(pos, direction);
+            self.chunks
+                .contains_key(&ChunkPos::of_block(other))
+                .then(|| (direction, self.block(other)))
+        });
+        let mut level = BlockWorld::new(self, rules, changes);
+        for (direction, neighbour) in neighbours.into_iter().flatten() {
+            state = (rules.behaviour(state).reshape)(
+                &mut level,
+                NeighbourChange {
+                    pos,
+                    state,
+                    direction,
+                    neighbour,
+                },
+            );
+            if state.data().is_air() {
+                break;
+            }
+        }
+        state
     }
 
     /// Decoration in another chunk can remove the wall a growth attached to.
@@ -243,6 +284,10 @@ impl patinamc_structures::Terrain for Estimated<'_> {
 
     fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
         self.0.biome_at_quart(x, y, z)
+    }
+
+    fn biome_with_previous(&self, cell: [i32; 3], last: &mut Option<u16>) -> u16 {
+        self.0.biome_at_quart_with_previous(cell, last)
     }
 
     fn sea_level(&self) -> i32 {
@@ -324,12 +369,13 @@ impl Overworld {
     }
 
     /// Decorates the middle chunk of `region`, laid out as [`Region`] is.
-    /// Returns which chunks it wrote to.
-    pub fn decorate(&self, centre: ChunkPos, region: &mut [Option<Box<Chunk>>; 9]) -> [bool; 9] {
+    /// Returns which chunks it wrote to and which strongholds placed a chest or spawner.
+    pub fn decorate(&self, centre: ChunkPos, region: &mut [Option<Box<Chunk>>; 9]) -> Decoration {
         let mut level = Region {
             centre,
             chunks: region,
             written: [false; 9],
+            strongholds: Vec::new(),
             generator: &self.generator,
             seed: self.seed,
             random: self.level_randoms.of_chunk((centre.x, centre.z)),
@@ -349,7 +395,10 @@ impl Overworld {
                     level.place(start, &mut random, &clip);
                 }
             });
-        level.written
+        Decoration {
+            written: level.written,
+            strongholds: level.strongholds,
+        }
     }
 }
 
@@ -369,13 +418,18 @@ pub enum Job {
     Decorate(ChunkPos, Box<[Option<Box<Chunk>>; 9]>),
 }
 
+pub struct Decoration {
+    pub written: [bool; 9],
+    pub strongholds: Vec<ChunkPos>,
+}
+
 /// A finished job, sent back to the chunk IO thread.
 pub enum Done {
     Terrain(ChunkPos, Box<Chunk>),
     Decorated {
         centre: ChunkPos,
         region: Box<[Option<Box<Chunk>>; 9]>,
-        written: [bool; 9],
+        decoration: Decoration,
     },
 }
 
@@ -587,11 +641,11 @@ fn work(overworld: &Overworld, jobs: &JobQueue, done: &Sender<Request>) {
                 Done::Terrain(pos, Box::new(chunk))
             }
             Job::Decorate(centre, mut region) => {
-                let written = overworld.decorate(centre, &mut region);
+                let decoration = overworld.decorate(centre, &mut region);
                 Done::Decorated {
                     centre,
                     region,
-                    written,
+                    decoration,
                 }
             }
         };
@@ -654,6 +708,7 @@ struct Region<'a> {
     centre: ChunkPos,
     chunks: &'a mut [Option<Box<Chunk>>; 9],
     written: [bool; 9],
+    strongholds: Vec<ChunkPos>,
     /// For the biome zoom.
     generator: &'a Generator,
     seed: i64,
@@ -714,12 +769,19 @@ impl Region<'_> {
         let before = saved.unwrap_or_else(|| start.clone());
         let mut placed = before.clone();
         placed.place(self, random, clip);
-        if placed != before
-            && let Some(slot) = slot
-            && let Some(chunk) = &mut self.chunks[slot]
-        {
-            storage::set_structure_start(chunk, placed.id(), placed.nbt());
-            self.written[slot] = true;
+        if placed != before {
+            if placed.id() == "minecraft:stronghold" {
+                self.strongholds.push(ChunkPos {
+                    x: start.chunk.0,
+                    z: start.chunk.1,
+                });
+            }
+            if let Some(slot) = slot
+                && let Some(chunk) = &mut self.chunks[slot]
+            {
+                storage::set_structure_start(chunk, placed.id(), placed.nbt());
+                self.written[slot] = true;
+            }
         }
     }
 

@@ -27,6 +27,10 @@ impl Terrain for Estimated<'_> {
     fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
         self.0.biome_at_quart(x, y, z)
     }
+
+    fn biome_with_previous(&self, cell: [i32; 3], last: &mut Option<u16>) -> u16 {
+        self.0.biome_at_quart_with_previous(cell, last)
+    }
     fn sea_level(&self) -> i32 {
         self.0.sea_level()
     }

@@ -26,6 +26,7 @@ use patinamc_terrain::{Estimate, StructureDensity};
 use crate::{
     definition::{Biomes, Kind, Reduction, SETS, STRUCTURES, Set, Spread},
     pieces,
+    rings::Rings,
     start::{Bounds, Start},
 };
 
@@ -36,7 +37,14 @@ pub trait Terrain {
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32;
     /// The biome source's biome for a 4 by 4 by 4 cell, as a network id.
     fn biome(&self, cell: [i32; 3]) -> u16;
+    /// Within a scan, the previous climate entry settles exact ties.
+    fn biome_with_previous(&self, cell: [i32; 3], _last: &mut Option<u16>) -> u16 {
+        self.biome(cell)
+    }
     fn sea_level(&self) -> i32;
+    fn min_y(&self) -> i32 {
+        patinamc_features::value::OVERWORLD.min_y
+    }
     /// The terrain's estimate of a whole column, from the bottom of the
     /// world up.
     fn column(&self, x: i32, z: i32) -> Box<[Estimate]>;
@@ -66,6 +74,7 @@ pub struct Structures {
     biomes: Vec<Vec<u16>>,
     /// Indices into [`SETS`] of the sets with something this crate builds.
     sets: Vec<u16>,
+    rings: Vec<(u16, Rings)>,
     has_adapted: bool,
     /// Whether structures start whose pieces place nothing yet.
     unbuilt: bool,
@@ -99,30 +108,33 @@ impl Structures {
                 (_, Biomes::List(_)) => panic!("{} lists its biomes", structure.id),
             })
             .collect();
-        let sets = (0..SETS.len())
-            .filter(|&index| {
-                let set = &SETS[index];
-                set.spread.is_some()
-                    && set.structures.iter().any(|&(structure, _)| {
-                        let kind = &STRUCTURES[usize::from(structure)].kind;
-                        *kind != Kind::Unsupported && (unbuilt || kind.is_placed())
-                    })
+        let enabled = |set: &Set| {
+            set.structures.iter().any(|&(structure, _)| {
+                let kind = &STRUCTURES[usize::from(structure)].kind;
+                *kind != Kind::Unsupported && (unbuilt || kind.is_placed())
             })
+        };
+        let sets = (0..SETS.len())
+            .filter(|&index| SETS[index].spread.is_some() && enabled(&SETS[index]))
             .map(|index| index as u16)
             .collect::<Vec<_>>();
-        let has_adapted = sets.iter().any(|&index| {
-            SETS[usize::from(index)]
-                .structures
-                .iter()
-                .any(|&(structure, _)| {
-                    let kind = STRUCTURES[usize::from(structure)].kind;
-                    kind.is_placed() && matches!(kind, Kind::Jigsaw(_))
-                })
+        let rings = SETS
+            .iter()
+            .enumerate()
+            .filter(|(_, set)| set.rings.is_some() && enabled(set))
+            .map(|(index, set)| (index as u16, Rings::new(seed, set.rings.unwrap())))
+            .collect();
+        let has_adapted = SETS.iter().filter(|set| enabled(set)).any(|set| {
+            set.structures.iter().any(|&(structure, _)| {
+                let kind = STRUCTURES[usize::from(structure)].kind;
+                kind.is_placed() && matches!(kind, Kind::Jigsaw(_) | Kind::Stronghold)
+            })
         });
         Self {
             seed,
             biomes,
             sets,
+            rings,
             has_adapted,
             unbuilt,
             cache: Mutex::default(),
@@ -132,12 +144,14 @@ impl Structures {
     /// Drops every set none of whose structures `keep` wants by id, so a
     /// check of a few structures doesn't work out the rest.
     pub fn keeping(mut self, keep: impl Fn(&str) -> bool) -> Self {
-        self.sets.retain(|&set| {
+        let wanted = |set: u16| {
             SETS[usize::from(set)]
                 .structures
                 .iter()
                 .any(|&(structure, _)| keep(STRUCTURES[usize::from(structure)].id))
-        });
+        };
+        self.sets.retain(|&set| wanted(set));
+        self.rings.retain(|(set, _)| wanted(*set));
         self
     }
 
@@ -230,6 +244,16 @@ impl Structures {
         if !self.is_candidate(spread, chunk) {
             return None;
         }
+        self.start_at(terrain, set_index, chunk)
+    }
+
+    fn start_at(
+        &self,
+        terrain: &impl Terrain,
+        set_index: u16,
+        chunk: (i32, i32),
+    ) -> Option<Arc<Start>> {
+        let set = &SETS[usize::from(set_index)];
         let key = (set_index, chunk.0, chunk.1);
         if let Some(known) = self
             .cache
@@ -321,6 +345,13 @@ impl Structures {
             .iter()
             .filter_map(|&set| self.start_of(terrain, set, chunk))
             .collect();
+        for (set, rings) in &self.rings {
+            starts.extend(
+                rings
+                    .near(terrain, chunk, 0)
+                    .filter_map(|candidate| self.start_at(terrain, *set, candidate)),
+            );
+        }
         starts.sort_by_key(|start| start.structure);
         starts
     }
@@ -356,6 +387,15 @@ impl Structures {
                     {
                         starts.push(start);
                     }
+                }
+            }
+        }
+        for (set, rings) in &self.rings {
+            for candidate in rings.near(terrain, chunk, REACH) {
+                if let Some(start) = self.start_at(terrain, *set, candidate)
+                    && start.bounds().touches(&column)
+                {
+                    starts.push(start);
                 }
             }
         }

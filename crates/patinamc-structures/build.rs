@@ -148,14 +148,29 @@ fn write_sets(structures: &[(String, Value)], sets: &[(String, Value)]) -> Strin
             .collect();
         writeln!(
             code,
-            "    Set {{ id: {id:?}, spread: {}, structures: &[{}] }},",
+            "    Set {{ id: {id:?}, spread: {}, rings: {}, structures: &[{}] }},",
             spread(&json["placement"], sets),
+            rings(&json["placement"]),
             members.join(", ")
         )
         .unwrap();
     }
     code.push_str("];\n");
     code
+}
+
+fn rings(json: &Value) -> String {
+    if json["type"] != "minecraft:concentric_rings" {
+        return "None".into();
+    }
+    let preferred = json["preferred_biomes"]
+        .as_str()
+        .and_then(|tag| tag.strip_prefix('#'))
+        .expect("a preferred biome tag");
+    format!(
+        "Some(RingSpread {{ distance: {}, spread: {}, count: {}, preferred: {preferred:?} }})",
+        json["distance"], json["spread"], json["count"],
+    )
 }
 
 /// A structure's kind and settings as a Rust expression. Kinds this crate
@@ -168,6 +183,7 @@ fn kind(id: &str, json: &Value) -> String {
         "minecraft:desert_pyramid" => "Kind::DesertPyramid".into(),
         "minecraft:jungle_temple" => "Kind::JungleTemple".into(),
         "minecraft:buried_treasure" => "Kind::BuriedTreasure".into(),
+        "minecraft:stronghold" => "Kind::Stronghold".into(),
         "minecraft:shipwreck" => format!("Kind::Shipwreck {{ beached: {} }}", json["is_beached"]),
         "minecraft:ocean_ruin" => format!(
             "Kind::OceanRuin {{ warm: {}, large: {}, cluster: {} }}",

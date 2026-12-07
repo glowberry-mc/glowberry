@@ -20,6 +20,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Trail ruins | yes | yes, including buried terrain blending, the weathered brick and gravel, and archaeology loot |
 | Ancient cities | yes | yes, with the city centre, walls and side rooms, weathering, sculk and seeded loot |
 | Trial chambers | yes | yes, with the spawner pools, vault configurations, copper weathering and seeded loot |
+| Strongholds | yes, in concentric rings | yes, including the library, prison and portal room, with its silverfish spawner and eyes |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -88,6 +89,10 @@ all the same, for checking them against vanilla.
   the blocks alongside it during placement. Trial chambers sample their
   depth and choose their mob pools from the world seed and start position.
   Their templates drain the water they replace.
+- **Strongholds start in rings.** They search a square around each position
+  for preferred biomes, and no search runs until generation approaches it.
+  A stronghold retries its layout until it has a portal room. Its rooms
+  reinforce the ground, then build their walls and doorways during decoration.
 
 ## Clean room
 
@@ -114,6 +119,7 @@ from registry ids and NBT keys.
 
 ```sh
 tools/structure-probe/run.sh rotations > /tmp/probe/rotations.txt
+tools/structure-probe/run.sh rings minecraft:strongholds 42 12345 > /tmp/probe/rings.txt
 tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces > /tmp/probe/starts/42.txt
 PATINAMC_STRUCTURE_PROBE=/tmp/probe cargo test --release -p patinamc-structures
 cargo xtask worlddiff --structures --seed 12345 --center 107,2 --radius 2
@@ -126,9 +132,6 @@ second.
 
 ## Known gaps
 
-- A built piece joins its fences to their neighbours as it places them.
-  Vanilla does that when the chunk is finished, so a block a later feature
-  puts against a fence joins in vanilla and not here.
 - A desert pyramid over ground below y 0 looks for its ground again in
   every chunk, as vanilla's does, but vanilla also fills the buried room
   where the last chunk left it. No desert is that low.

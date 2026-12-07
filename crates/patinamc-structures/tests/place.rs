@@ -40,12 +40,14 @@ struct Layered {
     layers: Vec<BlockState>,
     boxes: Vec<([i32; 4], Vec<BlockState>)>,
     changed: HashMap<[i32; 3], BlockState>,
+    non_air: HashMap<[i32; 3], usize>,
     block_entities: BTreeMap<[i32; 3], Compound>,
     entities: Vec<Compound>,
     /// Every tick asked for, as the probe prints them.
     ticks: BTreeSet<String>,
     biome: u16,
     seed: i64,
+    stronghold: bool,
     /// The level's own random for the chunk being placed.
     random: Xoroshiro,
 }
@@ -93,11 +95,13 @@ impl Layered {
             layers: base,
             boxes,
             changed: HashMap::new(),
+            non_air: HashMap::new(),
             block_entities: BTreeMap::new(),
             entities: Vec::new(),
             ticks: BTreeSet::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
             seed,
+            stronghold: false,
             random: Xoroshiro::from_seed(0),
         }
     }
@@ -125,7 +129,34 @@ impl Layered {
 
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
         if (-64..320).contains(&y) {
-            if self.block(x, y, z).block() != state.block() {
+            let section = [x >> 4, y >> 4, z >> 4];
+            let old = self.block(x, y, z);
+            let old_air = old.data().is_air();
+            let new_air = state.data().is_air();
+            let count = self.non_air.get(&section).copied().unwrap_or_else(|| {
+                let [sx, sy, sz] = section.map(|part| part << 4);
+                let count = (0..4096)
+                    .filter(|index| {
+                        !self
+                            .layer([
+                                sx + (index & 15),
+                                sy + (index >> 8),
+                                sz + ((index >> 4) & 15),
+                            ])
+                            .data()
+                            .is_air()
+                    })
+                    .count();
+                self.non_air.insert(section, count);
+                count
+            });
+            if old_air != new_air {
+                self.non_air.insert(
+                    section,
+                    count + usize::from(!new_air) - usize::from(!old_air),
+                );
+            }
+            if old.block() != state.block() {
                 self.block_entities.remove(&[x, y, z]);
                 if let Some((id, data)) = default_data(state) {
                     self.set_block_entity([x, y, z], id, data);
@@ -227,6 +258,14 @@ impl Terrain for Layered {
     }
 
     fn sea_level(&self) -> i32 {
+        if self.stronghold {
+            -63
+        } else {
+        }
+    }
+
+    fn min_y(&self) -> i32 {
+        if self.stronghold { 0 } else { -64 }
     }
 
     fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
@@ -267,15 +306,6 @@ fn describe(state: BlockState) -> String {
         out += &format!("[{}]", properties.join(","));
     }
     out
-}
-
-/// A block as the probe can be held to: a built piece's fence without
-/// its sides.
-fn comparable<'a>(dump: &str, state: &'a str) -> &'a str {
-    match state.split_once('[') {
-        Some((block, _)) if dump.starts_with("hut_") && block.ends_with("_fence") => block,
-        _ => state,
-    }
 }
 
 /// What of an entity must match: its kind, where it is and how it faces,
@@ -394,6 +424,8 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         .count();
 
     let mut world = Layered::new(terrain, biome, seed);
+    // Strongholds use the probe's flat generator bounds to settle at depth.
+    world.stronghold = STRUCTURES[structure].kind == Kind::Stronghold;
     let level_randoms = LevelRandoms::new(seed);
     let mut start: Option<Start> = None;
     let mut wrong = Vec::new();
@@ -411,12 +443,12 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                 let tag = unhex(fields[1]);
                 let vanilla = Start::from_nbt(&tag).expect("a start this crate builds");
                 let kind = STRUCTURES[structure].kind;
-                if matches!(kind, Kind::Jigsaw(_)) {
+                if matches!(kind, Kind::Jigsaw(_) | Kind::Stronghold) {
                     let mut random = CarverRandom::default();
                     random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);
                     let ours =
                         pieces::begin(&kind, &world, &mut random, vanilla.chunk, seed, |_| true)
-                            .expect("a jigsaw start");
+                            .expect("a start on the probe's flat generator");
                     if ours.pieces != vanilla.pieces {
                         let first = ours
                             .pieces
@@ -468,12 +500,16 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     let ours: BTreeMap<[i32; 3], String> = world
         .changed
         .iter()
-        .filter(|&(&pos, &state)| state != world.layer(pos))
+        // The probe reads ordinary air from a section with no non-air blocks,
+        // even if a piece has written cave air into it.
+        .filter(|&(&pos, &state)| {
+            world.non_air[&pos.map(|axis| axis >> 4)] != 0 && state != world.layer(pos)
+        })
         .map(|(&pos, &state)| (pos, describe(state)))
         .collect();
     for (pos, theirs) in &blocks {
         match ours.get(pos) {
-            Some(ours) if comparable(name, ours) == comparable(name, theirs) => {}
+            Some(ours) if ours == theirs => {}
             ours => wrong.push(format!("{pos:?}: ours {ours:?}, theirs {theirs}")),
         }
     }

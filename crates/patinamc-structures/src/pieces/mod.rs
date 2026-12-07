@@ -22,6 +22,7 @@ pub mod ocean_ruin;
 pub mod pyramid;
 pub mod ruined_portal;
 pub mod shipwreck;
+pub mod stronghold;
 pub mod temple;
 pub mod treasure;
 
@@ -87,6 +88,9 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
             ruined_portal::place(world, random, clip, &piece.bounds, turned, *ground, look);
         }
         PieceKind::Jigsaw(layout) => jigsaw::place(layout, world, random, clip),
+        PieceKind::Stronghold(layout) => {
+            stronghold::place(layout, world, random, clip, piece.bounds)
+        }
     }
 }
 
@@ -194,6 +198,7 @@ pub fn begin(
         Kind::Jigsaw(settings) => {
             return jigsaw::begin(terrain, random, corner, seed, settings, allows);
         }
+        Kind::Stronghold => return stronghold::begin(terrain, corner, seed, allows),
         Kind::Unsupported => return None,
     };
     allows(begun.reference).then_some(begun)

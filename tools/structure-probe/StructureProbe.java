@@ -79,13 +79,19 @@ public final class StructureProbe {
          case "starts" -> starts(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]),
             args.length > 6 ? List.of(args[6].split(",")) : List.of(), args.length > 7 && args[7].equals("pieces"));
          case "candidates" -> candidates(Long.parseLong(args[1]), args[2], Integer.parseInt(args[3]));
+         case "rings" -> rings(args[1], java.util.Arrays.stream(args).skip(2).mapToLong(Long::parseLong).toArray());
          case "heights" -> heights(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
          case "columns" -> columns(Long.parseLong(args[1]), args);
          case "biomes" -> biomes(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
          case "rotations" -> rotations();
          case "density" -> density();
          case "shuffle" -> shuffle(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]));
-         case "place" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], false);
+         case "place" -> {
+            String selected = System.getenv("PROBE_PIECE");
+            for (String piece : selected == null ? new String[] { "" } : selected.split(",")) {
+               place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], false, piece);
+            }
+         }
          case "draws" -> {
             // One seed, or `first..last` for each seed of a range.
             String[] seeds = args[2].split("\\.\\.");
@@ -94,8 +100,22 @@ public final class StructureProbe {
             }
          }
          case "spawn" -> spawn(args[1], Integer.parseInt(args[2]));
-         case "decorate" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], true);
+         case "decorate" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], true, "");
          default -> throw new IllegalArgumentException(args[0]);
+      }
+   }
+
+   /** The ordered positions of every start in a concentric ring set. */
+   static void rings(final String name, final long[] seeds) {
+      var sets = access.lookupOrThrow(Registries.STRUCTURE_SET);
+      var set = sets.getOrThrow(ResourceKey.create(Registries.STRUCTURE_SET, Identifier.parse(name))).value();
+      var rings = (net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement)set.placement();
+      for (long seed : seeds) {
+         RandomState random = RandomState.create(access.lookupOrThrow(Registries.NOISE), seed, generator.generatorSettings().value());
+         var state = generator.createState(sets, random, seed);
+         for (var pos : state.getRingPositionsFor(rings)) {
+            System.out.println("ring " + seed + " " + name + " " + pos.x() + " " + pos.z());
+         }
       }
    }
 
@@ -320,8 +340,9 @@ public final class StructureProbe {
     * box touches. Each chunk gets the box and the random its decoration would hand the structure. With
     * `decorate` the chunks go through vanilla's own decoration instead, which finds the box and seed itself.
     * `PROBE_TRACE=1` prints every draw, read and write; `PROBE_BIOME` picks the biome.
+    * `PROBE_PIECE` limits direct placement to the numbered piece in the start, starting at zero.
     */
-   static void place(final String name, final long seed, final int cx, final int cz, final String terrain, final String chunks, final boolean decorate) throws Exception {
+   static void place(final String name, final long seed, final int cx, final int cz, final String terrain, final String chunks, final boolean decorate, final String selection) throws Exception {
       StringBuilder log = new StringBuilder();
       String biomeName = System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains");
       Fake fake = new Fake(terrain, biomeName, log);
@@ -359,8 +380,12 @@ public final class StructureProbe {
          }
       };
       List<ChunkPos> targets = new ArrayList<>();
-      BoundingBox whole = start.getBoundingBox();
-      if (chunks.equals("all")) {
+      var piece = selection.isEmpty() ? null : start.getPieces().get(Integer.parseInt(selection));
+      if (piece != null) System.out.println("selected " + selection + " " + piece.createTag(context));
+      BoundingBox whole = piece == null ? start.getBoundingBox() : piece.getBoundingBox();
+      if (chunks.equals("first")) {
+         targets.add(new ChunkPos(whole.minX() >> 4, whole.minZ() >> 4));
+      } else if (chunks.equals("all")) {
          for (int x = whole.minX() >> 4; x <= whole.maxX() >> 4; x++) for (int z = whole.minZ() >> 4; z <= whole.maxZ() >> 4; z++) targets.add(new ChunkPos(x, z));
       } else {
          for (String chunk : chunks.split(",")) {
@@ -386,7 +411,8 @@ public final class StructureProbe {
                RandomSource random = fake.quiet ? inner : new Recording(inner, log, "");
                BoundingBox box = System.getenv().containsKey("PROBE_WHOLE") ? BoundingBox.infinite()
                   : new BoundingBox(target.getMinBlockX(), -64, target.getMinBlockZ(), target.getMaxBlockX(), 319, target.getMaxBlockZ());
-               start.placeInChunk(level, manager, flat, random, box, target);
+               if (piece == null) start.placeInChunk(level, manager, flat, random, box, target);
+               else piece.postProcess(level, manager, flat, random, box, target, start.getPieces().getFirst().getBoundingBox().getCenter());
             }
          } catch (RuntimeException e) {
             System.out.print(log);
@@ -910,6 +936,15 @@ public final class StructureProbe {
       fake.chunks.entrySet().stream().sorted(Comparator.comparing((Map.Entry<ChunkPos, net.minecraft.world.level.chunk.ProtoChunk> e) -> e.getKey().x()).thenComparing(e -> e.getKey().z())).forEach(entry -> {
          var pos = entry.getKey();
          var c = entry.getValue();
+         if (System.getenv().containsKey("PROBE_MARKS")) {
+            var lists = c.getPostProcessing();
+            for (int i = 0; i < lists.length; i++) if (lists[i] != null) {
+               for (short offset : lists[i]) {
+                  var at = net.minecraft.world.level.chunk.ProtoChunk.unpackOffsetCoordinates(offset, c.getSectionYFromSectionIndex(i), pos);
+                  log.append("mark ").append(at.toShortString()).append(' ').append(describe(c.getBlockState(at))).append('\n');
+               }
+            }
+         }
          for (int y = -64; y < 320; y++) for (int i = 0; i < 256; i++) {
             var at = new net.minecraft.core.BlockPos(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
             var state = c.getBlockState(at);

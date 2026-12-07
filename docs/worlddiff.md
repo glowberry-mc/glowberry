@@ -69,6 +69,12 @@ start of a seed with its chunk. Both servers run on easy here, so a swamp
 hut's witch, an igloo's zombie villager and an ocean ruin's drowned are
 spawned and compared; on peaceful neither server spawns them.
 
+Two strongholds on seed 42 were compared with `--exact-order --structures`.
+The start records, all 143 reference chunks and all 22 block entities in
+the two samples match. The stronghold at `(-25, -141)` matches all 31,595
+blocks inside its pieces. At `(107, 48)`, 34,484 of 34,485 match, with
+ordinary air where vanilla has cave air in one corridor.
+
 ## Generation order
 
 With `--twice`, both servers regenerate from scratch with reversed request

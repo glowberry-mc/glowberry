@@ -118,7 +118,7 @@ fn generate_in_order(
         .ok_or("ordered pregeneration requires a normal world")?;
     let mut terrain = HashMap::new();
     let mut scratch = patinamc_terrain::Scratch::default();
-    for centre in order {
+    for &centre in &order {
         let mut neighbours = around(centre, 1);
         let mut region = std::array::from_fn(|_| {
             let pos = neighbours.next().unwrap();
@@ -135,6 +135,7 @@ fn generate_in_order(
         let mut chunk = terrain
             .remove(&pos)
             .expect("the decoration order covers the sample");
+        storage::finish_generated_hold(&mut chunk, |room, _| order.contains(&room));
         if let Some(ticks) = &mut chunk.ticks {
             ticks.activate(world.time);
         }

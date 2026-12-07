@@ -122,6 +122,7 @@ impl Io {
                     storage: RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
                     generation,
                     pending: HashMap::new(),
+                    placed_rooms: HashMap::new(),
                     order: VecDeque::new(),
                     loaded: loaded_tx,
                 };
@@ -177,6 +178,8 @@ struct Worker {
     entities: EntityStorage,
     generation: Generation,
     pending: HashMap<ChunkPos, Pending>,
+    /// Update a stronghold start once the chunk with its room is on disk.
+    placed_rooms: HashMap<ChunkPos, Vec<ChunkPos>>,
     /// Pending writes, oldest first.
     order: VecDeque<ChunkPos>,
     loaded: Sender<Loaded>,
@@ -275,12 +278,22 @@ impl Worker {
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
                 }
             }
-            Request::Generated(done) => {
-                if let Generation::Staged(pipeline) = &mut self.generation {
-                    pipeline.done(done);
-                }
-            }
+            Request::Generated(done) => self.generated(done),
             Request::Shutdown { .. } => unreachable!("handled by run"),
+        }
+    }
+
+    fn generated(&mut self, mut done: Done) {
+        if let Done::Decorated {
+            centre, decoration, ..
+        } = &mut done
+            && !decoration.strongholds.is_empty()
+        {
+            self.placed_rooms
+                .insert(*centre, std::mem::take(&mut decoration.strongholds));
+        }
+        if let Generation::Staged(pipeline) = &mut self.generation {
+            pipeline.done(done);
         }
     }
 
@@ -326,13 +339,16 @@ impl Worker {
             return;
         };
         pipeline.abandon();
-        while pipeline.is_busy() {
+        while self.is_generating() {
             match requests.recv() {
-                Ok(Request::Generated(done)) => pipeline.done(done),
+                Ok(Request::Generated(done)) => self.generated(done),
                 Ok(_) => {}
                 Err(_) => break,
             }
         }
+        let Generation::Staged(pipeline) = &mut self.generation else {
+            return;
+        };
         let partial = pipeline.sweep();
         for (pos, chunk, stage) in partial {
             self.queue_write(pos, chunk, 0, Some(stage));
@@ -347,7 +363,12 @@ impl Worker {
             pipeline.want(pos, Stored::Absent);
             return None;
         }
-        let result = read(&mut self.storage, &self.pending, pos);
+        let mut result = read(&mut self.storage, &self.pending, pos);
+        if let Ok(Some(chunk)) = &mut result {
+            storage::finish_generated_hold(chunk, |room, root| {
+                saved_room(&mut self.storage, room, root)
+            });
+        }
         if let Generation::Staged(pipeline) = &mut self.generation {
             let stored = match result {
                 Err(()) => return Some(Loaded::Failed(pos)),
@@ -403,15 +424,28 @@ impl Worker {
             .remove(&pos)
             .expect("queued writes are pending");
         debug!(partial = stage.is_some(), "chunk write");
-        let data = match stage {
+        let mut data = match stage {
             None => storage::save(pos, &chunk, time),
             Some(stage) => storage::save_generating(pos, &chunk, stage, time),
         };
+        // The game thread may have loaded the start before a distant room finished.
+        storage::finish_saved_hold(&mut data, |room, root| {
+            saved_room(&mut self.storage, room, root)
+        });
         let result = data
             .to_bytes()
             .and_then(|bytes| self.storage.write(pos.x, pos.z, &bytes));
         match result {
             Ok(()) => {
+                if let Some(roots) = self.placed_rooms.remove(&pos) {
+                    for root in roots {
+                        if root != pos
+                            && let Err(e) = self.refresh_hold(root)
+                        {
+                            error!(x = root.x, z = root.z, "saving stronghold progress: {e}");
+                        }
+                    }
+                }
                 if stage.is_none()
                     && matches!(storage::status(&chunk), Status::Full)
                     && let Generation::Staged(pipeline) = &mut self.generation
@@ -422,6 +456,32 @@ impl Worker {
             Err(e) => error!(x = pos.x, z = pos.z, "saving chunk: {e}"),
         }
     }
+
+    fn refresh_hold(&mut self, root: ChunkPos) -> patinamc_anvil::Result<()> {
+        // A queued save will pick the flags up when it writes the start.
+        if self.pending.contains_key(&root) {
+            return Ok(());
+        }
+        let Some(bytes) = self.storage.read(root.x, root.z)? else {
+            return Ok(());
+        };
+        let mut data = ChunkData::from_bytes(&bytes)?;
+        if storage::finish_saved_hold(&mut data, |room, root| {
+            saved_room(&mut self.storage, room, root)
+        }) {
+            self.storage.write(root.x, root.z, &data.to_bytes()?)?;
+        }
+        Ok(())
+    }
+}
+
+fn saved_room(storage: &mut RegionStorage, room: ChunkPos, root: ChunkPos) -> bool {
+    storage
+        .read(room.x, room.z)
+        .ok()
+        .flatten()
+        .and_then(|bytes| ChunkData::from_bytes(&bytes).ok())
+        .is_some_and(|data| storage::holds_finished_room(&data, root))
 }
 
 /// How often the IO thread wakes while generating with nothing to do.
@@ -510,6 +570,54 @@ mod tests {
 
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
 
+    #[test]
+    fn a_distant_portal_room_updates_its_saved_stronghold() {
+        const HOLD: &str = "minecraft:stronghold";
+        let world = TestWorld::new();
+        let (mut worker, _, _) = world.worker();
+        let root = ChunkPos { x: 107, z: 48 };
+        let mut start_chunk = Box::new(Chunk::empty());
+        Overworld::new(42).begin_structures(root, &mut start_chunk);
+        let record = storage::structure_start(&start_chunk, HOLD).unwrap();
+        let (index, _, (x, z)) = patinamc_structures::Start::from_nbt(record)
+            .unwrap()
+            .pending_stronghold_flags()
+            .find(|(_, flag, _)| *flag == "Mob")
+            .unwrap();
+        assert!((x - root.x).abs().max((z - root.z).abs()) > 1);
+        let portal = ChunkPos { x, z };
+        let mut room_chunk = Box::new(Chunk::empty());
+        storage::set_structure_references(&mut room_chunk, HOLD, &[(root.x, root.z)]);
+        let completed = |worker: &mut Worker| {
+            let root_chunk = read(&mut worker.storage, &worker.pending, root)
+                .unwrap()
+                .unwrap();
+            storage::structure_start(&root_chunk, HOLD)
+                .unwrap()
+                .list("Children")
+                .unwrap()[index]
+                .as_compound()
+                .unwrap()
+                .bool("Mob")
+                .unwrap()
+        };
+
+        worker.queue_write(root, start_chunk.clone(), 0, Some(Stage::Terrain));
+        worker.write_next();
+        worker.queue_write(portal, room_chunk.clone(), 0, Some(Stage::Terrain));
+        worker.write_next();
+        assert!(!completed(&mut worker));
+
+        worker.placed_rooms.insert(portal, vec![root]);
+        worker.queue_write(portal, room_chunk, 0, Some(Stage::Decorated));
+        worker.write_next();
+        assert!(completed(&mut worker));
+
+        worker.queue_write(root, start_chunk, 0, Some(Stage::Terrain));
+        worker.write_next();
+        assert!(completed(&mut worker));
+    }
+
     struct TestWorld(PathBuf);
 
     impl TestWorld {
@@ -531,6 +639,7 @@ mod tests {
                 entities: EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla())),
                 generation: Generation::Staged(Box::new(Pipeline::new(pool))),
                 pending: HashMap::new(),
+                placed_rooms: HashMap::new(),
                 order: VecDeque::new(),
                 loaded,
             };

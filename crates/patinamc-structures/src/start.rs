@@ -13,7 +13,7 @@ use patinamc_nbt::{Compound, Tag};
 use crate::{
     World,
     definition::{Kind, PortalGround, STRUCTURES},
-    pieces::{self, jigsaw::JigsawPiece},
+    pieces::{self, jigsaw::JigsawPiece, stronghold::HoldPiece},
     template::{self, TemplateId},
     transform::{Mirror, Rotation},
 };
@@ -116,7 +116,7 @@ impl Facing {
     /// The order a start draws one in.
     pub const DRAWN: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
 
-    fn from_saved(number: i32) -> Option<Self> {
+    pub(crate) fn from_saved(number: i32) -> Option<Self> {
         [Self::South, Self::West, Self::North, Self::East]
             .get(usize::try_from(number).ok()?)
             .copied()
@@ -184,6 +184,7 @@ pub enum PieceKind {
         look: PortalLook,
     },
     Jigsaw(JigsawPiece),
+    Stronghold(HoldPiece),
 }
 
 /// How a ruined portal has aged, as its start decided.
@@ -259,6 +260,7 @@ impl Piece {
             .with("GD", 0i32);
         match &self.kind {
             PieceKind::Jigsaw(piece) => piece.nbt(tag),
+            PieceKind::Stronghold(piece) => piece.nbt(tag),
             PieceKind::Igloo(placed) => placed.write(tag).with("id", "minecraft:iglu"),
             PieceKind::Shipwreck {
                 placed,
@@ -395,7 +397,7 @@ impl Piece {
                     },
                 }
             }
-            _ => return None,
+            id => PieceKind::Stronghold(HoldPiece::read(id, tag)?),
         };
         Some(Self { bounds, kind })
     }
@@ -420,6 +422,19 @@ impl Start {
         STRUCTURES[usize::from(self.structure)].step
     }
 
+    /// A distant room's chunk can finish after the start chunk was saved.
+    pub fn pending_stronghold_flags(
+        &self,
+    ) -> impl Iterator<Item = (usize, &'static str, (i32, i32))> {
+        self.pieces.iter().enumerate().filter_map(|(index, piece)| {
+            let PieceKind::Stronghold(room) = &piece.kind else {
+                return None;
+            };
+            let (flag, chunk) = room.pending_flag(piece.bounds)?;
+            Some((index, flag, chunk))
+        })
+    }
+
     /// Where the structure comes among those of its step, which seeds its
     /// placement in a chunk.
     pub fn order(&self) -> usize {
@@ -439,7 +454,7 @@ impl Start {
             .expect("a start has pieces");
         if matches!(
             STRUCTURES[usize::from(self.structure)].kind,
-            Kind::Jigsaw(_)
+            Kind::Jigsaw(_) | Kind::Stronghold
         ) {
             bounds.expanded(12)
         } else {
@@ -452,13 +467,28 @@ impl Start {
         chunk: Bounds,
         density: &mut patinamc_terrain::StructureDensity,
     ) {
-        let Kind::Jigsaw(settings) = STRUCTURES[usize::from(self.structure)].kind else {
-            return;
-        };
-        for piece in &self.pieces {
-            if let PieceKind::Jigsaw(layout) = &piece.kind {
-                layout.add_density(piece.bounds, chunk, settings.adjustment, density);
+        match STRUCTURES[usize::from(self.structure)].kind {
+            Kind::Jigsaw(settings) => {
+                for piece in &self.pieces {
+                    if let PieceKind::Jigsaw(layout) = &piece.kind {
+                        layout.add_density(piece.bounds, chunk, settings.adjustment, density);
+                    }
+                }
             }
+            Kind::Stronghold => {
+                for piece in &self.pieces {
+                    let bounds = piece.bounds;
+                    if bounds.expanded(12).touches(&chunk) {
+                        density.add_piece(
+                            bounds.min,
+                            bounds.max,
+                            bounds.min[1],
+                            patinamc_terrain::Adjustment::Bury,
+                        );
+                    }
+                }
+            }
+            _ => {}
         }
     }
 

@@ -383,6 +383,9 @@ cache of at most 2,048 candidates, including empty ones. It also clears at
 4,096 pieces so villages cannot fill it with large starts. A piece holds
 its box, a template number with rotation and origin, or the direction
 and size of a built piece. A jigsaw piece also keeps its junctions.
+Strongholds keep 128 candidate centres and seeds per world, with one
+cached chunk per candidate once generation approaches it and searches for
+a preferred biome. Rooms use the same bounded start cache as jigsaw pieces.
 
 Templates are baked into rodata by the crate's build script: positions as
 three bytes, a palette index, and the save data of the few blocks and

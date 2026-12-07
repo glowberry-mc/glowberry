@@ -41,6 +41,7 @@ pub enum Kind {
         setups: &'static [PortalSetup],
     },
     Jigsaw(crate::pieces::jigsaw::Settings),
+    Stronghold,
     Unsupported,
 }
 
@@ -108,6 +109,7 @@ impl Kind {
                 | Kind::OceanRuin { .. }
                 | Kind::RuinedPortal { .. }
                 | Kind::Jigsaw(_)
+                | Kind::Stronghold
         )
     }
 }
@@ -118,8 +120,18 @@ pub struct Set {
     pub id: &'static str,
     /// `None` for placements not worked out yet.
     pub spread: Option<Spread>,
+    pub rings: Option<RingSpread>,
     /// Indices into [`STRUCTURES`] with their weights.
     pub structures: &'static [(u16, i32)],
+}
+
+/// Starts distributed around the origin in concentric bands.
+#[derive(Clone, Copy, Debug)]
+pub struct RingSpread {
+    pub distance: i32,
+    pub spread: usize,
+    pub count: usize,
+    pub preferred: &'static str,
 }
 
 /// A random spread: one possible start in each `spacing` by `spacing`

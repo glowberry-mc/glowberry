@@ -230,9 +230,9 @@ impl Pipeline {
             Done::Decorated {
                 centre,
                 region,
-                written,
+                decoration,
             } => {
-                self.return_region(centre, *region, Some(written));
+                self.return_region(centre, *region, Some(decoration.written));
             }
         }
     }

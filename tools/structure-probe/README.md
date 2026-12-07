@@ -16,6 +16,7 @@ under `/tmp`: they never go in the repository.
 | `order` | | Every structure with its decoration step and its place in that step |
 | `starts <seed> x1 z1 x2 z2 [ids] [pieces]` | `starts/<seed>.txt` | Every start in a box of chunks, with its box and, with `pieces`, the NBT vanilla would save. `ids` is a comma list of parts of structure ids, or `all` |
 | `candidates <seed> <set> <radius>` | `candidates.txt` | The possible chunk from each random spread cell in a square, and whether frequency and exclusions allow it |
+| `rings <set> <seed> [seed ...]` | `rings.txt` | Every chunk in a concentric structure set after the preferred biome search |
 | `heights <seed> <count> <spread>` | | The generator's estimate of the ground at scattered columns, for both worldgen heightmaps |
 | `columns <seed> x z [x z ...]` | | The estimate of whole columns |
 | `biomes <seed> <count> <spread>` | | The biome source's biome at scattered cells |
@@ -48,6 +49,11 @@ it, it has what the replay test needs: the start's NBT before and after each
 chunk, the blocks that differ from the terrain at the end, block entities,
 entities and every block or fluid tick that was asked for
 (`final tick x y z block|fluid <id>`).
+
+Set `PROBE_PIECE` to a zero-based piece number or comma-separated list to
+trace placement one piece at a time. Use `first` as the chunk selection with
+`PROBE_WHOLE=1` to see the whole piece seeded from its first chunk.
+`PROBE_MARKS=1` also prints the blocks marked for post-processing.
 
 With `PROBE_SETTINGS=1` the template pieces' own placement settings get a
 recording random before each chunk, so the trace shows what their

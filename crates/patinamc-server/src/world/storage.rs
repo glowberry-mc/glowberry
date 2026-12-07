@@ -165,13 +165,77 @@ pub fn set_structure_start(chunk: &mut Chunk, id: &str, start: Compound) {
     structures_mut(chunk, "starts").insert(id, start);
 }
 
+const STRONGHOLD: &str = "minecraft:stronghold";
+
+fn pack_reference(x: i32, z: i32) -> i64 {
+    i64::from(x as u32) | (i64::from(z as u32) << 32)
+}
+
+/// Marks chests and spawners whose rooms have already been decorated.
+/// A room's chunk can be decorated long after its start chunk was saved.
+fn finish_hold(
+    extra: &mut Compound,
+    mut decorated: impl FnMut(ChunkPos, ChunkPos) -> bool,
+) -> bool {
+    let Some(record) = extra
+        .compound_mut("structures")
+        .and_then(|structures| structures.compound_mut("starts"))
+        .and_then(|starts| starts.compound_mut(STRONGHOLD))
+    else {
+        return false;
+    };
+    let Some(start) = patinamc_structures::Start::from_nbt(record) else {
+        return false;
+    };
+    let Some(Tag::List(children)) = record.get_mut("Children") else {
+        return false;
+    };
+    let root = ChunkPos {
+        x: start.chunk.0,
+        z: start.chunk.1,
+    };
+    let mut changed = false;
+    for (index, flag, (x, z)) in start.pending_stronghold_flags() {
+        if decorated(ChunkPos { x, z }, root)
+            && let Some(piece) = children.get_mut(index).and_then(Tag::as_compound_mut)
+        {
+            piece.insert(flag, true);
+            changed = true;
+        }
+    }
+    changed
+}
+
+pub fn finish_saved_hold(
+    data: &mut ChunkData,
+    decorated: impl FnMut(ChunkPos, ChunkPos) -> bool,
+) -> bool {
+    finish_hold(&mut data.extra, decorated)
+}
+
+pub fn finish_generated_hold(chunk: &mut Chunk, decorated: impl FnMut(ChunkPos, ChunkPos) -> bool) {
+    if let Some(saving) = &mut chunk.retained {
+        chunk.dirty |= finish_hold(&mut saving.extra, decorated);
+    }
+}
+
+pub fn holds_finished_room(chunk: &ChunkData, root: ChunkPos) -> bool {
+    let start = pack_reference(root.x, root.z);
+    matches!(
+        Status::parse(&chunk.status),
+        Ok(Status::Full | Status::Generating(Stage::Decorated))
+    ) && chunk
+        .extra
+        .compound("structures")
+        .and_then(|structures| structures.compound("References"))
+        .and_then(|refs| refs.long_array(STRONGHOLD))
+        .is_some_and(|refs| refs.contains(&start))
+}
+
 /// Records that the structure `id` starting in each of `starts` reaches
 /// into this chunk, as vanilla saves it: chunk positions packed into longs.
 pub fn set_structure_references(chunk: &mut Chunk, id: &str, starts: &[(i32, i32)]) {
-    let packed: Vec<i64> = starts
-        .iter()
-        .map(|&(x, z)| i64::from(x as u32) | (i64::from(z as u32) << 32))
-        .collect();
+    let packed: Vec<i64> = starts.iter().map(|&(x, z)| pack_reference(x, z)).collect();
     structures_mut(chunk, "References").insert(id, Tag::long_array(packed));
 }
 
