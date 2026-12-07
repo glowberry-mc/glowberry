@@ -2,7 +2,7 @@
 
 A Minecraft Java Edition server written in Rust, built to use far less memory than vanilla and to be ready for ported mods.
 
-It targets Minecraft 26.3 and is early: you can join with your Microsoft account, walk around vanilla's terrain, see other players and their skins, and chat. Survival is under way: digging, drops, health and hunger work, you can craft in the inventory and at a crafting table, chests and barrels hold items, and furnaces, blast furnaces and smokers cook items. Smelting and mining ores can award experience. Mobs are still missing. The world is saved in vanilla's format. If you want a server to play on today, see [Other servers](#other-servers).
+It targets Minecraft 26.3 and is early: you can join with your Microsoft account, walk around vanilla's terrain, see other players and their skins, and chat. Survival is under way: digging, drops, health and hunger work, you can craft in the inventory and at a crafting table, chests and barrels hold items, and furnaces, blast furnaces and smokers cook items. Smelting, mining ores and killing farm animals can award experience. Operators can summon pigs, cows, sheep and chickens. They wander, follow food and drop loot when killed. The world is saved in vanilla's format. If you want a server to play on today, see [Other servers](#other-servers).
 
 ## Running
 
@@ -28,7 +28,9 @@ Settings come from the environment for now:
 
 PatinaMC keeps its world in vanilla's 26.3 Anvil layout. It opens worlds saved by vanilla 26.3 and vanilla opens PatinaMC's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from other versions must be opened once in vanilla 26.3 first.
 
-Dropped items and experience orbs are saved in the overworld's vanilla entity regions. Existing mobs and other unsupported entities stay in the world files for vanilla to load again.
+Farm animals, dropped items and experience orbs load and save in the overworld's vanilla entity regions. Unsupported entities and passenger trees stay in the world files for vanilla to load again.
+
+Use `/summon pig`, `/summon cow`, `/summon sheep` or `/summon chicken`. The command accepts vanilla coordinates and optional SNBT, including `/summon sheep ~ ~ ~ {Color:14b}`. Chickens lay eggs and sheep can be sheared. Natural spawning, breeding and full mob pathfinding are future work.
 
 New terrain matches vanilla's block for block up to the surface: biomes, terrain shape, aquifers, ore veins, surface layers, badlands pillars and icebergs. Caves and canyons match too, and ores, trees, flowers, plants, lush and dripstone caves, lakes, springs and snow are placed as vanilla places them. Kelp, coral, geodes, sculk and dungeons are placed too. Dungeon chests roll their loot when first opened or broken, and spawners show their mob in the cage but don't spawn yet. Generated bee nests keep their bees. Fossils are buried and the large icebergs float in frozen oceans. Ice spikes are still missing, and there are no structures yet. Water and lava flow in the overworld, falling, filling waterlogged blocks and mixing into stone, cobblestone or obsidian, and a new spring starts flowing once its chunk ticks. Buckets collect water and lava sources, drain waterlogged blocks, pick up powder snow and place their contents. Buckets of aquatic mobs place water. Releasing the mob and using buckets with cauldrons are still to come. `cargo xtask worlddiff` compares a patch of PatinaMC's world with vanilla's block by block ([how](docs/worlddiff.md)). Chunks are saved finished, as vanilla saves its own, so the ones generated now will never gain what's missing; vanilla opening the world generates the same terrain, with all of it, wherever PatinaMC hasn't been. Normal and flat worlds are supported; PatinaMC won't open a world of any other type.
 

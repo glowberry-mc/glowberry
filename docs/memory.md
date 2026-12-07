@@ -182,35 +182,52 @@ to the save time, so time spent unloaded does not spend the delay.
 
 ### Entities
 
-Each registered entity type owns a typed pool, and vanilla and mods register the same way:
+Each simulated entity type owns a pool of plain structs with a free list. A
+four-byte slot packs the pool and index. Only the game thread holds slots,
+and only for the duration of an operation. The client sees a separate
+monotonically increasing network id, indexed in a hash map.
 
-```rust
-struct EntityPool<T> { slots: Vec<Slot<T>>, free: Vec<u32> }   // generational
-struct EntityId { type_id: u16, generation: u16, index: u32 }
+Items, experience orbs, pigs, cows, sheep and chickens share one
+insertion-ordered tick list. New entities begin ticking on the next pass.
+Per-section lists preserve arrival order for area queries. Each farm animal
+reads its default dimensions, health and movement attributes from a static
+type definition and keeps its current movement intent and timers inline.
+Common vanilla save fields are reconstructed on save. Unmodelled NBT
+allocates a shared compound only where a mob actually has extra data.
 
-struct EntityCore {                      // about 160 B, first field of every T
-    pos: DVec3, vel: DVec3, rot: [f32; 2],
-    bbox: Aabb, uuid: u128, network_id: i32,
-    flags: u32, dirty: u64,              // one bit per synched field
-}
+The IO thread reads entity regions alongside block chunks. The game thread
+installs live entities into their pools in file order. A sparse map keeps
+encoded NBT for dormant entities and tracks chunks with saved live entities
+that may have moved or despawned. Empty entity chunks allocate no per-chunk
+heap storage. Live entities with extra NBT share it with their save snapshot.
+
+Autosave and unload group live entities by their current chunk coordinates.
+An entity crossing out of loaded terrain stops ticking. The IO thread can
+append it to the destination without replacing entities already saved there.
+A chunk that has lost its last entity drops its region entry once saved,
+unless it has extra chunk NBT to retain.
+
+wandering**, including pool capacity, network-id lookup and section lists.
+The mob struct itself is 240 B. The median of three release runs, with a
+preloaded flat world and no clients, spent 0.55 ms per tick on idle pigs and
+1.01 ms on wandering pigs. That is 0.55 µs and 1.01 µs per pig. The idle run
+uses `NoAI` and still runs living physics. In the wandering runs 959 pigs
+changed position. The benchmark includes entity simulation and tracking
+bookkeeping, with no network encoding.
+
+```sh
+CARGO_BUILD_JOBS=2 cargo test --release -p patinamc-server farm_mob_benchmark \
+  -- --ignored --nocapture --test-threads=1
 ```
 
-Spawning reuses a slot and allocates nothing. The fields are the source of truth, with a dirty mask in place of a second synched copy. AI goals are static per-type tables with a few bytes of per-entity state. Attributes read a per-type default table in rodata and store only overrides and modifiers.
-
-Estimate: 300 B to 1 KB per mob, so about 2 MB for 2,500 entities.
-
-Three things are kept separate from the pools on purpose: a level-wide tick list in insertion order, a monotonically increasing network id that is never reused, and per-section entity lists in insertion order.
-
-So far (`crates/patinamc-server/src/entity`): items live in a pool of plain structs with a free list and no generations, since nothing holds an item handle across ticks yet. What viewers were last told sits beside the fields in a small sync state. Experience orbs live in a separate vector in insertion order.
-
-The IO thread reads entity regions alongside block chunks. The game thread installs live items and orbs into their pools in file order. A sparse map keeps encoded NBT for dormant entities and tracks chunks with saved live entities that may have moved or despawned. Empty entity chunks allocate no per-chunk heap storage. Live entities with extra NBT share it with their save snapshot.
-
-Autosave and unload group live entities by their current chunk coordinates. An entity crossing out of loaded terrain stops ticking. The IO thread can append it to the destination without replacing entities already saved there. A chunk that has lost its last entity drops its region entry once saved, unless it has extra chunk NBT to retain.
+The one-bot flat-world RAM benchmark, with no mobs in the world, read
+13.5 MiB settled and 13.5 MiB peak before the change, and 13.6 MiB settled
+and 14.2 MiB peak afterwards. Both medians had 385 loaded chunks.
 
 ### Players
 
 - Chunk view is a centre and a radius, as in vanilla. The pending send list is a `VecDeque<ChunkPos>` bounded by the view area.
-- Entity tracking is a `SmallVec<[PlayerSlot; 4]>` per tracked entity. For now each player keeps a set of the entity ids its client knows instead, which costs nothing per entity.
+- Each player keeps a set of the entity ids its client knows. The entity stores its last broadcast movement inline and the game thread encodes each broadcast once.
 - Advancements store only criteria with progress. The recipe book is two bitsets (about 180 B each). Statistics are a sparse map.
 
 ### Chunk residency

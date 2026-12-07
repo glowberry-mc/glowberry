@@ -11,6 +11,7 @@
 //! landed in its inventory.
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
+//! With `--mob` it summons a pig, attacks it twice and picks up its drops.
 use std::{
     collections::HashSet,
     sync::{
@@ -49,6 +50,7 @@ async fn main() -> AppExit {
             "--craft" => state.craft = true,
             "--smelt" => state.smelt = true,
             "--bucket" => state.bucket = true,
+            "--mob" => state.mob = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -72,6 +74,7 @@ pub struct State {
     craft: bool,
     smelt: bool,
     bucket: bool,
+    mob: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -124,6 +127,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.survival {
         return survival(bot, event).await;
+    }
+    if state.mob {
+        return mob(bot, event).await;
     }
     if state.bucket {
         return buckets::handle(bot, event).await;
@@ -424,6 +430,72 @@ async fn smelt(bot: Client, event: Event) -> eyre::Result<()> {
         }
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
             eprintln!("[{}] smelt failed: {event:?}", bot.username());
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
+    use azalea::{
+        ecs::query::With,
+        entity::metadata::{Item, Pig},
+        registry::builtin::ItemKind,
+    };
+
+    match event {
+        Event::Spawn => {
+            let result = async {
+                bot.write_command_packet("give @s iron_sword 1");
+                bot.write_command_packet("summon pig ~ ~ ~1.5");
+                let mut pig = None;
+                for _ in 0..60 {
+                    pig = bot.nearest_entity_by::<(), With<Pig>>(|_| true)?;
+                    if pig.is_some() {
+                        break;
+                    }
+                    bot.wait_ticks(1).await;
+                }
+                let pig = pig.ok_or_else(|| eyre::eyre!("summoned pig was never tracked"))?;
+                let id = pig.minecraft_id()?;
+                bot.wait_ticks(15).await;
+                eyre::ensure!(pig.health()? == 10.0, "pig did not start with 10 health");
+                let initial = pig.position()?;
+                pig.look_at()?;
+                pig.attack();
+                bot.wait_ticks(14).await;
+                eyre::ensure!(pig.health()? == 4.0, "first sword hit left {} health", pig.health()?);
+                let moved = pig.position()?;
+                eyre::ensure!(initial.distance_to(moved) > 0.2, "pig never moved after being hit");
+                bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", moved.x, moved.y, moved.z));
+                bot.wait_ticks(4).await;
+                pig.attack();
+                bot.wait_ticks(5).await;
+                eyre::ensure!(pig.health()? == 0.0, "second sword hit did not kill the pig");
+                bot.wait_ticks(15).await;
+                let item = bot.nearest_entity_by::<(), With<Item>>(|_| true)?
+                    .ok_or_else(|| eyre::eyre!("pig dropped no item"))?;
+                let resting = item.position()?;
+                bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", resting.x, resting.y, resting.z));
+                bot.wait_ticks(20).await;
+                eyre::ensure!(bot.entity_by_minecraft_id(id)?.is_none(), "dead pig is still tracked");
+                let pork = bot.menu()?.slots().into_iter()
+                    .find(|stack| stack.kind() == ItemKind::Porkchop)
+                    .map_or(0, |stack| stack.count());
+                eyre::ensure!((1..=3).contains(&pork), "expected porkchop x1 to x3, got {pork}");
+                println!("[{}] pig health 10 -> 4 -> 0, moved then removed, collected minecraft:porkchop x{pork}", bot.username());
+                Ok::<(), eyre::Report>(())
+            }.await;
+            if let Err(error) = result {
+                eprintln!("[{}] mob test failed: {error:#}", bot.username());
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
+        Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
+            eprintln!("[{}] mob test failed: {event:?}", bot.username());
             std::process::exit(1);
         }
         _ => {}
