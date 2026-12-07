@@ -51,7 +51,7 @@ The [Rust guest crate](../crates/patinamc-plugin) wraps these imports and export
 
 The game thread calls chat handlers by plugin file name. The first cancellation stops dispatch and suppresses the chat packet. Accepting a message sends it through the existing vanilla chat path. Successful handlers' queued actions are applied after that decision, in handler order. A plugin command likewise applies its writes after the callback returns. If a callback traps, the server drops its writes, logs the trap, unloads the plugin and resends command trees.
 
-The chat fire site tests a subscription bit before calling the host. When the plugin folder is missing or empty there is no engine, store, compiler child or plugin thread. The dispatcher also works for an empty plugin set, so an operator can load the first plugin while the server is running.
+The chat fire site tests a subscription bit before calling the host. When the plugin folder is missing or empty there is no engine, store, compiler child or plugin thread. The dispatcher also works for an empty plugin set, so an operator can load the first plugin while the server is running. The default build still maps some file-backed code pages at startup. A build with `--no-default-features` leaves the runtime out entirely.
 
 ### Planned events and actions
 

@@ -54,7 +54,7 @@ mkdir -p plugins
 cp target/wasm32-unknown-unknown/release/rtp.wasm plugins/
 ```
 
-Start the server as above. A level 4 operator can run `/patinamc reload rtp` to install or replace it while the server is running. To unload it, remove `rtp.wasm` and run the same command. See the [plugin ABI and limits](docs/extensibility.md#2-plugins).
+Start the server as above. A level 4 operator can run `/patinamc reload rtp` to install or replace it while the server is running. To unload it, remove `rtp.wasm` and run the same command. The `plugins` Cargo feature is enabled by default. Build `patinamc-server` with `--no-default-features` for a server without the runtime. See the [plugin ABI and limits](docs/extensibility.md#2-plugins).
 
 ## Why the data step
 

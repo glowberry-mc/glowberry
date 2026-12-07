@@ -47,6 +47,7 @@ jobs:
         run: |
           cargo clippy --locked --manifest-path tools/patinamc-plugc/Cargo.toml --all-targets -- -D warnings
           cargo build --locked --target wasm32-unknown-unknown -p patinamc-rtp
+          cargo check --locked -p patinamc-server --no-default-features
 
       - name: Run tests
         run: cargo test --workspace

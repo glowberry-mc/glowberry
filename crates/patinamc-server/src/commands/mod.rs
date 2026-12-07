@@ -25,7 +25,9 @@ use uuid::Uuid;
 use super::{ConnId, Game, Player, play};
 use crate::Shared;
 
-pub(super) use vanilla::{item_display_name, teleport_location_response, valid_teleport_position};
+pub(super) use vanilla::item_display_name;
+#[cfg(feature = "plugins")]
+pub(super) use vanilla::{teleport_location_response, valid_teleport_position};
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
 
@@ -34,7 +36,11 @@ type NativeExecute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandErr
 #[derive(Clone, Copy)]
 enum Execute {
     Native(NativeExecute),
-    Plugin { slot: usize, handler: i32 },
+    #[cfg(feature = "plugins")]
+    Plugin {
+        slot: usize,
+        handler: i32,
+    },
 }
 type Suggest = fn(&Game, usize, &str) -> Vec<Suggestion>;
 type NodeId = usize;
@@ -107,6 +113,7 @@ impl CommandError {
 
 pub(super) struct Commands {
     dispatcher: Dispatcher,
+    #[cfg(feature = "plugins")]
     native_nodes: usize,
 }
 
@@ -114,6 +121,7 @@ impl Commands {
     pub(super) fn load() -> Self {
         let mut dispatcher = Dispatcher::new();
         vanilla::register(&mut dispatcher);
+        #[cfg(feature = "plugins")]
         dispatcher.register(
             Builder::literal("patinamc").requires(4).then(
                 Builder::literal("reload").then(
@@ -121,13 +129,14 @@ impl Commands {
                 ),
             ),
         );
-        let native_nodes = dispatcher.nodes.len();
         Self {
+            #[cfg(feature = "plugins")]
+            native_nodes: dispatcher.nodes.len(),
             dispatcher,
-            native_nodes,
         }
     }
 
+    #[cfg(feature = "plugins")]
     pub(super) fn register_plugins(
         &mut self,
         commands: impl Iterator<Item = (usize, String, u8, i32)>,
@@ -180,6 +189,7 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
         Some(Execute::Native(run)) if parsed.cursor == input.len() => {
             run(game, source, &parsed.context)
         }
+        #[cfg(feature = "plugins")]
         Some(Execute::Plugin { slot, handler }) if parsed.cursor == input.len() => {
             game.plugin_command(source, slot, handler);
             Ok(())
@@ -200,6 +210,7 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
     }
 }
 
+#[cfg(feature = "plugins")]
 fn reload_plugin(
     game: &mut Game,
     source: usize,
