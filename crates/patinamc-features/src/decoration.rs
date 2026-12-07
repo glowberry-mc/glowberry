@@ -243,6 +243,17 @@ impl Features {
     }
 
     /// Decorates the chunk at `chunk`, writing into it and its neighbours.
+        self.decorate_with(chunk, level, |_, _, _| {});
+    }
+
+    /// As [`Self::decorate`], calling `before` as each step begins with the
+    /// step, the level and the chunk's decoration seed. Vanilla places a
+    /// step's structures there, ahead of its features.
+        &self,
+        chunk: (i32, i32),
+        level: &mut L,
+        mut before: impl FnMut(usize, &mut L, i64),
+    ) {
         let mut level = Seeded(level, self.seed);
         let origin = [chunk.0 * 16, OVERWORLD.min_y, chunk.1 * 16];
         let mut nearby = level.biomes_near(chunk);
@@ -251,6 +262,7 @@ impl Features {
         let mut random = FeatureRandom::default();
         let decoration = random.decoration_seed(self.seed, origin[0], origin[2]);
         for (step, features) in self.steps.iter().enumerate() {
+            before(step, level.0, decoration);
             for (index, &feature) in features.iter().enumerate() {
                 if !nearby.iter().any(|&b| self.lists(b, feature)) {
                     continue;
