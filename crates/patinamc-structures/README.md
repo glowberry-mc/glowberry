@@ -16,6 +16,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Ocean ruins, cold and warm | yes, with the small ruins round a large one | yes, with what each layer loses, its suspicious gravel or sand, its chests and its drowned, down to what they hold and ride |
 | Ruined portals, all six overworld kinds | yes | yes, with the ageing of each block, the chest's loot table and seed, the netherrack spread round them and their vines and leaves |
 | Villages | yes | yes, including abandoned variants, terrain blending, streets and decorations |
+| Pillager outposts | yes, including the village exclusion | yes, with the watchtower's overgrowth, loot chest, side buildings and caged mobs |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -69,12 +70,13 @@ all the same, for checking them against vanilla.
   middle of its box, then places all of it and spreads netherrack, vines
   and leaves round it from the decoration's random, reaching into the
   chunks beside it (`pieces/ruined_portal.rs`).
-- **A village grows by connecting pieces.** The start shuffles each
+- **A jigsaw structure grows by connecting pieces.** The start shuffles each
   connector's weighted pool and its fallback, tries rotations and fits
   pieces into the available space. The start's junctions are saved with
   each piece. Rigid pieces and junctions adjust nearby terrain density
   before surface rules and carvers. Streets follow the terrain's worldgen
-  heightmap, and some connectors place a feature such as a tree.
+  heightmap, and some connectors place a feature such as a tree. An outpost's
+  tower has a second template that places the surviving overgrowth.
 
 ## Clean room
 
@@ -128,7 +130,9 @@ second.
   beside a template keep their states.
 - The witch, the cat, the villager, the zombie villager and the drowned
   are saved as vanilla saves them and stay encoded until PatinaMC has
-  those mobs. Unsupported village mobs are kept in the same way.
+  those mobs. Unsupported village and outpost mobs are kept in the same way.
+  Outposts also set the area where pillagers spawn during play. PatinaMC
+  has no pillager simulation yet.
 - A spawned mob's attribute bonuses come partly from a random no seed
   reaches, so none is saved: vanilla loads the mob without them. A
   drowned is made up as Normal difficulty would in a chunk nobody has

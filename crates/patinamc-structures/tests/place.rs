@@ -381,7 +381,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                     let mut random = CarverRandom::default();
                     random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);
                     let ours = pieces::begin(&kind, &world, &mut random, vanilla.chunk, |_| true)
-                        .expect("a village start");
+                        .expect("a jigsaw start");
                     if ours.pieces != vanilla.pieces {
                         let first = ours
                             .pieces

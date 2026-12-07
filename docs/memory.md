@@ -389,10 +389,10 @@ three bytes, a palette index, and the save data of the few blocks and
 entities that carry any, as binary NBT. The three igloo templates, the 20
 shipwrecks with their eight palettes of wood each, the 48 ocean ruins
 without their air and the 13 ruined portals with theirs, which a buried
-portal carves out of the rock, come to about 276 KB. The 483 village
-templates also keep their connectors and omit empty air. The pool entries
-and their processors live in rodata. Only the layout under construction
-and its nearby density adjustments need temporary space.
+portal carves out of the rock, come to about 276 KB. The 483 village and
+11 outpost templates also keep their connectors and omit empty air. The
+pool entries and their processors live in rodata. Only the layout under
+construction and its nearby density adjustments need temporary space.
 
 ### Players
 

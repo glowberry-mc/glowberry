@@ -146,9 +146,10 @@ fn bundled_jars(archive: &mut zip::ZipArchive<fs::File>, work_dir: &Path) -> Res
 /// generator doesn't export templates, so they come straight from the
 /// server's jar, laid out as in a data pack.
 const TEMPLATES: &str = "data/minecraft/structure/";
-const TEMPLATE_FOLDERS: [&str; 6] = [
+const TEMPLATE_FOLDERS: &[&str] = &[
     "fossil",
     "igloo",
+    "pillager_outpost",
     "ruined_portal",
     "shipwreck",
     "spring",

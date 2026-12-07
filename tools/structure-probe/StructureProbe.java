@@ -75,6 +75,7 @@ public final class StructureProbe {
          case "order" -> order();
          case "starts" -> starts(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]),
             args.length > 6 ? List.of(args[6].split(",")) : List.of(), args.length > 7 && args[7].equals("pieces"));
+         case "candidates" -> candidates(Long.parseLong(args[1]), args[2], Integer.parseInt(args[3]));
          case "heights" -> heights(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
          case "columns" -> columns(Long.parseLong(args[1]), args);
          case "biomes" -> biomes(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
@@ -92,6 +93,20 @@ public final class StructureProbe {
          case "spawn" -> spawn(args[1], Integer.parseInt(args[2]));
          case "decorate" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], true);
          default -> throw new IllegalArgumentException(args[0]);
+      }
+   }
+
+   /** Tests every candidate from a square of placement cells, before biome and terrain checks. */
+   static void candidates(final long seed, final String name, final int radius) {
+      RandomState random = RandomState.create(access.lookupOrThrow(Registries.NOISE), seed, generator.generatorSettings().value());
+      var sets = access.lookupOrThrow(Registries.STRUCTURE_SET);
+      var state = generator.createState(sets, random, seed);
+      var set = sets.getOrThrow(ResourceKey.create(Registries.STRUCTURE_SET, Identifier.parse(name))).value();
+      var spread = (net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement)set.placement();
+      for (int z = -radius; z <= radius; z++) for (int x = -radius; x <= radius; x++) {
+         var chunk = spread.getPotentialStructureChunk(seed, x * spread.spacing(), z * spread.spacing());
+         System.out.println("candidate " + seed + " " + name + " " + chunk.x() + " " + chunk.z()
+            + " " + spread.isStructureChunk(state, chunk.x(), chunk.z()));
       }
    }
 

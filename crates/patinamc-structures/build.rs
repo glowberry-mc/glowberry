@@ -30,8 +30,9 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 5] = [
+const TEMPLATE_DIRS: [(&str, Baked); 6] = [
     ("igloo", Baked::Whole),
+    ("pillager_outpost", Baked::Solid),
     ("ruined_portal", Baked::Whole),
     ("shipwreck", Baked::Whole),
     ("underwater_ruin", Baked::Solid),
@@ -145,7 +146,7 @@ fn write_sets(structures: &[(String, Value)], sets: &[(String, Value)]) -> Strin
         writeln!(
             code,
             "    Set {{ id: {id:?}, spread: {}, structures: &[{}] }},",
-            spread(&json["placement"]),
+            spread(&json["placement"], sets),
             members.join(", ")
         )
         .unwrap();
@@ -171,10 +172,14 @@ fn kind(id: &str, json: &Value) -> String {
             float("large_probability"),
             float("cluster_probability")
         ),
-        "minecraft:jigsaw" if id.starts_with("minecraft:village_") => format!(
-            "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, adjustment: patinamc_terrain::Adjustment::Thin }})",
-            json["start_pool"], json["size"], json["max_distance_from_center"]
-        ),
+        "minecraft:jigsaw"
+            if id.starts_with("minecraft:village_") || id == "minecraft:pillager_outpost" =>
+        {
+            format!(
+                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, adjustment: patinamc_terrain::Adjustment::Thin }})",
+                json["start_pool"], json["size"], json["max_distance_from_center"]
+            )
+        }
         // Keep the Nether portal's weight in the set. Its pieces aren't built here.
         "minecraft:ruined_portal" if id != "minecraft:ruined_portal_nether" => {
             let setups: Vec<String> = json["setups"]
@@ -214,17 +219,17 @@ fn kind(id: &str, json: &Value) -> String {
 
 /// A random spread placement as a Rust expression, or `None` for the
 /// placements this crate doesn't work out yet.
-fn spread(json: &Value) -> String {
-    let plain = json["type"] == "minecraft:random_spread" && json.get("exclusion_zone").is_none();
+fn spread(json: &Value, sets: &[(String, Value)]) -> String {
     let reduction = match json
         .get("frequency_reduction_method")
         .and_then(Value::as_str)
     {
         None => Some("Reduction::Default"),
+        Some("legacy_type_1") => Some("Reduction::Regional"),
         Some("legacy_type_2") => Some("Reduction::Salted"),
         Some(_) => None,
     };
-    let (true, Some(reduction)) = (plain, reduction) else {
+    let (true, Some(reduction)) = (json["type"] == "minecraft:random_spread", reduction) else {
         return "None".into();
     };
     let frequency = json.get("frequency").and_then(Value::as_f64).unwrap_or(1.0) as f32;
@@ -233,8 +238,18 @@ fn spread(json: &Value) -> String {
     if frequency < 1.0 && reduction == "Reduction::Default" {
         return "None".into();
     }
+    let exclusion = json.get("exclusion_zone").map_or_else(
+        || "None".into(),
+        |zone| {
+            let id = zone["other_set"].as_str().expect("an exclusion set");
+            let index = sets
+                .binary_search_by_key(&id, |(name, _)| name.as_str())
+                .expect("a registered set");
+            format!("Some(({index}, {}))", zone["chunk_count"])
+        },
+    );
     format!(
-        "Some(Spread {{ spacing: {}, separation: {}, salt: {}, triangular: {}, frequency: {frequency:?}, reduction: {reduction} }})",
+        "Some(Spread {{ spacing: {}, separation: {}, salt: {}, triangular: {}, frequency: {frequency:?}, reduction: {reduction}, exclusion: {exclusion} }})",
         json["spacing"],
         json["separation"],
         json["salt"],

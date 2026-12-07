@@ -1,4 +1,4 @@
-//! Assembles a village from the weighted pools and connectors in its templates.
+//! Assembles structures from the weighted pools and connectors in their templates.
 //! The order and bounds are checked against `tools/structure-probe draws` and
 //! saved starts on flat, stepped and natural ground.
 
@@ -28,6 +28,7 @@ use crate::{
 
 const EMPTY: &str = "minecraft:empty_pool_element";
 const FEATURE: &str = "minecraft:feature_pool_element";
+const LIST: &str = "minecraft:list_pool_element";
 const RIGID: &str = "rigid";
 const MATCH_TERRAIN: &str = "terrain_matching";
 
@@ -89,8 +90,9 @@ impl Pool {
     fn greatest_height(&self) -> i32 {
         self.entries
             .iter()
-            .filter_map(|&(index, _)| ELEMENTS[usize::from(index)].template())
-            .map(|template| i32::from(template.size[1]))
+            .map(|&(index, _)| &ELEMENTS[usize::from(index)])
+            .filter(|element| !matches!(element.kind, EMPTY | FEATURE))
+            .map(|element| element.bounds([0; 3], Rotation::None).size()[1])
             .max()
             .unwrap_or_default()
     }
@@ -114,14 +116,23 @@ struct Element {
     processors: &'static str,
     projection: &'static str,
     kind: &'static str,
+    children: &'static [u16],
 }
 
 impl Element {
     fn template(&self) -> Option<&'static Template> {
-        (self.kind != EMPTY && self.kind != FEATURE).then(|| template::known(self.asset).get())
+        (!matches!(self.kind, EMPTY | FEATURE | LIST)).then(|| template::known(self.asset).get())
     }
 
     fn bounds(&self, pos: [i32; 3], turn: Rotation) -> Bounds {
+        if self.kind == LIST {
+            return self
+                .children
+                .iter()
+                .map(|&child| ELEMENTS[usize::from(child)].bounds(pos, turn))
+                .reduce(Bounds::joined)
+                .expect("a list has children");
+        }
         self.template().map_or_else(
             || Bounds::spanning(pos, pos),
             |template| template.bounds(pos, turn, [0; 2]),
@@ -129,10 +140,11 @@ impl Element {
     }
 
     fn connectors(&self) -> &[Connector] {
-        if self.kind == FEATURE {
-            return std::slice::from_ref(&FEATURE_CONNECTOR);
+        match self.kind {
+            FEATURE => std::slice::from_ref(&FEATURE_CONNECTOR),
+            LIST => ELEMENTS[usize::from(self.children[0])].connectors(),
+            _ => self.template().map_or(&[], |template| template.connectors),
         }
-        self.template().map_or(&[], |template| template.connectors)
     }
 
     fn shuffled<'a>(
@@ -173,17 +185,57 @@ impl Element {
         let base = Compound::new()
             .with("element_type", self.kind)
             .with("projection", self.projection);
-        if self.kind == FEATURE {
-            base.with("feature", self.asset)
-        } else {
-            let processors = if self.processors.is_empty() {
-                Tag::compound(Compound::new().with("processors", Tag::list(Vec::new())))
-            } else {
-                Tag::from(self.processors)
-            };
-            base.with("location", self.asset)
-                .with("processors", processors)
+        match self.kind {
+            FEATURE => base.with("feature", self.asset),
+            LIST => base.with(
+                "elements",
+                Tag::list(
+                    self.children
+                        .iter()
+                        .map(|&child| Tag::compound(ELEMENTS[usize::from(child)].nbt()))
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+            _ => {
+                let processors = if self.processors.is_empty() {
+                    Tag::compound(Compound::new().with("processors", Tag::list(Vec::new())))
+                } else {
+                    Tag::from(self.processors)
+                };
+                base.with("location", self.asset)
+                    .with("processors", processors)
+            }
         }
+    }
+
+    fn from_nbt(data: &Compound) -> Option<u16> {
+        let kind = data.str("element_type")?;
+        let projection = data.str("projection")?;
+        let index = if kind == LIST {
+            let children = data
+                .compound_list("elements")?
+                .map(Self::from_nbt)
+                .collect::<Option<Vec<_>>>()?;
+            ELEMENTS.iter().position(|element| {
+                element.kind == LIST
+                    && element.projection == projection
+                    && element.children == children
+            })?
+        } else {
+            let asset = data.str(if kind == FEATURE {
+                "feature"
+            } else {
+                "location"
+            })?;
+            let key = (
+                asset,
+                data.str("processors").unwrap_or_default(),
+                projection,
+                kind,
+            );
+            ELEMENTS.binary_search_by_key(&key, Self::key).ok()?
+        };
+        u16::try_from(index).ok()
     }
 
     fn key(&self) -> (&str, &str, &str, &str) {
@@ -222,13 +274,39 @@ struct Rule {
     output: BlockState,
 }
 
+enum Processor {
+    Rules(&'static [Rule]),
+    Loss(f32),
+}
+
 pub(super) fn place(
     piece: &JigsawPiece,
     world: &mut impl World,
     random: &mut FeatureRandom,
     clip: &Bounds,
 ) {
-    let element = &ELEMENTS[usize::from(piece.element)];
+    place_element(
+        &ELEMENTS[usize::from(piece.element)],
+        piece,
+        world,
+        random,
+        clip,
+    );
+}
+
+fn place_element(
+    element: &Element,
+    piece: &JigsawPiece,
+    world: &mut impl World,
+    random: &mut FeatureRandom,
+    clip: &Bounds,
+) {
+    if element.kind == LIST {
+        for &child in element.children {
+            place_element(&ELEMENTS[usize::from(child)], piece, world, random, clip);
+        }
+        return;
+    }
     if element.kind == FEATURE {
         static FEATURES: OnceLock<Vec<(&str, Placed)>> = OnceLock::new();
         let features = FEATURES.get_or_init(|| {
@@ -244,7 +322,7 @@ pub(super) fn place(
         }
         return;
     }
-    let template = element.template().expect("a village piece has a template");
+    let template = element.template().expect("a single piece has a template");
     let terrain_matching = element.projection == MATCH_TERRAIN;
     let laying = Laying {
         origin: piece.origin,
@@ -254,9 +332,10 @@ pub(super) fn place(
         clip,
         known_shape: true,
     };
-    let rules = PROCESSORS
+    let processor = PROCESSORS
         .binary_search_by_key(&element.processors, |&(id, _)| id)
-        .map_or(&[][..], |index| PROCESSORS[index].1);
+        .ok()
+        .map(|index| &PROCESSORS[index].1);
     template.place_processed(
         world,
         random,
@@ -272,15 +351,27 @@ pub(super) fn place(
                 return None;
             }
             let [x, y, z] = pos;
-            if !rules.is_empty() {
-                let before = world.block(x, y, z);
+            if let Some(processor) = processor {
                 let mut random = Legacy::new(hash::block_seed(x, y, z));
-                if let Some(rule) = rules.iter().find(|rule| {
-                    rule.input.matches(state, &mut random)
-                        && rule.location.matches(before, &mut random)
-                }) {
-                    state = rule.output;
+                match *processor {
+                    Processor::Rules(rules) => {
+                        let before = world.block(x, y, z);
+                        if let Some(rule) = rules.iter().find(|rule| {
+                            rule.input.matches(state, &mut random)
+                                && rule.location.matches(before, &mut random)
+                        }) {
+                            state = rule.output;
+                        }
+                    }
+                    Processor::Loss(integrity) => {
+                        if random.next_float() > integrity {
+                            return None;
+                        }
+                    }
                 }
+            }
+            if state == block::AIR {
+                return None;
             }
             if terrain_matching {
                 pos[1] = world.height(Heightmap::WorldSurfaceWg, x, z) + y - piece.origin[1] - 1;
@@ -383,26 +474,13 @@ impl JigsawPiece {
     }
 
     pub(crate) fn read(tag: &Compound) -> Option<Self> {
-        let data = tag.compound("pool_element")?;
-        let kind = data.str("element_type")?;
-        let asset = data.str(if kind == FEATURE {
-            "feature"
-        } else {
-            "location"
-        })?;
-        let key = (
-            asset,
-            data.str("processors").unwrap_or_default(),
-            data.str("projection")?,
-            kind,
-        );
-        let element = ELEMENTS.binary_search_by_key(&key, Element::key).ok()?;
+        let element = Element::from_nbt(tag.compound("pool_element")?)?;
         let junctions = tag
             .compound_list("junctions")?
             .map(Junction::read)
             .collect::<Option<_>>()?;
         Some(Self {
-            element: u16::try_from(element).ok()?,
+            element,
             origin: [tag.int("PosX")?, tag.int("PosY")?, tag.int("PosZ")?],
             rotation: Rotation::from_name(tag.str("rotation")?)?,
             ground: tag.int("ground_level_delta")?,

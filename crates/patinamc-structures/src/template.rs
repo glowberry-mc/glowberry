@@ -549,7 +549,13 @@ impl Template {
                 Some([Tag::Float(yaw), Tag::Float(pitch)]) => (*yaw, *pitch),
                 _ => (0.0, 0.0),
             };
-            let turned = yaw + 90.0 * laying.rotation as u8 as f32;
+            let mut facing = yaw % 360.0;
+            if facing >= 180.0 {
+                facing -= 360.0;
+            } else if facing < -180.0 {
+                facing += 360.0;
+            }
+            let turned = facing + 90.0 * laying.rotation as u8 as f32 + (facing - yaw);
             nbt.insert(
                 "Rotation",
                 Tag::list(vec![Tag::Float(turned), Tag::Float(pitch)]),
@@ -577,7 +583,7 @@ mod tests {
     #[test]
     fn baked_templates_stay_small() {
         let slice = |len: usize, item: usize| len * item;
-        let (base, villages) = TEMPLATES
+        let (base, jigsaw) = TEMPLATES
             .iter()
             .map(|(name, template)| {
                 let palettes: usize = template
@@ -602,16 +608,18 @@ mod tests {
                     + data
                     + entities
                     + size_of_val(template.connectors);
-                (name.starts_with("minecraft:village/"), bytes)
+                let jigsaw = name.starts_with("minecraft:village/")
+                    || name.starts_with("minecraft:pillager_outpost/");
+                (jigsaw, bytes)
             })
-            .fold((0, 0), |(base, villages), (village, size)| {
-                if village {
-                    (base, villages + size)
+            .fold((0, 0), |(base, jigsaw), (pooled, size)| {
+                if pooled {
+                    (base, jigsaw + size)
                 } else {
-                    (base + size, villages)
+                    (base + size, jigsaw)
                 }
             });
-        eprintln!("{base} bytes baked for the original structures, {villages} for villages");
+        eprintln!("{base} bytes baked for the original structures, {jigsaw} for jigsaw templates");
         assert!(base < 320 * 1024, "{base} bytes of templates");
     }
 }

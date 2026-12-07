@@ -172,8 +172,14 @@ impl Structures {
         if self.candidate(spread, chunk) != chunk {
             return false;
         }
-        match spread.reduction {
+        let passes_frequency = match spread.reduction {
             Reduction::Default => true,
+            Reduction::Regional => {
+                let region = (chunk.0 >> 4) ^ (chunk.1 >> 4).wrapping_shl(4);
+                let mut random = CarverRandom::new(i64::from(region) ^ self.seed);
+                random.next_i32();
+                random.below(spread.frequency.recip() as i32) == 0
+            }
             Reduction::Salted => {
                 let mut random = CarverRandom::new(
                     i64::from(chunk.0)
@@ -184,7 +190,32 @@ impl Structures {
                 );
                 random.next_f32() < spread.frequency
             }
+        };
+        passes_frequency
+            && spread
+                .exclusion
+                .is_none_or(|(set, distance)| !self.candidate_near(set, chunk, distance))
+    }
+
+    fn candidate_near(&self, set: u16, (x, z): (i32, i32), distance: i32) -> bool {
+        let spread = SETS[usize::from(set)]
+            .spread
+            .as_ref()
+            .expect("baked exclusion grid");
+        let start = |coord: i32| (coord - distance).div_euclid(spread.spacing);
+        let end = |coord: i32| (coord + distance).div_euclid(spread.spacing);
+        for cz in start(z)..=end(z) {
+            for cx in start(x)..=end(x) {
+                let chunk = self.candidate(spread, (cx * spread.spacing, cz * spread.spacing));
+                if (chunk.0 - x).abs() <= distance
+                    && (chunk.1 - z).abs() <= distance
+                    && self.is_candidate(spread, chunk)
+                {
+                    return true;
+                }
+            }
         }
+        false
     }
 
     /// The structure of `set` that starts in `chunk`, if one does.
@@ -344,4 +375,47 @@ fn reaches_out(set: &Set) -> bool {
     set.structures
         .iter()
         .any(|&(structure, _)| STRUCTURES[usize::from(structure)].kind != Kind::BuriedTreasure)
+}
+
+#[cfg(test)]
+#[test]
+fn spread_candidates_match_vanilla() {
+    let Some(dir) = std::env::var_os("PATINAMC_STRUCTURE_PROBE") else {
+        return;
+    };
+    let path = std::path::Path::new(&dir).join("candidates.txt");
+    if !path.exists() {
+        return;
+    }
+    let dump = std::fs::read_to_string(path).unwrap();
+    let mut active = None;
+    let mut tested = 0;
+    for line in dump.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let ["candidate", seed, name, x, z, passes] = fields.as_slice() else {
+            continue;
+        };
+        let seed = seed.parse().unwrap();
+        let active = active.get_or_insert_with(|| Structures::overworld(seed));
+        if active.seed != seed {
+            *active = Structures::overworld(seed);
+        }
+        let spread = SETS
+            .iter()
+            .find(|set| set.id == *name)
+            .unwrap()
+            .spread
+            .as_ref()
+            .unwrap();
+        let chunk = (x.parse().unwrap(), z.parse().unwrap());
+        assert_eq!(active.candidate(spread, chunk), chunk, "{name} {seed}");
+        assert_eq!(
+            active.is_candidate(spread, chunk),
+            passes.parse::<bool>().unwrap(),
+            "{name} {seed} {chunk:?}"
+        );
+        tested += 1;
+    }
+    assert!(tested > 0, "no candidate samples");
+    eprintln!("{tested} candidate placements checked");
 }

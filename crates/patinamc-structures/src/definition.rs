@@ -134,6 +134,8 @@ pub struct Spread {
     /// The share of possible starts that are kept.
     pub frequency: f32,
     pub reduction: Reduction,
+    /// Another set whose candidate chunks keep this set away, and the distance in chunks.
+    pub exclusion: Option<(u16, i32)>,
 }
 
 /// How a spread's frequency is rolled.
@@ -141,6 +143,8 @@ pub struct Spread {
 pub enum Reduction {
     /// Unchecked against vanilla, so only baked where the frequency is one.
     Default,
+    /// One roll for each 16 by 16 chunk region: pillager outposts.
+    Regional,
     /// Seeded from the chunk and a fixed salt: buried treasure's.
     Salted,
 }

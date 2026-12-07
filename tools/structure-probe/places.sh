@@ -264,4 +264,9 @@ place village_desert_flat minecraft:village_desert 1 "$desert" minecraft:desert
 place village_savanna_flat minecraft:village_savanna 1 "$flat" minecraft:savanna
 place village_snowy_flat minecraft:village_snowy 1 "$flat" minecraft:snowy_plains
 place village_taiga_flat minecraft:village_taiga 1 "$flat" minecraft:taiga
+
+for seed in 1 2 3 4; do
+    place "outpost_$seed" minecraft:pillager_outpost "$seed" \
+        "$flat / 50..80 40..140 : bedrock,stone*128,dirt*2,grass_block" minecraft:plains
+done
 wait

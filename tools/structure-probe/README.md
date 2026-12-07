@@ -15,6 +15,7 @@ under `/tmp`: they never go in the repository.
 | --- | --- | --- |
 | `order` | | Every structure with its decoration step and its place in that step |
 | `starts <seed> x1 z1 x2 z2 [ids] [pieces]` | `starts/<seed>.txt` | Every start in a box of chunks, with its box and, with `pieces`, the NBT vanilla would save. `ids` is a comma list of parts of structure ids, or `all` |
+| `candidates <seed> <set> <radius>` | `candidates.txt` | The possible chunk from each random spread cell in a square, and whether frequency and exclusions allow it |
 | `heights <seed> <count> <spread>` | | The generator's estimate of the ground at scattered columns, for both worldgen heightmaps |
 | `columns <seed> x z [x z ...]` | | The estimate of whole columns |
 | `biomes <seed> <count> <spread>` | | The biome source's biome at scattered cells |

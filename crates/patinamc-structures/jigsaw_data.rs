@@ -16,6 +16,7 @@ struct Element {
     processors: String,
     projection: String,
     kind: String,
+    children: Vec<Self>,
 }
 
 impl Element {
@@ -25,8 +26,8 @@ impl Element {
         let asset = match kind.as_str() {
             "minecraft:legacy_single_pool_element" => read("location"),
             "minecraft:feature_pool_element" => read("feature"),
-            "minecraft:empty_pool_element" => String::new(),
-            _ => panic!("unknown village pool element {kind}"),
+            "minecraft:empty_pool_element" | "minecraft:list_pool_element" => String::new(),
+            _ => panic!("unknown jigsaw pool element {kind}"),
         };
         let processors = read("processors");
         if kind == "minecraft:legacy_single_pool_element" && processors.is_empty() {
@@ -37,42 +38,57 @@ impl Element {
             processors,
             projection: read("projection"),
             kind,
+            children: json["elements"]
+                .as_array()
+                .map_or_else(Vec::new, |entries| entries.iter().map(Self::read).collect()),
         }
     }
 
-    fn rust(&self) -> String {
+    fn insert_into<'a>(&'a self, all: &mut BTreeSet<&'a Self>) {
+        all.insert(self);
+        for child in &self.children {
+            child.insert_into(all);
+        }
+    }
+
+    fn rust(&self, indices: &BTreeMap<&Self, usize>) -> String {
+        let children: Vec<_> = self.children.iter().map(|child| indices[child]).collect();
         format!(
-            "Element {{ asset: {:?}, processors: {:?}, projection: {:?}, kind: {:?} }}",
-            self.asset, self.processors, self.projection, self.kind,
+            "Element {{ asset: {:?}, processors: {:?}, projection: {:?}, kind: {:?}, children: &{children:?} }}",
+            self.asset, self.processors, self.projection, self.kind
         )
     }
 }
 
 pub fn pools(worldgen: &Path, blocks: &Value) -> String {
     let root = worldgen.join("template_pool");
-    let villages = root.join("village");
-    println!("cargo:rerun-if-changed={}", villages.display());
     let mut pools = BTreeMap::new();
-    collect(&villages, "village/", &mut pools);
+    for name in ["village", "pillager_outpost"] {
+        let dir = root.join(name);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        collect(&dir, &format!("{name}/"), &mut pools);
+    }
     pools.insert(
         "minecraft:empty".into(),
         ("minecraft:empty".into(), Vec::new()),
     );
 
-    let indices: BTreeMap<_, _> = pools
+    let mut elements = BTreeSet::new();
+    for element in pools
         .values()
         .flat_map(|(_, entries)| entries.iter().map(|(element, _)| element))
-        .map(|element| (element, ()))
-        .collect();
-    let indices: BTreeMap<_, _> = indices
-        .into_keys()
+    {
+        element.insert_into(&mut elements);
+    }
+    let indices: BTreeMap<_, _> = elements
+        .into_iter()
         .enumerate()
         .map(|(index, element)| (element, index))
         .collect();
 
     let mut output = String::from("static ELEMENTS: &[Element] = &[\n");
     for element in indices.keys() {
-        writeln!(output, "    {},", element.rust()).unwrap();
+        writeln!(output, "    {},", element.rust(&indices)).unwrap();
     }
     output.push_str("];\nstatic POOLS: &[(&str, Pool)] = &[\n");
     for (name, (fallback, entries)) in &pools {
@@ -96,7 +112,7 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
         .map(|element| element.processors.as_str())
         .filter(|name| !name.is_empty())
         .collect();
-    output.push_str("static PROCESSORS: &[(&str, &[Rule])] = &[\n");
+    output.push_str("static PROCESSORS: &[(&str, Processor)] = &[\n");
     for name in names {
         let stem = name.strip_prefix("minecraft:").unwrap();
         let path = worldgen.join("processor_list").join(format!("{stem}.json"));
@@ -105,8 +121,13 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
         let [processor] = data["processors"].as_array().unwrap().as_slice() else {
             panic!("expected one processor in {name}");
         };
+        if processor["processor_type"] == "minecraft:block_rot" {
+            let integrity = processor["integrity"].as_f64().unwrap() as f32;
+            writeln!(output, "    ({name:?}, Processor::Loss({integrity:?})),").unwrap();
+            continue;
+        }
         assert_eq!(processor["processor_type"], "minecraft:rule");
-        writeln!(output, "    ({name:?}, &[").unwrap();
+        writeln!(output, "    ({name:?}, Processor::Rules(&[").unwrap();
         for rule in processor["rules"].as_array().unwrap() {
             writeln!(
                 output,
@@ -117,7 +138,7 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
             )
             .unwrap();
         }
-        output.push_str("    ]),\n");
+        output.push_str("    ])),\n");
     }
     output.push_str("];\n");
     output
@@ -164,7 +185,7 @@ fn pattern(blocks: &Value, value: &Value) -> String {
             processor_state(blocks, &value["block_state"])
         ),
         "minecraft:tag_match" => format!("Pattern::Tag({})", value["tag"]),
-        other => panic!("unknown village processor predicate {other}"),
+        other => panic!("unknown jigsaw processor predicate {other}"),
     }
 }
 
