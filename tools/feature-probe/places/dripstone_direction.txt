@@ -1,0 +1,2 @@
+# One block of air between two possible spike anchors.
+bedrock,stone*64,air,stone*20 | 0..7 | 0 1 0 | minecraft:dripstone_caves | {"feature":{"type":"minecraft:speleothem","base_block":"minecraft:dripstone_block","pointed_block":"minecraft:pointed_dripstone","replaceable_blocks":"#minecraft:dripstone_replaceable_blocks"},"placement":[]}

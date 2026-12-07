@@ -105,8 +105,8 @@ impl Point {
         ) {
             (true, false) => Direction::Up,
             (false, true) => Direction::Down,
-            (true, true) if random.next_bool() => Direction::Up,
-            (true, true) => Direction::Down,
+            (true, true) if random.next_bool() => Direction::Down,
+            (true, true) => Direction::Up,
             _ => return false,
         };
         let anchor = add(pos, direction.opposite().offset());
