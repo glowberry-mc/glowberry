@@ -74,9 +74,10 @@ impl Heightmap {
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState);
     /// Attaches save data to a block already placed at this position.
     fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound);
-    /// Schedules a tick to run when the chunk begins ticking.
-    fn schedule_block_tick(&mut self, _x: i32, _y: i32, _z: i32, _id: BlockId) {}
-    fn schedule_fluid_tick(&mut self, _x: i32, _y: i32, _z: i32, _id: FluidId) {}
+    /// Schedules a tick to run when the chunk begins ticking. Neither has a
+    /// default, so a level wrapping another can't drop them unnoticed.
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, id: BlockId);
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, id: FluidId);
     /// One above the highest block of the column that counts for `heightmap`.
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32;
     /// The biome at a block, after vanilla's zoom from 4 by 4 by 4 cells, as
@@ -104,6 +105,12 @@ struct Seeded<'a, L>(&'a mut L, i64);
     }
     fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound) {
         self.0.set_block_entity(pos, id, data);
+    }
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
+        self.0.schedule_block_tick(x, y, z, id);
+    }
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, id: FluidId) {
+        self.0.schedule_fluid_tick(x, y, z, id);
     }
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         self.0.height(heightmap, x, z)
