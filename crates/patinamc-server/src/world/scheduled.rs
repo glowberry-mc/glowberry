@@ -212,12 +212,115 @@ fn ready(
     (tick.due <= now).then_some(Reverse((tick.priority, tick.order, at.x, at.z)))
 }
 
+/// A block asking to hear back from the world during the block event phase,
+/// as pistons and note blocks do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockEvent {
+    pub pos: BlockPos,
+    pub block: BlockId,
+    pub kind: u8,
+    pub data: u8,
+}
+
+/// Block events in the order they were queued. Those before `run` have run
+/// this tick, the first `deferred` of them being kept for later.
+#[derive(Default)]
+pub(super) struct BlockEvents {
+    queue: Vec<BlockEvent>,
+    run: usize,
+    deferred: usize,
+}
+
+/// The block ticks being run this game tick, kept so a block can ask
+/// whether its own is still to come.
+#[derive(Default)]
+pub(super) struct TickRun {
+    due: Vec<(BlockPos, u16)>,
+    next: usize,
+}
+
 impl World {
     pub fn schedule_block_tick(&mut self, pos: BlockPos, block: BlockId, delay: u32) {
-        self.schedule_tick(Kind::Block, pos, block.0, delay);
+        self.schedule_tick(Kind::Block, pos, block.0, delay, 0);
     }
 
-    pub(crate) fn schedule_tick(&mut self, kind: Kind, pos: BlockPos, id: u16, delay: u32) {
+    /// Schedules a block tick with one of vanilla's priorities, -3 to 3,
+    /// lowest first among ticks due together.
+    pub fn schedule_block_tick_at(
+        &mut self,
+        pos: BlockPos,
+        block: BlockId,
+        delay: u32,
+        priority: i8,
+    ) {
+        self.schedule_tick(Kind::Block, pos, block.0, delay, priority);
+    }
+
+    /// Whether `block` at `pos` is among this game tick's block ticks and
+    /// has yet to run.
+    pub fn block_tick_runs_now(&self, pos: BlockPos, block: BlockId) -> bool {
+        self.tick_run.due[self.tick_run.next..].contains(&(pos, block.0))
+    }
+
+    /// Takes this game tick's block ticks. [`Self::next_block_tick`] hands
+    /// them out one at a time.
+    pub fn begin_block_ticks(&mut self) {
+        let mut due = std::mem::take(&mut self.tick_run.due);
+        due.clear();
+        self.collect_due(Kind::Block, &mut due);
+        self.tick_run = TickRun { due, next: 0 };
+    }
+
+    pub fn next_block_tick(&mut self) -> Option<(BlockPos, u16)> {
+        let tick = self.tick_run.due.get(self.tick_run.next).copied()?;
+        self.tick_run.next += 1;
+        Some(tick)
+    }
+
+    /// Queues a block event for this tick's block event phase. Asking twice
+    /// for one that has yet to run is asking once.
+    pub fn queue_block_event(&mut self, event: BlockEvent) {
+        #[cfg(test)]
+        if let Some(trace) = &mut self.trace {
+            trace.push(super::Traced::Event(event));
+        }
+        if !self.block_events.queue[self.block_events.run..].contains(&event) {
+            self.block_events.queue.push(event);
+        }
+    }
+
+    /// The next block event to run. Events queued while others run join the
+    /// end of the same run.
+    pub fn take_block_event(&mut self) -> Option<BlockEvent> {
+        let events = &mut self.block_events;
+        let event = events.queue.get(events.run).copied()?;
+        events.run += 1;
+        Some(event)
+    }
+
+    /// Keeps the event just taken for a later tick: its chunk isn't there.
+    pub fn defer_block_event(&mut self) {
+        let events = &mut self.block_events;
+        events.queue.swap(events.deferred, events.run - 1);
+        events.deferred += 1;
+    }
+
+    /// Ends the block event phase, leaving only the deferred events queued.
+    pub fn finish_block_events(&mut self) {
+        let events = &mut self.block_events;
+        events.queue.truncate(events.deferred);
+        events.run = 0;
+        events.deferred = 0;
+    }
+
+    pub(crate) fn schedule_tick(
+        &mut self,
+        kind: Kind,
+        pos: BlockPos,
+        id: u16,
+        delay: u32,
+        priority: i8,
+    ) {
         let Some(local) = LocalPos::from_block(pos) else {
             return;
         };
@@ -235,7 +338,7 @@ impl World {
             pos: local,
             id,
             due: self.time.saturating_add(i64::from(delay)),
-            priority: 0,
+            priority,
             order: self.next_tick_order,
         };
         if ticks.insert(kind, tick) {
@@ -248,6 +351,12 @@ impl World {
     /// Takes a phase's work before it runs, so ticks scheduled by those
     /// callbacks are picked up during the next pass of this phase.
     pub fn due_ticks(&mut self, kind: Kind) -> Vec<(BlockPos, u16)> {
+        let mut due = Vec::new();
+        self.collect_due(kind, &mut due);
+        due
+    }
+
+    fn collect_due(&mut self, kind: Kind, due: &mut Vec<(BlockPos, u16)>) {
         const MAX_TICKS: usize = 65_536;
         let now = self.time;
         let mut heads: BinaryHeap<_> = self
@@ -272,7 +381,6 @@ impl World {
             })
             .collect();
 
-        let mut due = Vec::new();
         while due.len() < MAX_TICKS {
             let Some(Reverse((_, _, x, z))) = heads.pop() else {
                 break;
@@ -290,7 +398,6 @@ impl World {
                 self.ticking.remove(&at);
             }
         }
-        due
     }
 }
 

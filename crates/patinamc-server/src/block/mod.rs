@@ -10,6 +10,7 @@ pub(crate) mod bubble;
 mod interact;
 mod level;
 mod place;
+pub mod redstone;
 mod shape;
 #[cfg(test)]
 mod tests;

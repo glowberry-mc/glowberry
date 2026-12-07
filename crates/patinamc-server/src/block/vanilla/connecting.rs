@@ -8,7 +8,7 @@ use patinamc_data::{
 };
 use patinamc_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, has, set, simple::upper_half, waterlog};
+use super::{Behaviour, has, redstone, set, simple::upper_half, waterlog};
 use crate::block::{
     BlockWorld, DirectionExt, NeighbourChange, Placing, Support, horizontal_facing,
     level::flags,
@@ -233,9 +233,10 @@ fn gate_in_wall(level: &BlockWorld<'_>, pos: BlockPos, facing: Direction) -> boo
         .any(|side| has(level.rules.vanilla.walls, level.block(relative(pos, side))))
 }
 
-/// Fence gates face the player and drop lower between walls. Redstone would
-/// open them; there is none yet.
+/// Fence gates face the player and drop lower between walls. Power opens
+/// them.
 pub static FENCE_GATE: Behaviour = Behaviour {
+    neighbour_changed: redstone::gate_changed,
     // Opens away from the player, swinging round if it faced them.
     interact: |level, pos, gate, actor| {
         let open = gate.get(OPEN) == Some(true);
@@ -245,13 +246,16 @@ pub static FENCE_GATE: Behaviour = Behaviour {
             _ => gate,
         };
         level.set_block(pos, set(gate, OPEN, !open), flags::SEND);
+        let sound = redstone::swing_sound(gate, "fence_gate", !open);
+        level.play_sound(Some(actor.entity_id), pos, &sound, 1.0, 1.0);
         true
     },
     placement: |context, block| {
         let facing = context.look_horizontal();
         let state = set(block.default_state(), FACING, facing);
+        let powered = context.level.is_powered(context.pos());
         Some(set(
-            state,
+            redstone::placed(state, powered),
             IN_WALL,
             gate_in_wall(context.level, context.pos(), facing),
         ))

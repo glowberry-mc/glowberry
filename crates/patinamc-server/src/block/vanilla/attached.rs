@@ -134,7 +134,7 @@ pub static LADDER: Behaviour = Behaviour {
 };
 
 /// The direction from a face-attached block to what holds it up.
-fn holder_direction(state: BlockState) -> Direction {
+pub(super) fn holder_direction(state: BlockState) -> Direction {
     match state.get(FACE) {
         Some(Face::Floor) => Direction::Down,
         Some(Face::Ceiling) => Direction::Up,

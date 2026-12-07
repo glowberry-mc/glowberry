@@ -252,7 +252,7 @@ impl World {
                     self.schedule_block_tick(pos, block, delay);
                 }
                 Effect::ScheduleFluid { pos, fluid, delay } => {
-                    self.schedule_tick(Kind::Fluid, pos, fluid.0, delay);
+                    self.schedule_tick(Kind::Fluid, pos, fluid.0, delay, 0);
                 }
                 _ => {}
             }

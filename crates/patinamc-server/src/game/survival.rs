@@ -203,6 +203,12 @@ impl Game {
         }
         let state = self.world.block(pos);
         let air = state.data().is_air();
+        if !air {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            (self.rules.behaviour(state).attack)(&mut level, pos, state);
+            let effects = level.effects;
+            self.apply_effects(effects);
+        }
         let progress = if air {
             1.0
         } else {
@@ -554,12 +560,17 @@ impl Game {
     pub(super) fn apply_effects(&mut self, effects: impl IntoIterator<Item = block::Effect>) {
         let mut rest = smallvec::SmallVec::<[block::Effect; 4]>::new();
         for effect in effects {
+            #[cfg(test)]
+            if let Some(trace) = &mut self.effect_trace {
+                super::redstone::trace_effect(trace, &effect);
+            }
             match effect {
                 block::Effect::ScheduleTick { pos, block, delay } => {
                     self.world.schedule_block_tick(pos, block, delay);
                 }
                 block::Effect::ScheduleFluid { pos, fluid, delay } => {
-                    self.world.schedule_tick(Kind::Fluid, pos, fluid.0, delay);
+                    self.world
+                        .schedule_tick(Kind::Fluid, pos, fluid.0, delay, 0);
                 }
                 block::Effect::Drops { pos, state } => {
                     if !self
@@ -608,17 +619,16 @@ impl Game {
 
     /// Vanilla runs scheduled block ticks, then fluid ticks, before entities.
     pub(super) fn run_scheduled_ticks(&mut self) {
-        for (pos, id) in self.world.due_ticks(Kind::Block) {
-            let state = self.world.block(pos);
-            if state.block().0 == id {
-                if state.block().name() == "minecraft:frosted_ice" {
-                    self.thaw_frost(pos, state);
-                    continue;
-                }
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                (self.rules.behaviour(state).scheduled_tick)(&mut level, pos, state);
-                let effects = level.effects;
-                self.apply_effects(effects);
+        self.world.begin_block_ticks();
+        loop {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let frost = level.run_block_ticks();
+            let effects = level.effects;
+            self.apply_effects(effects);
+            // Frosted ice thaws by chance, which is the game's to roll.
+            match frost {
+                Some((pos, state)) => self.thaw_frost(pos, state),
+                None => break,
             }
         }
         let due = self.world.due_ticks(Kind::Fluid);
@@ -631,6 +641,15 @@ impl Game {
             let effects = level.effects;
             self.apply_effects(effects);
         }
+    }
+
+    /// Block events run after every scheduled and random tick, and before
+    /// entities, as in vanilla. Pistons and note blocks act here.
+    pub(super) fn run_block_events(&mut self) {
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        level.run_block_events();
+        let effects = level.effects;
+        self.apply_effects(effects);
     }
 
     /// Movement's effect on falling and hunger. `from` is where the player

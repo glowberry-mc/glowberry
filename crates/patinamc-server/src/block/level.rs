@@ -16,6 +16,9 @@ use crate::{
     },
     world::{World, chunk::ChunkPos, fluid},
 };
+use patinamc_data::property::Direction;
+
+use super::redstone;
 
 /// What a block write does besides changing the block. Values match
 /// vanilla's, which decide what reaches neighbours.
@@ -28,11 +31,56 @@ pub mod flags {
     pub const NO_RESHAPE: u32 = 16;
     /// A neighbour that breaks because of this drops nothing.
     pub const NO_DROPS: u32 = 32;
+    /// A piston is moving the block, so it keeps quiet about coming and going.
+    pub const MOVED: u32 = 64;
+    /// Redstone wire keeps its shape through the shape updates this causes.
+    pub const KEEP_WIRE_SHAPE: u32 = 128;
+    /// The new block's own reaction to being written doesn't run.
+    pub const NO_ON_WRITE: u32 = 512;
     pub const DEFAULT: u32 = NOTIFY | SEND;
 }
 
-/// How far one write may ripple through neighbours before it stops, as in vanilla.
+/// How far one write may ripple through shape updates before it stops, as in vanilla.
 const RIPPLE_BUDGET: u32 = 512;
+
+/// How many neighbour and shape updates one change may set off, vanilla's
+/// default for `max-chained-neighbor-updates`.
+const MAX_CHAINED_UPDATES: u32 = 1_000_000;
+
+/// One neighbour's turn to hear about a change.
+#[derive(Clone, Copy)]
+enum Update {
+    /// The neighbours of `pos` hear that it changed, one per step, skipping
+    /// `skip`. `next` indexes [`fluid::NOTIFY_ORDER`].
+    Neighbours {
+        pos: BlockPos,
+        skip: Option<Direction>,
+        next: u8,
+    },
+    /// `pos` alone hears that a neighbour changed.
+    Neighbour { pos: BlockPos },
+    /// `pos` hears that its neighbour towards `direction` became `neighbour`.
+    Shape {
+        pos: BlockPos,
+        direction: Direction,
+        neighbour: BlockState,
+        flags: u32,
+        limit: u32,
+    },
+}
+
+/// Vanilla's neighbour updater. A block reacting to an update finishes
+/// before the updates it caused begin, and those run before anything queued
+/// earlier: depth first, but never re-entrant. Redstone depends on exactly
+/// this order.
+#[derive(Default)]
+struct Updates {
+    stack: Vec<Update>,
+    /// Queued by the update that is running, in the order they were asked for.
+    added: Vec<Update>,
+    /// Updates since the stack was last empty. Zero means nothing is running.
+    count: u32,
+}
 
 /// Block changes waiting for the end of the tick, which is when vanilla sends
 /// them, by chunk.
@@ -41,6 +89,8 @@ pub struct Changes {
     /// Chunks with any change, so their light gets rebuilt, and the changes
     /// clients need to see, as section y then section-relative position.
     pub chunks: HashMap<ChunkPos, BTreeSet<(i32, u16)>>,
+    /// Kept between changes so the queue's storage is reused.
+    updates: Updates,
 }
 
 impl Changes {
@@ -86,6 +136,8 @@ pub enum Effect {
         damage_per_block: f32,
         block_entity: Option<Box<Compound>>,
     },
+    /// A block took a block event, which the players near it hear about.
+    BlockEvent(crate::world::scheduled::BlockEvent),
 }
 
 /// Somewhere blocks live: the world, or a scratch area in tests.
@@ -101,9 +153,25 @@ pub trait Blocks {
     }
     /// Sets a block and returns the old one, or `None` where blocks can't be set.
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState>;
+    /// The live world behind this, for scheduled ticks, block events and
+    /// block entities. A scratch area has none.
+    fn world(&self) -> Option<&World> {
+        None
+    }
+    fn world_mut(&mut self) -> Option<&mut World> {
+        None
+    }
 }
 
 impl Blocks for World {
+    fn world(&self) -> Option<&World> {
+        Some(self)
+    }
+
+    fn world_mut(&mut self) -> Option<&mut World> {
+        Some(self)
+    }
+
     fn block(&self, pos: BlockPos) -> BlockState {
         World::block(self, pos)
     }
@@ -173,6 +241,14 @@ impl<'a> BlockWorld<'a> {
         self.world.block(pos)
     }
 
+    pub(crate) fn blocks(&self) -> &dyn Blocks {
+        &*self.world
+    }
+
+    pub(crate) fn blocks_mut(&mut self) -> &mut dyn Blocks {
+        &mut *self.world
+    }
+
     pub fn brightness(&self, pos: BlockPos) -> u8 {
         self.world.brightness(pos)
     }
@@ -196,7 +272,15 @@ impl<'a> BlockWorld<'a> {
         self.write(pos, state, flags, RIPPLE_BUDGET)
     }
 
-    fn write(&mut self, pos: BlockPos, state: BlockState, flags: u32, budget: u32) -> bool {
+    /// Writes a block as [`Self::set_block`] does, with a limit on how far
+    /// the shape updates may ripple.
+    pub(crate) fn write(
+        &mut self,
+        pos: BlockPos,
+        state: BlockState,
+        flags: u32,
+        budget: u32,
+    ) -> bool {
         let Some(old) = self.world.set_block(pos, state).filter(|&old| old != state) else {
             return false;
         };
@@ -210,29 +294,192 @@ impl<'a> BlockWorld<'a> {
                 self.quench_lava(at, self.block(at), budget - 1);
             }
         }
-        (self.behaviour(state).on_write)(self, pos, state, old);
-        let state = self.block(pos);
+        let moved = flags & flags::MOVED != 0;
+        if old.block() != state.block() && (flags & flags::NOTIFY != 0 || moved) {
+        }
+        if flags & flags::NO_ON_WRITE == 0 {
+            (self.behaviour(state).on_write)(self, pos, state, old);
+        }
+        // A block that changed itself again has told its neighbours already.
+        if self.block(pos) != state {
+            return true;
+        }
         if flags & flags::NOTIFY != 0 {
-            for direction in fluid::NOTIFY_ORDER {
-                let at = relative(pos, direction);
-                let neighbour = self.block(at);
-                // A solidifying block notifies lava further along the seam.
-                if budget > 0 && self.quench_lava(at, neighbour, budget - 1) {
-                    continue;
-                }
-                (self.behaviour(neighbour).neighbour_changed)(self, at, neighbour);
+            self.notify_neighbours(pos);
+            if state.block().data().has_analog_output() {
+                redstone::notify_comparators(self, pos);
             }
         }
         if budget > 0 && (flags & flags::NO_RESHAPE == 0 || flags & flags::NOTIFY != 0) {
             // Neighbours always send their changes and drop their items.
-            self.ripple(
-                pos,
-                state,
-                flags & !(flags::NOTIFY | flags::NO_DROPS),
-                budget - 1,
-            );
+            let flags = flags & !(flags::NOTIFY | flags::NO_DROPS);
+            let reshapes = flags & flags::NO_RESHAPE == 0;
+            if reshapes {
+                (self.behaviour(old).reshape_diagonals)(self, pos, old, flags, budget - 1);
+            }
+            for direction in NEIGHBOUR_ORDER {
+                self.queue(Update::Shape {
+                    pos: relative(pos, direction),
+                    direction: direction.opposite(),
+                    neighbour: state,
+                    flags,
+                    limit: budget - 1,
+                });
+            }
+            if reshapes {
+                (self.behaviour(state).reshape_diagonals)(self, pos, state, flags, budget - 1);
+            }
         }
         true
+    }
+
+    /// Tells the six neighbours of `pos` that it changed, in vanilla's order.
+    pub fn notify_neighbours(&mut self, pos: BlockPos) {
+        self.queue(Update::Neighbours {
+            pos,
+            skip: None,
+            next: 0,
+        });
+    }
+
+    /// Tells the neighbours of `pos` that it changed, all but the one
+    /// towards `skip`.
+    pub fn notify_neighbours_except(&mut self, pos: BlockPos, skip: Direction) {
+        let first = u8::from(fluid::NOTIFY_ORDER[0] == skip);
+        self.queue(Update::Neighbours {
+            pos,
+            skip: Some(skip),
+            next: first,
+        });
+    }
+
+    /// Tells the block at `pos` alone that a neighbour changed.
+    pub fn notify(&mut self, pos: BlockPos) {
+        self.queue(Update::Neighbour { pos });
+    }
+
+    /// Tells `pos` that its neighbour towards `direction` is now `neighbour`,
+    /// so it can reshape.
+    pub fn notify_shape(
+        &mut self,
+        pos: BlockPos,
+        direction: Direction,
+        neighbour: BlockState,
+        flags: u32,
+        limit: u32,
+    ) {
+        self.queue(Update::Shape {
+            pos,
+            direction,
+            neighbour,
+            flags,
+            limit,
+        });
+    }
+
+    /// The state `state` would take at `pos` once every neighbour had
+    /// given it a shape update, as a block placed by a structure gets.
+    #[cfg(test)]
+    pub fn shaped_by_neighbours(&self, pos: BlockPos, mut state: BlockState) -> BlockState {
+        for direction in NEIGHBOUR_ORDER {
+            let change = NeighbourChange {
+                pos,
+                state,
+                direction,
+                neighbour: self.block(relative(pos, direction)),
+            };
+            state = (self.behaviour(state).reshape)(self, change);
+        }
+        state
+    }
+
+    fn queue(&mut self, update: Update) {
+        let updates = &mut self.changes.updates;
+        let running = updates.count > 0;
+        updates.count += 1;
+        if updates.count <= MAX_CHAINED_UPDATES {
+            if running {
+                updates.added.push(update);
+            } else {
+                updates.stack.push(update);
+            }
+        }
+        if !running {
+            self.run_updates();
+        }
+    }
+
+    fn run_updates(&mut self) {
+        loop {
+            let updates = &mut self.changes.updates;
+            // The first one asked for runs first, so it goes on top.
+            while let Some(update) = updates.added.pop() {
+                updates.stack.push(update);
+            }
+            if updates.stack.is_empty() {
+                break;
+            }
+            // The update on top steps until it finishes or causes others.
+            while self.changes.updates.added.is_empty() {
+                if !self.step() {
+                    break;
+                }
+            }
+        }
+        self.changes.updates.count = 0;
+    }
+
+    /// Runs one step of the update on top of the stack, popping it once it
+    /// has no more. Returns whether it stays.
+    fn step(&mut self) -> bool {
+        let top = self.changes.updates.stack.len() - 1;
+        match self.changes.updates.stack[top] {
+            Update::Neighbours { pos, skip, next } => {
+                let mut following = next + 1;
+                if fluid::NOTIFY_ORDER.get(usize::from(following)).copied() == skip
+                    && skip.is_some()
+                {
+                    following += 1;
+                }
+                let more = usize::from(following) < fluid::NOTIFY_ORDER.len();
+                if more {
+                    self.changes.updates.stack[top] = Update::Neighbours {
+                        pos,
+                        skip,
+                        next: following,
+                    };
+                } else {
+                    self.changes.updates.stack.pop();
+                }
+                self.neighbour_changed(relative(pos, fluid::NOTIFY_ORDER[usize::from(next)]));
+                more
+            }
+            Update::Neighbour { pos } => {
+                self.changes.updates.stack.pop();
+                self.neighbour_changed(pos);
+                false
+            }
+            Update::Shape {
+                pos,
+                direction,
+                neighbour,
+                flags,
+                limit,
+            } => {
+                self.changes.updates.stack.pop();
+                self.reshape(pos, direction, neighbour, flags, limit);
+                false
+            }
+        }
+    }
+
+    fn neighbour_changed(&mut self, at: BlockPos) {
+        let state = self.block(at);
+        // A solidifying block notifies lava further along the seam.
+        if self.quench_lava(at, state, RIPPLE_BUDGET - 1) {
+            return;
+        }
+        (self.behaviour(state).neighbour_changed)(self, at, state);
     }
 
     fn quench_lava(&mut self, pos: BlockPos, state: BlockState, budget: u32) -> bool {
@@ -244,32 +491,39 @@ impl<'a> BlockWorld<'a> {
         true
     }
 
-    /// Lets each neighbour of `pos` react to `state` arriving there, in
-    /// vanilla's order. A neighbour that turns to air breaks.
-    fn ripple(&mut self, pos: BlockPos, state: BlockState, flags: u32, budget: u32) {
-        for direction in NEIGHBOUR_ORDER {
-            let at = relative(pos, direction);
-            let before = self.block(at);
-            let change = NeighbourChange {
-                pos: at,
-                state: before,
-                direction: direction.opposite(),
-                neighbour: state,
-            };
-            let behaviour = self.behaviour(before);
-            (behaviour.schedule_neighbour_ticks)(self, change);
-            if flags & flags::NO_RESHAPE != 0 {
-                continue;
-            }
-            let after = (behaviour.reshape)(self, change);
-            if after == before {
-                continue;
-            }
-            if after.data().is_air() {
-                self.break_at(at, budget);
-            } else {
-                self.write(at, after, flags, budget);
-            }
+    /// Lets the block at `at` react to `neighbour` arriving towards
+    /// `direction`. A block that turns to air breaks.
+    fn reshape(
+        &mut self,
+        at: BlockPos,
+        direction: Direction,
+        neighbour: BlockState,
+        flags: u32,
+        budget: u32,
+    ) {
+        let before = self.block(at);
+        if flags & flags::KEEP_WIRE_SHAPE != 0 && before.block() == block::REDSTONE_WIRE.block() {
+            return;
+        }
+        let change = NeighbourChange {
+            pos: at,
+            state: before,
+            direction,
+            neighbour,
+        };
+        let behaviour = self.behaviour(before);
+        (behaviour.schedule_neighbour_ticks)(self, change);
+        if flags & flags::NO_RESHAPE != 0 {
+            return;
+        }
+        let after = (behaviour.reshape)(self, change);
+        if after == before {
+            return;
+        }
+        if after.data().is_air() {
+            self.break_at(at, budget);
+        } else {
+            self.write(at, after, flags, budget);
         }
     }
 
@@ -369,13 +623,46 @@ impl<'a> BlockWorld<'a> {
         });
     }
 
+    /// A sound at the centre of `pos` from one of the client's sound
+    /// sources, for everyone in earshot.
+    pub fn play_sound_as(
+        &mut self,
+        pos: BlockPos,
+        sound: SoundEventId,
+        source: i32,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let position = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
+        self.effects.push(Effect::Sound {
+            except: None,
+            sound: Sound {
+                sound,
+                source,
+                position,
+                volume,
+                pitch,
+                seed: 0,
+            },
+        });
+    }
+
     /// Asks for the block's scheduled tick after `delay` ticks.
     pub fn schedule_tick(&mut self, pos: BlockPos, delay: u32) {
-        self.effects.push(Effect::ScheduleTick {
-            pos,
-            block: self.block(pos).block(),
-            delay,
-        });
+        self.schedule_tick_at(pos, delay, 0);
+    }
+
+    /// Asks for the block's scheduled tick with one of vanilla's priorities.
+    /// The world queues it at once, so later questions about pending ticks
+    /// see it; a scratch area leaves it to its caller.
+    pub fn schedule_tick_at(&mut self, pos: BlockPos, delay: u32, priority: i8) {
+        let block = self.block(pos).block();
+        match self.world.world_mut() {
+            Some(world) => world.schedule_block_tick_at(pos, block, delay, priority),
+            None => self
+                .effects
+                .push(Effect::ScheduleTick { pos, block, delay }),
+        }
     }
 
     pub fn schedule_fluid(&mut self, pos: BlockPos, fluid: FluidId, delay: u32) {

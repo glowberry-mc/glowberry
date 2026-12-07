@@ -106,41 +106,30 @@ static TRIPWIRE: Behaviour = Behaviour {
     ..LIVE
 };
 
-fn wire_base(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
+pub(super) fn wire_base(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
     level.block(relative(pos, Direction::Down)).block() == block::HOPPER.block()
         || holds(level, pos, Direction::Down, Support::Full)
 }
 
+/// Whether wire reaches out to `side`, which lies `direction` from it.
 fn wire_connects(side: BlockState, direction: Direction) -> bool {
-    let name = side.block().name();
-    match name {
-        "minecraft:repeater" | "minecraft:comparator" => side
-            .get(FACING)
-            .is_some_and(|face| face.axis() == direction.axis()),
-        "minecraft:observer" => side.get(FACING) == Some(direction),
-        "minecraft:redstone_wire"
-        | "minecraft:redstone_block"
-        | "minecraft:redstone_torch"
-        | "minecraft:redstone_wall_torch"
-        | "minecraft:lever"
-        | "minecraft:target"
-        | "minecraft:daylight_detector"
-        | "minecraft:trapped_chest"
-        | "minecraft:tripwire_hook"
-        | "minecraft:detector_rail"
-        | "minecraft:lectern"
-        | "minecraft:sculk_sensor"
-        | "minecraft:calibrated_sculk_sensor"
-        | "minecraft:lightning_rod" => true,
-        _ => name.ends_with("_button") || name.ends_with("_pressure_plate"),
+    if side.block() == block::REDSTONE_WIRE.block() {
+        true
+    } else if side.block() == block::REPEATER.block() {
+        side.get(FACING)
+            .is_some_and(|face| face.axis() == direction.axis())
+    } else if side.block() == block::OBSERVER.block() {
+        side.get(FACING) == Some(direction)
+    } else {
     }
 }
 
 fn full_conductor(state: BlockState) -> bool {
-    state.data().is_solid()
-        && crate::block::is_full_block(state.data().collision.boxes())
-        && !state.data().is_leaves()
-        && !state.block().name().contains("glass")
+}
+
+/// The name of a wire's side property.
+pub(super) fn face_side(face: Direction) -> &'static str {
+    face_name(face)
 }
 
 fn wire_side(level: &BlockWorld<'_>, pos: BlockPos, face: Direction) -> &'static str {
@@ -166,7 +155,7 @@ fn wire_side(level: &BlockWorld<'_>, pos: BlockPos, face: Direction) -> &'static
     }
 }
 
-fn wire_shape(
+pub(super) fn wire_shape(
     level: &BlockWorld<'_>,
     pos: BlockPos,
     mut state: BlockState,
@@ -199,7 +188,7 @@ fn wire_shape(
     state
 }
 
-static WIRE: Behaviour = Behaviour {
+pub(super) static WIRE: Behaviour = Behaviour {
     placement: |context, block| {
         Some(wire_shape(
             context.level,

@@ -111,6 +111,7 @@ impl World {
                 pos,
                 state.data().fluid.kind().0,
                 liquid.delay(),
+                0,
             );
         }
     }

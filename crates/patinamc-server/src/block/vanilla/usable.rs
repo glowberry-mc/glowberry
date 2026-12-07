@@ -5,16 +5,16 @@
 
 use patinamc_data::{
     BlockId, BlockState,
-    property::{
-    },
 };
 use patinamc_protocol::packets::block::BlockPos;
 
-use super::{Actor, Behaviour, BlockWorld, MOUNTED_BASE, Rules, flags, set};
+use super::{Actor, Behaviour, BlockWorld, MOUNTED_BASE, Rules, flags, redstone, set};
 
 /// Levers flip on each click.
 pub static LEVER: Behaviour = Behaviour {
     interact: pull_lever,
+    power: |_, _, state, _| redstone::switch_power(state),
+    strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
     ..MOUNTED_BASE
 };
 
@@ -22,6 +22,8 @@ pub static LEVER: Behaviour = Behaviour {
 pub static BUTTON: Behaviour = Behaviour {
     interact: press_button,
     scheduled_tick: release_button,
+    power: |_, _, state, _| redstone::switch_power(state),
+    strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
     ..MOUNTED_BASE
 };
 
@@ -29,8 +31,9 @@ fn pull_lever(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, _: &
     let Some(powered) = state.get(POWERED) else {
         return false;
     };
-    // Neighbours hear of it, which is where redstone will start.
-    level.set_block(pos, set(state, POWERED, !powered), flags::DEFAULT);
+    let pulled = set(state, POWERED, !powered);
+    level.set_block(pos, pulled, flags::DEFAULT);
+    redstone::notify_switch(level, pos, pulled);
     let pitch = if powered { 0.5 } else { 0.6 };
     level.play_sound(None, pos, "minecraft:block.lever.click", 0.3, pitch);
     true
@@ -73,7 +76,9 @@ fn press_button(
         // Already in: the click is taken, nothing changes.
         Some(true) => true,
         Some(false) => {
-            level.set_block(pos, set(state, POWERED, true), flags::DEFAULT);
+            let pressed = set(state, POWERED, true);
+            level.set_block(pos, pressed, flags::DEFAULT);
+            redstone::notify_switch(level, pos, pressed);
             level.schedule_tick(pos, press_ticks(state));
             // The presser's client plays the click itself.
             let sound = button_sound(state, true);
@@ -86,7 +91,9 @@ fn press_button(
 
 fn release_button(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     if state.get(POWERED) == Some(true) {
-        level.set_block(pos, set(state, POWERED, false), flags::DEFAULT);
+        let released = set(state, POWERED, false);
+        level.set_block(pos, released, flags::DEFAULT);
+        redstone::notify_switch(level, pos, released);
         let sound = button_sound(state, false);
         level.play_sound(None, pos, &sound, 1.0, 1.0);
     }
@@ -127,8 +134,10 @@ fn toggle_comparator(
     };
     let (next, pitch) = match mode {
     };
-    level.set_block(pos, set(state, COMPARATOR_MODE, next), flags::DEFAULT);
+    let toggled = set(state, COMPARATOR_MODE, next);
     level.play_sound(None, pos, "minecraft:block.comparator.click", 0.3, pitch);
+    level.set_block(pos, toggled, flags::SEND);
+    redstone::refresh_output(level, pos, toggled);
     true
 }
 
@@ -145,20 +154,6 @@ fn invert_detector(
     true
 }
 
-fn tune_note_block(
-    level: &mut BlockWorld<'_>,
-    pos: BlockPos,
-    state: BlockState,
-    _: &Actor<'_>,
-) -> bool {
-    let Some(note) = state.get(NOTE) else {
-        return false;
-    };
-    // Playing the note needs block events; the pitch still steps up.
-    level.set_block(pos, set(state, NOTE, (note + 1) % 25), flags::DEFAULT);
-    true
-}
-
 /// Lecterns and jukeboxes only react with something in them.
 fn when_filled(_: &mut BlockWorld<'_>, _: BlockPos, state: BlockState, _: &Actor<'_>) -> bool {
     state.get(HAS_BOOK).or(state.get(HAS_RECORD)) == Some(true)
@@ -171,7 +166,6 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         "repeater" => cycle_delay,
         "comparator" => toggle_comparator,
         "daylight_detector" => invert_detector,
-        "note_block" => tune_note_block,
         "lectern" | "jukebox" => when_filled,
         "crafting_table" | "chest" | "trapped_chest" | "barrel" | "furnace" | "blast_furnace"
         | "smoker" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"

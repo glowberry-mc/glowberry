@@ -11,6 +11,7 @@ mod fire;
 pub(crate) mod gravity;
 mod plants;
 mod rails;
+pub(in crate::block) mod redstone;
 mod simple;
 mod tall;
 mod usable;
@@ -161,7 +162,10 @@ impl Rules {
 
 /// The vanilla family a block belongs to, from its name and properties.
 pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
-    if let Some(behaviour) = plants::family(name).or_else(|| attachments::family(name)) {
+    if let Some(behaviour) = redstone::family(name)
+        .or_else(|| plants::family(name))
+        .or_else(|| attachments::family(name))
+    {
         return Some(behaviour);
     }
     let state = block.default_state();
@@ -575,12 +579,20 @@ pub(super) fn toggle_open(
     level: &mut BlockWorld<'_>,
     pos: BlockPos,
     state: BlockState,
-    _: &Actor<'_>,
+    actor: &Actor<'_>,
 ) -> bool {
     let Some(open) = state.get(OPEN).filter(|_| opens_by_hand(state)) else {
         return false;
     };
     // The other half of a door follows through its shape update.
     level.set_block(pos, set(state, OPEN, !open), flags::SEND);
+    let kind = if state.block().name().ends_with("_trapdoor") {
+        "trapdoor"
+    } else {
+        "door"
+    };
+    // The player who swung it hears their own client's sound.
+    let sound = redstone::swing_sound(state, kind, !open);
+    level.play_sound(Some(actor.entity_id), pos, &sound, 1.0, 1.0);
     true
 }

@@ -1,0 +1,234 @@
+//! Redstone power as blocks ask about it, and the tick phases redstone runs
+//! in: scheduled block ticks, then block events.
+//!
+//! Vanilla's rules, worked out against `tools/redstone-probe`. A block offers
+//! each neighbour some power, 0 to 15. A conductor (most full, opaque blocks)
+//! also passes on the strong part of what its own neighbours give it.
+
+use patinamc_data::{BlockId, BlockState, block, property::Direction};
+use patinamc_protocol::packets::block::BlockPos;
+
+use super::{BlockWorld, DirectionExt, Effect, relative};
+use crate::world::{World, scheduled::BlockEvent};
+
+/// The order vanilla asks a block's neighbours for power in.
+pub const POWER_ORDER: [Direction; 6] = [
+    Direction::Down,
+    Direction::Up,
+    Direction::North,
+    Direction::South,
+    Direction::West,
+    Direction::East,
+];
+
+/// The order vanilla lists the horizontal directions in.
+pub const SIDES: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
+/// Vanilla's scheduled tick priorities. Lower runs first among ticks due together.
+pub mod priority {
+    pub const EXTREMELY_HIGH: i8 = -3;
+    pub const VERY_HIGH: i8 = -2;
+    pub const HIGH: i8 = -1;
+    pub const NORMAL: i8 = 0;
+}
+
+/// Whether to count the power redstone wire gives. Wire working out its own
+/// level leaves other wire out, so a loop can't hold itself up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Wires {
+    Count,
+    Ignore,
+}
+
+impl BlockWorld<'_> {
+    /// The live world, where there is one.
+    pub fn world(&self) -> Option<&World> {
+        self.blocks().world()
+    }
+
+    pub fn world_mut(&mut self) -> Option<&mut World> {
+        self.blocks_mut().world_mut()
+    }
+
+    pub fn game_time(&self) -> i64 {
+        self.world().map_or(0, World::game_time)
+    }
+
+    /// Whether the block's tick is among those still to run this game tick.
+    pub fn tick_runs_now(&self, pos: BlockPos, block: BlockId) -> bool {
+        self.world()
+            .is_some_and(|world| world.block_tick_runs_now(pos, block))
+    }
+
+    /// Queues a block event for the block at `pos`.
+    pub fn queue_block_event(&mut self, pos: BlockPos, kind: u8, data: u8) {
+        let block = self.block(pos).block();
+        if let Some(world) = self.world_mut() {
+            world.queue_block_event(BlockEvent {
+                pos,
+                block,
+                kind,
+                data,
+            });
+        }
+    }
+
+    /// The power the block at `pos` itself offers the neighbour on its
+    /// `towards` side.
+    fn emitted(&self, pos: BlockPos, state: BlockState, towards: Direction, wires: Wires) -> u8 {
+        if wires == Wires::Ignore && state.block() == block::REDSTONE_WIRE.block() {
+            return 0;
+        }
+        (self.behaviour(state).power)(self, pos, state, towards)
+    }
+
+    /// The power arriving from `pos` at the neighbour on its `towards` side:
+    /// its own, and through a conductor what its neighbours push into it.
+    pub fn power_from(&self, pos: BlockPos, towards: Direction, wires: Wires) -> u8 {
+        let state = self.block(pos);
+        let own = self.emitted(pos, state, towards, wires);
+            own.max(self.strong_power_into(pos, wires))
+        } else {
+            own
+        }
+    }
+
+    /// The strongest strong power the neighbours of `pos` push into it.
+    pub fn strong_power_into(&self, pos: BlockPos, wires: Wires) -> u8 {
+        let mut best = 0;
+        for direction in POWER_ORDER {
+            let at = relative(pos, direction);
+            let state = self.block(at);
+            if wires == Wires::Ignore && state.block() == block::REDSTONE_WIRE.block() {
+                continue;
+            }
+            let power = (self.behaviour(state).strong_power)(self, at, state, direction.opposite());
+            best = best.max(power);
+            if best >= 15 {
+                break;
+            }
+        }
+        best
+    }
+
+    /// Whether any neighbour gives `pos` power.
+    pub fn is_powered(&self, pos: BlockPos) -> bool {
+        POWER_ORDER.into_iter().any(|direction| {
+            self.power_from(relative(pos, direction), direction.opposite(), Wires::Count) > 0
+        })
+    }
+
+    /// The strongest power any neighbour gives `pos`.
+    pub fn best_power(&self, pos: BlockPos, wires: Wires) -> u8 {
+        let mut best = 0;
+        for direction in POWER_ORDER {
+            best = best.max(self.power_from(relative(pos, direction), direction.opposite(), wires));
+            if best >= 15 {
+                break;
+            }
+        }
+        best
+    }
+
+    /// The strong power the block at `pos` offers the neighbour on its
+    /// `towards` side.
+    pub fn strong_power_from(&self, pos: BlockPos, towards: Direction) -> u8 {
+        let state = self.block(pos);
+        (self.behaviour(state).strong_power)(self, pos, state, towards)
+    }
+
+    /// Runs this game tick's scheduled block ticks, in order, after
+    /// [`World::begin_block_ticks`]. It stops at frosted ice, which the game
+    /// thaws itself, and hands that tick back; call it again to carry on.
+    pub fn run_block_ticks(&mut self) -> Option<(BlockPos, BlockState)> {
+        while let Some((pos, id)) = self.world_mut().and_then(World::next_block_tick) {
+            let state = self.block(pos);
+            if state.block().0 != id {
+                continue;
+            }
+            if state.block() == block::FROSTED_ICE.block() {
+                return Some((pos, state));
+            }
+            (self.behaviour(state).scheduled_tick)(self, pos, state);
+        }
+        None
+    }
+
+    /// Runs the block events queued this tick, and those they queue in
+    /// turn. Each one a block accepts goes to the players near it.
+    pub fn run_block_events(&mut self) {
+        while let Some(event) = self.world_mut().and_then(World::take_block_event) {
+            let state = self.block(event.pos);
+            // An unloaded chunk reads as void air: its events wait for it.
+            if state == block::VOID_AIR {
+                if let Some(world) = self.world_mut() {
+                    world.defer_block_event();
+                }
+                continue;
+            }
+            if state.block() == event.block
+                && (self.behaviour(state).block_event)(
+                    self, event.pos, state, event.kind, event.data,
+                )
+            {
+                self.effects.push(Effect::BlockEvent(event));
+            }
+        }
+        if let Some(world) = self.world_mut() {
+            world.finish_block_events();
+        }
+    }
+}
+
+/// Tells comparators reading the block at `pos` that what it holds changed:
+/// those beside it, and those one conductor away.
+pub fn notify_comparators(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    for side in SIDES {
+        let at = relative(pos, side);
+        let state = level.block(at);
+        if state.block() == block::COMPARATOR.block() {
+            level.notify(at);
+            let beyond = relative(at, side);
+            if level.block(beyond).block() == block::COMPARATOR.block() {
+                level.notify(beyond);
+            }
+        }
+    }
+}
+
+/// What a comparator, repeater lock or similar reads from the side: the
+/// strong power of the block at `pos` towards `towards`. `diodes_only`
+/// leaves out everything but repeaters and comparators, as a repeater's
+/// lock does.
+pub fn side_input(
+    level: &BlockWorld<'_>,
+    pos: BlockPos,
+    towards: Direction,
+    diodes_only: bool,
+) -> u8 {
+    let state = level.block(pos);
+    if diodes_only {
+        return if is_diode(state) {
+            level.strong_power_from(pos, towards)
+        } else {
+            0
+        };
+    }
+    if state.block() == block::REDSTONE_BLOCK.block() {
+        15
+    } else if state.block() == block::REDSTONE_WIRE.block() {
+        state.get(patinamc_data::property::POWER).unwrap_or(0)
+        level.strong_power_from(pos, towards)
+    } else {
+        0
+    }
+}
+
+pub fn is_diode(state: BlockState) -> bool {
+    state.block() == block::REPEATER.block() || state.block() == block::COMPARATOR.block()
+}

@@ -79,6 +79,7 @@ mod projectiles;
 mod random_ticks;
 mod ray;
 mod recipes;
+mod redstone;
 mod stats;
 mod survival;
 
@@ -188,6 +189,10 @@ struct Game {
     entity_chunks: HashMap<ChunkPos, entity_chunks::EntityChunkState>,
     /// Number of players currently viewing each open chest or barrel.
     open_counts: HashMap<BlockPos, u32>,
+    /// Level events and sounds in the order blocks caused them, while a
+    /// test wants them.
+    #[cfg(test)]
+    effect_trace: Option<Vec<String>>,
 }
 
 struct Player {
@@ -512,6 +517,8 @@ impl Game {
             orb_entity_type,
             entity_chunks: HashMap::new(),
             open_counts: HashMap::new(),
+            #[cfg(test)]
+            effect_trace: None,
         }
     }
 
@@ -1971,6 +1978,7 @@ impl Game {
         self.send_light_updates();
         self.run_scheduled_ticks();
         self.run_random_ticks();
+        self.run_block_events();
         self.tick_entities();
         for i in 0..self.players.len() {
             self.tick_digging(i);
@@ -2163,6 +2171,16 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
                 sound.seed = rng.next_u64() as i64;
                 let range = 16.0 * f64::from(sound.volume.max(1.0));
                 (except, encode(&sound), sound.position, range)
+            }
+            Effect::BlockEvent(event) => {
+                let at = [event.pos.x, event.pos.y, event.pos.z].map(f64::from);
+                let body = encode(&BlockEvent {
+                    pos: event.pos,
+                    action: event.kind,
+                    param: event.data,
+                    block: event.block,
+                });
+                (None, body, at, 64.0)
             }
             Effect::ScheduleTick { .. }
             | Effect::ScheduleFluid { .. }

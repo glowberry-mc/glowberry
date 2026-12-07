@@ -24,6 +24,8 @@ pub struct Behaviour {
     /// A player right clicked the block. Returns whether the block used the
     /// click, as doors do by opening; if not, the held item gets it.
     pub interact: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool,
+    /// A player hit the block, before any digging.
+    pub attack: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
     /// Runs when a player breaks the block, before its break effect.
     pub before_break: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>),
     /// A block state was written by the world, including non-player edits.
@@ -36,6 +38,21 @@ pub struct Behaviour {
     pub scheduled_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
     /// A random position selected this block during the chunk tick.
     pub random_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
+    /// Another block took this one's place, given the state that went and
+    /// whether a piston moved it. Only writes that notify neighbours, or a
+    /// piston's, get here.
+    /// Lets blocks that connect diagonally reshape, as redstone wire does up
+    /// and down steps. Takes the write's flags and remaining ripple budget.
+    pub reshape_diagonals: fn(&mut BlockWorld<'_>, BlockPos, BlockState, u32, u32),
+    /// The redstone power the block offers the neighbour in this direction.
+    pub power: fn(&BlockWorld<'_>, BlockPos, BlockState, Direction) -> u8,
+    /// The part of that power which passes on through a conductor there.
+    pub strong_power: fn(&BlockWorld<'_>, BlockPos, BlockState, Direction) -> u8,
+    /// What a comparator behind the block reads.
+    pub comparator_output: fn(&BlockWorld<'_>, BlockPos, BlockState) -> u8,
+    /// A block event the block queued came up, with its type and data.
+    /// Returns whether clients should hear of it.
+    pub block_event: fn(&mut BlockWorld<'_>, BlockPos, BlockState, u8, u8) -> bool,
 }
 
 /// What a right click on a block does, if not the family's own reaction.
@@ -86,11 +103,17 @@ impl Behaviour {
         generation: None,
         after_place: |_, _, _| {},
         interact: |_, _, _, _| false,
+        attack: |_, _, _| {},
         before_break: |_, _, _, _| {},
         on_write: |_, _, _, _| {},
         neighbour_changed: |_, _, _| {},
         schedule_neighbour_ticks: |_, _| {},
         scheduled_tick: |_, _, _| {},
+        reshape_diagonals: |_, _, _, _, _| {},
+        power: |_, _, _, _| 0,
+        strong_power: |_, _, _, _| 0,
+        comparator_output: |_, _, _| 0,
+        block_event: |_, _, _, _, _| false,
         random_tick: |_, _, _| {},
     };
 }

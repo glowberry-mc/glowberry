@@ -330,6 +330,7 @@ pub struct Sound {
 }
 
 impl Sound {
+    pub const RECORDS: i32 = 2;
     pub const BLOCKS: i32 = 4;
 }
 

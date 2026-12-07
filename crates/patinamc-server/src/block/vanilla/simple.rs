@@ -7,7 +7,7 @@ use patinamc_data::{
 };
 use patinamc_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, has, set, toggle_open, unless, waterlog};
+use super::{Behaviour, has, redstone, set, toggle_open, unless, waterlog};
 use crate::block::behaviour::default_replaceable;
 use crate::block::{
     BlockWorld, DirectionExt, NeighbourChange, Placing, Rules, Support, relative,
@@ -71,9 +71,10 @@ pub static SLAB: Behaviour = Behaviour {
 };
 
 /// Trapdoors: hinged on the clicked side, or flat against the block
-/// above or below. Redstone would open it; there is none yet.
+/// above or below. Power opens them.
 pub static TRAPDOOR: Behaviour = Behaviour {
     interact: toggle_open,
+    neighbour_changed: redstone::trapdoor_changed,
     placement: |context, block| {
         let face = context.face();
         let state = block.default_state();
@@ -89,7 +90,8 @@ pub static TRAPDOOR: Behaviour = Behaviour {
             let facing = context.look_horizontal().opposite();
             set(set(state, FACING, facing), HALF, half)
         };
-        Some(waterlog(context, state))
+        let powered = context.level.is_powered(context.pos());
+        Some(waterlog(context, redstone::placed(state, powered)))
     },
     ..Behaviour::DEFAULT
 };
@@ -347,7 +349,18 @@ pub static HOPPER: Behaviour = Behaviour {
             Direction::Up => Direction::Down,
             into => into,
         };
-        Some(set(block.default_state(), FACING, into))
+        let enabled = !context.level.is_powered(context.pos());
+        Some(set(
+            set(block.default_state(), FACING, into),
+            ENABLED,
+            enabled,
+        ))
+    },
+    neighbour_changed: redstone::hopper_changed,
+    on_write: |level, pos, state, old| {
+        if old.block() != state.block() {
+            redstone::hopper_changed(level, pos, state);
+        }
     },
     ..Behaviour::DEFAULT
 };

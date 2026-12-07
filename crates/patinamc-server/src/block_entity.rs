@@ -153,10 +153,14 @@ impl StorageBlockEntity {
     }
 }
 
+const COMPARATOR_ID: &str = "minecraft:comparator";
+
 #[derive(Clone, Debug)]
 pub enum BlockEntityData {
     Storage(StorageBlockEntity),
     Furnace(Box<Furnace>),
+    /// A comparator's output level, which vanilla keeps beside the block.
+    Comparator(u8),
     /// Any block entity type PatinaMC doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
 }
@@ -168,6 +172,8 @@ impl BlockEntityData {
             Self::Storage(parse_storage(kind, *nbt))
         } else if let Some(kind) = FurnaceKind::from_id(id) {
             Self::Furnace(Box::new(Furnace::from_nbt(kind, *nbt)))
+        } else if id == COMPARATOR_ID {
+            Self::Comparator(nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8)
         } else {
             Self::Unmodelled(nbt)
         }
@@ -316,6 +322,9 @@ impl BlockEntityData {
                 furnace.write_nbt(&mut nbt);
                 nbt
             }
+            Self::Comparator(output) => {
+                base(COMPARATOR_ID).with("OutputSignal", i32::from(*output))
+            }
             Self::Unmodelled(nbt) => (**nbt).clone(),
         }
     }
@@ -337,6 +346,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             BlockEntityData::Storage(s) => s.kind.network_type_id(),
             BlockEntityData::Furnace(furnace) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(furnace.kind.id()))
+                .map(|id| id as i32),
+            BlockEntityData::Comparator(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(COMPARATOR_ID))
                 .map(|id| id as i32),
             BlockEntityData::Unmodelled(nbt) => nbt.str("id").and_then(|id| {
                 StaticRegistry::get("minecraft:block_entity_type")

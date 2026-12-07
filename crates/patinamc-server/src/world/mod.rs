@@ -118,6 +118,14 @@ impl LightWorld for Loaded<'_> {
     }
 }
 
+/// One step of a redstone trace.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Traced {
+    Set(BlockPos, BlockState),
+    Event(scheduled::BlockEvent),
+}
+
 /// Changes produced by ticking world time and weather for one game tick.
 #[derive(Default)]
 pub struct TimeWeatherStep {
@@ -147,6 +155,16 @@ pub struct World {
     time: i64,
     next_tick_order: i64,
     ticking: HashSet<ChunkPos>,
+    tick_run: scheduled::TickRun,
+    /// Block events waiting for this tick's block event phase.
+    block_events: scheduled::BlockEvents,
+    /// When redstone torches last went out, for burnout. Entries leave
+    /// after 60 ticks, so it stays small.
+    pub(crate) torch_toggles: Vec<(BlockPos, i64)>,
+    /// Block changes and block events in the order they happened, while a
+    /// test wants them.
+    #[cfg(test)]
+    pub(crate) trace: Option<Vec<Traced>>,
     seed: i64,
     spawn: Spawn,
     flat: bool,
@@ -253,6 +271,11 @@ impl World {
             overworld,
             time: level.time(),
             next_tick_order: 0,
+            tick_run: Default::default(),
+            block_events: Default::default(),
+            torch_toggles: Vec::new(),
+            #[cfg(test)]
+            trace: None,
             ticking: HashSet::new(),
             seed,
             level,
@@ -668,6 +691,12 @@ impl World {
         }
         let chunk = self.chunks.get_mut(&ChunkPos::of_block(pos))?;
         let old = chunk.set_block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize, state);
+        #[cfg(test)]
+        if old != state
+            && let Some(trace) = &mut self.trace
+        {
+            trace.push(Traced::Set(pos, state));
+        }
         if old != state {
             self.light.block_changed(pos.x, pos.y, pos.z);
             self.navigation_revision = self.navigation_revision.wrapping_add(1);

@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 
 use patinamc_protocol::packets::block::{BlockPos, LevelEvent};
 
-use super::{Behaviour, VEGETATION, set, toggle_open, unless};
+use super::{Behaviour, VEGETATION, redstone, set, toggle_open, unless};
 use crate::block::{
     Actor, BlockWorld, DirectionExt, Placing, Support, level::flags, relative, shape::is_full_block,
 };
@@ -117,18 +117,21 @@ fn hinge(context: &Placing<'_, '_>) -> Hinge {
 }
 
 /// Doors: a lower half on something sturdy, and an upper half that
-/// mirrors it. Opening by hand or redstone is not modelled yet.
+/// mirrors it. Power at either half opens both.
 pub static DOOR: Behaviour = Behaviour {
     interact: toggle_open,
+    neighbour_changed: redstone::door_changed,
     placement: |context, block| {
         if !room_above(context) {
             return None;
         }
         let state = set(block.default_state(), FACING, context.look_horizontal());
-        Some(set(
+        let state = set(
             set(state, HINGE, hinge(context)),
             DOUBLE_BLOCK_HALF,
-        ))
+        );
+        let powered = redstone::door_powered(context.level, context.pos(), state);
+        Some(redstone::placed(state, powered))
     },
     supported: |level, pos, state| {
         let below = level.block(relative(pos, Direction::Down));

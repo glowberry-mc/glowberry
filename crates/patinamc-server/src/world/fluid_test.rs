@@ -378,7 +378,7 @@ fn schedule(world: &mut World, effects: Vec<Effect>) {
                 world.schedule_block_tick(pos, block, delay)
             }
             Effect::ScheduleFluid { pos, fluid, delay } => {
-                world.schedule_tick(Kind::Fluid, pos, fluid.0, delay)
+                world.schedule_tick(Kind::Fluid, pos, fluid.0, delay, 0)
             }
             _ => {}
         }
@@ -405,7 +405,8 @@ fn compare_trace(variable: &str, layouts: &str) {
     let reference = fs::read_to_string(reference).unwrap();
     let mut actual = String::new();
     let rules = Rules::vanilla();
-    scratch_world("fluid-traces", |world| {
+    // One folder per trace: the two tests run side by side.
+    scratch_world(&variable.to_lowercase(), |world| {
         let mut changes = Changes::default();
         for case in layouts.split("case ").skip(1) {
             let mut lines = case.lines().filter(|line| {
