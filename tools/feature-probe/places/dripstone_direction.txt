@@ -1,2 +1,5 @@
 # One block of air between two possible spike anchors.
 bedrock,stone*64,air,stone*20 | 0..7 | 0 1 0 | minecraft:dripstone_caves | {"feature":{"type":"minecraft:speleothem","base_block":"minecraft:dripstone_block","pointed_block":"minecraft:pointed_dripstone","replaceable_blocks":"#minecraft:dripstone_replaceable_blocks"},"placement":[]}
+# A plant at the cave boundary still affects cluster draws and the spike from the other side.
+bedrock,stone*63,glow_lichen[down=true],air*8,stone*15 | 1..4 | 0 4 0 | minecraft:dripstone_caves | {"feature":"minecraft:dripstone_cluster","placement":[]}
+bedrock,stone*64,air*8,cobweb,stone*15 | 1..4 | 0 4 0 | minecraft:dripstone_caves | {"feature":"minecraft:dripstone_cluster","placement":[]}

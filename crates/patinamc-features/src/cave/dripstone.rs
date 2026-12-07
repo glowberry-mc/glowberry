@@ -324,7 +324,7 @@ fn scan(
     for _ in 0..reach {
         let state = get(level, pos);
         if !hollow(state) {
-            return (is_solid(state) || state.block() == LAVA.block()).then_some(pos);
+            return Some(pos);
         }
         pos = add(pos, direction.offset());
     }
