@@ -305,7 +305,9 @@ fn simple_block(
     }
     if state.get_str("half") == Some("lower") {
         let above = level.block(x, y + 1, z);
-        if !(above.data().is_air() || state == TALL_SEAGRASS && above == WATER) {
+        if !(above.data().is_replaceable() && above.data().fluid.is_empty()
+            || state == TALL_SEAGRASS && above == WATER)
+        {
             return false;
         }
         level.set_block(x, y, z, state);

@@ -1,0 +1,11 @@
+# A moss patch grows tall grass below plants, fluids and rock.
+bedrock,stone*63,moss_block,air,air | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,glow_lichen[down=true] | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,stone | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,water | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,short_grass | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,lava | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,vine[north=true] | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,chest | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,tall_grass[half=upper] | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
+bedrock,stone*63,moss_block,air,sea_pickle | 1 | 0 1 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:tall_grass"}},"placement":[]}
