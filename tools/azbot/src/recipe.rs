@@ -8,7 +8,8 @@
 //! entry the server sends, one per line, sorted, with display and group ids
 //! normalised, so the dumps from PatinaMC and vanilla can be diffed. One at a
 //! time because this Azalea can't read smithing trim displays, and a single
-//! `/recipe give @s *` packet would be lost whole.
+//! `/recipe give @s *` packet would be lost whole. `<file>.ids` lists the
+//! raw display ids beside each display.
 
 use std::{
     collections::BTreeMap,
@@ -317,6 +318,13 @@ async fn dump_book(bot: &Client, book: &Book, args: &str) -> eyre::Result<()> {
         out.push_str(&format!("{text} group={label} flags={flags}\n"));
     }
     std::fs::write(path, out)?;
+    // The raw display ids beside each entry, for checking them separately.
+    let ids: String = heard
+        .entries
+        .values()
+        .map(|entry| format!("{} {:?}\n", entry.contents.id, entry.contents.display))
+        .collect();
+    std::fs::write(format!("{path}.ids"), ids)?;
     println!(
         "[{}] wrote {} entries to {path}",
         bot.username(),
