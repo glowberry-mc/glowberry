@@ -32,7 +32,15 @@ impl Samples {
             let centre = draw();
             let x = (centre & 511) as i32 - 256;
             let z = ((centre >> 9) & 511) as i32 - 256;
-            (seed, Square { x, z, radius })
+            (
+                seed,
+                Square {
+                    x,
+                    z,
+                    radius,
+                    dimension: super::Dimension::Overworld,
+                },
+            )
         })
     }
 

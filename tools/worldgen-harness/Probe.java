@@ -43,6 +43,7 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * noise2 ID X Z                   its two dimensional form
  * nn2 JSON LO HI X Z
  * nnlegacy JSON SEED X Y Z        the same from a legacy random
+ * nnnether JSON SEED X Y Z        the same made the way the Nether's climate noises are
  * df JSON X Y Z                   a density function at a block, uncached
  * dfc JSON X Y Z                  the same through a caching context
  * dfv JSON MINX MINY MINZ SX SY SZ STX STY STZ   a volume through a fresh caching context
@@ -292,6 +293,10 @@ public final class Probe {
          }
          case "nnlegacy" -> {
             Noise n = normal(a[1]).create(new LegacyRandomSource(Long.parseLong(a[2])));
+            return f(n.get(d(a[3]), d(a[4]), d(a[5])));
+         }
+         case "nnnether" -> {
+            Noise n = normal(a[1]).createForLegacyNetherBiome(new LegacyRandomSource(Long.parseLong(a[2])));
             return f(n.get(d(a[3]), d(a[4]), d(a[5])));
          }
          case "nnvol" -> {

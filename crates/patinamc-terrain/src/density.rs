@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::{
     blended::{Blended, BlendedParams},
+    random::WorldRandom,
 };
 
 /// An index into [`Graph::nodes`].
@@ -47,19 +48,38 @@ pub struct Lattices {
     origin: [i32; 2],
     /// Per graph node, its slot, or `NONE`.
     slots: Box<[u8]>,
-    /// Per node, the corners in `(z * 5 + x) * 49 + y` order.
+    /// Per node, the corners in `(z * 5 + x) * layers + y` order.
     values: Vec<f32>,
+    /// The first layer of corners held, counted in cells from the bottom
+    /// of the overworld, and how many there are.
+    first_layer: usize,
+    layers: usize,
 }
 
 impl Lattices {
     const XZ: usize = 16 / 4 + 1;
-    const Y: usize = 384 / 8 + 1;
-    const SIZE: usize = Self::XZ * Self::XZ * Self::Y;
+    /// The y of layer zero.
+    const BOTTOM: i32 = -64;
     const NONE: u8 = u8::MAX;
 
     /// Works out the corners of every 4 by 8 `interpolated` node `roots`
     /// reach, for the chunk at `chunk_x`, `chunk_z`.
     pub fn new(graph: &Graph, roots: &[NodeId], chunk_x: i32, chunk_z: i32) -> Self {
+        Self::spanning(graph, roots, chunk_x, chunk_z, Self::BOTTOM, 384)
+    }
+
+    /// As [`Self::new`], for the `height` blocks from `min_y` only: the
+    /// Nether's noise fills a third of what the overworld's does.
+    pub fn spanning(
+        graph: &Graph,
+        roots: &[NodeId],
+        chunk_x: i32,
+        chunk_z: i32,
+        min_y: i32,
+        height: i32,
+    ) -> Self {
+        let first_layer = ((min_y - Self::BOTTOM) / 8) as usize;
+        let layers = (height / 8 + 1) as usize;
         let mut nodes = Vec::new();
         let mut seen = vec![false; graph.nodes.len()];
         let mut stack = roots.to_vec();
@@ -86,15 +106,15 @@ impl Lattices {
         }
         let origin = [chunk_x * 16, chunk_z * 16];
         let memo = Memo::new(graph);
-        let mut values = Vec::with_capacity(nodes.len() * Self::SIZE);
+        let mut values = Vec::with_capacity(nodes.len() * Self::XZ * Self::XZ * layers);
         for &id in &nodes {
             let Node::Interpolated { input, .. } = graph.nodes[id as usize] else {
                 unreachable!()
             };
             for z in 0..Self::XZ as i32 {
                 for x in 0..Self::XZ as i32 {
-                    for y in 0..Self::Y as i32 {
-                        let p = [origin[0] + x * 4, -64 + y * 8, origin[1] + z * 4];
+                    for y in 0..layers as i32 {
+                        let p = [origin[0] + x * 4, min_y + y * 8, origin[1] + z * 4];
                         values.push(graph.sample_with(input, p, Mode::Volume, &memo));
                     }
                 }
@@ -104,7 +124,14 @@ impl Lattices {
             origin,
             slots,
             values,
+            first_layer,
+            layers,
         }
+    }
+
+    /// How many corners each node has.
+    fn size(&self) -> usize {
+        Self::XZ * Self::XZ * self.layers
     }
 
     /// The corner of node `id` at block `p`, which must be a corner in the
@@ -117,8 +144,8 @@ impl Lattices {
         }
         let x = ((p[0] - self.origin[0]) / 4) as usize;
         let z = ((p[2] - self.origin[1]) / 4) as usize;
-        let y = ((p[1] + 64) / 8) as usize;
-        Some(self.values[usize::from(slot) * Self::SIZE + (z * Self::XZ + x) * Self::Y + y])
+        let y = ((p[1] - Self::BOTTOM) / 8) as usize - self.first_layer;
+        Some(self.values[usize::from(slot) * self.size() + (z * Self::XZ + x) * self.layers + y])
     }
 
     /// Interpolates just the heights the current branch of the density
@@ -137,16 +164,17 @@ impl Lattices {
         let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
         let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
         let (tx, tz) = ((lx % 4) as f32 / 4.0, (lz % 4) as f32 / 4.0);
-        let offset = usize::from(slot) * Self::SIZE;
-        let corners = &self.values[offset..offset + Self::SIZE];
+        let offset = usize::from(slot) * self.size();
+        let corners = &self.values[offset..offset + self.size()];
+        let layers = self.layers;
         let at =
-            |i: usize, k: usize, j: usize| corners[((cz + k) * Self::XZ + cx + i) * Self::Y + j];
+            |i: usize, k: usize, j: usize| corners[((cz + k) * Self::XZ + cx + i) * layers + j];
         let lerp = crate::noise::lerp;
         let layer = |j: usize| {
             let along_z = |i| lerp(tz, at(i, 0, j), at(i, 1, j));
             lerp(tx, along_z(0), along_z(1))
         };
-        let (mut cell, mut skip) = (start / 8, start % 8);
+        let (mut cell, mut skip) = (start / 8 - self.first_layer, start % 8);
         let mut floor = layer(cell);
         while !out.is_empty() {
             let ceiling = layer(cell + 1);
@@ -521,6 +549,7 @@ pub const AXIS_Z: u8 = 4;
 pub struct Builder<'a> {
     functions: &'a serde_json::Map<String, Value>,
     noise_params: &'a serde_json::Map<String, Value>,
+    random: WorldRandom,
     graph: Graph,
     named: HashMap<String, NodeId>,
     noise_ids: HashMap<String, u32>,
@@ -530,6 +559,7 @@ impl<'a> Builder<'a> {
     pub fn new(
         functions: &'a serde_json::Map<String, Value>,
         noise_params: &'a serde_json::Map<String, Value>,
+        random: WorldRandom,
     ) -> Self {
         Self {
             functions,
@@ -570,6 +600,7 @@ impl<'a> Builder<'a> {
             .get(name)
             .ok_or_else(|| format!("unknown noise {name}"))?;
         let params: NoiseParams = crate::data::noise_params(json)?;
+        let noise = self.random.noise(name, &params);
         self.graph.noises.push(noise);
         let id = (self.graph.noises.len() - 1) as u32;
         self.noise_ids.insert(name.to_owned(), id);
@@ -674,7 +705,7 @@ impl<'a> Builder<'a> {
                     y_factor: double("y_factor")?,
                     smear_scale_multiplier: double("smear_scale_multiplier")?,
                 };
-                let blended = Blended::new(&mut self.random.from_name("minecraft:terrain"), params);
+                let blended = self.random.blended(params);
                 self.graph.blended.push(blended);
                 Node::Blended((self.graph.blended.len() - 1) as u32)
             }
@@ -1103,7 +1134,6 @@ impl Graph {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::random::Xoroshiro;
     use crate::test_util::reference;
 
     pub fn blob() -> Value {
@@ -1129,6 +1159,7 @@ pub(crate) mod tests {
                 Builder::new(
                     blob["density_function"].as_object().unwrap(),
                     blob["noise"].as_object().unwrap(),
+                    WorldRandom::xoroshiro(seed),
                 )
             });
             let id = match builder.named(w[2]) {
@@ -1170,6 +1201,7 @@ pub(crate) mod tests {
             let mut builder = Builder::new(
                 blob["density_function"].as_object().unwrap(),
                 blob["noise"].as_object().unwrap(),
+                WorldRandom::xoroshiro(seed),
             );
             let id = builder.named(w[2]).unwrap();
             let graph = builder.finish();
@@ -1204,7 +1236,6 @@ pub(crate) mod tests {
 #[cfg(test)]
 mod debug {
     use super::*;
-    use crate::random::Xoroshiro;
 
     /// For working things out against the harness probe: reads lines of
     /// `seed json x y z` from the file `PATINAMC_PROBE` and prints our point
@@ -1230,6 +1261,7 @@ mod debug {
             let mut builder = Builder::new(
                 blob["density_function"].as_object().unwrap(),
                 blob["noise"].as_object().unwrap(),
+                WorldRandom::xoroshiro(seed),
             );
             let id = builder
                 .build(&serde_json::from_str(&json).unwrap())

@@ -1,4 +1,4 @@
-//! Compare saved normal Overworld chunks from vanilla and PatinaMC.
+//! Compare saved chunks of a normal world from vanilla and PatinaMC.
 
 mod compare;
 mod generate;
@@ -20,13 +20,46 @@ const MAX_Y: i32 = 319;
 const MARGIN: i32 = 2;
 const USAGE: &str = "usage: cargo xtask worlddiff [--seed 42,123 | --sweep N --sweep-seed U64] [--radius 8] \
                      [--center 0,0] [--slice -20,0,40] [--exact-order] [--twice] [--structures] \
+                     [--dimension overworld|the_nether] \
                      [--out /tmp/new-directory]";
+
+/// The dimension whose chunks are compared.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Dimension {
+    #[default]
+    Overworld,
+    Nether,
+}
+
+impl Dimension {
+    /// The id without its namespace, which is also its folder's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Overworld => "overworld",
+            Self::Nether => "the_nether",
+        }
+    }
+
+    /// The saved world's folder for this dimension, under a run's directory.
+    pub fn folder(self, run: &Path) -> PathBuf {
+        run.join("world/dimensions/minecraft").join(self.name())
+    }
+
+    /// The block heights the dimension has.
+    pub fn heights(self) -> std::ops::RangeInclusive<i32> {
+        match self {
+            Self::Overworld => MIN_Y..=MAX_Y,
+            Self::Nether => 0..=255,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Square {
     x: i32,
     z: i32,
     radius: i32,
+    dimension: Dimension,
 }
 
 impl Square {
@@ -72,6 +105,7 @@ impl Options {
                 x: 0,
                 z: 0,
                 radius: 8,
+                dimension: Dimension::Overworld,
             },
             slices: Vec::new(),
             exact_order: false,
@@ -111,6 +145,12 @@ impl Options {
                 "--sweep" => sweep_count = Some(value.parse::<std::num::NonZeroUsize>()?),
                 "--sweep-seed" => sweep_seed = Some(value.parse()?),
                 "--slice" => options.slices = number_list(&value)?,
+                "--dimension" => {
+                    options.square.dimension = [Dimension::Overworld, Dimension::Nether]
+                        .into_iter()
+                        .find(|d| value.strip_prefix("minecraft:").unwrap_or(&value) == d.name())
+                        .ok_or("--dimension must be overworld or the_nether")?;
+                }
                 "--out" => options.out = value.into(),
                 _ => return Err(format!("unknown argument {arg}\n{USAGE}").into()),
             }
@@ -136,8 +176,17 @@ impl Options {
         {
             return Err("--center is too close to the world border".into());
         }
-        if options.slices.iter().any(|y| !(MIN_Y..=MAX_Y).contains(y)) {
-            return Err(format!("--slice must be between {MIN_Y} and {MAX_Y}").into());
+        let heights = options.square.dimension.heights();
+        if options.slices.iter().any(|y| !heights.contains(y)) {
+            return Err(format!(
+                "--slice must be between {} and {}",
+                heights.start(),
+                heights.end()
+            )
+            .into());
+        }
+        if options.structures && options.square.dimension != Dimension::Overworld {
+            return Err("--structures only compares the overworld so far".into());
         }
         let pixels = (2 * options.square.radius as usize + 1).pow(2) * 256;
         if pixels * (1 + options.slices.len()) * 9 > 256 * 1024 * 1024 {

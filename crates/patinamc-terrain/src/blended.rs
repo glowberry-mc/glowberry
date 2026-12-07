@@ -8,7 +8,7 @@
 
 use crate::{
     noise::{Gradient, wrap},
-    random::Xoroshiro,
+    random::Rng,
 };
 
 /// Scales block coordinates into the limit noises' space.
@@ -37,7 +37,7 @@ pub struct BlendedParams {
 }
 
 impl Blended {
-    pub fn new(random: &mut Xoroshiro, params: BlendedParams) -> Self {
+    pub fn new(random: &mut impl Rng, params: BlendedParams) -> Self {
         let mut layers = |n| (0..n).map(|_| Gradient::new(random)).collect();
         let lower = layers(16);
         let upper = layers(16);

@@ -36,36 +36,55 @@ pub struct Chunk {
     /// `z * 16 + x`, or the bottom of the world. The material rules judge
     /// slopes by it, so [`Self::set_block`] keeps it current.
     heights: [i32; 256],
+    /// The y of the lowest block: -64 in the overworld, 0 in the Nether.
+    min_y: i32,
 }
 
 impl Chunk {
     fn new(sections: Vec<Section>, fluid_updates: Vec<u32>) -> Self {
+        Self::from_bottom(MIN_Y, sections, fluid_updates)
+    }
+
+    /// A chunk whose lowest block is at `min_y`.
+    pub(crate) fn from_bottom(min_y: i32, sections: Vec<Section>, fluid_updates: Vec<u32>) -> Self {
         let mut chunk = Self {
             sections,
             fluid_updates,
-            heights: [MIN_Y; 256],
+            heights: [min_y; 256],
+            min_y,
         };
+        let top = chunk.max_y() + 1;
         for i in 0..256 {
             let (x, z) = ((i & 15) as i32, (i >> 4) as i32);
-            chunk.heights[i] = chunk.top_below(x, z, MIN_Y + HEIGHT);
+            chunk.heights[i] = chunk.top_below(x, z, top);
         }
         chunk
     }
 
+    /// The y of the chunk's lowest block.
+    pub fn min_y(&self) -> i32 {
+        self.min_y
+    }
+
+    /// The y of the chunk's highest block.
+    pub fn max_y(&self) -> i32 {
+        self.min_y + self.sections.len() as i32 * 16 - 1
+    }
+
     pub fn mark_fluid_update(&mut self, x: i32, y: i32, z: i32) {
         self.fluid_updates
-            .push(((y - MIN_Y) as u32) << 8 | (z as u32 & 15) << 4 | (x as u32 & 15));
+            .push(((y - self.min_y) as u32) << 8 | (z as u32 & 15) << 4 | (x as u32 & 15));
     }
 
     /// The block state at chunk-local `x` and `z` and absolute `y`.
     pub fn block(&self, x: i32, y: i32, z: i32) -> u16 {
-        let y = y - MIN_Y;
+        let y = y - self.min_y;
         self.sections[(y >> 4) as usize].blocks[(((y & 15) * 16 + z) * 16 + x) as usize]
     }
 
     /// Sets the block at chunk-local `x` and `z` and absolute `y`.
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
-        let i = y - MIN_Y;
+        let i = y - self.min_y;
         self.sections[(i >> 4) as usize].blocks[(((i & 15) * 16 + z) * 16 + x) as usize] = state;
         let height = self.heights[(z * 16 + x) as usize];
         let height = if !is_air(state) {
@@ -80,10 +99,10 @@ impl Chunk {
 
     /// One above the highest block below `y` in a column that isn't air.
     fn top_below(&self, x: i32, z: i32, y: i32) -> i32 {
-        (MIN_Y..y)
+        (self.min_y..y)
             .rev()
             .find(|&y| !is_air(self.block(x, y, z)))
-            .map_or(MIN_Y, |y| y + 1)
+            .map_or(self.min_y, |y| y + 1)
     }
 }
 
@@ -194,7 +213,7 @@ impl Generator {
         let mut builder = Builder::new(
             blob["density_function"].as_object().unwrap(),
             blob["noise"].as_object().unwrap(),
-            random,
+            WorldRandom::Xoroshiro(random),
         );
         let router = &settings["noise_router"];
         let mut function = |name: &str| {
@@ -231,7 +250,8 @@ impl Generator {
             rules: blob["material_rule"].as_object().unwrap(),
             conditions: blob["material_condition"].as_object().unwrap(),
             density: &mut builder,
-            random,
+            min_y: MIN_Y,
+            height: HEIGHT,
         }
         .rule(&settings["material_rule"])
         .unwrap_or_else(|e| panic!("material rule: {e}"));
@@ -673,47 +693,72 @@ impl Generator {
         info: &Column,
         top: i32,
     ) {
-        let fluid = |b: u16| b == self.blocks.default_fluid || b == self.blocks.lava;
-        let mut stone_above = 0;
-        let mut water = None;
-        let mut stone_below = None;
-        for y in (MIN_Y..top.min(MIN_Y + HEIGHT)).rev() {
-            let block = column.get(y);
-            if block == 0 {
-                stone_above = 0;
-                water = None;
-                continue;
+        let blocks = RuleBlocks {
+            default_block: self.blocks.default_block,
+            fluids: [self.blocks.default_fluid, self.blocks.lava],
+        };
+        let heights = MIN_Y..top.min(MIN_Y + HEIGHT);
+        run_rules(&self.material, world, column, info, heights, &blocks);
+    }
+}
+
+/// The blocks the material rules tell apart in a filled column.
+pub(crate) struct RuleBlocks {
+    /// The only block rules replace.
+    pub default_block: State,
+    pub fluids: [State; 2],
+}
+
+/// Runs material rules down the `heights` of one column, top to bottom.
+pub(crate) fn run_rules(
+    material: &Rule,
+    world: &mut impl World,
+    column: &mut impl ColumnBlocks,
+    info: &Column,
+    heights: std::ops::Range<i32>,
+    blocks: &RuleBlocks,
+) {
+    let fluid = |b: u16| blocks.fluids.contains(&b);
+    let min_y = heights.start;
+    let mut stone_above = 0;
+    let mut water = None;
+    let mut stone_below = None;
+    for y in heights.rev() {
+        let block = column.get(y);
+        if block == 0 {
+            stone_above = 0;
+            water = None;
+            continue;
+        }
+        if fluid(block) {
+            if water.is_none() {
+                water = Some(y + 1);
             }
-            if fluid(block) {
-                if water.is_none() {
-                    water = Some(y + 1);
-                }
-                continue;
+            continue;
+        }
+        stone_above += 1;
+        let bottom = *stone_below.get_or_insert_with(|| {
+            // The bottom of this run of solid blocks.
+            let mut bottom = y;
+            while bottom > min_y && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b)) {
+                bottom -= 1;
             }
-            stone_above += 1;
-            let bottom = *stone_below.get_or_insert_with(|| {
-                // The bottom of this run of solid blocks.
-                let mut bottom = y;
-                while bottom > MIN_Y && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b)) {
-                    bottom -= 1;
-                }
-                bottom
-            });
-            if y == bottom {
-                stone_below = None;
-            }
-            if block != self.blocks.default_block {
-                continue;
-            }
-            let here = Here {
-                y,
-                stone_above,
-                stone_below: y - bottom + 1,
-                water,
-            };
-            if let Some(state) = self.material.apply(world, info, &here) {
-                column.set(y, state);
-            }
+            bottom
+        });
+        if y == bottom {
+            stone_below = None;
+        }
+        if block != blocks.default_block {
+            continue;
+        }
+        let here = Here {
+            y,
+            stone_above,
+            stone_below: y - bottom + 1,
+            water,
+        };
+        if let Some(state) = material.apply(world, info, &here) {
+            column.set(y, state);
         }
     }
 }

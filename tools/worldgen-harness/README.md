@@ -11,6 +11,9 @@ tools/worldgen-harness/run.sh /tmp/worldgen-ref chunk 0 5 7
 PATINAMC_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p patinamc-terrain
 ```
 
+Put `nether` before the mode (`run.sh /tmp/worldgen-ref nether all`) for the
+Nether's noise settings and biomes; its files go under `nether/`.
+
 `run.sh` also takes `random`, `noise`, `temperature`, `density`, `volumes`,
 `chunks` and `carving` to write one set of files. The terrain crate's README describes
 each file.

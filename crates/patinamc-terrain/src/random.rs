@@ -5,6 +5,10 @@
 //! also come in a positional form, which hands out a fresh generator for a
 //! block position or a name without disturbing the parent.
 
+use crate::{
+    blended::{Blended, BlendedParams},
+};
+
 /// Hashes worldgen uses to turn names and seeds into generator state.
 pub mod hash {
     /// MD5 (RFC 1321) of `bytes`, split into two big-endian halves.
@@ -366,6 +370,81 @@ impl Rng for Legacy {
 
     pub fn from_seed(&self, seed: i64) -> Legacy {
         Legacy::new(seed)
+    }
+}
+
+/// How a world seeds what it generates with: the overworld's random source,
+/// or the legacy one the Nether keeps.
+#[derive(Clone, Copy, Debug)]
+pub enum WorldRandom {
+    Legacy {
+        seed: i64,
+    },
+}
+
+impl WorldRandom {
+    pub fn xoroshiro(seed: i64) -> Self {
+    }
+
+    pub fn legacy(seed: i64) -> Self {
+        Self::Legacy {
+            seed,
+        }
+    }
+
+    /// The world's positional random.
+        match *self {
+        }
+    }
+
+    /// The noise registered as `name`, for this world.
+        match *self {
+            Self::Xoroshiro(positional) => {
+            }
+            // The Nether's router takes its climate straight off the seed.
+            Self::Legacy { seed, .. } if name == "minecraft:nether/temperature" => {
+            }
+            Self::Legacy { seed, .. } if name == "minecraft:nether/vegetation" => {
+            }
+            Self::Legacy { positional, .. } => {
+            }
+        }
+    }
+
+    /// The blended noise the base terrain is built on.
+    pub fn blended(&self, params: BlendedParams) -> Blended {
+        match *self {
+            Self::Xoroshiro(positional) => {
+                Blended::new(&mut positional.from_name("minecraft:terrain"), params)
+            }
+            Self::Legacy { seed, .. } => Blended::new(&mut Legacy::new(seed), params),
+        }
+    }
+}
+
+/// Either kind of positional random.
+#[derive(Clone, Copy, Debug)]
+}
+
+    /// The positional random a named generator of this one forks.
+        match self {
+        }
+    }
+
+    /// The first float of the generator at a block.
+    pub fn float_at(&self, x: i32, y: i32, z: i32) -> f32 {
+        match self {
+            Self::Xoroshiro(p) => p.at(x, y, z).next_float(),
+            Self::Legacy(p) => p.at(x, y, z).next_float(),
+        }
+    }
+
+    /// The first double of the generator at a block.
+    pub fn double_at(&self, x: i32, y: i32, z: i32) -> f64 {
+        match self {
+            Self::Xoroshiro(p) => p.at(x, y, z).next_double(),
+            Self::Legacy(p) => p.at(x, y, z).next_double(),
+        }
     }
 }
 

@@ -11,12 +11,11 @@ use std::{
 
 use patinamc_anvil::{ChunkData, Compression, RegionStorage, WorldGenSettings};
 
-use super::Square;
+use super::{Dimension, Square};
 use crate::{Result, workspace_root};
 
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const POLL: Duration = Duration::from_millis(250);
-const REGION_DIR: &str = "world/dimensions/minecraft/overworld/region";
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 pub fn handle_interrupts() -> Result<()> {
@@ -68,6 +67,10 @@ pub fn patina(
         .env("PATINAMC_GENERATE_STRUCTURES", structures.to_string())
         .env("PATINAMC_ONLINE_MODE", "false")
         .env("PATINAMC_WORLDGEN_THREADS", "2");
+    if square.dimension != Dimension::Overworld {
+        let id = format!("minecraft:{}", square.dimension.name());
+        command.args(["--dimension", &id]);
+    }
     if let Some(order) = order {
         command.args(["--decoration-order"]).arg(order);
     } else if reverse {
@@ -93,6 +96,7 @@ pub fn vanilla_ordered(dir: &Path, seed: i64, square: Square, structures: bool) 
         .arg(tools.join("worlddiff-probe/WorldDiffProbe.java"))
         .arg(dir)
         .args(square.bounds().map(|coord| coord.to_string()))
+        .arg(square.dimension.name())
         .env_remove("JDK_JAVA_OPTIONS")
         .env_remove("JAVA_TOOL_OPTIONS")
         .env_remove("_JAVA_OPTIONS");
@@ -164,7 +168,8 @@ pub fn vanilla(
         let end_z = (z + tile as i32 - 1).min(max_z);
         run.command(
             &format!(
-                "forceload add {} {} {} {}",
+                "execute in minecraft:{} run forceload add {} {} {} {}",
+                square.dimension.name(),
                 x * 16,
                 z * 16,
                 end_x * 16,
@@ -179,7 +184,7 @@ pub fn vanilla(
     let mut pending: Vec<_> = square.positions().collect();
     while !pending.is_empty() {
         run.command("save-all flush", "Saved the game")?;
-        let mut regions = regions(dir);
+        let mut regions = regions(dir, square.dimension);
         let mut remaining = Vec::new();
         for (x, z) in pending {
             check_interrupt()?;
@@ -206,8 +211,12 @@ fn verify_seed(dir: &Path, seed: i64) -> Result<()> {
     Ok(())
 }
 
-pub fn regions(run: &Path) -> RegionStorage {
-    RegionStorage::new(run.join(REGION_DIR), Compression::default(), 16)
+pub fn regions(run: &Path, dimension: Dimension) -> RegionStorage {
+    RegionStorage::new(
+        dimension.folder(run).join("region"),
+        Compression::default(),
+        16,
+    )
 }
 
 pub fn read_chunk(regions: &mut RegionStorage, x: i32, z: i32) -> Result<Option<ChunkData>> {

@@ -17,6 +17,7 @@ use crate::{MC_VERSION, Result};
 #[derive(Serialize)]
 struct Summary<'a> {
     minecraft_version: &'static str,
+    dimension: &'static str,
     seed: i64,
     centre: [i32; 2],
     radius: i32,
@@ -58,6 +59,7 @@ pub fn write(
     } = results;
     let summary = Summary {
         minecraft_version: MC_VERSION,
+        dimension: square.dimension.name(),
         seed,
         centre: [square.x, square.z],
         radius: square.radius,
@@ -81,9 +83,10 @@ pub fn write(
     let [min_x, min_z, max_x, max_z] = summary.bounds;
     let mut md = format!(
         "# World comparison for seed {seed}\n\n\
-        Minecraft {MC_VERSION}, chunks ({min_x}, {min_z}) to ({max_x}, {max_z}) inclusive. \
+        Minecraft {MC_VERSION}, {} chunks ({min_x}, {min_z}) to ({max_x}, {max_z}) inclusive. \
         Generated with a {MARGIN}-chunk margin. Elapsed {elapsed:.1}s after the server build.\n\n\
         Compared {} chunks. Skipped {}.\n\n",
+        square.dimension.name(),
         primary.compared_chunks,
         primary.skipped_chunks.len()
     );

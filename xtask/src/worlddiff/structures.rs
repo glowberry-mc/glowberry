@@ -11,13 +11,12 @@ use patinamc_nbt::{Compound, Tag};
 use serde::Serialize;
 
 use super::{
-    MAX_Y, MIN_Y, Square,
+    Dimension, MAX_Y, MIN_Y, Square,
     compare::{Match, unpack_value},
     generate::{check_interrupt, is_full, read_chunk, regions},
 };
 use crate::Result;
 
-const ENTITY_DIR: &str = "world/dimensions/minecraft/overworld/entities";
 /// How many differences a structure lists in full.
 const EXAMPLES: usize = 12;
 
@@ -201,9 +200,14 @@ fn entities(
 }
 
 pub fn worlds(left: &Path, right: &Path, square: Square) -> Result<Report> {
-    let mut chunks = [regions(left), regions(right)];
-    let mut entity_chunks = [left, right]
-        .map(|run| RegionStorage::new(run.join(ENTITY_DIR), Compression::default(), 16));
+    let mut chunks = [left, right].map(|run| regions(run, Dimension::Overworld));
+    let mut entity_chunks = [left, right].map(|run| {
+        RegionStorage::new(
+            Dimension::Overworld.folder(run).join("entities"),
+            Compression::default(),
+            16,
+        )
+    });
     let mut report = Report::default();
     let mut shared = Vec::new();
     for (x, z) in square.positions() {

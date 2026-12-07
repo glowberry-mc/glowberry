@@ -223,6 +223,9 @@ struct Octave {
 /// with the second copy stretched, so lattice artefacts don't line up.
 #[derive(Clone, Debug)]
     octaves: Box<[Octave]>,
+    /// Whether every first layer is added before any second layer, as the
+    /// Nether's climate noises do, rather than octave by octave.
+    stacked: bool,
 }
 
 /// How much the second layer of each octave is stretched.
@@ -238,10 +241,77 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
 
     /// Noise seeded independently of the world, as used by block state providers.
     pub fn new_legacy(seed: i64, params: &NoiseParams) -> Self {
-        let mut random = Legacy::new(seed);
+        Self::from_legacy(&mut Legacy::new(seed), params)
+    }
+
+    /// As [`Self::new`] in a world on the legacy random source, such as the
+    /// Nether: `random` is the generator its positional random gives the
+    /// noise's name.
+    pub fn from_legacy(random: &mut Legacy, params: &NoiseParams) -> Self {
         Self::build(params, || {
             move |name: &str| Gradient::new(&mut positional.from_name(name))
         })
+    }
+
+    /// The Nether's two climate noises as its noise router samples them.
+    /// They keep the way noise was seeded before octaves had names: each
+    /// stack's layers come off one sequence, from octave zero downwards,
+    /// and an octave the noise doesn't use still takes its share of it.
+    /// The probe's `nnnether` showed two more differences: an octave's
+    /// amplitude is the product of two rounded factors, and the first
+    /// layers are all added before the second.
+    pub fn new_sequential(random: &mut Legacy, params: &NoiseParams) -> Self {
+        /// What one unused layer takes: three offsets and 256 swaps.
+        const LAYER_DRAWS: usize = 262;
+        let modifiers = &params.amplitude_modifiers;
+        let amplitudes: Vec<f32> = {
+            // The same weights as `octave_amplitudes`, split in two: what
+            // the whole noise is scaled by, and each octave's share.
+            const SINGLE: f64 = (5.0 / 6.0) / 0.955_388_882_960_065;
+            let n = modifiers.len() as i32;
+            let weight = |i: usize| modifiers[i] * f64::from(1u32 << (n - 1 - i as i32));
+            let weights: Vec<f64> = (0..modifiers.len()).map(weight).collect();
+            let sum: f64 = weights.iter().sum();
+            let rms = weights.iter().map(|w| w * w).sum::<f64>().sqrt();
+            let full = f64::from((1u32 << n) - 1);
+            let scale = (params.base_amplitude * SINGLE * sum / rms) as f32;
+            weights.iter().map(|w| scale * (w / full) as f32).collect()
+        };
+        let stack = |random: &mut Legacy| {
+            let mut layers: Vec<Option<Gradient>> = vec![None; modifiers.len()];
+            for octave in (params.base_octave.min(0)..=0).rev() {
+                let used = usize::try_from(octave - params.base_octave)
+                    .ok()
+                    .filter(|&i| modifiers.get(i).is_some_and(|&m| m != 0.0));
+                match used {
+                    Some(i) => layers[i] = Some(Gradient::new(random)),
+                    // Octave zero is always made, used or not.
+                    None if octave == 0 => drop(Gradient::new(random)),
+                    None => random.skip(LAYER_DRAWS),
+                }
+            }
+            layers
+        };
+        let first = stack(random);
+        let second = stack(random);
+        let octaves = first
+            .into_iter()
+            .zip(second)
+            .enumerate()
+            .filter_map(|(i, pair)| match pair {
+                (Some(first), Some(second)) => Some(Octave {
+                    frequency: 2f64.powi(params.base_octave + i as i32),
+                    amplitude: amplitudes[i],
+                    first,
+                    second,
+                }),
+                _ => None,
+            })
+            .collect();
+        Self {
+            octaves,
+            stacked: true,
+        }
     }
 
     fn build<G: FnMut(&str) -> Gradient>(
@@ -273,7 +343,10 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
                 second,
             })
             .collect();
-        Self { octaves }
+        Self {
+            octaves,
+            stacked: false,
+        }
     }
 
     pub fn sample(&self, x: f64, y: f64, z: f64) -> f32 {
@@ -295,6 +368,21 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
 
     fn sample_both(&self, [x, y, z]: [f64; 3], [sx, sy, sz]: [f64; 3]) -> f32 {
         let mut total = 0.0f32;
+        if self.stacked {
+            for octave in &self.octaves {
+                let f = octave.frequency;
+                total +=
+                    octave.amplitude * octave.first.sample(wrap(x * f), wrap(y * f), wrap(z * f));
+            }
+            for octave in &self.octaves {
+                let f = octave.frequency;
+                total += octave.amplitude
+                    * octave
+                        .second
+                        .sample(wrap(sx * f), wrap(sy * f), wrap(sz * f));
+            }
+            return total;
+        }
         for octave in &self.octaves {
             let f = octave.frequency;
             let a = octave.first.sample(wrap(x * f), wrap(y * f), wrap(z * f));
@@ -371,5 +459,40 @@ pub(crate) mod tests {
             checked += 1;
         }
         assert!(checked > 2000);
+    }
+
+    /// Every noise as the Nether's legacy random source seeds it by name.
+    /// Its router's two climate noises are seeded another way, which the
+    /// Nether's point test covers.
+    #[test]
+    fn nether_noise_matches_vanilla() {
+        let Some(text) = reference("nether/noise.txt") else {
+            return;
+        };
+        let mut wrong = Vec::new();
+        let mut checked = 0;
+        for line in text.lines() {
+            let (head, expected) = line.split_once(" : ").unwrap();
+            let w: Vec<&str> = head.split(' ').collect();
+            let seed: i64 = w[1].parse().unwrap();
+            let name = w[2];
+            if name.starts_with("minecraft:nether/") {
+                continue;
+            }
+            let noise = cache.entry((seed, name.to_owned())).or_insert_with(|| {
+                let params = params(name.strip_prefix("minecraft:").unwrap());
+                crate::random::WorldRandom::legacy(seed).noise(name, &params)
+            });
+            let coord = |s: &str| f64::from_bits(u64::from_str_radix(s, 16).unwrap());
+            let value = noise.sample(coord(w[3]), coord(w[4]), coord(w[5]));
+            if format!("{:x}", value.to_bits()) != expected {
+                wrong.push(format!("{line} ours {:x}", value.to_bits()));
+            }
+            checked += 1;
+        }
+        assert!(checked > 2000);
+        let names: std::collections::BTreeSet<&str> =
+            wrong.iter().map(|l| l.split(' ').nth(2).unwrap()).collect();
+        assert!(wrong.is_empty(), "{} wrong: {names:?}", wrong.len());
     }
 }

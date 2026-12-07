@@ -46,6 +46,19 @@ time the count doubles. Each slice compares a single block per pixel. Grey in
 a diff map marks a missing or unfinished chunk. The tool caps the combined
 image buffers at 256 MiB.
 
+## The Nether
+
+`--dimension the_nether` compares Nether chunks of the same world instead:
+
+```sh
+cargo xtask worlddiff --dimension the_nether --seed 42 --radius 8 --exact-order
+```
+
+Vanilla force-loads the square in the Nether (or, with `--exact-order`, the
+probe requests the Nether level's chunks), and PatinaMC runs
+`patinamc pregen ... --dimension minecraft:the_nether`. Only the Nether's 256
+blocks of height are counted. `--structures` isn't compared there yet.
+
 ## Structures
 
 With `--structures`, both worlds generate with structures and the report

@@ -10,7 +10,7 @@ use patinamc_anvil::{
 use serde::Serialize;
 
 use super::{
-    MAX_Y, MIN_Y, Square,
+    Dimension, MAX_Y, MIN_Y, Square,
     generate::{check_interrupt, is_full, read_chunk, regions},
     map::{Maps, colour},
 };
@@ -267,7 +267,11 @@ struct Chunk<'a> {
 }
 
 impl<'a> Chunk<'a> {
-    fn decode(chunk: &'a ChunkData, registry: &mut Registry) -> Result<Self> {
+    fn decode(
+        chunk: &'a ChunkData,
+        registry: &mut Registry,
+        heights: &std::ops::RangeInclusive<i32>,
+    ) -> Result<Self> {
         let air = registry.state("minecraft:air", None);
         let mut decoded = Self {
             blocks: vec![air; COLUMNS * HEIGHT],
@@ -302,7 +306,11 @@ impl<'a> Chunk<'a> {
                 )?;
             }
         }
-        if decoded.biomes.contains(&"") {
+        let cells = decoded.biomes.iter().enumerate();
+        let missing = |(index, biome): (usize, &&str)| {
+            biome.is_empty() && heights.contains(&(MIN_Y + (index / 16) as i32 * 4))
+        };
+        if cells.into_iter().any(missing) {
             return Err(format!("chunk {},{} is missing a biome section", chunk.x, chunk.z).into());
         }
         Ok(decoded)
@@ -335,6 +343,7 @@ pub fn unpack_value(words: &[i64], bits: usize, index: usize) -> u16 {
 
 #[derive(Default)]
 struct Comparison {
+    dimension: Dimension,
     report: Report,
     registry: Registry,
     confusion: HashMap<(usize, usize), u64>,
@@ -343,12 +352,17 @@ struct Comparison {
 
 impl Comparison {
     fn chunk(&mut self, sides: [&ChunkData; 2], maps: Option<&mut Maps>) -> Result<()> {
-        let left = Chunk::decode(sides[0], &mut self.registry)?;
-        let right = Chunk::decode(sides[1], &mut self.registry)?;
+        let heights = self.dimension.heights();
+        let left = Chunk::decode(sides[0], &mut self.registry, &heights)?;
+        let right = Chunk::decode(sides[1], &mut self.registry, &heights)?;
         let (x, z) = (sides[0].x, sides[0].z);
 
-        for (&a, &b) in left.biomes.iter().zip(&right.biomes) {
-            self.report.biomes.record(a != b);
+        // Only the heights the dimension has are counted.
+        let cells = left.biomes.iter().zip(&right.biomes).enumerate();
+        for (index, (&a, &b)) in cells {
+            if heights.contains(&(MIN_Y + (index / 16) as i32 * 4)) {
+                self.report.biomes.record(a != b);
+            }
         }
         for name in HEIGHTMAPS {
             compare_heights(sides, name, self.report.heightmaps.entry(name).or_default())?;
@@ -373,6 +387,9 @@ impl Comparison {
             .enumerate()
         {
             let y = MIN_Y + iy as i32;
+            if !heights.contains(&y) {
+                continue;
+            }
             let band = self.report.by_y.entry(y.div_euclid(16) * 16).or_default();
             let sea = &mut by_sea[usize::from(y >= SEA_LEVEL)];
             for (col, (&a, &b)) in a.iter().zip(b).enumerate() {
@@ -415,7 +432,7 @@ impl Comparison {
         for (name, tally) in ["below_63", "at_or_above_63"].into_iter().zip(by_sea) {
             merge(self.report.by_sea_level.entry(name).or_default(), tally);
         }
-        self.report.blocks.total += left.blocks.len() as u64;
+        self.report.blocks.total += (heights.count() * COLUMNS) as u64;
         self.report.blocks.mismatches += chunk_diff;
         self.report.compared_chunks += 1;
         self.report.worst_chunks.push(ChunkDiff {
@@ -534,8 +551,11 @@ pub fn worlds(
     square: Square,
     pictures: Option<(&Path, &[i32])>,
 ) -> Result<Report> {
-    let [mut left, mut right] = [regions(left), regions(right)];
-    let mut compared = Comparison::default();
+    let [mut left, mut right] = [left, right].map(|run| regions(run, square.dimension));
+    let mut compared = Comparison {
+        dimension: square.dimension,
+        ..Comparison::default()
+    };
     let mut maps = pictures.map(|(_, slices)| Maps::new(square, slices));
     for (x, z) in square.positions() {
         check_interrupt()?;

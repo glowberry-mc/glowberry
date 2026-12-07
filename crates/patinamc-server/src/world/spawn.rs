@@ -92,7 +92,10 @@ pub fn find(generator: &Generator) -> [i32; 3] {
     let [x, z] = search(generator);
     let (chunk_x, chunk_z) = (x >> 4, z >> 4);
     let mut scratch = Scratch::default();
-    let mut generate = |cx, cz| generation::convert(&generator.generate_with(&mut scratch, cx, cz));
+    let mut generate = |cx, cz| {
+        let generated = generator.generate_with(&mut scratch, cx, cz);
+        generation::convert(&generated, patinamc_light::Height::OVERWORLD)
+    };
     for [dx, dz] in spiral() {
         let (cx, cz) = (chunk_x + dx, chunk_z + dz);
         if let Some([local_x, y, local_z]) = column(&generate(cx, cz)) {

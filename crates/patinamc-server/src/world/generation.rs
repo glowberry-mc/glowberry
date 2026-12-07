@@ -42,6 +42,7 @@ use patinamc_features::{
     random::FeatureRandom,
     value::OVERWORLD,
 };
+use patinamc_light::Height;
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::packets::block::BlockPos;
 use patinamc_structures::{Bounds, LevelRandoms, Start, Structures};
@@ -360,7 +361,7 @@ impl Overworld {
                     .carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain);
             },
         );
-        let mut chunk = convert(&generated);
+        let mut chunk = convert(&generated, Height::OVERWORLD);
         chunk.freeze_worldgen_heightmaps();
         chunk.generation.as_mut().unwrap().post_processing = generated
             .fluid_updates
@@ -458,7 +459,7 @@ impl Staged for Overworld {
 
 /// Vanilla's Nether for one seed.
 pub struct Nether {
-    seed: i64,
+    pub generator: patinamc_terrain::Nether,
     structures: bool,
     peaceful: AtomicBool,
 }
@@ -466,7 +467,7 @@ pub struct Nether {
 impl Nether {
     pub fn new(seed: i64) -> Self {
         Self {
-            seed,
+            generator: patinamc_terrain::Nether::new(seed),
             structures: true,
             peaceful: AtomicBool::new(false),
         }
@@ -481,30 +482,16 @@ impl Nether {
 }
 
 impl Staged for Nether {
-    fn terrain(&self, _: &mut Scratch, _: ChunkPos) -> Chunk {
-        // A stand-in until the terrain crate generates the Nether: a floor
-        // of netherrack between bedrock.
-        let _ = (self.seed, self.structures);
-        let mut chunk = Chunk::empty_in(Dimension::Nether.height());
-        let biome = patinamc_data::SyncedRegistry::get("minecraft:worldgen/biome")
-            .and_then(|registry| registry.id_of("minecraft:nether_wastes"))
-            .expect("vanilla has nether wastes");
-        chunk.fill_biome(biome as u16);
-        for x in 0..16 {
-            for z in 0..16 {
-                chunk.set_block(x, 0, z, block::BEDROCK);
-                for y in 1..32 {
-                    chunk.set_block(x, y, z, block::NETHERRACK);
-                }
-                chunk.set_block(x, 127, z, block::BEDROCK);
-            }
-        }
-        chunk.dirty = true;
+    fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
+        let generated = self.generator.generate(pos.x, pos.z);
+        let mut chunk = convert(&generated, Dimension::Nether.height());
         chunk.freeze_worldgen_heightmaps();
         chunk
     }
 
-    fn begin_structures(&self, _: ChunkPos, _: &mut Chunk) {}
+    fn begin_structures(&self, _: ChunkPos, _: &mut Chunk) {
+        let _ = self.structures;
+    }
 
     fn decorate(
         &self,
@@ -798,8 +785,8 @@ fn work(generator: &dyn Staged, jobs: &JobQueue, done: &Sender<Request>) {
 
 /// Packs a generated chunk into the server's storage. It is new, so it
 /// needs saving.
-pub fn convert(generated: &patinamc_terrain::Chunk) -> Chunk {
-    let mut chunk = Chunk::empty();
+pub fn convert(generated: &patinamc_terrain::Chunk, height: Height) -> Chunk {
+    let mut chunk = Chunk::empty_in(height);
     chunk.sections = generated
         .sections
         .iter()

@@ -53,6 +53,13 @@ impl Column<'_> {
         self.eval_span(id, 0, out, &[true; LEN], buffers);
     }
 
+    /// As [`Self::eval`] for the blocks from `bottom` up only, for a
+    /// generator that fills less than the overworld's height.
+    pub fn eval_from(&self, id: NodeId, bottom: i32, out: &mut [f32], buffers: &mut Buffers) {
+        let start = (bottom - MIN_Y) as usize;
+        self.eval_span(id, start, out, &[true; LEN][..out.len()], buffers);
+    }
+
     /// Fills the slice starting `start` blocks above the world's bottom.
     /// A branch visits only the span from its first wanted block to its last.
     fn eval_span(

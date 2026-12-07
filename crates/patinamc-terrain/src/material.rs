@@ -10,7 +10,6 @@ use serde_json::{Map, Value};
 
 use crate::{
     density::{Builder, Graph, Memo, Mode, NodeId},
-    generator::{HEIGHT, MIN_Y},
 };
 
 /// A block state id.
@@ -83,6 +82,10 @@ pub struct RuleBuilder<'a, 'b> {
     pub conditions: &'a Map<String, Value>,
     pub density: &'a mut Builder<'b>,
     /// The world's positional random, for named randoms.
+    /// The lowest block the generator fills and how many it fills, which
+    /// vertical anchors count from.
+    pub min_y: i32,
+    pub height: i32,
 }
 
 fn state(name: &str) -> Result<State, String> {
@@ -91,20 +94,20 @@ fn state(name: &str) -> Result<State, String> {
         .ok_or_else(|| format!("unknown block {name}"))
 }
 
-/// A vertical anchor as an absolute y.
-fn anchor(json: &Value) -> Result<i32, String> {
-    let o = json.as_object().ok_or("anchor not an object")?;
-    let (kind, v) = o.iter().next().ok_or("empty anchor")?;
-    let v = v.as_i64().ok_or("anchor not a number")? as i32;
-    match kind.as_str() {
-        "absolute" => Ok(v),
-        "above_bottom" => Ok(MIN_Y + v),
-        "below_top" => Ok(MIN_Y + HEIGHT - 1 - v),
-        _ => Err(format!("unknown anchor {kind}")),
-    }
-}
-
 impl RuleBuilder<'_, '_> {
+    /// A vertical anchor as an absolute y.
+    fn anchor(&self, json: &Value) -> Result<i32, String> {
+        let o = json.as_object().ok_or("anchor not an object")?;
+        let (kind, v) = o.iter().next().ok_or("empty anchor")?;
+        let v = v.as_i64().ok_or("anchor not a number")? as i32;
+        match kind.as_str() {
+            "absolute" => Ok(v),
+            "above_bottom" => Ok(self.min_y + v),
+            "below_top" => Ok(self.min_y + self.height - 1 - v),
+            _ => Err(format!("unknown anchor {kind}")),
+        }
+    }
+
     pub fn rule(&mut self, json: &Value) -> Result<Rule, String> {
         if let Value::String(name) = json {
             let json = self
@@ -201,12 +204,11 @@ impl RuleBuilder<'_, '_> {
             "vertical_gradient" => Condition::Gradient {
                 random: self
                     .random
-                    .from_name(field("random_name")?.as_str().ok_or("random_name")?)
-                true_at: anchor(field("true_at_and_below")?)?,
-                false_at: anchor(field("false_at_and_above")?)?,
+                true_at: self.anchor(field("true_at_and_below")?)?,
+                false_at: self.anchor(field("false_at_and_above")?)?,
             },
             "y_above" => Condition::YAbove {
-                anchor: anchor(field("anchor")?)?,
+                anchor: self.anchor(field("anchor")?)?,
                 depth_multiplier: int("surface_depth_multiplier")?,
                 add_stone_depth: flag("add_stone_depth"),
             },
@@ -408,7 +410,7 @@ impl Condition {
                     return false;
                 }
                 let chance = f64::from(false_at - h.y) / f64::from(false_at - true_at);
-                f64::from(random.at(c.x, h.y, c.z).next_float()) < chance
+                f64::from(random.float_at(c.x, h.y, c.z)) < chance
             }
             Condition::YAbove {
                 anchor,

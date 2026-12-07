@@ -1,7 +1,7 @@
-//! Gathers the overworld's worldgen definitions from the data generator's
-//! output (see `cargo xtask datagen`) into one minified JSON blob, and the
-//! biome parameter list into a static table, so nothing is read from disk at
-//! run time.
+//! Gathers the overworld's and the Nether's worldgen definitions from the
+//! data generator's output (see `cargo xtask datagen`) into one minified JSON
+//! blob, and their biome parameter lists into static tables, so nothing is
+//! read from disk at run time.
 
 use std::{
     collections::BTreeMap,
@@ -35,6 +35,10 @@ fn main() {
         "noise_settings".into(),
         read(&worldgen.join("noise_settings/overworld.json")),
     );
+    blob.insert(
+        "nether_noise_settings".into(),
+        read(&worldgen.join("noise_settings/nether.json")),
+    );
     // Only what the surface rules ask of a biome.
     let biomes = registry(&worldgen.join("biome"))
         .into_iter()
@@ -57,6 +61,10 @@ fn main() {
         &data_dir.join("reports/biome_parameters/minecraft/overworld.json"),
         &out.join("biome_parameters.rs"),
     );
+    biome_parameters(
+        &data_dir.join("reports/biome_parameters/minecraft/nether.json"),
+        &out.join("nether_biome_parameters.rs"),
+    );
 }
 
 fn read(path: &Path) -> Value {
@@ -69,15 +77,15 @@ fn read(path: &Path) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
-/// Every JSON file under `dir`, keyed by its id. Nether and End definitions
-/// are left out; nothing here generates them yet.
+/// Every JSON file under `dir`, keyed by its id. End definitions are left
+/// out; nothing here generates them yet.
 fn registry(dir: &Path) -> Map<String, Value> {
     fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Value>) {
         for entry in fs::read_dir(dir).unwrap().map(Result::unwrap) {
             let path = entry.path();
             let name = entry.file_name().into_string().unwrap();
             if path.is_dir() {
-                if name == "nether" || name == "end" {
+                if name == "end" {
                     continue;
                 }
                 walk(&path, &format!("{prefix}{name}/"), out);
@@ -132,7 +140,7 @@ fn biome_parameters(path: &Path, out: &Path) {
     }
     let names: Vec<String> = names.iter().map(|n| format!("{n:?}")).collect();
     let code = format!(
-        "/// Biome names the parameter table refers to.\npub static NAMES: &[&str] = &[{}];\n/// The overworld's parameter list.\npub static ENTRIES: &[[i16; 14]] = &[\n{rows}];\n",
+        "/// Biome names the parameter table refers to.\npub static NAMES: &[&str] = &[{}];\n/// The dimension's parameter list.\npub static ENTRIES: &[[i16; 14]] = &[\n{rows}];\n",
         names.join(", ")
     );
     fs::write(out, code).unwrap();

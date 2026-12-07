@@ -8,12 +8,22 @@ use std::{
     time::Duration,
 };
 
-use super::{ChunkPos, Loaded, World, entity_storage::EntityWrite, pipeline::around, storage};
+use super::{
+    ChunkPos, Dimension, Loaded, World, entity_storage::EntityWrite, pipeline::around, storage,
+};
 use crate::config::Config;
 
 pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), String> {
-    let args: Vec<_> = args.collect();
-    let usage = "usage: patinamc pregen <min-x> <min-z> <max-x> <max-z> [--reverse | --decoration-order FILE]";
+    let mut args: Vec<_> = args.collect();
+    let usage = "usage: patinamc pregen <min-x> <min-z> <max-x> <max-z> [--reverse | --decoration-order FILE] [--dimension ID]";
+    let dimension = match args.iter().position(|arg| arg == "--dimension") {
+        Some(index) if index + 1 < args.len() => {
+            let id: Vec<_> = args.drain(index..index + 2).collect();
+            Dimension::from_id(&id[1]).ok_or_else(|| format!("unknown dimension {}", id[1]))?
+        }
+        Some(_) => return Err(usage.into()),
+        None => Dimension::Overworld,
+    };
     let (coords, reverse, order) = match args.as_slice() {
         [coords @ .., flag, file] if coords.len() == 4 && flag == "--decoration-order" => {
             (coords, false, Some(Path::new(file)))
@@ -41,9 +51,25 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
     fs::create_dir(&config.world)
         .map_err(|e| format!("creating fresh world {}: {e}", config.world.display()))?;
     let mut world = World::open(config)?;
+    // The overworld keeps the level's files, so it stays open and stops last.
+    let mut overworld = None;
+    if dimension != Dimension::Overworld {
+        let mut other = world.open_dimension(dimension);
+        world.hand_over(&mut other);
+        overworld = Some(std::mem::replace(&mut world, other));
+    }
+    let shutdown = |mut world: World| {
+        if let Some(mut overworld) = overworld {
+            world.hand_over(&mut overworld);
+            world.shutdown();
+            overworld.shutdown();
+        } else {
+            world.shutdown();
+        }
+    };
     if let Some(order) = order {
         generate_in_order(&mut world, positions, order)?;
-        world.shutdown();
+        shutdown(world);
         return Ok(());
     }
     if reverse {
@@ -67,7 +93,7 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         thread::sleep(Duration::from_millis(10));
     }
     let failed = world.failed.len();
-    world.shutdown();
+    shutdown(world);
     if failed > 0 {
         return Err(format!("could not load {failed} chunks"));
     }

@@ -78,20 +78,39 @@ public final class Harness {
    static PalettedContainerFactory containerFactory;
    static List<String> biomeNames = new ArrayList<>();
    static Map<Holder<Biome>, Integer> biomeIds = new HashMap<>();
-   static final LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(-64, 384);
+   static LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(-64, 384);
+   /** Set by a leading "nether" argument: the Nether's settings, biomes and heights, written to nether/. */
+   static boolean nether;
+   /** The dimension's lowest block and height, and the part of it the noise fills. */
+   static int minY = -64, levelHeight = 384, noiseMinY = -64, noiseHeight = 384;
    static Method doCreateBiomes;
    static Method doFill;
 
    static final long[] SEEDS = {0L, 1L, -1L, 42L, 1234567890123456789L, -4172144997902289642L, 8091867987493326313L};
 
-   public static void main(final String[] args) throws Exception {
+   public static void main(final String[] input) throws Exception {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
+      String[] args = input;
+      if (args.length > 1 && args[1].equals("nether")) {
+         nether = true;
+         minY = 0;
+         levelHeight = 256;
+         noiseMinY = 0;
+         noiseHeight = 128;
+         HEIGHT = LevelHeightAccessor.create(minY, levelHeight);
+         List<String> rest = new ArrayList<>(List.of(input));
+         rest.remove(1);
+         rest.set(0, Path.of(input[0]).resolve("nether").toString());
+         args = rest.toArray(String[]::new);
+      }
       registries = VanillaRegistries.createWorldLookup();
       noises = registries.lookupOrThrow(Registries.NOISE);
-      settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+      settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+         .getOrThrow(nether ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);
       MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
-         registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)
+         registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+            .getOrThrow(nether ? MultiNoiseBiomeSourceParameterLists.NETHER : MultiNoiseBiomeSourceParameterLists.OVERWORLD)
       );
       generator = new NoiseBasedChunkGenerator(biomeSource, settings);
 
@@ -123,6 +142,13 @@ public final class Harness {
       String what = args.length > 1 ? args[1] : "all";
       switch (what) {
          case "all" -> {
+            if (nether) {
+               noise(out);
+               density(out);
+               volumes(out);
+               chunks(out, pickChunks());
+               break;
+            }
             random(out);
             noise(out);
             temperature(out);
@@ -170,7 +196,16 @@ public final class Harness {
       return RandomState.create(noises, seed, settings.value());
    }
 
-   static DensityFunction function(final String name) {
+   /** A registered function by id, or one of the noise router's own as "router:final_density". */
+   static DensityFunction function(final String name) throws Exception {
+      if (name.startsWith("router:")) {
+         Object router = settings.value().noiseRouter();
+         String wanted = name.substring(7).replace("_", "");
+         for (java.lang.reflect.RecordComponent part : router.getClass().getRecordComponents()) {
+            if (part.getName().equalsIgnoreCase(wanted)) return (DensityFunction)part.getAccessor().invoke(router);
+         }
+         throw new IllegalArgumentException(name);
+      }
       HolderLookup.RegistryLookup<DensityFunction> functions = registries.lookupOrThrow(Registries.DENSITY_FUNCTION);
       return functions.getOrThrow(ResourceKey.create(Registries.DENSITY_FUNCTION, Identifier.parse(name))).value();
    }
@@ -286,7 +321,7 @@ public final class Harness {
             keys.sort(Comparator.comparing(k -> k.identifier().toString()));
             for (ResourceKey<NormalNoise> key : keys) {
                String name = key.identifier().toString();
-               if (name.contains("nether/")) continue;
+               if (!nether && name.contains("nether/")) continue;
                Noise n = state.getOrCreateNoise(key);
                for (double[] p : NOISE_POINTS) {
                   w.println("noise " + seed + " " + name + " " + hex(p[0]) + " " + hex(p[1]) + " " + hex(p[2]) + " : " + hex(n.get(p[0], p[1], p[2])));
@@ -298,7 +333,7 @@ public final class Harness {
 
    // --------------------------------------------------------------- density
 
-   static void density(final Path out) throws IOException {
+   static void density(final Path out) throws Exception {
       HolderLookup.RegistryLookup<DensityFunction> functions = registries.lookupOrThrow(Registries.DENSITY_FUNCTION);
       List<Holder.Reference<DensityFunction>> list = new ArrayList<>(functions.listElements().toList());
       list.sort(Comparator.comparing(h -> h.key().identifier().toString()));
@@ -309,21 +344,27 @@ public final class Harness {
             List<int[]> points = new ArrayList<>();
             points.add(new int[]{0, 0, 0});
             points.add(new int[]{0, 64, 0});
-            points.add(new int[]{-1, -64, -1});
-            points.add(new int[]{15, 319, 15});
+            points.add(new int[]{-1, minY, -1});
+            points.add(new int[]{15, minY + levelHeight - 1, 15});
             points.add(new int[]{29999000, 70, -29999000});
-            points.add(new int[]{-29999984, -30, 29999984});
+            points.add(new int[]{-29999984, minY + 34, 29999984});
             for (int i = 0; i < 40; i++) {
                int range = i < 20 ? 2000 : 2000000;
-               points.add(new int[]{pick.nextInt(range * 2) - range, pick.nextInt(384) - 64, pick.nextInt(range * 2) - range});
+               points.add(new int[]{pick.nextInt(range * 2) - range, pick.nextInt(levelHeight) + minY, pick.nextInt(range * 2) - range});
             }
+            Map<String, DensityFunction> wanted = new LinkedHashMap<>();
             for (Holder.Reference<DensityFunction> holder : list) {
                String name = holder.key().identifier().toString();
-               boolean wanted = name.startsWith("minecraft:overworld/") || !name.substring(10).contains("/");
-               if (!wanted) continue;
+               boolean own = nether ? name.startsWith("minecraft:nether/") : name.startsWith("minecraft:overworld/");
+               if (own || !name.substring(10).contains("/")) wanted.put(name, holder.value());
+            }
+            if (nether) {
+               for (String name : new String[]{"router:final_density", "router:temperature", "router:vegetation"}) wanted.put(name, function(name));
+            }
+            for (Map.Entry<String, DensityFunction> entry : wanted.entrySet()) {
                for (int[] p : points) {
-                  float v = state.sampleBlockValueUncached(holder.value(), p[0], p[1], p[2]);
-                  w.println("density " + seed + " " + name + " " + p[0] + " " + p[1] + " " + p[2] + " : " + hex(v));
+                  float v = state.sampleBlockValueUncached(entry.getValue(), p[0], p[1], p[2]);
+                  w.println("density " + seed + " " + entry.getKey() + " " + p[0] + " " + p[1] + " " + p[2] + " : " + hex(v));
                }
             }
          }
@@ -331,8 +372,8 @@ public final class Harness {
    }
 
    /** Whole-chunk volume samples of the router's functions, through a fresh caching context each. */
-   static void volumes(final Path out) throws IOException {
-      String[] names = {
+   static void volumes(final Path out) throws Exception {
+      String[] names = nether ? new String[]{"router:final_density", "minecraft:nether/base_3d_noise"} : new String[]{
          "minecraft:overworld/final_density", "minecraft:overworld/depth", "minecraft:overworld/sloped_cheese", "minecraft:overworld/caves/entrances",
          "minecraft:overworld/preliminary_surface_level", "minecraft:overworld/chunk_surface_level", "minecraft:overworld/ore_vein/copper_density"
       };
@@ -342,7 +383,7 @@ public final class Harness {
          for (long[] spot : spots) {
             RandomState state = randomState(spot[0]);
             for (String name : names) {
-               DensityVolume volume = new DensityVolume(16, 384, 16, (int)spot[1] * 16, -64, (int)spot[2] * 16);
+               DensityVolume volume = new DensityVolume(16, noiseHeight, 16, (int)spot[1] * 16, noiseMinY, (int)spot[2] * 16);
                DensitySampler.Bound bound = state.samplersWithContext(SamplerContext.builder().enableCaches().build()).get(function(name));
                String file = "volume_" + n++ + ".bin";
                try (ScopedDensityBuffer buffer = bound.sampleVolume(volume);
@@ -360,6 +401,8 @@ public final class Harness {
    record Pick(long seed, int x, int z, String tag) {
    }
 
+   static final String[] NETHER_WANTED = {"nether_wastes", "soul_sand_valley", "crimson_forest", "warped_forest", "basalt_deltas"};
+
    static final String[] WANTED = {
       "ocean", "deep_ocean", "warm_ocean", "frozen_ocean", "deep_frozen_ocean", "cold_ocean", "lukewarm_ocean", "badlands", "eroded_badlands",
       "wooded_badlands", "frozen_peaks", "jagged_peaks", "stony_peaks", "snowy_slopes", "grove", "meadow", "swamp", "mangrove_swamp", "desert",
@@ -373,14 +416,14 @@ public final class Harness {
       RandomState state = randomState(seed);
       BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(state);
       Map<String, Pick> found = new LinkedHashMap<>();
-      Set<String> want = new HashSet<>(List.of(WANTED));
+      Set<String> want = new HashSet<>(List.of(nether ? NETHER_WANTED : WANTED));
       outer:
       for (int radius = 0; radius <= 160; radius++) {
          for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
                if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
                int cx = dx * 6, cz = dz * 6;
-               for (int qy : new int[]{QuartPos.fromBlock(70), QuartPos.fromBlock(-30), QuartPos.fromBlock(120)}) {
+               for (int qy : new int[]{QuartPos.fromBlock(70), QuartPos.fromBlock(nether ? 20 : -30), QuartPos.fromBlock(120)}) {
                   Holder<Biome> biome = resolver.getNoiseBiome(QuartPos.fromBlock(cx * 16 + 8), qy, QuartPos.fromBlock(cz * 16 + 8));
                   String name = biome.unwrapKey().orElseThrow().identifier().getPath();
                   if (want.contains(name) && !found.containsKey(name)) {
@@ -444,7 +487,7 @@ public final class Harness {
    static void writeBlocks(final DataOutputStream d, final ProtoChunk chunk) throws IOException {
       BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
       ChunkPos chunkPos = chunk.getPos();
-      for (int y = -64; y < 320; y++) {
+      for (int y = minY; y < minY + levelHeight; y++) {
          for (int z = 0; z < 16; z++) {
             for (int x = 0; x < 16; x++) {
                BlockState blockState = chunk.getBlockState(pos.set(chunkPos.getMinBlockX() + x, y, chunkPos.getMinBlockZ() + z));
@@ -472,7 +515,7 @@ public final class Harness {
             String file = "chunk_" + pick.seed() + "_" + pick.x() + "_" + pick.z() + ".bin";
             try (DataOutputStream d = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(out.resolve(file).toFile())))) {
                // Biomes: per section, 64 quart cells in y, z, x order.
-               for (int qy = -16; qy < 80; qy++) {
+               for (int qy = minY >> 2; qy < (minY + levelHeight) >> 2; qy++) {
                   for (int qz = 0; qz < 4; qz++) {
                      for (int qx = 0; qx < 4; qx++) {
                         d.writeShort(biomeIds.get(chunk.getNoiseBiome(qx, qy, qz)));
@@ -486,7 +529,7 @@ public final class Harness {
                for (ProtoChunk c : region.values()) c.collectBiomesInPalette(possibleBiomes);
 
                Aquifer.FluidPicker fluidPicker = fluidPicker();
-               DensityVolume volume = new DensityVolume(16, 384, 16, chunk.getPos().getMinBlockX(), -64, chunk.getPos().getMinBlockZ());
+               DensityVolume volume = new DensityVolume(16, noiseHeight, 16, chunk.getPos().getMinBlockX(), noiseMinY, chunk.getPos().getMinBlockZ());
                try (NoiseChunk noiseChunk = new NoiseChunk(state, null, settings.value(), fluidPicker, Blender.empty(), volume)) {
                   doFill.invoke(generator, noiseChunk, chunk);
                   writeBlocks(d, chunk);

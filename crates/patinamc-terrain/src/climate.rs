@@ -32,6 +32,11 @@ mod table {
     include!(concat!(env!("OUT_DIR"), "/biome_parameters.rs"));
 }
 
+/// The Nether's parameter list: five biomes over temperature and humidity.
+pub mod nether {
+    include!(concat!(env!("OUT_DIR"), "/nether_biome_parameters.rs"));
+}
+
 pub use table::NAMES;
 
 /// A climate sample: temperature, humidity, continentalness, erosion,
@@ -123,9 +128,10 @@ struct Ties {
     tied: bool,
 }
 
-/// The overworld's biome search, built once and shared.
+/// A dimension's biome search, built once and shared.
 pub struct BiomeSearch {
     nodes: Box<[Node]>,
+    entries: &'static [[i16; 14]],
 }
 
 /// A node while building, before the tree is laid out flat.
@@ -135,13 +141,20 @@ enum Built {
 }
 
 impl BiomeSearch {
+    /// The overworld's.
     pub fn get() -> &'static Self {
         static SEARCH: OnceLock<BiomeSearch> = OnceLock::new();
-        SEARCH.get_or_init(Self::build)
+        SEARCH.get_or_init(|| Self::build(table::ENTRIES))
     }
 
-    fn build() -> Self {
-        let entries: Vec<Bounds> = table::ENTRIES.iter().map(Bounds::of).collect();
+    /// The Nether's. Its entries index [`nether::NAMES`].
+    pub fn nether() -> &'static Self {
+        static SEARCH: OnceLock<BiomeSearch> = OnceLock::new();
+        SEARCH.get_or_init(|| Self::build(nether::ENTRIES))
+    }
+
+    fn build(table: &'static [[i16; 14]]) -> Self {
+        let entries: Vec<Bounds> = table.iter().map(Bounds::of).collect();
         let all: Vec<u16> = (0..entries.len() as u16).collect();
         let root = Self::group(&entries, all);
         // Lay the tree out breadth first so each node's children are adjacent.
@@ -170,7 +183,13 @@ impl BiomeSearch {
         }
         Self {
             nodes: nodes.into(),
+            entries: table,
         }
+    }
+
+    /// The index into the list's names of an entry's biome.
+    pub fn entry_biome(&self, entry: u16) -> usize {
+        self.entries[usize::from(entry)][13] as usize
     }
 
     fn bounds_of(entries: &[Bounds], built: &Built) -> Bounds {
@@ -226,7 +245,7 @@ impl BiomeSearch {
         target[..6].copy_from_slice(climate);
         let mut best = match *last {
             Some(e) => {
-                let b = Bounds::of(&table::ENTRIES[usize::from(e)]);
+                let b = Bounds::of(&self.entries[usize::from(e)]);
                 (b.distance(&target), e)
             }
             None => (i64::MAX, 0),
@@ -263,7 +282,7 @@ impl BiomeSearch {
     /// `hint` is any entry, ideally a near one: it only bounds the search.
         let mut target = [0; DIMENSIONS];
         target[..6].copy_from_slice(climate);
-        let bound = Bounds::of(&table::ENTRIES[usize::from(hint)]).distance(&target);
+        let bound = Bounds::of(&self.entries[usize::from(hint)]).distance(&target);
         let mut best = Ties {
             distance: bound,
             entry: None,
@@ -309,7 +328,7 @@ impl BiomeSearch {
 
     /// The index into [`NAMES`] of the biome for a climate. See
     /// [`Self::nearest_entry`] for `last`.
-        table::ENTRIES[self.nearest_entry(climate, last)][13] as usize
+        self.entries[self.nearest_entry(climate, last)][13] as usize
     }
 }
 

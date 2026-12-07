@@ -25,15 +25,24 @@ pub struct ReferenceChunk {
     values: Vec<u16>,
     /// Biome names in the order the file numbers them.
     pub biome_names: std::rc::Rc<Vec<String>>,
+    /// The dimension's lowest block and its height.
+    min_y: i32,
+    height: usize,
 }
 
 impl ReferenceChunk {
-    const BIOMES: usize = 96 * 16;
-    const BLOCKS: usize = 384 * 256;
-
-    /// Every reference chunk, or none when there are no dumps.
+    /// Every overworld reference chunk, or none when there are no dumps.
     pub fn all() -> Vec<Self> {
-        let Some(dir) = reference_dir() else {
+        Self::read("", -64, 384)
+    }
+
+    /// The Nether's, from the harness's `nether` mode.
+    pub fn nether() -> Vec<Self> {
+        Self::read("nether", 0, 256)
+    }
+
+    fn read(folder: &str, min_y: i32, height: usize) -> Vec<Self> {
+        let Some(dir) = reference_dir().map(|dir| dir.join(folder)) else {
             eprintln!("PATINAMC_WORLDGEN_REF unset: no reference chunks");
             return Vec::new();
         };
@@ -64,6 +73,8 @@ impl ReferenceChunk {
                         .map(|b| u16::from_be_bytes(*b))
                         .collect(),
                     biome_names: names.clone(),
+                    min_y,
+                    height,
                 }
             })
             .collect()
@@ -76,11 +87,12 @@ impl ReferenceChunk {
 
     /// The block state after terrain filling, before the surface.
     pub fn filled(&self, x: usize, y: i32, z: usize) -> u16 {
-        self.values[Self::BIOMES + ((y + 64) as usize * 16 + z) * 16 + x]
+        self.values[self.height * 4 + ((y - self.min_y) as usize * 16 + z) * 16 + x]
     }
 
     /// The block state after the surface (material) rules.
     pub fn surface(&self, x: usize, y: i32, z: usize) -> u16 {
-        self.values[Self::BIOMES + Self::BLOCKS + 256 + ((y + 64) as usize * 16 + z) * 16 + x]
+        let blocks = self.height * 256;
+        self.values[self.height * 4 + blocks + 256 + ((y - self.min_y) as usize * 16 + z) * 16 + x]
     }
 }

@@ -10,6 +10,8 @@ import jdk.jfr.consumer.RecordingFile;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.Services;
 import net.minecraft.server.WorldLoader;
@@ -41,7 +43,8 @@ public final class WorldDiffProbe {
    public static void main(String[] args) {
       try {
          run(Integer.parseInt(args[0]), Integer.parseInt(args[1]),
-            Integer.parseInt(args[2]), Integer.parseInt(args[3]));
+            Integer.parseInt(args[2]), Integer.parseInt(args[3]),
+            args.length > 4 ? args[4] : "overworld");
       } catch (Exception error) {
          error.printStackTrace();
          System.exit(1);
@@ -50,7 +53,7 @@ public final class WorldDiffProbe {
       System.exit(0);
    }
 
-   private static void run(int minX, int minZ, int maxX, int maxZ) throws Exception {
+   private static void run(int minX, int minZ, int maxX, int maxZ, String dimension) throws Exception {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
       var settings = new DedicatedServerSettings(Path.of("server.properties"));
@@ -64,7 +67,8 @@ public final class WorldDiffProbe {
          var server = new OfflineServer(storage, packs, loadWorld(packs, settings), settings);
          try {
             server.open(storage);
-            var level = server.overworld();
+            var level = server.getLevel(ResourceKey.create(Registries.DIMENSION,
+               Identifier.withDefaultNamespace(dimension)));
             var chunks = level.getChunkSource();
             for (int z = minZ - 1; z <= maxZ + 1; z++) {
                for (int x = minX - 1; x <= maxX + 1; x++) {

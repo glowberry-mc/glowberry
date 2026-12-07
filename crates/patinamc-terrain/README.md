@@ -81,6 +81,29 @@ What keeps it quick without changing a single value:
   quart cell share the answer when its eight corners agree. Neighbouring
   chunks' tied cells start their search from a nearby known answer.
 
+## The Nether
+
+`Nether::new(seed).generate(chunk_x, chunk_z)` gives a Nether chunk up to
+the surface: 16 sections from y 0, with the five biomes, the caverns, the
+lava sea and each biome's floors and ceilings. It is the same machinery
+reading the Nether's own noise settings, with what the harness showed to
+differ:
+
+- The Nether keeps the legacy random source. Noises looked up by name are
+  seeded from the name's hash; the router's two climate noises take their
+  octaves in sequence from the world seed, and sum one stack of octaves
+  before the other.
+- There are no aquifers: open space below the sea level is lava.
+- The climate has two dimensions and ignores height, so a chunk's biomes
+  come from 16 columns. Ties in the parameter list go to the cell looked up
+  before, in vanilla's order.
+- The surface depth takes its jitter from the legacy positional random.
+
+`tools/worldgen-harness/run.sh <dir> nether all` writes the same files as
+the overworld under `<dir>/nether/`: 65 chunks over four seeds, 414 density
+points and the noises. The `nether::tests` read them and every value
+matches.
+
 ## The clean-room method
 
 
