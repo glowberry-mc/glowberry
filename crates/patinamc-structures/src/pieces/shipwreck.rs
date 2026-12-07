@@ -1,10 +1,25 @@
 //! Shipwrecks: one template of a ship, whole or in part, any way up.
 
-use patinamc_features::random::CarverRandom;
+//!
+//! Placement, from `tools/structure-probe place` traces over sloping sea
+//! floors and beaches: the first chunk to place a ship settles its height
+//! from the terrain under the template's footprint before it is turned,
+//! whichever way the ship ends up lying. At sea that is the mean height of
+//! the sea floor. On a beach it is the lowest point of the surface, less
+//! half the template's height and up to two blocks more, which leaves the
+//! ship half buried. Each data marker names the loot of the chest under it.
+
+use patinamc_features::{
+    decoration::Heightmap,
+    random::{CarverRandom, FeatureRandom},
+};
+use patinamc_nbt::Compound;
 
 use super::placed;
 use crate::{
-    start::{Piece, PieceKind},
+    World,
+    start::{Bounds, Piece, PieceKind, Placed},
+    template::Laying,
     transform::Rotation,
 };
 
@@ -69,4 +84,56 @@ pub fn piece(random: &mut CarverRandom, corner: [i32; 3], beached: bool) -> Piec
             settled: false,
         },
     }
+}
+
+/// Places the part of a ship inside `clip`, settling its height first if
+/// no chunk has yet.
+pub fn place(
+    world: &mut impl World,
+    random: &mut FeatureRandom,
+    clip: &Bounds,
+    bounds: &mut Bounds,
+    placed: &mut Placed,
+    beached: bool,
+    settled: &mut bool,
+) {
+    let template = placed.template.get();
+    if !*settled {
+        let [width, height, depth] = template.size.map(i32::from);
+        let heightmap = if beached {
+            Heightmap::WorldSurfaceWg
+        } else {
+            Heightmap::OceanFloorWg
+        };
+        let [x, _, z] = placed.origin;
+        let heights = (0..depth)
+            .flat_map(|dz| (0..width).map(move |dx| (x + dx, z + dz)))
+            .map(|(x, z)| world.height(heightmap, x, z));
+        placed.origin[1] = if beached {
+            let lowest = heights.min().expect("a template covers a column");
+            lowest - height / 2 - random.below(3)
+        } else {
+            heights.sum::<i32>() / (width * depth)
+        };
+        *settled = true;
+        *bounds = template.bounds(placed.origin, placed.rotation, PIVOT);
+    }
+    let laying = Laying {
+        origin: placed.origin,
+        rotation: placed.rotation,
+        pivot: PIVOT,
+        clip,
+    };
+    template.place(world, random, &laying, |world, random, name, [x, y, z]| {
+        let loot = match name {
+            "map_chest" => "minecraft:chests/shipwreck_map",
+            "treasure_chest" => "minecraft:chests/shipwreck_treasure",
+            "supply_chest" => "minecraft:chests/shipwreck_supply",
+            _ => return,
+        };
+        let chest = Compound::new()
+            .with("LootTable", loot)
+            .with("LootTableSeed", random.next_i64());
+        world.set_block_entity([x, y - 1, z], "minecraft:chest", chest);
+    });
 }

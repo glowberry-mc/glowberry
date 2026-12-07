@@ -91,4 +91,28 @@ for seed in 1 2 3 5; do
     temple "slope_$seed" "$seed" "$jungle / 40..53 70..110 : bedrock,stone*126,dirt*8,grass_block / 58..80 70..110 : bedrock,stone*120,dirt*2,grass_block"
     temple "pond_$seed" "$seed" "$jungle / 50..57 82..90 : bedrock,stone*110,air*8,stone*5,water*6"
 done
+
+# Shipwrecks: the template's first block is at 48,80 before it is turned.
+# A flat sea floor for every way of lying, a floor that slopes, a sea too
+# shallow to cover the ship, and plants and ice beside it.
+sea='bedrock,stone*90,gravel*3,water*33'
+ship() {
+    place "ship_$1" minecraft:shipwreck "$2" "$3" minecraft:ocean
+}
+for seed in 1 2 3 4 5 6 7 8 9 10; do
+    ship "sea_$seed" "$seed" "$sea"
+done
+for seed in 1 2 3 4; do
+    ship "slope_$seed" "$seed" "$sea / 48..52 70..120 : bedrock,stone*80,gravel*3,water*43 / 53..70 95..120 : bedrock,stone*95,gravel*3,water*28"
+    ship "shallow_$seed" "$seed" 'bedrock,stone*90,gravel*3,water*4'
+    ship "weeds_$seed" "$seed" "bedrock,stone*90,sand*3,water*32,ice / 40..49 70..120 : bedrock,stone*90,sand*3,seagrass,water*32 / 55..70 70..120 : bedrock,stone*90,gravel*3,kelp_plant*6,kelp,water*26"
+done
+beach='bedrock,stone*120,sand*8'
+for seed in 1 2 3 4 5 6 7 8; do
+    place "beached_flat_$seed" minecraft:shipwreck_beached "$seed" "$beach" minecraft:beach
+done
+for seed in 1 2 3 4; do
+    place "beached_dunes_$seed" minecraft:shipwreck_beached "$seed" "$beach / 48..52 70..120 : bedrock,stone*120,sand*2 / 53..70 95..120 : bedrock,stone*120,sand*14" minecraft:beach
+    place "beached_tide_$seed" minecraft:shipwreck_beached "$seed" "$beach / 40..53 70..120 : bedrock,stone*120,sand*3,water*5" minecraft:beach
+done
 wait

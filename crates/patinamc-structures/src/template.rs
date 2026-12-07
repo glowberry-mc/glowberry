@@ -9,19 +9,37 @@
 //! How vanilla lays one down was read off `tools/structure-probe place`
 //! traces:
 //!
+//! - A template with several palettes picks one with a random seeded from
+//!   the block its first block lands on.
 //! - Blocks are set in the file's order, each turned with the template,
 //!   and only inside the box being placed: the chunk being decorated.
 //! - A block with save data gets it once set. A container then draws a
 //!   long from the decoration's random, whether or not anything uses it.
+//! - A block that can hold water, set where a water source was, holds
+//!   that water and asks for a fluid tick.
+//! - Water then spreads into the blocks just set that can hold it and
+//!   don't: each takes it from a source above or beside it, a block
+//!   holding water included, round after round until none does.
+//! - Every face between a block just set and one that wasn't is then
+//!   gone over, faces across z first, then y, then x: the block inside
+//!   is told about the one outside, then the one outside about it.
+//! - Every block just set is then told about its six neighbours, in the
+//!   file's order.
 //! - Entities come next, turned about the middle of the pivot block.
 //! - Structure blocks in data mode are never set. Each is handed to the
 //!   piece afterwards as a marker, by its `metadata`.
 
 use patinamc_data::{BlockState, block};
-use patinamc_features::random::FeatureRandom;
+use patinamc_features::{block::Direction, random::FeatureRandom};
 use patinamc_nbt::{Compound, Limits, Tag, read_disk_compound_slice};
+use patinamc_terrain::random::{Legacy, Rng, hash};
 
-use crate::{World, start::Bounds, transform::Rotation};
+use crate::{
+    World,
+    shape::{AROUND, updated},
+    start::Bounds,
+    transform::Rotation,
+};
 
 /// A template as its file holds it. One this crate doesn't place yet has
 /// its size and nothing else.
@@ -134,7 +152,134 @@ fn holds_loot(state: BlockState) -> bool {
     ) || name.ends_with("shulker_box")
 }
 
+/// Spreads water into the blocks a template has just set that can hold
+/// it, from the sources above and beside them.
+fn soak(world: &mut impl World, placed: &[[i32; 3]]) {
+    let water = block::WATER.data().fluid;
+    let sides = [
+        Direction::Up,
+        Direction::North,
+        Direction::East,
+        Direction::South,
+        Direction::West,
+    ];
+    let mut dry: Vec<([i32; 3], BlockState)> = placed
+        .iter()
+        .filter_map(|&[x, y, z]| {
+            let state = world.block(x, y, z);
+            let wet = state.with_str("waterlogged", "true")?;
+            (wet != state).then_some(([x, y, z], wet))
+        })
+        .collect();
+    loop {
+        let before = dry.len();
+        dry.retain(|&([x, y, z], wet)| {
+            let reached = sides.iter().any(|side| {
+                let [dx, dy, dz] = side.offset();
+                world.block(x + dx, y + dy, z + dz).data().fluid == water
+            });
+            if reached {
+                world.set_block(x, y, z, wet);
+                world.schedule_fluid_tick(x, y, z, water.kind());
+            }
+            !reached
+        });
+        if dry.len() == before {
+            break;
+        }
+    }
+}
+
+/// Tells the block on the inside of a face about the one outside it, then
+/// the one outside about what that made of the first.
+fn meet(world: &mut impl World, inside: [i32; 3], side: Direction) {
+    let outside: [i32; 3] = std::array::from_fn(|axis| inside[axis] + side.offset()[axis]);
+    let [was_in, was_out] = [inside, outside].map(|[x, y, z]| world.block(x, y, z));
+    let now_in = updated(world, inside, was_in, side, was_out);
+    if now_in != was_in {
+        world.set_block(inside[0], inside[1], inside[2], now_in);
+    }
+    let now_out = updated(world, outside, was_out, side.opposite(), now_in);
+    if now_out != was_out {
+        world.set_block(outside[0], outside[1], outside[2], now_out);
+    }
+}
+
+/// Tells the blocks a template has just set, and the blocks around them,
+/// about each other.
+fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
+    let Some(&first) = placed.first() else {
+        return;
+    };
+    let bounds = placed
+        .iter()
+        .fold(Bounds::spanning(first, first), |bounds, &pos| {
+            bounds.joined(Bounds::spanning(pos, pos))
+        });
+    let size = bounds.size().map(|side| side as usize);
+    let index = |pos: [i32; 3]| {
+        bounds.contains(pos).then(|| {
+            let [x, y, z] = std::array::from_fn(|axis| (pos[axis] - bounds.min[axis]) as usize);
+            (y * size[2] + z) * size[0] + x
+        })
+    };
+    let mut filled = vec![false; size.iter().product()];
+    for &pos in placed {
+        filled[index(pos).expect("inside its own bounds")] = true;
+    }
+    // The axis each pass looks along, the two it steps through, and the
+    // faces at the near and far end of a run of blocks.
+    let passes = [
+        (2, 0, 1, Direction::North, Direction::South),
+        (1, 2, 0, Direction::Down, Direction::Up),
+        (0, 1, 2, Direction::West, Direction::East),
+    ];
+    for (along, outer, inner, near, far) in passes {
+        for a in bounds.min[outer]..=bounds.max[outer] {
+            for b in bounds.min[inner]..=bounds.max[inner] {
+                let mut within = false;
+                for c in bounds.min[along]..=bounds.max[along] + 1 {
+                    let mut pos = [0; 3];
+                    (pos[outer], pos[inner], pos[along]) = (a, b, c);
+                    let here = index(pos).is_some_and(|index| filled[index]);
+                    if here && !within {
+                        meet(world, pos, near);
+                    } else if within && !here {
+                        pos[along] -= 1;
+                        meet(world, pos, far);
+                    }
+                    within = here;
+                }
+            }
+        }
+    }
+    for &pos in placed {
+        let [x, y, z] = pos;
+        let was = world.block(x, y, z);
+        let mut now = was;
+        for side in AROUND {
+            let [dx, dy, dz] = side.offset();
+            let neighbour = world.block(x + dx, y + dy, z + dz);
+            now = updated(world, pos, now, side, neighbour);
+        }
+        if now != was {
+            world.set_block(x, y, z, now);
+        }
+    }
+}
+
 impl Template {
+    /// The palette a template laid with its first block at `origin` uses.
+    fn palette(&self, [x, y, z]: [i32; 3]) -> &'static [BlockState] {
+        match self.palettes {
+            [only] => only,
+            several => {
+                let mut random = Legacy::new(hash::block_seed(x, y, z));
+                several[random.next_int_below(several.len() as i32) as usize]
+            }
+        }
+    }
+
     /// Lays the template into `world`. `marker` is called for each data
     /// marker inside the clip with its name and position, after the blocks
     /// and entities.
@@ -145,9 +290,11 @@ impl Template {
         laying: &Laying<'_>,
         mut marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
     ) {
-        let palette = self.palettes[0];
+        let palette = self.palette(laying.origin);
+        let water = block::WATER.data().fluid;
         let mut data = self.data.iter().peekable();
         let mut markers = Vec::new();
+        let mut placed = Vec::new();
         for (index, &(pos, state)) in self.blocks.iter().enumerate() {
             let nbt = data.next_if(|(at, _)| usize::from(*at) == index);
             let pos = laying.block(pos.map(i32::from));
@@ -164,7 +311,11 @@ impl Template {
                 }
                 continue;
             }
-            world.set_block(pos[0], pos[1], pos[2], state);
+            // A block that can hold water keeps the source it replaces.
+            let [x, y, z] = pos;
+            let flooded = world.block(x, y, z).data().fluid == water;
+            let wet = state.with_str("waterlogged", "true").filter(|_| flooded);
+            world.set_block(x, y, z, wet.unwrap_or(state));
             if let Some((_, nbt)) = nbt {
                 let mut nbt = decode(nbt);
                 if let Some(Tag::String(id)) = nbt.remove("id") {
@@ -174,7 +325,13 @@ impl Template {
                     random.next_i64();
                 }
             }
+            if wet.is_some() {
+                world.schedule_fluid_tick(x, y, z, water.kind());
+            }
+            placed.push(pos);
         }
+        soak(world, &placed);
+        settle(world, &placed);
         for &(point, block, nbt) in self.entities {
             if !laying.clip.contains(laying.block(block)) {
                 continue;
@@ -237,6 +394,6 @@ mod tests {
             })
             .sum();
         eprintln!("{} templates, {bytes} bytes baked", TEMPLATES.len());
-        assert!(bytes < 64 * 1024, "{bytes} bytes of templates");
+        assert!(bytes < 128 * 1024, "{bytes} bytes of templates");
     }
 }

@@ -6,10 +6,15 @@
 //!
 //! A structure's chest is turned to face away from the walls around it, as
 //! the probe's traces of buried treasure beside glass and sand showed.
+//!
+//! A template tells each block it sets about its neighbours, and
+//! [`updated`] is what the block makes of that. The rules are the ones the
+//! probe's traces of shipwrecks showed, block by block: which neighbours a
+//! block reads, what it turns into and which ticks it asks for.
 
 use std::sync::OnceLock;
 
-use patinamc_data::{BlockState, block};
+use patinamc_data::{BlockId, BlockState, block};
 
 use crate::World;
 
@@ -19,6 +24,142 @@ const SIDES: [Direction; 4] = [
     Direction::South,
     Direction::West,
 ];
+
+/// The order a template tells a block about its neighbours in.
+pub const AROUND: [Direction; 6] = [
+    Direction::West,
+    Direction::East,
+    Direction::North,
+    Direction::South,
+    Direction::Down,
+    Direction::Up,
+];
+
+/// The blocks whose shape follows their neighbours, and those that ask for
+/// a tick whenever a neighbour changes.
+struct Reacting {
+    stairs: Blocks,
+    fences: Blocks,
+    doors: Blocks,
+    falling: [BlockId; 3],
+}
+
+fn reacting() -> &'static Reacting {
+    static REACTING: OnceLock<Reacting> = OnceLock::new();
+    REACTING.get_or_init(|| Reacting {
+        stairs: Blocks::tag("minecraft:stairs"),
+        fences: Blocks::tag("minecraft:wooden_fences"),
+        doors: Blocks::tag("minecraft:doors"),
+        falling: [block::SAND, block::RED_SAND, block::GRAVEL].map(BlockState::block),
+    })
+}
+
+fn beside([x, y, z]: [i32; 3], side: Direction) -> [i32; 3] {
+    let [dx, dy, dz] = side.offset();
+    [x + dx, y + dy, z + dz]
+}
+
+/// The side to the left of someone looking along `facing`.
+fn left_of(facing: Direction) -> Direction {
+    match facing {
+        Direction::North => Direction::West,
+        Direction::West => Direction::South,
+        Direction::South => Direction::East,
+        Direction::East => Direction::North,
+        upright => upright,
+    }
+}
+
+fn along_x(direction: Direction) -> bool {
+    matches!(direction, Direction::West | Direction::East)
+}
+
+/// The shape stairs take from the stairs in front of and behind them: a
+/// corner where one of those runs across them, unless the stairs beside
+/// them on that corner's far side carry the run straight on.
+fn stair_shape(world: &impl World, pos: [i32; 3], stairs: BlockState) -> &'static str {
+    let facing = Direction::parse(stairs.get_str("facing").expect("stairs face a way"));
+    let half = stairs.get_str("half");
+    // The way the stairs on one side face, if they are the same way up.
+    let stairs_at = |side: Direction| {
+        let [x, y, z] = beside(pos, side);
+        let other = world.block(x, y, z);
+        (reacting().stairs.contains(other) && other.get_str("half") == half)
+            .then(|| Direction::parse(other.get_str("facing").expect("stairs face a way")))
+    };
+    let corner = |side: Direction, away: bool| {
+        let other = stairs_at(side).filter(|&other| along_x(other) != along_x(facing))?;
+        let far = if away { other.opposite() } else { other };
+        (stairs_at(far) != Some(facing)).then_some(other == left_of(facing))
+    };
+    match (corner(facing, true), corner(facing.opposite(), false)) {
+        (Some(true), _) => "outer_left",
+        (Some(false), _) => "outer_right",
+        (None, Some(true)) => "inner_left",
+        (None, Some(false)) => "inner_right",
+        (None, None) => "straight",
+    }
+}
+
+/// What the block at `pos` becomes once told that its neighbour on `side`
+/// is `neighbour`, scheduling the ticks it asks for on the way.
+pub fn updated(
+    world: &mut impl World,
+    pos: [i32; 3],
+    state: BlockState,
+    side: Direction,
+    neighbour: BlockState,
+) -> BlockState {
+    let reacting = reacting();
+    let [x, y, z] = pos;
+    let block = state.block();
+    let fluid = state.data().fluid;
+    let sideways = !matches!(side, Direction::Down | Direction::Up);
+    if state.get_str("waterlogged") == Some("true") {
+        world.schedule_fluid_tick(x, y, z, fluid.kind());
+    }
+    if block == block::WATER.block() || block == block::LAVA.block() {
+        if fluid.is_source() || neighbour.data().fluid.is_source() {
+            world.schedule_fluid_tick(x, y, z, fluid.kind());
+        }
+    } else if reacting.falling.contains(&block) {
+        world.schedule_block_tick(x, y, z, block);
+    } else if reacting.stairs.contains(state) {
+        if sideways {
+            let shape = stair_shape(world, pos, state);
+            return state.with_str("shape", shape).expect("stairs have a shape");
+        }
+    } else if reacting.fences.contains(state) {
+        if sideways {
+            let value = if joins(neighbour, side.opposite()) {
+                "true"
+            } else {
+                "false"
+            };
+            return state.with_str(side.name(), value).expect("a fence's side");
+        }
+    } else if reacting.doors.contains(state) {
+        // A door is two halves on something to stand on, and each half
+        // takes the other's facing and hinge when told about it.
+        let half = state.get_str("half").expect("a door's half");
+        let lower = half == "lower";
+        let other = matches!(
+            (side, lower),
+            (Direction::Up, true) | (Direction::Down, false)
+        );
+        if other {
+            let whole = neighbour.block() == block && neighbour.get_str("half") != Some(half);
+            return if whole {
+                neighbour.with_str("half", half).expect("a door's half")
+            } else {
+                block::AIR
+            };
+        }
+            return block::AIR;
+        }
+    }
+    state
+}
 
 /// Whether a wooden fence joins `other`, which shows it the face `face`.
 fn joins(other: BlockState, face: Direction) -> bool {

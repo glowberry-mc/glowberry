@@ -12,7 +12,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Buried treasure | yes | yes, with the chest's loot table and seed and the packing around it |
 | Desert pyramid | yes | yes, with its four chests, the buried room and its suspicious sand |
 | Jungle temple | yes | yes, with both chests and both arrow traps |
-| Shipwreck, beached shipwreck | yes | no |
+| Shipwreck, beached shipwreck | yes | yes, with its chests' loot tables and seeds, the water its blocks hold and the ticks they ask for |
 | Ocean ruins | start chunk and main piece | no; the small ruins around a large one aren't worked out |
 | Everything else | no | no |
 
@@ -38,6 +38,13 @@ all the same, for checking them against vanilla.
 - **Templates are static data.** The build script turns the data generator's
   structure templates into tables of positions, block states and NBT in
   rodata. None of it is on the heap.
+- **A template settles into the world as vanilla's does.** Blocks that can
+  hold water take it from the sea they are set in, then from each other.
+  Each block is told about its neighbours and the terrain beside it is told
+  about the template, so stairs turn their corners, fences join, doors
+  agree on their halves, and water, gravel and sand next to a wreck ask for
+  the ticks vanilla schedules. `shape.rs` holds what each block does when
+  told; a block it has no rule for keeps the state the template gave it.
 - **A jigsaw structure would be more pieces of the same kind**: a `Placed`
   template with a pool and processors beside it. Nothing here assumes a
   structure's pieces are known before its start is worked out.
@@ -51,8 +58,9 @@ all the same, for checking them against vanilla.
   black box and prints what they return: every start in an area with its
   saved NBT, heights and biomes of the terrain's estimate, every block state
   under each rotation and mirror, and every read, write and random draw of a
-  structure placed on a layered fake level, with the level's own random
-  and a whole structure placed in one go where the order of writes matters;
+  structure placed on a layered fake level, with the level's own random,
+  the ticks it schedules, and a whole structure placed in one go where the
+  order of writes matters;
 - real vanilla worlds, through `cargo xtask worlddiff --structures`, which
   compares the saved starts, references and everything inside each shared
   structure's boxes.
@@ -85,6 +93,10 @@ second.
 - Vanilla doesn't save which block of a pyramid's roof holds suspicious
   sand, so a world saved halfway through a pyramid loses it. PatinaMC
   works it out again from the seed.
+- A template tells the terrain beside it that it has changed, and
+  `shape.rs` knows what water, lava, sand, gravel, stairs, wooden fences
+  and doors make of that. Anything else beside a template (a plant from a
+  chunk decorated earlier, say) is left as it is.
 - The witch, the cat, the villager and the zombie villager are saved as
   vanilla saves them and stay encoded until PatinaMC has those mobs.
 - The weighted choice between a set's structures follows the data, but no

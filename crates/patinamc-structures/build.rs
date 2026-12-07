@@ -20,7 +20,7 @@ use serde_json::Value;
 const TEMPLATE_DIRS: [(&str, bool); 4] = [
     ("igloo", true),
     ("ruined_portal", false),
-    ("shipwreck", false),
+    ("shipwreck", true),
     ("underwater_ruin", false),
 ];
 

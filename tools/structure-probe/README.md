@@ -22,6 +22,7 @@ under `/tmp`: they never go in the repository.
 | `place <structure> <seed> cx cz <terrain> <chunks>` | `place/<name>.txt` | A structure started in a chunk of a flat world and placed on a fake level, chunk by chunk |
 | `decorate <structure> <seed> cx cz <terrain> <chunks>` | | The same through vanilla's own decoration of each chunk, which finds the box and seeds the random itself |
 | `shuffle <seed> x y z <count>` | | The first draws of the random a world seed and a block make, and the numbers below `count` as vanilla shuffles them with it |
+| `draws <structure> <seed> cx cz <terrain>` | | Every draw a start makes from its own random in a chunk of a flat world, then the pieces it led to. `<seed>` may be a range, `1..60` |
 
 `starts` runs vanilla's own start search over the real overworld generator,
 so it needs no world: 512 by 512 chunks take a couple of minutes.
@@ -39,8 +40,16 @@ chunk as a real chunk's decoration seeds it. With `PROBE_WHOLE=1` a chunk's
 placement isn't held to the chunk, so one chunk shows the whole structure
 in the order vanilla writes it. Without
 it, it has what the replay test needs: the start's NBT before and after each
-chunk, the blocks that differ from the terrain at the end, block entities
-and entities.
+chunk, the blocks that differ from the terrain at the end, block entities,
+entities and every block or fluid tick that was asked for
+(`final tick x y z block|fluid <id>`).
+
+With `PROBE_SETTINGS=1` the template pieces' own placement settings get a
+recording random before each chunk, so the trace shows what their
+processors draw (`settings <piece> ...`), and each piece's processors are
+printed afterwards as their JSON (`processors <piece> {...}`). The blocks
+of such a run differ from a real one, which seeds those draws from each
+block's position.
 
 `places.sh <directory> [prefix]` writes the dumps the replay test reads into
 `<directory>/place`, four at a time, or only those whose names start with

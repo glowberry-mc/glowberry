@@ -58,8 +58,16 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
             };
             temple::place(world, random, clip, &mut piece.bounds, built, placed);
         }
-        // Not built yet: their starts are worked out, nothing is placed.
-        PieceKind::Shipwreck { .. } | PieceKind::OceanRuin { .. } => {}
+        PieceKind::Shipwreck {
+            placed,
+            beached,
+            settled,
+        } => {
+            let bounds = &mut piece.bounds;
+            shipwreck::place(world, random, clip, bounds, placed, *beached, settled);
+        }
+        // Not built yet: its start is worked out, nothing is placed.
+        PieceKind::OceanRuin { .. } => {}
     }
 }
 

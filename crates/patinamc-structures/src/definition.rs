@@ -50,6 +50,7 @@ impl Kind {
                 | Kind::BuriedTreasure
                 | Kind::DesertPyramid
                 | Kind::JungleTemple
+                | Kind::Shipwreck { .. }
         )
     }
 }

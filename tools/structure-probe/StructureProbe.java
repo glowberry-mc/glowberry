@@ -81,6 +81,13 @@ public final class StructureProbe {
          case "rotations" -> rotations();
          case "shuffle" -> shuffle(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]));
          case "place" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], false);
+         case "draws" -> {
+            // One seed, or `first..last` for each seed of a range.
+            String[] seeds = args[2].split("\\.\\.");
+            for (long seed = Long.parseLong(seeds[0]); seed <= Long.parseLong(seeds[seeds.length - 1]); seed++) {
+               draws(args[1], seed, Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5]);
+            }
+         }
          case "decorate" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], true);
          default -> throw new IllegalArgumentException(args[0]);
       }
@@ -265,6 +272,7 @@ public final class StructureProbe {
       Fake fake = new Fake(terrain, biomeName, log);
       System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain + " | " + biomeName);
       fake.seed = seed;
+      worldSeed = seed;
       fake.quiet = !System.getenv().containsKey("PROBE_TRACE");
       var flat = flat(fake);
       RandomState randomState = RandomState.create(access.lookupOrThrow(Registries.NOISE), seed, generator.generatorSettings().value());
@@ -312,6 +320,7 @@ public final class StructureProbe {
          RandomSource region = randomState.getOrCreateRandomFactory(Identifier.withDefaultNamespace("worldgen_region_random"))
             .at(target.getMinBlockX(), 0, target.getMinBlockZ());
          fake.levelRandom = fake.quiet ? region : new Recording(region, log, "level ");
+         if (System.getenv().containsKey("PROBE_SETTINGS")) settings(start, log, true);
          try {
             if (decorate) {
                flat.applyBiomeDecoration(level, fake.chunk(target.x(), target.z()), manager);
@@ -332,12 +341,86 @@ public final class StructureProbe {
             for (var frame : cause.getStackTrace()) System.out.println("  at " + frame);
             return;
          }
+         if (System.getenv().containsKey("PROBE_SETTINGS")) settings(start, log, false);
          log.append("tag after ").append(start.createTag(context, origin)).append('\n');
          log.append("nbt after ").append(hex(start.createTag(context, origin))).append('\n');
       }
       for (String entity : fake.entities) log.append("final entity ").append(entity).append('\n');
+      for (String tick : fake.ticks) log.append("final tick ").append(tick).append('\n');
       finals(fake, log);
       System.out.print(log);
+   }
+
+   /** Where a start's own random draws are written while `draws` runs. */
+   static StringBuilder drawLog;
+
+   /**
+    * The draws a structure's start makes from its own random in a chunk of a flat world, each as `draw kind value`,
+    * then the pieces they led to as `piece` lines of NBT.
+    */
+   static void draws(final String name, final long seed, final int cx, final int cz, final String terrain) throws Exception {
+      Fake fake = new Fake(terrain, System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains"), new StringBuilder());
+      fake.quiet = true;
+      var flat = flat(fake);
+      RandomState randomState = RandomState.create(access.lookupOrThrow(Registries.NOISE), seed, generator.generatorSettings().value());
+      var registry = access.lookupOrThrow(Registries.STRUCTURE);
+      Structure structure = registry.getOrThrow(ResourceKey.create(Registries.STRUCTURE, Identifier.parse(name))).value();
+      ChunkPos origin = new ChunkPos(cx, cz);
+      WorldgenRandom random = new WorldgenRandom(new net.minecraft.world.level.levelgen.LegacyRandomSource(0L)) {
+         void note(final String kind, final Object value) {
+            if (drawLog != null) drawLog.append("draw ").append(kind).append(' ').append(value).append('\n');
+         }
+         @Override public int nextInt() { int v = super.nextInt(); note("int", v); return v; }
+         @Override public int nextInt(int bound) { int v = super.nextInt(bound); note("int(" + bound + ")", v); return v; }
+         @Override public long nextLong() { long v = super.nextLong(); note("long", v); return v; }
+         @Override public boolean nextBoolean() { boolean v = super.nextBoolean(); note("bool", v); return v; }
+         @Override public float nextFloat() { float v = super.nextFloat(); note("float", v); return v; }
+         @Override public double nextDouble() { double v = super.nextDouble(); note("double", v); return v; }
+      };
+      random.setLargeFeatureSeed(seed, cx, cz);
+      drawLog = new StringBuilder();
+      var sampler = randomState.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED);
+      var context = new Structure.GenerationContext(access, flat, flat.getBiomeSource(), sampler,
+         (x, y, z) -> fake.biomeAt(x >> 2, z >> 2), randomState, templates, random, seed, origin, HEIGHT, biome -> true);
+      var stub = structure.findValidGenerationPoint(context);
+      System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain);
+      if (stub.isEmpty()) {
+         System.out.print(drawLog);
+         System.out.println("start none");
+         return;
+      }
+      var pieces = stub.get().getPiecesBuilder().build();
+      System.out.print(drawLog);
+      var saving = new StructurePieceSerializationContext(resources, access, templates);
+      for (var piece : pieces.pieces()) System.out.println("piece " + piece.createTag(saving));
+   }
+
+   /**
+    * The placement settings of a start's template pieces. Before a chunk each is given a recording random, so the
+    * trace shows what its processors draw; that replaces the random vanilla would use, so the blocks differ from a
+    * real placement. After a chunk the processors each piece used are printed as their own JSON.
+    */
+   static void settings(final StructureStart start, final StringBuilder log, final boolean before) throws Exception {
+      int number = 0;
+      for (var piece : start.getPieces()) {
+         for (Class<?> type = piece.getClass(); type != null; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+               if (field.getType() != net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings.class) continue;
+               field.setAccessible(true);
+               var settings = (net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings)field.get(piece);
+               if (settings == null) continue;
+               if (before) {
+                  settings.setRandom(new Recording(RandomSource.create(0), log, "settings " + number + " "));
+               } else {
+                  var list = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorList(settings.getProcessors());
+                  var json = net.minecraft.world.level.levelgen.structure.templatesystem.StructureProcessorType.DIRECT_CODEC
+                     .encodeStart(access.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE), list);
+                  log.append("processors ").append(number).append(' ').append(json.result().map(Object::toString).orElse(json.toString())).append('\n');
+               }
+            }
+         }
+         number++;
+      }
    }
 
    /** A random source that prints every draw, so a trace shows what an algorithm asks for. */
@@ -398,6 +481,8 @@ public final class StructureProbe {
       boolean quiet;
       long seed = 42;
       final List<String> entities = new ArrayList<>();
+      /** Every tick asked for, once each, in the order they were first asked for. */
+      final java.util.LinkedHashSet<String> ticks = new java.util.LinkedHashSet<>();
       /** What the level hands out as its own random. */
       RandomSource levelRandom = RandomSource.create(0);
 
@@ -598,7 +683,16 @@ public final class StructureProbe {
                }
                return entity;
             }
-            case "scheduleTick": line("tick " + args[0]); return null;
+            case "scheduleTick": {
+               net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
+               String ticked = args[1] instanceof net.minecraft.world.level.block.Block block
+                  ? "block " + BuiltInRegistries.BLOCK.getKey(block)
+                  : "fluid " + BuiltInRegistries.FLUID.getKey((net.minecraft.world.level.material.Fluid)args[1]);
+               String tick = pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + ticked;
+               line("tick " + tick + " " + args[2]);
+               ticks.add(tick);
+               return null;
+            }
             case "playSound":
             case "levelEvent": return null;
             case "getRandom": return levelRandom;
@@ -619,8 +713,11 @@ public final class StructureProbe {
     * belongs to a server that never ticks or listens, with a world folder under the working directory. Every
     * block read and write still goes through the fake level.
     */
+   /** The seed of the server level behind the fake one: the run's own, as some pieces ask that level for it. */
+   static long worldSeed;
+
    static net.minecraft.server.level.ServerLevel serverLevel() throws Exception {
-      if (serverLevel == null) serverLevel = server(Long.parseLong(System.getenv().getOrDefault("PROBE_WORLD_SEED", "0"))).overworld();
+      if (serverLevel == null) serverLevel = server(worldSeed).overworld();
       return serverLevel;
    }
 

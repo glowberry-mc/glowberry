@@ -5,12 +5,14 @@
 //! Chests must match in loot table and seed. Other block entities are
 //! checked for where they are and what they are: vanilla rewrites their
 //! data as it loads it, PatinaMC keeps the template's. Entities are checked
-//! for kind, position and rotation; their identities are random. Fences
-//! are checked for where they are: vanilla joins them to their neighbours
-//! once the chunk is finished, after the probe has stopped, so only a real
-//! world (`cargo xtask worlddiff --structures`) shows their sides.
+//! for kind, position and rotation; their identities are random. Ticks
+//! are checked for where they are and what they are for. A swamp hut's
+//! fences are checked for where they are: vanilla joins them to their
+//! neighbours once the chunk is finished, after the probe has stopped, so
+//! only a real world (`cargo xtask worlddiff --structures`) shows their
+//! sides.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use patinamc_data::{BlockId, BlockState, FluidId, SyncedRegistry, block};
 use patinamc_features::{
@@ -30,6 +32,8 @@ struct Layered {
     changed: HashMap<[i32; 3], BlockState>,
     block_entities: BTreeMap<[i32; 3], Compound>,
     entities: Vec<Compound>,
+    /// Every tick asked for, as the probe prints them.
+    ticks: BTreeSet<String>,
     biome: u16,
     seed: i64,
     /// The level's own random for the chunk being placed.
@@ -69,6 +73,7 @@ impl Layered {
             changed: HashMap::new(),
             block_entities: BTreeMap::new(),
             entities: Vec::new(),
+            ticks: BTreeSet::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
             seed,
             random: Xoroshiro::from_seed(0),
@@ -110,9 +115,15 @@ impl Layered {
             .insert(pos, with_metadata(pos, id, data));
     }
 
-    fn schedule_block_tick(&mut self, _: i32, _: i32, _: i32, _: BlockId) {}
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
+        self.ticks
+            .insert(format!("{x} {y} {z} block {}", id.name()));
+    }
 
-    fn schedule_fluid_tick(&mut self, _: i32, _: i32, _: i32, _: FluidId) {}
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, id: FluidId) {
+        self.ticks
+            .insert(format!("{x} {y} {z} fluid {}", id.name()));
+    }
 
     fn mark_post_processing(&mut self, _: i32, _: i32, _: i32) {}
 
@@ -197,10 +208,11 @@ fn describe(state: BlockState) -> String {
     out
 }
 
-/// A block as the probe can be held to: a fence without its sides.
-fn comparable(state: &str) -> &str {
+/// A block as the probe can be held to: a built piece's fence without
+/// its sides.
+fn comparable<'a>(dump: &str, state: &'a str) -> &'a str {
     match state.split_once('[') {
-        Some((block, _)) if block.ends_with("_fence") => block,
+        Some((block, _)) if dump.starts_with("hut_") && block.ends_with("_fence") => block,
         _ => state,
     }
 }
@@ -255,6 +267,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     let mut blocks: BTreeMap<[i32; 3], String> = BTreeMap::new();
     let mut block_entities: BTreeMap<[i32; 3], String> = BTreeMap::new();
     let mut entities = Vec::new();
+    let mut ticks = BTreeSet::new();
     for line in lines {
         let fields: Vec<&str> = line.split(' ').collect();
         let pos =
@@ -278,6 +291,9 @@ fn replay(name: &str, text: &str) -> Vec<String> {
             }
             "nbt" if fields[1] == "after" => last_tag = Some(unhex(fields[2])),
             "final" if fields[1] == "entity" => entities.push(entity_summary(&unhex(fields[2]))),
+            "final" if fields[1] == "tick" => {
+                ticks.insert(fields[2..].join(" "));
+            }
             "final" => {
                 blocks.insert(pos(1), fields[4].to_owned());
             }
@@ -297,7 +313,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         .collect();
     for (pos, theirs) in &blocks {
         match ours.get(pos) {
-            Some(ours) if comparable(ours) == comparable(theirs) => {}
+            Some(ours) if comparable(name, ours) == comparable(name, theirs) => {}
             ours => wrong.push(format!("{pos:?}: ours {ours:?}, theirs {theirs}")),
         }
     }
@@ -321,6 +337,14 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     entities.sort();
     if ours != entities {
         wrong.push(format!("entities: ours {ours:?}, theirs {entities:?}"));
+    }
+    for tick in world.ticks.symmetric_difference(&ticks) {
+        let side = if ticks.contains(tick) {
+            "theirs"
+        } else {
+            "ours"
+        };
+        wrong.push(format!("tick only in {side}: {tick}"));
     }
     let start = start.expect("a start");
     if Some(start.nbt()) != last_tag {
