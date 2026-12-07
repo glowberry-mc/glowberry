@@ -1031,16 +1031,26 @@ impl Decorator {
                 if random.next_f32() >= *chance {
                     return;
                 }
-                let Some(lowest) = growth.lowest_leaf else {
+                let Some(low) = growth.logs.iter().map(|p| p[1]).min() else {
                     return;
                 };
-                let mut sides = [[1, 0], [0, 1], [-1, 0]];
-                java_shuffle(&mut sides, random);
-                let y = lowest - 1;
-                for [dx, dz] in sides {
-                    let nest = [x + dx, y, z + dz];
+                let y = match growth.lowest_leaf {
+                    Some(y) => (y - 1).max(low + 1),
+                    None => {
+                        let high = growth.logs.iter().map(|p| p[1]).max().unwrap_or(low);
+                        (low + 1 + random.below(3)).min(high)
+                    }
+                };
+                let mut candidates: Vec<_> = growth
+                    .logs
+                    .iter()
+                    .filter(|p| p[1] == y)
+                    .flat_map(|[x, y, z]| [[x + 1, y, z], [x, y, z + 1], [x - 1, y, z]])
+                    .collect();
+                java_shuffle(&mut candidates, random);
+                for nest in candidates {
                     if growth.get(nest).data().is_air()
-                        && growth.get([nest[0], y, nest[2] + 1]).data().is_air()
+                        && growth.get([nest[0], nest[1], nest[2] + 1]).data().is_air()
                     {
                         growth.set(
                             nest,
