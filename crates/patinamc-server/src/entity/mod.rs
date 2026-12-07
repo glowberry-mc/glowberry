@@ -7,6 +7,7 @@
 //! are handed out once and never reused.
 
 pub mod arrow;
+pub mod falling_block;
 pub mod item;
 pub mod mob;
 pub mod orb;
@@ -21,6 +22,7 @@ use patinamc_protocol::item::ItemStack;
 
 use crate::{rng::Rng, world::chunk::ChunkPos};
 use arrow::Arrow;
+use falling_block::FallingBlock;
 use item::DroppedItem;
 use mob::{Mob, MobRegistry};
 use orb::Orb;
@@ -62,7 +64,8 @@ impl Slot {
 pub const ITEMS: usize = 0;
 pub const ORBS: usize = 1;
 pub const ARROWS: usize = 2;
-const FIRST_MOB: usize = 3;
+pub const FALLING_BLOCKS: usize = 3;
+const FIRST_MOB: usize = 4;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -108,6 +111,7 @@ pub struct Entities {
     items: Pool<DroppedItem>,
     orbs: Pool<Orb>,
     arrows: Pool<Arrow>,
+    falling_blocks: Pool<FallingBlock>,
     mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
@@ -162,6 +166,16 @@ impl Entities {
     pub fn arrow_mut(&mut self, slot: Slot) -> &mut Arrow {
         debug_assert_eq!(slot.pool(), ARROWS);
         self.arrows.get_mut(slot)
+    }
+
+    pub fn falling_block(&self, slot: Slot) -> &FallingBlock {
+        debug_assert_eq!(slot.pool(), FALLING_BLOCKS);
+        self.falling_blocks.get(slot)
+    }
+
+    pub fn falling_block_mut(&mut self, slot: Slot) -> &mut FallingBlock {
+        debug_assert_eq!(slot.pool(), FALLING_BLOCKS);
+        self.falling_blocks.get_mut(slot)
     }
 
     pub fn has_arrows(&self) -> bool {
@@ -228,6 +242,12 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn add_falling_block(&mut self, entity: FallingBlock) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.falling_blocks.add(FALLING_BLOCKS, entity);
+        self.insert(slot, id, pos)
+    }
+
     pub fn add_mob(&mut self, entity: Mob, mobs: &MobRegistry) -> Slot {
         let ty = mobs.get(entity.type_id).expect("registered mob type");
         let pool = usize::from(ty.pool);
@@ -257,6 +277,10 @@ impl Entities {
                 let arrow = self.arrow(slot);
                 (!arrow.removed).then(|| StoredEntity::Arrow(arrow.clone()))
             }
+            FALLING_BLOCKS => {
+                let entity = self.falling_block(slot);
+                (!entity.removed).then(|| StoredEntity::FallingBlock(entity.clone()))
+            }
             _ => {
                 let mob = self.mob_mut(slot);
                 (mob.health > 0.0).then(|| StoredEntity::Mob(mob.save_snapshot()))
@@ -278,6 +302,10 @@ impl Entities {
                 let arrow = self.arrow(slot);
                 (arrow.id, arrow.uuid, arrow.pos)
             }
+            FALLING_BLOCKS => {
+                let entity = self.falling_block(slot);
+                (entity.id, entity.uuid, entity.pos)
+            }
             _ => {
                 let mob = self.mob(slot);
                 (mob.id, mob.uuid.as_u128(), mob.pos)
@@ -290,6 +318,7 @@ impl Entities {
             ITEMS => entities.item(slot).removed,
             ORBS => entities.orb(slot).count <= 0,
             ARROWS => entities.arrow(slot).removed,
+            FALLING_BLOCKS => entities.falling_block(slot).removed,
             _ => entities.mob(slot).death_ticks >= 20,
         })
     }
@@ -312,6 +341,7 @@ impl Entities {
                 ITEMS => self.items.remove(slot),
                 ORBS => self.orbs.remove(slot),
                 ARROWS => self.arrows.remove(slot),
+                FALLING_BLOCKS => self.falling_blocks.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
             gone.push(id);

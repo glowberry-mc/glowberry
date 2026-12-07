@@ -10,6 +10,7 @@
 //! crafting table in the 2x2 player grid, and verifies `crafting_table x1`
 //! landed in its inventory.
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
+//! With `--gravity` it checks falling sand, torch drops and leaf decay.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
 //! With `--mob` it summons a pig, attacks it twice and picks up its drops.
 //! With `--breed` it breeds two cows and checks the calf and experience.
@@ -32,6 +33,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 
 mod buckets;
 mod plants;
+mod gravity;
 mod creeper;
 mod recipe;
 mod skeleton;
@@ -64,6 +66,7 @@ async fn main() -> AppExit {
             "--smelt" => state.smelt = true,
             "--bucket" => state.bucket = true,
             "--plants" => state.plants = true,
+            "--gravity" => state.gravity = true,
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
             "--path" => state.path = true,
@@ -100,6 +103,7 @@ pub struct State {
     smelt: bool,
     bucket: bool,
     plants: bool,
+    gravity: bool,
     mob: bool,
     breed: bool,
     path: bool,
@@ -179,6 +183,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.mob {
         return mob(bot, event).await;
+    }
+    if state.gravity {
+        return gravity::handle(bot, event).await;
     }
     if state.plants {
         return plants::handle(bot, event).await;

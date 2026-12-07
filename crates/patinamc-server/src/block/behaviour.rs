@@ -34,6 +34,8 @@ pub struct Behaviour {
     pub schedule_neighbour_ticks: fn(&mut BlockWorld<'_>, NeighbourChange),
     /// A tick the block scheduled for itself came due.
     pub scheduled_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
+    /// A random position selected this block during the chunk tick.
+    pub random_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
 }
 
 /// What a right click on a block does, if not the family's own reaction.
@@ -89,6 +91,7 @@ impl Behaviour {
         neighbour_changed: |_, _, _| {},
         schedule_neighbour_ticks: |_, _| {},
         scheduled_tick: |_, _, _| {},
+        random_tick: |_, _, _| {},
     };
 }
 

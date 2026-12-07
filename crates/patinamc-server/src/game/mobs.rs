@@ -22,7 +22,7 @@ use uuid::Uuid;
 use super::{Game, Player, items::position_sync, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, Entities, ITEMS, ORBS, Slot,
+        ARROWS, Entities, FALLING_BLOCKS, ITEMS, ORBS, Slot, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target},
         physics, projectile,
@@ -43,14 +43,14 @@ impl Game {
         self.world
             .mob_registry()
             .names()
-            .chain([saved::ITEM, saved::ORB])
+            .chain([saved::ITEM, saved::ORB, falling_block::NAME])
             .chain(projectile::TYPES.iter().map(|ty| ty.name))
     }
 
     pub(crate) fn summonable_name(&self, name: &str) -> Option<&'static str> {
         let id = EntityTypeId::from_name(name)?;
         let name = id.name();
-        (matches!(name, saved::ITEM | saved::ORB)
+        (matches!(name, saved::ITEM | saved::ORB | falling_block::NAME)
             || projectile::TYPES.iter().any(|ty| ty.name == name)
             || self.world.mob_registry().get(id).is_some())
         .then_some(name)
@@ -75,6 +75,7 @@ impl Game {
             StoredEntity::Item(item) => item.uuid,
             StoredEntity::Orb(orb) => orb.uuid,
             StoredEntity::Arrow(arrow) => arrow.uuid,
+            StoredEntity::FallingBlock(entity) => entity.uuid,
             StoredEntity::Raw(_) => return Err(SummonError::InvalidData),
         };
         if self.players.iter().any(|p| p.uuid.as_u128() == uuid)
@@ -115,6 +116,11 @@ impl Game {
                 self.entities.add_arrow(arrow);
                 default_name("entity.minecraft.arrow")
             }
+            StoredEntity::FallingBlock(mut entity) => {
+                entity.id = id;
+                self.entities.add_falling_block(entity);
+                default_name("entity.minecraft.falling_block")
+            }
             StoredEntity::Raw(_) => unreachable!("raw entity rejected above"),
         })
     }
@@ -133,6 +139,7 @@ impl Game {
                 }
                 ORBS => self.tick_orb(slot),
                 ARROWS => self.tick_arrow(slot),
+                FALLING_BLOCKS => self.tick_falling_block(slot),
                 _ => self.tick_mob(slot),
             }
         }
@@ -386,9 +393,17 @@ impl Game {
                     .is_some_and(|(id, _)| self.players.iter().any(|p| p.entity_id == id));
         let mob = self.entities.mob_mut(slot);
         let explosion = matches!(source, "minecraft:explosion" | "minecraft:player_explosion");
+        let falling = matches!(
+            source,
+            "minecraft:falling_anvil" | "minecraft:falling_stalactite" | "minecraft:falling_block"
+        );
         let mut defence = [0.0; 2];
         let mut protection = 0;
-        if arrow || explosion || source == "minecraft:player_attack" && mob.ty.hostile.is_some() {
+        if arrow
+            || explosion
+            || falling
+            || source == "minecraft:player_attack" && mob.ty.hostile.is_some()
+        {
             let armour_points = mob
                 .ty
                 .hostile
@@ -408,9 +423,11 @@ impl Game {
                     } else {
                         None
                     };
-                    if let Some(special) = special {
+                    if special.is_some() || falling {
                         protection +=
                             u16::from(loot::enchantment_level(&equipment, "minecraft:protection"));
+                    }
+                    if let Some(special) = special {
                         protection += 2 * u16::from(loot::enchantment_level(&equipment, special));
                     }
                 }
@@ -419,6 +436,11 @@ impl Game {
         let mitigate = |damage| {
             crate::vitals::after_armour(damage, defence[0], defence[1])
                 * (1.0 - f32::from(protection.min(20)) / 25.0)
+        };
+        let amount = if falling && !mob.equipment("head").is_empty() {
+            amount * 0.75
+        } else {
+            amount
         };
         let damage = if arrow { amount } else { mitigate(amount) };
         let Some(hurt) =

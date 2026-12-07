@@ -14,6 +14,7 @@ mod shape;
 #[cfg(test)]
 mod tests;
 mod vanilla;
+pub(crate) use vanilla::gravity;
 
 pub use behaviour::{Behaviour, Interact, ItemPlacement, NeighbourChange, Rules};
 pub use interact::{Actor, UseResult, bounding_box, place_on_water, player_break, use_item_on};

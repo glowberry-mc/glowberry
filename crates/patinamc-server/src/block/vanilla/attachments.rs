@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use patinamc_data::{
     BlockState, block,
     property::{
-        AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, PISTON_TYPE,
+        AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, PERSISTENT, PISTON_TYPE,
         VERTICAL_DIRECTION, VerticalDirection,
     },
 };
@@ -333,16 +333,16 @@ static SPIKE: Behaviour = Behaviour {
             break_unsupported(level, pos, state);
             return;
         }
-        // A stalactite detaches as a unit. The falling-block entity is not
-        // simulated yet, so its drops use the normal support-break path.
+        // Only the tip deals damage; the rest of the spike falls with it.
         let mut at = pos;
         let mut current = state;
         while spike(current, Direction::Down) {
-            level.break_unsupported(at);
-            if matches!(
+            let tip = matches!(
                 current.get(THICKNESS),
                 Some(Thickness::Tip | Thickness::TipMerge)
-            ) {
+            );
+            level.start_fall(at, current, if tip { 6.0 } else { 0.0 });
+            if tip {
                 break;
             }
             at = relative(at, Direction::Down);
@@ -404,7 +404,11 @@ static SCAFFOLDING: Behaviour = Behaviour {
     scheduled_tick: |level, pos, state| {
         let distance = scaffolding_distance(level, pos);
         if distance == 7 {
-            level.break_unsupported(pos);
+            if state.get(DISTANCE) == Some(7) {
+                level.start_fall(pos, scaffolding_shape(level, pos, state, distance), 0.0);
+            } else {
+                level.break_unsupported(pos);
+            }
         } else {
             level.set_block(
                 pos,
@@ -503,13 +507,7 @@ static LEAVES: Behaviour = Behaviour {
         Some(leaf_shape(
             context.level,
             context.pos(),
-            waterlog(
-                context,
-                block
-                    .default_state()
-                    .with_str("persistent", "true")
-                    .unwrap(),
-            ),
+            waterlog(context, set(block.default_state(), PERSISTENT, true)),
         ))
     },
     schedule_neighbour_ticks: |level, change| {
@@ -520,6 +518,14 @@ static LEAVES: Behaviour = Behaviour {
     },
     scheduled_tick: |level, pos, state| {
         level.set_block(pos, leaf_shape(level, pos, state), flags::DEFAULT);
+    },
+    random_tick: |level, pos, state| {
+        if state.get(DISTANCE) == Some(7) && state.get(PERSISTENT) == Some(false) {
+            level
+                .effects
+                .push(crate::block::Effect::Drops { pos, state });
+            level.clear_block(pos);
+        }
     },
     ..LIVE
 };

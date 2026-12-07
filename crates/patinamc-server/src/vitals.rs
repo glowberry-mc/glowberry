@@ -22,6 +22,9 @@ pub enum DamageKind {
     Explosion,
     SourcedExplosion,
     Arrow,
+    Anvil,
+    Stalactite,
+    FallingBlock,
     OnFire,
     /// `/kill`.
     GenericKill,
@@ -38,6 +41,9 @@ impl DamageKind {
             DamageKind::Explosion => "minecraft:explosion",
             DamageKind::SourcedExplosion => "minecraft:player_explosion",
             DamageKind::Arrow => "minecraft:arrow",
+            DamageKind::Anvil => "minecraft:falling_anvil",
+            DamageKind::Stalactite => "minecraft:falling_stalactite",
+            DamageKind::FallingBlock => "minecraft:falling_block",
             DamageKind::OnFire => "minecraft:on_fire",
             DamageKind::GenericKill => "minecraft:generic_kill",
         }
@@ -49,7 +55,13 @@ impl DamageKind {
 
     /// Vanilla's `bypasses_armor` tag lists none of these.
     pub fn uses_armour(self) -> bool {
-        matches!(self, Self::MobAttack | Self::Arrow) || self.is_explosion()
+        matches!(self, Self::MobAttack | Self::Arrow)
+            || self.is_explosion()
+            || self.damages_helmet()
+    }
+
+    pub fn damages_helmet(self) -> bool {
+        matches!(self, Self::Anvil | Self::Stalactite | Self::FallingBlock)
     }
 
     /// Hurts even creative and spectator players.
@@ -187,6 +199,9 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::Explosion => "death.attack.explosion",
         DamageKind::SourcedExplosion => "death.attack.explosion.player",
         DamageKind::Arrow => "death.attack.arrow",
+        DamageKind::Anvil => "death.attack.anvil",
+        DamageKind::Stalactite => "death.attack.fallingStalactite",
+        DamageKind::FallingBlock => "death.attack.fallingBlock",
         DamageKind::OnFire => "death.attack.onFire",
         DamageKind::GenericKill => "death.attack.genericKill",
     }

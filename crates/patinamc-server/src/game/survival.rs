@@ -538,6 +538,13 @@ impl Game {
                     self.world.schedule_tick(Kind::Fluid, pos, fluid.0, delay);
                 }
                 block::Effect::Drops { pos, state } => {
+                    if !self
+                        .world
+                        .game_rules()
+                        .get_bool("minecraft:block_drops", true)
+                    {
+                        continue;
+                    }
                     let world = &self.world;
                     let empty = ItemStack::EMPTY;
                     let drops = loot::block_drops(
@@ -553,6 +560,14 @@ impl Game {
                     );
                     for stack in drops {
                     }
+                }
+                block::Effect::FallingBlock {
+                    pos,
+                    state,
+                    damage_per_block,
+                    block_entity,
+                } => {
+                    self.spawn_falling_block(pos, state, damage_per_block, block_entity);
                 }
                 block::Effect::OpenMenu { entity_id, pos } => {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
@@ -667,6 +682,8 @@ impl Game {
             return false;
         }
         let animate = player.vitals.invulnerable_ticks <= 10;
+        let helmet_slot = crate::inventory::ARMOUR.start;
+        let helmet_hit = kind.damages_helmet() && !player.inventory.slot(helmet_slot).is_empty();
         let mut defence = [0.0; 2];
         let mut protection = 0;
         if kind.uses_armour() {
@@ -687,8 +704,11 @@ impl Game {
             }
         }
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
-            vitals::after_armour(hit, defence[0], defence[1])
-                * (1.0 - f32::from(protection.min(20)) / 25.0)
+            vitals::after_armour(
+                if helmet_hit { hit * 0.75 } else { hit },
+                defence[0],
+                defence[1],
+            ) * (1.0 - f32::from(protection.min(20)) / 25.0)
         }) else {
             return false;
         };
@@ -749,6 +769,9 @@ impl Game {
         self.players[index].sync_vitals();
         if self.players[index].vitals.is_dead() {
             self.die(index, attack.cause.map(|(id, _)| id));
+        }
+        if helmet_hit {
+            self.wear_equipment(index, helmet_slot, ((amount / 4.0) as u16).max(1), 49);
         }
         true
     }

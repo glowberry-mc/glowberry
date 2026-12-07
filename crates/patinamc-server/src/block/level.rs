@@ -1,7 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
 
 use patinamc_data::{BlockId, FluidId, SoundEventId};
-use patinamc_data::{BlockState, block, property::LEVEL};
+use patinamc_data::{
+    BlockState, block,
+    property::{LEVEL, WATERLOGGED},
+};
+use patinamc_nbt::Compound;
 use patinamc_protocol::packets::block::{BlockPos, LevelEvent, Sound};
 
 use super::{Behaviour, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
@@ -76,6 +80,12 @@ pub enum Effect {
     Drops { pos: BlockPos, state: BlockState },
     /// A player right-clicked a block that opens a container screen.
     OpenMenu { entity_id: i32, pos: BlockPos },
+    FallingBlock {
+        pos: BlockPos,
+        state: BlockState,
+        damage_per_block: f32,
+        block_entity: Option<Box<Compound>>,
+    },
 }
 
 /// Somewhere blocks live: the world, or a scratch area in tests.
@@ -85,6 +95,9 @@ pub trait Blocks {
     /// Light before any daylight or weather adjustment.
     fn brightness(&self, _pos: BlockPos) -> u8 {
         15
+    }
+    fn block_entity_data(&self, _pos: BlockPos) -> Option<Box<Compound>> {
+        None
     }
     /// Sets a block and returns the old one, or `None` where blocks can't be set.
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState>;
@@ -97,6 +110,11 @@ impl Blocks for World {
 
     fn brightness(&self, pos: BlockPos) -> u8 {
         World::brightness(self, pos)
+    }
+
+    fn block_entity_data(&self, pos: BlockPos) -> Option<Box<Compound>> {
+        self.block_entity(pos)
+            .map(|be| Box::new(be.data.save_nbt(pos)))
     }
 
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
@@ -287,6 +305,19 @@ impl<'a> BlockWorld<'a> {
     pub fn clear_block(&mut self, pos: BlockPos) -> bool {
         let remains = self.fluid_left_behind(self.block(pos));
         self.set_block(pos, remains, flags::DEFAULT)
+    }
+
+    /// Replaces the block with its fluid and lets the game thread spawn its entity.
+    pub fn start_fall(&mut self, pos: BlockPos, state: BlockState, damage_per_block: f32) {
+        let block_entity = self.world.block_entity_data(pos);
+        if self.clear_block(pos) {
+            self.effects.push(Effect::FallingBlock {
+                pos,
+                state: state.with(WATERLOGGED, false).unwrap_or(state),
+                damage_per_block,
+                block_entity,
+            });
+        }
     }
 
     /// The fluid a block holds, as a block: air, or water or lava at the

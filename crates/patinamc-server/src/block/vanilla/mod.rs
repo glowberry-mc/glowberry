@@ -8,6 +8,7 @@ mod attached;
 mod attachments;
 mod connecting;
 mod fire;
+pub(crate) mod gravity;
 mod plants;
 mod rails;
 mod simple;
@@ -178,6 +179,11 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "ladder" => &LADDER,
         "snow" => &SNOW_LAYER,
         "anvil" | "chipped_anvil" | "damaged_anvil" => &ANVIL,
+        "sand" | "red_sand" | "gravel" | "suspicious_sand" | "suspicious_gravel" => {
+            &gravity::GRAVITY
+        }
+        "dragon_egg" => &gravity::DRAGON_EGG,
+        _ if ends("_concrete_powder") => &gravity::CONCRETE_POWDER,
         "campfire" | "soul_campfire" => &CAMPFIRE,
         "hopper" => &HOPPER,
         "repeater" | "comparator" => &DIODE,

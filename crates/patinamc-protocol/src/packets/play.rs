@@ -1036,6 +1036,9 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 
+/// Original block position of a falling block.
+pub const FALLING_BLOCK_ORIGIN: u8 = 8;
+
 /// Entity data slot for the value of an experience orb.
 pub const EXPERIENCE_ORB_VALUE: u8 = 8;
 

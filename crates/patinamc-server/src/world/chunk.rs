@@ -50,6 +50,7 @@ pub struct Section {
     pub biomes: Biomes,
     non_air: u16,
     fluids: u16,
+    random_blocks: u16,
 }
 
 impl Section {
@@ -59,9 +60,12 @@ impl Section {
             biomes,
             non_air: 0,
             fluids: 0,
+            random_blocks: 0,
         };
         section.blocks.count(|state, count| {
             let data = state.data();
+                section.random_blocks += count;
+            }
             if !data.is_air() {
                 section.non_air += count;
                 if !data.fluid.is_empty() {
@@ -70,6 +74,10 @@ impl Section {
             }
         });
         section
+    }
+
+    fn has_random_blocks(&self) -> bool {
+        self.random_blocks != 0
     }
 }
 
@@ -152,6 +160,7 @@ impl Chunk {
             biomes: Biomes::Uniform(0),
             non_air: 0,
             fluids: 0,
+            random_blocks: 0,
         };
         Self {
             sections: (0..SECTIONS).map(|_| section()).collect(),
@@ -212,6 +221,15 @@ impl Chunk {
             })
     }
 
+    pub fn random_block_sections(&self) -> u32 {
+        self.sections
+            .iter()
+            .enumerate()
+            .fold(0, |mask, (index, section)| {
+                mask | (u32::from(section.has_random_blocks()) << index)
+            })
+    }
+
     /// Sets a block from chunk-local x and z (0 to 15) and a world y.
     pub fn set_block(&mut self, x: usize, y: i32, z: usize, state: BlockState) -> BlockState {
         let local_y = (y - MIN_Y) as usize;
@@ -225,6 +243,7 @@ impl Chunk {
         let ((new_solid, new_fluid), (old_solid, old_fluid)) = (counts(state), counts(old));
         section.non_air = section.non_air + new_solid - old_solid;
         section.fluids = section.fluids + new_fluid - old_fluid;
+        section.random_blocks = section.random_blocks
         self.dirty = true;
         if old != state {
             self.update_heightmaps(x, y, z, state);

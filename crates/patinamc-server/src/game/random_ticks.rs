@@ -1,0 +1,79 @@
+use std::sync::LazyLock;
+
+use patinamc_anvil::{RuleDef, RuleValue, gamerules::find_rule};
+use patinamc_protocol::packets::{block::BlockPos, play::GameMode};
+
+use super::{Game, Player};
+use crate::{
+    block::BlockWorld,
+    world::chunk::{ChunkPos, MIN_Y},
+};
+
+impl Game {
+    pub(super) fn run_random_ticks(&mut self) {
+        static SPEED: LazyLock<&RuleDef> =
+            LazyLock::new(|| find_rule("minecraft:random_tick_speed").expect("vanilla gamerule"));
+        let RuleValue::Int(speed) = self.world.game_rules().get(*SPEED) else {
+            unreachable!("integer gamerule");
+        };
+        if speed <= 0 {
+            return;
+        }
+
+        let radius = i32::from(self.shared.config.simulation_distance).min(8);
+        for index in 0..self.players.len() {
+            if self.players[index].game_mode == GameMode::Spectator {
+                continue;
+            }
+            let centre = self.players[index].view.center;
+            for x in centre.x - radius..=centre.x + radius {
+                for z in centre.z - radius..=centre.z + radius {
+                    let pos = ChunkPos { x, z };
+                    if random_ticks_here(&self.players[index], pos, radius)
+                        && !self.players[..index]
+                            .iter()
+                            .any(|player| random_ticks_here(player, pos, radius))
+                    {
+                        self.random_tick_chunk(pos, speed);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn random_tick_chunk(&mut self, pos: ChunkPos, speed: i32) {
+        let Some(chunk) = self.world.loaded(pos) else {
+            return;
+        };
+        let mut sections = chunk.random_block_sections();
+        while sections != 0 {
+            let y = MIN_Y + 16 * sections.trailing_zeros() as i32;
+            sections &= sections - 1;
+            for _ in 0..speed {
+                let offset = self.rng.next_u64() as i32;
+                let at = BlockPos::new(
+                    16 * pos.x + (offset & 15),
+                    y + (offset >> 8 & 15),
+                    16 * pos.z + (offset >> 4 & 15),
+                );
+                let state = self.world.block(at);
+                    let mut level =
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    (self.rules.behaviour(state).random_tick)(&mut level, at, state);
+                    let effects = level.effects;
+                    self.apply_effects(effects);
+                }
+            }
+        }
+    }
+}
+
+fn random_ticks_here(player: &Player, pos: ChunkPos, radius: i32) -> bool {
+    let [x, _, z] = player.position;
+    let centre = player.view.center;
+    player.game_mode != GameMode::Spectator
+        && pos.x.abs_diff(centre.x) <= radius as u32
+        && pos.z.abs_diff(centre.z) <= radius as u32
+        && (x - f64::from(pos.x * 16 + 8)).powi(2) + (z - f64::from(pos.z * 16 + 8)).powi(2)
+            < 128.0_f64.powi(2)
+}

@@ -62,6 +62,7 @@ mod buckets;
 mod commands;
 mod entity_chunks;
 mod explosion;
+mod falling_blocks;
 mod furnaces;
 mod items;
 pub(crate) mod mobs;
@@ -69,6 +70,7 @@ mod orbs;
 #[cfg(feature = "plugins")]
 mod plugins;
 mod projectiles;
+mod random_ticks;
 mod ray;
 mod recipes;
 mod stats;
@@ -1733,6 +1735,7 @@ impl Game {
         self.finish_joins();
         self.send_light_updates();
         self.run_scheduled_ticks();
+        self.run_random_ticks();
         self.tick_entities();
         for i in 0..self.players.len() {
             self.tick_digging(i);
@@ -1928,6 +1931,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             Effect::ScheduleTick { .. }
             | Effect::ScheduleFluid { .. }
             | Effect::Drops { .. }
+            | Effect::FallingBlock { .. }
             | Effect::OpenMenu { .. } => {
                 continue;
             }

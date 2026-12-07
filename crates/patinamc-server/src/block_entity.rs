@@ -290,12 +290,8 @@ fn save_items(nbt: &mut Compound, slots: &[ItemStack]) {
     }
 }
 
-/// Writes `block_entities` into a chunk's `extra` NBT compound under
-/// `"block_entities"`, in vanilla 26.3's exact format.
-pub fn save_into_extra(chunk_pos: ChunkPos, block_entities: &[BlockEntity], extra: &mut Compound) {
-    let mut list = Vec::with_capacity(block_entities.len());
-    for be in block_entities {
-        let pos = be.pos.world_pos(chunk_pos);
+impl BlockEntityData {
+    pub fn save_nbt(&self, pos: BlockPos) -> Compound {
         let base = |id: &'static str| {
             Compound::new()
                 .with("id", id)
@@ -304,26 +300,33 @@ pub fn save_into_extra(chunk_pos: ChunkPos, block_entities: &[BlockEntity], extr
                 .with("z", pos.z)
                 .with("keepPacked", 0i8)
         };
-        let compound = match &be.data {
-            BlockEntityData::Storage(storage) => {
+        match self {
+            Self::Storage(storage) => {
                 let mut nbt = base(storage.kind.id());
                 save_items(&mut nbt, storage.items.as_slice());
                 if let Some(kept) = &storage.extra {
-                    for (k, v) in kept.iter() {
-                        nbt.insert(k, v.clone());
+                    for (key, value) in kept.iter() {
+                        nbt.insert(key, value.clone());
                     }
                 }
                 nbt
             }
-            BlockEntityData::Furnace(furnace) => {
+            Self::Furnace(furnace) => {
                 let mut nbt = base(furnace.kind.id());
                 furnace.write_nbt(&mut nbt);
                 nbt
             }
-            BlockEntityData::Unmodelled(nbt) => (**nbt).clone(),
-        };
-        list.push(Tag::Compound(Box::new(compound)));
+            Self::Unmodelled(nbt) => (**nbt).clone(),
+        }
     }
+}
+
+/// Writes `block_entities` into a chunk's `extra` NBT compound.
+pub fn save_into_extra(chunk_pos: ChunkPos, block_entities: &[BlockEntity], extra: &mut Compound) {
+    let list = block_entities
+        .iter()
+        .map(|be| Tag::compound(be.data.save_nbt(be.pos.world_pos(chunk_pos))))
+        .collect::<Vec<_>>();
     extra.insert("block_entities", Tag::list(list));
 }
 

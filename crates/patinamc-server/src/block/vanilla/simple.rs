@@ -313,7 +313,7 @@ pub static ANVIL: Behaviour = Behaviour {
             context.look_horizontal().clockwise(),
         ))
     },
-    ..Behaviour::DEFAULT
+    ..super::gravity::GRAVITY
 };
 
 /// Campfires face the player, go out in water and signal over hay.

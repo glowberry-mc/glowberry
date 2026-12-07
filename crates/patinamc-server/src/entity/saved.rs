@@ -9,6 +9,7 @@ use patinamc_protocol::item::ItemStack;
 
 use super::{
     arrow::{self, Arrow, Pickup},
+    falling_block::{self, FallingBlock},
     item::{DroppedItem, SyncState},
     mob::{Mob, MobRegistry, RegisteredMob},
     orb::Orb,
@@ -55,6 +56,7 @@ pub enum StoredEntity {
     Item(DroppedItem),
     Orb(Orb),
     Arrow(Arrow),
+    FallingBlock(FallingBlock),
     Mob(Mob),
     Raw(Arc<[u8]>),
 }
@@ -78,6 +80,7 @@ impl StoredEntity {
         match name {
             ITEM => read_item(nbt, base).map(Self::Item),
             ORB => Some(Self::Orb(read_orb(nbt, base))),
+            falling_block::NAME => read_falling_block(nbt, base).map(Self::FallingBlock),
             name if projectile::TYPES
                 .iter()
                 .any(|ty| ty.name == name && ty.pool == super::ARROWS) =>
@@ -97,6 +100,7 @@ impl StoredEntity {
             Self::Item(item) => Ok(write_item(item)),
             Self::Orb(orb) => Ok(write_orb(orb)),
             Self::Arrow(arrow) => Ok(write_arrow(arrow)),
+            Self::FallingBlock(entity) => Ok(write_falling_block(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Raw(bytes) => Ok(patinamc_nbt::read_disk_compound_slice(
                 &mut &bytes[..],
@@ -446,6 +450,87 @@ fn write_arrow(arrow: Arrow) -> Compound {
     nbt
 }
 
+fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
+    let state = if let Some(state) = nbt.get("BlockState") {
+        let entry = patinamc_anvil::BlockStateEntry::from_tag(state.clone()).ok()?;
+        crate::world::block_state(&entry).ok()?
+    } else {
+        patinamc_data::block::SAND
+    };
+    let mut entity = FallingBlock::new(base.uuid, base.pos, state);
+    entity.velocity = base.velocity;
+    entity.rotation = base.rotation;
+    entity.on_ground = base.on_ground;
+    entity.age = nbt.int("Time").unwrap_or(0);
+    entity.fall_distance = nbt
+        .double("fall_distance")
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
+    entity.hurt_entities = nbt.bool("HurtEntities").unwrap_or_else(|| entity.anvil());
+    entity.damage_per_block = nbt
+        .float("FallHurtAmount")
+        .filter(|amount| amount.is_finite())
+        .unwrap_or(if entity.hurt_entities { 2.0 } else { 0.0 });
+    entity.max_damage = nbt.int("FallHurtMax").unwrap_or(40);
+    entity.drop_item = nbt.bool("DropItem").unwrap_or(true);
+    entity.cancel_drop = nbt.bool("CancelDrop").unwrap_or(false);
+    entity.block_entity = nbt
+        .compound("TileEntityData")
+        .map(|data| Arc::new(data.clone()));
+    let saved = SavedFields::read(
+        nbt,
+        &[
+            "BlockState",
+            "Time",
+            "fall_distance",
+            "DropItem",
+            "CancelDrop",
+            "HurtEntities",
+            "FallHurtAmount",
+            "FallHurtMax",
+            "TileEntityData",
+        ],
+        None,
+    );
+    entity.no_gravity = saved.no_gravity;
+    entity.extra = saved.extra;
+    Some(entity)
+}
+
+fn write_falling_block(entity: FallingBlock) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: entity.rotation,
+        on_ground: entity.on_ground,
+    }
+    .write(
+        falling_block::NAME,
+        SavedFields {
+            no_gravity: entity.no_gravity,
+            extra: entity.extra,
+            ..SavedFields::default()
+        },
+    );
+    nbt.remove("Health");
+    nbt.insert(
+        "BlockState",
+        crate::world::block_entry(entity.state).into_tag(),
+    );
+    nbt.insert("Time", entity.age);
+    nbt.insert("fall_distance", entity.fall_distance);
+    nbt.insert("DropItem", entity.drop_item);
+    nbt.insert("CancelDrop", entity.cancel_drop);
+    nbt.insert("HurtEntities", entity.hurt_entities);
+    nbt.insert("FallHurtAmount", entity.damage_per_block);
+    nbt.insert("FallHurtMax", entity.max_damage);
+    if let Some(data) = entity.block_entity {
+        nbt.insert("TileEntityData", (*data).clone());
+    }
+    nbt
+}
+
 fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     let mut mob = Mob::new(ty, base.uuid, base.pos);
     mob.vel = base.velocity;
@@ -735,7 +820,7 @@ mod tests {
                         StoredEntity::Item(_) => items += 1,
                         StoredEntity::Orb(_) => orbs += 1,
                         StoredEntity::Mob(_) => mobs += 1,
-                        StoredEntity::Arrow(_) => {}
+                        StoredEntity::Arrow(_) | StoredEntity::FallingBlock(_) => {}
                         StoredEntity::Raw(_) => raw += 1,
                     }
                     assert_eq!(entry.into_nbt().unwrap(), nbt, "entity in chunk {x} {z}");
