@@ -1,5 +1,6 @@
 //! Underground vegetation and mineral formations, measured with feature-probe.
 
+mod column_order;
 mod dripstone;
 mod growth;
 mod vegetation;

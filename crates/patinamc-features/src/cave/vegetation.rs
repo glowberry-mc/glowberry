@@ -9,7 +9,7 @@ use crate::{
     value::IntProvider,
 };
 
-use super::{add, get, in_world, integer, number, set};
+use super::{add, column_order::order_columns, get, in_world, integer, number, set};
 
 #[derive(Debug)]
 pub struct Patch {
@@ -106,8 +106,6 @@ impl Patch {
         }
 
         let columns = &mut columns[..len];
-        // Vanilla visits the ground positions in hash bucket order. Equal
-        // buckets keep the column scan order, including after a table resize.
         order_columns(columns);
         if self.waterlogged {
             len = 0;
@@ -167,16 +165,6 @@ impl Patch {
         }
         true
     }
-}
-
-fn order_columns(columns: &mut [([i32; 3], usize)]) {
-    let mask = (columns.len() * 4).div_ceil(3).next_power_of_two().max(16) - 1;
-    columns.sort_unstable_by_key(|&([x, y, z], index)| {
-        let hash = (y.wrapping_add(z.wrapping_mul(31)))
-            .wrapping_mul(31)
-            .wrapping_add(x) as u32;
-        (((hash ^ (hash >> 16)) as usize) & mask, index)
-    });
 }
 
     [
