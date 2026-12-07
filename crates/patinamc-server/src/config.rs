@@ -127,8 +127,8 @@ impl Default for Config {
 
 /// A quarter of the cores, from one to four. Generation comes in bursts
 /// when players join or explore, and a shared machine has other work for the
-/// rest. Each thread makes about 70 chunks a second, and a player flying at
-/// full speed needs about 45, so two already keep ahead of a few at once.
+/// rest. Two workers finished about 19 chunks per second on a shared i7-6700K
+/// in the seed 42 pregeneration benchmark, including light and saves.
 fn default_worldgen_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     (cores / 4).clamp(1, 4)

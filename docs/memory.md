@@ -462,6 +462,54 @@ per chunk.
 
 Paletted arrays land in the 3,072, 3,584 and 4,096 byte size classes with about 10% slack. A pool per bit width would recover that; only build it if the stats show it matters.
 
+### World generation speed
+
+Build the release server on each revision and keep a copy of each binary.
+The benchmark alternates their order across three runs per seed and worker
+count. It uses the ticket-based pregenerator in fresh worlds under `/tmp`.
+
+```sh
+CARGO_BUILD_JOBS=2 RUSTC_WRAPPER= nice -n 15 cargo build --release -p patinamc-server
+python3 tools/worldgen-harness/benchmark.py /tmp/patinamc-before target/release/patinamc --radius 12
+```
+
+Each run finishes 625 chunks. Terrain and decoration also generate their
+dependency rings. Linux accounts for CPU time across the server's threads,
+including lighting, original mobs, and region writes. Wall-clock throughput
+includes startup and the final save.
+
+
+| Seed | Workers | CPU ms/chunk before | CPU ms/chunk after | Chunks/s before | Chunks/s after |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 42 | 1 | 62.82 | 50.12 | 11.15 | 14.82 |
+| 42 | 2 | 60.31 | 52.06 | 15.08 | 19.06 |
+| 12345 | 1 | 57.54 | 46.55 | 12.20 | 16.29 |
+| 12345 | 2 | 59.99 | 48.71 | 18.23 | 20.81 |
+
+Callgrind counted 14.83 billion instructions before and 12.02 billion
+after in a seed 42 run with 25 finished chunks, 81 terrain jobs and 49
+decoration jobs. The surface pass went from 5.09 to 3.87 billion, density
+fill from 2.76 to 1.40 billion, and block storage conversion from 0.45 to
+0.35 billion. Building the density lattice still takes 2.92 billion
+instructions in that run. Lighting took about 0.16 billion both times.
+
+Surface biome lookups now share a 4,850-byte table within a terrain job.
+Interpolating only the requested height spans drops the full column buffer
+of 1,536 bytes per lattice. Across the overworld's eight lattices, the net
+reduction is about 7.3 KiB of temporary heap per job.
+The aquifer reuses one slab lookup while filling a column. Palette writes
+use a 512-byte stack table to remap existing indices.
+
+On seed 42, `cargo xtask ram --patinamc-only --level normal --seed 42`
+measured 11.9 MiB settled and 15.5 MiB peak at idle. With one bot and
+385 loaded chunks, settled RSS went from 32.6 to 32.7 MiB and peak RSS
+from 34.2 to 34.3 MiB.
+
+The five-bot run measured 63.8 MiB settled and 68.5 MiB peak with 1,267
+loaded chunks. The stock trial lost a bot to the void while terrain was
+loading. The repeat used creative bots and teleported them to y 256 so
+they could land once their chunks arrived.
+
 ### Scenario estimate
 
 | | Vanilla | PatinaMC |
