@@ -240,12 +240,12 @@ fn holds_loot(state: BlockState) -> bool {
 /// no room for water.
 fn flooded(state: BlockState) -> Option<BlockState> {
     let wet = state.with_str("waterlogged", "true")?;
-    (state.get_str("type") != Some("double")).then_some(wet)
+    (state.get_str("type") != Some("double")).then(|| wet.with_str("lit", "false").unwrap_or(wet))
 }
 
 /// Spreads water into the blocks a template has just set that can hold
-/// it, from the sources above and beside them.
-fn soak(world: &mut impl World, placed: &[[i32; 3]]) {
+/// it, from sources above and beside them that weren't in the template.
+fn soak(world: &mut impl World, placed: &[[i32; 3]], authored_water: &[[i32; 3]]) {
     let water = block::WATER.data().fluid;
     let sides = [
         Direction::Up,
@@ -259,7 +259,7 @@ fn soak(world: &mut impl World, placed: &[[i32; 3]]) {
         .filter_map(|&[x, y, z]| {
             let state = world.block(x, y, z);
             let wet = flooded(state)?;
-            (wet != state).then_some(([x, y, z], wet))
+            (state.data().fluid != water).then_some(([x, y, z], wet))
         })
         .collect();
     loop {
@@ -267,7 +267,9 @@ fn soak(world: &mut impl World, placed: &[[i32; 3]]) {
         dry.retain(|&([x, y, z], wet)| {
             let reached = sides.iter().any(|side| {
                 let [dx, dy, dz] = side.offset();
-                world.block(x + dx, y + dy, z + dz).data().fluid == water
+                let source = [x + dx, y + dy, z + dz];
+                world.block(source[0], source[1], source[2]).data().fluid == water
+                    && !authored_water.contains(&source)
             });
             if reached {
                 world.set_block(x, y, z, wet);
@@ -465,6 +467,7 @@ impl Template {
         let mut markers = Vec::new();
         let mut placed = Vec::new();
         let mut joints = Vec::new();
+        let mut authored_water = Vec::new();
         for (index, &(pos, state)) in self.blocks.iter().enumerate() {
             let nbt = data.next_if(|(at, _)| usize::from(*at) == index);
             let pos = laying.block(pos.map(i32::from));
@@ -497,7 +500,12 @@ impl Template {
             let state = laying.rotation.state(laying.mirror.state(processed));
             // A block that can hold water keeps the source it replaces.
             let [x, y, z] = pos;
-            let wet = flooded(state).filter(|_| world.block(x, y, z).data().fluid == water);
+            let wet = if state.data().fluid == water {
+                authored_water.push(pos);
+                None
+            } else {
+                flooded(state).filter(|_| world.block(x, y, z).data().fluid == water)
+            };
             world.set_block(x, y, z, wet.unwrap_or(state));
             if state.block() == block::JIGSAW.block() {
                 // A jigsaw block stands until the template has settled,
@@ -528,7 +536,7 @@ impl Template {
             }
             placed.push(pos);
         }
-        soak(world, &placed);
+        soak(world, &placed, &authored_water);
         if !laying.known_shape {
             settle(world, &placed);
         }
@@ -610,7 +618,8 @@ mod tests {
                     + size_of_val(template.connectors);
                 let jigsaw = name.starts_with("minecraft:village/")
                     || name.starts_with("minecraft:pillager_outpost/")
-                    || name.starts_with("minecraft:trail_ruins/");
+                    || name.starts_with("minecraft:trail_ruins/")
+                    || name.starts_with("minecraft:ancient_city/");
                 (jigsaw, bytes)
             })
             .fold((0, 0), |(base, jigsaw), (pooled, size)| {

@@ -18,6 +18,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Villages | yes | yes, including abandoned variants, terrain blending, streets and decorations |
 | Pillager outposts | yes, including the village exclusion | yes, with the watchtower's overgrowth, loot chest, side buildings and caged mobs |
 | Trail ruins | yes | yes, including buried terrain blending, the weathered brick and gravel, and archaeology loot |
+| Ancient cities | yes | yes, with the city centre, walls and side rooms, weathering, sculk and seeded loot |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -80,7 +81,10 @@ all the same, for checking them against vanilla.
   tower has a second template that places the surviving overgrowth. A trail
   ruin weathers its brick and gravel before choosing which blocks become
   suspicious. Its common and rare loot choose from the same shuffled order,
-  without replacing gravel already made suspicious.
+  without replacing gravel already made suspicious. An ancient city's
+  centre lines up its named connector with the start height underground.
+  The city's templates can have their own water, which does not waterlog
+  the blocks alongside it during placement.
 
 ## Clean room
 
@@ -154,3 +158,7 @@ second.
   neighbouring tree is present. With `worlddiff --exact-order --structures`,
   the seed 42 swamp portal at chunk `(-19, 11)` matches all 720 block states
   in its box, its saved start, its references and its chest seed.
+- An ancient city's pieces match the placement replays, including sculk
+  grown by its jigsaw features. In a full world, the surrounding deep
+  dark also grows sculk across the city's rooms and walls. The seed 42
+  comparison still finds sculk differences inside the piece boxes.

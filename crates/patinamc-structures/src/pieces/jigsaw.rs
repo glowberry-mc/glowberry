@@ -40,6 +40,8 @@ pub struct Settings {
     pub distance: i32,
     pub height: i32,
     pub reserve: bool,
+    pub project: bool,
+    pub anchor: Option<&'static str>,
     pub adjustment: Adjustment,
 }
 
@@ -124,7 +126,14 @@ struct Element {
 
 impl Element {
     fn template(&self) -> Option<&'static Template> {
-        (!matches!(self.kind, EMPTY | FEATURE | LIST)).then(|| template::known(self.asset).get())
+        // The vanilla pool names a fifth stair template that the pack lacks.
+        // It still takes its turn as a choice, with no connectors to attach.
+        if matches!(self.kind, EMPTY | FEATURE | LIST)
+            || self.asset == "minecraft:ancient_city/walls/intact_horizontal_wall_stairs_5"
+        {
+            return None;
+        }
+        Some(template::known(self.asset).get())
     }
 
     fn bounds(&self, pos: [i32; 3], turn: Rotation) -> Bounds {
@@ -262,13 +271,17 @@ impl Pattern {
             Self::Any => true,
             Self::Block(wanted) => state.block() == wanted.block(),
             Self::State(wanted) => state == wanted,
-            Self::Tag(tag) => patinamc_data::tag("minecraft:block", tag)
-                .is_some_and(|blocks| blocks.contains(&u32::from(state.block().0))),
+            Self::Tag(tag) => in_tag(state, tag),
             Self::Chance(wanted, chance) => {
                 state.block() == wanted.block() && random.next_float() < chance
             }
         }
     }
+}
+
+fn in_tag(state: BlockState, tag: &str) -> bool {
+    patinamc_data::tag("minecraft:block", tag)
+        .is_some_and(|blocks| blocks.contains(&u32::from(state.block().0)))
 }
 
 struct Rule {
@@ -285,7 +298,11 @@ impl Rule {
 
 enum Processor {
     Rules(&'static [Rule]),
-    Loss(f32),
+    Loss {
+        integrity: f32,
+        filter: Option<&'static str>,
+    },
+    Protected(&'static str),
     Capped {
         rule: Rule,
         limit: usize,
@@ -321,8 +338,15 @@ fn processed_state(
                     state = rule.output;
                 }
             }
-            Processor::Loss(integrity) => {
-                if Legacy::new(hash::block_seed(x, y, z)).next_float() > *integrity {
+            Processor::Loss { integrity, filter } => {
+                if filter.is_none_or(|tag| in_tag(state, tag))
+                    && Legacy::new(hash::block_seed(x, y, z)).next_float() > *integrity
+                {
+                    return None;
+                }
+            }
+            Processor::Protected(tag) => {
+                if in_tag(world.block(x, y, z), tag) {
                     return None;
                 }
             }
@@ -859,19 +883,35 @@ pub(super) fn begin(
     let rotation = Rotation::ALL[random.below(4) as usize];
     let element = Pool::find(settings.pool)?.first(random)?;
     let first = &ELEMENTS[usize::from(element)];
-    let box_at_zero = first.bounds([x, 0, z], rotation);
+    let mut parents = Vec::new();
+    let offset = if let Some(name) = settings.anchor {
+        first
+            .shuffled(&mut parents, rotation, random)
+            .iter()
+            .find(|connector| connector.name == name)?
+            .position
+    } else {
+        [0; 3]
+    };
+    let mut origin = minus([x, settings.height, z], offset);
+    let unadjusted = first.bounds(origin, rotation);
     let [middle_x, _, middle_z] =
-        std::array::from_fn(|axis| (box_at_zero.min[axis] + box_at_zero.max[axis]) / 2);
-    let top = terrain.height(Heightmap::WorldSurfaceWg, middle_x, middle_z) + settings.height;
-    let reference = [middle_x, top, middle_z];
+        std::array::from_fn(|axis| (unadjusted.min[axis] + unadjusted.max[axis]) / 2);
+    let surface = if settings.project {
+        terrain.height(Heightmap::WorldSurfaceWg, middle_x, middle_z)
+    } else {
+        0
+    };
+    let reference = [middle_x, settings.height + surface, middle_z];
     if !allows(reference) {
         return None;
     }
-    let bounds = box_at_zero.raised(top - 1);
+    origin[1] += surface - 1;
+    let bounds = unadjusted.raised(surface - 1);
     let root = Part {
         layout: JigsawPiece {
             element,
-            origin: [x, top - 1, z],
+            origin,
             rotation,
             ground: 1,
             junctions: Vec::new(),
@@ -889,7 +929,7 @@ pub(super) fn begin(
             used: vec![bounds],
         }],
         pending: BinaryHeap::from([(0, Reverse(0))]),
-        parents: Vec::new(),
+        parents,
         children: Vec::new(),
         choices: Vec::new(),
     };

@@ -580,7 +580,7 @@ public final class StructureProbe {
          String[] columns = terrain.split("/");
          layers = parseLayers(columns[0]);
          for (int i = 1; i < columns.length; i++) {
-            String[] box = columns[i].split(":");
+            String[] box = columns[i].split(":", 2);
             String[] spans = box[0].trim().split(" ");
             String[] x = spans[0].split("\\.\\.");
             String[] z = spans[1].split("\\.\\.");
@@ -592,7 +592,7 @@ public final class StructureProbe {
 
       static List<net.minecraft.world.level.block.state.BlockState> parseLayers(final String text) throws Exception {
          List<net.minecraft.world.level.block.state.BlockState> layers = new ArrayList<>();
-         for (String layer : text.trim().split(",")) {
+         for (String layer : text.trim().split(",(?![^\\[\\]]*\\])")) {
             String[] parts = layer.split("\\*");
             net.minecraft.world.level.block.state.BlockState state = parseState(parts[0]);
             int count = parts.length > 1 ? Integer.parseInt(parts[1]) : 1;
@@ -786,6 +786,8 @@ public final class StructureProbe {
                return null;
             }
             case "playSound":
+            case "addParticle":
+            case "gameEvent":
             case "levelEvent": return null;
             case "getRandom": return levelRandom;
             case "toString": return "Fake";

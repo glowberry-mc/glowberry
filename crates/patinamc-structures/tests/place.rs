@@ -54,7 +54,19 @@ impl Layered {
     fn new(spec: &str, biome: &str, seed: i64) -> Self {
         let layers = |spec: &str| {
             let mut layers = Vec::new();
-            for layer in spec.trim().split(',') {
+            let mut properties = false;
+            for layer in spec.trim().split(|character| match character {
+                '[' => {
+                    properties = true;
+                    false
+                }
+                ']' => {
+                    properties = false;
+                    false
+                }
+                ',' => !properties,
+                _ => false,
+            }) {
                 let (name, count) = layer.split_once('*').unwrap_or((layer, "1"));
                 let state: BlockState = name
                     .trim()

@@ -274,4 +274,10 @@ for seed in 2 3 4; do
     place "trail_ruins_stepped_$seed" minecraft:trail_ruins "$seed" \
         "$flat / 40..80 60..100 : bedrock,stone*128,dirt*2,grass_block" minecraft:old_growth_birch_forest
 done
+place ancient_city_dry minecraft:ancient_city 1 \
+    'bedrock,deepslate*33,stone*93,dirt*2,grass_block' minecraft:deep_dark
+place ancient_city_cavern minecraft:ancient_city 2 \
+    'bedrock,deepslate*20,air*16,deepslate*6,stone*83,dirt*2,grass_block / 25..40 40..90 : bedrock,deepslate*14,water*23,stone*90,dirt*2,grass_block' minecraft:deep_dark
+place ancient_city_sculk minecraft:ancient_city 1 \
+    'bedrock,deepslate*12,air*40,stone*76,dirt*2,grass_block' minecraft:deep_dark
 wait

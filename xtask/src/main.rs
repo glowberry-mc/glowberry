@@ -147,6 +147,7 @@ fn bundled_jars(archive: &mut zip::ZipArchive<fs::File>, work_dir: &Path) -> Res
 /// server's jar, laid out as in a data pack.
 const TEMPLATES: &str = "data/minecraft/structure/";
 const TEMPLATE_FOLDERS: &[&str] = &[
+    "ancient_city",
     "fossil",
     "igloo",
     "pillager_outpost",

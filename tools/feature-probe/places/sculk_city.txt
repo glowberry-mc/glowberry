@@ -1,0 +1,3 @@
+# The ancient city patch runs on both bare bricks and flooded rooms.
+bedrock,deepslate_bricks*12,air*18,deepslate*40 | 0..3 | 0 -51 0 | minecraft:deep_dark | {"feature":"minecraft:sculk_patch_ancient_city","placement":[]}
+bedrock,deepslate*12,water*2,air*16,deepslate*40 / 1..3 3..6 : bedrock,deepslate_tiles*14,air*13,stone*12 | 0..2 | 0 -51 0 | minecraft:deep_dark | {"feature":"minecraft:sculk_patch_ancient_city","placement":[]}

@@ -69,7 +69,7 @@ impl Element {
 pub fn pools(worldgen: &Path, blocks: &Value) -> String {
     let root = worldgen.join("template_pool");
     let mut pools = BTreeMap::new();
-    for name in ["village", "pillager_outpost", "trail_ruins"] {
+    for name in ["village", "pillager_outpost", "trail_ruins", "ancient_city"] {
         let dir = root.join(name);
         println!("cargo:rerun-if-changed={}", dir.display());
         collect(&dir, &format!("{name}/"), &mut pools);
@@ -129,7 +129,22 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
             match processor["processor_type"].as_str().unwrap() {
                 "minecraft:block_rot" => {
                     let integrity = processor["integrity"].as_f64().unwrap() as f32;
-                    writeln!(output, "        Processor::Loss({integrity:?}),").unwrap();
+                    let filter = processor["rottable_blocks"].as_str().map_or_else(
+                        || "None".into(),
+                        |tag| format!("Some({:?})", tag.strip_prefix('#').expect("a block tag")),
+                    );
+                    writeln!(
+                        output,
+                        "        Processor::Loss {{ integrity: {integrity:?}, filter: {filter} }},"
+                    )
+                    .unwrap();
+                }
+                "minecraft:protected_blocks" => {
+                    let tag = processor["value"]
+                        .as_str()
+                        .and_then(|tag| tag.strip_prefix('#'))
+                        .unwrap();
+                    writeln!(output, "        Processor::Protected({tag:?}),").unwrap();
                 }
                 "minecraft:rule" => {
                     output.push_str("        Processor::Rules(&[\n");

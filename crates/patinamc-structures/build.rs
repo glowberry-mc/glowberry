@@ -30,7 +30,8 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 7] = [
+const TEMPLATE_DIRS: [(&str, Baked); 8] = [
+    ("ancient_city", Baked::Whole),
     ("igloo", Baked::Whole),
     ("pillager_outpost", Baked::Solid),
     ("ruined_portal", Baked::Whole),
@@ -175,16 +176,28 @@ fn kind(id: &str, json: &Value) -> String {
         ),
         "minecraft:jigsaw"
             if id.starts_with("minecraft:village_")
-                || matches!(id, "minecraft:pillager_outpost" | "minecraft:trail_ruins") =>
+                || matches!(
+                    id,
+                    "minecraft:pillager_outpost"
+                        | "minecraft:trail_ruins"
+                        | "minecraft:ancient_city"
+                ) =>
         {
             let adjustment = match json["terrain_adaptation"].as_str().unwrap() {
                 "beard_thin" => "Thin",
+                "beard_box" => "Box",
                 "bury" => "Bury",
                 other => panic!("unexpected jigsaw terrain adjustment {other}"),
             };
-            assert_eq!(json["project_start_to_heightmap"], "WORLD_SURFACE_WG");
+            let project = json.get("project_start_to_heightmap").is_some();
+            if project {
+                assert_eq!(json["project_start_to_heightmap"], "WORLD_SURFACE_WG");
+            }
+            let anchor = json["start_jigsaw_name"]
+                .as_str()
+                .map_or_else(|| "None".into(), |name| format!("Some({name:?})"));
             format!(
-                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, height: {}, reserve: {}, adjustment: patinamc_terrain::Adjustment::{adjustment} }})",
+                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, height: {}, reserve: {}, project: {project}, anchor: {anchor}, adjustment: patinamc_terrain::Adjustment::{adjustment} }})",
                 json["start_pool"],
                 json["size"],
                 json["max_distance_from_center"],
