@@ -84,7 +84,7 @@ Where PatinaMC differs, as far as I could tell:
 
 - **Memory first.** I built it for a homelab of second-hand machines, where RAM runs out before anything else. When memory and speed pull in different directions, memory wins. Temper and FerrumC list low memory among their goals too.
 - **MIT.** You can use it in anything, open or closed. Pumpkin and Temper are GPL and SteelMC is AGPL, which keeps work built on them open. If you're only running a server it makes no difference; if you're building on the code, pick whichever fits what you're doing.
-- **Ported mods.** PatinaMC can run sandboxed WASM plugins today. The [mod design](docs/extensibility.md#3-mods) calls for Java mods to be ported as Rust crates that register the same way vanilla's own content does.
+- **Ported mods.** PatinaMC runs sandboxed WASM plugins today, as [Feather](https://github.com/feather-rs/feather) did years ago. The [mod design](docs/extensibility.md#3-mods) calls for Java mods to be ported as Rust crates that register the same way vanilla's own content does.
 
 This will go out of date. If I've got your project wrong, or it has moved on, open an issue and I'll fix it.
 
