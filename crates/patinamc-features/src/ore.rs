@@ -104,8 +104,8 @@ impl Ore {
         let angle = random.next_f32() * PI;
         let spread = size / 8.0;
         let (dx, dz) = (
-            f64::from(trig::sin(f64::from(angle)) * spread),
-            f64::from(trig::cos(f64::from(angle)) * spread),
+            f64::from(angle.sin() * spread),
+            f64::from(angle.cos() * spread),
         );
         let ends = [
             [
