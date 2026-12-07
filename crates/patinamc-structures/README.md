@@ -9,9 +9,9 @@ with, and the blocks, block entities and entities those pieces place.
 | --- | --- | --- |
 | Igloo | yes | yes, with the basement, its chest's loot table and seed, and the villager and zombie villager |
 | Swamp hut | yes | yes, with the witch and the black cat |
+| Buried treasure | yes | yes, with the chest's loot table and seed and the packing around it |
 | Desert pyramid, jungle temple | yes | no |
 | Shipwreck, beached shipwreck | yes | no |
-| Buried treasure | yes | no |
 | Ocean ruins | start chunk and main piece | no; the small ruins around a large one aren't worked out |
 | Everything else | no | no |
 

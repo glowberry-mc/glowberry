@@ -43,7 +43,7 @@ impl Kind {
     /// Whether the structure's pieces are placed, not only its start
     /// worked out.
     pub fn is_placed(&self) -> bool {
-        matches!(self, Kind::Igloo | Kind::SwampHut)
+        matches!(self, Kind::Igloo | Kind::SwampHut | Kind::BuriedTreasure)
     }
 }
 

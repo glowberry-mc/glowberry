@@ -19,6 +19,7 @@ pub mod built;
 pub mod igloo;
 pub mod ocean_ruin;
 pub mod shipwreck;
+pub mod treasure;
 
 /// A structure's pieces, and the block whose biome decides whether it may
 /// start at all.
@@ -38,12 +39,12 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
         PieceKind::SwampHut { built, witch, cat } => {
             built::swamp_hut(world, clip, &mut piece.bounds, built, witch, cat);
         }
+        PieceKind::BuriedTreasure => treasure::place(world, random, &mut piece.bounds, clip),
         // Not built yet: their starts are worked out, nothing is placed.
         PieceKind::Shipwreck { .. }
         | PieceKind::OceanRuin { .. }
         | PieceKind::DesertPyramid { .. }
-        | PieceKind::JungleTemple { .. }
-        | PieceKind::BuriedTreasure => {}
+        | PieceKind::JungleTemple { .. } => {}
     }
 }
 

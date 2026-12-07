@@ -30,3 +30,31 @@ for seed in 1 2 3; do
     place "hut_pond_$seed" minecraft:swamp_hut "$seed" "$pond" minecraft:swamp
 done
 place igloo_hole_2 minecraft:igloo 2 "$hole" minecraft:snowy_plains
+
+# Buried treasure: the spot is 57,89. What the chest rests on, what it is
+# buried in, and what is open or see-through beside it.
+sand='bedrock,stone*60,sandstone*3,sand*4'
+glass='bedrock,stone*60,sandstone*3,glass*4'
+treasure() {
+    place "treasure_$1" minecraft:buried_treasure 1 "$2" minecraft:beach
+}
+treasure sand "$sand"
+treasure deep_sand 'bedrock,stone*60,sand*7'
+treasure gravel 'bedrock,stone*60,gravel*4'
+treasure dirt 'bedrock,stone*60,dirt*3,grass_block'
+treasure sea 'bedrock,stone*50,sandstone*3,sand*4,water*6'
+treasure granite 'bedrock,stone*10,granite*50,sand*3'
+treasure diorite 'bedrock,stone*40,andesite*10,diorite*10,sand*2,water*3'
+treasure no_rock 'bedrock,sand*70'
+treasure deepslate 'bedrock,deepslate*60,sand*3'
+treasure bare 'bedrock,stone*60,sandstone*3'
+treasure open_sides "$sand / 58..58 89..89 : bedrock,stone*60,sandstone*3 / 57..57 90..90 : bedrock,stone*60,sandstone*3,water*4"
+treasure gap "$sand / 56..56 89..89 : bedrock,stone*60,sandstone*2 / 57..57 88..88 : bedrock,stone*60,sandstone*3,sand,water*3"
+treasure gravel_gap 'bedrock,stone*60,gravel*4 / 58..58 89..89 : bedrock,stone*61 / 57..57 90..90 : bedrock,stone*61,water*4 / 56..56 89..89 : bedrock,stone*59'
+treasure gravel_side 'bedrock,stone*60,gravel*4 / 58..58 89..89 : bedrock,stone*60'
+treasure dirt_lava 'bedrock,stone*60,dirt*4 / 58..58 89..89 : bedrock,stone*60 / 57..57 90..90 : bedrock,stone*60,lava*4'
+treasure glass_fence "$sand / 57..57 88..88 : $glass / 58..58 89..89 : bedrock,stone*60,sandstone*3,oak_fence*4"
+treasure sea_plants 'bedrock,stone*60,sandstone*3,water*4 / 57..57 88..88 : bedrock,stone*60,sandstone*3,seagrass,water*3 / 58..58 89..89 : bedrock,stone*60,sandstone*3,kelp_plant,water*3'
+treasure wall_south "$sand / 57..57 88..88 : $glass / 58..58 89..89 : $glass / 56..56 89..89 : $glass"
+treasure wall_north "$sand / 57..57 90..90 : $glass / 58..58 89..89 : $glass / 56..56 89..89 : $glass"
+treasure wall_east "$sand / 57..57 90..90 : $glass / 57..57 88..88 : $glass / 56..56 89..89 : $glass"
