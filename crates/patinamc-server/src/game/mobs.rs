@@ -141,10 +141,14 @@ impl Game {
         } else {
             target
         };
-        let mut result =
-            self.entities
-                .mob_mut(slot)
-                .tick(&self.world, target.as_ref(), &mut self.rng);
+        let mob = self.entities.mob_mut(slot);
+        let step = mob.navigate(
+            &self.world,
+            &mut self.pathfinder,
+            target.as_ref(),
+            &mut self.rng,
+        );
+        let mut result = mob.tick(&self.world, target.as_ref(), step, &mut self.rng);
         self.entities.refile(slot, before);
         if let Some((kind, amount)) = result.damage {
             let source = match kind {
@@ -164,7 +168,7 @@ impl Game {
         if let Some(drop) = result.drop {
             let mob = self.entities.mob(slot);
             if mob.health > 0.0 {
-                let (pos, silent) = (mob.pos, mob.silent);
+                let (pos, silent) = (mob.pos, mob.flags.silent());
                 let drop = drop(mob);
                 self.mob_drop(pos, drop.stack);
                 if !silent {
@@ -309,15 +313,12 @@ impl Game {
                     self.rng.between_f64(-1.0, 1.0),
                 ];
             }
-            mob.flee(away);
+            mob.flee();
             if hurt.animate {
                 mob.knockback(away, f64::from(0.4_f32), &mut self.rng);
             }
         } else {
-            mob.flee([
-                self.rng.between_f64(-1.0, 1.0),
-                self.rng.between_f64(-1.0, 1.0),
-            ]);
+            mob.flee();
         }
         if hurt.animate {
             let damage_type = SyncedRegistry::get("minecraft:damage_type")
@@ -392,7 +393,7 @@ impl Game {
             }
             return;
         };
-        let (pos, silent) = (mob.pos, mob.silent);
+        let (pos, silent) = (mob.pos, mob.flags.silent());
         for _ in 0..interaction.rolls {
             self.mob_drop(pos, interaction.drop.stack.clone());
         }
@@ -413,7 +414,7 @@ impl Game {
 
     fn mob_sound(&mut self, slot: Slot, action: MobSound, volume: f32) {
         let mob = self.entities.mob(slot);
-        if mob.silent
+        if mob.flags.silent()
             || !self
                 .players
                 .iter()
@@ -602,7 +603,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
                 play::ENTITY_CUSTOM_NAME_VISIBLE,
                 EntityData::Bool(visible_name),
             ),
-            (play::ENTITY_SILENT, EntityData::Bool(mob.silent)),
+            (play::ENTITY_SILENT, EntityData::Bool(mob.flags.silent())),
             (play::ENTITY_NO_GRAVITY, EntityData::Bool(mob.no_gravity)),
             (play::MOB_FLAGS, EntityData::Byte(u8::from(mob.no_ai))),
             (play::MOB_AGE_LOCKED, EntityData::Bool(mob.age_locked)),
@@ -641,18 +642,16 @@ fn find_target(mob: &Mob, players: &[Player]) -> Option<Target> {
             if distance > 100.0 {
                 return None;
             }
-            let tempted = [p.inventory.main_hand(), p.inventory.off_hand()]
-                .into_iter()
-                .any(|stack| !stack.is_empty() && mob.ty.tempts(stack.item()));
+            let tempted = mob.can_tempt()
+                && [p.inventory.main_hand(), p.inventory.off_hand()]
+                    .into_iter()
+                    .any(|stack| !stack.is_empty() && mob.ty.tempts(stack.item()));
             (tempted || distance <= 36.0).then(|| {
                 (
                     Target {
                         feet: p.position,
                         eyes: Some(p.actor().eye_position()[1]),
-                        pursuit: tempted.then_some(Pursuit {
-                            speed: mob.ty.tempt_speed,
-                            stop_distance: 2.5,
-                        }),
+                        pursuit: tempted.then_some(Pursuit::Tempt),
                     },
                     distance,
                 )

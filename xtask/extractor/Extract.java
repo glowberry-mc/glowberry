@@ -45,6 +45,7 @@ import net.minecraft.world.level.block.piston.MovingPistonBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.FlowingFluid;
+import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -56,7 +57,7 @@ public final class Extract {
                  boolean oceanFloor, boolean motionBlocking, boolean motionBlockingNoLeaves,
                  int fluid, int fluidAmount, boolean fluidFalling, boolean fluidSource,
                  boolean replaceable, boolean randomTicks, boolean correctTool,
-                 boolean lightOcclusionShape) {}
+                 boolean lightOcclusionShape, boolean landPassable, boolean solid) {}
 
     record SoundGroup(float volume, float pitch, int breakSound, int stepSound, int placeSound,
                       int hitSound, int fallSound) {}
@@ -131,7 +132,7 @@ public final class Extract {
             BuiltInRegistries.FLUID.getId(fluid.getType()), fluid.getAmount(),
             fluid.getOptionalValue(FlowingFluid.FALLING).orElse(false), fluid.isSource(),
             state.canBeReplaced(), state.isRandomlyTicking(), state.requiresCorrectToolForDrops(),
-            state.useShapeForLightOcclusion());
+            state.useShapeForLightOcclusion(), state.isPathfindable(PathComputationType.LAND), state.isSolid());
     }
 
     private static List<double[]> boxes(VoxelShape shape) {

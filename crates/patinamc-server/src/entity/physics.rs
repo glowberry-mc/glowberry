@@ -15,6 +15,10 @@ pub trait Terrain {
     fn is_loaded(&self, _pos: ChunkPos) -> bool {
         true
     }
+
+    fn navigation_revision(&self) -> u64 {
+        0
+    }
 }
 
 impl Terrain for crate::world::World {
@@ -24,6 +28,10 @@ impl Terrain for crate::world::World {
 
     fn is_loaded(&self, pos: ChunkPos) -> bool {
         self.has_entity_chunk(pos)
+    }
+
+    fn navigation_revision(&self) -> u64 {
+        crate::world::World::navigation_revision(self)
     }
 }
 

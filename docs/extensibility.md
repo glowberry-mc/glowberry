@@ -165,6 +165,13 @@ register their variant metadata and sound selection. Sheep register wool
 metadata and shearing. Chickens also register egg laying and their descent
 settings.
 
+Set `MobType::navigation` to a static evaluator and `follow_range` to the
+type's base follow distance. The four farm animals register `FARM_GROUND`,
+which checks feet, headroom, landing height and hazards and supplies weighted
+edges to the shared search. Other movement types can implement
+`Navigation` to supply their own start, destinations, edges and waypoints.
+Searches run in entity tick order and read loaded terrain on the game thread.
+
 Set `MobType::breeding` and give the mob a food tag to enable feeding,
 courtship and following adults of its own type. The definition supplies
 baby dimensions, following speed and an offspring hook that receives both

@@ -150,6 +150,8 @@ state_flags! {
     OCEAN_FLOOR = 10 => is_ocean_floor;
     MOTION_BLOCKING = 11 => is_motion_blocking;
     MOTION_BLOCKING_NO_LEAVES = 12 => is_motion_blocking_no_leaves;
+    LAND_PASSABLE = 13 => is_land_passable;
+    SOLID = 14 => is_solid;
 }
 
 impl BlockStateData {

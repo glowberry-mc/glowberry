@@ -29,6 +29,8 @@ static PIG: MobType = MobType {
     height: 0.9,
     eye_height: 0.765,
     speed: 0.25,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
     panic_speed: 1.25,
     tempt_speed: 1.2,
     breeding: Some(Breeding {
@@ -80,6 +82,8 @@ static COW: MobType = MobType {
     height: 1.4,
     eye_height: 1.3,
     speed: 0.2,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
     panic_speed: 2.0,
     tempt_speed: 1.25,
     breeding: Some(Breeding {
@@ -131,6 +135,8 @@ static SHEEP: MobType = MobType {
     height: 1.3,
     eye_height: 1.235,
     speed: 0.23,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
     panic_speed: 1.25,
     tempt_speed: 1.1,
     breeding: Some(Breeding {
@@ -177,6 +183,8 @@ static CHICKEN: MobType = MobType {
     height: 0.7,
     eye_height: 0.644,
     speed: 0.25,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
     panic_speed: 1.4,
     tempt_speed: 1.0,
     breeding: Some(Breeding {

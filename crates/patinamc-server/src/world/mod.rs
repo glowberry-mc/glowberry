@@ -133,6 +133,7 @@ pub struct World {
     loading: HashSet<ChunkPos>,
     /// Chunks that have come back from the IO thread, ever.
     arrived: u64,
+    navigation_revision: u64,
     /// On disk but unreadable. Shown as empty and never saved, so the stored
     /// copy survives for repair.
     failed: HashSet<ChunkPos>,
@@ -234,6 +235,7 @@ impl World {
             furnace_tickers: Vec::new(),
             loading: HashSet::new(),
             arrived: 0,
+            navigation_revision: 0,
             failed: HashSet::new(),
             io: Io::start(
                 dir.to_owned(),
@@ -475,6 +477,7 @@ impl World {
                 };
                 self.loading.remove(&pos);
                 self.arrived += 1;
+                self.navigation_revision = self.navigation_revision.wrapping_add(1);
                 self.light.chunk_loaded(pos.x, pos.z);
                 count += 1;
                 if count == LIGHT_BATCH_SIZE {
@@ -584,6 +587,10 @@ impl World {
         self.chunks.contains_key(&pos) && !self.failed.contains(&pos)
     }
 
+    pub fn navigation_revision(&self) -> u64 {
+        self.navigation_revision
+    }
+
     /// The block at a world position. Outside the world, or in a chunk that
     /// isn't loaded, that is void air.
     pub fn block(&self, pos: BlockPos) -> BlockState {
@@ -613,6 +620,7 @@ impl World {
         let old = chunk.set_block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize, state);
         if old != state {
             self.light.block_changed(pos.x, pos.y, pos.z);
+            self.navigation_revision = self.navigation_revision.wrapping_add(1);
         }
         if old.block() != state.block()
             && let Some(local) = crate::block_entity::LocalPos::from_block(pos)
@@ -752,6 +760,7 @@ impl World {
         for pos in unload {
             self.ticking.remove(&pos);
             let mut chunk = self.chunks.remove(&pos).expect("listed above");
+            self.navigation_revision = self.navigation_revision.wrapping_add(1);
             if !self.failed.remove(&pos) && chunk.needs_saving() {
                 self.io.send(Request::Save {
                     pos,

@@ -33,7 +33,7 @@ impl Game {
         let (id, pos) = (mob.id, mob.pos);
         let sound = breeding
             .eating_sound
-            .filter(|_| !mob.silent)
+            .filter(|_| !mob.flags.silent())
             .map(|play| play(mob));
         let player = &mut self.players[player];
         if player.game_mode != GameMode::Creative {
@@ -94,11 +94,6 @@ impl Game {
 
     pub(super) fn animal_goal(&mut self, slot: Slot, player: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        let breeding = mob
-            .ty
-            .breeding
-            .as_ref()
-            .expect("registered breeding behaviour");
         let courting = mob.age == 0 && mob.in_love > 0;
         let following = mob.age < 0 && player.is_none_or(|target| target.pursuit.is_none());
         if mob.health <= 0.0 || mob.no_ai || mob.panicking() || !(courting || following) {
@@ -109,8 +104,7 @@ impl Game {
         }
 
         // Vanilla evaluates these goals every other tick, offset by entity id.
-        let update = mob.ticks == 0
-            || (mob.ticks.wrapping_add(1).wrapping_add(mob.id as u32)).is_multiple_of(2);
+        let update = mob.goal_update();
         let current = self.entities.by_id(mob.animal_target).filter(|&other| {
             if other.pool() != slot.pool() {
                 return false;
@@ -122,7 +116,7 @@ impl Game {
                         && !other.panicking()
                         && mob.courtship_ticks < COURTSHIP_UPDATES * 2
                 } else {
-                    (9.0..=256.0).contains(&distance_squared(mob.pos, other.pos))
+                    other.age >= 0 && (9.0..=256.0).contains(&distance_squared(mob.pos, other.pos))
                 }
         });
         let other = current.or_else(|| {
@@ -140,9 +134,10 @@ impl Game {
         let target = Target {
             feet: animal.pos,
             eyes: courting.then(|| animal.pos[1] + animal.dimensions()[2]),
-            pursuit: Some(Pursuit {
-                speed: if courting { 1.0 } else { breeding.follow_speed },
-                stop_distance: if courting { 0.5 } else { 0.0 },
+            pursuit: Some(if courting {
+                Pursuit::Breed
+            } else {
+                Pursuit::Parent
             }),
         };
         let (other_id, distance) = (animal.id, distance_squared(mob.pos, animal.pos));

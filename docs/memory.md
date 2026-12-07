@@ -237,6 +237,31 @@ CARGO_BUILD_JOBS=2 cargo test --release -p patinamc-server farm_mob_benchmark \
   -- --ignored --nocapture --test-threads=1
 ```
 
+Ground navigation keeps `Mob` at 232 B. A live path requests 64 B for its
+state and another 8 B per waypoint, before allocator overhead. The waypoint
+store is sized to the route and freed when the path ends. Paths are transient
+and are left out of save snapshots.
+
+The game thread reuses one set of search buffers for all mobs. The terrain
+cache takes 32 KiB on first use. The frontier, visited nodes and route buffer
+keep their capacity between searches. A pig with a base follow range of 16
+expands at most 255 nodes per search. Spawn modifiers that increase follow
+range also increase that limit.
+
+Three interleaved release runs of the same benchmark before and after ground
+navigation gave these medians:
+
+| Phase | Heap before (B/pig) | Heap with navigation (B/pig) | Mean tick before (ms) | Mean tick with navigation (ms) | p99 before (ms) | p99 with navigation (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 280.7 | 280.7 | 0.486 | 0.482 | 0.573 | 0.640 |
+| Wandering | 287.6 | 364.2 | 0.750 | 0.825 | 1.376 | 1.411 |
+
+The wandering heap includes the shared search buffers and 213 live routes
+at the end of the sample. The slowest tick in those runs was 8.28 ms. The
+separate `exhausted_ground_search_benchmark` reached the 255-node limit on a
+cold cache and took up to 1.48 ms per search. Wall time varies with load on
+the shared machine.
+
 In the one-bot flat-world RAM benchmark, with no mobs in the world, adding
 farm animals took settled RSS from 13.5 to 13.6 MiB and peak RSS from 13.5 to
 14.2 MiB. Both medians had 385 loaded chunks.

@@ -155,6 +155,7 @@ struct Game {
     autosave: bool,
     /// Everything in the world that isn't a player or a block.
     entities: Entities,
+    pathfinder: crate::entity::mob::navigation::SearchScratch,
     rng: Rng,
     item_entity_type: i32,
     orb_entity_type: i32,
@@ -427,6 +428,7 @@ impl Game {
             changes: Changes::default(),
             autosave: true,
             entities,
+            pathfinder: Default::default(),
             rng: Rng::new(),
             item_entity_type,
             orb_entity_type,

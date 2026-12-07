@@ -330,10 +330,12 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         .filter(|n| n.is_finite())
         .unwrap_or(0.0);
     mob.fire = nbt.short("Fire").unwrap_or(0);
-    mob.invulnerable = nbt.bool("Invulnerable").unwrap_or(false);
     mob.no_gravity = nbt.bool("NoGravity").unwrap_or(false);
     mob.no_ai = nbt.bool("NoAI").unwrap_or(false);
-    mob.silent = nbt.bool("Silent").unwrap_or(false);
+    mob.flags = super::mob::MobFlags::new(
+        nbt.bool("Invulnerable").unwrap_or(false),
+        nbt.bool("Silent").unwrap_or(false),
+    );
     mob.age_locked = nbt.bool("AgeLocked").unwrap_or(false);
     mob.age = nbt.int("Age").unwrap_or(0);
     if mob.ty.breeding.is_some() {
@@ -401,7 +403,7 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("fall_distance", mob.fall);
     nbt.insert("Fire", mob.fire);
     nbt.insert("Air", mob.air);
-    nbt.insert("Invulnerable", mob.invulnerable);
+    nbt.insert("Invulnerable", mob.flags.invulnerable());
     nbt.insert("Health", mob.health);
     nbt.insert("HurtTime", i16::from(mob.hurt_ticks));
     nbt.insert("DeathTime", i16::from(mob.death_ticks));
@@ -413,7 +415,7 @@ fn write_mob(mob: Mob) -> Compound {
     for (key, value) in [
         ("NoAI", mob.no_ai),
         ("NoGravity", mob.no_gravity),
-        ("Silent", mob.silent),
+        ("Silent", mob.flags.silent()),
     ] {
         if value {
             nbt.insert(key, value);

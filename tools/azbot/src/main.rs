@@ -13,6 +13,7 @@
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
 //! With `--mob` it summons a pig, attacks it twice and picks up its drops.
 //! With `--breed` it breeds two cows and checks the calf and experience.
+//! With `--path` it leads a cow around a wall with wheat.
 use std::{
     collections::HashSet,
     sync::{
@@ -53,6 +54,7 @@ async fn main() -> AppExit {
             "--bucket" => state.bucket = true,
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
+            "--path" => state.path = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -78,6 +80,7 @@ pub struct State {
     bucket: bool,
     mob: bool,
     breed: bool,
+    path: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -133,6 +136,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.breed {
         return breed(bot, event).await;
+    }
+    if state.path {
+        return path(bot, event).await;
     }
     if state.mob {
         return mob(bot, event).await;
@@ -603,6 +609,76 @@ async fn breed(bot: Client, event: Event) -> eyre::Result<()> {
         Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
             eprintln!("[{}] breed test failed: {event:?}", bot.username());
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn path(bot: Client, event: Event) -> eyre::Result<()> {
+    use azalea::{
+        BlockPos, Vec3,
+        ecs::query::With,
+        entity::metadata::Cow,
+        registry::builtin::{BlockKind, ItemKind},
+    };
+
+    match event {
+        Event::Spawn => {
+            let result = async {
+                let player = Vec3::new(8.5, -60.0, 0.5);
+                bot.write_command_packet("tp @s 8.5 -60 0.5");
+                bot.write_command_packet("fill 4 -60 -2 4 -59 2 stone");
+                bot.write_command_packet("give @s wheat 1");
+                let mut ready = false;
+                for _ in 0..80 {
+                    let wall = bot
+                        .world()?
+                        .read()
+                        .get_block_state(BlockPos::new(4, -59, 0));
+                    if bot.position()?.distance_to(player) < 0.2
+                        && wall.is_some_and(|state| BlockKind::from(state) == BlockKind::Stone)
+                        && bot.menu()?.slots()[36].kind() == ItemKind::Wheat
+                    {
+                        ready = true;
+                        break;
+                    }
+                    bot.wait_ticks(1).await;
+                }
+                eyre::ensure!(
+                    ready,
+                    "expected the wall, wheat in hotbar slot 1 and the bot behind the wall"
+                );
+                bot.set_selected_hotbar_slot(0);
+                bot.write_command_packet("summon cow 1.5 -60 0.5");
+
+                let mut passed_end = false;
+                let mut last = None;
+                for _ in 0..200 {
+                    if let Some(cow) = bot.nearest_entity_by::<(), With<Cow>>(|_| true)? {
+                        let at = cow.position()?;
+                        passed_end |= at.z < -2.0 || at.z > 3.0;
+                        if passed_end && at.x > 5.0 && at.distance_to(player) < 3.0 {
+                            println!("[{}] cow walked round the wall to {at:?}", bot.username());
+                            return Ok(());
+                        }
+                        last = Some(at);
+                    }
+                    bot.wait_ticks(1).await;
+                }
+                eyre::bail!("cow did not follow wheat around the wall, last position {last:?}");
+            }
+            .await;
+            if let Err(error) = result {
+                eprintln!("[{}] path test failed: {error:#}", bot.username());
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
+        Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
+            eprintln!("[{}] path test failed: {event:?}", bot.username());
             std::process::exit(1);
         }
         _ => {}

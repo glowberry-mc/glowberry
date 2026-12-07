@@ -232,6 +232,8 @@ mod tests {
             height: 1.3,
             eye_height: 1.2,
             speed: 0.2,
+            navigation: &crate::entity::mob::navigation::FARM_GROUND,
+            follow_range: 16.0,
             panic_speed: 1.0,
             tempt_speed: 1.0,
             breeding: None,
@@ -430,9 +432,10 @@ mod tests {
             (
                 ns.iter().sum::<u128>() as f64 / SAMPLES as f64,
                 ns[SAMPLES * 99 / 100],
+                ns[SAMPLES - 1],
             )
         };
-        let (empty_ns, _) = phase(&mut game);
+        let (empty_ns, _, _) = phase(&mut game);
         let before = heap_bytes();
         for index in 0..MOBS {
             let pos = [
@@ -445,7 +448,7 @@ mod tests {
                     .is_ok()
             );
         }
-        let (idle_ns, idle_p99) = phase(&mut game);
+        let (idle_ns, idle_p99, idle_max) = phase(&mut game);
         let idle_bytes = heap_bytes().saturating_sub(before);
         for index in 0..MOBS {
             let slot = game.entities.at(index);
@@ -453,7 +456,7 @@ mod tests {
         }
         let origins: [[f64; 3]; MOBS] =
             std::array::from_fn(|index| game.entities.mob(game.entities.at(index)).pos);
-        let (wander_ns, wander_p99) = phase(&mut game);
+        let (wander_ns, wander_p99, wander_max) = phase(&mut game);
         let wander_bytes = heap_bytes().saturating_sub(before);
         let moved = origins
             .iter()
@@ -467,17 +470,32 @@ mod tests {
             std::mem::size_of::<crate::entity::mob::Mob>(),
             empty_ns
         );
-        for (name, bytes, ns, p99) in [
-            ("idle", idle_bytes, idle_ns, idle_p99),
-            ("wandering", wander_bytes, wander_ns, wander_p99),
+        for (name, bytes, ns, p99, worst) in [
+            ("idle", idle_bytes, idle_ns, idle_p99, idle_max),
+            ("wandering", wander_bytes, wander_ns, wander_p99, wander_max),
         ] {
             eprintln!(
-                "{name}: {bytes} B heap, {:.1} B/pig; {:.0} ns/tick mean, {p99} ns p99, {:.1} ns/pig mean above empty",
+                "{name}: {bytes} B heap, {:.1} B/pig; {:.0} ns/tick mean, {p99} ns p99, {:.1} ns/pig mean above empty, {worst} ns maximum",
                 bytes as f64 / MOBS as f64,
                 ns,
                 (ns - empty_ns).max(0.0) / MOBS as f64,
             );
         }
+        let active: Vec<_> = game
+            .entities
+            .mob_slots()
+            .filter_map(|slot| game.entities.mob(slot).path_layout())
+            .collect();
+        let path_header = active.first().map_or(0, |&(header, _)| header);
+        let path_nodes = active.iter().map(|&(_, nodes)| nodes).sum::<usize>();
+        eprintln!(
+            "{} active paths, {path_header} B per path plus {path_nodes} B of waypoints total",
+            active.len()
+        );
+        eprintln!(
+            "slowest search {:?}; most nodes expanded in a search {}",
+            game.pathfinder.slowest_search, game.pathfinder.most_expanded
+        );
         game.world.shutdown();
     }
 

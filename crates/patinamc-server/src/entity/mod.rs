@@ -203,7 +203,7 @@ impl Entities {
         slot
     }
 
-    pub fn snapshot(&self, slot: Slot) -> Option<StoredEntity> {
+    pub fn snapshot(&mut self, slot: Slot) -> Option<StoredEntity> {
         match slot.pool() {
             ITEMS => {
                 let item = self.item(slot);
@@ -214,8 +214,8 @@ impl Entities {
                 (orb.count > 0).then(|| StoredEntity::Orb(orb.clone()))
             }
             _ => {
-                let mob = self.mob(slot);
-                (mob.health > 0.0).then(|| StoredEntity::Mob(mob.clone()))
+                let mob = self.mob_mut(slot);
+                (mob.health > 0.0).then(|| StoredEntity::Mob(mob.save_snapshot()))
             }
         }
     }
@@ -246,7 +246,7 @@ impl Entities {
     }
 
     /// Removes matching entities without disturbing the order of survivors.
-    pub fn remove_where(&mut self, mut remove: impl FnMut(&Self, Slot) -> bool) -> Vec<i32> {
+    pub fn remove_where(&mut self, mut remove: impl FnMut(&mut Self, Slot) -> bool) -> Vec<i32> {
         let mut gone = Vec::new();
         let mut kept = 0;
         for index in 0..self.order.len() {

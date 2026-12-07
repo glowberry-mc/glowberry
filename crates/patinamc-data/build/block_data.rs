@@ -55,6 +55,8 @@ struct State {
     random_ticks: bool,
     correct_tool: bool,
     light_occlusion_shape: bool,
+    land_passable: bool,
+    solid: bool,
 }
 
 #[derive(Deserialize)]
@@ -136,7 +138,7 @@ pub fn generate(
         );
     });
     let mut data: Extracted = serde_json::from_reader(std::io::BufReader::new(file))
-        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        .unwrap_or_else(|error| panic!("{}: {error}. Run `cargo xtask datagen`.", path.display()));
     data.states.sort_unstable_by_key(|state| state.id);
     data.blocks.sort_unstable_by_key(|block| block.id);
     data.items.sort_unstable_by_key(|item| item.id);
@@ -211,6 +213,8 @@ pub fn generate(
             (state.ocean_floor, "OCEAN_FLOOR"),
             (state.motion_blocking, "MOTION_BLOCKING"),
             (state.motion_blocking_no_leaves, "MOTION_BLOCKING_NO_LEAVES"),
+            (state.land_passable, "LAND_PASSABLE"),
+            (state.solid, "SOLID"),
         ];
         let flags: Vec<_> = flags
             .into_iter()

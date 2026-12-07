@@ -1,0 +1,607 @@
+use patinamc_data::{Aabb, BlockState, block, property, tag};
+
+use super::*;
+use crate::{
+    entity::physics,
+    world::chunk::{HEIGHT, MIN_Y},
+};
+
+const TOP: i32 = MIN_Y + HEIGHT - 1;
+const CARDINAL: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+
+pub static FARM_GROUND: Ground = Ground {
+    pass_open_doors: true,
+    float: true,
+    max_drop: 3,
+    step_height: 0.6,
+};
+
+pub struct Ground {
+    pub pass_open_doors: bool,
+    pub float: bool,
+    pub max_drop: i32,
+    pub step_height: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Surface {
+    Air,
+    Ground,
+    Solid,
+    Fence,
+    Leaves,
+    Rail,
+    UnusableRail,
+    ClosedDoor,
+    OpenDoor,
+    Trapdoor,
+    AboveTrapdoor,
+    Powder,
+    AbovePowder,
+    Water,
+    WaterEdge,
+    Lava,
+    Burning,
+    FireEdge,
+    Harmful,
+    HarmfulEdge,
+    Caution,
+    Honey,
+    Cocoa,
+}
+
+impl Surface {
+    fn penalty(self) -> f32 {
+        match self {
+            Self::Solid
+            | Self::Fence
+            | Self::Leaves
+            | Self::UnusableRail
+            | Self::ClosedDoor
+            | Self::Powder
+            | Self::Lava
+            | Self::Harmful => -1.0,
+            Self::Water | Self::WaterEdge | Self::FireEdge | Self::HarmfulEdge | Self::Honey => 8.0,
+            Self::Burning => 16.0,
+            _ => 0.0,
+        }
+    }
+}
+
+const CACHE_SIZE: usize = 2048;
+
+#[derive(Clone, Copy)]
+struct Cell {
+    position: i64,
+    raw: Surface,
+    ground: Option<Surface>,
+}
+
+impl Cell {
+    const EMPTY: Self = Self {
+        position: i64::MIN,
+        raw: Surface::Air,
+        ground: None,
+    };
+}
+
+/// A fixed-size world cache also serves adjacent mobs searching the same area.
+#[derive(Default)]
+pub(super) struct Cache {
+    cells: Box<[Cell]>,
+    revision: u64,
+}
+
+impl Cache {
+    pub fn prepare(&mut self, revision: u64) {
+        if self.cells.is_empty() {
+            self.cells = vec![Cell::EMPTY; CACHE_SIZE].into_boxed_slice();
+        } else if self.revision != revision {
+            self.cells.fill(Cell::EMPTY);
+        }
+        self.revision = revision;
+    }
+
+    fn index(position: i64) -> usize {
+        let key = position as u64;
+        let mixed = (key ^ (key >> 33)).wrapping_mul(0xff51afd7ed558ccd);
+        ((mixed ^ (mixed >> 33)) as usize) & (CACHE_SIZE - 1)
+    }
+
+    fn get(&mut self, terrain: &dyn Terrain, pos: BlockPos) -> Cell {
+        let position = pos.packed();
+        let cell = &mut self.cells[Self::index(position)];
+        if cell.position != position {
+            *cell = Cell {
+                position,
+                raw: classify(terrain.block(pos)),
+                ground: None,
+            };
+        }
+        *cell
+    }
+
+    fn store_surface(&mut self, pos: BlockPos, raw: Surface, ground: Surface) {
+        let position = pos.packed();
+        self.cells[Self::index(position)] = Cell {
+            position,
+            raw,
+            ground: Some(ground),
+        };
+    }
+}
+
+impl View<'_> {
+    fn raw(&mut self, pos: BlockPos) -> Surface {
+        self.cells.get(self.terrain, pos).raw
+    }
+
+    fn surface(&mut self, pos: BlockPos) -> Surface {
+        let Cell { raw, ground, .. } = self.cells.get(self.terrain, pos);
+        if raw != Surface::Air || pos.y <= MIN_Y {
+            return raw;
+        }
+        if let Some(ground) = ground {
+            return ground;
+        }
+        let ground = match self.raw(shift(pos, 0, -1, 0)) {
+            Surface::Air | Surface::Water | Surface::Lava => Surface::Air,
+            Surface::Burning => Surface::Burning,
+            Surface::Harmful => Surface::Harmful,
+            Surface::Powder => Surface::AbovePowder,
+            Surface::Trapdoor => Surface::AboveTrapdoor,
+            Surface::Honey => Surface::Honey,
+            Surface::Caution => Surface::Caution,
+            _ => self.hazard_near(pos),
+        };
+        self.cells.store_surface(pos, raw, ground);
+        ground
+    }
+
+    fn hazard_near(&mut self, pos: BlockPos) -> Surface {
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    if x == 0 && z == 0 {
+                        continue;
+                    }
+                    match self.raw(shift(pos, x, y, z)) {
+                        Surface::Harmful => return Surface::HarmfulEdge,
+                        Surface::Burning | Surface::Lava => return Surface::FireEdge,
+                        Surface::Water => return Surface::WaterEdge,
+                        Surface::Caution => return Surface::Caution,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Surface::Ground
+    }
+}
+
+fn tagged(state: BlockState, name: &str) -> bool {
+    tag("minecraft:block", name)
+        .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok())
+}
+
+fn classify(state: BlockState) -> Surface {
+    let data = state.data();
+    if data.is_air() {
+        return Surface::Air;
+    }
+    if data.is_leaves() {
+        return Surface::Leaves;
+    }
+    let id = state.block();
+    if [block::CACTUS, block::SWEET_BERRY_BUSH]
+        .iter()
+        .any(|s| s.block() == id)
+    {
+        return Surface::Harmful;
+    }
+    if [
+        block::FIRE,
+        block::SOUL_FIRE,
+        block::MAGMA_BLOCK,
+        block::LAVA_CAULDRON,
+    ]
+    .iter()
+    .any(|s| s.block() == id)
+        || ([block::CAMPFIRE, block::SOUL_CAMPFIRE]
+            .iter()
+            .any(|s| s.block() == id)
+            && state.get(property::LIT) == Some(true))
+    {
+        return Surface::Burning;
+    }
+    if id == block::HONEY_BLOCK.block() {
+        return Surface::Honey;
+    }
+    if physics::is_full_block(state) {
+        return Surface::Solid;
+    }
+    if id == block::POWDER_SNOW.block() {
+        return Surface::Powder;
+    }
+    if id == block::COCOA.block() {
+        return Surface::Cocoa;
+    }
+    if id == block::WITHER_ROSE.block() || tagged(state, "minecraft:speleothems") {
+        return Surface::Caution;
+    }
+
+    let fluid = data.fluid;
+    if !fluid.is_empty()
+        && matches!(
+            fluid.kind().name(),
+            "minecraft:lava" | "minecraft:flowing_lava"
+        )
+    {
+        return Surface::Lava;
+    }
+    if id == block::LILY_PAD.block()
+        || id == block::BIG_DRIPLEAF.block()
+        || tagged(state, "minecraft:trapdoors")
+    {
+        return Surface::Trapdoor;
+    }
+    if tagged(state, "minecraft:doors") {
+        return if state.get(property::OPEN) == Some(true) {
+            Surface::OpenDoor
+        } else {
+            Surface::ClosedDoor
+        };
+    }
+    if tagged(state, "minecraft:rails") {
+        return Surface::Rail;
+    }
+    if tagged(state, "minecraft:fences")
+        || tagged(state, "minecraft:walls")
+        || (tagged(state, "minecraft:fence_gates") && state.get(property::OPEN) == Some(false))
+    {
+        return Surface::Fence;
+    }
+    if !data.is_land_passable() {
+        Surface::Solid
+    } else if !fluid.is_empty() {
+        Surface::Water
+    } else {
+        Surface::Air
+    }
+}
+
+fn floor(terrain: &dyn Terrain, pos: BlockPos) -> f64 {
+    let below = terrain.block(shift(pos, 0, -1, 0));
+    if below.data().is_air() {
+        return f64::from(pos.y);
+    }
+    let top = below
+        .data()
+        .collision
+        .boxes()
+        .iter()
+        .map(|b| b.max[1])
+        .fold(0.0, f64::max);
+    f64::from(pos.y - 1) + top
+}
+
+impl Ground {
+    fn surface(&self, view: &mut View<'_>, mob: &Mob, pos: BlockPos) -> Surface {
+        if !(MIN_Y..=TOP).contains(&pos.y) || !view.loaded(pos) {
+            return Surface::Solid;
+        }
+        let feet = view.surface(pos);
+        if feet == Surface::Rail {
+            let start = block_at(mob.pos);
+            if view.raw(start) != Surface::Rail && view.raw(shift(start, 0, -1, 0)) != Surface::Rail
+            {
+                return Surface::UnusableRail;
+            }
+        }
+        let [width, height, _] = mob.dimensions();
+        let width = (width + 1.0).floor() as i32;
+        let height = (height + 1.0).floor() as i32;
+        let mut worst = feet;
+        for x in 0..width {
+            for z in 0..width {
+                for y in 0..height {
+                    let part = shift(pos, x, y, z);
+                    if (x != 0 || z != 0) && !view.loaded(part) {
+                        return Surface::Solid;
+                    }
+                    let surface = view.surface(part);
+                    if surface == Surface::OpenDoor && !self.pass_open_doors {
+                        return Surface::Solid;
+                    }
+                    if surface.penalty() < 0.0 {
+                        return surface;
+                    }
+                    if surface.penalty() > worst.penalty() {
+                        worst = surface;
+                    }
+                }
+            }
+        }
+        worst
+    }
+
+    fn landing(
+        &self,
+        view: &mut View<'_>,
+        mob: &Mob,
+        from: BlockPos,
+        at: BlockPos,
+        can_jump: bool,
+    ) -> Option<(BlockPos, Surface)> {
+        let surface = self.surface(view, mob, at);
+        match surface {
+            Surface::Air => {
+                for drop in 1..=self.max_drop {
+                    let below = shift(at, 0, -drop, 0);
+                    let surface = self.surface(view, mob, below);
+                    if surface != Surface::Air {
+                        return (surface.penalty() >= 0.0).then_some((below, surface));
+                    }
+                }
+                None
+            }
+            Surface::Water if !self.float => {
+                let mut bottom = at;
+                while bottom.y > MIN_Y
+                    && self.surface(view, mob, shift(bottom, 0, -1, 0)) == Surface::Water
+                {
+                    bottom.y -= 1;
+                }
+                Some((bottom, surface))
+            }
+            _ if surface.penalty() >= 0.0 => Some((at, surface)),
+            Surface::Fence | Surface::Powder | Surface::ClosedDoor | Surface::UnusableRail => None,
+            _ if can_jump => {
+                let above = shift(at, 0, 1, 0);
+                let surface = self.surface(view, mob, above);
+                let rise = floor(view.terrain, above) - floor(view.terrain, from);
+                if surface.penalty() < 0.0
+                    || surface == Surface::Air
+                    || rise > self.step_height.max(1.125)
+                {
+                    return None;
+                }
+                let [width, height, _] = mob.dimensions();
+                let [x, y, z] = self.waypoint(view.terrain, mob, from);
+                let clearance = Aabb {
+                    min: [x - width / 2.0, y + 0.001, z - width / 2.0],
+                    max: [x + width / 2.0, y + height + rise - 0.002, z + width / 2.0],
+                };
+                (!physics::is_stuck(view.terrain, &clearance)).then_some((above, surface))
+            }
+            _ => None,
+        }
+    }
+
+    fn random_point(
+        &self,
+        view: &mut View<'_>,
+        mob: &Mob,
+        at: BlockPos,
+        avoid_water: bool,
+    ) -> Option<BlockPos> {
+        let at = self.project(view, at)?;
+        let surface = self.surface(view, mob, at);
+        (surface != Surface::Air
+            && surface.penalty() == 0.0
+            && (!avoid_water || view.terrain.block(at).data().fluid.is_empty()))
+        .then_some(at)
+    }
+}
+
+impl Navigation for Ground {
+    fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
+        mob.on_ground
+            || physics::fluid_at(terrain, block_at(mob.pos))
+                .is_some_and(|(height, _)| mob.pos[1] < height)
+    }
+
+    fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
+        let mut at = block_at([mob.pos[0], mob.pos[1] + 0.5, mob.pos[2]]);
+        if self.float && physics::in_water(view.terrain, mob.pos) {
+            at = block_at(mob.pos);
+            while at.y < TOP && view.raw(shift(at, 0, 1, 0)) == Surface::Water {
+                at.y += 1;
+            }
+        }
+        if !view.loaded(at) || !(MIN_Y..=TOP).contains(&at.y) {
+            return None;
+        }
+        let surface = self.surface(view, mob, at);
+        if surface != Surface::Air && surface.penalty() >= 0.0 {
+            return Some(at);
+        }
+        let bounds = mob.bbox();
+        for x in [bounds.min[0], bounds.max[0]] {
+            for z in [bounds.min[2], bounds.max[2]] {
+                let corner = block_at([x, f64::from(at.y), z]);
+                let surface = self.surface(view, mob, corner);
+                if surface != Surface::Air && surface.penalty() >= 0.0 {
+                    return Some(corner);
+                }
+            }
+        }
+        Some(at)
+    }
+
+    fn project(&self, view: &mut View<'_>, mut target: BlockPos) -> Option<BlockPos> {
+        if !view.loaded(target) || !(MIN_Y..=TOP).contains(&target.y) {
+            return None;
+        }
+        if view.terrain.block(target).data().is_air() {
+            let start = target;
+            while target.y > MIN_Y && view.terrain.block(shift(target, 0, -1, 0)).data().is_air() {
+                target.y -= 1;
+            }
+            if target.y == MIN_Y && view.terrain.block(shift(target, 0, -1, 0)).data().is_air() {
+                target = shift(start, 0, 1, 0);
+                while target.y <= TOP && view.terrain.block(target).data().is_air() {
+                    target.y += 1;
+                }
+            }
+        }
+        while target.y <= TOP && view.terrain.block(target).data().is_solid() {
+            target.y += 1;
+        }
+        (target.y <= TOP).then_some(target)
+    }
+
+    fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
+        let mut edges = Edges::new();
+        let jump = self.surface(view, mob, shift(from, 0, 1, 0)).penalty() >= 0.0
+            && self.surface(view, mob, from) != Surface::Honey;
+        let sides =
+            CARDINAL.map(|(x, z)| self.landing(view, mob, from, shift(from, x, 0, z), jump));
+        edges.extend(
+            sides
+                .iter()
+                .flatten()
+                .map(|&(pos, surface)| (pos, surface.penalty())),
+        );
+        let width = mob.dimensions()[0];
+        for i in 0..4 {
+            let next = (i + 1) % 4;
+            let (ax, az) = CARDINAL[i];
+            let (bx, bz) = CARDINAL[next];
+            let can_turn = match (sides[i], sides[next]) {
+                (Some((a, a_surface)), Some((b, b_surface))) => {
+                    a.y <= from.y
+                        && b.y <= from.y
+                        && (width <= 1.0
+                            || (a_surface.penalty() == 0.0 && b_surface.penalty() == 0.0))
+                }
+                (None, None) if width < 0.5 => {
+                    self.surface(view, mob, shift(from, ax, 0, az)) == Surface::Fence
+                        && self.surface(view, mob, shift(from, bx, 0, bz)) == Surface::Fence
+                }
+                _ => false,
+            };
+            if !can_turn {
+                continue;
+            }
+            if let Some((pos, surface)) =
+                self.landing(view, mob, from, shift(from, ax + bx, 0, az + bz), jump)
+            {
+                edges.push((pos, surface.penalty()));
+            }
+        }
+        edges
+    }
+
+    fn waypoint(&self, terrain: &dyn Terrain, mob: &Mob, node: BlockPos) -> [f64; 3] {
+        let offset = (mob.dimensions()[0] + 1.0).floor() / 2.0;
+        let y = if self.float && classify(terrain.block(node)) == Surface::Water {
+            f64::from(node.y) + 0.5
+        } else {
+            floor(terrain, node)
+        };
+        [f64::from(node.x) + offset, y, f64::from(node.z) + offset]
+    }
+
+    fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations {
+        let mut water = Destinations::new();
+        let start = block_at(mob.pos);
+        if panic && mob.fire > 0 {
+            'water: for distance in 1_i32..=11 {
+                for y in -1_i32..=1 {
+                    for x in -5_i32..=5 {
+                        let z = distance - y.abs() - x.abs();
+                        if !(0..=5).contains(&z) {
+                            continue;
+                        }
+                        for dz in [z, -z] {
+                            let at = shift(start, x, y, dz);
+                            if view.raw(at) == Surface::Water && !water.contains(&at) {
+                                water.push(at);
+                                // Leave room for dry destinations if the water is cut off.
+                                if water.len() == 4 {
+                                    break 'water;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let wet = physics::in_water(view.terrain, mob.pos);
+        let horizontal = if panic {
+            5
+        } else if wet {
+            15
+        } else {
+            10
+        };
+        let vertical = if panic { 4 } else { 7 };
+        let avoid_water = !panic && (wet || rng.next_f32() >= 0.001);
+        let mut grass = Destinations::new();
+        let mut other = Destinations::new();
+        for _ in water.len()..10 {
+            let at = shift(
+                start,
+                rng.between(-horizontal, horizontal) as i32,
+                rng.between(-vertical, vertical) as i32,
+                rng.between(-horizontal, horizontal) as i32,
+            );
+            if let Some(at) = self.random_point(view, mob, at, avoid_water)
+                && at != start
+                && at.y.abs_diff(start.y) <= vertical as u32
+            {
+                if view.terrain.block(shift(at, 0, -1, 0)).block() == block::GRASS_BLOCK.block() {
+                    grass.push(at);
+                } else {
+                    other.push(at);
+                }
+            }
+        }
+        water.extend(grass);
+        water.extend(other);
+        water
+    }
+
+    fn step_height(&self) -> f64 {
+        self.step_height
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::physics::tests::Grid;
+
+    #[test]
+    fn path_costs_match_vanilla_hazards_and_partial_blocks() {
+        use Surface::*;
+
+        for (block, inside, above, beside) in [
+            (block::STONE, Solid, Ground, Ground),
+            (block::WATER, Water, Air, WaterEdge),
+            (block::LAVA, Lava, Air, FireEdge),
+            (block::FIRE, Burning, Burning, FireEdge),
+            (block::MAGMA_BLOCK, Burning, Burning, FireEdge),
+            (block::CACTUS, Harmful, Harmful, HarmfulEdge),
+            (block::SWEET_BERRY_BUSH, Harmful, Harmful, HarmfulEdge),
+            (block::POWDER_SNOW, Powder, AbovePowder, Ground),
+            (block::WITHER_ROSE, Caution, Caution, Caution),
+            (block::SULFUR_SPIKE, Caution, Caution, Caution),
+            (block::OAK_FENCE, Fence, Ground, Ground),
+            (block::OAK_TRAPDOOR, Trapdoor, AboveTrapdoor, Ground),
+            (block::OAK_LEAVES, Leaves, Ground, Ground),
+            (block::HONEY_BLOCK, Honey, Honey, Ground),
+            (block::OAK_SLAB, Solid, Ground, Ground),
+            (block::RAIL, Rail, Ground, Ground),
+        ] {
+            let mut terrain = Grid::floor(block::STONE, 79);
+            terrain.0.insert((1, 80, 0), block);
+            let mut finder = SearchScratch::default();
+            let mut view = finder.view(&terrain);
+            assert_eq!(view.surface(BlockPos::new(1, 80, 0)), inside);
+            assert_eq!(view.surface(BlockPos::new(1, 81, 0)), above);
+            assert_eq!(view.surface(BlockPos::new(0, 80, 0)), beside);
+        }
+    }
+}

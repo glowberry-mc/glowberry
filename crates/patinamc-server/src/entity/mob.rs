@@ -1,5 +1,6 @@
 //! Shared living simulation and the registry of mob definitions.
 
+pub mod navigation;
 mod vanilla;
 
 use std::sync::Arc;
@@ -19,11 +20,7 @@ use super::{
     physics::{self, Terrain},
     saved,
 };
-use crate::{
-    loot::MobLoot,
-    rng::Rng,
-    world::chunk::{ChunkPos, MIN_Y},
-};
+use crate::{loot::MobLoot, rng::Rng, world::chunk::MIN_Y};
 
 pub const BABY_AGE: i32 = -24_000;
 pub const BREEDING_COOLDOWN: i32 = 6000;
@@ -100,6 +97,8 @@ pub struct MobType {
     pub height: f64,
     pub eye_height: f64,
     pub speed: f64,
+    pub navigation: &'static dyn navigation::Navigation,
+    pub follow_range: f64,
     pub panic_speed: f64,
     pub tempt_speed: f64,
     pub breeding: Option<Breeding>,
@@ -261,8 +260,7 @@ pub struct Mob {
     pub on_ground: bool,
     pub no_ai: bool,
     pub no_gravity: bool,
-    pub invulnerable: bool,
-    pub silent: bool,
+    pub flags: MobFlags,
     pub fire: i16,
     pub age: i32,
     pub age_locked: bool,
@@ -281,11 +279,32 @@ pub struct Mob {
     pub sync: MobSync,
     pub ticks: u32,
     pub player_damage_ticks: u8,
-    travel: [f32; 2],
-    travel_ticks: u8,
+    path: Option<Box<navigation::Path>>,
+    nav_delay: u8,
+    tempt_ticks: u8,
     panic_ticks: u8,
     sound_ticks: u8,
     step_distance: f32,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct MobFlags(u8);
+
+impl MobFlags {
+    const INVULNERABLE: u8 = 1;
+    const SILENT: u8 = 2;
+
+    pub fn new(invulnerable: bool, silent: bool) -> Self {
+        Self((u8::from(invulnerable) * Self::INVULNERABLE) | (u8::from(silent) * Self::SILENT))
+    }
+
+    pub fn invulnerable(self) -> bool {
+        self.0 & Self::INVULNERABLE != 0
+    }
+
+    pub fn silent(self) -> bool {
+        self.0 & Self::SILENT != 0
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -306,9 +325,10 @@ pub struct Target {
 }
 
 #[derive(Clone, Copy)]
-pub struct Pursuit {
-    pub speed: f64,
-    pub stop_distance: f64,
+pub enum Pursuit {
+    Tempt,
+    Breed,
+    Parent,
 }
 
 #[derive(Clone, Copy)]
@@ -356,8 +376,7 @@ impl Mob {
             on_ground: false,
             no_ai: false,
             no_gravity: false,
-            invulnerable: false,
-            silent: false,
+            flags: MobFlags::default(),
             fire: 0,
             age: 0,
             age_locked: false,
@@ -390,12 +409,21 @@ impl Mob {
             },
             ticks: 0,
             player_damage_ticks: 0,
-            travel: [0.0; 2],
-            travel_ticks: 0,
+            path: None,
+            nav_delay: 0,
+            tempt_ticks: 0,
             panic_ticks: 0,
             sound_ticks: 0,
             step_distance: 0.0,
         }
+    }
+
+    /// Navigation only belongs to the live mob, including during autosave.
+    pub fn save_snapshot(&mut self) -> Self {
+        let path = self.path.take();
+        let snapshot = self.clone();
+        self.path = path;
+        snapshot
     }
 
     pub fn set_generated(&mut self, biome: u16, group_index: u8, random: &mut FeatureRandom) {
@@ -481,7 +509,7 @@ impl Mob {
     }
 
     pub fn hurt(&mut self, damage: f32, bypass: bool) -> Option<Hurt> {
-        if self.health <= 0.0 || damage <= 0.0 || (self.invulnerable && !bypass) {
+        if self.health <= 0.0 || damage <= 0.0 || (self.flags.invulnerable() && !bypass) {
             return None;
         }
         let animate = self.cooldown <= 10 || bypass;
@@ -519,16 +547,24 @@ impl Mob {
         self.sync.urgent = true;
     }
 
-    pub fn flee(&mut self, direction: [f64; 2]) {
-        self.travel = direction.map(|v| v as f32);
+    pub fn flee(&mut self) {
+        if !self.panicking() {
+            self.path = None;
+            self.nav_delay = 0;
+        }
         self.panic_ticks = 100;
-        self.travel_ticks = 0;
+    }
+
+    pub fn goal_update(&self) -> bool {
+        self.ticks == 0
+            || (self.ticks.wrapping_add(1).wrapping_add(self.id as u32)).is_multiple_of(2)
     }
 
     pub fn tick(
         &mut self,
         terrain: &dyn Terrain,
         target: Option<&Target>,
+        step: Option<navigation::Step>,
         rng: &mut Rng,
     ) -> MobTick {
         self.ticks = self.ticks.wrapping_add(1);
@@ -578,7 +614,7 @@ impl Mob {
         self.sync.dirty |= self.air != before_air;
 
         if !self.no_ai && self.health > 0.0 {
-            self.steer(terrain, target, eye_height, wet, rng);
+            self.steer(target, step, eye_height, wet, rng);
         }
         let on_ground = self.on_ground;
         if wet {
@@ -587,15 +623,12 @@ impl Mob {
         let b = self.bbox();
         let mut moved = physics::collide(terrain, &b, self.vel);
         let blocked = moved.collided[0] || moved.collided[2];
-        if blocked && on_ground && !self.no_ai && self.health > 0.0 {
-            let step = physics::step_up(terrain, &b, self.vel, 0.6);
-            if step.delta[0].hypot(step.delta[2]) > moved.delta[0].hypot(moved.delta[2]) {
-                moved = step;
-            } else if (self.travel_ticks > 0
-                || self.panic_ticks > 0
-                || target.is_some_and(|t| t.pursuit.is_some()))
-                && self.ticks.is_multiple_of(8)
-            {
+        if blocked && on_ground && self.health > 0.0 && !self.no_ai {
+            let height = self.ty.navigation.step_height();
+            let stepped = physics::step_up(terrain, &b, self.vel, height);
+            if stepped.delta[0].hypot(stepped.delta[2]) > moved.delta[0].hypot(moved.delta[2]) {
+                moved = stepped;
+            } else if step.is_some_and(|step| step.point[1] > self.pos[1] + height) {
                 self.vel[1] = 0.42;
                 moved = physics::collide(terrain, &b, self.vel);
             }
@@ -678,61 +711,26 @@ impl Mob {
 
     fn steer(
         &mut self,
-        terrain: &dyn Terrain,
         target: Option<&Target>,
+        step: Option<navigation::Step>,
         eye: f64,
         wet: bool,
         rng: &mut Rng,
     ) {
-        let ty = self.ty;
-        let mut speed = ty.speed;
-        let mut direction = self.travel.map(f64::from);
         let panicking = self.panicking();
         self.panic_ticks = self.panic_ticks.saturating_sub(1);
         if wet && rng.below(5) != 0 {
             self.vel[1] = (self.vel[1] + 0.04).min(0.3);
         }
-        if panicking {
-            speed *= ty.panic_speed;
-        } else if let Some((target, pursuit)) =
-            target.and_then(|target| target.pursuit.map(|pursuit| (target, pursuit)))
-        {
-            let dx = target.feet[0] - self.pos[0];
-            let dz = target.feet[2] - self.pos[2];
-            direction = if dx.hypot(dz) > pursuit.stop_distance {
-                [dx, dz]
-            } else {
-                [0.0; 2]
-            };
-            speed *= pursuit.speed;
-        } else {
-            self.travel_ticks = self.travel_ticks.saturating_sub(1);
-            if self.travel_ticks == 0 && rng.below(120) == 0 {
-                let angle = rng.between_f64(0.0, std::f64::consts::TAU);
-                self.travel = [angle.cos() as f32, angle.sin() as f32];
-                self.travel_ticks = 20 + rng.below(50) as u8;
-                direction = self.travel.map(f64::from);
-            } else if self.travel_ticks == 0 {
-                direction = [0.0; 2];
-            }
-        }
-        let length = direction[0].hypot(direction[1]);
-        if length > 0.001 {
-            let unit = direction.map(|v| v / length);
-            let ahead = [
-                self.pos[0] + unit[0] * 0.7,
-                self.pos[1],
-                self.pos[2] + unit[1] * 0.7,
-            ];
-            if terrain.is_loaded(ChunkPos::containing(ahead[0], ahead[2]))
-                && (wet || !self.on_ground || has_footing(terrain, ahead))
-            {
-                let acceleration = speed * if self.on_ground { 0.45 } else { 0.08 };
-                self.vel[0] += unit[0] * acceleration;
-                self.vel[2] += unit[1] * acceleration;
-                self.yaw = approach_angle(self.yaw, heading(unit[0], unit[1]), 30.0);
-            } else {
-                self.travel_ticks = 0;
+        if let Some(step) = step {
+            let [dx, dz] = [step.point[0] - self.pos[0], step.point[2] - self.pos[2]];
+            let distance = dx.hypot(dz);
+            if distance > 0.001 {
+                let [x, z] = [dx / distance, dz / distance];
+                let acceleration = step.speed * if self.on_ground { 0.45 } else { 0.08 };
+                self.vel[0] += x * acceleration;
+                self.vel[2] += z * acceleration;
+                self.yaw = approach_angle(self.yaw, heading(x, z), 30.0);
             }
         }
         if let Some((target, eyes)) = target
@@ -752,17 +750,6 @@ impl Mob {
 
 fn block_at([x, y, z]: [f64; 3]) -> BlockPos {
     BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32)
-}
-
-fn has_footing(terrain: &dyn Terrain, [x, y, z]: [f64; 3]) -> bool {
-    [0.05, 1.05].into_iter().any(|dy| {
-        !terrain
-            .block(block_at([x, y - dy, z]))
-            .data()
-            .collision
-            .boxes()
-            .is_empty()
-    })
 }
 
 fn heading(x: f64, z: f64) -> f32 {
@@ -838,14 +825,14 @@ mod tests {
         let mut rng = Rng::seeded(1);
         pig.no_ai = true;
         for _ in 0..10 {
-            pig.tick(&terrain, None, &mut rng);
+            pig.tick(&terrain, None, None, &mut rng);
         }
         assert!(pig.hurt(6.0, false).unwrap().killed);
         for _ in 0..19 {
-            pig.tick(&terrain, None, &mut rng);
+            pig.tick(&terrain, None, None, &mut rng);
         }
         assert_eq!(pig.death_ticks, 19);
-        pig.tick(&terrain, None, &mut rng);
+        pig.tick(&terrain, None, None, &mut rng);
         assert_eq!(pig.death_ticks, 20);
     }
 
@@ -858,7 +845,8 @@ mod tests {
             mob.no_ai = true;
             let mut damage = 0.0;
             for _ in 0..100 {
-                if let Some((Hazard::Fall, amount)) = mob.tick(&floor, None, &mut rng).damage {
+                if let Some((Hazard::Fall, amount)) = mob.tick(&floor, None, None, &mut rng).damage
+                {
                     damage += amount;
                 }
                 if mob.on_ground {
