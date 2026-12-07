@@ -1,5 +1,5 @@
 use super::*;
-use crate::game::mobs::{SUMMONABLE, SummonError};
+use crate::game::mobs::SummonError;
 
 pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(
@@ -21,10 +21,8 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn suggest_types(_: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
-    SUMMONABLE
-        .iter()
-        .copied()
+fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
+    game.summonable_types()
         .filter(|name| {
             name.starts_with(prefix)
                 || name
@@ -42,10 +40,8 @@ fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
     let Some(Argument::String(kind)) = context.get("entity") else {
         unreachable!("summon needs an entity type");
     };
-    let kind = SUMMONABLE
-        .iter()
-        .copied()
-        .find(|&name| name == *kind || name.strip_prefix("minecraft:") == Some(*kind))
+    let kind = game
+        .summonable_name(kind)
         .ok_or_else(|| CommandError::new("commands.summon.failed"))?;
     let player = &game.players[source];
     let pos = match context.get("pos") {

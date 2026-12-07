@@ -37,6 +37,7 @@ macro_rules! registry_id {
 
 registry_id!(BlockId, "minecraft:block");
 registry_id!(ItemId, "minecraft:item");
+registry_id!(EntityTypeId, "minecraft:entity_type");
 registry_id!(FluidId, "minecraft:fluid");
 registry_id!(BlockEntityTypeId, "minecraft:block_entity_type");
 registry_id!(SoundEventId, "minecraft:sound_event");

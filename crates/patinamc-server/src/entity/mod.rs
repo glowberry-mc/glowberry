@@ -19,7 +19,7 @@ use patinamc_protocol::item::ItemStack;
 
 use crate::{rng::Rng, world::chunk::ChunkPos};
 use item::DroppedItem;
-use mob::{Mob, MobKind};
+use mob::{Mob, MobRegistry};
 use orb::Orb;
 use physics::Terrain;
 use saved::StoredEntity;
@@ -99,13 +99,20 @@ impl<T> Pool<T> {
 pub struct Entities {
     items: Pool<DroppedItem>,
     orbs: Pool<Orb>,
-    mobs: [Pool<Mob>; MobKind::COUNT],
+    mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
     by_id: HashMap<i32, Slot>,
 }
 
 impl Entities {
+    pub fn new(mobs: &MobRegistry) -> Self {
+        Self {
+            mobs: (0..mobs.len()).map(|_| Pool::default()).collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.order.len()
     }
@@ -181,9 +188,11 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
-    pub fn add_mob(&mut self, entity: Mob) -> Slot {
-        let (id, pos, kind) = (entity.id, entity.pos, entity.kind as usize);
-        let slot = self.mobs[kind].add(kind + FIRST_MOB, entity);
+    pub fn add_mob(&mut self, entity: Mob, mobs: &MobRegistry) -> Slot {
+        let ty = mobs.get(entity.type_id).expect("registered mob type");
+        let pool = usize::from(ty.pool);
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.mobs[pool - FIRST_MOB].add(pool, entity);
         self.insert(slot, id, pos)
     }
 
@@ -223,7 +232,7 @@ impl Entities {
             }
             _ => {
                 let mob = self.mob(slot);
-                (mob.id, mob.uuid, mob.pos)
+                (mob.id, mob.uuid.as_u128(), mob.pos)
             }
         }
     }

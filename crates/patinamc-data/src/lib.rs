@@ -10,9 +10,9 @@ pub mod recipes;
 mod tests;
 
 pub use block_data::{
-    Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, EquipmentSlot, FluidId,
-    FluidState, ItemData, ItemId, MeleeData, ShapeId, SoundEventId, SoundGroup, SoundGroupId,
-    ToolBlocks, ToolData, ToolRule,
+    Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, EntityTypeId, EquipmentSlot,
+    FluidId, FluidState, ItemData, ItemId, MeleeData, ShapeId, SoundEventId, SoundGroup,
+    SoundGroupId, ToolBlocks, ToolData, ToolRule,
 };
 pub use mining::{MiningModifiers, destroy_progress_per_tick, mining_time_ticks};
 pub use properties::{ParseBlockStateError, Property, PropertyValue, property};

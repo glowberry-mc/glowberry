@@ -26,7 +26,7 @@ use patinamc_protocol::{
     packets::block::BlockPos,
 };
 
-use crate::rng::Rng;
+use crate::{entity::mob::Mob, rng::Rng};
 
 trait LootRandom {
     fn below(&mut self, bound: u32) -> u32;
@@ -493,39 +493,35 @@ fn int<R: LootRandom>(number: LootNumber, rng: &mut R) -> i64 {
     }
 }
 
-/// The four farm animal entity tables. Each entry is an independent pool
-/// with one roll, using the same count ranges as the generated vanilla data.
-pub fn farm_drops(
-    mob: &crate::entity::mob::Mob,
-    looting: u8,
-    rng: &mut Rng,
-) -> impl Iterator<Item = ItemStack> + use<> {
-    use crate::entity::mob::MobKind;
+/// The farm animal loot table's independent pools, with one roll each.
+pub struct MobLoot {
+    pub raw: &'static str,
+    pub cooked: &'static str,
+    pub meat_max: i64,
+    pub byproduct: Option<&'static str>,
+    pub extra: Option<fn(&Mob) -> Option<ItemStack>>,
+}
 
-    let (raw, cooked, meat_max, byproduct) = match mob.kind {
-        MobKind::Pig => ("porkchop", "cooked_porkchop", 3, None),
-        MobKind::Cow => ("beef", "cooked_beef", 3, Some("leather")),
-        MobKind::Sheep => ("mutton", "cooked_mutton", 2, None),
-        MobKind::Chicken => ("chicken", "cooked_chicken", 1, Some("feather")),
-    };
-    let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
-    let other = byproduct.map(|item| {
-        let count = rng.below(3) as i32 + bonus(rng);
-        farm_stack(item, count)
-    });
-    let meat = (mob.age >= 0).then(|| {
-        let count = rng.between(1, meat_max) as i32 + bonus(rng);
-        farm_stack(if mob.fire > 0 { cooked } else { raw }, count)
-    });
-    let wool = (mob.kind == MobKind::Sheep && mob.wool & 16 == 0).then(|| sheep_wool(mob.wool, 1));
-    [
-        other.filter(|_| mob.age >= 0),
-        meat,
-        wool.filter(|_| mob.age >= 0),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|stack| !stack.is_empty())
+pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = ItemStack> + use<> {
+    mob.ty
+        .loot
+        .map_or([None, None, None], |loot| {
+            let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
+            let other = loot.byproduct.map(|item| {
+                let count = rng.below(3) as i32 + bonus(rng);
+                farm_stack(item, count)
+            });
+            let adult = mob.age >= 0;
+            let meat = adult.then(|| {
+                let count = rng.between(1, loot.meat_max) as i32 + bonus(rng);
+                farm_stack(if mob.fire > 0 { loot.cooked } else { loot.raw }, count)
+            });
+            let extra = loot.extra.and_then(|extra| extra(mob));
+            [other.filter(|_| adult), meat, extra.filter(|_| adult)]
+        })
+        .into_iter()
+        .flatten()
+        .filter(|stack| !stack.is_empty())
 }
 
 pub fn farm_stack(path: &str, count: i32) -> ItemStack {
@@ -711,16 +707,16 @@ mod tests {
 #[cfg(test)]
 mod farm_tests {
     use super::*;
-    use crate::entity::mob::{Mob, MobKind};
+    use crate::entity::mob::test_type;
 
     #[test]
     fn farm_drops_match_vanilla_pool_bounds() {
         let mut rng = Rng::seeded(42);
-        let mut pig = Mob::new(MobKind::Pig, 1, [0.0; 3]);
+        let mut pig = Mob::new(test_type("pig"), 1, [0.0; 3]);
         pig.fire = 20;
         let mut counts = [false; 4];
         for _ in 0..100 {
-            let drops: Vec<_> = farm_drops(&pig, 0, &mut rng).collect();
+            let drops: Vec<_> = mob_drops(&pig, 0, &mut rng).collect();
             assert_eq!(drops.len(), 1);
             assert_eq!(drops[0].item().name(), "minecraft:cooked_porkchop");
             let count = drops[0].count() as usize;
@@ -729,14 +725,14 @@ mod farm_tests {
         }
         assert_eq!(counts, [false, true, true, true]);
 
-        let mut sheep = Mob::new(MobKind::Sheep, 2, [0.0; 3]);
-        sheep.wool = 14;
-        let drops: Vec<_> = farm_drops(&sheep, 0, &mut rng).collect();
+        let mut sheep = Mob::new(test_type("sheep"), 2, [0.0; 3]);
+        sheep.state[0] = 14;
+        let drops: Vec<_> = mob_drops(&sheep, 0, &mut rng).collect();
         assert_eq!(drops[1].item().name(), "minecraft:red_wool");
         assert_eq!(drops[1].count(), 1);
-        sheep.wool |= 16;
-        assert_eq!(farm_drops(&sheep, 0, &mut rng).count(), 1);
+        sheep.state[0] |= 16;
+        assert_eq!(mob_drops(&sheep, 0, &mut rng).count(), 1);
         sheep.age = -1;
-        assert_eq!(farm_drops(&sheep, 0, &mut rng).count(), 0);
+        assert_eq!(mob_drops(&sheep, 0, &mut rng).count(), 0);
     }
 }

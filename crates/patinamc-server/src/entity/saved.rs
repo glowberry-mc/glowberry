@@ -3,17 +3,18 @@
 
 use std::sync::Arc;
 
+use patinamc_data::EntityTypeId;
 use patinamc_nbt::{Compound, Limits, Tag};
 use patinamc_protocol::item::ItemStack;
 
 use super::{
     item::{DroppedItem, SyncState},
-    mob::{Mob, MobKind},
+    mob::{Mob, MobRegistry, RegisteredMob},
     orb::Orb,
 };
 
-const ITEM: &str = "minecraft:item";
-const ORB: &str = "minecraft:experience_orb";
+pub(crate) const ITEM: &str = "minecraft:item";
+pub(crate) const ORB: &str = "minecraft:experience_orb";
 
 #[derive(Clone)]
 pub struct SavedFields {
@@ -40,29 +41,30 @@ pub enum StoredEntity {
 }
 
 impl StoredEntity {
-    pub fn read(nbt: Compound) -> patinamc_anvil::Result<Self> {
-        // Until we simulate riding, keep these roots and their passengers intact.
-        let kind = nbt.str("id");
-        if !nbt.contains("Passengers")
-            && let Some(base) = Base::read(&nbt)
-        {
-            match kind {
-                Some(ITEM) => {
-                    if let Some(item) = read_item(&nbt, base) {
-                        return Ok(Self::Item(item));
-                    }
-                }
-                Some(ORB) => return Ok(Self::Orb(read_orb(&nbt, base))),
-                Some(name) => {
-                    if let Some(kind) = MobKind::from_name(name) {
-                        return Ok(Self::Mob(read_mob(&nbt, base, kind)));
-                    }
-                }
-                None => {}
-            }
+    pub fn read(nbt: Compound, mobs: &MobRegistry) -> patinamc_anvil::Result<Self> {
+        if let Some(entity) = Self::read_live(&nbt, mobs) {
+            return Ok(entity);
         }
         let encoded = patinamc_nbt::to_disk_bytes("", &Tag::compound(nbt))?;
         Ok(Self::Raw(encoded.into()))
+    }
+
+    fn read_live(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
+        // Until we simulate riding, keep these roots and their passengers intact.
+        if nbt.contains("Passengers") {
+            return None;
+        }
+        let name = nbt.str("id")?;
+        let base = Base::read(nbt)?;
+        match name {
+            ITEM => read_item(nbt, base).map(Self::Item),
+            ORB => Some(Self::Orb(read_orb(nbt, base))),
+            name if name.contains(':') => {
+                let ty = mobs.get(EntityTypeId::from_name(name)?)?;
+                Some(Self::Mob(read_mob(nbt, base, ty)))
+            }
+            _ => None,
+        }
     }
 
     pub fn into_nbt(self) -> patinamc_anvil::Result<Compound> {
@@ -80,8 +82,14 @@ impl StoredEntity {
 
 /// Package command input into the same format as a loaded entity. The
 /// command's type and resolved position take precedence over its NBT.
-pub fn summoned(kind: &str, pos: [f64; 3], uuid: u128, mut nbt: Compound) -> Option<StoredEntity> {
-    let uuid = read_uuid(&nbt, "UUID").unwrap_or(uuid);
+pub fn summoned(
+    kind: &str,
+    pos: [f64; 3],
+    uuid: u128,
+    nbt: &mut Compound,
+    mobs: &MobRegistry,
+) -> Option<StoredEntity> {
+    let uuid = read_uuid(nbt, "UUID").unwrap_or(uuid);
     nbt.insert("UUID", uuid_words(uuid));
     nbt.insert("id", kind);
     nbt.insert("Pos", pos.map(Tag::Double).to_vec());
@@ -91,10 +99,7 @@ pub fn summoned(kind: &str, pos: [f64; 3], uuid: u128, mut nbt: Compound) -> Opt
     if !nbt.contains("Rotation") {
         nbt.insert("Rotation", vec![Tag::Float(0.0); 2]);
     }
-    match StoredEntity::read(nbt).ok()? {
-        StoredEntity::Raw(_) => None,
-        stored => Some(stored),
-    }
+    StoredEntity::read_live(nbt, mobs)
 }
 
 struct Base {
@@ -297,13 +302,13 @@ fn write_orb(orb: Orb) -> Compound {
     .with("Count", orb.count)
 }
 
-fn read_mob(nbt: &Compound, base: Base, kind: MobKind) -> Mob {
-    let mut mob = Mob::new(kind, base.uuid, base.pos);
+fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
+    let mut mob = Mob::new(ty, base.uuid, base.pos);
     mob.vel = base.velocity;
     [mob.yaw, mob.pitch] = base.rotation;
     mob.head_yaw = mob.yaw;
     mob.on_ground = base.on_ground;
-    mob.max_health = nbt
+    let max_health = nbt
         .list("attributes")
         .into_iter()
         .flatten()
@@ -311,12 +316,12 @@ fn read_mob(nbt: &Compound, base: Base, kind: MobKind) -> Mob {
         .find(|entry| entry.str("id") == Some("minecraft:max_health"))
         .and_then(|entry| entry.double("base"))
         .filter(|value| value.is_finite())
-        .map_or(mob.max_health, |value| value.clamp(1.0, 1024.0) as f32);
+        .map_or(mob.ty.max_health, |value| value.clamp(1.0, 1024.0) as f32);
     mob.health = nbt
         .float("Health")
         .filter(|value| value.is_finite())
-        .unwrap_or(mob.max_health)
-        .clamp(0.0, mob.max_health);
+        .unwrap_or(max_health)
+        .clamp(0.0, max_health);
     mob.hurt_ticks = nbt.short("HurtTime").unwrap_or(0).clamp(0, 10) as u8;
     mob.death_ticks = nbt.short("DeathTime").unwrap_or(0).clamp(0, 20) as u8;
     mob.air = nbt.short("Air").unwrap_or(300);
@@ -331,14 +336,6 @@ fn read_mob(nbt: &Compound, base: Base, kind: MobKind) -> Mob {
     mob.silent = nbt.bool("Silent").unwrap_or(false);
     mob.age_locked = nbt.bool("AgeLocked").unwrap_or(false);
     mob.age = nbt.int("Age").unwrap_or(0);
-    if kind == MobKind::Sheep {
-        mob.wool = (nbt.byte("Color").unwrap_or(0) as u8 & 15)
-            | (u8::from(nbt.bool("Sheared").unwrap_or(false)) << 4);
-    }
-    if kind == MobKind::Chicken {
-        mob.egg_timer = nbt.int("EggLayTime").unwrap_or(mob.egg_timer);
-        mob.jockey = nbt.bool("IsChickenJockey").unwrap_or(false);
-    }
     let defaults = mob_defaults();
     let mut extra = Compound::new();
     for (key, value) in nbt.iter() {
@@ -346,13 +343,11 @@ fn read_mob(nbt: &Compound, base: Base, kind: MobKind) -> Mob {
             "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
             | "DeathTime" | "Air" | "fall_distance" | "Fire" | "Invulnerable" | "NoGravity"
             | "NoAI" | "Silent" | "Age" | "AgeLocked" => true,
-            "Color" | "Sheared" => kind == MobKind::Sheep,
-            "EggLayTime" | "IsChickenJockey" => kind == MobKind::Chicken,
             "variant" | "sound_variant" => {
                 let sound = key == "sound_variant";
                 value
                     .as_str()
-                    .and_then(|name| kind.variant_id(name, sound))
+                    .and_then(|name| mob.ty.variant_id(name, sound))
                     .is_some_and(|id| {
                         if sound {
                             mob.voice = id;
@@ -366,7 +361,13 @@ fn read_mob(nbt: &Compound, base: Base, kind: MobKind) -> Mob {
                 mob.follow_bonus = follow_bonus(value);
                 mob.follow_bonus.is_some() || defaults.get(key) == Some(value)
             }
-            _ => defaults.get(key) == Some(value),
+            _ => {
+                mob.ty
+                    .hooks
+                    .read_field
+                    .is_some_and(|read| read(&mut mob, key, value))
+                    || defaults.get(key) == Some(value)
+            }
         };
         if !handled {
             extra.insert(key, value.clone());
@@ -383,13 +384,13 @@ fn read_mob(nbt: &Compound, base: Base, kind: MobKind) -> Mob {
 
 fn write_mob(mob: Mob) -> Compound {
     let mut nbt = Base {
-        uuid: mob.uuid,
+        uuid: mob.uuid.as_u128(),
         pos: mob.pos,
         velocity: mob.vel,
         rotation: [mob.yaw, mob.pitch],
         on_ground: mob.on_ground,
     }
-    .write(mob.kind.definition().name, SavedFields::default());
+    .write(mob.type_id.name(), SavedFields::default());
     for (key, value) in mob_defaults().iter() {
         nbt.insert(key, value.clone());
     }
@@ -411,21 +412,16 @@ fn write_mob(mob: Mob) -> Compound {
             nbt.insert(key, value);
         }
     }
-    if mob.kind == MobKind::Sheep {
-        nbt.insert("Color", (mob.wool & 15) as i8);
-        nbt.insert("Sheared", mob.wool & 16 != 0);
-    }
-    if mob.kind == MobKind::Chicken {
-        nbt.insert("EggLayTime", mob.egg_timer);
-        nbt.insert("IsChickenJockey", mob.jockey);
+    if let Some(write) = mob.ty.hooks.write_fields {
+        write(&mob, &mut nbt);
     }
     if let Some(bonus) = mob.follow_bonus {
         nbt.insert("attributes", follow_attribute(bonus));
     }
-    if let Some(variant) = mob.kind.variant_name(mob.variant, false) {
+    if let Some(variant) = mob.ty.variant_name(mob.variant, false) {
         nbt.insert("variant", variant);
     }
-    if let Some(voice) = mob.kind.variant_name(mob.voice, true) {
+    if let Some(voice) = mob.ty.variant_name(mob.voice, true) {
         nbt.insert("sound_variant", voice);
     }
     if let Some(extra) = mob.extra {
@@ -523,6 +519,7 @@ mod tests {
             eprintln!("no entity regions in {}, skipping", dir.display());
             return;
         }
+        let registry = MobRegistry::vanilla();
         let (mut items, mut orbs, mut mobs, mut raw) = (0, 0, 0, 0);
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -542,9 +539,16 @@ mod tests {
                     continue;
                 };
                 for nbt in EntityChunk::from_bytes(&bytes).unwrap().entities {
-                    let entry = StoredEntity::read(nbt.clone()).unwrap();
-                    if nbt.str("id").and_then(MobKind::from_name).is_some()
-                        && !nbt.contains("Passengers")
+                    let entry = StoredEntity::read(nbt.clone(), &registry).unwrap();
+                    if matches!(
+                        nbt.str("id"),
+                        Some(
+                            "minecraft:pig"
+                                | "minecraft:cow"
+                                | "minecraft:sheep"
+                                | "minecraft:chicken"
+                        )
+                    ) && !nbt.contains("Passengers")
                     {
                         assert!(
                             matches!(entry, StoredEntity::Mob(_)),

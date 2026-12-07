@@ -44,7 +44,7 @@ impl Game {
                             }
                             StoredEntity::Mob(mut mob) => {
                                 mob.id = id;
-                                self.entities.add_mob(mob);
+                                self.entities.add_mob(mob, self.world.mob_registry());
                                 state.saved_live = true;
                             }
                             StoredEntity::Raw(bytes) => state.raw.push((id, bytes)),
@@ -161,7 +161,7 @@ mod tests {
     };
 
     use patinamc_anvil::{Compression, EntityChunk, RegionStorage, entities::overworld_folder};
-    use patinamc_data::{ItemId, WORLD_VERSION};
+    use patinamc_data::{EntityTypeId, ItemId, WORLD_VERSION};
     use patinamc_nbt::Tag;
     use patinamc_protocol::item::ItemStack;
     use uuid::Uuid;
@@ -171,7 +171,10 @@ mod tests {
         Shared,
         admin::AdminLists,
         config::{Config, LevelType},
-        entity::item::NEVER_PICK_UP,
+        entity::{
+            item::NEVER_PICK_UP,
+            mob::{MobHooks, MobRegistry, MobSounds, MobType},
+        },
     };
 
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
@@ -186,6 +189,10 @@ mod tests {
     }
 
     fn open_game(dir: &Path) -> Game {
+        open_game_with_mobs(dir, MobRegistry::vanilla())
+    }
+
+    fn open_game_with_mobs(dir: &Path, mobs: MobRegistry) -> Game {
         let config = Config {
             world: dir.to_owned(),
             level_type: LevelType::Flat,
@@ -193,7 +200,7 @@ mod tests {
             online_mode: false,
             ..Config::default()
         };
-        let world = World::open(&config).unwrap();
+        let world = World::open_with_mobs(&config, mobs).unwrap();
         let shared = Arc::new(Shared {
             config,
             online: 0.into(),
@@ -213,6 +220,113 @@ mod tests {
             game.world.tick();
             game.install_entities();
         }
+    }
+
+    #[test]
+    fn registered_mob_can_be_summoned_and_reloaded() {
+        const TYPE: &str = "minecraft:goat";
+        static TEST_MOB: MobType = MobType {
+            translation: "entity.minecraft.goat",
+            max_health: 12.0,
+            width: 0.9,
+            height: 1.3,
+            eye_height: 1.2,
+            speed: 0.2,
+            panic_speed: 1.0,
+            tempt_speed: 1.0,
+            food: None,
+            tempt_item: None,
+            tracking_range: 80.0,
+            fall_damage: true,
+            descent_scale: None,
+            appearance: None,
+            voice: None,
+            initial_state: [0; 5],
+            loot: None,
+            sounds: &MobSounds {
+                ambient: "minecraft:entity.goat.ambient",
+                hurt: "minecraft:entity.goat.hurt",
+                death: "minecraft:entity.goat.death",
+                step: "minecraft:entity.goat.step",
+            },
+            hooks: MobHooks {
+                read_field: Some(|mob, key, value| {
+                    if key != "test:mark" {
+                        return false;
+                    }
+                    mob.state[0] = value.as_byte().unwrap_or_default() as u8;
+                    true
+                }),
+                write_fields: Some(|mob, nbt| {
+                    nbt.insert("test:mark", mob.state[0] as i8);
+                }),
+                ..MobHooks::DEFAULT
+            },
+        };
+
+        fn registry() -> MobRegistry {
+            let mut mobs = MobRegistry::vanilla();
+            mobs.register(TYPE, &TEST_MOB);
+            mobs
+        }
+
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-mob-registry-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game_with_mobs(&dir.0, registry());
+        load(&mut game, ORIGIN);
+        let (out, _packets) = tokio::sync::mpsc::unbounded_channel();
+        let uuid = Uuid::new_v4();
+        assert!(
+            game.shared
+                .admin
+                .write()
+                .unwrap()
+                .op(uuid, "RegistryProbe".into())
+        );
+        game.join(
+            super::super::Joining {
+                conn: 1,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid,
+                name: "RegistryProbe".into(),
+                properties: Vec::new(),
+                client: Default::default(),
+                out,
+            },
+            Ok(None),
+        );
+
+        assert!(game.summonable_types().any(|name| name == TYPE));
+        super::super::commands::execute(
+            &mut game,
+            0,
+            r#"summon goat 0.5 -60 0.5 {NoAI:1b,"test:mark":19b}"#,
+        );
+        let slot = game
+            .entities
+            .mob_slots()
+            .next()
+            .expect("command summoned test mob");
+        let mob = game.entities.mob_mut(slot);
+        assert_eq!(mob.type_id, EntityTypeId::from_name(TYPE).unwrap());
+        assert_eq!((mob.health, mob.state[0]), (12.0, 19));
+        mob.state[0] = 27;
+        let expected = (mob.uuid, mob.pos, mob.state);
+        game.shutdown_entities();
+        game.world.shutdown();
+
+        let mut game = open_game_with_mobs(&dir.0, registry());
+        load(&mut game, ORIGIN);
+        let slot = game
+            .entities
+            .mob_slots()
+            .next()
+            .expect("saved test mob loaded live");
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.type_id, EntityTypeId::from_name(TYPE).unwrap());
+        assert_eq!((mob.uuid, mob.pos, mob.state), expected);
+        game.world.shutdown();
     }
 
     #[test]

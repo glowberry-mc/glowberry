@@ -15,13 +15,18 @@
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
+    },
     thread::JoinHandle,
     time::Duration,
 };
 
 use patinamc_anvil::{ChunkData, Compression, LevelData, PlayerData, RegionStorage};
 use tracing::{debug, error, info};
+
+use crate::entity::mob::MobRegistry;
 
 use super::{
     View,
@@ -90,7 +95,7 @@ pub struct Io {
 impl Io {
     /// Starts the IO thread, and with it `threads` worldgen threads if the
     /// terrain needs them.
-    pub fn start(world: PathBuf, terrain: Terrain, threads: usize) -> Self {
+    pub fn start(world: PathBuf, terrain: Terrain, threads: usize, mobs: Arc<MobRegistry>) -> Self {
         let (requests, requests_rx) = channel();
         let (loaded_tx, loaded) = channel();
         let done = requests.clone();
@@ -105,7 +110,7 @@ impl Io {
                     ))),
                 };
                 let worker = Worker {
-                    entities: EntityStorage::new(&world),
+                    entities: EntityStorage::new(&world, mobs),
                     world,
                     storage: RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
                     generation,
@@ -501,7 +506,7 @@ mod tests {
             let worker = Worker {
                 world: self.0.clone(),
                 storage: self.storage(),
-                entities: EntityStorage::new(&self.0),
+                entities: EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla())),
                 generation: Generation::Staged(Box::new(Pipeline::new(pool))),
                 pending: HashMap::new(),
                 order: VecDeque::new(),

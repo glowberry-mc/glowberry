@@ -8,7 +8,7 @@ use patinamc_nbt::Compound;
 use tracing::error;
 
 use super::chunk::ChunkPos;
-use crate::entity::saved::StoredEntity;
+use crate::entity::{mob::MobRegistry, saved::StoredEntity};
 
 pub struct EntityRead {
     pub entries: Vec<StoredEntity>,
@@ -24,19 +24,21 @@ pub struct EntityWrite {
     pub append: bool,
 }
 
-pub struct EntityStorage(RegionStorage);
+pub struct EntityStorage {
+    regions: RegionStorage,
+    mobs: Arc<MobRegistry>,
+}
 
 impl EntityStorage {
-    pub fn new(world: &Path) -> Self {
-        Self(RegionStorage::new(
-            overworld_folder(world),
-            Compression::default(),
-            4,
-        ))
+    pub fn new(world: &Path, mobs: Arc<MobRegistry>) -> Self {
+        Self {
+            regions: RegionStorage::new(overworld_folder(world), Compression::default(), 4),
+            mobs,
+        }
     }
 
     fn read_chunk(&mut self, pos: ChunkPos) -> Result<Option<EntityChunk>, String> {
-        let Some(bytes) = self.0.read(pos.x, pos.z).map_err(|e| e.to_string())? else {
+        let Some(bytes) = self.regions.read(pos.x, pos.z).map_err(|e| e.to_string())? else {
             return Ok(None);
         };
         let chunk = EntityChunk::from_bytes(&bytes).map_err(|e| e.to_string())?;
@@ -64,7 +66,7 @@ impl EntityStorage {
             let entries = chunk
                 .entities
                 .into_iter()
-                .map(StoredEntity::read)
+                .map(|nbt| StoredEntity::read(nbt, &self.mobs))
                 .collect::<patinamc_anvil::Result<_>>()
                 .map_err(|e| e.to_string())?;
             Ok(Some(Box::new(EntityRead {
@@ -106,10 +108,10 @@ impl EntityStorage {
                 .push(entry.into_nbt().map_err(|e| e.to_string())?);
         }
         if chunk.entities.is_empty() && chunk.extra.is_empty() {
-            self.0.clear(pos.x, pos.z).map_err(|e| e.to_string())
+            self.regions.clear(pos.x, pos.z).map_err(|e| e.to_string())
         } else {
             let bytes = chunk.to_bytes().map_err(|e| e.to_string())?;
-            self.0
+            self.regions
                 .write(pos.x, pos.z, &bytes)
                 .map_err(|e| e.to_string())
         }

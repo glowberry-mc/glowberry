@@ -183,17 +183,24 @@ to the save time, so time spent unloaded does not spend the delay.
 ### Entities
 
 Each simulated entity type owns a pool of plain structs with a free list. A
-four-byte slot packs the pool and index. Only the game thread holds slots,
+four-byte slot packs an eight-bit pool and a 24-bit index. Only the game thread holds slots,
 and only for the duration of an operation. The client sees a separate
 monotonically increasing network id, indexed in a hash map.
 
-Items, experience orbs, pigs, cows, sheep and chickens share one
-insertion-ordered tick list. New entities begin ticking on the next pass.
-Per-section lists preserve arrival order for area queries. Each farm animal
-reads its default dimensions, health and movement attributes from a static
-type definition and keeps its current movement intent and timers inline.
-Common vanilla save fields are reconstructed on save. Unmodelled NBT
-allocates a shared compound only where a mob actually has extra data.
+Items, experience orbs and registered mobs share one insertion-ordered tick
+list. New entities begin ticking on the next pass. Per-section lists preserve
+arrival order for area queries.
+
+At world startup, the vanilla registration function adds pigs, cows, sheep
+and chickens through `MobRegistry::register`. A small table indexed by the
+baked `minecraft:entity_type` id resolves each definition and its dense pool
+number. The game and IO threads share that table. Dimensions, health,
+movement settings, loot pools, sounds and function pointers live in static
+definitions. Each mob holds a reference to its definition and keeps movement
+intent, timers and two variant ids inline. Five more inline bytes hold
+type-specific state, such as sheep wool flags or a chicken's egg timer and
+jockey flag. Common vanilla save fields are reconstructed on save. Unmodelled
+NBT allocates a shared compound only where a mob has extra data.
 
 The IO thread reads entity regions alongside block chunks. The game thread
 installs live entities into their pools in file order. A sparse map keeps
@@ -207,22 +214,28 @@ append it to the destination without replacing entities already saved there.
 A chunk that has lost its last entity drops its region entry once saved,
 unless it has extra chunk NBT to retain.
 
-wandering**, including pool capacity, network-id lookup and section lists.
-The mob struct itself is 240 B. The median of three release runs, with a
-preloaded flat world and no clients, spent 0.55 ms per tick on idle pigs and
-1.01 ms on wandering pigs. That is 0.55 µs and 1.01 µs per pig. The idle run
-uses `NoAI` and still runs living physics. In the wandering runs 959 pigs
-changed position. The benchmark includes entity simulation and tracking
-bookkeeping, with no network encoding.
+per build, with a preloaded flat world and no clients. The before column
+reruns `58ed78c` alongside the registry build. Heap includes pool capacity,
+the network id index and section lists. Tick timings include entity
+simulation and tracking bookkeeping. Idle pigs use `NoAI` and still run
+living physics. In every trial 959 pigs moved during the wandering phase.
+
+| Phase | Heap before (B/pig) | Heap with registry (B/pig) | Mean tick before (ms) | Mean tick with registry (ms) | p99 before (ms) | p99 with registry (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 289.4 | 280.7 | 0.329 | 0.327 | 0.542 | 0.563 |
+| Wandering | 296.1 | 287.6 | 0.652 | 0.632 | 1.013 | 0.924 |
+
+The mob struct went from 240 B to 232 B. The original benchmark recorded
+mean ticks of 0.55 ms idle and 1.01 ms wandering.
 
 ```sh
 CARGO_BUILD_JOBS=2 cargo test --release -p patinamc-server farm_mob_benchmark \
   -- --ignored --nocapture --test-threads=1
 ```
 
-The one-bot flat-world RAM benchmark, with no mobs in the world, read
-13.5 MiB settled and 13.5 MiB peak before the change, and 13.6 MiB settled
-and 14.2 MiB peak afterwards. Both medians had 385 loaded chunks.
+In the one-bot flat-world RAM benchmark, with no mobs in the world, adding
+farm animals took settled RSS from 13.5 to 13.6 MiB and peak RSS from 13.5 to
+14.2 MiB. Both medians had 385 loaded chunks.
 
 ### Players
 

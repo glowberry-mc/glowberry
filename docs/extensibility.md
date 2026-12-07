@@ -1,6 +1,6 @@
 # Extensibility
 
-Two ways to extend PatinaMC, how each works, and what they share. This is a design: none of it is built yet. Section 7 lists what in today's code stands in the way.
+Two ways to extend PatinaMC, how each works, and what they share. The plugin and mod APIs are designs. Section 7 lists what in today's code stands in the way.
 
 - **Plugins** react to events and act through a narrow API. They are untrusted, sandboxed, capped and hot reloadable. Vanilla clients connect unchanged.
 - **Mods** add content (blocks, items, entities, worldgen, recipes) and are ports of Java mods. They are trusted Rust crates that an admin drops into `mods/`; PatinaMC builds a server with them compiled in, and they register exactly as vanilla does.
@@ -36,7 +36,7 @@ Each event is one optional export. Exporting it is the subscription; there is no
 | `on_block_break(player, pos, state)` | After the reach check, before the write | The block stays; the client is corrected | `game.rs:876` |
 | `on_block_place(player, pos, state, hand)` | Once the placed state is chosen, before the write | Nothing is placed; the client is corrected | `block/interact.rs:72` |
 | `on_interact(player, pos, face, hand)` | Before the block or item sees a right click | The click does nothing | `game.rs:907`, `game.rs:774` |
-| `on_damage(victim, amount, type)` | Before health changes | No damage | Nothing yet: everyone is in creative (`game.rs:79`) |
+| `on_damage(victim, amount, type)` | Before health changes | No damage | Pending in mob and player damage |
 | `on_tick(tick)` | Start of the tick, before `world.tick()` | Not cancellable | `game.rs:1100` |
 
 Players are named by entity id, which is never reused, so a stale id fails softly. Handlers return 0 to continue or 1 to cancel.
@@ -154,6 +154,21 @@ fn main() {
 `patinamc-server` becomes a library with `run(mods)`, and every server binary, stock or modded, is that generated `main`. Mods are listed with dependencies first and then by id, so registration order, event order and id allocation depend only on the set.
 
 `Registrar` hands out what vanilla itself registers through: block behaviours and item placement (`Rules`), commands, event handlers, and as they come to exist, entity types and their pools, block entity types, recipe and loot function types, worldgen feature and density function types, tier B client views and tier C payload channels. Vanilla is the first `Mod` in the list.
+
+Farm animals already use this registration pattern inside the server. At
+startup, [the vanilla mob module](../crates/patinamc-server/src/entity/mob/vanilla.rs)
+calls `MobRegistry::register` for pig, cow, sheep and chicken. To register a
+mob, give it a baked `minecraft:entity_type` id and a static `MobType`. The
+definition configures the shared living simulation and supplies any extra
+metadata, NBT, spawn, tick, interaction and sound hooks. Pig, cow and chicken
+register their variant metadata and sound selection. Sheep register wool
+metadata and shearing. Chickens also register egg laying and their descent
+settings.
+
+Registration gives the type a pool and makes it available to `/summon` and
+the entity chunk codec. Unknown entity ids and passenger trees stay encoded
+on disk. The future `Registrar` can expose the same registration call once
+mod entity ids are part of the baked data.
 
 Java mods lean on mixins, which have no general equivalent. A port replaces a vanilla block's `Behaviour` with a wrapper, or listens to events, and where neither reaches it adds a hook upstream. Being compiled in is what makes that workable.
 
@@ -386,7 +401,7 @@ Sizes are rough lines of Rust, tests included.
 | 9 | Data pack overlay for tags and synced registries, per-entry known packs, `/reload`, packs from `mods/` | Data packs | 1,000 |
 | 10 | Custom payload packets, Fabric registry sync, payload channels for ports | Tier C | 600 |
 
-Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 7 deliver the mods folder; 8 to 10 widen what a mod can show clients, and 9 can come any time after 1. A content mod has little to plug into until entities, survival, recipes and loot exist. When those are built, build them registry first: types in tables keyed by id that vanilla fills through `Registrar`, data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `patinamc-features` and `patinamc-terrain` still match by name. Every type that enters `patinamc-mod-api` is a promise, so add to it as ports need things, not ahead of them.
+Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 7 deliver the mods folder; 8 to 10 widen what a mod can show clients, and 9 can come any time after 1. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `patinamc-features` and `patinamc-terrain` still match by name. Every type that enters `patinamc-mod-api` is a promise, so add to it as ports need things, not ahead of them.
 
 ## 7. What blocks this today
 
@@ -396,7 +411,7 @@ Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 7 deliver the mods fold
 - **`patinamc` takes no arguments.** It is configured by environment variables only, so `build`, `mod` and `bundle` need a small subcommand layer, and nothing yet knows its own version or build key.
 - **Commands are closed.** `Execute` and `Suggest` are bare `fn` pointers taking `&mut Game` (`commands/mod.rs:22`), requirements are `fn(u8) -> bool` (`:269`), `Builder` and `Dispatcher` are private (`:289`, `:341`), the source is a player index so there is no console (`:156`), and visibility is per level (`:383`). Node names are `&'static str` in the protocol crate (`packets/commands.rs:48`).
 - **No fire sites.** Placement decides its state inside `block::use_item_on` (`block/interact.rs:72`), so `on_block_place` needs a hook there rather than in `game.rs`. `Inventory::add` is private (`inventory.rs:556`), which `give` needs.
-- **No damage, no entities but players.** `GAME_MODE` is a creative constant (`game.rs:79`). `on_damage` is reserved until survival lands.
+- **No damage event.** Living mobs and players can take damage. The server still needs an event call before health changes.
 - **The data build reads one namespace.** `build.rs:85` roots at `data/minecraft`, and `:266`, `:409` and `:417` unwrap a `minecraft:` prefix. `patinamc-terrain/build.rs` embeds vanilla's worldgen the same way.
 - **Vanilla families are found by name** (`block/vanilla/mod.rs:143`). Fine for vanilla, but `Rules::vanilla()` (`:117`, called at `game.rs:382`) has to become the first `Mod`.
 - **Tags are static slices.** `Vanilla` holds `&'static [u32]` (`block/vanilla/mod.rs:32`) and `UpdateTags` takes `&'static [RegistryTags]` (`packets/config.rs:154`). Fine for compiled mods, wrong once a data pack changes a tag.

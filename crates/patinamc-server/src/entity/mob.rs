@@ -1,141 +1,224 @@
-//! Living state and farm animal behaviour. Types share immutable definitions;
-//! each type has its own pool and uses the same living simulation.
+//! Shared living simulation and the registry of mob definitions.
 
-use patinamc_data::{Aabb, ItemId, SyncedRegistry, tag};
-use patinamc_nbt::Compound;
-use patinamc_protocol::packets::block::BlockPos;
+mod vanilla;
+
 use std::sync::Arc;
 
-use super::physics::{self, Terrain};
+use patinamc_data::{Aabb, EntityTypeId, ItemId, StaticRegistry, SyncedRegistry, tag};
+use patinamc_nbt::{Compound, Tag};
+use patinamc_protocol::{
+    item::ItemStack,
+    packets::{block::BlockPos, play::EntityData},
+};
+use smallvec::SmallVec;
+use uuid::Uuid;
+
+use super::{
+    FIRST_MOB,
+    physics::{self, Terrain},
+    saved,
+};
 use crate::{
+    loot::MobLoot,
     rng::Rng,
     world::chunk::{ChunkPos, MIN_Y},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MobKind {
-    Pig,
-    Cow,
-    Sheep,
-    Chicken,
+/// The static definitions are shared by the game and chunk IO threads.
+/// Pools are numbered in registration order, independently of wire ids.
+pub struct MobRegistry {
+    by_id: Vec<Option<u8>>,
+    types: Vec<RegisteredMob>,
+}
+
+#[derive(Clone, Copy)]
+pub struct RegisteredMob {
+    id: EntityTypeId,
+    pub(super) pool: u8,
+    definition: &'static MobType,
+}
+
+impl MobRegistry {
+    pub fn vanilla() -> Self {
+        let mut registry = Self {
+            by_id: vec![
+                None;
+                StaticRegistry::get("minecraft:entity_type")
+                    .unwrap()
+                    .entries
+                    .len()
+            ],
+            types: Vec::new(),
+        };
+        vanilla::register(&mut registry);
+        registry
+    }
+
+    pub fn register(&mut self, name: &str, definition: &'static MobType) {
+        let id = EntityTypeId::from_name(name).expect("registered mob needs a baked entity type");
+        assert!(!matches!(id.name(), saved::ITEM | saved::ORB));
+        let index = &mut self.by_id[usize::from(id.0)];
+        assert!(index.is_none(), "mob type {name} already registered");
+        let dense = self.types.len();
+        let pool = u8::try_from(dense + FIRST_MOB).expect("entity slot has eight pool bits");
+        *index = Some(dense as u8);
+        self.types.push(RegisteredMob {
+            id,
+            pool,
+            definition,
+        });
+    }
+
+    pub fn get(&self, id: EntityTypeId) -> Option<RegisteredMob> {
+        let index = (*self.by_id.get(usize::from(id.0))?)?;
+        Some(self.types[usize::from(index)])
+    }
+
+    pub fn len(&self) -> usize {
+        self.types.len()
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.types.iter().map(|ty| ty.id.name())
+    }
 }
 
 pub struct MobType {
-    pub name: &'static str,
     pub translation: &'static str,
     pub max_health: f32,
-    width: f64,
-    height: f64,
-    eye_height: f64,
-    speed: f64,
-    panic_speed: f64,
-    tempt_speed: f64,
-    food: &'static str,
-    tracking_range: f64,
+    pub width: f64,
+    pub height: f64,
+    pub eye_height: f64,
+    pub speed: f64,
+    pub panic_speed: f64,
+    pub tempt_speed: f64,
+    pub food: Option<&'static str>,
+    pub tempt_item: Option<&'static str>,
+    pub tracking_range: f64,
+    pub fall_damage: bool,
+    pub descent_scale: Option<f64>,
+    pub appearance: Option<Variant>,
+    pub voice: Option<Variant>,
+    pub initial_state: [u8; 5],
+    pub loot: Option<&'static MobLoot>,
+    pub sounds: &'static MobSounds,
+    pub hooks: MobHooks,
 }
 
-impl MobKind {
-    pub const ALL: [Self; 4] = [Self::Pig, Self::Cow, Self::Sheep, Self::Chicken];
-    pub const COUNT: usize = Self::ALL.len();
+pub struct Variant {
+    pub registry: &'static str,
+    pub default: &'static str,
+}
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.definition().name == name)
-    }
-
-    pub fn definition(self) -> &'static MobType {
-        match self {
-            Self::Pig => &MobType {
-                name: "minecraft:pig",
-                translation: "entity.minecraft.pig",
-                max_health: 10.0,
-                width: 0.9,
-                height: 0.9,
-                eye_height: 0.765,
-                speed: 0.25,
-                panic_speed: 1.25,
-                tempt_speed: 1.2,
-                food: "minecraft:pig_food",
-                tracking_range: 160.0,
-            },
-            Self::Cow => &MobType {
-                name: "minecraft:cow",
-                translation: "entity.minecraft.cow",
-                max_health: 10.0,
-                width: 0.9,
-                height: 1.4,
-                eye_height: 1.3,
-                speed: 0.2,
-                panic_speed: 2.0,
-                tempt_speed: 1.25,
-                food: "minecraft:cow_food",
-                tracking_range: 160.0,
-            },
-            Self::Sheep => &MobType {
-                name: "minecraft:sheep",
-                translation: "entity.minecraft.sheep",
-                max_health: 8.0,
-                width: 0.9,
-                height: 1.3,
-                eye_height: 1.235,
-                speed: 0.23,
-                panic_speed: 1.25,
-                tempt_speed: 1.1,
-                food: "minecraft:sheep_food",
-                tracking_range: 160.0,
-            },
-            Self::Chicken => &MobType {
-                name: "minecraft:chicken",
-                translation: "entity.minecraft.chicken",
-                max_health: 4.0,
-                width: 0.4,
-                height: 0.7,
-                eye_height: 0.644,
-                speed: 0.25,
-                panic_speed: 1.4,
-                tempt_speed: 1.0,
-                food: "minecraft:chicken_food",
-                tracking_range: 160.0,
-            },
-        }
-    }
-
-    pub fn variant_registry(self, sound: bool) -> Option<&'static SyncedRegistry> {
-        SyncedRegistry::get(match (self, sound) {
-            (Self::Pig, false) => "minecraft:pig_variant",
-            (Self::Pig, true) => "minecraft:pig_sound_variant",
-            (Self::Cow, false) => "minecraft:cow_variant",
-            (Self::Cow, true) => "minecraft:cow_sound_variant",
-            (Self::Chicken, false) => "minecraft:chicken_variant",
-            (Self::Chicken, true) => "minecraft:chicken_sound_variant",
-            (Self::Sheep, _) => return None,
-        })
-    }
-
-    pub fn variant_id(self, name: &str, sound: bool) -> Option<u8> {
-        self.variant_registry(sound)?
+impl Variant {
+    fn id_of(&self, name: &str) -> Option<u8> {
+        SyncedRegistry::get(self.registry)?
             .id_of(name)
             .and_then(|id| u8::try_from(id).ok())
     }
+}
 
-    pub fn variant_name(self, id: u8, sound: bool) -> Option<&'static str> {
-        self.variant_registry(sound)?
+#[derive(Clone, Copy)]
+pub enum MobSound {
+    Ambient,
+    Hurt,
+    Death,
+    Step,
+}
+
+pub struct MobSounds {
+    pub ambient: &'static str,
+    pub hurt: &'static str,
+    pub death: &'static str,
+    pub step: &'static str,
+}
+
+impl MobSounds {
+    pub fn get(&self, action: MobSound) -> &'static str {
+        match action {
+            MobSound::Ambient => self.ambient,
+            MobSound::Hurt => self.hurt,
+            MobSound::Death => self.death,
+            MobSound::Step => self.step,
+        }
+    }
+}
+
+pub type Metadata<'a> = SmallVec<[(u8, EntityData<'a>); 16]>;
+type MetadataHook = fn(&Mob, &mut Metadata<'_>);
+type InteractHook = fn(&mut Mob, ItemId, &mut Rng) -> Option<MobInteraction>;
+type PendingDrop = fn(&Mob) -> MobDrop;
+type TickHook = fn(&mut Mob, &mut Rng) -> Option<PendingDrop>;
+
+pub struct MobHooks {
+    pub initial_metadata: Option<MetadataHook>,
+    pub metadata: Option<MetadataHook>,
+    /// Returns true for a field the type owns. Other fields are retained as NBT.
+    pub read_field: Option<fn(&mut Mob, &str, &Tag) -> bool>,
+    pub write_fields: Option<fn(&Mob, &mut Compound)>,
+    pub summoned: Option<fn(&mut Mob, &Compound, &mut Rng)>,
+    /// Runs after age advances. Any drop is applied after movement and damage.
+    pub tick: Option<TickHook>,
+    pub interact: Option<InteractHook>,
+    pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
+}
+
+impl MobHooks {
+    pub const DEFAULT: Self = Self {
+        initial_metadata: None,
+        metadata: None,
+        read_field: None,
+        write_fields: None,
+        summoned: None,
+        tick: None,
+        interact: None,
+        sound: None,
+    };
+}
+
+impl MobType {
+    fn variant(&self, sound: bool) -> Option<&Variant> {
+        if sound {
+            self.voice.as_ref()
+        } else {
+            self.appearance.as_ref()
+        }
+    }
+
+    pub fn variant_id(&self, name: &str, sound: bool) -> Option<u8> {
+        self.variant(sound)?.id_of(name)
+    }
+
+    pub fn variant_name(&self, id: u8, sound: bool) -> Option<&'static str> {
+        SyncedRegistry::get(self.variant(sound)?.registry)?
             .entries
             .get(usize::from(id))
             .copied()
     }
 
-    pub fn tempts(self, item: ItemId) -> bool {
-        (self == Self::Pig && item.name() == "minecraft:carrot_on_a_stick")
-            || tag("minecraft:item", self.definition().food)
+    pub fn tempts(&self, item: ItemId) -> bool {
+        self.tempt_item.is_some_and(|name| item.name() == name)
+            || self
+                .food
+                .and_then(|food| tag("minecraft:item", food))
                 .is_some_and(|ids| ids.binary_search(&u32::from(item.0)).is_ok())
     }
 }
 
+pub struct MobDrop {
+    pub stack: ItemStack,
+    pub sound: &'static str,
+}
+
+pub struct MobInteraction {
+    pub drop: MobDrop,
+    pub rolls: u8,
+    pub tool_damage: u16,
+}
+
 #[derive(Clone)]
 pub struct Mob {
-    pub uuid: u128,
+    pub uuid: Uuid,
     pub pos: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
@@ -143,14 +226,14 @@ pub struct Mob {
     pub head_yaw: f32,
     pub id: i32,
     pub health: f32,
-    pub max_health: f32,
     pub fall: f64,
     last_damage: f32,
     cooldown: u8,
     pub hurt_ticks: u8,
     pub death_ticks: u8,
     pub air: i16,
-    pub kind: MobKind,
+    pub ty: &'static MobType,
+    pub type_id: EntityTypeId,
     pub on_ground: bool,
     pub no_ai: bool,
     pub no_gravity: bool,
@@ -159,9 +242,8 @@ pub struct Mob {
     pub fire: i16,
     pub age: i32,
     pub age_locked: bool,
-    pub wool: u8,
-    pub egg_timer: i32,
-    pub jockey: bool,
+    /// Inline bytes owned by the registered type.
+    pub state: [u8; 5],
     pub variant: u8,
     pub voice: u8,
     pub follow_bonus: Option<f64>,
@@ -204,7 +286,7 @@ pub enum Hazard {
 #[derive(Default)]
 pub struct MobTick {
     pub damage: Option<(Hazard, f32)>,
-    pub egg: bool,
+    pub drop: Option<PendingDrop>,
     pub ambient: bool,
     pub step: bool,
 }
@@ -216,14 +298,13 @@ pub struct Hurt {
 }
 
 impl Mob {
-    pub fn new(kind: MobKind, uuid: u128, pos: [f64; 3]) -> Self {
-        let max_health = kind.definition().max_health;
+    pub fn new(ty: RegisteredMob, uuid: u128, pos: [f64; 3]) -> Self {
         Self {
-            uuid,
+            uuid: Uuid::from_u128(uuid),
             pos,
-            kind,
-            max_health,
-            health: max_health,
+            ty: ty.definition,
+            type_id: ty.id,
+            health: ty.definition.max_health,
             id: 0,
             vel: [0.0; 3],
             yaw: 0.0,
@@ -243,11 +324,19 @@ impl Mob {
             fire: 0,
             age: 0,
             age_locked: false,
-            wool: 0,
-            egg_timer: 6000,
-            jockey: false,
-            variant: kind.variant_id("minecraft:temperate", false).unwrap_or(0),
-            voice: kind.variant_id("minecraft:classic", true).unwrap_or(0),
+            state: ty.definition.initial_state,
+            variant: ty
+                .definition
+                .appearance
+                .as_ref()
+                .and_then(|variant| variant.id_of(variant.default))
+                .unwrap_or(0),
+            voice: ty
+                .definition
+                .voice
+                .as_ref()
+                .and_then(|variant| variant.id_of(variant.default))
+                .unwrap_or(0),
             follow_bonus: None,
             extra: None,
             sync: MobSync {
@@ -269,7 +358,7 @@ impl Mob {
     }
 
     pub fn bbox(&self) -> Aabb {
-        let ty = self.kind.definition();
+        let ty = self.ty;
         let scale = if self.age < 0 { 0.5 } else { 1.0 };
         let half = ty.width * scale * 0.5;
         let [x, y, z] = self.pos;
@@ -281,8 +370,8 @@ impl Mob {
 
     pub fn visible_from(&self, [x, _, z]: [f64; 3], range: f64) -> bool {
         self.death_ticks < 20
-            && (self.pos[0] - x).abs() <= range.min(self.kind.definition().tracking_range)
-            && (self.pos[2] - z).abs() <= range.min(self.kind.definition().tracking_range)
+            && (self.pos[0] - x).abs() <= range.min(self.ty.tracking_range)
+            && (self.pos[2] - z).abs() <= range.min(self.ty.tracking_range)
     }
 
     pub fn hurt(&mut self, damage: f32, bypass: bool) -> Option<Hurt> {
@@ -346,12 +435,8 @@ impl Mob {
                 self.age -= self.age.signum();
                 self.sync.dirty |= baby && self.age == 0;
             }
-            if self.kind == MobKind::Chicken && self.age >= 0 && !self.jockey {
-                self.egg_timer = self.egg_timer.saturating_sub(1);
-                if self.egg_timer <= 0 {
-                    self.egg_timer = 6000 + rng.below(6000) as i32;
-                    result.egg = true;
-                }
+            if let Some(tick) = self.ty.hooks.tick {
+                result.drop = tick(self, rng);
             }
             // Start the ambient clock at a random offset so a batch of mobs
             // arriving on the same tick does not all vocalise together.
@@ -368,7 +453,7 @@ impl Mob {
         }
 
         let [x, y, z] = self.pos;
-        let eye_height = self.kind.definition().eye_height * if self.age < 0 { 0.5 } else { 1.0 };
+        let eye_height = self.ty.eye_height * if self.age < 0 { 0.5 } else { 1.0 };
         let wet = physics::in_water(terrain, [x, y + 0.05, z]);
         if self.fire > 0 {
             if wet {
@@ -426,7 +511,7 @@ impl Mob {
         if self.on_ground {
             let damage = (self.fall + (-moved.delta[1]).max(0.0) + 1.0e-6 - 3.0).floor() as f32;
             self.fall = 0.0;
-            if self.kind != MobKind::Chicken && damage > 0.0 {
+            if self.ty.fall_damage && damage > 0.0 {
                 result.damage = Some((Hazard::Fall, damage));
             }
             self.step_distance += moved.delta[0].hypot(moved.delta[2]) as f32;
@@ -459,8 +544,11 @@ impl Mob {
             self.vel[1] -= if wet { 0.02 } else { 0.08 };
         }
         self.vel[1] *= if wet { 0.8 } else { 0.98 };
-        if self.kind == MobKind::Chicken && !self.on_ground && self.vel[1] < 0.0 {
-            self.vel[1] *= 0.6;
+        if let Some(scale) = self.ty.descent_scale
+            && !self.on_ground
+            && self.vel[1] < 0.0
+        {
+            self.vel[1] *= scale;
         }
         result
     }
@@ -473,7 +561,7 @@ impl Mob {
         wet: bool,
         rng: &mut Rng,
     ) {
-        let ty = self.kind.definition();
+        let ty = self.ty;
         let mut speed = ty.speed;
         let mut direction = self.travel.map(f64::from);
         let panicking = self.panic_ticks > 0;
@@ -561,6 +649,13 @@ fn approach_angle(from: f32, to: f32, limit: f32) -> f32 {
 }
 
 #[cfg(test)]
+pub fn test_type(name: &str) -> RegisteredMob {
+    MobRegistry::vanilla()
+        .get(EntityTypeId::from_name(name).unwrap())
+        .unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use patinamc_data::block;
 
@@ -569,7 +664,7 @@ mod tests {
 
     #[test]
     fn pig_hurt_cooldown_and_grounded_knockback_match_vanilla() {
-        let mut pig = Mob::new(MobKind::Pig, 1, [0.5, 64.0, 0.5]);
+        let mut pig = Mob::new(test_type("pig"), 1, [0.5, 64.0, 0.5]);
         pig.on_ground = true;
         pig.vel = [0.2, 0.2, 0.2];
 
@@ -605,7 +700,7 @@ mod tests {
     fn six_block_fall_hurts_the_pig_and_spares_the_chicken() {
         let floor = Grid::floor(block::STONE, 63);
         let mut rng = Rng::seeded(2);
-        for (kind, expected) in [(MobKind::Pig, 3.0), (MobKind::Chicken, 0.0)] {
+        for (kind, expected) in [(test_type("pig"), 3.0), (test_type("chicken"), 0.0)] {
             let mut mob = Mob::new(kind, 1, [0.5, 70.0, 0.5]);
             mob.no_ai = true;
             let mut damage = 0.0;

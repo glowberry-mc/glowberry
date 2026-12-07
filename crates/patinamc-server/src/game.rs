@@ -406,6 +406,7 @@ impl Game {
         let chat_type = SyncedRegistry::get("minecraft:chat_type")
             .and_then(|r| r.id_of("minecraft:chat"))
             .expect("vanilla has the chat chat type") as i32;
+        let entities = Entities::new(world.mob_registry());
         Self {
             shared,
             world,
@@ -425,7 +426,7 @@ impl Game {
             rules: Rules::vanilla(),
             changes: Changes::default(),
             autosave: true,
-            entities: Entities::default(),
+            entities,
             rng: Rng::new(),
             item_entity_type,
             orb_entity_type,

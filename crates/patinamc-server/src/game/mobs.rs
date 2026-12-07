@@ -1,7 +1,7 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
 use bytes::Bytes;
-use patinamc_data::{Aabb, SoundEventId, StaticRegistry, SyncedRegistry};
+use patinamc_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry};
 use patinamc_nbt::Compound;
 use patinamc_protocol::{
     Text, encode,
@@ -19,7 +19,7 @@ use crate::{
     entity::{
         ITEMS, ORBS, Slot,
         item::BLOCK_DROP_DELAY,
-        mob::{Hazard, Mob, MobKind, Target},
+        mob::{Hazard, Metadata, Mob, MobSound, Target},
         physics,
         saved::{self, StoredEntity},
     },
@@ -27,32 +27,42 @@ use crate::{
     world::chunk::ChunkPos,
 };
 
-pub(crate) const SUMMONABLE: &[&str] = &[
-    "minecraft:pig",
-    "minecraft:cow",
-    "minecraft:sheep",
-    "minecraft:chicken",
-    "minecraft:item",
-    "minecraft:experience_orb",
-];
-
 pub(crate) enum SummonError {
     InvalidData,
     DuplicateUuid,
 }
 
 impl Game {
+    pub(crate) fn summonable_types(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.world
+            .mob_registry()
+            .names()
+            .chain([saved::ITEM, saved::ORB])
+    }
+
+    pub(crate) fn summonable_name(&self, name: &str) -> Option<&'static str> {
+        let id = EntityTypeId::from_name(name)?;
+        let name = id.name();
+        (matches!(name, saved::ITEM | saved::ORB) || self.world.mob_registry().get(id).is_some())
+            .then_some(name)
+    }
+
     pub(crate) fn summon(
         &mut self,
         kind: &str,
         pos: [f64; 3],
-        nbt: Compound,
+        mut nbt: Compound,
     ) -> Result<Text, SummonError> {
-        let default_egg_timer = !nbt.contains("EggLayTime");
-        let entry = saved::summoned(kind, pos, Uuid::new_v4().as_u128(), nbt)
-            .ok_or(SummonError::InvalidData)?;
+        let entry = saved::summoned(
+            kind,
+            pos,
+            Uuid::new_v4().as_u128(),
+            &mut nbt,
+            self.world.mob_registry(),
+        )
+        .ok_or(SummonError::InvalidData)?;
         let uuid = match &entry {
-            StoredEntity::Mob(mob) => mob.uuid,
+            StoredEntity::Mob(mob) => mob.uuid.as_u128(),
             StoredEntity::Item(item) => item.uuid,
             StoredEntity::Orb(orb) => orb.uuid,
             StoredEntity::Raw(_) => return Err(SummonError::InvalidData),
@@ -69,13 +79,11 @@ impl Game {
         Ok(match entry {
             StoredEntity::Mob(mut mob) => {
                 mob.id = id;
-                if mob.kind == MobKind::Chicken && default_egg_timer {
-                    mob.egg_timer = 6000 + self.rng.below(6000) as i32;
+                if let Some(summoned) = mob.ty.hooks.summoned {
+                    summoned(&mut mob, &nbt, &mut self.rng);
                 }
-                let name = custom_name(&mob)
-                    .unwrap_or_else(|| default_name(mob.kind.definition().translation));
-                // All future spawn paths can install the same typed mob.
-                self.entities.add_mob(mob);
+                let name = custom_name(&mob).unwrap_or_else(|| default_name(mob.ty.translation));
+                self.entities.add_mob(mob, self.world.mob_registry());
                 name
             }
             StoredEntity::Item(mut item) => {
@@ -137,24 +145,22 @@ impl Game {
             };
             self.damage_mob(slot, amount, source, None, 0, matches!(kind, Hazard::Void));
         }
-        if result.egg && self.entities.mob(slot).health > 0.0 {
+        if let Some(drop) = result.drop {
             let mob = self.entities.mob(slot);
-            let item = match mob.kind.variant_name(mob.variant, false) {
-                Some("minecraft:cold") => "blue_egg",
-                Some("minecraft:warm") => "brown_egg",
-                _ => "egg",
-            };
-            let (pos, silent) = (mob.pos, mob.silent);
-            self.mob_drop(pos, loot::farm_stack(item, 1));
-            if !silent {
-                self.entity_sound("minecraft:entity.chicken.egg", pos, 1.0, 1.0);
+            if mob.health > 0.0 {
+                let (pos, silent) = (mob.pos, mob.silent);
+                let drop = drop(mob);
+                self.mob_drop(pos, drop.stack);
+                if !silent {
+                    self.entity_sound(drop.sound, pos, 1.0, 1.0);
+                }
             }
         }
         if result.ambient {
-            self.mob_sound(slot, "ambient", 1.0);
+            self.mob_sound(slot, MobSound::Ambient, 1.0);
         }
         if result.step {
-            self.mob_sound(slot, "step", 0.15);
+            self.mob_sound(slot, MobSound::Step, 0.15);
         }
     }
 
@@ -311,7 +317,15 @@ impl Game {
                     source_position: None,
                 }),
             );
-            self.mob_sound(slot, if hurt.killed { "death" } else { "hurt" }, 1.0);
+            self.mob_sound(
+                slot,
+                if hurt.killed {
+                    MobSound::Death
+                } else {
+                    MobSound::Hurt
+                },
+                1.0,
+            );
         }
         if hurt.killed {
             self.broadcast_entity(
@@ -328,7 +342,7 @@ impl Game {
             {
                 let mob = self.entities.mob(slot);
                 let gives_experience = mob.player_damage_ticks > 0 && mob.age >= 0;
-                let drops = loot::farm_drops(mob, looting, &mut self.rng);
+                let drops = loot::mob_drops(mob, looting, &mut self.rng);
                 for stack in drops {
                     self.mob_drop(pos, stack);
                 }
@@ -351,24 +365,22 @@ impl Game {
             Hand::Off => player.inventory.off_hand(),
         };
         let mob = self.entities.mob_mut(slot);
-        if tool.item().name() != "minecraft:shears"
-            || mob.kind != MobKind::Sheep
-            || mob.age < 0
-            || mob.wool & 16 != 0
-        {
+        let Some(interaction) = mob
+            .ty
+            .hooks
+            .interact
+            .and_then(|interact| interact(mob, tool.item(), &mut self.rng))
+        else {
             return;
-        }
-        let (pos, wool, silent) = (mob.pos, mob.wool, mob.silent);
-        mob.wool |= 16;
-        mob.sync.dirty = true;
-        let count = 1 + self.rng.below(3) as i32;
-        for _ in 0..count {
-            self.mob_drop(pos, loot::sheep_wool(wool, 1));
+        };
+        let (pos, silent) = (mob.pos, mob.silent);
+        for _ in 0..interaction.rolls {
+            self.mob_drop(pos, interaction.drop.stack.clone());
         }
         if !silent {
-            self.entity_sound("minecraft:entity.sheep.shear", pos, 1.0, 1.0);
+            self.entity_sound(interaction.drop.sound, pos, 1.0, 1.0);
         }
-        self.damage_held_item(index, hand == Hand::Off, 1);
+        self.damage_held_item(index, hand == Hand::Off, interaction.tool_damage);
     }
 
     fn mob_drop(&mut self, pos: [f64; 3], stack: ItemStack) {
@@ -380,7 +392,7 @@ impl Game {
         self.spawn_item(pos, vel, stack, BLOCK_DROP_DELAY, None);
     }
 
-    fn mob_sound(&mut self, slot: Slot, action: &str, volume: f32) {
+    fn mob_sound(&mut self, slot: Slot, action: MobSound, volume: f32) {
         let mob = self.entities.mob(slot);
         if mob.silent
             || !self
@@ -391,31 +403,14 @@ impl Game {
             return;
         }
         let pos = mob.pos;
-        let voice = mob.kind.variant_name(mob.voice, true);
-        let animal = match (mob.kind, mob.age < 0, voice, action) {
-            (MobKind::Pig, true, _, _) => "baby_pig",
-            (MobKind::Chicken, true, _, _) => "baby_chicken",
-            (MobKind::Pig, false, Some("minecraft:big"), "ambient" | "hurt" | "death") => "pig_big",
-            (MobKind::Pig, false, Some("minecraft:mini"), "ambient" | "hurt" | "death") => {
-                "pig_mini"
-            }
-            (MobKind::Cow, _, Some("minecraft:moody"), _) => "cow_moody",
-            (MobKind::Chicken, false, Some("minecraft:picky"), "ambient" | "hurt" | "death") => {
-                "chicken_picky"
-            }
-            (MobKind::Pig, _, _, _) => "pig",
-            (MobKind::Cow, _, _, _) => "cow",
-            (MobKind::Sheep, _, _, _) => "sheep",
-            (MobKind::Chicken, _, _, _) => "chicken",
-        };
+        let sound = mob
+            .ty
+            .hooks
+            .sound
+            .map_or_else(|| mob.ty.sounds.get(action), |select| select(mob, action));
         let pitch =
             (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if mob.age < 0 { 1.5 } else { 1.0 };
-        self.entity_sound(
-            &format!("minecraft:entity.{animal}.{action}"),
-            pos,
-            volume,
-            pitch,
-        );
+        self.entity_sound(sound, pos, volume, pitch);
     }
 
     fn entity_sound(&mut self, name: &str, pos: [f64; 3], volume: f32, pitch: f32) {
@@ -551,13 +546,10 @@ impl Player {
 }
 
 pub(super) fn pairing(mob: &Mob) -> [Bytes; 2] {
-    let kind = StaticRegistry::get("minecraft:entity_type")
-        .and_then(|r| r.id_of(mob.kind.definition().name))
-        .expect("vanilla entity type");
     let add = encode(&play::AddEntity {
         entity_id: mob.id,
-        uuid: Uuid::from_u128(mob.uuid),
-        kind: kind as i32,
+        uuid: mob.uuid,
+        kind: i32::from(mob.type_id.0),
         position: mob.sync.base,
         yaw: mob.yaw,
         pitch: mob.pitch,
@@ -576,7 +568,7 @@ fn custom_name(mob: &Mob) -> Option<Text> {
 
 fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
-    let mut values = SmallVec::<[(u8, EntityData<'_>); 16]>::new();
+    let mut values = Metadata::new();
     if full {
         let visible_name = mob
             .extra
@@ -596,20 +588,8 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
             (play::MOB_FLAGS, EntityData::Byte(u8::from(mob.no_ai))),
             (play::MOB_AGE_LOCKED, EntityData::Bool(mob.age_locked)),
         ]);
-        match mob.kind {
-            MobKind::Pig => values.extend([
-                (19, EntityData::PigVariant(mob.variant)),
-                (20, EntityData::PigSound(mob.voice)),
-            ]),
-            MobKind::Cow => values.extend([
-                (18, EntityData::CowVariant(mob.variant)),
-                (19, EntityData::CowSound(mob.voice)),
-            ]),
-            MobKind::Chicken => values.extend([
-                (18, EntityData::ChickenVariant(mob.variant)),
-                (19, EntityData::ChickenSound(mob.voice)),
-            ]),
-            MobKind::Sheep => {}
+        if let Some(write) = mob.ty.hooks.initial_metadata {
+            write(mob, &mut values);
         }
     }
     values.extend([
@@ -624,8 +604,8 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
         (play::LIVING_HEALTH, EntityData::Float(mob.health)),
         (play::MOB_BABY, EntityData::Bool(mob.age < 0)),
     ]);
-    if mob.kind == MobKind::Sheep {
-        values.push((play::SHEEP_WOOL, EntityData::Byte(mob.wool)));
+    if let Some(write) = mob.ty.hooks.metadata {
+        write(mob, &mut values);
     }
     encode(&play::SetEntityData {
         entity_id: mob.id,
@@ -644,7 +624,7 @@ fn find_target(mob: &Mob, players: &[Player]) -> Option<Target> {
             }
             let tempted = [p.inventory.main_hand(), p.inventory.off_hand()]
                 .into_iter()
-                .any(|stack| !stack.is_empty() && mob.kind.tempts(stack.item()));
+                .any(|stack| !stack.is_empty() && mob.ty.tempts(stack.item()));
             (tempted || distance <= 36.0).then(|| {
                 (
                     Target {
@@ -733,6 +713,7 @@ mod tests {
     use patinamc_data::ItemId;
 
     use super::*;
+    use crate::entity::mob::test_type;
 
     #[test]
     fn attack_delays_and_damage_follow_vanilla_weapons() {
@@ -750,10 +731,10 @@ mod tests {
 
     #[test]
     fn sheep_health_and_wool_use_vanilla_metadata_slots() {
-        let mut sheep = Mob::new(MobKind::Sheep, 0, [0.0; 3]);
+        let mut sheep = Mob::new(test_type("sheep"), 0, [0.0; 3]);
         sheep.id = 300;
         sheep.health = 4.0;
-        sheep.wool = 0x1e; // Red and sheared.
+        sheep.state[0] = 0x1e; // Red and sheared.
         assert_eq!(
             &metadata(&sheep, false)[..],
             &[

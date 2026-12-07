@@ -69,6 +69,7 @@ use tracing::{error, info};
 use crate::{
     block_entity::{BlockEntityData, LocalPos, furnace::Tick as FurnaceTick},
     config::{Config, LevelType},
+    entity::mob::MobRegistry,
 };
 
 /// Chunk positions hash with a rotate and a multiply: the light engine
@@ -134,6 +135,7 @@ pub struct World {
     /// copy survives for repair.
     failed: HashSet<ChunkPos>,
     io: Io,
+    mobs: Arc<MobRegistry>,
     level: LevelData,
     /// Game time in ticks, as `level.dat` stores it.
     time: i64,
@@ -159,6 +161,11 @@ impl World {
     /// Opens the world folder `config.world`, creating a world of
     /// `config.level_type` if there is none there.
     pub fn open(config: &Config) -> Result<Self, String> {
+        Self::open_with_mobs(config, MobRegistry::vanilla())
+    }
+
+    pub fn open_with_mobs(config: &Config, mobs: MobRegistry) -> Result<Self, String> {
+        let mobs = Arc::new(mobs);
         let dir = &config.world;
         fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         let lock = lock(dir)?;
@@ -221,7 +228,13 @@ impl World {
             loading: HashSet::new(),
             arrived: 0,
             failed: HashSet::new(),
-            io: Io::start(dir.to_owned(), terrain, config.worldgen_threads),
+            io: Io::start(
+                dir.to_owned(),
+                terrain,
+                config.worldgen_threads,
+                mobs.clone(),
+            ),
+            mobs,
             time: level.time(),
             next_tick_order: 0,
             ticking: HashSet::new(),
@@ -238,6 +251,10 @@ impl World {
             entities_read: Vec::new(),
             _lock: lock,
         })
+    }
+
+    pub fn mob_registry(&self) -> &MobRegistry {
+        &self.mobs
     }
 
     pub fn spawn(&self) -> Spawn {
