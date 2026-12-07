@@ -21,6 +21,9 @@ const docs = defineCollection({
           data: {
             ...rendered.metadata?.frontmatter,
             editUrl: `${github}/edit/main/${encodePath(path)}`,
+            // The README's heading is the site title, so the home page would
+            // otherwise read "PatinaMC | PatinaMC".
+            ...(id === 'index' && { head: [{ tag: 'title', content: rendered.metadata?.frontmatter.title }] }),
           },
         });
         const filePath = relative(fileURLToPath(config.root), fileURLToPath(fileURL));
