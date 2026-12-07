@@ -17,7 +17,7 @@ pub(super) fn order_columns(columns: &mut [Column]) {
     // Most tables only have short chains. Counting them avoids allocating
     // buckets or moving positions on each resize.
     let limit = (columns.len() * 4).div_ceil(3).next_power_of_two().max(64);
-    let mut inline = [0; 512];
+    let mut inline = [0u8; 512];
     let mut overflow;
     let counts = if limit <= inline.len() {
         &mut inline[..limit]
