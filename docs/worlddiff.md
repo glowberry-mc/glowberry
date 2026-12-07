@@ -115,12 +115,12 @@ before the generation fixes.
 | 42 | 0,0 | Dark forest and lush caves | 195,363 | 15,403 |
 | 4 | 0,-112 | Ice spikes and frozen river | 828 | 0 |
 | 7 | -23,33 | Dappled forest, plains and coast | 3,423 | 0 |
-| 12345 | 0,0 | Ocean, lush caves and deep dark | 92,213 | 19,920 |
-| 12345 | 39,-50 | Cherry grove, ice spikes and dappled forest | 26,067 | 23,111 |
+| 12345 | 0,0 | Ocean, lush caves and deep dark | 92,213 | 13,634 |
+| 12345 | 39,-50 | Cherry grove, ice spikes and dappled forest | 26,067 | 22,595 |
 | -7698004251479945323 | 0,0 | Ocean, beach and lush caves | 9,252 | 5 |
-| -7698004251479945323 | -42,6 | Mangrove swamp and lukewarm ocean | 32,614 | 32,370 |
-| -7201781277196754223 | 0,0 | Frozen peaks, grove and deep dark | 56,743 | 42,217 |
-| -7201781277196754223 | -45,177 | Badlands, desert and dripstone caves | 3,018 | 1,303 |
+| -7698004251479945323 | -42,6 | Mangrove swamp and lukewarm ocean | 32,614 | 32,351 |
+| -7201781277196754223 | 0,0 | Frozen peaks, grove and deep dark | 56,743 | 32,190 |
+| -7201781277196754223 | -45,177 | Badlands, desert and dripstone caves | 3,018 | 518 |
 
 Both servers reproduced all 28,409,856 block states in the seed 42 and
 seed 7 repeats before the cave fixes.
@@ -131,7 +131,8 @@ PatinaMC now runs the same immediate update and saves the five-tick fluid
 entries. Aquifer marks come from differences in fluid level or type between
 nearby cells and survive when a partial chunk is saved. All 963 pending
 fluid entries match on seed 4. Their order differs in 18 chunks, mainly
-around bubble columns.
+around bubble columns. Block entities, biomes, both light channels and
+all four heightmaps match throughout the sample.
 
 On seed 7, both servers wrote the same logs and canopy at `(-400,64,523)`.
 The poplar kept its coarse dirt. Vanilla then drew its litter heights
@@ -142,7 +143,8 @@ the grass differences. Generation post-processing accounts for the final
 44 positions. Both servers now place 36 flowing states and eight sources
 with the expected pending fluid entries. Nine other water entries are
 absent from PatinaMC's save. Eight already existed before post-processing
-in vanilla and one comes from a bubble column.
+in vanilla and one comes from a bubble column. Another 26 chunks have
+matching entries in a different order.
 
 Correcting glow lichen placement also restores the seed 12345 dungeon at
 `(-89,-16,-27)`, including vanilla's generated spawner and chest data.
@@ -153,16 +155,22 @@ Veins now try one placement per direction and can grow through replaceable
 plants such as short grass. The isolated patch replay matched all
 1,329 writes and the next random draw after those fixes. A patch can
 also start on earlier sculk or keep moving along an existing vein
-whose support cannot be converted. Other sculk patches still diverge.
+whose support cannot be converted. A cursor crossing a diagonal now
+checks the face of each intervening block. A sensor's base can block a
+path that its side allows. With that change, the isolated patch at
+`(-119,-12,-116)` in the frozen peaks sample matched all 325 positions
+it touched, every cursor move and the next random draw. Sculk remains
+the largest difference in that sample.
 
 Overlapping moss and clay patches keep their existing surface and do not
 deepen it. Moss and clay are still among the largest differences on
 seeds 42 and 12345. Dripstone clusters use the distance between the floor
 and ceiling when sampling their height and then fit the two spikes into
-the gap. Other dripstone and sulphur spike placements still differ in the
-badlands. The ordered run completes decoration before lighting. A run that
-interleaves lighting is needed to check grass mushrooms near partly lit
-neighbours.
+the gap. When the feature seed changes, an unused Gaussian draw stays
+available to the next feature in that chunk. Other dripstone and sulphur
+spike placements still differ in the badlands. The ordered run completes
+decoration before lighting. A run that interleaves lighting is needed to
+check grass mushrooms near partly lit neighbours.
 
 In the mangrove sample a tree in chunk `(-43,3)` removes unsupported
 vines at `(-671,66,59)` and `(-671,65,59)` after placing its roots and
@@ -176,8 +184,8 @@ remaining cherry leaf differences are open.
 The live generation path uses the same multithreaded ticket pipeline.
 In three alternating 11 by 11 chunk runs with two workers on Linux
 before and after the cave fixes, seed 4's median CPU time went from
-8.88 to 9.43 seconds and median peak RSS from 18,536 to 19,128 KiB.
-Seed 42 went from 9.47 to 9.57 seconds and 19,048 to 19,452 KiB.
-Median wall time went from 26.21 to 24.70 seconds for seed 4 and from
-42.43 to 42.93 seconds for seed 42. Other tasks were running on the host,
+8.86 to 8.73 seconds and median peak RSS from 18,340 to 18,912 KiB.
+Seed 42 went from 9.86 to 9.96 seconds and 19,204 to 20,092 KiB.
+Median wall time went from 8.97 to 11.36 seconds for seed 4 and from
+9.05 to 10.36 seconds for seed 42. Other tasks were running on the host,
 so wall time varied between runs.
