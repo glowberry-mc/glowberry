@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use patinamc_data::{
     BlockState, FluidId,
-    block::{MAGMA_BLOCK, SUGAR_CANE, TALL_SEAGRASS, WATER},
+    block::{CACTUS, LAVA, MAGMA_BLOCK, SUGAR_CANE, TALL_SEAGRASS, WATER},
 };
 use serde_json::Value;
 
@@ -112,6 +112,9 @@ enum Support {
         ground: Blocks,
         neighbours: Blocks,
     },
+    /// On cactus or a block in this tag, with no solid or lava neighbours and
+    /// no fluid directly above.
+    Cactus(Blocks),
     /// On a full opaque block in low light, or on a block in the tag that
     /// bypasses the light and shape checks.
     Mushroom(Blocks),
@@ -176,6 +179,10 @@ fn support(state: BlockState) -> Option<&'static Support> {
                     ground: tag("minecraft:supports_sugar_cane"),
                     neighbours: tag("minecraft:supports_sugar_cane_adjacently"),
                 },
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:cactus")),
+                Support::Cactus(tag("minecraft:supports_cactus")),
             ),
             (
                 Blocks::parse(&serde_json::json!([
@@ -243,6 +250,16 @@ fn support(state: BlockState) -> Option<&'static Support> {
                         let side = level.block(x + dx, y - 1, z + dz);
                         block::is_water(side) || neighbours.contains(side)
                     })
+        }
+        Some(Support::Cactus(ground)) => {
+            (below.block() == CACTUS.block() || ground.contains(below))
+                && level.block(x, y + 1, z).data().fluid.is_empty()
+                && Direction::HORIZONTAL.into_iter().all(|side| {
+                    let [dx, dy, dz] = side.offset();
+                    let neighbour = level.block(x + dx, y + dy, z + dz);
+                    !block::is_solid(neighbour)
+                        && neighbour.data().fluid.kind() != LAVA.data().fluid.kind()
+                })
         }
         Some(Support::Mushroom(ground)) => {
             let data = below.data();
