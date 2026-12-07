@@ -50,7 +50,14 @@ fn route(finder: &mut SearchScratch, map: &Layout, target: BlockPos, reach: u32)
     let pig = pig();
     let mut view = finder.view(map);
     let start = pig.ty.navigation.start(&mut view, &pig).unwrap();
-    let (end, _) = finder.search(map, &pig, start, &[target], 16.0, reach);
+    let (end, _) = finder.search(
+        map,
+        &pig,
+        start,
+        &[target],
+        16.0,
+        (reach != 0).then_some(reach),
+    );
     let mut route = Vec::new();
     if let Some(mut at) = end {
         loop {

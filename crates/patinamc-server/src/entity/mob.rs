@@ -790,10 +790,24 @@ impl Mob {
         }
         self.sync.dirty |= self.air != before_air;
 
-        if !self.no_ai && self.health > 0.0 {
-            self.steer(target, step, eye_height, wet, rng);
-        }
         let on_ground = self.on_ground;
+        let ground_friction = (!wet && on_ground).then(|| {
+            terrain
+                .block(block_at([x, y - 0.01, z]))
+                .block()
+                .data()
+                .friction
+        });
+        if !wet {
+            for axis in [0, 2] {
+                if self.vel[axis].abs() < 0.003 {
+                    self.vel[axis] = 0.0;
+                }
+            }
+        }
+        if !self.no_ai && self.health > 0.0 {
+            self.steer(target, step, eye_height, wet, ground_friction, rng);
+        }
         let levitation = self.effects.level("minecraft:levitation");
         let slow_falling = self.effects.level("minecraft:slow_falling") > 0 && self.vel[1] <= 0.0;
         if wet || slow_falling || levitation > 0 {
@@ -847,16 +861,8 @@ impl Mob {
         }
         let friction = if wet {
             0.8
-        } else if self.on_ground {
-            f64::from(
-                terrain
-                    .block(block_at([self.pos[0], self.pos[1] - 0.01, self.pos[2]]))
-                    .block()
-                    .data()
-                    .friction,
-            ) * 0.91
         } else {
-            0.91
+            f64::from(ground_friction.unwrap_or(1.0) * 0.91_f32)
         };
         self.vel[0] *= friction;
         self.vel[2] *= friction;
@@ -949,6 +955,7 @@ impl Mob {
         step: Option<navigation::Step>,
         eye: f64,
         wet: bool,
+        ground_friction: Option<f32>,
         rng: &mut Rng,
     ) {
         let panicking = self.panicking();
@@ -956,17 +963,33 @@ impl Mob {
         if wet && rng.below(5) != 0 {
             self.vel[1] = (self.vel[1] + 0.04).min(0.3);
         }
+        let strafing =
+            target.is_some_and(|target| matches!(target.pursuit, Some(Pursuit::Strafe { .. })));
         if let Some(step) = step {
             let [dx, dz] = [step.point[0] - self.pos[0], step.point[2] - self.pos[2]];
             let distance = dx.hypot(dz);
             if distance > 0.001 {
                 let [x, z] = [dx / distance, dz / distance];
-                let acceleration = step.speed * if self.on_ground { 0.45 } else { 0.08 };
+                let speed = step.speed as f32;
+                // Walking uses the goal speed for ground acceleration and up to full
+                // forward input. Strafing supplies half input on each axis.
+                let input = if strafing {
+                    std::f64::consts::FRAC_1_SQRT_2
+                } else {
+                    f64::from(speed.clamp(0.0, 1.0))
+                };
+                let acceleration = if wet {
+                    let swim = step.speed * if self.on_ground { 0.45 } else { 0.08 };
+                    if strafing { swim * input } else { swim }
+                } else {
+                    let scale = ground_friction.map_or(0.02, |friction| {
+                        speed * (0.216_000_02 / (friction * friction * friction))
+                    });
+                    input * f64::from(scale)
+                };
                 self.vel[0] += x * acceleration;
                 self.vel[2] += z * acceleration;
-                if !target
-                    .is_some_and(|target| matches!(target.pursuit, Some(Pursuit::Strafe { .. })))
-                {
+                if !strafing {
                     self.yaw = approach_angle(self.yaw, heading(x, z), 30.0);
                 }
             }
@@ -976,7 +999,6 @@ impl Mob {
             .and_then(|target| target.eyes.map(|y| (target, y)))
         {
             let [dx, dz] = [target.feet[0] - self.pos[0], target.feet[2] - self.pos[2]];
-            let strafing = matches!(target.pursuit, Some(Pursuit::Strafe { .. }));
             if strafing {
                 self.yaw = approach_angle(self.yaw, heading(dx, dz), 30.0);
             }

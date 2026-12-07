@@ -163,6 +163,7 @@ impl Game {
 
 #[cfg(test)]
 pub(super) mod tests {
+    mod movement;
     use std::{
         fs,
         path::{Path, PathBuf},

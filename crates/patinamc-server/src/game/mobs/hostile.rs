@@ -246,13 +246,8 @@ impl Game {
             return Some(target);
         };
 
-        // Stop short of the player. Close hits use the expanded hitbox, including its corners.
-        let distance = distance_squared(mob.pos, player.position);
+        target.pursuit = Some(Pursuit::Melee);
         let in_reach = melee_reach(mob.bbox(), player.hitbox(), melee.reach);
-        let close = in_reach && distance < 0.9 * 0.9;
-        if !close || !sight.unwrap_or_else(|| can_see(mob, player)) {
-            target.pursuit = Some(Pursuit::Melee);
-        }
 
         state.melee_ticks = state.melee_ticks.saturating_add(1);
         state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
@@ -312,6 +307,46 @@ pub(in crate::game) fn mob_damage(damage: f32, difficulty: Difficulty) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zombie_reach_matches_vanilla_at_edges_and_corners() {
+        let ty = crate::entity::mob::test_type("zombie");
+        let mut mob = Mob::new(ty, 1, [0.0; 3]);
+        let reach = mob
+            .ty
+            .hostile
+            .as_ref()
+            .unwrap()
+            .melee
+            .as_ref()
+            .unwrap()
+            .reach;
+
+        // Centre offsets at the measured boundary in tools/movement-probe.
+        for (age, horizontal, above) in [
+            (0, 1.428285672351, 1.950000047680),
+            (-24000, 1.373285665199, 0.980000019070),
+        ] {
+            mob.age = age;
+            let bounds = mob.bbox();
+            for direction in [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0],
+                [0.0, -1.0, 0.0],
+            ] {
+                let limit = match direction[1] {
+                    1.0 => above,
+                    -1.0 => 1.799999952313,
+                    _ => horizontal,
+                };
+                let player_at =
+                    |offset| crate::block::bounding_box(direction.map(|axis| axis * offset), 1.8);
+                assert!(melee_reach(bounds, player_at(limit - 1.0e-9), reach));
+                assert!(!melee_reach(bounds, player_at(limit + 1.0e-9), reach));
+            }
+        }
+    }
 
     #[test]
     fn unarmed_zombie_damage_matches_each_difficulty() {

@@ -744,14 +744,16 @@ impl Game {
         );
         let angles = [yaw, pitch, head_yaw].map(pack_angle);
         let mut updates = SmallVec::<[Bytes; 4]>::new();
-        if mob.sync.dirty && has_viewers {
+        let dirty = mob.sync.dirty;
+        if dirty && has_viewers {
             updates.push(metadata(mob, false));
         }
         mob.sync.dirty = false;
         mob.sync.clear_arrows_changed();
         mob.sync.clear_effects_changed();
         let sync = &mut mob.sync;
-        if sync.urgent() || mob.ticks.is_multiple_of(3) || !has_viewers {
+        // Tracking starts at tick zero, before the first movement tick is counted.
+        if sync.urgent() || dirty || mob.ticks.saturating_sub(1).is_multiple_of(3) || !has_viewers {
             let moving = distance_squared(sync.base, pos) >= 7.629_394_5e-6;
             let turning = angles[..2] != sync.angles[..2];
             if has_viewers {

@@ -161,14 +161,10 @@ impl SearchScratch {
             goal,
             Intent::Parent | Intent::Tempt | Intent::Breed | Intent::Melee | Intent::Ranged
         );
-        let (end, expanded) = self.search(
-            terrain,
-            mob,
-            start,
-            &destinations,
-            range,
-            u32::from(pursuit),
-        );
+        // Melee routes end at the target block. Falling short is still useful
+        // when the target is standing somewhere the mob cannot enter.
+        let reach = pursuit.then_some(u32::from(goal != Intent::Melee));
+        let (end, expanded) = self.search(terrain, mob, start, &destinations, range, reach);
         #[cfg(test)]
         {
             self.slowest_search = self.slowest_search.max(started.elapsed());
@@ -214,7 +210,7 @@ impl SearchScratch {
         start: BlockPos,
         destinations: &[BlockPos],
         range: f32,
-        reach: u32,
+        reach: Option<u32>,
     ) -> (Option<usize>, usize) {
         let Self {
             cells,
@@ -258,7 +254,7 @@ impl SearchScratch {
             expanded += 1;
             current.expanded = true;
             let (from, walked) = (current.pos, current.distance);
-            if manhattan(from, *preferred) <= reach {
+            if manhattan(from, *preferred) <= reach.unwrap_or(0) {
                 return (Some(entry.node), expanded);
             }
             if let Some(rank) = alternatives.iter().position(|&candidate| from == candidate)
@@ -302,9 +298,7 @@ impl SearchScratch {
                 });
             }
         }
-        let end = fallback
-            .map(|(_, node)| node)
-            .or_else(|| (reach > 0).then_some(closest.1));
+        let end = fallback.map(|(_, node)| node).or(reach.map(|_| closest.1));
         (end, expanded)
     }
 }
@@ -392,7 +386,7 @@ impl Mob {
                             self.pos[1],
                             self.pos[2] + z * progress + x * side,
                         ],
-                        speed: self.ty.speed * 0.25 * 0.5_f64.sqrt(),
+                        speed: self.speed() * 0.25,
                     });
                 }
                 Pursuit::Breed => (Intent::Breed, 1.0),
