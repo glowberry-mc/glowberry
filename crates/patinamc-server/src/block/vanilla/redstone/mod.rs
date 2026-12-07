@@ -8,7 +8,9 @@ mod note;
 mod observer;
 mod openable;
 mod piston;
+mod plate;
 mod simple;
+mod target;
 mod torch;
 mod wire;
 
@@ -19,7 +21,9 @@ pub use openable::{
     door_changed, door_powered, gate_changed, hopper_changed, placed, swing_sound, trapdoor_changed,
 };
 pub use piston::{Structure, advance as advance_moving_block};
+pub use plate::{is_plate, stepped_on};
 pub use simple::{notify_switch, switch_power, switch_removed, switch_strong_power};
+pub use target::{hit as hit_target, is_target};
 
 use crate::block::Behaviour;
 
@@ -34,6 +38,8 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "redstone_lamp" => &simple::LAMP,
         "tnt" => &simple::TNT,
         "trapped_chest" => &analog::TRAPPED_CHEST,
+        "target" => &target::TARGET,
+        _ if name.ends_with("_pressure_plate") => &plate::PLATE,
         "dispenser" | "dropper" => &dispenser::DISPENSER,
         "note_block" => &note::NOTE_BLOCK,
         "piston" | "sticky_piston" => &piston::PISTON,

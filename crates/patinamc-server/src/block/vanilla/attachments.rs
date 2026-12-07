@@ -31,7 +31,7 @@ fn reshape_from_below(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockS
     }
 }
 
-static PRESSURE_PLATE: Behaviour = Behaviour {
+pub(super) static PRESSURE_PLATE: Behaviour = Behaviour {
     supported: |level, pos, _| {
         holds(level, pos, Direction::Down, Support::Rim)
             || holds(level, pos, Direction::Down, Support::Centre)

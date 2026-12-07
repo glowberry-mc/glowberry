@@ -316,6 +316,55 @@ impl Entities {
         }
     }
 
+    /// The entity's box, unless it is on its way out.
+    pub fn bounds(&self, slot: Slot) -> Option<Aabb> {
+        let cube = |pos: [f64; 3], half: f64| Aabb {
+            min: [pos[0] - half, pos[1], pos[2] - half],
+            max: [pos[0] + half, pos[1] + half * 2.0, pos[2] + half],
+        };
+        match slot.pool() {
+            ITEMS => {
+                let item = self.item(slot);
+                (!item.removed).then(|| item.bbox())
+            }
+            ORBS => {
+                let orb = self.orb(slot);
+                (orb.count > 0).then(|| cube(orb.pos, 0.25))
+            }
+            ARROWS => {
+                let arrow = self.arrow(slot);
+                (!arrow.removed).then(|| cube(arrow.pos, 0.25))
+            }
+            FALLING_BLOCKS => {
+                let entity = self.falling_block(slot);
+                (!entity.removed).then(|| entity.bounds())
+            }
+            TNT => {
+                let entity = self.tnt(slot);
+                (!entity.removed).then(|| entity.bounds())
+            }
+            _ => {
+                let mob = self.mob(slot);
+                (mob.health > 0.0).then(|| mob.bbox())
+            }
+        }
+    }
+
+    /// How many entities' boxes meet `area`, mobs alone with `living`.
+    pub fn count_in(&self, area: &Aabb, living: bool) -> u32 {
+        let mut count = 0;
+        self.visit_sections(area, |slot| {
+            if (!living || slot.is_mob())
+                && self
+                    .bounds(slot)
+                    .is_some_and(|bounds| intersects(area, &bounds))
+            {
+                count += 1;
+            }
+        });
+        count
+    }
+
     pub fn identity(&self, slot: Slot) -> (i32, u128, [f64; 3]) {
         match slot.pool() {
             ITEMS => {

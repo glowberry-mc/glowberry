@@ -48,7 +48,8 @@ enum Kind<'a> {
     /// Set, but shaped by the neighbours first, as a builder's block is.
     Place([i32; 3], [i32; 3], BlockState),
     Use([i32; 3]),
-    Summon(&'a str, [f64; 3]),
+    Summon(&'a str, [f64; 3], &'a str),
+    Kill,
     Items([i32; 3], usize, &'a str, i32),
 }
 
@@ -121,9 +122,11 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
                 fields[6],
                 number(7),
             ),
+            "kill" => Kind::Kill,
             "summon" => Kind::Summon(
                 fields[2],
                 [3, 4, 5].map(|index| fields[index].parse().unwrap()),
+                fields.get(6).copied().unwrap_or(""),
             ),
             _ => {
                 let first = if fields[1] == "place" { 2 } else { 1 };
@@ -156,6 +159,7 @@ fn step(game: &mut Game) {
     game.run_scheduled_ticks();
     game.run_block_events();
     game.tick_entities();
+    game.step_on_plates();
     game.sweep_entities();
     game.tick_block_entities();
 }
@@ -236,10 +240,12 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                 crate::block::redstone::notify_comparators(&mut level, pos);
             }
         }
-        Kind::Summon(kind, [x, y, z]) => {
-            let effects = std::mem::take(&mut level.effects);
-            game.apply_effects(effects);
-            game.summon_for_trace(kind, [x, f64::from(layout.y) + y, z]);
+        Kind::Summon(kind, [x, y, z], nbt) => {
+            game.summon_for_trace(kind, [x, f64::from(layout.y) + y, z], nbt);
+            return;
+        }
+        Kind::Kill => {
+            game.discard_entities_for_trace();
             return;
         }
     }
@@ -446,6 +452,10 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         let tick: i32 = fields.next().unwrap().parse().unwrap();
         let kind = fields.next().unwrap();
         let mut rest = fields.next().unwrap_or("").to_owned();
+        if kind == "p" && rest.starts_with("entity.arrow.") {
+            // An arrow's own sounds go straight to players, past the blocks.
+            continue;
+        }
         if kind == "p" {
             // Pitch is often random: the sound, place and volume have to match.
             let fields: Vec<&str> = rest.split(' ').collect();

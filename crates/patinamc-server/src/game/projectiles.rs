@@ -331,6 +331,7 @@ impl Game {
             arrow.pierced = None;
             arrow.changed = true;
             self.arrow_hit_sound(slot);
+            self.hit_target_block(pos, stop);
         } else {
             arrow.pos = end;
         }

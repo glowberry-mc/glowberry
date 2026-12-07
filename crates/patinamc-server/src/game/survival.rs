@@ -17,7 +17,7 @@ use patinamc_protocol::{
     },
 };
 
-use super::{Game, MAX_Y, Player, View, projectiles::HitSource, send_effects};
+use super::{Game, MAX_Y, Player, View, projectiles::HitSource, redstone::Present, send_effects};
 use crate::{
     block::{self, BlockWorld},
     enchantments::{self as enchanting, Context as EnchantContext},
@@ -625,7 +625,12 @@ impl Game {
         self.notify_container_changes();
         self.world.begin_block_ticks();
         loop {
-            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            let view = Present {
+                entities: &self.entities,
+                players: &self.players,
+            };
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes)
+                .with_entities(&view);
             let frost = level.run_block_ticks();
             let effects = level.effects;
             self.apply_effects(effects);

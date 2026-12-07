@@ -336,6 +336,8 @@ public final class RedstoneProbe {
                 String command = "item replace block " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
                     + " container." + fields[5] + " with " + fields[6] + " " + fields[7];
                 layout.actions().add(new Action(tick, period, "cmd", null, null, null, command));
+            } else if (fields[1].equals("kill")) {
+                layout.actions().add(new Action(tick, period, "cmd", null, null, null, "kill @e[type=!player]"));
             } else if (fields[1].equals("summon")) {
                 // The height is relative, like every other one in a layout.
                 double y = layout.y() + Double.parseDouble(fields[4]);

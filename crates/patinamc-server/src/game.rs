@@ -1995,6 +1995,7 @@ impl Game {
             self.pick_up_arrows(i);
         }
         self.pick_up_orbs();
+        self.step_on_plates();
         self.sync_entities();
         self.sweep_entities();
         self.sync_orb_movement();

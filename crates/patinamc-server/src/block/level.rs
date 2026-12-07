@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use patinamc_data::{BlockId, FluidId, SoundEventId};
+use patinamc_data::{Aabb, BlockId, FluidId, SoundEventId};
 use patinamc_data::{
     BlockState, block,
     property::{LEVEL, WATERLOGGED},
@@ -152,6 +152,13 @@ pub enum Effect {
     BlockEvent(crate::world::scheduled::BlockEvent),
 }
 
+/// What blocks may ask about the entities around them.
+pub trait EntityView {
+    /// How many entities' boxes meet `area`. With `living`, only players
+    /// and mobs count.
+    fn count_in(&self, area: &Aabb, living: bool) -> u32;
+}
+
 /// Somewhere blocks live: the world, or a scratch area in tests.
 pub trait Blocks {
     /// The block at `pos`: void air outside the world or loaded chunks.
@@ -217,6 +224,7 @@ pub struct BlockWorld<'a> {
     changes: &'a mut Changes,
     generating: bool,
     source: BlockId,
+    entities: Option<&'a dyn EntityView>,
     pub effects: Vec<Effect>,
 }
 
@@ -228,8 +236,20 @@ impl<'a> BlockWorld<'a> {
             changes,
             generating: false,
             source: BlockId(0),
+            entities: None,
             effects: Vec::new(),
         }
+    }
+
+    /// Lets blocks that react to entities, such as pressure plates, see them.
+    pub fn with_entities(mut self, entities: &'a dyn EntityView) -> Self {
+        self.entities = Some(entities);
+        self
+    }
+
+    pub fn entities_in(&self, area: &Aabb, living: bool) -> u32 {
+        self.entities
+            .map_or(0, |entities| entities.count_in(area, living))
     }
 
     pub fn for_generation(

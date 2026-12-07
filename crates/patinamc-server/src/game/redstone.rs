@@ -3,19 +3,75 @@
 #[cfg(test)]
 mod tests;
 
-use patinamc_data::property::Direction;
+use patinamc_data::{Aabb, property::Direction};
 use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 
-use super::projectiles::Shot;
+use super::{GameMode, Player, projectiles::Shot};
 use crate::{
-    block::{BlockWorld, DirectionExt, Dispense, advance_moving_block, dispense_slot, redstone},
-    entity::{arrow::Pickup, projectile},
+    block::{
+        BlockWorld, DirectionExt, Dispense, EntityView, advance_moving_block, dispense_slot,
+        hit_target, is_plate, is_target, redstone, stepped_on,
+    },
+    entity::{Entities, arrow::Pickup, intersects, projectile},
 };
 
 #[cfg(test)]
 pub(super) use tests::trace_effect;
 
+/// The players and entities, as blocks see them.
+pub(super) struct Present<'a> {
+    pub entities: &'a Entities,
+    pub players: &'a [Player],
+}
+
+impl EntityView for Present<'_> {
+    fn count_in(&self, area: &Aabb, living: bool) -> u32 {
+        let players = self
+            .players
+            .iter()
+            .filter(|player| player.game_mode != GameMode::Spectator)
+            .filter(|player| intersects(area, &player.hitbox()))
+            .count();
+        players as u32 + self.entities.count_in(area, living)
+    }
+}
+
 impl super::Game {
+    /// Presses the idle pressure plates that players and entities stand in.
+    pub(super) fn step_on_plates(&mut self) {
+        let view = Present {
+            entities: &self.entities,
+            players: &self.players,
+        };
+        let mut level =
+            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(&view);
+        let players = view
+            .players
+            .iter()
+            .filter(|player| player.game_mode != GameMode::Spectator)
+            .map(Player::hitbox);
+        let entities = (0..view.entities.len())
+            .filter_map(|index| view.entities.bounds(view.entities.at(index)));
+        for bounds in players.chain(entities) {
+            // A plate is felt in the block the feet are in.
+            let y = bounds.min[1].floor() as i32;
+            let span = |axis: usize| {
+                (bounds.min[axis] + 1e-5).floor() as i32..=(bounds.max[axis] - 1e-5).floor() as i32
+            };
+            for x in span(0) {
+                for z in span(2) {
+                    let pos = BlockPos::new(x, y, z);
+                    let state = level.block(pos);
+                    if is_plate(state) {
+                        stepped_on(&mut level, pos, state);
+                    }
+                }
+            }
+        }
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+
     /// Tells the comparators beside each container whose contents changed.
     pub(super) fn notify_container_changes(&mut self) {
         if self.world.container_changes.is_empty() {
@@ -28,6 +84,18 @@ impl super::Game {
         }
         let effects = level.effects;
         self.world.container_changes = changed;
+        self.apply_effects(effects);
+    }
+
+    /// An arrow that sticks in a target block lights it for a second.
+    pub(super) fn hit_target_block(&mut self, pos: BlockPos, point: [f64; 3]) {
+        let state = self.world.block(pos);
+        if !is_target(state) {
+            return;
+        }
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        hit_target(&mut level, pos, state, point, 20);
+        let effects = level.effects;
         self.apply_effects(effects);
     }
 
@@ -102,7 +170,35 @@ impl super::Game {
 #[cfg(test)]
 impl super::Game {
     /// Summons what a layout asks for, as the probe's `summon` does.
-    pub(super) fn summon_for_trace(&mut self, _kind: &str, _position: [f64; 3]) {}
+    pub(super) fn summon_for_trace(&mut self, kind: &str, position: [f64; 3], nbt: &str) {
+        if kind == "arrow" {
+            let motion = &nbt[nbt.find("Motion:[").expect("the arrow's motion") + 8..];
+            let mut motion = motion
+                .split([',', ']'])
+                .map(|part| part.trim_end_matches('d').parse::<f64>().unwrap());
+            let velocity = std::array::from_fn(|_| motion.next().unwrap());
+            let mut arrow = crate::entity::arrow::Arrow::new(
+                uuid::Uuid::new_v4().as_u128(),
+                position,
+                velocity,
+            );
+            arrow.id = self.next_entity_id;
+            self.next_entity_id += 1;
+            self.entities.add_arrow(arrow);
+            return;
+        }
+        assert_eq!(kind, "item", "the harness only summons items and arrows");
+        let field = |key: &str| {
+            let rest = &nbt[nbt.find(key).expect("the item's NBT") + key.len()..];
+            rest.trim_start_matches('"')
+                .split(['"', ',', '}'])
+                .next()
+                .unwrap()
+        };
+        let item = patinamc_data::ItemId::from_name(field("id:")).expect("a known item");
+        let stack = ItemStack::new(item, field("count:").parse().unwrap(), None);
+        self.spawn_item(position, [0.0; 3], stack, 0, None);
+    }
 
     /// The moving piston blocks in a layout's bounds, as the probe lists them.
     pub(super) fn moving_for_trace(
