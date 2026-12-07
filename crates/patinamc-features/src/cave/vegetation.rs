@@ -154,12 +154,15 @@ impl Patch {
                 return offset != 0;
             };
             let existing = get(level, pos);
-            if state.block() != existing.block() {
-                if !self.replaceable.contains(existing) {
-                    return offset != 0;
-                }
-                set(level, pos, state);
+            // Existing ground of the same type spends this depth without
+            // advancing the column into the rock behind it.
+            if state.block() == existing.block() {
+                continue;
             }
+            if !self.replaceable.contains(existing) {
+                return offset != 0;
+            }
+            set(level, pos, state);
             pos = add(pos, self.surface.offset());
         }
         true
