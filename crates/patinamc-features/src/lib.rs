@@ -4,6 +4,7 @@
 pub mod block;
 pub mod carver;
 pub mod carving;
+mod cave;
 mod data;
 pub mod decoration;
 pub mod feature;

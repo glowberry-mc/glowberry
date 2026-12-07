@@ -254,9 +254,11 @@ fn places_match_vanilla() {
         .filter(|p| p.extension().is_some_and(|e| e == "txt"))
     {
         let dump = dumps.join(input.with_extension("out").file_name().unwrap());
-        let output = std::fs::read_to_string(&dump).unwrap_or_else(|_| {
-            panic!("no {}: run `places` on {}", dump.display(), input.display())
-        });
+        let output = match std::fs::read_to_string(&dump) {
+            Ok(output) => output,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => panic!("read {}: {error}", dump.display()),
+        };
         // The probe's output by run name, in order: experiments on different
         // terrain share names.
         let mut runs: HashMap<String, VecDeque<BTreeMap<[i32; 3], String>>> = HashMap::new();

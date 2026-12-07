@@ -464,14 +464,18 @@ public final class FeatureProbe {
                chunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 0);
                return true;
             }
-            case "getHeight":
+            case "getHeight": {
                if (args == null || args.length == 0) return 384;
-               {
-                  net.minecraft.world.level.levelgen.Heightmap.Types type = (net.minecraft.world.level.levelgen.Heightmap.Types)args[0];
-                  int h = height(type, (Integer)args[1], (Integer)args[2]);
-                  line("height " + type + " " + args[1] + " " + args[2] + " " + h);
+               net.minecraft.world.level.levelgen.Heightmap.Types type = (net.minecraft.world.level.levelgen.Heightmap.Types)args[0];
+               if (args[1] instanceof net.minecraft.core.BlockPos pos) {
+                  int h = height(type, pos.getX(), pos.getZ());
+                  line("height " + type + " " + pos.getX() + " " + pos.getZ() + " " + h);
                   return h;
                }
+               int h = height(type, (Integer)args[1], (Integer)args[2]);
+               line("height " + type + " " + args[1] + " " + args[2] + " " + h);
+               return h;
+            }
             case "getHeightmapPos": {
                net.minecraft.world.level.levelgen.Heightmap.Types type = (net.minecraft.world.level.levelgen.Heightmap.Types)args[0];
                net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[1];
@@ -494,7 +498,14 @@ public final class FeatureProbe {
                line("noisebiome " + args[0] + " " + args[1] + " " + args[2]);
                return biomeAt((Integer)args[0] >> 2, (Integer)args[2] >> 2);
             case "getChunk":
+<<<<<<< HEAD
                if (args[0] instanceof net.minecraft.core.BlockPos pos) return chunk(pos.getX() >> 4, pos.getZ() >> 4);
+||||||| parent of 3f02bd5 (feat(worldgen): generate cave vegetation and dripstone)
+=======
+               if (args[0] instanceof net.minecraft.core.BlockPos pos) {
+                  return chunk(pos.getX() >> 4, pos.getZ() >> 4);
+               }
+>>>>>>> 3f02bd5 (feat(worldgen): generate cave vegetation and dripstone)
                return chunk((Integer)args[0], (Integer)args[1]);
             case "hasChunk": return true;
             case "getLevelData": line("leveldata"); return null;

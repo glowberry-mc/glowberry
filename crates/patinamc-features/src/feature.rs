@@ -1,10 +1,11 @@
 //! Configured features: what a placed feature does at each position its
 //! placement yields.
 
-use patinamc_data::block::{TALL_SEAGRASS, WATER};
+use patinamc_data::block::{SMALL_DRIPLEAF, TALL_SEAGRASS, WATER};
 use serde_json::Value;
 
 use crate::{
+    cave::Cave,
     mushroom::HugeMushroom,
     ore::Ore,
     placement::{self, Modifier},
@@ -100,6 +101,7 @@ pub enum Feature {
     Fallen(Box<Fallen>),
     Mushroom(Box<HugeMushroom>),
     Surface(Box<Surface>),
+    Cave(Cave),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -159,6 +161,14 @@ impl Feature {
             "minecraft:ore" => Self::Ore(Ore::parse(json)),
             "minecraft:tree" => Self::Tree(Box::new(Tree::parse(json, registries))),
             "minecraft:fallen_tree" => Self::Fallen(Box::new(Fallen::parse(json, registries))),
+            kind @ ("minecraft:block_column"
+            | "minecraft:vegetation_patch"
+            | "minecraft:waterlogged_vegetation_patch"
+            | "minecraft:root_system"
+            | "minecraft:multiface_growth"
+            | "minecraft:speleothem"
+            | "minecraft:speleothem_cluster"
+            | "minecraft:large_dripstone") => Self::Cave(Cave::parse(kind, json, registries)),
             kind @ ("minecraft:huge_red_mushroom" | "minecraft:huge_brown_mushroom") => {
                 Self::Mushroom(Box::new(HugeMushroom::parse(
                     json,
@@ -225,6 +235,7 @@ impl Feature {
             Self::Fallen(fallen) => fallen.place(level, random, pos),
             Self::Mushroom(mushroom) => mushroom.place(level, random, pos),
             Self::Surface(surface) => surface.place(level, random, pos),
+            Self::Cave(cave) => cave.place(level, random, pos, in_biome),
             Self::Unsupported(_) => false,
         }
     }
@@ -242,6 +253,9 @@ fn simple_block(
     };
     if !crate::predicate::survives(state, level, [x, y, z]) {
         return false;
+    }
+    if state.block() == SMALL_DRIPLEAF.block() && state.get_str("half") == Some("lower") {
+        return crate::cave::place_small_dripleaf(level, [x, y, z], state);
     }
     if state.get_str("half") == Some("lower") {
         let above = level.block(x, y + 1, z);

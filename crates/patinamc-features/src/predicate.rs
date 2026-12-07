@@ -211,6 +211,9 @@ fn support(state: BlockState) -> Option<&'static Support> {
 }
 
 /// Whether `state` would stay put at `pos`.
+    if state.block() == patinamc_data::block::SMALL_DRIPLEAF.block() {
+        return crate::cave::small_dripleaf_survives(state, level, [x, y, z]);
+    }
     let below = level.block(x, y - 1, z);
     match support(state) {
         None => true,

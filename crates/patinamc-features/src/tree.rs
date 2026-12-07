@@ -17,6 +17,9 @@
 //!   back a layer whenever it finds one nearer a log. Vanilla saves
 //!   exactly what this walk gives, so we walk the same way.
 
+#[path = "cave/azalea.rs"]
+mod azalea;
+
 use std::sync::OnceLock;
 
 use patinamc_data::BlockState;
@@ -381,6 +384,13 @@ enum Trunk {
         a: i32,
         b: i32,
     },
+    Bending {
+        base: i32,
+        a: i32,
+        b: i32,
+        bend: IntProvider,
+        min_leaf_height: i32,
+    },
     Unsupported,
 }
 
@@ -396,6 +406,13 @@ impl Trunk {
             "minecraft:straight_trunk_placer" => Self::Straight { base, a, b },
             "minecraft:dark_oak_trunk_placer" => Self::DarkOak { base, a, b },
             "minecraft:fancy_trunk_placer" => Self::Fancy { base, a, b },
+            "minecraft:bending_trunk_placer" => Self::Bending {
+                base,
+                a,
+                b,
+                bend: IntProvider::parse(&json["bend_length"]),
+                min_leaf_height: json["min_height_for_leaves"].as_i64().unwrap_or(1) as i32,
+            },
             _ => Self::Unsupported,
         }
     }
@@ -404,7 +421,8 @@ impl Trunk {
         match self {
             Self::Straight { base, a, b }
             | Self::DarkOak { base, a, b }
-            | Self::Fancy { base, a, b } => base + random.below(a + 1) + random.below(b + 1),
+            | Self::Fancy { base, a, b }
+            | Self::Bending { base, a, b, .. } => base + random.below(a + 1) + random.below(b + 1),
             Self::Unsupported => 0,
         }
     }
@@ -474,6 +492,19 @@ impl Trunk {
                 attachments
             }
             Self::Fancy { .. } => fancy(growth, random, [x, y, z], height, tree),
+            Self::Bending {
+                bend,
+                min_leaf_height,
+                ..
+            } => azalea::bending_trunk(
+                growth,
+                random,
+                tree,
+                [x, y, z],
+                height,
+                bend,
+                *min_leaf_height,
+            ),
             Self::Unsupported => Vec::new(),
         }
     }
@@ -616,6 +647,11 @@ enum Foliage {
         offset: IntProvider,
         height: i32,
     },
+    Spread {
+        radius: IntProvider,
+        height: IntProvider,
+        attempts: i32,
+    },
     Unsupported,
 }
 
@@ -647,6 +683,13 @@ impl Foliage {
                 offset: int("offset"),
                 height: int("height"),
             },
+            "minecraft:random_spread_foliage_placer" => Self::Spread {
+                radius: int("radius"),
+                height: int("foliage_height"),
+                attempts: json["leaf_placement_attempts"]
+                    .as_i64()
+                    .expect("a leaf attempt count") as i32,
+            },
             _ => Self::Unsupported,
         }
     }
@@ -655,7 +698,7 @@ impl Foliage {
         match self {
             Self::Blob { height, .. } | Self::Fancy { height, .. } => *height,
             Self::Spruce { trunk_height, .. } => (trunk - trunk_height.sample(random)).max(4),
-            Self::Pine { height, .. } => height.sample(random),
+            Self::Pine { height, .. } | Self::Spread { height, .. } => height.sample(random),
             Self::DarkOak { .. } => 4,
             Self::Unsupported => 0,
         }
@@ -667,6 +710,7 @@ impl Foliage {
             Self::Blob { radius, .. }
             | Self::Fancy { radius, .. }
             | Self::Spruce { radius, .. }
+            | Self::Spread { radius, .. }
             | Self::DarkOak { radius, .. } => radius.sample(random),
             Self::Pine { radius, .. } => {
                 radius.sample(random) + random.below((trunk - foliage + 1).max(1))
@@ -764,6 +808,9 @@ impl Foliage {
                         (2 * dx + 1).pow(2) + (2 * dz + 1).pow(2) > 4 * r * r
                     });
                 }
+            }
+            Self::Spread { attempts, .. } => {
+                azalea::spread_leaves(growth, random, tree, at.pos, radius, height, *attempts);
             }
             Self::Unsupported => {}
         }
