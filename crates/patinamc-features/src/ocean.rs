@@ -8,7 +8,7 @@ use patinamc_data::block::{MAGMA_BLOCK, WATER};
 use serde_json::Value;
 
 use crate::{
-    block::Direction,
+    block::{Direction, is_full_occluder},
     feature::{InBiome, Placed, Registries},
     predicate::BlockPredicate,
     provider::StateProvider,
@@ -331,7 +331,7 @@ impl UnderwaterMagma {
         Direction::West,
     ] {
         let [dx, dy, dz] = dir.offset();
-        let support = level.block(x + dx, y + dy, z + dz).data();
+        if !is_full_occluder(level.block(x + dx, y + dy, z + dz)) {
             return false;
         }
     }

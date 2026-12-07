@@ -1419,6 +1419,7 @@ impl Decorator {
                     let here = growth.get(pos);
                     let below = growth.get([pos[0], pos[1] - 1, pos[2]]);
                     if (here.data().is_air() || here.block() == patinamc_data::block::VINE.block())
+                        && crate::block::is_full_occluder(below)
                         && pos[1]
                             >= growth.level.height(
                                 Heightmap::MotionBlockingNoLeaves,

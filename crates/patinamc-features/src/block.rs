@@ -188,6 +188,11 @@ pub fn is_solid(state: BlockState) -> bool {
             .any(|signs| signs.contains(state))
 }
 
+pub(crate) fn is_full_occluder(state: BlockState) -> bool {
+    let data = state.data();
+        && matches!(data.occlusion.boxes(), [bounds] if bounds.min == [0.0; 3] && bounds.max == [1.0; 3])
+}
+
 /// Whether `state` fully supports face `direction`, so something can hang
 /// from or stand on it. That is its collision shape covering the face,
 /// apart from the few blocks whose support shape differs.

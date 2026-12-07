@@ -262,10 +262,8 @@ fn support(state: BlockState) -> Option<&'static Support> {
                 })
         }
         Some(Support::Mushroom(ground)) => {
-            let data = below.data();
             ground.contains(below)
-                || level.light_level([x, y, z]) < 13
-                    && matches!(data.occlusion.boxes(), [bounds] if bounds.min == [0.0; 3] && bounds.max == [1.0; 3])
+                || level.light_level([x, y, z]) < 13 && block::is_full_occluder(below)
         }
         Some(Support::WallCoral) => {
             let facing = Direction::parse(state.get_str("facing").unwrap_or("north"));

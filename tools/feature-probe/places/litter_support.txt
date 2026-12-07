@@ -1,0 +1,6 @@
+# Litter needs a full occluding support, including packed ice but excluding ordinary ice.
+bedrock,stone*124,dirt*3,ice / 0..0 0..0 : bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:dark_forest | minecraft:birch_leaf_litter
+bedrock,stone*124,dirt*3,packed_ice / 0..0 0..0 : bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:dark_forest | minecraft:birch_leaf_litter
+bedrock,stone*124,dirt*3,tinted_glass / 0..0 0..0 : bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:dark_forest | minecraft:birch_leaf_litter
+bedrock,stone*124,dirt*3,mud / 0..0 0..0 : bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:dark_forest | minecraft:birch_leaf_litter
+bedrock,stone*124,dirt*3,oak_slab[type=top] / 0..0 0..0 : bedrock,stone*124,dirt*3,grass_block | 1 | 0 65 0 | minecraft:dark_forest | minecraft:birch_leaf_litter
