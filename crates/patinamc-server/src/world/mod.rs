@@ -7,8 +7,8 @@
 //! chunks to save. Player files (`players/data/<uuid>.dat`) are read and
 //! written there too.
 //!
-//! Light is settled once per tick by the light engine, after new chunks are
-//! installed, so every chunk is lit before it is sent.
+//! The light engine settles block edits each tick and lights new chunks
+//! in small batches, before the rest of the game thread can use them.
 //!
 //! A new world writes `data/minecraft/world_gen_settings.dat` as vanilla
 //! does, so vanilla carries on generating the same terrain beyond what
@@ -35,6 +35,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use bytes::Bytes;
@@ -81,6 +82,11 @@ impl Hasher for ChunkHasher {
 }
 
 
+// Share each light pass across nearby arrivals. Check the budget between
+// passes so the game thread never takes on the whole IO backlog at once.
+const LIGHT_BATCH_SIZE: usize = 4;
+const LIGHT_BUDGET: Duration = Duration::from_millis(12);
+
 /// The loaded chunks, as the light engine sees them.
 
 impl LightWorld for Loaded<'_> {
@@ -106,7 +112,7 @@ pub struct TimeWeatherStep {
 
 pub struct World {
     dir: PathBuf,
-    /// Asked of the IO thread and not back yet.
+    /// Requested but still waiting on IO, generation or lighting.
     loading: HashSet<ChunkPos>,
     /// Chunks that have come back from the IO thread, ever.
     arrived: u64,
@@ -376,27 +382,40 @@ impl World {
     /// settles light.
     pub fn tick(&mut self) {
         self.time += 1;
-        for loaded in self.io.loaded() {
-            let pos = match loaded {
-                io::Loaded::Chunk(pos, chunk) => {
-                    self.chunks.insert(pos, *chunk);
-                    pos
+        let start = Instant::now();
+        let mut replies = self.io.loaded();
+        loop {
+            let mut count = 0;
+            for loaded in replies.by_ref() {
+                let pos = match loaded {
+                    io::Loaded::Chunk(pos, chunk) => {
+                        self.chunks.insert(pos, *chunk);
+                        pos
+                    }
+                    io::Loaded::Failed(pos) => {
+                        self.failed.insert(pos);
+                        self.chunks.insert(pos, Chunk::empty());
+                        pos
+                    }
+                    io::Loaded::Player(read) => {
+                        self.players_read.push(read);
+                        continue;
+                    }
+                };
+                self.loading.remove(&pos);
+                self.arrived += 1;
+                self.light.chunk_loaded(pos.x, pos.z);
+                count += 1;
+                if count == LIGHT_BATCH_SIZE {
+                    break;
                 }
-                io::Loaded::Failed(pos) => {
-                    self.failed.insert(pos);
-                    self.chunks.insert(pos, Chunk::empty());
-                    pos
-                }
-                io::Loaded::Player(read) => {
-                    self.players_read.push(read);
-                    continue;
-                }
-            };
-            self.loading.remove(&pos);
-            self.arrived += 1;
-            self.light.chunk_loaded(pos.x, pos.z);
+            }
+            // The first pass also settles any edits from the previous tick.
+            self.light.drain(&mut Loaded(&mut self.chunks));
+            if count < LIGHT_BATCH_SIZE || start.elapsed() >= LIGHT_BUDGET {
+                break;
+            }
         }
-        self.light.drain(&mut Loaded(&mut self.chunks));
     }
 
     /// Asks for a player's file on the IO thread. It arrives through
@@ -497,12 +516,12 @@ impl World {
         self.chunks.len()
     }
 
-    /// Chunks asked for that are still being read or generated.
+    /// Chunks asked for that are still being read, generated or lit.
     pub fn waiting_chunks(&self) -> usize {
         self.loading.len()
     }
 
-    /// How many chunks have arrived from the IO thread since the world opened.
+    /// How many chunks have been installed since the world opened.
     pub fn arrived_chunks(&self) -> u64 {
         self.arrived
     }
