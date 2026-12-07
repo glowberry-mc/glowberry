@@ -956,6 +956,9 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 
+/// Entity data slot for the value of an experience orb.
+pub const EXPERIENCE_ORB_VALUE: u8 = 8;
+
 /// Entity data slots on living entities.
 pub const LIVING_HAND_STATES: u8 = 8;
 pub const LIVING_HEALTH: u8 = 9;

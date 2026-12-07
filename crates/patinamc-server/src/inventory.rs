@@ -217,6 +217,11 @@ pub trait MenuSlots {
         false
     }
 
+    /// Whether a double click can gather items from this slot.
+    fn can_gather(&self, slot: usize) -> bool {
+        !self.is_result(slot)
+    }
+
     /// Whether `stack` may be placed into `slot` by a click.
     fn accepts(&self, slot: usize, _stack: &ItemStack) -> bool {
         !self.is_result(slot)
@@ -570,7 +575,7 @@ fn gather<M: MenuSlots + ?Sized>(
     // Part stacks first, so full ones are only broken into if needed.
     for skip_full in [true, false] {
         for &from in &order {
-            if carried.count() >= full || menu.is_result(from) {
+            if carried.count() >= full || !menu.can_gather(from) {
                 continue;
             }
             let source = menu.get(from);

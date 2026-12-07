@@ -1,7 +1,4 @@
-//! Turns vanilla's crafting recipe JSON files into static data in rodata.
-//! Shaped, shapeless and transmute recipes become flat slices of `Ingredient`
-//! values; non-crafting recipes (smelting, stonecutting, smithing) are skipped
-//! here until those workstations exist.
+//! Turns vanilla crafting and cooking recipes into static data.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -12,7 +9,7 @@ use std::{
 
 use serde_json::Value;
 
-pub fn generate(out_dir: &Path, data_root: &Path, registries: &Value) {
+pub fn generate(out_dir: &Path, data_root: &Path, components: &Path, registries: &Value) {
     let items: HashMap<String, u32> = registries["minecraft:item"]["entries"]
         .as_object()
         .unwrap()
@@ -33,6 +30,7 @@ pub fn generate(out_dir: &Path, data_root: &Path, registries: &Value) {
     out.push_str("// Generated from vanilla's crafting recipes.\n");
     out.push_str("pub static CRAFTING_RECIPES: &[CraftingRecipe] = &[\n");
 
+    let mut cooking = String::new();
     for id in &names {
         let rel = id.strip_prefix("minecraft:").unwrap_or(id);
         let path = recipe_dir.join(format!("{rel}.json"));
@@ -44,11 +42,27 @@ pub fn generate(out_dir: &Path, data_root: &Path, registries: &Value) {
             "minecraft:crafting_shaped" => emit_shaped(&mut out, id, &doc, &items),
             "minecraft:crafting_shapeless" => emit_shapeless(&mut out, id, &doc, &items),
             "minecraft:crafting_transmute" => emit_transmute(&mut out, id, &doc, &items),
+            "minecraft:smelting" | "minecraft:blasting" | "minecraft:smoking" => {
+                let kind = match kind {
+                    "minecraft:smelting" => "Smelting",
+                    "minecraft:blasting" => "Blasting",
+                    _ => "Smoking",
+                };
+                let ingredient = format_ingredient(&doc["ingredient"], &items);
+                let (result, count) = result_item_and_count(&doc, &items).unwrap();
+                let ticks = doc["cookingtime"].as_u64().unwrap_or(200);
+                let xp = doc["experience"].as_f64().unwrap_or(0.0) as f32;
+                writeln!(cooking, "    CookingRecipe {{ id: {id:?}, kind: CookingKind::{kind}, ingredient: {ingredient}, result: ItemId({result}), count: {count}, ticks: {ticks}, experience: {xp:?} }},").unwrap();
+            }
             _ => {}
         }
     }
 
     out.push_str("];\n");
+    out.push_str("pub static COOKING_RECIPES: &[CookingRecipe] = &[\n");
+    out.push_str(&cooking);
+    out.push_str("];\n");
+    emit_fuels(&mut out, data_root, components, &items);
     fs::write(out_dir.join("recipes.rs"), out).unwrap();
 }
 
@@ -198,4 +212,63 @@ fn emit_transmute(out: &mut String, id: &str, doc: &Value, items: &HashMap<Strin
         "    CraftingRecipe {{ id: {id:?}, kind: CraftingKind::Transmute {{ input: {input}, material: {material} }}, result: ItemId({res_id}), count: {count} }},"
     )
     .unwrap();
+}
+
+// Vanilla's default fuel providers divide the same base time by the normal
+// or fast furnace factor. Keep the resolved values in rodata.
+fn emit_fuels(out: &mut String, data: &Path, components: &Path, items: &HashMap<String, u32>) {
+    let providers = data.join("context_int_provider/cooking");
+    let speeds = data.join("context_float_provider/cooking");
+    println!("cargo:rerun-if-changed={}", providers.display());
+    println!("cargo:rerun-if-changed={}", speeds.display());
+    println!("cargo:rerun-if-changed={}", components.display());
+    let read = |dir: &Path, id: &str| super::read_json(&dir.join(format!("{id}.json")));
+    let factors = ["normal", "fast"].map(|mode| {
+        read(&providers, &format!("{mode}_burn_time_reduction_factor"))
+            .as_u64()
+            .unwrap()
+    });
+    let multipliers = ["normal", "fast"].map(|mode| {
+        read(&speeds, &format!("{mode}_speed_multiplier"))
+            .as_f64()
+            .unwrap() as f32
+    });
+    writeln!(out, "pub const COOKING_SPEEDS: [f32; 2] = {multipliers:?};").unwrap();
+
+    let mut by_item = BTreeMap::new();
+    let mut by_provider = BTreeMap::new();
+    for (name, id) in items {
+        let report = read(components, name.strip_prefix("minecraft:").unwrap());
+        let fuel = &report["components"]["minecraft:cooking_fuel"];
+        let Some(provider) = fuel["burn_time"].as_str() else {
+            assert!(fuel.is_null(), "{name}: unsupported default fuel");
+            continue;
+        };
+        assert_eq!(fuel["speed_multiplier"], "minecraft:cooking/speed_default");
+        let times = *by_provider.entry(provider.to_owned()).or_insert_with(|| {
+            let name = provider.strip_prefix("minecraft:cooking/").unwrap();
+            let value = read(&providers, name);
+            assert_eq!(value["type"], "minecraft:div");
+            assert_eq!(value["right"]["condition"], "minecraft:block/fast_cooking");
+            assert_eq!(
+                value["right"]["on_false"],
+                "minecraft:cooking/normal_burn_time_reduction_factor"
+            );
+            assert_eq!(
+                value["right"]["on_true"],
+                "minecraft:cooking/fast_burn_time_reduction_factor"
+            );
+            factors.map(|factor| u16::try_from(value["left"].as_u64().unwrap() / factor).unwrap())
+        });
+        by_item.insert(id, times);
+    }
+    out.push_str("pub static COOKING_FUELS: &[(ItemId, [u16; 2])] = &[\n");
+    for (item, times) in by_item {
+        writeln!(out, "    (ItemId({item}), {times:?}),").unwrap();
+    }
+    out.push_str("];\npub static COOKING_FUEL_PROVIDERS: &[(&str, [u16; 2])] = &[\n");
+    for (provider, times) in by_provider {
+        writeln!(out, "    ({provider:?}, {times:?}),").unwrap();
+    }
+    out.push_str("];\n");
 }

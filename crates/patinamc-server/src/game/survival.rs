@@ -381,6 +381,13 @@ impl Game {
                 for stack in storage.take_all() {
                 }
             }
+            Some(crate::block_entity::BlockEntityData::Furnace(mut furnace)) if removed => {
+                for stack in std::mem::take(&mut furnace.items) {
+                }
+                for points in furnace.take_experience(&mut self.rng) {
+                    self.spawn_experience(block_centre(pos), points);
+                }
+            }
             Some(data) if !removed => self.world.set_block_entity(pos, data),
             _ => {}
         }
@@ -407,6 +414,16 @@ impl Game {
                 &mut self.rng,
             );
             for stack in drops {
+            }
+            if self
+                .world
+                .game_rules()
+                .get_bool("minecraft:block_drops", true)
+                && enchantment_level(&tool, "minecraft:silk_touch") == 0
+                && let Some((min, max)) = ore_experience(state)
+            {
+                let points = self.rng.between(min, max) as i32;
+                self.spawn_experience(block_centre(pos), points);
             }
         }
         true
@@ -622,6 +639,20 @@ impl Game {
             text: &message,
             overlay: false,
         });
+        let position = player.position;
+        let experience = if player.game_mode == GameMode::Spectator
+            || self
+                .world
+                .game_rules()
+                .get_bool("minecraft:keep_inventory", false)
+        {
+            0
+        } else {
+            let level = player.experience.level;
+            self.players[index].experience = Default::default();
+            level.saturating_mul(7).min(100)
+        };
+        self.spawn_experience(position, experience);
         let player = &mut self.players[index];
         let entity_id = player.entity_id;
         let mut items = player.inventory.take_all();
@@ -662,6 +693,8 @@ impl Game {
         player.digging = Digging::default();
         player.tracking.clear();
         player.send(&player.abilities());
+        player.send(&player.experience.packet());
+        player.orb_delay = 0;
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
         let Player { inventory, out, .. } = player;
         inventory.send_all(&mut Player::sink(out));
@@ -738,6 +771,26 @@ impl Game {
             self.rng.next_f64() * 0.2 - 0.1,
         ];
         self.spawn_item([x, y, z], vel, stack, BLOCK_DROP_DELAY, None);
+    }
+}
+
+fn block_centre(pos: BlockPos) -> [f64; 3] {
+    [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5)
+}
+
+fn ore_experience(state: BlockState) -> Option<(i64, i64)> {
+    match state.block().name() {
+        "minecraft:coal_ore" | "minecraft:deepslate_coal_ore" => Some((0, 2)),
+        "minecraft:nether_gold_ore" => Some((0, 1)),
+        "minecraft:lapis_ore" | "minecraft:deepslate_lapis_ore" | "minecraft:nether_quartz_ore" => {
+            Some((2, 5))
+        }
+        "minecraft:diamond_ore"
+        | "minecraft:deepslate_diamond_ore"
+        | "minecraft:emerald_ore"
+        | "minecraft:deepslate_emerald_ore" => Some((3, 7)),
+        "minecraft:redstone_ore" | "minecraft:deepslate_redstone_ore" => Some((1, 5)),
+        _ => None,
     }
 }
 

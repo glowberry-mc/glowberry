@@ -40,9 +40,10 @@ use uuid::Uuid;
 use crate::{
     Shared,
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult, flags},
-    block_entity::{BlockEntityData, StorageBlockEntity, StorageKind},
+    block_entity::{BlockEntityData, StorageBlockEntity, StorageKind, furnace::FurnaceKind},
     container::{OpenContainer, container_sound_pos, is_chest_blocked_by, resolve_chest_pair},
     entity::Entities,
+    experience::Experience,
     inventory::Inventory,
     player_data,
     rng::Rng,
@@ -55,7 +56,9 @@ use crate::{
 
 #[path = "commands/mod.rs"]
 mod commands;
+mod furnaces;
 mod items;
+mod orbs;
 mod stats;
 mod survival;
 
@@ -150,6 +153,8 @@ struct Game {
     entities: Entities,
     rng: Rng,
     item_entity_type: i32,
+    orb_entity_type: i32,
+    orbs: Vec<orbs::Orb>,
     /// Block ticks waiting for their tick to come, as (tick, position).
     scheduled: Vec<(u64, BlockPos)>,
     /// Number of players currently viewing each open chest or barrel.
@@ -200,6 +205,8 @@ struct Player {
     game_mode: GameMode,
     previous_game_mode: Option<GameMode>,
     vitals: Vitals,
+    experience: Experience,
+    orb_delay: u8,
     /// Health, food and whether saturation is gone, as last sent.
     sent_vitals: Option<(f32, i32, bool)>,
     /// Ticks left in which a newly spawned player can't be hurt.
@@ -389,6 +396,9 @@ impl Game {
         let item_entity_type = StaticRegistry::get("minecraft:entity_type")
             .and_then(|r| r.id_of("minecraft:item"))
             .expect("vanilla has items") as i32;
+        let orb_entity_type = StaticRegistry::get("minecraft:entity_type")
+            .and_then(|r| r.id_of("minecraft:experience_orb"))
+            .expect("vanilla has experience orbs") as i32;
         let chat_type = SyncedRegistry::get("minecraft:chat_type")
             .and_then(|r| r.id_of("minecraft:chat"))
             .expect("vanilla has the chat chat type") as i32;
@@ -414,6 +424,8 @@ impl Game {
             entities: Entities::default(),
             rng: Rng::new(),
             item_entity_type,
+            orb_entity_type,
+            orbs: Vec::new(),
             scheduled: Vec::new(),
             open_counts: HashMap::new(),
         }
@@ -578,6 +590,10 @@ impl Game {
             game_mode,
             previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
             vitals,
+            experience: restored
+                .as_ref()
+                .map_or_else(Experience::default, |r| r.experience),
+            orb_delay: 0,
             sent_vitals: None,
             spawn_protection: 60,
             digging: survival::Digging::default(),
@@ -690,6 +706,7 @@ impl Game {
         let Player { inventory, out, .. } = &mut player;
         inventory.send_all(&mut Player::sink(out));
         player.sync_vitals();
+        player.send(&player.experience.packet());
         if player.vitals.is_dead() {
             // Saved while dead: straight to the death screen.
             player.send(&play::PlayerCombatKill {
@@ -741,6 +758,10 @@ impl Game {
             return;
         }
 
+        if let Some(kind) = FurnaceKind::from_id(name) {
+            self.open_furnace(index, pos, kind);
+            return;
+        }
         let Some(kind) = StorageKind::from_id(name) else {
             return;
         };
@@ -983,6 +1004,7 @@ impl Game {
             previous_game_mode: player.previous_game_mode,
             flying: player.flying,
             vitals: &player.vitals,
+            experience: player.experience,
             inventory: &player.inventory,
         };
         player_data::store(data, current, &player.name);
@@ -1157,12 +1179,12 @@ impl Game {
                     out,
                     ..
                 } = player;
-                let handled = if let Some(container) = open_container.as_mut()
+                let (handled, furnace_output) = if let Some(container) = open_container.as_mut()
                     && click.container_id == container.id()
                 {
                     container.click(inventory, &mut self.world, &click, &mut Player::sink(out))
                 } else {
-                    inventory.click(&click, &mut Player::sink(out))
+                    (inventory.click(&click, &mut Player::sink(out)), None)
                 };
                 if !handled {
                     debug!(
@@ -1170,6 +1192,9 @@ impl Game {
                         id = click.container_id,
                         "ignored container click"
                     );
+                }
+                if let Some(pos) = furnace_output {
+                    self.award_furnace_output(index, pos);
                 }
                 self.throw_from_inventory(index);
             }
@@ -1556,8 +1581,11 @@ impl Game {
             self.tick_vitals(i);
             self.pick_up_items(i);
         }
+        self.tick_orbs();
         self.sync_items();
         self.sweep_items();
+        self.sync_orb_movement();
+        self.tick_block_entities();
 
         // Others see movement once per tick, however many packets arrived.
         for i in 0..self.players.len() {
@@ -1653,7 +1681,7 @@ impl Game {
             info!(
                 players = self.players.len(),
                 chunks = self.world.loaded_chunks(),
-                entities = self.entities.len(),
+                entities = self.entities.len() + self.orbs.len(),
                 rss_mib = crate::rss_bytes().map(|b| b / (1024 * 1024)),
                 "status"
             );

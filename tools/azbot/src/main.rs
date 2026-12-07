@@ -9,6 +9,7 @@
 //! With `--craft` it runs `/give @s oak_log 1`, crafts oak planks and then a
 //! crafting table in the 2x2 player grid, and verifies `crafting_table x1`
 //! landed in its inventory.
+//! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
 use std::{
     collections::HashSet,
     sync::{
@@ -43,6 +44,7 @@ async fn main() -> AppExit {
             }
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
+            "--smelt" => state.smelt = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -64,6 +66,7 @@ async fn main() -> AppExit {
 pub struct State {
     survival: bool,
     craft: bool,
+    smelt: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -116,6 +119,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.survival {
         return survival(bot, event).await;
+    }
+    if state.smelt {
+        return smelt(bot, event).await;
     }
     if state.craft {
         return craft(bot, event).await;
@@ -280,6 +286,136 @@ async fn craft(bot: Client, event: Event) -> eyre::Result<()> {
         Event::Chat(m) => println!("[{}] chat: {}", bot.username(), m.message()),
         Event::Death(_) | Event::Disconnect(_) => {
             println!("[{}] failed: {event:?}", bot.username());
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn smelt(bot: Client, event: Event) -> eyre::Result<()> {
+    use azalea::{
+        BlockPos,
+        core::direction::Direction,
+        inventory::operations::{ClickOperation, PickupClick, QuickMoveClick},
+        protocol::packets::game::{
+            s_interact::InteractionHand,
+            s_use_item_on::{BlockHit, ServerboundUseItemOn},
+        },
+    };
+
+    match event {
+        Event::Spawn => {
+            let result = async {
+                let feet = bot.position()?;
+                let ground = BlockPos::new(
+                    feet.x.floor() as i32 + 2,
+                    feet.y.floor() as i32 - 1,
+                    feet.z.floor() as i32,
+                );
+                let furnace = BlockPos::new(ground.x, ground.y + 1, ground.z);
+                let initial_xp = bot.experience()?.total;
+                for item in ["furnace", "raw_iron", "coal", "diamond_ore"] {
+                    bot.write_command_packet(&format!("give @s {item} 1"));
+                    bot.wait_ticks(5).await;
+                }
+
+                let slots = bot.menu()?.slots();
+                let selected = (36..45)
+                    .find(|&slot| slots[slot].kind().to_string() == "minecraft:furnace")
+                    .ok_or_else(|| eyre::eyre!("give did not put the furnace in the hotbar"))?;
+                bot.set_selected_hotbar_slot((selected - 36) as u8);
+                bot.look_at(ground.center());
+                bot.wait_ticks(5).await;
+                let mut hit = ground.center();
+                hit.y += 0.5;
+                bot.write_packet(ServerboundUseItemOn {
+                    hand: InteractionHand::MainHand,
+                    block_hit: BlockHit {
+                        block_pos: ground,
+                        direction: Direction::Up,
+                        location: hit,
+                        inside: false,
+                        world_border: false,
+                    },
+                    seq: 1,
+                });
+                bot.look_at(furnace.center());
+                bot.wait_ticks(10).await;
+                let menu = bot
+                    .open_container_at(furnace)
+                    .await?
+                    .ok_or_else(|| eyre::eyre!("furnace menu did not open"))?;
+                let pickup = |slot| ClickOperation::Pickup(PickupClick::Left { slot: Some(slot) });
+                let insert = |target, item| -> eyre::Result<()> {
+                    let slots = menu
+                        .slots()
+                        .ok_or_else(|| eyre::eyre!("furnace menu closed"))?;
+                    let player_slot = (3..slots.len())
+                        .find(|&slot| slots[slot].kind().to_string() == item)
+                        .ok_or_else(|| eyre::eyre!("missing {item}"))?;
+                    menu.click(pickup(u16::try_from(player_slot)?));
+                    menu.click(pickup(target));
+                    Ok(())
+                };
+                insert(1, "minecraft:coal")?;
+                // Iron can round down to zero XP. Diamond ore is worth one point.
+                for (input, output) in [
+                    ("minecraft:raw_iron", "minecraft:iron_ingot"),
+                    ("minecraft:diamond_ore", "minecraft:diamond"),
+                ] {
+                    insert(0, input)?;
+                    let mut complete = false;
+                    for _ in 0..60 {
+                        bot.wait_ticks(5).await;
+                        let slots = menu
+                            .slots()
+                            .ok_or_else(|| eyre::eyre!("furnace menu closed while cooking"))?;
+                        if slots[2].kind().to_string() == output && slots[2].count() == 1 {
+                            complete = true;
+                            break;
+                        }
+                    }
+                    eyre::ensure!(complete, "furnace did not produce {output}");
+                    menu.click(ClickOperation::QuickMove(QuickMoveClick::Left { slot: 2 }));
+                    bot.wait_ticks(10).await;
+                }
+                drop(menu);
+                bot.wait_ticks(10).await;
+                let items: Vec<_> = bot
+                    .menu()?
+                    .slots()
+                    .into_iter()
+                    .filter(|stack| stack.is_present())
+                    .map(|stack| format!("{} x{}", stack.kind(), stack.count()))
+                    .collect();
+                let xp = bot.experience()?;
+                println!(
+                    "[{}] smelt inventory {items:?}, {} XP, level {}, progress {:.3}",
+                    bot.username(),
+                    xp.total,
+                    xp.level,
+                    xp.progress
+                );
+                eyre::ensure!(
+                    items.iter().any(|item| item == "minecraft:iron_ingot x1"),
+                    "iron ingot did not reach the inventory"
+                );
+                eyre::ensure!(
+                    xp.total > initial_xp && xp.progress > 0.0,
+                    "no experience collected"
+                );
+                Ok::<(), eyre::Report>(())
+            }
+            .await;
+            if let Err(err) = result {
+                eprintln!("[{}] smelt failed: {err}", bot.username());
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
+            eprintln!("[{}] smelt failed: {event:?}", bot.username());
             std::process::exit(1);
         }
         _ => {}

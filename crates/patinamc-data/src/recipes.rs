@@ -1,4 +1,4 @@
-//! Vanilla's crafting recipes as static data in rodata.
+//! Vanilla's crafting and cooking recipes as static data in rodata.
 
 use crate::ItemId;
 
@@ -160,4 +160,35 @@ fn match_shapeless(
         }
     }
     false
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CookingKind {
+    Smelting,
+    Blasting,
+    Smoking,
+}
+
+#[derive(Debug)]
+pub struct CookingRecipe {
+    pub id: &'static str,
+    pub kind: CookingKind,
+    pub ingredient: Ingredient,
+    pub result: ItemId,
+    pub count: u8,
+    pub ticks: i32,
+    pub experience: f32,
+}
+
+pub fn find_cooking_recipe(kind: CookingKind, item: ItemId) -> Option<&'static CookingRecipe> {
+    COOKING_RECIPES
+        .iter()
+        .find(|recipe| recipe.kind == kind && recipe.ingredient.matches(Some(item)))
+}
+
+pub fn cooking_recipe(id: &str) -> Option<&'static CookingRecipe> {
+    COOKING_RECIPES
+        .binary_search_by_key(&id, |recipe| recipe.id)
+        .ok()
+        .map(|i| &COOKING_RECIPES[i])
 }

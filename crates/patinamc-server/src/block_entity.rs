@@ -5,7 +5,7 @@
 //! trapped chest or barrel stores its 27 `ItemStack` slots in one boxed array
 //! (432 bytes) and keeps any unmodelled NBT keys (such as `CustomName`, `Lock`,
 //! `LootTable`) in an optional boxed `Compound` so loading and saving a vanilla
-//! world is lossless.
+//! world is lossless. Furnaces box their three slots, timers and recipe tally.
 
 use bytes::{BufMut, BytesMut};
 use patinamc_data::StaticRegistry;
@@ -14,6 +14,9 @@ use patinamc_protocol::{WriteExt, item::ItemStack, packets::block::BlockPos};
 use tracing::warn;
 
 use crate::world::chunk::{ChunkPos, HEIGHT, MIN_Y};
+
+pub mod furnace;
+use furnace::{Furnace, FurnaceKind};
 
 pub const STORAGE_SLOTS: usize = 27;
 
@@ -118,6 +121,7 @@ impl StorageBlockEntity {
 #[derive(Clone, Debug)]
 pub enum BlockEntityData {
     Storage(StorageBlockEntity),
+    Furnace(Box<Furnace>),
     /// Any block entity type PatinaMC doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
 }
@@ -129,24 +133,37 @@ pub struct BlockEntity {
 }
 
 impl BlockEntity {
+    pub fn as_furnace(&self) -> Option<&Furnace> {
+        match &self.data {
+            BlockEntityData::Furnace(furnace) => Some(furnace),
+            _ => None,
+        }
+    }
+
+    pub fn as_furnace_mut(&mut self) -> Option<&mut Furnace> {
+        match &mut self.data {
+            BlockEntityData::Furnace(furnace) => Some(furnace),
+            _ => None,
+        }
+    }
+
     pub fn as_storage(&self) -> Option<&StorageBlockEntity> {
         match &self.data {
             BlockEntityData::Storage(s) => Some(s),
-            BlockEntityData::Unmodelled(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_storage_mut(&mut self) -> Option<&mut StorageBlockEntity> {
         match &mut self.data {
             BlockEntityData::Storage(s) => Some(s),
-            BlockEntityData::Unmodelled(_) => None,
+            _ => None,
         }
     }
 }
 
 /// Extracts `"block_entities"` from a chunk's `extra` NBT compound on load,
-/// parsing chests, trapped chests and barrels into `StorageBlockEntity` and
-/// preserving all other block entities untouched.
+/// parsing storage and furnace block entities and preserving other entries.
 pub fn load_from_extra(extra: &mut Compound, out: &mut Vec<BlockEntity>) {
     let Some(Tag::List(list)) = extra.remove("block_entities") else {
         return;
@@ -159,10 +176,13 @@ pub fn load_from_extra(extra: &mut Compound, out: &mut Vec<BlockEntity>) {
         let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z)) else {
             continue;
         };
-        let kind = nbt.str("id").and_then(StorageKind::from_id);
-        let data = match kind {
-            Some(kind) => BlockEntityData::Storage(parse_storage(kind, *nbt)),
-            None => BlockEntityData::Unmodelled(nbt),
+        let id = nbt.str("id").unwrap_or_default();
+        let data = if let Some(kind) = StorageKind::from_id(id) {
+            BlockEntityData::Storage(parse_storage(kind, *nbt))
+        } else if let Some(kind) = FurnaceKind::from_id(id) {
+            BlockEntityData::Furnace(Box::new(Furnace::from_nbt(kind, *nbt)))
+        } else {
+            BlockEntityData::Unmodelled(nbt)
         };
         insert_sorted(out, BlockEntity { pos, data });
     }
@@ -174,29 +194,7 @@ fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
     for (key, tag) in nbt {
         match &*key {
             "id" | "x" | "y" | "z" | "keepPacked" => {}
-            "Items" => {
-                if let Tag::List(items) = tag {
-                    for entry in items {
-                        let Tag::Compound(item_nbt) = entry else {
-                            continue;
-                        };
-                        let Some(slot) =
-                            item_nbt.byte("Slot").and_then(|s| usize::try_from(s).ok())
-                        else {
-                            continue;
-                        };
-                        if slot >= STORAGE_SLOTS {
-                            continue;
-                        }
-                        match ItemStack::from_nbt(&item_nbt) {
-                            Ok(stack) => storage.items[slot] = stack,
-                            Err(err) => {
-                                warn!(slot, %err, "skipped unreadable item in block entity");
-                            }
-                        }
-                    }
-                }
-            }
+            "Items" => load_items(Some(tag), storage.items.as_mut()),
             _ => {
                 extra.insert(key, tag);
             }
@@ -208,40 +206,70 @@ fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
     storage
 }
 
+fn load_items(tag: Option<Tag>, slots: &mut [ItemStack]) {
+    let Some(Tag::List(items)) = tag else { return };
+    for entry in items {
+        let Tag::Compound(item_nbt) = entry else {
+            continue;
+        };
+        let Some(slot) = item_nbt.byte("Slot").and_then(|s| usize::try_from(s).ok()) else {
+            continue;
+        };
+        if let Some(target) = slots.get_mut(slot) {
+            match ItemStack::from_nbt(&item_nbt) {
+                Ok(stack) => *target = stack,
+                Err(err) => warn!(slot, %err, "skipped unreadable item in block entity"),
+            }
+        }
+    }
+}
+
+fn save_items(nbt: &mut Compound, slots: &[ItemStack]) {
+    let mut items = Vec::new();
+    for (slot, stack) in slots.iter().enumerate() {
+        if let Some(mut item) = stack.to_nbt(|ty| {
+            warn!(
+                component = ty.name(),
+                "omitted unsavable component in block entity"
+            );
+        }) {
+            item.insert("Slot", slot as i8);
+            items.push(Tag::compound(item));
+        }
+    }
+    if !items.is_empty() {
+        nbt.insert("Items", Tag::list(items));
+    }
+}
+
 /// Writes `block_entities` into a chunk's `extra` NBT compound under
 /// `"block_entities"`, in vanilla 26.3's exact format.
 pub fn save_into_extra(chunk_pos: ChunkPos, block_entities: &[BlockEntity], extra: &mut Compound) {
     let mut list = Vec::with_capacity(block_entities.len());
     for be in block_entities {
+        let pos = be.pos.world_pos(chunk_pos);
+        let base = |id: &'static str| {
+            Compound::new()
+                .with("id", id)
+                .with("x", pos.x)
+                .with("y", pos.y)
+                .with("z", pos.z)
+                .with("keepPacked", 0i8)
+        };
         let compound = match &be.data {
             BlockEntityData::Storage(storage) => {
-                let pos = be.pos.world_pos(chunk_pos);
-                let mut nbt = Compound::new()
-                    .with("id", storage.kind.id())
-                    .with("x", pos.x)
-                    .with("y", pos.y)
-                    .with("z", pos.z)
-                    .with("keepPacked", 0i8);
-                let mut items = Vec::new();
-                for (slot, stack) in storage.items.iter().enumerate() {
-                    if let Some(mut item_nbt) = stack.to_nbt(|ty| {
-                        warn!(
-                            component = ty.name(),
-                            "omitted unsavable component in block entity"
-                        );
-                    }) {
-                        item_nbt.insert("Slot", slot as i8);
-                        items.push(Tag::Compound(Box::new(item_nbt)));
-                    }
-                }
-                if !items.is_empty() {
-                    nbt.insert("Items", Tag::list(items));
-                }
+                let mut nbt = base(storage.kind.id());
+                save_items(&mut nbt, storage.items.as_slice());
                 if let Some(kept) = &storage.extra {
                     for (k, v) in kept.iter() {
                         nbt.insert(k, v.clone());
                     }
                 }
+                nbt
+            }
+            BlockEntityData::Furnace(furnace) => {
+                let mut nbt = base(furnace.kind.id());
+                furnace.write_nbt(&mut nbt);
                 nbt
             }
             BlockEntityData::Unmodelled(nbt) => (**nbt).clone(),
@@ -256,6 +284,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
     for be in block_entities {
         let type_id = match &be.data {
             BlockEntityData::Storage(s) => s.kind.network_type_id(),
+            BlockEntityData::Furnace(furnace) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(furnace.kind.id()))
+                .map(|id| id as i32),
             BlockEntityData::Unmodelled(nbt) => nbt.str("id").and_then(|id| {
                 StaticRegistry::get("minecraft:block_entity_type")
                     .and_then(|r| r.id_of(id))
@@ -314,6 +345,54 @@ mod tests {
         assert_eq!(size_of::<[ItemStack; STORAGE_SLOTS]>(), 432);
         // Sorted Vec entry stays compact (32 bytes inline).
         assert!(size_of::<BlockEntity>() <= 32);
+    }
+
+    #[test]
+    fn vanilla_blast_furnace_nbt_preserves_progress_items_and_pending_experience() {
+        let mut initial = Compound::new().with(
+            "block_entities",
+            Tag::list(vec![Tag::compound(
+                Compound::new()
+                    .with("id", "minecraft:blast_furnace")
+                    .with("x", 1)
+                    .with("y", 64)
+                    .with("z", 2)
+                    .with("keepPacked", 0i8)
+                    .with("cooking_time_spent", 99)
+                    .with("cooking_total_time", 100)
+                    .with("lit_time_remaining", 701)
+                    .with("lit_total_time", 800)
+                    .with("speed_multiplier", 2.0f32)
+                    .with(
+                        "RecipesUsed",
+                        Compound::new().with("minecraft:diamond_from_blasting_diamond_ore", 2),
+                    )
+                    .with(
+                        "Items",
+                        Tag::list(vec![Tag::compound(
+                            Compound::new()
+                                .with("Slot", 0i8)
+                                .with("id", "minecraft:diamond_ore")
+                                .with("count", 1),
+                        )]),
+                    )
+                    .with("CustomName", "Ore furnace"),
+            )]),
+        );
+        let saved = initial.clone();
+        let mut entries = Vec::new();
+        load_from_extra(&mut initial, &mut entries);
+        save_into_extra(ChunkPos { x: 0, z: 0 }, &entries, &mut initial);
+        assert_eq!(initial, saved);
+        let furnace = entries[0].as_furnace_mut().unwrap();
+        furnace.tick();
+        assert_eq!(
+            furnace.items[furnace::OUTPUT].item().name(),
+            "minecraft:diamond"
+        );
+        let mut rng = crate::rng::Rng::seeded(7);
+        assert_eq!(furnace.take_experience(&mut rng), vec![3]);
+        assert!(furnace.take_experience(&mut rng).is_empty());
     }
 
     #[test]

@@ -136,7 +136,12 @@ impl Game {
                 })
                 .map(|slot| (self.entities.item(slot).id, slot))
                 .collect();
-            let ids: HashSet<i32> = visible.iter().map(|&(id, _)| id).collect();
+            let orbs: Vec<_> = self.orbs.iter().filter(|orb| orb.visible(player)).collect();
+            let ids: HashSet<i32> = visible
+                .iter()
+                .map(|&(id, _)| id)
+                .chain(orbs.iter().map(|orb| orb.id()))
+                .collect();
             let player = &mut self.players[index];
             let gone: Vec<i32> = player
                 .tracking
@@ -154,6 +159,13 @@ impl Game {
                 if player.tracking.insert(id) {
                     for body in pairing(self.entities.item(slot), self.item_entity_type) {
                         player.send_bytes(body);
+                    }
+                }
+            }
+            for orb in orbs {
+                if player.tracking.insert(orb.id()) {
+                    for packet in orb.pairing(self.orb_entity_type) {
+                        player.send_bytes(packet);
                     }
                 }
             }
@@ -284,7 +296,12 @@ fn relative_move(sync: &SyncState, pos: [f64; 3]) -> Option<[i16; 3]> {
     Some(delta)
 }
 
-fn position_sync(entity_id: i32, position: [f64; 3], yaw: f32, on_ground: bool) -> Bytes {
+pub(super) fn position_sync(
+    entity_id: i32,
+    position: [f64; 3],
+    yaw: f32,
+    on_ground: bool,
+) -> Bytes {
     encode(&play::EntityPositionSync {
         entity_id,
         position,

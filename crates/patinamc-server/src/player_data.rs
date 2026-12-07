@@ -1,7 +1,7 @@
 //! What PatinaMC keeps of a player between sessions, in vanilla's player
 //! file (`patinamc_anvil::player`): position, rotation, game modes,
-//! abilities, health and hunger, the selected slot and the inventory. Everything else in the
-//! file is carried along untouched.
+//! abilities, health, hunger, experience, the selected slot and the inventory.
+//! Everything else in the file is carried along untouched.
 
 use patinamc_anvil::{
     PlayerData,
@@ -12,6 +12,7 @@ use patinamc_protocol::{item::ItemStack, nbt::Compound, packets::play::GameMode}
 use tracing::warn;
 
 use crate::{
+    experience::Experience,
     inventory::{Inventory, OFF_HAND},
     vitals::Vitals,
 };
@@ -50,6 +51,7 @@ pub struct Restored {
     pub game_mode: Option<GameMode>,
     pub previous_game_mode: Option<GameMode>,
     pub vitals: Vitals,
+    pub experience: Experience,
     pub selected: usize,
     pub items: Vec<(usize, ItemStack)>,
 }
@@ -96,6 +98,7 @@ pub fn restore(data: &PlayerData, name: &str) -> Restored {
         game_mode: data.game_mode().and_then(GameMode::from_id),
         previous_game_mode: data.previous_game_mode().and_then(GameMode::from_id),
         vitals: vitals(data.survival()),
+        experience: Experience::load(data),
         selected: data
             .selected_slot()
             .map_or(0, |slot| slot.clamp(0, 8) as usize),
@@ -111,6 +114,7 @@ pub struct Current<'a> {
     pub previous_game_mode: Option<GameMode>,
     pub flying: bool,
     pub vitals: &'a Vitals,
+    pub experience: Experience,
     pub inventory: &'a Inventory,
 }
 
@@ -118,6 +122,7 @@ pub struct Current<'a> {
 /// PatinaMC couldn't read stays saved while its slot is still empty.
 pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
     data.set_data_version(WORLD_VERSION);
+    current.experience.save(data);
     data.set_pos(current.position);
     data.set_rotation(current.rotation);
     data.set_dimension(OVERWORLD);
@@ -244,6 +249,7 @@ mod tests {
                 previous_game_mode: restored.previous_game_mode,
                 flying: restored.abilities.flying,
                 vitals: &restored.vitals,
+                experience: restored.experience,
                 inventory: &inventory,
             },
             "test",

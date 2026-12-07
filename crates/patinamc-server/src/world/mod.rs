@@ -60,7 +60,10 @@ use patinamc_protocol::{
 };
 use tracing::{error, info};
 
-use crate::config::{Config, LevelType};
+use crate::{
+    block_entity::{BlockEntityData, LocalPos, furnace::Tick as FurnaceTick},
+    config::{Config, LevelType},
+};
 
 /// Chunk positions hash with a rotate and a multiply: the light engine
 /// looks chunks up for every voxel it crosses a chunk border into.
@@ -116,6 +119,7 @@ pub struct TimeWeatherStep {
 
 pub struct World {
     dir: PathBuf,
+    furnace_tickers: Vec<BlockPos>,
     /// Requested but still waiting on IO, generation or lighting.
     loading: HashSet<ChunkPos>,
     /// Chunks that have come back from the IO thread, ever.
@@ -203,6 +207,7 @@ impl World {
         let thunder_level = if weather.thundering { 1.0 } else { 0.0 };
         Ok(Self {
             dir: dir.to_owned(),
+            furnace_tickers: Vec::new(),
             loading: HashSet::new(),
             arrived: 0,
             failed: HashSet::new(),
@@ -393,6 +398,13 @@ impl World {
             for loaded in replies.by_ref() {
                 let pos = match loaded {
                     io::Loaded::Chunk(pos, chunk) => {
+                        self.furnace_tickers.extend(
+                            chunk
+                                .block_entities
+                                .iter()
+                                .filter(|entry| entry.as_furnace().is_some())
+                                .map(|entry| entry.pos.world_pos(pos)),
+                        );
                         self.chunks.insert(pos, *chunk);
                         pos
                     }
@@ -505,11 +517,15 @@ impl World {
             .block_entity_mut(local)
     }
 
-    pub fn set_block_entity(&mut self, pos: BlockPos, data: crate::block_entity::BlockEntityData) {
+    pub fn set_block_entity(&mut self, pos: BlockPos, data: BlockEntityData) {
         let Some(local) = crate::block_entity::LocalPos::from_block(pos) else {
             return;
         };
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(pos)) {
+            if matches!(&data, BlockEntityData::Furnace(_)) && !self.furnace_tickers.contains(&pos)
+            {
+                self.furnace_tickers.push(pos);
+            }
             chunk.set_block_entity(local, data);
         }
     }
@@ -522,6 +538,28 @@ impl World {
         self.chunks
             .get_mut(&ChunkPos::of_block(pos))?
             .remove_block_entity(local)
+    }
+
+    /// Only loaded furnaces take part in the block entity tick.
+    pub fn tick_furnaces(&mut self) -> Vec<(BlockPos, FurnaceTick)> {
+        let mut effects = Vec::new();
+        let chunks = &mut self.chunks;
+        self.furnace_tickers.retain(|&pos| {
+            let Some(local) = LocalPos::from_block(pos) else {
+                return false;
+            };
+            let Some(chunk) = chunks.get_mut(&ChunkPos::of_block(pos)) else {
+                return false;
+            };
+            let Some(change) = chunk.tick_furnace(local) else {
+                return false;
+            };
+            if change.lit.is_some() || !change.remainder.is_empty() {
+                effects.push((pos, change));
+            }
+            true
+        });
+        effects
     }
 
     /// `light_update` packets for chunks whose light changed since the last
@@ -596,6 +634,8 @@ impl World {
                 });
             }
         }
+        self.furnace_tickers
+            .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
     }
 
     /// Saves every changed chunk and `level.dat`, as vanilla's autosave and

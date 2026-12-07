@@ -2,7 +2,7 @@
 
 A Minecraft Java Edition server written in Rust, built to use far less memory than vanilla and to be ready for ported mods.
 
-It targets Minecraft 26.3 and is early: you can join with your Microsoft account, walk around vanilla's terrain, see other players and their skins, and chat. Survival is under way: digging, drops, health and hunger work, you can craft in the inventory and at a crafting table, and chests and barrels hold items, but there are no mobs, furnaces or XP yet. The world is saved in vanilla's format. If you want a server to play on today, see [Other servers](#other-servers).
+It targets Minecraft 26.3 and is early: you can join with your Microsoft account, walk around vanilla's terrain, see other players and their skins, and chat. Survival is under way: digging, drops, health and hunger work, you can craft in the inventory and at a crafting table, chests and barrels hold items, and furnaces, blast furnaces and smokers cook items. Smelting and mining ores can award experience. Mobs are still missing. The world is saved in vanilla's format. If you want a server to play on today, see [Other servers](#other-servers).
 
 ## Running
 

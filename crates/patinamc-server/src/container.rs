@@ -1,4 +1,4 @@
-//! Open container screens (crafting table, chests, double chests and barrels).
+//! Open crafting, furnace and storage screens.
 //! Each open container holds its own `MenuSync` and cursor stack and borrows
 //! the player's inventory slots for the bottom 36 slots of the screen.
 
@@ -13,13 +13,16 @@ use patinamc_protocol::{
     item::ItemStack,
     packets::{
         block::BlockPos,
-        inventory::{ContainerClick, ContainerClose, OpenScreen},
+        inventory::{ContainerClick, ContainerClose, ContainerSetData, OpenScreen},
     },
 };
 
 use crate::{
     block::{DirectionExt, relative},
-    block_entity::{STORAGE_SLOTS, StorageKind},
+    block_entity::{
+        STORAGE_SLOTS, StorageKind,
+        furnace::{self, Furnace, FurnaceKind},
+    },
     crafting,
     inventory::{Inventory, Known, MAIN, MenuSlots, MenuSync, move_into},
     world::World,
@@ -32,15 +35,34 @@ const CRAFTING_HOTBAR: Range<usize> = 37..46;
 const CRAFTING_SLOTS: usize = 46;
 
 const PLAYER_SLOTS: usize = 36;
+const FURNACE_MAIN: Range<usize> = furnace::SLOTS..30;
+const FURNACE_HOTBAR: Range<usize> = 30..39;
 
-/// Read/write access to storage block entities, implemented by `World` and by
+mod furnace_slots;
+use furnace_slots::FurnaceView;
+
+/// Read/write access to container block entities, implemented by `World` and by
 /// in-memory maps in unit tests.
 pub trait BlockEntityStore {
+    fn furnace(&self, _pos: BlockPos) -> Option<&Furnace> {
+        None
+    }
+    fn furnace_mut(&mut self, _pos: BlockPos) -> Option<&mut Furnace> {
+        None
+    }
     fn storage_slot(&self, pos: BlockPos, index: usize) -> &ItemStack;
     fn set_storage_slot(&mut self, pos: BlockPos, index: usize, stack: ItemStack);
 }
 
 impl BlockEntityStore for World {
+    fn furnace(&self, pos: BlockPos) -> Option<&Furnace> {
+        self.block_entity(pos)?.as_furnace()
+    }
+
+    fn furnace_mut(&mut self, pos: BlockPos) -> Option<&mut Furnace> {
+        self.block_entity_mut(pos)?.as_furnace_mut()
+    }
+
     fn storage_slot(&self, pos: BlockPos, index: usize) -> &ItemStack {
         self.block_entity(pos)
             .and_then(|be| be.as_storage())
@@ -61,6 +83,11 @@ impl BlockEntityStore for World {
 
 /// What kind of container a player currently has open.
 pub enum ContainerKind {
+    Furnace {
+        pos: BlockPos,
+        kind: FurnaceKind,
+        properties: [i16; 4],
+    },
     CraftingTable {
         pos: BlockPos,
         result: ItemStack,
@@ -81,6 +108,35 @@ pub struct OpenContainer {
 }
 
 impl OpenContainer {
+    pub fn open_furnace(
+        container_id: i32,
+        pos: BlockPos,
+        furnace: &Furnace,
+        inventory: &Inventory,
+        store: &impl BlockEntityStore,
+        send: &mut impl FnMut(Bytes),
+    ) -> Self {
+        send(encode(&OpenScreen {
+            container_id,
+            menu_type: menu_type_id(furnace.kind.id()),
+            title: &furnace.title(),
+        }));
+        let mut container = Self {
+            sync: MenuSync::new(
+                container_id,
+                vec![Known::Stack(ItemStack::EMPTY); furnace::SLOTS + PLAYER_SLOTS],
+            ),
+            carried: ItemStack::EMPTY,
+            kind: ContainerKind::Furnace {
+                pos,
+                kind: furnace.kind,
+                properties: [0; 4],
+            },
+        };
+        container.send_all(inventory, store, send);
+        container
+    }
+
     pub fn open_crafting_table(
         container_id: i32,
         pos: BlockPos,
@@ -165,7 +221,7 @@ impl OpenContainer {
                 primary,
                 secondary,
             } => Some((kind, primary, secondary)),
-            ContainerKind::CraftingTable { .. } => None,
+            _ => None,
         }
     }
 
@@ -175,7 +231,28 @@ impl OpenContainer {
         store: &impl BlockEntityStore,
         send: &mut impl FnMut(Bytes),
     ) {
-        match &self.kind {
+        match &mut self.kind {
+            ContainerKind::Furnace {
+                pos, properties, ..
+            } => {
+                let view = StorageReadView {
+                    primary: *pos,
+                    secondary: None,
+                    store,
+                    inventory,
+                    primary_slots: furnace::SLOTS,
+                };
+                self.sync.send_all(&view, &self.carried, send);
+                if let Some(furnace) = store.furnace(*pos) {
+                    sync_furnace_data(
+                        self.sync.container_id,
+                        properties,
+                        furnace.properties(),
+                        true,
+                        send,
+                    );
+                }
+            }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let view = CraftingReadView {
                     result,
@@ -192,6 +269,7 @@ impl OpenContainer {
                     secondary: *secondary,
                     store,
                     inventory,
+                    primary_slots: STORAGE_SLOTS,
                 };
                 self.sync.send_all(&view, &self.carried, send);
             }
@@ -204,7 +282,28 @@ impl OpenContainer {
         store: &impl BlockEntityStore,
         send: &mut impl FnMut(Bytes),
     ) {
-        match &self.kind {
+        match &mut self.kind {
+            ContainerKind::Furnace {
+                pos, properties, ..
+            } => {
+                let view = StorageReadView {
+                    primary: *pos,
+                    secondary: None,
+                    store,
+                    inventory,
+                    primary_slots: furnace::SLOTS,
+                };
+                self.sync.send_changes(&view, &self.carried, send);
+                if let Some(furnace) = store.furnace(*pos) {
+                    sync_furnace_data(
+                        self.sync.container_id,
+                        properties,
+                        furnace.properties(),
+                        false,
+                        send,
+                    );
+                }
+            }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let view = CraftingReadView {
                     result,
@@ -221,6 +320,7 @@ impl OpenContainer {
                     secondary: *secondary,
                     store,
                     inventory,
+                    primary_slots: STORAGE_SLOTS,
                 };
                 self.sync.send_changes(&view, &self.carried, send);
             }
@@ -233,15 +333,31 @@ impl OpenContainer {
         store: &mut impl BlockEntityStore,
         click: &ContainerClick,
         send: &mut impl FnMut(Bytes),
-    ) -> bool {
+    ) -> (bool, Option<BlockPos>) {
         match &mut self.kind {
+            ContainerKind::Furnace { pos, kind, .. } => {
+                let Some(furnace) = store
+                    .furnace_mut(*pos)
+                    .filter(|furnace| furnace.kind == *kind)
+                else {
+                    return (false, None);
+                };
+                let before = furnace.items[furnace::OUTPUT].count();
+                let mut view = FurnaceView { furnace, inventory };
+                let handled = self.sync.click(&mut view, &mut self.carried, click, send);
+                let taken = view.furnace.items[furnace::OUTPUT].count() < before;
+                (handled, taken.then_some(*pos))
+            }
             ContainerKind::CraftingTable { result, grid, .. } => {
                 let mut view = CraftingView {
                     result,
                     grid,
                     inventory,
                 };
-                self.sync.click(&mut view, &mut self.carried, click, send)
+                (
+                    self.sync.click(&mut view, &mut self.carried, click, send),
+                    None,
+                )
             }
             ContainerKind::Storage {
                 primary, secondary, ..
@@ -252,7 +368,10 @@ impl OpenContainer {
                     store,
                     inventory,
                 };
-                self.sync.click(&mut view, &mut self.carried, click, send)
+                (
+                    self.sync.click(&mut view, &mut self.carried, click, send),
+                    None,
+                )
             }
         }
     }
@@ -263,16 +382,13 @@ impl OpenContainer {
     pub fn close(mut self, inventory: &mut Inventory, notify: bool, send: &mut impl FnMut(Bytes)) {
         let id = self.sync.container_id;
         inventory.add_or_throw(std::mem::take(&mut self.carried));
-        match &mut self.kind {
-            ContainerKind::CraftingTable { grid, .. } => {
-                for stack in grid.iter_mut() {
-                    let item = std::mem::take(stack);
-                    if !item.is_empty() {
-                        inventory.add_or_throw(item);
-                    }
+        if let ContainerKind::CraftingTable { grid, .. } = &mut self.kind {
+            for stack in grid.iter_mut() {
+                let item = std::mem::take(stack);
+                if !item.is_empty() {
+                    inventory.add_or_throw(item);
                 }
             }
-            ContainerKind::Storage { .. } => {}
         }
         if notify {
             send(encode(&ContainerClose(id)));
@@ -286,16 +402,13 @@ impl OpenContainer {
         if !carried.is_empty() {
             taken.push(carried);
         }
-        match &mut self.kind {
-            ContainerKind::CraftingTable { grid, .. } => {
-                for stack in grid.iter_mut() {
-                    let item = std::mem::take(stack);
-                    if !item.is_empty() {
-                        taken.push(item);
-                    }
+        if let ContainerKind::CraftingTable { grid, .. } = &mut self.kind {
+            for stack in grid.iter_mut() {
+                let item = std::mem::take(stack);
+                if !item.is_empty() {
+                    taken.push(item);
                 }
             }
-            ContainerKind::Storage { .. } => {}
         }
         taken
     }
@@ -307,6 +420,9 @@ impl OpenContainer {
         block_at: impl Fn(BlockPos) -> BlockState,
     ) -> bool {
         match &self.kind {
+            ContainerKind::Furnace { pos, kind, .. } => {
+                block_at(*pos).block().name() == kind.id() && within_reach(player_pos, *pos)
+            }
             ContainerKind::CraftingTable { pos, .. } => {
                 block_at(*pos).block().name() == "minecraft:crafting_table"
                     && within_reach(player_pos, *pos)
@@ -331,6 +447,25 @@ impl OpenContainer {
             }
         }
     }
+}
+
+fn sync_furnace_data(
+    container_id: i32,
+    known: &mut [i16; 4],
+    values: [i16; 4],
+    full: bool,
+    send: &mut impl FnMut(Bytes),
+) {
+    for (id, value) in values.into_iter().enumerate() {
+        if full || known[id] != value {
+            send(encode(&ContainerSetData {
+                container_id,
+                id: id as i16,
+                value,
+            }));
+        }
+    }
+    *known = values;
 }
 
 fn menu_type_id(name: &str) -> i32 {
@@ -575,6 +710,7 @@ impl MenuSlots for CraftingView<'_> {
 
 struct StorageReadView<'a, S: BlockEntityStore> {
     primary: BlockPos,
+    primary_slots: usize,
     secondary: Option<BlockPos>,
     store: &'a S,
     inventory: &'a Inventory,
@@ -582,11 +718,7 @@ struct StorageReadView<'a, S: BlockEntityStore> {
 
 impl<S: BlockEntityStore> StorageReadView<'_, S> {
     fn container_slots(&self) -> usize {
-        if self.secondary.is_some() {
-            STORAGE_SLOTS * 2
-        } else {
-            STORAGE_SLOTS
-        }
+        self.primary_slots + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
     }
 }
 
@@ -597,7 +729,13 @@ impl<S: BlockEntityStore> MenuSlots for StorageReadView<'_, S> {
 
     fn get(&self, slot: usize) -> &ItemStack {
         let n = self.container_slots();
-        if slot < STORAGE_SLOTS {
+        if slot < self.primary_slots {
+            if self.primary_slots == furnace::SLOTS {
+                return self
+                    .store
+                    .furnace(self.primary)
+                    .map_or(&ItemStack::EMPTY, |f| &f.items[slot]);
+            }
             self.store.storage_slot(self.primary, slot)
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");
@@ -768,6 +906,78 @@ mod tests {
     }
 
     #[test]
+    fn furnace_properties_and_shift_click_follow_vanilla() {
+        struct FurnaceStore(Furnace);
+        impl BlockEntityStore for FurnaceStore {
+            fn furnace(&self, _: BlockPos) -> Option<&Furnace> {
+                Some(&self.0)
+            }
+            fn furnace_mut(&mut self, _: BlockPos) -> Option<&mut Furnace> {
+                Some(&mut self.0)
+            }
+            fn storage_slot(&self, _: BlockPos, _: usize) -> &ItemStack {
+                &ItemStack::EMPTY
+            }
+            fn set_storage_slot(&mut self, _: BlockPos, _: usize, _: ItemStack) {}
+        }
+
+        let mut store = FurnaceStore(Furnace::new(FurnaceKind::BlastFurnace));
+        store.0.set_slot(furnace::FUEL, stack("coal", 1));
+        store.0.set_slot(furnace::INPUT, stack("raw_iron", 2));
+        store.0.tick();
+        let pos = BlockPos::new(2, 64, 1);
+        let mut inventory = Inventory::new();
+        let mut packets = Vec::new();
+        let mut menu =
+            OpenContainer::open_furnace(7, pos, &store.0, &inventory, &store, &mut |packet| {
+                packets.push(packet)
+            });
+        let data = packets
+            .iter()
+            .filter(|packet| packet[0] == clientbound::CONTAINER_SET_DATA as u8)
+            .map(|packet| &packet[1..])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            data,
+            [
+                &[7, 0, 0, 3, 32][..],
+                &[7, 0, 1, 3, 32],
+                &[7, 0, 2, 0, 1],
+                &[7, 0, 3, 0, 100],
+            ]
+        );
+
+        for _ in 1..200 {
+            store.0.tick();
+        }
+        assert_eq!(store.0.items[furnace::OUTPUT].count(), 2);
+        // Only one ingot fits. The other stays in the output slot.
+        for slot in 9..45 {
+            inventory.set_slot(slot, stack("dirt", 64));
+        }
+        inventory.set_slot(44, stack("iron_ingot", 63));
+        let take = make_click(7, menu.sync.state_id, ContainerInput::QuickMove, 2, 0);
+        assert_eq!(
+            menu.click(&mut inventory, &mut store, &take, &mut |_| {}),
+            (true, Some(pos))
+        );
+        assert_eq!(inventory.slot(44).count(), 64);
+        assert_eq!(store.0.items[furnace::OUTPUT].count(), 1);
+
+        // A normal inventory item cannot be swapped into either restricted slot.
+        for slot in [1, 2] {
+            let swap = make_click(7, menu.sync.state_id, ContainerInput::Swap, slot, 0);
+            assert_eq!(
+                menu.click(&mut inventory, &mut store, &swap, &mut |_| {}),
+                (true, None)
+            );
+        }
+        assert_eq!(inventory.slot(36).count(), 64);
+        assert!(store.0.items[furnace::FUEL].is_empty());
+        assert_eq!(store.0.items[furnace::OUTPUT].count(), 1);
+    }
+
+    #[test]
     fn crafting_table_shift_click_crafts_all_and_close_returns_grid() {
         let mut inv = Inventory::new();
         let store = TestStore::default();
@@ -786,7 +996,7 @@ mod tests {
             *result = crafting::evaluate_grid(3, 3, grid);
         }
         let click = make_click(1, table.sync.state_id, ContainerInput::QuickMove, 0, 0);
-        assert!(table.click(&mut inv, &mut store, &click, &mut |_| {}));
+        assert!(table.click(&mut inv, &mut store, &click, &mut |_| {}).0);
 
         assert_eq!(inv.slot(HOTBAR.end - 1).item().name(), "minecraft:stick");
         assert_eq!(inv.slot(HOTBAR.end - 1).count(), 8);

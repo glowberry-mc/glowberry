@@ -8,6 +8,7 @@ mod config;
 mod container;
 mod crafting;
 mod entity;
+mod experience;
 mod game;
 mod inventory;
 mod loot;

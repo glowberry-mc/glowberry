@@ -257,6 +257,13 @@ impl Chunk {
         block_entity::find_mut(&mut self.block_entities, pos)
     }
 
+    pub(super) fn tick_furnace(&mut self, pos: LocalPos) -> Option<block_entity::furnace::Tick> {
+        let furnace = block_entity::find_mut(&mut self.block_entities, pos)?.as_furnace_mut()?;
+        let change = furnace.tick();
+        self.dirty |= change.changed;
+        Some(change)
+    }
+
     pub fn set_block_entity(&mut self, pos: LocalPos, data: BlockEntityData) {
         block_entity::insert_sorted(&mut self.block_entities, BlockEntity { pos, data });
         self.dirty = true;

@@ -5,7 +5,13 @@ use patinamc_data::{BlockState, block, property::LEVEL};
 use patinamc_protocol::packets::block::{BlockPos, LevelEvent, Sound};
 
 use super::{DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
-use crate::world::{World, chunk::ChunkPos};
+use crate::{
+    block_entity::{
+        BlockEntityData,
+        furnace::{Furnace, FurnaceKind},
+    },
+    world::{World, chunk::ChunkPos},
+};
 
 /// What a block write does besides changing the block. Values match
 /// vanilla's, which decide what reaches neighbours.
@@ -76,7 +82,14 @@ impl Blocks for World {
     }
 
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
-        World::set_block(self, pos, state)
+        let old = World::set_block(self, pos, state)?;
+        if old.block() != state.block()
+            && state.block().data().block_entity_type().is_some()
+            && let Some(kind) = FurnaceKind::from_id(state.block().name())
+        {
+            self.set_block_entity(pos, BlockEntityData::Furnace(Box::new(Furnace::new(kind))));
+        }
+        Some(old)
     }
 }
 

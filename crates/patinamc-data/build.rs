@@ -64,7 +64,12 @@ fn main() {
     );
     properties::generate(&out_dir, &blocks, &static_registries);
     loot::generate(&out_dir, &data_root, &static_registries);
-    recipes::generate(&out_dir, &data_root, &static_registries);
+    recipes::generate(
+        &out_dir,
+        &data_root,
+        &data_dir.join("reports/minecraft/components/item"),
+        &static_registries,
+    );
 
     fs::write(out_dir.join("generated.rs"), out).unwrap();
 }
