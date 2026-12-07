@@ -303,7 +303,9 @@ fn sculk_vein_with_face(existing: BlockState, face: Direction) -> Option<BlockSt
             return None;
         }
         existing.with_str(face.name(), "true")
-    } else if is_air_or_source_water(existing) {
+    } else if existing == WATER
+        || (existing.data().fluid.is_empty() && existing.data().is_replaceable())
+    {
         let waterlogged = if existing == WATER { "true" } else { "false" };
         SCULK_VEIN
             .with_str(face.name(), "true")?
