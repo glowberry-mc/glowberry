@@ -372,6 +372,7 @@ fn is_small_plant(name: &str) -> bool {
             | "open_eyeblossom"
             | "closed_eyeblossom"
             | "short_grass"
+            | "wildflowers"
             | "fern"
             | "bush"
             | "red_shrub"

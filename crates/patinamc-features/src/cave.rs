@@ -171,7 +171,7 @@ impl Column {
 
     let top = add(pos, [0, 1, 0]);
     let above = get(level, top);
-    if !above.data().is_air() && above != WATER {
+    if !(above.data().is_replaceable() && above.data().fluid.is_empty() || above == WATER) {
         return false;
     }
     let waterlog = |state: BlockState, replaced: BlockState| {

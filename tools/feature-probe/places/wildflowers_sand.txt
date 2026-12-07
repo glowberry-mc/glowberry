@@ -1,0 +1,2 @@
+# The sand disk queues the flowers above its writes for the shape pass.
+bedrock,stone*124,grass_block / 0..0 0..0 : bedrock,stone*124,grass_block,wildflowers | 1 | 0 61 0 | minecraft:birch_forest | {"feature":"minecraft:disk_sand","placement":[]}

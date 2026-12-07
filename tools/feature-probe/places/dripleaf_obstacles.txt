@@ -1,0 +1,6 @@
+# The upper half can take the place of dry vegetation and snow. Flowing water blocks it.
+bedrock,stone*64,clay,air,vine | 0 | 0 2 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:small_dripleaf"}},"placement":[]}
+bedrock,stone*64,clay,air,short_grass | 0 | 0 2 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:small_dripleaf"}},"placement":[]}
+bedrock,stone*64,clay,air,snow | 0 | 0 2 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:small_dripleaf"}},"placement":[]}
+bedrock,stone*64,clay,air,water[level=1] | 0 | 0 2 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:small_dripleaf"}},"placement":[]}
+bedrock,stone*64,clay,air,stone | 0 | 0 2 0 | minecraft:lush_caves | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:small_dripleaf"}},"placement":[]}

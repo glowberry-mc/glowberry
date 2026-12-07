@@ -82,6 +82,8 @@ fn generation_refreshes_marked_plants_and_snow() {
             (3, 65, 9, block::SNOW, true),
             (4, 64, 9, block::PACKED_ICE, false),
             (4, 65, 9, block::SNOW, false),
+            (5, 62, 9, block::SAND, false),
+            (5, 63, 9, block::WILDFLOWERS, true),
         ] {
             chunk.set_block(x, y, z, state);
             if refresh {
@@ -107,6 +109,7 @@ fn generation_refreshes_marked_plants_and_snow() {
         assert_eq!(chunk.block(2, 64, 9), block::AIR);
         assert_eq!(chunk.block(3, 65, 9), block::AIR);
         assert_eq!(chunk.block(4, 65, 9), block::SNOW);
+        assert_eq!(chunk.block(5, 63, 9), block::AIR);
     });
 }
 
