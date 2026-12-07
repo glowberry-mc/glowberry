@@ -100,6 +100,22 @@ impl World {
                 && !supports_seagrass(level.block(relative(pos, Direction::Down)))
             {
                 state = block::WATER;
+            } else if before.block() == block::POINTED_DRIPSTONE.block()
+                && before.get_str("thickness") == Some("tip_merge")
+            {
+                // Decoration can leave one of the joined tips missing.
+                let up = before.get_str("vertical_direction") == Some("up");
+                let (towards_tip, opposite) = if up {
+                    (Direction::Up, "down")
+                } else {
+                    (Direction::Down, "up")
+                };
+                let tip = level.block(relative(pos, towards_tip));
+                if tip.block() != before.block()
+                    || tip.get_str("vertical_direction") != Some(opposite)
+                {
+                    state = before.with_str("thickness", "tip").unwrap();
+                }
             } else {
                 for direction in NEIGHBOUR_ORDER {
                     let neighbour = level.block(relative(pos, direction));

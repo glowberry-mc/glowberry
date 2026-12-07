@@ -84,6 +84,8 @@ fn generation_refreshes_marked_plants_and_snow() {
             (4, 65, 9, block::SNOW, false),
             (5, 62, 9, block::SAND, false),
             (5, 63, 9, block::WILDFLOWERS, true),
+            (6, 62, 9, block::GRAVEL, false),
+            (6, 63, 9, block::FIREFLY_BUSH, true),
         ] {
             chunk.set_block(x, y, z, state);
             if refresh {
@@ -110,6 +112,7 @@ fn generation_refreshes_marked_plants_and_snow() {
         assert_eq!(chunk.block(3, 65, 9), block::AIR);
         assert_eq!(chunk.block(4, 65, 9), block::SNOW);
         assert_eq!(chunk.block(5, 63, 9), block::AIR);
+        assert_eq!(chunk.block(6, 63, 9), block::AIR);
     });
 }
 
@@ -301,6 +304,35 @@ fn generated_water_looks_past_dry_dripstone_for_a_drop() {
         assert_eq!(
             world.block(BlockPos::new(699, 16, -707)),
             block::WATER.with(LEVEL, 1).unwrap()
+        );
+    });
+}
+
+#[test]
+fn generation_refreshes_an_unpaired_dripstone_tip() {
+    scratch_world("generation-dripstone-tip", |world| {
+        let at = super::ChunkPos { x: -47, z: 35 };
+        let chunk = world.chunks.entry(at).or_insert_with(super::Chunk::empty);
+        chunk.freeze_worldgen_heightmaps();
+        let merged =
+            state("pointed_dripstone[thickness=tip_merge,vertical_direction=up,waterlogged=true]");
+        chunk.set_block(6, 15, 13, block::DRIPSTONE_BLOCK);
+        chunk.set_block(6, 16, 13, merged);
+        chunk.set_block(6, 17, 13, block::WATER);
+        chunk.set_block(6, 18, 13, block::WATER);
+        chunk.set_block(6, 19, 13, block::GRAVEL);
+        let pos = BlockPos::new(-746, 16, 573);
+        chunk
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(crate::block_entity::LocalPos::from_block(pos).unwrap());
+
+        world.finish_generated_shapes(at);
+        assert_eq!(
+            world.block(pos),
+            merged.with_str("thickness", "tip").unwrap()
         );
     });
 }

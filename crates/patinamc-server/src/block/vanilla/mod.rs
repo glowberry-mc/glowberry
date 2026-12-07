@@ -375,6 +375,7 @@ fn is_small_plant(name: &str) -> bool {
             | "wildflowers"
             | "fern"
             | "bush"
+            | "firefly_bush"
             | "red_shrub"
     ) || name.ends_with("_sapling") && name != "mangrove_propagule"
 }
