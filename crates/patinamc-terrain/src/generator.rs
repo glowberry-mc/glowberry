@@ -1083,6 +1083,20 @@ mod tests {
                 assert_eq!(carving.aquifer.substance([91, y, -118], density), expected);
             }
         });
+
+        let generator = Generator::new(-7_698_004_251_479_945_323);
+        generator.generate_carved(&mut Scratch::default(), -34, 12, |_, carving| {
+            for (z, update) in [(203, true), (204, false)] {
+                assert_eq!(
+                    carving.aquifer.substance([-542, -54, z], 0.0),
+                    (Substance::Fluid, update)
+                );
+                assert_eq!(
+                    carving.aquifer.column(-542, z)(-54, 0.0),
+                    (Substance::Fluid, update)
+                );
+            }
+        });
     }
 
     /// What carvers are told, against `carving.txt`: the aquifer at density

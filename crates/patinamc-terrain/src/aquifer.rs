@@ -154,8 +154,8 @@ pub struct AquiferFunctions {
         ];
         let origin = self.index(base);
         match self.uniform(base, origin) {
-            Some(fluid) => self.without_pressure(fluid, y),
-            None => self.between_centres(p, density, origin),
+            Some(fluid) if !self.meets_lava_floor(y, fluid.at(y)) => (fluid.at(y), false),
+            _ => self.between_centres(p, density, origin),
         }
     }
 
@@ -180,8 +180,8 @@ pub struct AquiferFunctions {
                 uniform = self.uniform(base, origin);
             }
             match uniform {
-                Some(fluid) => self.without_pressure(fluid, y),
-                None => self.between_centres([x, y, z], density, origin),
+                Some(fluid) if !self.meets_lava_floor(y, fluid.at(y)) => (fluid.at(y), false),
+                _ => self.between_centres([x, y, z], density, origin),
             }
         }
     }
@@ -196,11 +196,7 @@ pub struct AquiferFunctions {
         }
     }
 
-    fn without_pressure(&self, fluid: Fluid, y: i32) -> (Substance, bool) {
-        let substance = fluid.at(y);
-        (substance, self.meets_lava_floor(y, substance))
-    }
-
+    /// The closest centres still decide whether water meets the lava.
     fn meets_lava_floor(&self, y: i32, substance: Substance) -> bool {
         y == LAVA_LEVEL.min(self.sea_level) && substance == Substance::Fluid
     }
@@ -243,7 +239,7 @@ pub struct AquiferFunctions {
         const UPDATE_DISTANCE: i32 = 44;
         if similar12 <= 0.0 {
             let update = d2 - d1 <= UPDATE_DISTANCE && first != self.fluid(c2);
-            return (substance, update || self.meets_lava_floor(y, substance));
+            return (substance, update);
         }
         // Water directly over the global lava does not get walled in by
         // another centre's pressure. The fluid update resolves the contact.
