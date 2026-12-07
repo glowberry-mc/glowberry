@@ -1,0 +1,84 @@
+# patinamc-structures
+
+Vanilla's overworld structures: where each one starts, the pieces it starts
+with, and the blocks, block entities and entities those pieces place.
+
+## What it covers
+
+| Structure | Start | Blocks |
+| --- | --- | --- |
+| Igloo | yes | yes, with the basement, its chest's loot table and seed, and the villager and zombie villager |
+| Swamp hut | yes | yes, with the witch and the black cat |
+| Desert pyramid, jungle temple | yes | no |
+| Shipwreck, beached shipwreck | yes | no |
+| Buried treasure | yes | no |
+| Ocean ruins | start chunk and main piece | no; the small ruins around a large one aren't worked out |
+| Everything else | no | no |
+
+A structure whose blocks aren't placed never starts in a world
+(`Structures::overworld`). Vanilla takes a saved start as built, so a start
+PatinaMC couldn't build would leave that structure out for good, even after
+vanilla opened the world. `Structures::with_unbuilt` works those starts out
+all the same, for checking them against vanilla.
+
+## How it works
+
+- **Starts are a pure function** of the world seed and the terrain's estimate
+  of the ground (`patinamc-terrain`'s `base_height` and biome source). Nothing
+  waits on chunks far away, and nothing is stored to find a start again: a
+  small cache saves working the same one out for each chunk near it.
+- **A piece is small.** A template piece is a template number, a rotation and
+  an origin; a built piece is the way it faces, its size and the few things
+  it must remember. They save as vanilla's own piece NBT, in the chunk the
+  structure starts in, so vanilla can carry on from a PatinaMC world.
+- **Pieces are placed chunk by chunk.** Each decorated chunk places the part
+  of every piece that falls inside it, with a random seeded from the chunk,
+  the structure and its step, before that step's features.
+- **Templates are static data.** The build script turns the data generator's
+  structure templates into tables of positions, block states and NBT in
+  rodata. None of it is on the heap.
+- **A jigsaw structure would be more pieces of the same kind**: a `Placed`
+  template with a pool and processors beside it. Nothing here assumes a
+  structure's pieces are known before its start is worked out.
+
+## Clean room
+
+
+- the data generator's JSON (`worldgen/structure`, `worldgen/structure_set`,
+  biome tags) and the template NBT files, which are data;
+- `tools/structure-probe`, our own Java, which calls Mojang's classes as a
+  black box and prints what they return: every start in an area with its
+  saved NBT, heights and biomes of the terrain's estimate, every block state
+  under each rotation and mirror, and every read, write and random draw of a
+  structure placed on a layered fake level;
+- real vanilla worlds, through `cargo xtask worlddiff --structures`, which
+  compares the saved starts, references and everything inside each shared
+  structure's boxes.
+
+Each rule in the code says which of those showed it. Names are our own, apart
+from registry ids and NBT keys.
+
+## Checking against vanilla
+
+```sh
+tools/structure-probe/run.sh rotations > /tmp/probe/rotations.txt
+tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces > /tmp/probe/starts/42.txt
+PATINAMC_STRUCTURE_PROBE=/tmp/probe cargo test --release -p patinamc-structures
+cargo xtask worlddiff --structures --seed 12345 --center 107,2 --radius 2
+```
+
+The tests skip without `PATINAMC_STRUCTURE_PROBE`. See
+[the probe's README](../../tools/structure-probe/README.md) for the dump
+formats and [World generation comparisons](../../docs/worlddiff.md) for the
+second.
+
+## Known gaps
+
+- A built piece joins its fences to their neighbours as it places them.
+  Vanilla does that when the chunk is finished, so a block a later feature
+  puts against a fence joins in vanilla and not here.
+- The witch, the cat, the villager and the zombie villager are saved as
+  vanilla saves them and stay encoded until PatinaMC has those mobs.
+- The weighted choice between a set's structures follows the data, but no
+  supported set has two structures that can start in the same biome, so
+  vanilla has never been seen to make the choice.

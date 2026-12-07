@@ -15,6 +15,7 @@ patinamc-features = { path = "crates/patinamc-features" }
 patinamc-light = { path = "crates/patinamc-light" }
 patinamc-nbt = { path = "crates/patinamc-nbt" }
 patinamc-protocol = { path = "crates/patinamc-protocol" }
+patinamc-structures = { path = "crates/patinamc-structures" }
 patinamc-terrain = { path = "crates/patinamc-terrain" }
 
 bytes = "1"

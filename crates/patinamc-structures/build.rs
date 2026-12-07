@@ -1,0 +1,335 @@
+//! Bakes the vanilla data structures need into static tables: every
+//! structure and structure set from the data generator's output, and the
+//! structure templates `cargo xtask datagen` took from the server jar.
+//! Nothing here is parsed or held on the heap at run time.
+
+use std::{
+    env,
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use patinamc_nbt::{Compound, Limits, Tag, read_gzip_file, to_disk_bytes};
+use serde_json::Value;
+
+/// The template folders this crate knows, and whether it places them yet.
+/// A folder that isn't placed is baked as sizes alone, which is all a start
+/// needs for its pieces' boxes, so the binary carries no blocks it never
+/// sets. Fossils belong to `patinamc-features`.
+const TEMPLATE_DIRS: [(&str, bool); 4] = [
+    ("igloo", true),
+    ("ruined_portal", false),
+    ("shipwreck", false),
+    ("underwater_ruin", false),
+];
+
+/// Vanilla's decoration steps, in order.
+const STEPS: [&str; 11] = [
+    "raw_generation",
+    "lakes",
+    "local_modifications",
+    "underground_structures",
+    "surface_structures",
+    "strongholds",
+    "underground_ores",
+    "underground_decoration",
+    "fluid_springs",
+    "vegetal_decoration",
+    "top_layer_modification",
+];
+
+fn main() {
+    let data_dir = env::var_os("PATINAMC_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"));
+    let version = data_dir.join("version.json");
+    println!("cargo:rerun-if-env-changed=PATINAMC_DATA_DIR");
+    println!("cargo:rerun-if-changed={}", version.display());
+    assert!(
+        version.exists(),
+        "no vanilla data at {}. Run `cargo xtask datagen` first.",
+        data_dir.display()
+    );
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let worldgen = data_dir.join("data/minecraft/worldgen");
+    let structures = collect(&worldgen.join("structure"));
+    let sets = collect(&worldgen.join("structure_set"));
+    fs::write(out_dir.join("sets.rs"), write_sets(&structures, &sets)).unwrap();
+    fs::write(out_dir.join("templates.rs"), write_templates(&data_dir)).unwrap();
+}
+
+/// Every JSON file directly under `dir` by namespaced id, in id order: the
+/// order vanilla's registry holds them in.
+fn collect(dir: &Path) -> Vec<(String, Value)> {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect();
+    entries.sort();
+    entries
+        .into_iter()
+        .map(|path| {
+            let stem = path.file_stem().unwrap().to_str().unwrap();
+            let json = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            (format!("minecraft:{stem}"), json)
+        })
+        .collect()
+}
+
+fn write_sets(structures: &[(String, Value)], sets: &[(String, Value)]) -> String {
+    let mut code = String::from("pub static STRUCTURES: &[Definition] = &[\n");
+    for (id, json) in structures {
+        let step = json["step"].as_str().expect("a decoration step");
+        let step = STEPS
+            .iter()
+            .position(|s| *s == step)
+            .unwrap_or_else(|| panic!("unknown step {step}"));
+        let biomes = match &json["biomes"] {
+            Value::String(tag) => format!(
+                "Biomes::Tag({:?})",
+                tag.strip_prefix('#').expect("a biome tag")
+            ),
+            Value::Array(list) => format!("Biomes::List(&{list:?})"),
+            other => panic!("unexpected biomes {other}"),
+        };
+        writeln!(
+            code,
+            "    Definition {{ id: {id:?}, step: {step}, biomes: {biomes}, kind: {} }},",
+            kind(json)
+        )
+        .unwrap();
+    }
+    code.push_str("];\n\npub static SETS: &[Set] = &[\n");
+    for (id, json) in sets {
+        let members: Vec<String> = json["structures"]
+            .as_array()
+            .expect("a set's structures")
+            .iter()
+            .map(|entry| {
+                let name = entry["structure"].as_str().expect("a structure id");
+                let index = structures
+                    .iter()
+                    .position(|(id, _)| id == name)
+                    .unwrap_or_else(|| panic!("no structure {name}"));
+                format!("({index}, {})", entry["weight"])
+            })
+            .collect();
+        writeln!(
+            code,
+            "    Set {{ id: {id:?}, spread: {}, structures: &[{}] }},",
+            spread(&json["placement"]),
+            members.join(", ")
+        )
+        .unwrap();
+    }
+    code.push_str("];\n");
+    code
+}
+
+/// A structure's kind and settings as a Rust expression. Kinds this crate
+/// doesn't build yet are `Unsupported`, and never start.
+fn kind(json: &Value) -> String {
+    let float = |key: &str| format!("{:?}", json[key].as_f64().expect("a number") as f32);
+    match json["type"].as_str().expect("a structure type") {
+        "minecraft:igloo" => "Kind::Igloo".into(),
+        "minecraft:swamp_hut" => "Kind::SwampHut".into(),
+        "minecraft:desert_pyramid" => "Kind::DesertPyramid".into(),
+        "minecraft:jungle_temple" => "Kind::JungleTemple".into(),
+        "minecraft:buried_treasure" => "Kind::BuriedTreasure".into(),
+        "minecraft:shipwreck" => format!("Kind::Shipwreck {{ beached: {} }}", json["is_beached"]),
+        "minecraft:ocean_ruin" => format!(
+            "Kind::OceanRuin {{ warm: {}, large: {}, cluster: {} }}",
+            json["biome_temp"] == "warm",
+            float("large_probability"),
+            float("cluster_probability")
+        ),
+        _ => "Kind::Unsupported".into(),
+    }
+}
+
+/// A random spread placement as a Rust expression, or `None` for the
+/// placements this crate doesn't work out yet.
+fn spread(json: &Value) -> String {
+    let plain = json["type"] == "minecraft:random_spread" && json.get("exclusion_zone").is_none();
+    let reduction = match json
+        .get("frequency_reduction_method")
+        .and_then(Value::as_str)
+    {
+        None => Some("Reduction::Default"),
+        Some("legacy_type_2") => Some("Reduction::Salted"),
+        Some(_) => None,
+    };
+    let (true, Some(reduction)) = (plain, reduction) else {
+        return "None".into();
+    };
+    let frequency = json.get("frequency").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+    // A reduction this crate hasn't checked against vanilla only matters
+    // when it can turn a start down.
+    if frequency < 1.0 && reduction == "Reduction::Default" {
+        return "None".into();
+    }
+    format!(
+        "Some(Spread {{ spacing: {}, separation: {}, salt: {}, triangular: {}, frequency: {frequency:?}, reduction: {reduction} }})",
+        json["spacing"],
+        json["separation"],
+        json["salt"],
+        json.get("spread_type")
+            .is_some_and(|kind| kind == "triangular"),
+    )
+}
+
+/// Emits each template as static tables: its palettes, its blocks in the
+/// file's order, and the save data and entities it carries as binary NBT.
+fn write_templates(data_dir: &Path) -> String {
+    let root = data_dir.join("data/minecraft/structure");
+    let blocks: Value =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("reports/blocks.json")).unwrap())
+            .unwrap();
+    let mut code = String::from("pub static TEMPLATES: &[(&str, Template)] = &[\n");
+    let mut files = Vec::new();
+    let mut placed_flags = Vec::new();
+    for (folder, placed) in TEMPLATE_DIRS {
+        let dir = root.join(folder);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        assert!(
+            dir.is_dir(),
+            "no structure templates at {}. Rerun `cargo xtask datagen`.",
+            dir.display()
+        );
+        let from = files.len();
+        collect_templates(&dir, &format!("{folder}/"), &mut files);
+        placed_flags.extend(std::iter::repeat_n(placed, files.len() - from));
+    }
+    let mut files: Vec<_> = files.into_iter().zip(placed_flags).collect();
+    // Sorted by id, so a lookup at run time is a binary search.
+    files.sort();
+    for ((id, path), placed) in files {
+        let (_, root) = read_gzip_file(&path, Limits::unlimited())
+            .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
+        let root = root.into_compound().expect("a template is a compound");
+        write_template(&mut code, &id, &root, &blocks, placed);
+    }
+    code.push_str("];\n");
+    code
+}
+
+fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, placed: bool) {
+    let bytes = |tag: &Compound, key: &str| -> [u8; 3] {
+        let mut list = tag.int_list(key).expect("a list of integers");
+        std::array::from_fn(|_| {
+            let value = list.next().expect("three integers");
+            u8::try_from(value).expect("a template fits in a byte")
+        })
+    };
+    if !placed {
+        writeln!(
+            code,
+            "    ({id:?}, Template {{ size: {:?}, palettes: &[], blocks: &[], data: &[], entities: &[] }}),",
+            bytes(root, "size"),
+        )
+        .unwrap();
+        return;
+    }
+    let palette = |entries: &mut dyn Iterator<Item = &Compound>| -> String {
+        let states: Vec<String> = entries
+            .map(|entry| format!("BlockState({})", state_id(blocks, entry)))
+            .collect();
+        format!("&[{}]", states.join(", "))
+    };
+    // A template holds one palette, or several of the same length to pick from.
+    let palettes: Vec<String> = match root.list("palettes") {
+        Some(lists) => lists
+            .iter()
+            .map(|list| {
+                let entries = list.as_list().expect("a palette is a list");
+                palette(&mut entries.iter().map(|e| e.as_compound().expect("a state")))
+            })
+            .collect(),
+        None => vec![palette(
+            &mut root.compound_list("palette").expect("a template's palette"),
+        )],
+    };
+    writeln!(
+        code,
+        "    ({id:?}, Template {{ size: {:?}, palettes: &[{}], blocks: &[",
+        bytes(root, "size"),
+        palettes.join(", ")
+    )
+    .unwrap();
+    let mut data = Vec::new();
+    for (index, block) in root
+        .compound_list("blocks")
+        .expect("a block list")
+        .enumerate()
+    {
+        let state = block.int("state").expect("a palette index");
+        writeln!(code, "        ({:?}, {state}),", bytes(block, "pos")).unwrap();
+        if let Some(nbt) = block.compound("nbt") {
+            data.push(format!("({index}, {})", literal(nbt)));
+        }
+    }
+    writeln!(code, "    ], data: &[{}], entities: &[", data.join(", ")).unwrap();
+    for entity in root.compound_list("entities").into_iter().flatten() {
+        let pos: Vec<f64> = entity.double_list("pos").expect("a position").collect();
+        let block: Vec<i32> = entity.int_list("blockPos").expect("a block").collect();
+        let nbt = entity.compound("nbt").expect("an entity's data");
+        writeln!(code, "        ({pos:?}, {block:?}, {}),", literal(nbt)).unwrap();
+    }
+    code.push_str("    ] }),\n");
+}
+
+/// A compound as a byte string literal of unnamed binary NBT.
+fn literal(compound: &Compound) -> String {
+    let bytes = to_disk_bytes("", &Tag::compound(compound.clone())).expect("writable NBT");
+    let mut out = String::with_capacity(bytes.len() * 4 + 3);
+    out.push_str("b\"");
+    for byte in bytes {
+        write!(out, "\\x{byte:02x}").unwrap();
+    }
+    out.push('"');
+    out
+}
+
+/// The id of the block state a template's palette entry names, from the data
+/// generator's block report.
+fn state_id(blocks: &Value, entry: &Compound) -> u64 {
+    let name = entry
+        .str("Name")
+        .or_else(|| entry.str("id"))
+        .expect("a palette entry names a block");
+    let wanted = entry
+        .compound("Properties")
+        .or_else(|| entry.compound("properties"));
+    blocks[name]["states"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no block {name}"))
+        .iter()
+        .find(|state| {
+            wanted.is_none_or(|wanted| {
+                wanted
+                    .iter()
+                    .all(|(key, value)| state["properties"][key].as_str() == value.as_str())
+            })
+        })
+        .and_then(|state| state["id"].as_u64())
+        .unwrap_or_else(|| panic!("no state of {name} matches {wanted:?}"))
+}
+
+/// Lists every template under `dir` with its namespaced id, in id order.
+fn collect_templates(dir: &Path, prefix: &str, into: &mut Vec<(String, PathBuf)>) {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        if path.is_dir() {
+            collect_templates(&path, &format!("{prefix}{stem}/"), into);
+        } else if path.extension().is_some_and(|e| e == "nbt") {
+            into.push((format!("minecraft:{prefix}{stem}"), path));
+        }
+    }
+}

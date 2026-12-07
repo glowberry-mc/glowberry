@@ -1,0 +1,401 @@
+//! A structure's start: the pieces it is made of, each with the box it
+//! fills, as worked out before any of it is placed.
+//!
+//! A start is small: a structure index, a chunk and a short list of pieces
+//! that name static templates. It is saved as vanilla saves it, in the
+//! `structures.starts` of the chunk it starts in, so either server can go
+//! on with a world the other began. The key names and piece ids here are
+//! the ones `tools/structure-probe starts` printed.
+
+use patinamc_features::random::FeatureRandom;
+use patinamc_nbt::{Compound, Tag};
+
+use crate::{
+    World,
+    definition::STRUCTURES,
+    pieces,
+    template::{self, TemplateId},
+    transform::Rotation,
+};
+
+/// A box of blocks, both corners included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+}
+
+impl Bounds {
+    /// The box holding both corners, in any order.
+    pub fn spanning(a: [i32; 3], b: [i32; 3]) -> Self {
+        Self {
+            min: std::array::from_fn(|i| a[i].min(b[i])),
+            max: std::array::from_fn(|i| a[i].max(b[i])),
+        }
+    }
+
+    /// A chunk's whole column.
+    pub fn of_chunk((x, z): (i32, i32)) -> Self {
+        Self {
+            min: [x * 16, i32::MIN, z * 16],
+            max: [x * 16 + 15, i32::MAX, z * 16 + 15],
+        }
+    }
+
+    pub fn touches(&self, other: &Self) -> bool {
+        (0..3).all(|i| self.min[i] <= other.max[i] && other.min[i] <= self.max[i])
+    }
+
+    pub fn contains(&self, pos: [i32; 3]) -> bool {
+        (0..3).all(|i| self.min[i] <= pos[i] && pos[i] <= self.max[i])
+    }
+
+    pub fn raised(mut self, by: i32) -> Self {
+        self.min[1] += by;
+        self.max[1] += by;
+        self
+    }
+
+    pub fn moved(self, by: [i32; 3]) -> Self {
+        Self {
+            min: std::array::from_fn(|i| self.min[i] + by[i]),
+            max: std::array::from_fn(|i| self.max[i] + by[i]),
+        }
+    }
+
+    pub fn joined(self, other: Self) -> Self {
+        Self {
+            min: std::array::from_fn(|i| self.min[i].min(other.min[i])),
+            max: std::array::from_fn(|i| self.max[i].max(other.max[i])),
+        }
+    }
+
+    pub fn size(&self) -> [i32; 3] {
+        std::array::from_fn(|i| self.max[i] - self.min[i] + 1)
+    }
+
+    fn nbt(&self) -> Tag {
+        Tag::int_array(vec![
+            self.min[0],
+            self.min[1],
+            self.min[2],
+            self.max[0],
+            self.max[1],
+            self.max[2],
+        ])
+    }
+
+    fn from_nbt(tag: &Compound) -> Option<Self> {
+        let &[x1, y1, z1, x2, y2, z2] = tag.get("BB")?.as_int_array()? else {
+            return None;
+        };
+        Some(Self {
+            min: [x1, y1, z1],
+            max: [x2, y2, z2],
+        })
+    }
+}
+
+/// The way a built piece faces, numbered as the saved `O`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facing {
+    South,
+    West,
+    North,
+    East,
+}
+
+impl Facing {
+    /// The order a start draws one in.
+    pub const DRAWN: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
+
+    fn from_saved(number: i32) -> Option<Self> {
+        [Self::South, Self::West, Self::North, Self::East]
+            .get(usize::try_from(number).ok()?)
+            .copied()
+    }
+
+    /// Whether the piece's width runs along z rather than x.
+    pub fn sideways(self) -> bool {
+        matches!(self, Self::West | Self::East)
+    }
+}
+
+/// A placed template: which one, turned how, with its first block where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub template: TemplateId,
+    pub rotation: Rotation,
+    pub origin: [i32; 3],
+}
+
+/// One part of a structure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub bounds: Bounds,
+    pub kind: PieceKind,
+}
+
+/// What a piece is and what it has to remember between the chunks it is
+/// placed in. A jigsaw piece would be one more of these.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PieceKind {
+    Igloo(Placed),
+    Shipwreck {
+        placed: Placed,
+        beached: bool,
+        /// Whether placement has already moved it to the ground.
+        settled: bool,
+    },
+    OceanRuin {
+        placed: Placed,
+        warm: bool,
+        large: bool,
+        /// The share of its blocks that survive.
+        integrity: f32,
+    },
+    SwampHut {
+        built: Built,
+        witch: bool,
+        cat: bool,
+    },
+    DesertPyramid {
+        built: Built,
+        chests: [bool; 4],
+    },
+    JungleTemple {
+        built: Built,
+        main_chest: bool,
+        hidden_chest: bool,
+        traps: [bool; 2],
+    },
+    BuriedTreasure,
+}
+
+/// What every piece built block by block keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Built {
+    pub facing: Facing,
+    /// Width, height and depth before facing turns them.
+    pub size: [i32; 3],
+    /// The ground level it settled on, once a chunk of it has been placed.
+    pub ground: Option<i32>,
+}
+
+impl Built {
+    fn write(&self, tag: Compound) -> Compound {
+        tag.with("O", self.facing as i32)
+            .with("Width", self.size[0])
+            .with("Height", self.size[1])
+            .with("Depth", self.size[2])
+            .with("HPos", self.ground.unwrap_or(-1))
+    }
+
+    fn read(tag: &Compound) -> Option<Self> {
+        Some(Self {
+            facing: Facing::from_saved(tag.int("O")?)?,
+            size: [tag.int("Width")?, tag.int("Height")?, tag.int("Depth")?],
+            ground: Some(tag.int("HPos")?).filter(|&ground| ground != -1),
+        })
+    }
+}
+
+impl Placed {
+    fn write(&self, tag: Compound) -> Compound {
+        tag.with("O", Facing::North as i32)
+            .with("Template", self.template.name())
+            .with("Rot", self.rotation.name())
+            .with("TPX", self.origin[0])
+            .with("TPY", self.origin[1])
+            .with("TPZ", self.origin[2])
+    }
+
+    fn read(tag: &Compound) -> Option<Self> {
+        Some(Self {
+            template: template::find(tag.str("Template")?)?,
+            rotation: Rotation::from_name(tag.str("Rot")?)?,
+            origin: [tag.int("TPX")?, tag.int("TPY")?, tag.int("TPZ")?],
+        })
+    }
+}
+
+impl Piece {
+    /// The piece as vanilla saves it.
+    pub fn nbt(&self) -> Compound {
+        let tag = Compound::new()
+            .with("BB", self.bounds.nbt())
+            .with("GD", 0i32);
+        match &self.kind {
+            PieceKind::Igloo(placed) => placed.write(tag).with("id", "minecraft:iglu"),
+            PieceKind::Shipwreck {
+                placed,
+                beached,
+                settled,
+            } => placed
+                .write(tag)
+                .with("isBeached", *beached)
+                .with("height_adjusted", *settled)
+                .with("id", "minecraft:shipwreck"),
+            PieceKind::OceanRuin {
+                placed,
+                warm,
+                large,
+                integrity,
+            } => placed
+                .write(tag)
+                .with("BiomeType", if *warm { "WARM" } else { "COLD" })
+                .with("IsLarge", *large)
+                .with("Integrity", *integrity)
+                .with("id", "minecraft:orp"),
+            PieceKind::SwampHut { built, witch, cat } => built
+                .write(tag)
+                .with("Witch", *witch)
+                .with("Cat", *cat)
+                .with("id", "minecraft:tesh"),
+            PieceKind::DesertPyramid { built, chests } => {
+                let mut tag = built.write(tag).with("id", "minecraft:tedp");
+                for (index, placed) in chests.iter().enumerate() {
+                    tag.insert(format!("hasPlacedChest{index}"), *placed);
+                }
+                tag
+            }
+            PieceKind::JungleTemple {
+                built,
+                main_chest,
+                hidden_chest,
+                traps,
+            } => built
+                .write(tag)
+                .with("placedMainChest", *main_chest)
+                .with("placedHiddenChest", *hidden_chest)
+                .with("placedTrap1", traps[0])
+                .with("placedTrap2", traps[1])
+                .with("id", "minecraft:tejp"),
+            PieceKind::BuriedTreasure => tag.with("O", -1i32).with("id", "minecraft:btp"),
+        }
+    }
+
+    /// Reads a saved piece back, or `None` for one this crate doesn't build.
+    pub fn from_nbt(tag: &Compound) -> Option<Self> {
+        let bounds = Bounds::from_nbt(tag)?;
+        let flag = |key: &str| tag.bool(key);
+        let kind = match tag.str("id")? {
+            "minecraft:iglu" => PieceKind::Igloo(Placed::read(tag)?),
+            "minecraft:shipwreck" => PieceKind::Shipwreck {
+                placed: Placed::read(tag)?,
+                beached: flag("isBeached")?,
+                settled: flag("height_adjusted")?,
+            },
+            "minecraft:orp" => PieceKind::OceanRuin {
+                placed: Placed::read(tag)?,
+                warm: tag.str("BiomeType")? == "WARM",
+                large: flag("IsLarge")?,
+                integrity: tag.float("Integrity")?,
+            },
+            "minecraft:tesh" => PieceKind::SwampHut {
+                built: Built::read(tag)?,
+                witch: flag("Witch")?,
+                cat: flag("Cat")?,
+            },
+            "minecraft:tedp" => PieceKind::DesertPyramid {
+                built: Built::read(tag)?,
+                chests: [
+                    flag("hasPlacedChest0")?,
+                    flag("hasPlacedChest1")?,
+                    flag("hasPlacedChest2")?,
+                    flag("hasPlacedChest3")?,
+                ],
+            },
+            "minecraft:tejp" => PieceKind::JungleTemple {
+                built: Built::read(tag)?,
+                main_chest: flag("placedMainChest")?,
+                hidden_chest: flag("placedHiddenChest")?,
+                traps: [flag("placedTrap1")?, flag("placedTrap2")?],
+            },
+            "minecraft:btp" => PieceKind::BuriedTreasure,
+            _ => return None,
+        };
+        Some(Self { bounds, kind })
+    }
+}
+
+/// A structure that begins in one chunk, with all its pieces.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Start {
+    /// An index into [`STRUCTURES`].
+    pub structure: u16,
+    pub chunk: (i32, i32),
+    pub pieces: Vec<Piece>,
+}
+
+impl Start {
+    pub fn id(&self) -> &'static str {
+        STRUCTURES[usize::from(self.structure)].id
+    }
+
+    /// The decoration step its pieces are placed in.
+    pub fn step(&self) -> usize {
+        STRUCTURES[usize::from(self.structure)].step
+    }
+
+    /// Where the structure comes among those of its step, which seeds its
+    /// placement in a chunk.
+    pub fn order(&self) -> usize {
+        STRUCTURES[..usize::from(self.structure)]
+            .iter()
+            .filter(|other| other.step == self.step())
+            .count()
+    }
+
+    /// The box around every piece. A start always has a piece.
+    pub fn bounds(&self) -> Bounds {
+        self.pieces
+            .iter()
+            .map(|piece| piece.bounds)
+            .reduce(Bounds::joined)
+            .expect("a start has pieces")
+    }
+
+    /// Places every piece that reaches into `clip`, the chunk being
+    /// decorated, in order and from one random, as vanilla does.
+    pub fn place(&mut self, world: &mut impl World, random: &mut FeatureRandom, clip: &Bounds) {
+        for piece in &mut self.pieces {
+            if piece.bounds.touches(clip) {
+                pieces::place(piece, world, random, clip);
+            }
+        }
+    }
+
+    /// The start as vanilla saves it under its structure's id.
+    pub fn nbt(&self) -> Compound {
+        let children: Vec<Tag> = self
+            .pieces
+            .iter()
+            .map(|piece| Tag::compound(piece.nbt()))
+            .collect();
+        Compound::new()
+            .with("id", self.id())
+            .with("ChunkX", self.chunk.0)
+            .with("ChunkZ", self.chunk.1)
+            .with("references", 0i32)
+            .with("Children", Tag::list(children))
+    }
+
+    /// Reads a saved start back, or `None` if this crate can't place it:
+    /// an unknown structure, or any piece it doesn't build.
+    pub fn from_nbt(tag: &Compound) -> Option<Self> {
+        let id = tag.str("id")?;
+        let structure = STRUCTURES.iter().position(|entry| entry.id == id)?;
+        let pieces: Option<Vec<Piece>> = tag
+            .list("Children")?
+            .iter()
+            .map(|piece| Piece::from_nbt(piece.as_compound()?))
+            .collect();
+        let pieces = pieces.filter(|pieces| !pieces.is_empty())?;
+        Some(Self {
+            structure: structure as u16,
+            chunk: (tag.int("ChunkX")?, tag.int("ChunkZ")?),
+            pieces,
+        })
+    }
+}

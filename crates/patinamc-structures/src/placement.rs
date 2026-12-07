@@ -1,0 +1,298 @@
+//! Where structures start: which chunks, and which structure of a set.
+//!
+//! Everything here was fitted to `tools/structure-probe starts` dumps of
+//! several seeds, 512 chunks square each:
+//!
+//! - A random spread set cuts the world into squares of `spacing` chunks
+//!   and puts one possible start in each, seeded from the square, the world
+//!   seed and the set's salt.
+//! - Buried treasure has a square per chunk and keeps one start in a
+//!   hundred, on a roll seeded from the chunk and a fixed salt.
+//! - A structure then starts if the biome at its own reference point is in
+//!   its biome tag, and if its own checks on the ground pass.
+//!
+//! A start is a pure function of the world seed and the terrain's estimate,
+//! so nothing is stored to find it again: a small cache saves working the
+//! same one out for every chunk near it.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use patinamc_features::{decoration::Heightmap, random::CarverRandom};
+
+use crate::{
+    definition::{Biomes, Kind, Reduction, SETS, STRUCTURES, Set, Spread},
+    pieces,
+    start::{Bounds, Start},
+};
+
+/// What a start may ask about ground that hasn't been generated yet.
+pub trait Terrain {
+    /// One above the highest block the terrain's estimate of a column has
+    /// for a worldgen heightmap.
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32;
+    /// The biome source's biome for a 4 by 4 by 4 cell, as a network id.
+    fn biome(&self, cell: [i32; 3]) -> u16;
+    fn sea_level(&self) -> i32;
+}
+
+/// How many cached starts to keep before starting again: a few hundred
+/// kilobytes at most.
+const CACHE: usize = 2048;
+
+/// Vanilla keeps a structure's pieces within this many chunks of its start.
+const REACH: i32 = 8;
+
+type Cache = HashMap<(u16, i32, i32), Option<Arc<Start>>>;
+
+/// The overworld's structures for one world seed.
+pub struct Structures {
+    seed: i64,
+    /// For each of [`STRUCTURES`], the sorted biome ids it may start in.
+    biomes: Vec<Vec<u16>>,
+    /// Indices into [`SETS`] of the sets with something this crate builds.
+    sets: Vec<u16>,
+    /// Whether structures start whose pieces place nothing yet.
+    unbuilt: bool,
+    cache: Mutex<Cache>,
+}
+
+impl Structures {
+    /// The structures this crate places block for block. A world never
+    /// gets a start it can't build: vanilla would take the saved start as
+    /// done and leave the structure out for good.
+    pub fn overworld(seed: i64) -> Self {
+        Self::new(seed, false)
+    }
+
+    /// Every structure whose start is worked out, placed or not, for
+    /// checking starts against vanilla.
+    pub fn with_unbuilt(seed: i64) -> Self {
+        Self::new(seed, true)
+    }
+
+    fn new(seed: i64, unbuilt: bool) -> Self {
+        let biomes = STRUCTURES
+            .iter()
+            .map(|structure| match (&structure.kind, &structure.biomes) {
+                (Kind::Unsupported, _) => Vec::new(),
+                (_, Biomes::Tag(tag)) => patinamc_data::tag("minecraft:worldgen/biome", tag)
+                    .unwrap_or_else(|| panic!("no biome tag {tag}"))
+                    .iter()
+                    .map(|&id| id as u16)
+                    .collect(),
+                (_, Biomes::List(_)) => panic!("{} lists its biomes", structure.id),
+            })
+            .collect();
+        let sets = (0..SETS.len())
+            .filter(|&index| {
+                let set = &SETS[index];
+                set.spread.is_some()
+                    && set.structures.iter().any(|&(structure, _)| {
+                        let kind = &STRUCTURES[usize::from(structure)].kind;
+                        *kind != Kind::Unsupported && (unbuilt || kind.is_placed())
+                    })
+            })
+            .map(|index| index as u16)
+            .collect();
+        Self {
+            seed,
+            biomes,
+            sets,
+            unbuilt,
+            cache: Mutex::default(),
+        }
+    }
+
+    /// Drops every set none of whose structures `keep` wants by id, so a
+    /// check of a few structures doesn't work out the rest.
+    pub fn keeping(mut self, keep: impl Fn(&str) -> bool) -> Self {
+        self.sets.retain(|&set| {
+            SETS[usize::from(set)]
+                .structures
+                .iter()
+                .any(|&(structure, _)| keep(STRUCTURES[usize::from(structure)].id))
+        });
+        self
+    }
+
+    /// The chunk `set` may start a structure in, within the grid square
+    /// holding `chunk`.
+    fn candidate(&self, spread: &Spread, chunk: (i32, i32)) -> (i32, i32) {
+        let square = (
+            chunk.0.div_euclid(spread.spacing),
+            chunk.1.div_euclid(spread.spacing),
+        );
+        let mut random = CarverRandom::new(
+            i64::from(square.0)
+                .wrapping_mul(341_873_128_712)
+                .wrapping_add(i64::from(square.1).wrapping_mul(132_897_987_541))
+                .wrapping_add(self.seed)
+                .wrapping_add(i64::from(spread.salt)),
+        );
+        let range = spread.spacing - spread.separation;
+        let mut offset = || {
+            if spread.triangular {
+                (random.below(range) + random.below(range)) / 2
+            } else {
+                random.below(range)
+            }
+        };
+        let (x, z) = (offset(), offset());
+        (square.0 * spread.spacing + x, square.1 * spread.spacing + z)
+    }
+
+    /// Whether `chunk` is one a set may start in.
+    fn is_candidate(&self, spread: &Spread, chunk: (i32, i32)) -> bool {
+        if self.candidate(spread, chunk) != chunk {
+            return false;
+        }
+        match spread.reduction {
+            Reduction::Default => true,
+            Reduction::Salted => {
+                let mut random = CarverRandom::new(
+                    i64::from(chunk.0)
+                        .wrapping_mul(341_873_128_712)
+                        .wrapping_add(i64::from(chunk.1).wrapping_mul(132_897_987_541))
+                        .wrapping_add(self.seed)
+                        .wrapping_add(10_387_320),
+                );
+                random.next_f32() < spread.frequency
+            }
+        }
+    }
+
+    /// The structure of `set` that starts in `chunk`, if one does.
+    fn start_of(
+        &self,
+        terrain: &impl Terrain,
+        set_index: u16,
+        chunk: (i32, i32),
+    ) -> Option<Arc<Start>> {
+        let set = &SETS[usize::from(set_index)];
+        let spread = set.spread.as_ref()?;
+        if !self.is_candidate(spread, chunk) {
+            return None;
+        }
+        let key = (set_index, chunk.0, chunk.1);
+        if let Some(known) = self.cache.lock().expect("no panics hold it").get(&key) {
+            return known.clone();
+        }
+        // An unbuilt structure still takes its square, as it does in
+        // vanilla: no other member of the set starts in its place.
+        let start = self
+            .choose(terrain, set, chunk)
+            .filter(|start| {
+                self.unbuilt || STRUCTURES[usize::from(start.structure)].kind.is_placed()
+            })
+            .map(Arc::new);
+        let mut cache = self.cache.lock().expect("no panics hold it");
+        if cache.len() >= CACHE {
+            cache.clear();
+        }
+        cache.insert(key, start.clone());
+        start
+    }
+
+    /// Tries a set's structures until one starts: the only one, or by
+    /// weighted draws without replacement.
+    fn choose(&self, terrain: &impl Terrain, set: &Set, chunk: (i32, i32)) -> Option<Start> {
+        if let [(structure, _)] = set.structures {
+            return self.begin(terrain, *structure, chunk);
+        }
+        let mut random = CarverRandom::default();
+        random.chunk_seed(self.seed, chunk.0, chunk.1);
+        let mut left: Vec<(u16, i32)> = set.structures.to_vec();
+        while !left.is_empty() {
+            let total: i32 = left.iter().map(|&(_, weight)| weight).sum();
+            let mut roll = random.below(total);
+            let index = left
+                .iter()
+                .position(|&(_, weight)| {
+                    roll -= weight;
+                    roll < 0
+                })
+                .expect("the roll is below the total");
+            let (structure, _) = left.remove(index);
+            if let Some(start) = self.begin(terrain, structure, chunk) {
+                return Some(start);
+            }
+        }
+        None
+    }
+
+    /// Starts one structure in `chunk` if its biome and ground allow.
+    fn begin(&self, terrain: &impl Terrain, structure: u16, chunk: (i32, i32)) -> Option<Start> {
+        let definition = &STRUCTURES[usize::from(structure)];
+        let mut random = CarverRandom::default();
+        random.chunk_seed(self.seed, chunk.0, chunk.1);
+        let begun = pieces::begin(&definition.kind, terrain, &mut random, chunk)?;
+        let cell = begun.reference.map(|block| block >> 2);
+        self.biomes[usize::from(structure)]
+            .binary_search(&terrain.biome(cell))
+            .ok()?;
+        Some(Start {
+            structure,
+            chunk,
+            pieces: begun.pieces,
+        })
+    }
+
+    /// Every structure that starts in `chunk`, in the registry's order.
+    pub fn starts_in(&self, terrain: &impl Terrain, chunk: (i32, i32)) -> Vec<Arc<Start>> {
+        let mut starts: Vec<Arc<Start>> = self
+            .sets
+            .iter()
+            .filter_map(|&set| self.start_of(terrain, set, chunk))
+            .collect();
+        starts.sort_by_key(|start| start.structure);
+        starts
+    }
+
+    /// Every structure whose box reaches into `chunk`, in the order vanilla
+    /// places them: by step, then by registry order. These are the chunk's
+    /// structure references.
+    pub fn touching(&self, terrain: &impl Terrain, chunk: (i32, i32)) -> Vec<Arc<Start>> {
+        let column = Bounds::of_chunk(chunk);
+        let mut starts = Vec::new();
+        for &set_index in &self.sets {
+            let set = &SETS[usize::from(set_index)];
+            let spread = set.spread.as_ref().expect("kept sets have one");
+            let reach = if reaches_out(set) { REACH } else { 0 };
+            // One possible start for each grid square in reach.
+            let squares = |from: i32| {
+                (from - reach).div_euclid(spread.spacing)
+                    ..=(from + reach).div_euclid(spread.spacing)
+            };
+            for square_z in squares(chunk.1) {
+                for square_x in squares(chunk.0) {
+                    let candidate = self.candidate(
+                        spread,
+                        (square_x * spread.spacing, square_z * spread.spacing),
+                    );
+                    if (candidate.0 - chunk.0).abs() > reach
+                        || (candidate.1 - chunk.1).abs() > reach
+                    {
+                        continue;
+                    }
+                    if let Some(start) = self.start_of(terrain, set_index, candidate)
+                        && start.bounds().touches(&column)
+                    {
+                        starts.push(start);
+                    }
+                }
+            }
+        }
+        starts.sort_by_key(|start| (start.step(), start.structure));
+        starts
+    }
+}
+
+/// Whether any structure of a set can leave the chunk it starts in.
+fn reaches_out(set: &Set) -> bool {
+    set.structures
+        .iter()
+        .any(|&(structure, _)| STRUCTURES[usize::from(structure)].kind != Kind::BuriedTreasure)
+}
