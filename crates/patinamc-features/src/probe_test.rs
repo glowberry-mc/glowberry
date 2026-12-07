@@ -665,6 +665,35 @@ fn ice_spikes_stand_on_pillars() {
     assert_eq!(random.next_i64(), FeatureRandom::new(1).next_i64());
 }
 
+/// The probe's geodes beside one column of air, four blocks tall. Seed 5
+/// has one distribution point in the air and is placed; seed 7 has two,
+/// which is over the feature's threshold, and vanilla writes nothing.
+#[test]
+fn geodes_give_up_with_two_points_in_air() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    let feature = Feature::parse(&serde_json::json!("minecraft:amethyst_geode"), &registries);
+    let terrain = "bedrock,deepslate*60,stone*60 / 4..4 4..4 : \
+                   bedrock,deepslate*60,stone*7,air*4,stone*49";
+    let mut level = Layered::new(terrain, "minecraft:plains");
+    let mut random = FeatureRandom::new(5);
+    assert!(feature.place(&mut level, &mut random, [0, 0, 0], &|_, _| false));
+    let counts = census(&level).0;
+    assert_eq!(counts["minecraft:amethyst_block"], 240);
+    assert_eq!(counts["minecraft:calcite"], 299);
+    assert_eq!(counts["minecraft:smooth_basalt"], 338);
+
+    let mut level = Layered::new(terrain, "minecraft:plains");
+    let mut random = FeatureRandom::new(7);
+    assert!(!feature.place(&mut level, &mut random, [0, 0, 0], &|_, _| false));
+    assert!(level.changed.is_empty());
+}
+
 #[derive(Default)]
 struct Trial {
     blocks: BTreeMap<[i32; 3], String>,

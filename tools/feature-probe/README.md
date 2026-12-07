@@ -230,3 +230,12 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
     and stops at the first block that is none of those or at y 50. A middle
     column runs unbroken; a corner goes down in runs of up to four blocks
     with gaps of one to five between them.
+- **Geodes.** A geode draws its distribution points first and reads the
+  block at each. Air there counts against `invalid_blocks_threshold` just as
+  a block in `invalid_blocks` does, though the tag lists only bedrock, water,
+  lava and the ices. With the threshold at one, two points in a cave end the
+  geode before it writes anything. `places/geode.txt` covers plain air,
+  `cave_air` and `void_air` at the points. It also has shells that run into
+  air, water, lava and bedrock, which are replaced or kept as the feature's
+  `cannot_replace` says. On seed 7 this removed a whole geode at chunk
+  -21,30 that vanilla never placed.
