@@ -14,6 +14,7 @@
 //! With `--mob` it summons a pig, attacks it twice and picks up its drops.
 //! With `--breed` it breeds two cows and checks the calf and experience.
 //! With `--path` it leads a cow around a wall with wheat.
+//! With `--zombie` it checks pursuit, melee, experience and daylight burning.
 use std::{
     collections::HashSet,
     sync::{
@@ -25,6 +26,7 @@ use std::{
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
 mod buckets;
+mod zombie;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
 static RAM_READY: AtomicBool = AtomicBool::new(false);
@@ -55,6 +57,7 @@ async fn main() -> AppExit {
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
             "--path" => state.path = true,
+            "--zombie" => state.zombie = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -81,6 +84,7 @@ pub struct State {
     mob: bool,
     breed: bool,
     path: bool,
+    zombie: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -139,6 +143,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.path {
         return path(bot, event).await;
+    }
+    if state.zombie {
+        return zombie::handle(bot, event).await;
     }
     if state.mob {
         return mob(bot, event).await;

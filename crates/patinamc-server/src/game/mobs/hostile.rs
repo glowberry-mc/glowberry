@@ -1,0 +1,283 @@
+//! Hostile goals on the game thread, before navigation and movement.
+
+use patinamc_anvil::Difficulty;
+use patinamc_data::{Aabb, block};
+use patinamc_protocol::{
+    encode,
+    packets::play::{self, GameMode},
+};
+
+use super::{Game, Mob, Player, Pursuit, Slot, Target, distance_squared, melee_attribute};
+use crate::{
+    entity::{
+        mob::{
+            block_at,
+            hostile::{Despawn, Hostile},
+        },
+        physics,
+    },
+    game::ray::Ray,
+    vitals::DamageKind,
+};
+
+impl Game {
+    pub(super) fn hostile_despawn(&mut self, slot: Slot, rules: &Despawn) -> bool {
+        let mob = self.entities.mob_mut(slot);
+        let peaceful = rules.in_peaceful && self.world.difficulty() == Difficulty::Peaceful;
+        let persistent = mob.extra.as_ref().is_some_and(|extra| {
+            extra.bool("PersistenceRequired") == Some(true) || extra.contains("leash")
+        });
+        let mut discard = peaceful;
+        let mut state = mob.goals.hostile();
+        if !peaceful && !persistent {
+            let nearest = self
+                .players
+                .iter()
+                .filter(|player| player.game_mode != GameMode::Spectator)
+                .map(|player| distance_squared(player.position, mob.pos))
+                .min_by(f64::total_cmp);
+            if let Some(distance) = nearest {
+                if distance < rules.near * rules.near {
+                    state.idle_ticks = 0;
+                } else {
+                    discard = distance > rules.far * rules.far
+                        || (distance > rules.near * rules.near
+                            && state.idle_ticks > 600
+                            && self.rng.below(800) == 0);
+                }
+            }
+        }
+        if discard {
+            // Sweep in entity order after the pass. Discarding produces no loot or death animation.
+            mob.death_ticks = 20;
+        } else if !mob.no_ai {
+            state.idle_ticks = state.idle_ticks.saturating_add(1);
+            mob.goals.set_hostile(state);
+        }
+        discard
+    }
+
+    pub(super) fn tick_hostile_fire(&mut self, slot: Slot, hostile: &Hostile) {
+        let mob = self.entities.mob_mut(slot);
+        // These boundaries come from the overworld's monsters_burn timeline.
+        let daylight = hostile.burns_in_daylight
+            && mob.health > 0.0
+            && !(12542..23460).contains(&self.world.day_time().rem_euclid(24000));
+        if !daylight && mob.fire <= 0 {
+            return;
+        }
+        let [x, y, z] = mob.pos;
+        let eye = block_at([x, y + mob.dimensions()[2], z]);
+        let feet = block_at(mob.pos);
+        let wet = physics::in_water(&self.world, [x, y + 0.05, z])
+            || self.world.rains_at(eye)
+            || self.world.rains_at(feet);
+        let damage = mob.tick_fire(wet);
+        let mut broke_helmet = false;
+        if daylight
+            && !wet
+            && self.world.block(feet) != block::POWDER_SNOW
+            && self.world.sees_sky(eye)
+            && self.rng.next_f32() < 0.04
+        {
+            if mob.equipment("head").is_empty() {
+                mob.ignite(160);
+            } else if self.rng.below(2) != 0 {
+                broke_helmet = mob.wear_helmet(&mut self.rng);
+            }
+        }
+        let id = mob.id;
+        if broke_helmet {
+            self.broadcast_entity(
+                id,
+                encode(&play::EntityEvent {
+                    entity_id: id,
+                    event: 49,
+                }),
+            );
+            self.broadcast_entity(
+                id,
+                encode(&play::SetEquipment {
+                    entity_id: id,
+                    slots: &[(5, patinamc_protocol::item::ItemStack::EMPTY)],
+                }),
+            );
+        }
+        if damage {
+            self.damage_mob(slot, 1.0, "minecraft:on_fire", None, 0, false);
+        }
+    }
+
+    pub(super) fn hostile_goal(&mut self, slot: Slot, hostile: &Hostile) -> Option<Target> {
+        let mob = self.entities.mob_mut(slot);
+        let update = mob.goal_update();
+        let mut state = mob.goals.hostile();
+        let range = mob.follow_range();
+        let can_see = |mob: &Mob, player: &Player| {
+            let [x, y, z] = mob.pos;
+            !Ray::between(
+                [x, y + mob.dimensions()[2], z],
+                player.actor().eye_position(),
+            )
+            .hits_collision(&self.world)
+        };
+        let mut sight = None;
+        let mut target = (mob.goal_target != 0)
+            .then(|| {
+                self.players
+                    .iter()
+                    .position(|player| player.entity_id == mob.goal_target && attackable(player))
+            })
+            .flatten();
+        if update {
+            target = target.filter(|&index| {
+                let player = &self.players[index];
+                if distance_squared(mob.pos, player.position) > range * range {
+                    return false;
+                }
+                let visible = can_see(mob, player);
+                sight = Some(visible);
+                state.unseen = if visible {
+                    0
+                } else {
+                    state.unseen.saturating_add(1)
+                };
+                state.unseen <= hostile.targeting.unseen_updates
+            });
+            let interval = hostile.targeting.search_interval.max(1);
+            if target.is_none() && self.rng.below(interval) == 0 {
+                target = self
+                    .players
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, player)| attackable(player))
+                    .filter_map(|(index, player)| {
+                        let mut visible_range = range;
+                        if player.crouching() {
+                            visible_range *= 0.8;
+                        }
+                        if hostile.targeting.disguise.is_some_and(|name| {
+                            player
+                                .inventory
+                                .slot(crate::inventory::ARMOUR.start)
+                                .item()
+                                .name()
+                                == name
+                        }) {
+                            visible_range *= 0.5;
+                        }
+                        let distance = distance_squared(mob.pos, player.position);
+                        let [x, y, z] = mob.pos;
+                        let eye_distance =
+                            distance_squared([x, y + mob.dimensions()[2], z], player.position);
+                        (distance <= visible_range.max(2.0).powi(2))
+                            .then_some((eye_distance, index))
+                    })
+                    .filter(|&(_, index)| can_see(mob, &self.players[index]))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, index)| index);
+                sight = target.map(|_| true);
+            }
+        }
+        let id = target.map_or(0, |index| self.players[index].entity_id);
+        if mob.goal_target != id {
+            mob.goal_target = id;
+            state.unseen = 0;
+            state.melee_ticks = 0;
+            state.attack_cooldown = 0;
+            mob.reset_navigation();
+        }
+        let Some(index) = target else {
+            mob.goals.set_hostile(state);
+            mob.set_aggressive(false);
+            return None;
+        };
+        let player = &self.players[index];
+        let mut target = Target {
+            feet: player.position,
+            eyes: Some(player.actor().eye_position()[1]),
+            pursuit: None,
+        };
+        let Some(melee) = &hostile.melee else {
+            mob.goals.set_hostile(state);
+            return Some(target);
+        };
+
+        // Stop short of the player. Close hits use the expanded hitbox, including its corners.
+        let distance = distance_squared(mob.pos, player.position);
+        let in_reach = melee_reach(mob.bbox(), player.hitbox(), melee.reach);
+        let close = in_reach && distance < 0.9 * 0.9;
+        if !close || !sight.unwrap_or_else(|| can_see(mob, player)) {
+            target.pursuit = Some(Pursuit::Melee);
+        }
+
+        state.melee_ticks = state.melee_ticks.saturating_add(1);
+        state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
+        let attacks =
+            state.attack_cooldown == 0 && in_reach && sight.unwrap_or_else(|| can_see(mob, player));
+        if attacks {
+            state.attack_cooldown = melee.interval;
+        }
+        mob.goals.set_hostile(state);
+        mob.set_aggressive(
+            state.melee_ticks >= melee.raise_arms_after
+                && state.attack_cooldown < melee.interval / 2,
+        );
+        if attacks {
+            let weapon = mob.equipment("mainhand");
+            let base = mob.attribute("minecraft:attack_damage", f64::from(melee.damage));
+            let damage = melee_attribute(
+                &weapon,
+                "minecraft:attack_damage",
+                base,
+                base + weapon.item().melee().damage - 1.0,
+                2048.0,
+            );
+            let source = (mob.id, mob.pos);
+            self.hurt_from(
+                index,
+                DamageKind::MobAttack,
+                mob_damage(damage, self.world.difficulty()),
+                Some(source),
+            );
+        }
+        Some(target)
+    }
+}
+
+fn attackable(player: &Player) -> bool {
+    matches!(player.game_mode, GameMode::Survival | GameMode::Adventure) && !player.vitals.is_dead()
+}
+
+fn melee_reach(mob: Aabb, player: Aabb, reach: f64) -> bool {
+    (0..3).all(|axis| {
+        let expansion = if axis == 1 { 0.0 } else { reach };
+        mob.min[axis] - expansion < player.max[axis] && mob.max[axis] + expansion > player.min[axis]
+    })
+}
+
+fn mob_damage(damage: f32, difficulty: Difficulty) -> f32 {
+    match difficulty {
+        Difficulty::Peaceful => 0.0,
+        Difficulty::Easy => damage.min(damage * 0.5 + 1.0),
+        Difficulty::Normal => damage,
+        Difficulty::Hard => damage * 1.5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unarmed_zombie_damage_matches_each_difficulty() {
+        for (difficulty, expected) in [
+            (Difficulty::Peaceful, 0.0),
+            (Difficulty::Easy, 2.5),
+            (Difficulty::Normal, 3.0),
+            (Difficulty::Hard, 4.5),
+        ] {
+            assert_eq!(mob_damage(3.0, difficulty), expected);
+        }
+    }
+}

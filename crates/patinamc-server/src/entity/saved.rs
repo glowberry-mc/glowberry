@@ -337,9 +337,11 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         nbt.bool("Silent").unwrap_or(false),
     );
     mob.age_locked = nbt.bool("AgeLocked").unwrap_or(false);
-    mob.age = nbt.int("Age").unwrap_or(0);
+    if mob.ty.hostile.is_none() {
+        mob.age = nbt.int("Age").unwrap_or(0);
+    }
     if mob.ty.breeding.is_some() {
-        mob.in_love = nbt.int("InLove").unwrap_or(0);
+        mob.goals.set_in_love(nbt.int("InLove").unwrap_or(0));
     }
     let defaults = mob_defaults();
     let mut extra = Compound::new();
@@ -407,10 +409,12 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("Health", mob.health);
     nbt.insert("HurtTime", i16::from(mob.hurt_ticks));
     nbt.insert("DeathTime", i16::from(mob.death_ticks));
-    nbt.insert("Age", mob.age);
-    nbt.insert("AgeLocked", mob.age_locked);
+    if mob.ty.hostile.is_none() {
+        nbt.insert("Age", mob.age);
+        nbt.insert("AgeLocked", mob.age_locked);
+    }
     if mob.ty.breeding.is_some() {
-        nbt.insert("InLove", mob.in_love);
+        nbt.insert("InLove", mob.goals.in_love());
     }
     for (key, value) in [
         ("NoAI", mob.no_ai),
@@ -596,5 +600,64 @@ mod tests {
         eprintln!(
             "{items} items, {orbs} orbs, {mobs} mobs and {raw} dormant roots matched vanilla NBT"
         );
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    #[test]
+    fn baby_zombie_round_trips_vanilla_conversion_and_equipment_tags() {
+        let registry = MobRegistry::vanilla();
+        let mut snbt = Compound::new()
+            .with("IsBaby", true)
+            .with("CanBreakDoors", true)
+            .with("InWaterTime", 600)
+            .with("DrownedConversionTime", 235)
+            .with("PersistenceRequired", true)
+            .with(
+                "equipment",
+                Compound::new().with(
+                    "head",
+                    Compound::new()
+                        .with("id", "minecraft:carved_pumpkin")
+                        .with("count", 1),
+                ),
+            );
+        let entity = summoned(
+            "minecraft:zombie",
+            [0.5, -60.0, 0.5],
+            42,
+            &mut snbt,
+            &registry,
+        )
+        .unwrap();
+        let StoredEntity::Mob(mut mob) = entity else {
+            panic!("expected live zombie")
+        };
+        assert_eq!(
+            mob.dimensions(),
+            [0.49_f32 as f64, 0.98_f32 as f64, 0.775_f32 as f64]
+        );
+        assert_eq!(mob.speed(), 0.23_f32 as f64 * 1.5);
+        let mut tick = crate::entity::mob::MobTick::default();
+        mob.advance_life(&mut crate::rng::Rng::seeded(42), &mut tick);
+        assert!(mob.age < 0);
+        assert_eq!(
+            mob.equipment("head").item().name(),
+            "minecraft:carved_pumpkin"
+        );
+        let saved = StoredEntity::Mob(mob).into_nbt().unwrap();
+        for key in [
+            "IsBaby",
+            "CanBreakDoors",
+            "InWaterTime",
+            "DrownedConversionTime",
+            "PersistenceRequired",
+            "equipment",
+        ] {
+            assert_eq!(saved.get(key), snbt.get(key), "{key}");
+        }
     }
 }

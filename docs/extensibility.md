@@ -155,9 +155,9 @@ fn main() {
 
 `Registrar` hands out what vanilla itself registers through: block behaviours and item placement (`Rules`), commands, event handlers, and as they come to exist, entity types and their pools, block entity types, recipe and loot function types, worldgen feature and density function types, tier B client views and tier C payload channels. Vanilla is the first `Mod` in the list.
 
-Farm animals already use this registration pattern inside the server. At
+Farm animals and zombies use this registration pattern inside the server. At
 startup, [the vanilla mob module](../crates/patinamc-server/src/entity/mob/vanilla.rs)
-calls `MobRegistry::register` for pig, cow, sheep and chicken. To register a
+calls `MobRegistry::register` for pig, cow, sheep, chicken and zombie. To register a
 mob, give it a baked `minecraft:entity_type` id and a static `MobType`. The
 definition configures the shared living simulation and supplies any extra
 metadata, NBT, spawn, tick, interaction and sound hooks. Pig, cow and chicken
@@ -166,7 +166,7 @@ metadata and shearing. Chickens also register egg laying and their descent
 settings.
 
 Set `MobType::navigation` to a static evaluator and `follow_range` to the
-type's base follow distance. The four farm animals register `FARM_GROUND`,
+type's base follow distance. The current mobs register `FARM_GROUND`,
 which checks feet, headroom, landing height and hazards and supplies weighted
 edges to the shared search. Other movement types can implement
 `Navigation` to supply their own start, destinations, edges and waypoints.
@@ -179,6 +179,14 @@ parents. Pigs, cows and chickens use the hook to inherit an appearance.
 Sheep look up the parents' dye combination in the crafting recipes.
 The common simulation handles timers, growth and experience, and the entity
 codec saves `Age`, `AgeLocked`, `ForcedAge`, `InLove` and `LoveCause`.
+
+Set `MobType::hostile` to configure player targeting and its sight memory,
+despawning, daylight burning, combat and experience. A melee definition
+supplies attack reach, interval, damage and approach speed. The game thread
+checks despawning before goals, target selection before melee, and melee
+before ground navigation moves the mob. A hostile type can supply its own
+metadata and NBT hooks. The zombie uses them for the baby flag and preserves
+its door-breaking and conversion state in the entity codec.
 
 Registration gives the type a pool and makes it available to `/summon` and
 the entity chunk codec. New normal chunks select original animals from the

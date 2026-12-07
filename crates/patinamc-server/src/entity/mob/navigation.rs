@@ -24,6 +24,7 @@ enum Intent {
     Tempt,
     Breed,
     Parent,
+    Melee,
 }
 
 #[derive(Clone)]
@@ -154,13 +155,11 @@ impl SearchScratch {
 
         // Animal navigation requires at least 16 blocks of path length even
         // when the individual's spawn attribute modifier is negative.
-        let bonus = if mob.follow_bonus.is_finite() {
-            mob.follow_bonus
-        } else {
-            0.0
-        };
-        let range = (mob.ty.follow_range * (1.0 + bonus)).clamp(16.0, 2048.0) as f32;
-        let pursuit = matches!(goal, Intent::Parent | Intent::Tempt | Intent::Breed);
+        let range = mob.follow_range().max(16.0) as f32;
+        let pursuit = matches!(
+            goal,
+            Intent::Parent | Intent::Tempt | Intent::Breed | Intent::Melee
+        );
         let (end, expanded) = self.search(
             terrain,
             mob,
@@ -356,6 +355,17 @@ impl Mob {
                     }
                     (Intent::Tempt, self.ty.tempt_speed)
                 }
+                Pursuit::Melee => (
+                    Intent::Melee,
+                    self.ty
+                        .hostile
+                        .as_ref()
+                        .unwrap()
+                        .melee
+                        .as_ref()
+                        .unwrap()
+                        .speed,
+                ),
                 Pursuit::Breed => (Intent::Breed, 1.0),
                 Pursuit::Parent => (
                     Intent::Parent,
@@ -364,6 +374,19 @@ impl Mob {
             };
             (goal, speed, Some(block_at(feet)))
         } else {
+            if let Some(hostile) = &self.ty.hostile
+                && self.goal_target != 0
+                && hostile.melee.is_some()
+            {
+                if self
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| path.goal == Intent::Melee)
+                {
+                    self.path = None;
+                }
+                return None;
+            }
             (Intent::Stroll, 1.0, None)
         };
 
@@ -388,12 +411,29 @@ impl Mob {
         if can_search && wants_route && update {
             self.nav_delay = match goal {
                 Intent::Parent => 10,
+                Intent::Melee => {
+                    let distance = distance_squared(
+                        self.pos,
+                        target.map_or(self.pos, |pos| [pos.x, pos.y, pos.z].map(f64::from)),
+                    );
+                    4 + rng.below(7) as u8
+                        + if distance > 1024.0 {
+                            10
+                        } else if distance > 256.0 {
+                            5
+                        } else {
+                            0
+                        }
+                }
                 Intent::Panic | Intent::Tempt | Intent::Breed => 2,
                 Intent::Stroll => 0,
             };
             let invalid = self.path.as_ref().filter(|path| path.invalid);
             let destination = target.or_else(|| invalid.map(|path| path.target));
             let route = finder.find(terrain, self, goal, destination, rng);
+            if goal == Intent::Melee && route.is_none() {
+                self.nav_delay += 15;
+            }
             if route.is_some() || invalid.is_some() {
                 self.path = route;
             }
@@ -463,7 +503,7 @@ impl Path {
             }
         }
 
-        let speed = mob.ty.speed * speed;
+        let speed = mob.speed() * speed;
         self.progress_ticks += 1;
         if self.progress_ticks > 100 {
             let minimum = speed.min(speed * speed) * 25.0;

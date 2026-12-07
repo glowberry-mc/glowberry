@@ -1,8 +1,10 @@
-//! Traverses the short eye ray one block at a time and clips local shapes.
+//! Traverses a ray one block at a time and clips local shapes.
 
 use patinamc_data::{Aabb, block as blocks, property::Direction};
 
-use super::{Actor, BlockPos, block};
+use patinamc_protocol::packets::block::BlockPos;
+
+use crate::block::{self, Actor};
 
 const UNIT_BOX: Aabb = Aabb {
     min: [0.0; 3],
@@ -28,10 +30,31 @@ impl Ray {
         }
     }
 
+    pub(super) fn between(origin: [f64; 3], end: [f64; 3]) -> Self {
+        Self {
+            origin,
+            direction: std::array::from_fn(|axis| end[axis] - origin[axis]),
+            reach: 1.0,
+        }
+    }
+
+    pub(super) fn hits_collision(&self, world: &dyn block::Blocks) -> bool {
+        self.trace(world, false, false).is_some()
+    }
+
     pub(super) fn target(
         &self,
         world: &dyn block::Blocks,
         include_sources: bool,
+    ) -> Option<(BlockPos, Direction)> {
+        self.trace(world, include_sources, true)
+    }
+
+    fn trace(
+        &self,
+        world: &dyn block::Blocks,
+        include_sources: bool,
+        selectable: bool,
     ) -> Option<(BlockPos, Direction)> {
         let mut cell = self.origin.map(|value| value.floor() as i32);
         let mut crossings = [f64::INFINITY; 3];
@@ -50,7 +73,7 @@ impl Ray {
             let fluid = state.data().fluid;
             // The block data currently supplies collision boxes. Powder snow
             // has no ordinary collision but is fully selectable.
-            let boxes = if state == blocks::POWDER_SNOW {
+            let boxes = if selectable && state == blocks::POWDER_SNOW {
                 std::slice::from_ref(&UNIT_BOX)
             } else {
                 state.data().collision.boxes()

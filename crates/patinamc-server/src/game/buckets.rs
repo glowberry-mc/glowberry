@@ -9,7 +9,7 @@ use patinamc_protocol::packets::{
 use super::*;
 use crate::inventory::{HOTBAR, MAIN, OFF_HAND, same_kind};
 
-mod ray;
+use super::ray;
 
 const NEUTRAL_SOUNDS: i32 = 6;
 const PLAYER_SOUNDS: i32 = 7;

@@ -191,8 +191,8 @@ Items, experience orbs and registered mobs share one insertion-ordered tick
 list. New entities begin ticking on the next pass. Per-section lists preserve
 arrival order for area queries.
 
-At world startup, the vanilla registration function adds pigs, cows, sheep
-and chickens through `MobRegistry::register`. A small table indexed by the
+At world startup, the vanilla registration function adds pigs, cows,
+sheep, chickens and zombies through `MobRegistry::register`. A small table indexed by the
 baked `minecraft:entity_type` id resolves each definition and its dense pool
 number. The game and IO threads share that table. Dimensions, health,
 movement settings, loot pools, sounds and function pointers live in static
@@ -200,7 +200,9 @@ definitions. Each mob holds a reference to its definition and keeps movement
 intent, timers and two variant ids inline. Five more inline bytes hold
 type-specific state, such as sheep wool flags or a chicken's egg timer and
 jockey flag. Common vanilla save fields are reconstructed on save. Unmodelled
-NBT allocates a shared compound only where a mob has extra data.
+NBT allocates a shared compound only where a mob has extra data, such as
+equipment or active zombie conversion counters. Breeding and hostile goals
+share five inline bytes for timers, so `Mob` is still 232 B.
 
 The IO thread reads entity regions alongside block chunks. The game thread
 installs live entities into their pools in file order. A sparse map keeps
@@ -265,6 +267,28 @@ the shared machine.
 In the one-bot flat-world RAM benchmark, with no mobs in the world, adding
 farm animals took settled RSS from 13.5 to 13.6 MiB and peak RSS from 13.5 to
 14.2 MiB. Both medians had 385 loaded chunks.
+
+The zombie benchmark uses 1,000 mobs on a preloaded flat world at night.
+A synthetic player stays in creative during the two idle phases, then
+becomes a survival target and moves across the horde every 50 ticks. The
+player receives no chunks. Heap includes the pools, entity indexes and
+
+| Phase | Heap (B/zombie) | Mean tick (ms) | p99 (ms) |
+| --- | ---: | ---: | ---: |
+| NoAI | 276.3 | 0.545 | 0.893 |
+| Idle with AI | 360.9 | 0.723 | 1.188 |
+| Chasing | 704.5 | 1.652 | 15.223 |
+
+958 zombies held a route at the end of each chase. Moving the target all
+at once makes many of them request new paths on the same tick. The slowest
+tick was 20.38 ms. Run the benchmark with
+`CARGO_BUILD_JOBS=2 cargo test --release -p patinamc-server zombie_benchmark -- --ignored --nocapture`.
+
+The same session interleaved three runs of the farm benchmark with
+`13c0007` as the baseline. Median heap per pig stayed at 280.7 B idle and
+went from 364.3 to 364.5 B wandering. Median mean tick time went from
+0.320 to 0.327 ms idle and from 0.676 to 0.677 ms wandering. All six runs
+ended with 213 live routes.
 
 ### Players
 

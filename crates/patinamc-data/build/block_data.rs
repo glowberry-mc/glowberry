@@ -257,6 +257,7 @@ pub fn generate(
     }
     let mut tools = ToolTables::default();
     let mut melee = Vec::new();
+    let mut armour = Vec::new();
     out.push_str("];\nstatic ITEM_DATA: &[ItemData] = &[\n");
     for (id, item) in data.items.iter().enumerate() {
         assert_eq!(usize::from(item.id), id);
@@ -265,6 +266,9 @@ pub fn generate(
         let defaults = item_defaults(components_dir, &item.name, blocks, block_tags, &mut tools);
         if defaults.melee != (1.0, 4.0, 0, false) {
             melee.push((id, defaults.melee));
+        }
+        if defaults.armour != (0.0, 0.0) {
+            armour.push((id, defaults.armour));
         }
         writeln!(
             out,
@@ -282,6 +286,11 @@ pub fn generate(
     out.push_str("static ITEM_MELEE: &[(u16, MeleeData)] = &[\n");
     for (id, (damage, speed, durability, piercing)) in melee {
         writeln!(out, "({id}, MeleeData {{ damage: {damage:?}, speed: {speed:?}, durability: {durability}, piercing: {piercing} }}),").unwrap();
+    }
+    out.push_str("];\n");
+    out.push_str("static ITEM_ARMOUR: &[(u16, [f32; 2])] = &[\n");
+    for (id, (points, toughness)) in armour {
+        writeln!(out, "({id}, [{points:?}, {toughness:?}]),").unwrap();
     }
     out.push_str("];\n");
     tools.write(&mut out);
@@ -387,6 +396,7 @@ struct ItemDefaults {
     max_damage: u16,
     tool: u8,
     melee: (f64, f64, u8, bool),
+    armour: (f32, f32),
 }
 
 /// The default components the server needs to judge inventory clicks,
@@ -484,12 +494,29 @@ fn item_defaults(
         tool = tools.push_tool(rules, default_mining_speed, damage_per_block);
     }
     let (mut damage, mut speed) = (1.0, 4.0);
+    let (mut points, mut toughness) = (0.0, 0.0);
     for modifier in components["minecraft:attribute_modifiers"]
         .as_array()
         .into_iter()
         .flatten()
     {
-        let value = match modifier["type"].as_str() {
+        let attribute = modifier["type"].as_str();
+        if matches!(
+            attribute,
+            Some("minecraft:armor" | "minecraft:armor_toughness")
+        ) {
+            let slot = components["minecraft:equippable"]["slot"].as_str();
+            assert_eq!(modifier["slot"].as_str(), slot);
+            assert_eq!(modifier["operation"], "add_value");
+            let amount = modifier["amount"].as_f64().unwrap() as f32;
+            if attribute == Some("minecraft:armor") {
+                points += amount;
+            } else {
+                toughness += amount;
+            }
+            continue;
+        }
+        let value = match attribute {
             Some("minecraft:attack_damage") => &mut damage,
             Some("minecraft:attack_speed") => &mut speed,
             _ => continue,
@@ -513,6 +540,7 @@ fn item_defaults(
         max_damage,
         tool,
         melee,
+        armour: (points, toughness),
     }
 }
 

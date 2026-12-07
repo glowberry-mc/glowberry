@@ -1,6 +1,7 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
 mod breeding;
+mod hostile;
 
 use bytes::Bytes;
 use patinamc_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry};
@@ -134,11 +135,25 @@ impl Game {
         {
             return;
         }
-        let target = (!mob.no_ai && mob.health > 0.0)
-            .then(|| find_target(mob, &self.players))
-            .flatten();
-        let target = if (mob.age < 0 || mob.in_love > 0 || mob.animal_target != 0)
-            && mob.ty.breeding.is_some()
+        let target = if let Some(hostile) = &mob.ty.hostile {
+            if self.hostile_despawn(slot, &hostile.despawn) {
+                return;
+            }
+            self.tick_hostile_fire(slot, hostile);
+            let mob = self.entities.mob(slot);
+            if !mob.no_ai && mob.health > 0.0 {
+                self.hostile_goal(slot, hostile)
+            } else {
+                None
+            }
+        } else if !mob.no_ai && mob.health > 0.0 {
+            find_target(mob, &self.players)
+        } else {
+            None
+        };
+        let mob = self.entities.mob(slot);
+        let target = if mob.ty.breeding.is_some()
+            && (mob.age < 0 || mob.goals.in_love() > 0 || mob.goal_target != 0)
         {
             self.animal_goal(slot, target).or(target)
         } else {
@@ -304,6 +319,22 @@ impl Game {
         bypass: bool,
     ) -> bool {
         let mob = self.entities.mob_mut(slot);
+        let amount = if let Some(hostile) = &mob.ty.hostile
+            && source == "minecraft:player_attack"
+        {
+            let mut points = mob.attribute("minecraft:armor", f64::from(hostile.armour)) as f32;
+            let mut toughness = mob.attribute("minecraft:armor_toughness", 0.0) as f32;
+            for (slot, _, equipment) in mob.equipped() {
+                if (2..=5).contains(&slot) {
+                    let [p, t] = armour(&equipment, i32::from(slot) + 2);
+                    points += p;
+                    toughness += t;
+                }
+            }
+            crate::vitals::after_armour(amount, points, toughness)
+        } else {
+            amount
+        };
         let Some(hurt) = mob.hurt(amount, bypass) else {
             return false;
         };
@@ -317,11 +348,13 @@ impl Game {
                     self.rng.between_f64(-1.0, 1.0),
                 ];
             }
-            mob.flee();
+            if mob.ty.hostile.is_none() {
+                mob.flee();
+            }
             if hurt.animate {
                 mob.knockback(away, f64::from(0.4_f32), &mut self.rng);
             }
-        } else {
+        } else if mob.ty.hostile.is_none() {
             mob.flee();
         }
         if hurt.animate {
@@ -362,13 +395,13 @@ impl Game {
                 .get_bool("minecraft:mob_drops", true)
             {
                 let mob = self.entities.mob(slot);
-                let gives_experience = mob.player_damage_ticks > 0 && mob.age >= 0;
                 let drops = loot::mob_drops(mob, looting, &mut self.rng);
-                for stack in drops {
+                let equipped = loot::mob_equipment_drops(mob, looting, &mut self.rng);
+                for stack in drops.chain(equipped) {
                     self.mob_drop(pos, stack);
                 }
-                if gives_experience {
-                    let points = 1 + self.rng.below(3) as i32;
+                let points = loot::mob_experience(self.entities.mob(slot), &mut self.rng);
+                if points > 0 {
                     self.spawn_experience(pos, points);
                 }
             }
@@ -434,7 +467,8 @@ impl Game {
             .map_or_else(|| mob.ty.sounds.get(action), |select| select(mob, action));
         let pitch =
             (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if mob.age < 0 { 1.5 } else { 1.0 };
-        self.entity_sound(sound, pos, volume, pitch);
+        let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        self.entity_sound_from(sound, pos, volume, pitch, source);
     }
 
     fn entity_sound(&mut self, name: &str, pos: [f64; 3], volume: f32, pitch: f32) {
@@ -569,7 +603,7 @@ impl Player {
     }
 }
 
-pub(super) fn pairing(mob: &Mob) -> [Bytes; 2] {
+pub(super) fn pairing(mob: &Mob) -> SmallVec<[Bytes; 3]> {
     let add = encode(&play::AddEntity {
         entity_id: mob.id,
         uuid: mob.uuid,
@@ -581,10 +615,21 @@ pub(super) fn pairing(mob: &Mob) -> [Bytes; 2] {
         data: 0,
         velocity: mob.sync.velocity,
     });
-    [add, metadata(mob, true)]
+    let mut packets = smallvec::smallvec![add, metadata(mob, true)];
+    let slots = mob
+        .equipped()
+        .map(|(slot, _, stack)| (slot, stack))
+        .collect::<SmallVec<[_; 8]>>();
+    if !slots.is_empty() {
+        packets.push(encode(&play::SetEquipment {
+            entity_id: mob.id,
+            slots: &slots,
+        }));
+    }
+    packets
 }
 
-fn custom_name(mob: &Mob) -> Option<Text> {
+pub(super) fn custom_name(mob: &Mob) -> Option<Text> {
     Some(Text::from_nbt(
         mob.extra.as_ref()?.get("CustomName")?.clone(),
     ))
@@ -609,12 +654,23 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
             ),
             (play::ENTITY_SILENT, EntityData::Bool(mob.flags.silent())),
             (play::ENTITY_NO_GRAVITY, EntityData::Bool(mob.no_gravity)),
-            (play::MOB_FLAGS, EntityData::Byte(u8::from(mob.no_ai))),
-            (play::MOB_AGE_LOCKED, EntityData::Bool(mob.age_locked)),
         ]);
+        if mob.ty.hostile.is_none() {
+            values.push((play::MOB_AGE_LOCKED, EntityData::Bool(mob.age_locked)));
+        }
         if let Some(write) = mob.ty.hooks.initial_metadata {
             write(mob, &mut values);
         }
+    }
+    if full || mob.ty.hostile.is_some() {
+        let left = mob
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.bool("LeftHanded"))
+            .unwrap_or(false);
+        let flags =
+            u8::from(mob.no_ai) | (u8::from(left) << 1) | (u8::from(mob.flags.aggressive()) << 2);
+        values.push((play::MOB_FLAGS, EntityData::Byte(flags)));
     }
     values.extend([
         (
@@ -626,8 +682,10 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
             EntityData::VarInt(i32::from(mob.air)),
         ),
         (play::LIVING_HEALTH, EntityData::Float(mob.health)),
-        (play::MOB_BABY, EntityData::Bool(mob.age < 0)),
     ]);
+    if mob.ty.hostile.is_none() {
+        values.push((play::MOB_BABY, EntityData::Bool(mob.age < 0)));
+    }
     if let Some(write) = mob.ty.hooks.metadata {
         write(mob, &mut values);
     }
@@ -691,6 +749,51 @@ fn scaled_damage(damage: f32, charge: f32, critical: bool) -> f32 {
 
 /// The stack patch replaces the item's built-in attribute modifiers.
 fn melee_attribute(stack: &ItemStack, attribute: &str, base: f64, default: f64, max: f64) -> f32 {
+    equipment_attribute(stack, attribute, &[0, 1, 3], base, default, max)
+}
+
+pub(super) fn armour(stack: &ItemStack, group: i32) -> [f32; 2] {
+    use patinamc_data::EquipmentSlot;
+    let expected = match group {
+        4 => EquipmentSlot::Feet,
+        5 => EquipmentSlot::Legs,
+        6 => EquipmentSlot::Chest,
+        7 => EquipmentSlot::Head,
+        _ => unreachable!("armour group expected"),
+    };
+    let [points, toughness] = if stack.item().data().equipment_slot == Some(expected) {
+        stack.item().armour()
+    } else {
+        [0.0; 2]
+    };
+    [
+        equipment_attribute(
+            stack,
+            "minecraft:armor",
+            &[0, group, 8],
+            0.0,
+            f64::from(points),
+            30.0,
+        ),
+        equipment_attribute(
+            stack,
+            "minecraft:armor_toughness",
+            &[0, group, 8],
+            0.0,
+            f64::from(toughness),
+            20.0,
+        ),
+    ]
+}
+
+fn equipment_attribute(
+    stack: &ItemStack,
+    attribute: &str,
+    groups: &[i32],
+    base: f64,
+    default: f64,
+    max: f64,
+) -> f32 {
     let Some(patch) = stack.patch() else {
         return default as f32;
     };
@@ -719,7 +822,7 @@ fn melee_attribute(stack: &ItemStack, attribute: &str, base: f64, default: f64, 
                 _,
             ] = fields.as_ref()
             && *id == attribute as i32
-            && matches!(slot, 0 | 1 | 3)
+            && groups.contains(slot)
         {
             let amount = f64::from_bits(*bits);
             match operation {
@@ -770,6 +873,20 @@ mod tests {
             &[
                 101, 0xac, 2, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x40, 0x80, 0, 0, 16, 8, 0, 18, 0,
                 0x1e, 0xff,
+            ]
+        );
+    }
+
+    #[test]
+    fn zombie_uses_vanilla_aggressive_and_baby_metadata() {
+        let mut zombie = Mob::new(test_type("zombie"), 0, [0.0; 3]);
+        zombie.id = 1;
+        zombie.set_age(-24_000);
+        zombie.set_aggressive(true);
+        assert_eq!(
+            &metadata(&zombie, false)[..],
+            &[
+                101, 1, 15, 0, 4, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x41, 0xa0, 0, 0, 16, 8, 1, 0xff,
             ]
         );
     }

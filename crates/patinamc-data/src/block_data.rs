@@ -102,6 +102,13 @@ impl ItemId {
             )
     }
 
+    /// Armour points and toughness with this item in its equipment slot.
+    pub fn armour(self) -> [f32; 2] {
+        ITEM_ARMOUR
+            .binary_search_by_key(&self.0, |&(id, _)| id)
+            .map_or([0.0; 2], |index| ITEM_ARMOUR[index].1)
+    }
+
     /// Maximum durability from the default `max_damage` component, if any.
     pub fn max_damage(self) -> Option<u16> {
         self.data().max_damage()

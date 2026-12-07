@@ -18,6 +18,7 @@ pub enum DamageKind {
     /// Below the world.
     OutOfWorld,
     Starve,
+    MobAttack,
     /// `/kill`.
     GenericKill,
 }
@@ -29,6 +30,7 @@ impl DamageKind {
             DamageKind::Fall => "minecraft:fall",
             DamageKind::OutOfWorld => "minecraft:out_of_world",
             DamageKind::Starve => "minecraft:starve",
+            DamageKind::MobAttack => "minecraft:mob_attack",
             DamageKind::GenericKill => "minecraft:generic_kill",
         }
     }
@@ -105,9 +107,13 @@ impl Vitals {
         None
     }
 
-    /// Takes damage, minding the protection after the last hit. Returns the
-    /// damage dealt, or `None` if the protection absorbed it all.
-    pub fn hurt(&mut self, kind: DamageKind, amount: f32) -> Option<f32> {
+    /// Returns the damage that got past the cooldown, before armour.
+    pub fn hurt(
+        &mut self,
+        kind: DamageKind,
+        amount: f32,
+        mitigate: impl FnOnce(f32) -> f32,
+    ) -> Option<f32> {
         if self.is_dead() || amount <= 0.0 {
             return None;
         }
@@ -123,7 +129,7 @@ impl Vitals {
             self.invulnerable_ticks = 20;
             amount
         };
-        self.health = (self.health - dealt).max(0.0);
+        self.health = (self.health - mitigate(dealt)).max(0.0);
         self.last_damage = Some(kind);
         Some(dealt)
     }
@@ -134,6 +140,14 @@ impl Vitals {
             self.invulnerable_ticks -= 1;
         }
     }
+}
+
+/// Armour points are less effective against harder blows.
+pub fn after_armour(damage: f32, points: f32, toughness: f32) -> f32 {
+    let points = points.clamp(0.0, 30.0);
+    let toughness = toughness.clamp(0.0, 20.0);
+    let absorbed = (points - damage / (2.0 + toughness / 4.0)).clamp(points * 0.2, 20.0);
+    damage * (1.0 - absorbed / 25.0)
 }
 
 /// Damage from landing after falling `distance` onto a block that scales
@@ -152,6 +166,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::Fall => "death.attack.fall",
         DamageKind::OutOfWorld => "death.attack.outOfWorld",
         DamageKind::Starve => "death.attack.starve",
+        DamageKind::MobAttack => "death.attack.mob",
         DamageKind::GenericKill => "death.attack.genericKill",
     }
 }
@@ -259,18 +274,30 @@ mod tests {
     #[test]
     fn protection_after_a_hit_absorbs_smaller_ones() {
         let mut vitals = Vitals::default();
-        assert_eq!(vitals.hurt(DamageKind::OutOfWorld, 4.0), Some(4.0));
+        assert_eq!(
+            vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+            Some(4.0)
+        );
         // The void hits every tick but only lands every ten.
         for _ in 0..9 {
             vitals.tick();
-            assert_eq!(vitals.hurt(DamageKind::OutOfWorld, 4.0), None);
+            assert_eq!(
+                vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+                None
+            );
         }
         vitals.tick();
-        assert_eq!(vitals.hurt(DamageKind::OutOfWorld, 4.0), Some(4.0));
+        assert_eq!(
+            vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+            Some(4.0)
+        );
         assert_eq!(vitals.health, 12.0);
         // A bigger hit during protection deals the difference.
         vitals.tick();
-        assert_eq!(vitals.hurt(DamageKind::Fall, 6.0), Some(2.0));
+        assert_eq!(
+            vitals.hurt(DamageKind::Fall, 6.0, |damage| damage),
+            Some(2.0)
+        );
         assert_eq!(vitals.health, 10.0);
     }
 }

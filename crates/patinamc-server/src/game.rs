@@ -63,6 +63,7 @@ mod furnaces;
 mod items;
 pub(crate) mod mobs;
 mod orbs;
+mod ray;
 mod stats;
 mod survival;
 

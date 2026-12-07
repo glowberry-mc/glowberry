@@ -478,7 +478,11 @@ impl Game {
         } else {
             36 + player.inventory.selected()
         };
-        let tool = player.inventory.slot(slot).clone();
+        self.wear_equipment(index, slot, cost, if off_hand { 48 } else { 47 });
+    }
+
+    fn wear_equipment(&mut self, index: usize, slot: usize, cost: u16, break_event: u8) {
+        let tool = self.players[index].inventory.slot(slot).clone();
         let Some(max) = tool.integer_component(
             "minecraft:max_damage",
             tool.item().max_damage().map(i32::from),
@@ -510,7 +514,7 @@ impl Game {
             let entity_id = player.entity_id;
             let body = encode(&play::EntityEvent {
                 entity_id,
-                event: if off_hand { 48 } else { 47 },
+                event: break_event,
             });
             self.players.iter().for_each(|p| p.send_bytes(body.clone()));
         } else if let Some(kind) = ComponentType::from_name("minecraft:damage") {
@@ -633,28 +637,86 @@ impl Game {
     /// Hurts a player, minding game mode and recent hits. Everyone near sees
     /// the hit, and a killing blow kills.
     pub(super) fn hurt(&mut self, index: usize, kind: DamageKind, amount: f32) {
+        self.hurt_from(index, kind, amount, None);
+    }
+
+    pub(super) fn hurt_from(
+        &mut self,
+        index: usize,
+        kind: DamageKind,
+        amount: f32,
+        attacker: Option<(i32, [f64; 3])>,
+    ) {
         let player = &mut self.players[index];
         if !kind.bypasses_invulnerability()
             && (player.game_mode.is_invulnerable() || player.spawn_protection > 0)
         {
             return;
         }
-        if player.vitals.hurt(kind, amount).is_none() {
-            return;
+        let animate = player.vitals.invulnerable_ticks <= 10;
+        let mut defence = [0.0; 2];
+        let mut protection = 0;
+        if kind == DamageKind::MobAttack {
+            for slot in crate::inventory::ARMOUR {
+                let stack = player.inventory.slot(slot);
+                let [points, toughness] = super::mobs::armour(stack, 12 - slot as i32);
+                defence[0] += points;
+                defence[1] += toughness;
+                protection += u16::from(enchantment_level(stack, "minecraft:protection"));
+            }
         }
-        let source_type = SyncedRegistry::get("minecraft:damage_type")
-            .and_then(|r| r.id_of(kind.registry_name()))
-            .expect("vanilla damage type") as i32;
-        let body = encode(&play::DamageEvent {
-            entity_id: player.entity_id,
-            source_type,
-            source_cause_id: None,
-            source_direct_id: None,
-            source_position: None,
-        });
-        self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+        let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
+            vitals::after_armour(hit, defence[0], defence[1])
+                * (1.0 - f32::from(protection.min(20)) / 25.0)
+        }) else {
+            return;
+        };
+        if attacker.is_some() {
+            player.add_exhaustion(0.1);
+        }
+        if animate {
+            let source_type = SyncedRegistry::get("minecraft:damage_type")
+                .and_then(|r| r.id_of(kind.registry_name()))
+                .expect("vanilla damage type") as i32;
+            let body = encode(&play::DamageEvent {
+                entity_id: player.entity_id,
+                source_type,
+                source_cause_id: attacker.map(|(id, _)| id),
+                source_direct_id: attacker.map(|(id, _)| id),
+                source_position: None,
+            });
+            if let Some((_, pos)) = attacker {
+                let mut dx = player.position[0] - pos[0];
+                let mut dz = player.position[2] - pos[2];
+                while dx * dx + dz * dz < 1.0e-5 {
+                    dx = (self.rng.next_f64() - self.rng.next_f64()) * 0.01;
+                    dz = (self.rng.next_f64() - self.rng.next_f64()) * 0.01;
+                }
+                let scale = f64::from(0.4_f32) / dx.hypot(dz);
+                player.send(&play::SetEntityMotion {
+                    entity_id: player.entity_id,
+                    velocity: [
+                        dx * scale,
+                        if player.on_ground { 0.4 } else { 0.0 },
+                        dz * scale,
+                    ],
+                });
+                player.send(&play::HurtAnimation {
+                    entity_id: player.entity_id,
+                    yaw: (dz.atan2(dx).to_degrees() as f32 - player.yaw).rem_euclid(360.0),
+                });
+            }
+            self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+        }
+        if kind == DamageKind::MobAttack {
+            let wear = (taken / 4.0).max(1.0) as u16;
+            for (slot, event) in crate::inventory::ARMOUR.zip([49, 50, 51, 52]) {
+                self.wear_equipment(index, slot, wear, event);
+            }
+        }
+        self.players[index].sync_vitals();
         if self.players[index].vitals.is_dead() {
-            self.die(index);
+            self.die(index, attacker.map(|(id, _)| id));
         }
     }
 
@@ -664,11 +726,27 @@ impl Game {
         self.hurt(index, DamageKind::GenericKill, f32::MAX);
     }
 
-    fn die(&mut self, index: usize) {
+    fn die(&mut self, index: usize, attacker: Option<i32>) {
         let player = &self.players[index];
         let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
         let key = vitals::death_message_key(kind, player.vitals.last_fall_distance);
-        let message = Text::translate(key, [super::commands::display_name(player).into()]);
+        let name = super::commands::display_name(player);
+        let mob = attacker
+            .and_then(|id| self.entities.by_id(id))
+            .map(|slot| self.entities.mob(slot));
+        let message = if let Some(mob) = mob {
+            Text::translate(
+                key,
+                [
+                    name.into(),
+                    super::mobs::custom_name(mob)
+                        .unwrap_or_else(|| Text::translate(mob.ty.translation, []))
+                        .into(),
+                ],
+            )
+        } else {
+            Text::translate(key, [name.into()])
+        };
         player.send(&play::PlayerCombatKill {
             player_id: player.entity_id,
             message: &message,
@@ -678,12 +756,12 @@ impl Game {
             overlay: false,
         });
         let position = player.position;
-        let experience = if player.game_mode == GameMode::Spectator
+        let keep_inventory = player.game_mode == GameMode::Spectator
             || self
                 .world
                 .game_rules()
-                .get_bool("minecraft:keep_inventory", false)
-        {
+                .get_bool("minecraft:keep_inventory", false);
+        let experience = if keep_inventory {
             0
         } else {
             let level = player.experience.level;
@@ -693,7 +771,11 @@ impl Game {
         self.spawn_experience(position, experience);
         let player = &mut self.players[index];
         let entity_id = player.entity_id;
-        let mut items = player.inventory.take_all();
+        let mut items = if keep_inventory {
+            Vec::new()
+        } else {
+            player.inventory.take_all()
+        };
         let closed_storage = player.open_container.take().map(|container| {
             let info = container.storage_info();
             items.extend(container.take_all_leftovers());

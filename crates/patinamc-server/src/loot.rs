@@ -26,6 +26,8 @@ use patinamc_protocol::{
     packets::block::BlockPos,
 };
 
+use smallvec::SmallVec;
+
 use crate::{entity::mob::Mob, rng::Rng};
 
 trait LootRandom {
@@ -503,23 +505,107 @@ pub struct MobLoot {
 }
 
 pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = ItemStack> + use<> {
-    mob.ty
-        .loot
-        .filter(|_| mob.age >= 0)
-        .map_or([None, None, None], |loot| {
-            let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
-            let other = loot.byproduct.map(|item| {
-                let count = rng.below(3) as i32 + bonus(rng);
-                farm_stack(item, count)
+    let stacks = if let Some(loot) = mob
+        .ty
+        .hostile
+        .as_ref()
+        .and_then(|hostile| hostile.loot.as_ref())
+    {
+        let common = rng.below(3) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
+        let rare = (mob.player_damage_ticks > 0
+            && !loot.rare.is_empty()
+            && rng.next_f32() < 0.025 + f32::from(looting) * 0.01)
+            .then(|| {
+                let mut name = loot.rare[rng.below(loot.rare.len() as u32) as usize];
+                if mob.fire > 0
+                    && let Some((raw, cooked)) = loot.cooked
+                    && name == raw
+                {
+                    name = cooked;
+                }
+                farm_stack(name, 1)
             });
-            let count = rng.between(1, loot.meat_max) as i32 + bonus(rng);
-            let meat = farm_stack(if mob.fire > 0 { loot.cooked } else { loot.raw }, count);
-            let extra = loot.extra.and_then(|extra| extra(mob));
-            [other, Some(meat), extra]
-        })
+        [Some(farm_stack(loot.common, common)), rare, None]
+    } else {
+        mob.ty
+            .loot
+            .filter(|_| mob.age >= 0)
+            .map_or([None, None, None], |loot| {
+                let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
+                let other = loot.byproduct.map(|item| {
+                    let count = rng.below(3) as i32 + bonus(rng);
+                    farm_stack(item, count)
+                });
+                let count = rng.between(1, loot.meat_max) as i32 + bonus(rng);
+                let meat = farm_stack(if mob.fire > 0 { loot.cooked } else { loot.raw }, count);
+                let extra = loot.extra.and_then(|extra| extra(mob));
+                [other, Some(meat), extra]
+            })
+    };
+    stacks
         .into_iter()
         .flatten()
         .filter(|stack| !stack.is_empty())
+}
+
+pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
+    if mob.player_damage_ticks == 0 {
+        return 0;
+    }
+    let Some(hostile) = &mob.ty.hostile else {
+        return if mob.age >= 0 {
+            1 + rng.below(3) as i32
+        } else {
+            0
+        };
+    };
+    let mut xp = hostile.experience;
+    if mob.age < 0
+        && let Some(baby) = hostile.baby
+    {
+        xp = (xp as f32 * baby.experience_multiplier) as i32;
+    }
+    if xp > 0 {
+        for (_, slot, _) in mob.equipped() {
+            if slot != "saddle" && mob.equipment_drop_chance(slot) <= 1.0 {
+                xp += 1 + rng.below(3) as i32;
+            }
+        }
+    }
+    xp
+}
+
+pub fn mob_equipment_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 8]> {
+    let mut drops = SmallVec::new();
+    if mob.ty.hostile.is_none() {
+        return drops;
+    }
+    for (_, slot, mut stack) in mob.equipped() {
+        let chance = mob.equipment_drop_chance(slot);
+        let preserved = chance > 1.0;
+        if chance <= 0.0
+            || (!preserved
+                && (mob.player_damage_ticks == 0
+                    || rng.next_f32() >= chance + f32::from(looting) * 0.01))
+            || enchantment_level(&stack, "minecraft:vanishing_curse") > 0
+        {
+            continue;
+        }
+        if !preserved
+            && !stack.has_unit_component("minecraft:unbreakable")
+            && let Some(max) = stack.integer_component(
+                "minecraft:max_damage",
+                stack.item().max_damage().map(i32::from),
+            )
+        {
+            let remaining = rng.below((max - 3).max(1) as u32);
+            let damage = max - rng.below(1 + remaining) as i32;
+            let key = ComponentType::from_name("minecraft:damage").unwrap();
+            stack = stack.with_component(key, Some(Component::Integer(damage)));
+        }
+        drops.push(stack);
+    }
+    drops
 }
 
 pub fn farm_stack(path: &str, count: i32) -> ItemStack {
@@ -554,6 +640,55 @@ mod tests {
     use patinamc_data::BlockId;
 
     use super::*;
+
+    #[test]
+    fn baby_zombie_loot_and_experience_follow_vanilla_rules() {
+        use crate::entity::mob::{BABY_AGE, test_type};
+        use patinamc_nbt::Compound;
+
+        let mut mob = Mob::new(test_type("zombie"), 0, [0.0; 3]);
+        mob.age = BABY_AGE;
+        mob.fire = 160;
+        let mut rng = Rng::seeded(42);
+        assert_eq!(mob_experience(&mob, &mut rng), 0);
+        for _ in 0..100 {
+            assert!(
+                mob_drops(&mob, 0, &mut rng)
+                    .all(|stack| stack.item().name() == "minecraft:rotten_flesh")
+            );
+        }
+        mob.player_damage_ticks = 100;
+        assert_eq!(mob_experience(&mob, &mut rng), 12);
+        let mut drops = std::collections::BTreeSet::new();
+        for _ in 0..1000 {
+            drops.extend(mob_drops(&mob, 3, &mut rng).map(|stack| stack.item().name()));
+        }
+        assert_eq!(
+            drops,
+            [
+                "minecraft:baked_potato",
+                "minecraft:carrot",
+                "minecraft:iron_ingot",
+                "minecraft:rotten_flesh"
+            ]
+            .into(),
+        );
+        mob.extra = Some(Arc::new(
+            Compound::new().with(
+                "equipment",
+                Compound::new().with(
+                    "head",
+                    Compound::new()
+                        .with("id", "minecraft:iron_helmet")
+                        .with("count", 1),
+                ),
+            ),
+        ));
+        assert!((13..=15).contains(&mob_experience(&mob, &mut rng)));
+        Arc::make_mut(mob.extra.as_mut().unwrap())
+            .insert("drop_chances", Compound::new().with("head", 2.0_f32));
+        assert_eq!(mob_experience(&mob, &mut rng), 12);
+    }
 
     fn item(name: &str) -> ItemId {
         ItemId::from_name(name).unwrap()

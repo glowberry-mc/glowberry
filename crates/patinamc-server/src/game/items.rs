@@ -141,8 +141,14 @@ impl Game {
                     has_viewers = true;
                     player.tracking.insert(id);
                     let packets = pairing_packets.get_or_insert_with(|| match slot.pool() {
-                        ITEMS => pairing(entities.item(slot), self.item_entity_type),
-                        ORBS => entities.orb(slot).pairing(self.orb_entity_type),
+                        ITEMS => pairing(entities.item(slot), self.item_entity_type)
+                            .into_iter()
+                            .collect(),
+                        ORBS => entities
+                            .orb(slot)
+                            .pairing(self.orb_entity_type)
+                            .into_iter()
+                            .collect(),
                         _ => super::mobs::pairing(entities.mob(slot)),
                     });
                     for packet in packets {

@@ -210,3 +210,21 @@ pub enum EntityPose {
     Shooting = 16,
     Inhaling = 17,
 }
+
+/// Equipment slots use their wire ordinal, with bit seven marking another stack.
+pub struct SetEquipment<'a> {
+    pub entity_id: i32,
+    pub slots: &'a [(u8, crate::item::ItemStack)],
+}
+
+impl Clientbound for SetEquipment<'_> {
+    const ID: i32 = clientbound::SET_EQUIPMENT;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        for (index, (slot, stack)) in self.slots.iter().enumerate() {
+            out.put_u8(*slot | if index + 1 < self.slots.len() { 128 } else { 0 });
+            stack.encode_optional(out, crate::item::StackCodec::Trusted);
+        }
+    }
+}

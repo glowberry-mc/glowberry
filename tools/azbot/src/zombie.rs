@@ -1,0 +1,111 @@
+use azalea::{
+    ecs::query::With,
+    entity::metadata::{Aggressive, OnFire, Zombie},
+    prelude::*,
+};
+
+pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
+    match event {
+        Event::Spawn => {
+            if let Err(error) = check(&bot).await {
+                eprintln!("[{}] zombie test failed: {error:#}", bot.username());
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
+        Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
+            eprintln!("[{}] zombie test failed: {event:?}", bot.username());
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn check(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("difficulty normal");
+    bot.write_command_packet("time set midnight");
+    bot.write_command_packet("give @s iron_sword 1");
+    // Newly joined players have brief damage protection.
+    bot.wait_ticks(65).await;
+    let health = bot.health()?;
+    let xp = bot.experience()?.total;
+    bot.write_command_packet("summon zombie ~ ~ ~6 {IsBaby:0b}");
+    let mut zombie = None;
+    for _ in 0..60 {
+        zombie = bot.nearest_entity_by::<(), With<Zombie>>(|_| true)?;
+        if zombie.is_some() {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    let zombie = zombie.ok_or_else(|| eyre::eyre!("summoned zombie was never tracked"))?;
+    let id = zombie.minecraft_id()?;
+    let origin = zombie.position()?;
+    let mut raised_arms = false;
+    for _ in 0..100 {
+        raised_arms |= zombie.component::<Aggressive>()?.0;
+        if bot.health()? < health {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::ensure!(raised_arms, "zombie never raised its arms");
+    eyre::ensure!(
+        zombie.position()?.distance_to(origin) > 2.0,
+        "zombie did not approach"
+    );
+    eyre::ensure!(bot.health()? < health, "zombie never hit the player");
+    println!(
+        "[{}] zombie chased and hit, player health {health} -> {}",
+        bot.username(),
+        bot.health()?
+    );
+    for _ in 0..4 {
+        zombie.look_at()?;
+        zombie.attack();
+        bot.wait_ticks(15).await;
+    }
+    eyre::ensure!(
+        zombie.health()? == 0.0,
+        "zombie survived four iron sword hits"
+    );
+    let resting = zombie.position()?;
+    bot.write_command_packet(&format!(
+        "tp @s {:.5} {:.5} {:.5}",
+        resting.x, resting.y, resting.z
+    ));
+    for _ in 0..60 {
+        if bot.experience()?.total - xp >= 5 && bot.entity_by_minecraft_id(id)?.is_none() {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::ensure!(
+        bot.experience()?.total - xp == 5,
+        "expected 5 XP, got {}",
+        bot.experience()?.total - xp
+    );
+    eyre::ensure!(
+        bot.entity_by_minecraft_id(id)?.is_none(),
+        "dead zombie is still tracked"
+    );
+
+    bot.write_command_packet("weather clear");
+    bot.write_command_packet("time set noon");
+    bot.write_command_packet("summon zombie ~ ~ ~4 {NoAI:1b}");
+    for _ in 0..200 {
+        if let Some(zombie) = bot.nearest_entity_by::<(), With<Zombie>>(|_| true)?
+            && zombie.component::<OnFire>()?.0
+        {
+            println!(
+                "[{}] collected 5 XP and saw a zombie catch fire in daylight",
+                bot.username()
+            );
+            return Ok(());
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::bail!("zombie did not catch fire in daylight")
+}

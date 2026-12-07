@@ -21,9 +21,9 @@ impl Game {
         if !mob.ty.is_food(item) {
             return;
         }
-        let in_love = mob.age == 0 && mob.in_love <= 0;
+        let in_love = mob.age == 0 && mob.goals.in_love() <= 0;
         if in_love {
-            mob.in_love = LOVE_TICKS;
+            mob.goals.set_in_love(LOVE_TICKS);
             saved::record_love_cause(mob, self.players[player].uuid);
         } else if mob.can_grow() {
             mob.feed_baby();
@@ -94,27 +94,27 @@ impl Game {
 
     pub(super) fn animal_goal(&mut self, slot: Slot, player: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob(slot);
-        let courting = mob.age == 0 && mob.in_love > 0;
+        let courting = mob.age == 0 && mob.goals.in_love() > 0;
         let following = mob.age < 0 && player.is_none_or(|target| target.pursuit.is_none());
         if mob.health <= 0.0 || mob.no_ai || mob.panicking() || !(courting || following) {
             let mob = self.entities.mob_mut(slot);
-            mob.animal_target = 0;
-            mob.courtship_ticks = 0;
+            mob.goal_target = 0;
+            mob.goals.set_courtship_ticks(0);
             return None;
         }
 
         // Vanilla evaluates these goals every other tick, offset by entity id.
         let update = mob.goal_update();
-        let current = self.entities.by_id(mob.animal_target).filter(|&other| {
+        let current = self.entities.by_id(mob.goal_target).filter(|&other| {
             if other.pool() != slot.pool() {
                 return false;
             }
             let other = self.entities.mob(other);
             other.health > 0.0
                 && if courting {
-                    other.in_love > 0
+                    other.goals.in_love() > 0
                         && !other.panicking()
-                        && mob.courtship_ticks < COURTSHIP_UPDATES * 2
+                        && mob.goals.courtship_ticks() < COURTSHIP_UPDATES * 2
                 } else {
                     other.age >= 0 && (9.0..=256.0).contains(&distance_squared(mob.pos, other.pos))
                 }
@@ -126,8 +126,8 @@ impl Game {
         });
         let Some(other) = other else {
             let mob = self.entities.mob_mut(slot);
-            mob.animal_target = 0;
-            mob.courtship_ticks = 0;
+            mob.goal_target = 0;
+            mob.goals.set_courtship_ticks(0);
             return None;
         };
         let animal = self.entities.mob(other);
@@ -142,13 +142,14 @@ impl Game {
         };
         let (other_id, distance) = (animal.id, distance_squared(mob.pos, animal.pos));
         let mob = self.entities.mob_mut(slot);
-        mob.animal_target = other_id;
+        mob.goal_target = other_id;
         if current.is_none() {
-            mob.courtship_ticks = 0;
+            mob.goals.set_courtship_ticks(0);
         }
         if courting && update {
-            mob.courtship_ticks += 1;
-            if mob.courtship_ticks >= COURTSHIP_UPDATES && distance < 9.0 {
+            mob.goals
+                .set_courtship_ticks(mob.goals.courtship_ticks() + 1);
+            if mob.goals.courtship_ticks() >= COURTSHIP_UPDATES && distance < 9.0 {
                 self.breed_animals(slot, other);
             }
         }
@@ -172,7 +173,7 @@ impl Game {
             let animal = self.entities.mob(other);
             if animal.health <= 0.0
                 || animal.age < 0
-                || (courting && (animal.in_love <= 0 || animal.panicking()))
+                || (courting && (animal.goals.in_love() <= 0 || animal.panicking()))
                 || !intersects(&area, &animal.bbox())
             {
                 return;
@@ -211,7 +212,7 @@ impl Game {
         for slot in [first, second] {
             let parent = self.entities.mob_mut(slot);
             parent.set_age(BREEDING_COOLDOWN);
-            parent.in_love = 0;
+            parent.goals.set_in_love(0);
         }
 
         self.mob_hearts(id);

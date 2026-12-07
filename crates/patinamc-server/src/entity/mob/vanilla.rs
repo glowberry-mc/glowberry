@@ -1,4 +1,4 @@
-//! The vanilla farm animals use the same registration and hooks as other mobs.
+//! Vanilla mobs use the same registration and hooks as modded types.
 
 use super::*;
 use crate::loot::{farm_stack, sheep_wool};
@@ -9,6 +9,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:cow", &COW);
     registry.register("minecraft:sheep", &SHEEP);
     registry.register("minecraft:chicken", &CHICKEN);
+    registry.register("minecraft:zombie", &zombie::ZOMBIE);
 }
 
 macro_rules! sounds {
@@ -22,6 +23,8 @@ macro_rules! sounds {
     };
 }
 
+mod zombie;
+
 static PIG: MobType = MobType {
     translation: "entity.minecraft.pig",
     max_health: 10.0,
@@ -33,6 +36,7 @@ static PIG: MobType = MobType {
     follow_range: 16.0,
     panic_speed: 1.25,
     tempt_speed: 1.2,
+    hostile: None,
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
         baby_height: 0.45_f32 as f64,
@@ -86,6 +90,7 @@ static COW: MobType = MobType {
     follow_range: 16.0,
     panic_speed: 2.0,
     tempt_speed: 1.25,
+    hostile: None,
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
         baby_height: 0.7_f32 as f64,
@@ -139,6 +144,7 @@ static SHEEP: MobType = MobType {
     follow_range: 16.0,
     panic_speed: 1.25,
     tempt_speed: 1.1,
+    hostile: None,
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
         baby_height: 0.65_f32 as f64,
@@ -187,6 +193,7 @@ static CHICKEN: MobType = MobType {
     follow_range: 16.0,
     panic_speed: 1.4,
     tempt_speed: 1.0,
+    hostile: None,
     breeding: Some(Breeding {
         baby_width: 0.3_f32 as f64,
         baby_height: 0.4_f32 as f64,

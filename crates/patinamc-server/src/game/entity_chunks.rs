@@ -237,6 +237,7 @@ mod tests {
             panic_speed: 1.0,
             tempt_speed: 1.0,
             breeding: None,
+            hostile: None,
             food: None,
             tempt_item: None,
             tracking_range: 80.0,
@@ -365,9 +366,9 @@ mod tests {
         assert_eq!(game.entities.len(), 5);
         for index in 0..2 {
             let parent = game.entities.mob(game.entities.at(index));
-            assert_eq!((parent.age, parent.in_love), (5999, 0));
+            assert_eq!((parent.age, parent.goals.in_love()), (5999, 0));
         }
-        assert_eq!(game.entities.mob(game.entities.at(2)).in_love, 541);
+        assert_eq!(game.entities.mob(game.entities.at(2)).goals.in_love(), 541);
         let calf = game.entities.mob(game.entities.at(4));
         assert_eq!(calf.age, -24_000);
         assert_eq!(
@@ -380,26 +381,251 @@ mod tests {
         game.world.shutdown();
     }
 
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[allow(unsafe_code)]
+    fn heap_bytes() -> usize {
+        #[repr(C)]
+        struct MallocInfo {
+            values: [usize; 10],
+        }
+        unsafe extern "C" {
+            fn mallinfo2() -> MallocInfo;
+        }
+        // SAFETY: mallinfo2 has no arguments and returns ten size_t fields.
+        let info = unsafe { mallinfo2() };
+        info.values[7] + info.values[4] // In-use heap plus mmap allocations.
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn benchmark_phase(
+        game: &mut Game,
+        mut prepare: impl FnMut(&mut Game, usize),
+    ) -> (f64, u128, u128) {
+        const SAMPLES: usize = 300;
+        let tick = |game: &mut Game| {
+            game.tick_entities();
+            game.sync_entities();
+            game.sweep_entities();
+        };
+        for i in 0..100 {
+            prepare(game, i);
+            tick(game);
+        }
+        let mut ns = [0_u128; SAMPLES];
+        for (i, sample) in ns.iter_mut().enumerate() {
+            prepare(game, i + 100);
+            let start = Instant::now();
+            tick(game);
+            *sample = start.elapsed().as_nanos();
+        }
+        ns.sort_unstable();
+        (
+            ns.iter().sum::<u128>() as f64 / SAMPLES as f64,
+            ns[SAMPLES * 99 / 100],
+            ns[SAMPLES - 1],
+        )
+    }
+
+    fn join_probe(game: &mut Game, pos: [f64; 3]) {
+        let (out, _) = tokio::sync::mpsc::unbounded_channel();
+        game.join(
+            super::super::Joining {
+                conn: 1,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid: Uuid::new_v4(),
+                name: "ZombieProbe".into(),
+                properties: Vec::new(),
+                client: Default::default(),
+                out,
+            },
+            Ok(None),
+        );
+        game.players[0].position = pos;
+    }
+
+    #[test]
+    #[ignore = "release-mode heap and tick benchmark"]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn zombie_benchmark() {
+        const MOBS: usize = 1000;
+        crate::memory::configure_allocator();
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-zombie-bench-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        game.rng = crate::rng::Rng::seeded(42);
+        game.world.set_day_time(18_000);
+        for x in -3..3 {
+            for z in -3..3 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+        join_probe(&mut game, [20.5, -60.0, 0.5]);
+        game.players[0].game_mode = super::super::GameMode::Creative;
+        let (empty_ns, _, _) = benchmark_phase(&mut game, |_, _| {});
+        let before = heap_bytes();
+        let origin = |i: usize| {
+            [
+                (i % 25) as f64 * 0.5 - 6.0,
+                -60.0,
+                (i / 25) as f64 * 0.5 - 10.0,
+            ]
+        };
+        for i in 0..MOBS {
+            game.summon(
+                "minecraft:zombie",
+                origin(i),
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        }
+        let stationary = benchmark_phase(&mut game, |_, _| {});
+        let stationary_bytes = heap_bytes().saturating_sub(before);
+        for i in 0..MOBS {
+            let slot = game.entities.at(i);
+            game.entities.mob_mut(slot).no_ai = false;
+        }
+        let idle = benchmark_phase(&mut game, |_, _| {});
+        let idle_bytes = heap_bytes().saturating_sub(before);
+        for i in 0..MOBS {
+            let slot = game.entities.at(i);
+            let mob = game.entities.mob_mut(slot);
+            let before = mob.pos;
+            mob.pos = origin(i);
+            mob.vel = [0.0; 3];
+            mob.reset_navigation();
+            game.entities.refile(slot, before);
+        }
+        game.players[0].game_mode = super::super::GameMode::Survival;
+        // Move the target across the horde every 50 ticks to keep paths active.
+        // The synthetic client sees no chunks and contributes no packet queues.
+        let chase = benchmark_phase(&mut game, |game, i| {
+            game.players[0].position[0] = if (i / 50).is_multiple_of(2) {
+                20.5
+            } else {
+                -20.5
+            };
+        });
+        let chase_bytes = heap_bytes().saturating_sub(before);
+        let paths = game
+            .entities
+            .mob_slots()
+            .filter(|&slot| game.entities.mob(slot).path_layout().is_some())
+            .count();
+        assert!(paths >= 750, "only {paths} zombies have a path");
+        eprintln!(
+            "zombie struct {} B; empty {empty_ns:.0} ns/tick; {paths}/{MOBS} live paths at end",
+            std::mem::size_of::<crate::entity::mob::Mob>()
+        );
+        for (name, bytes, (ns, p99, max)) in [
+            ("NoAI", stationary_bytes, stationary),
+            ("idle", idle_bytes, idle),
+            ("chasing", chase_bytes, chase),
+        ] {
+            eprintln!(
+                "{name}: {bytes} B heap, {:.1} B/zombie; {ns:.0} ns/tick mean, {p99} ns p99, {max} ns maximum",
+                bytes as f64 / MOBS as f64
+            );
+        }
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn zombies_choose_visible_survival_targets_and_stop_attacking_in_peaceful() {
+        use super::super::GameMode;
+        use patinamc_anvil::Difficulty;
+        use patinamc_data::block;
+        use patinamc_protocol::packets::block::BlockPos;
+
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("patinamc-zombie-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        game.rng = crate::rng::Rng::seeded(42);
+        game.world.set_day_time(18_000);
+        game.world.set_difficulty(Difficulty::Normal);
+        load(&mut game, ORIGIN);
+        join_probe(&mut game, [1.9, -60.0, 0.5]);
+        game.players[0].spawn_protection = 0;
+        game.players[0].vitals.food = 17;
+        game.players[0].game_mode = GameMode::Creative;
+        game.summon("minecraft:zombie", [0.5, -60.0, 0.5], Compound::new())
+            .unwrap();
+        let slot = game.entities.mob_slots().next().unwrap();
+        let wall = [BlockPos::new(1, -60, 0), BlockPos::new(1, -59, 0)];
+        for _ in 0..30 {
+            game.tick_entities();
+        }
+        assert_eq!(game.entities.mob(slot).goal_target, 0);
+        for pos in wall {
+            game.world.set_block(pos, block::STONE);
+        }
+        game.players[0].game_mode = GameMode::Adventure;
+        for _ in 0..30 {
+            game.tick_entities();
+        }
+        assert_eq!(game.entities.mob(slot).goal_target, 0);
+        assert_eq!(game.players[0].vitals.health, 20.0);
+        for pos in wall {
+            game.world.set_block(pos, block::AIR);
+        }
+        for _ in 0..60 {
+            game.tick_entities();
+            if game.players[0].vitals.health < 20.0 {
+                break;
+            }
+        }
+        assert_eq!(game.players[0].vitals.health, 17.0);
+        for tick in 1..=20 {
+            game.players[0].vitals.tick();
+            game.tick_entities();
+            let expected = if tick < 20 { 17.0 } else { 14.0 };
+            assert_eq!(game.players[0].vitals.health, expected, "tick {tick}");
+        }
+        game.players[0].inventory.set_slot(
+            crate::inventory::ARMOUR.start,
+            ItemStack::new(
+                ItemId::from_name("minecraft:diamond_helmet").unwrap(),
+                1,
+                None,
+            ),
+        );
+        for _ in 0..20 {
+            game.players[0].vitals.tick();
+            game.tick_entities();
+        }
+        let armoured_health = game.players[0].vitals.health;
+        assert!((armoured_health - 11.216).abs() < 1e-5);
+        assert_eq!(
+            game.players[0]
+                .inventory
+                .slot(crate::inventory::ARMOUR.start)
+                .integer_component("minecraft:damage", Some(0)),
+            Some(1),
+        );
+
+        game.players[0].position = [6.5, -60.0, 0.5];
+        game.world.set_block(BlockPos::new(6, -59, 0), block::STONE);
+        for _ in 0..58 {
+            game.tick_entities();
+        }
+        assert_ne!(game.entities.mob(slot).goal_target, 0);
+        for _ in 0..6 {
+            game.tick_entities();
+        }
+        assert_eq!(game.entities.mob(slot).goal_target, 0);
+        game.world.set_difficulty(Difficulty::Peaceful);
+        game.tick_entities();
+        game.sweep_entities();
+        assert_eq!(game.entities.len(), 0);
+        assert_eq!(game.players[0].vitals.health, armoured_health);
+        game.world.shutdown();
+    }
+
     #[test]
     #[ignore = "release-mode heap and tick benchmark"]
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     fn farm_mob_benchmark() {
-        #[allow(unsafe_code)]
-        fn heap_bytes() -> usize {
-            #[repr(C)]
-            struct MallocInfo {
-                values: [usize; 10],
-            }
-            unsafe extern "C" {
-                fn mallinfo2() -> MallocInfo;
-            }
-            // SAFETY: mallinfo2 has no arguments and returns ten size_t fields.
-            let info = unsafe { mallinfo2() };
-            info.values[7] + info.values[4] // In-use heap plus mmap allocations.
-        }
-
         const MOBS: usize = 1000;
-        const SAMPLES: usize = 300;
         crate::memory::configure_allocator();
         let dir =
             TestWorld(std::env::temp_dir().join(format!("patinamc-mob-bench-{}", Uuid::new_v4())));
@@ -414,28 +640,7 @@ mod tests {
             game.world.tick();
             game.install_entities();
         }
-        let phase = |game: &mut Game| {
-            for _ in 0..100 {
-                game.tick_entities();
-                game.sync_entities();
-                game.sweep_entities();
-            }
-            let mut ns = [0_u128; SAMPLES];
-            for ns in &mut ns {
-                let start = Instant::now();
-                game.tick_entities();
-                game.sync_entities();
-                game.sweep_entities();
-                *ns = start.elapsed().as_nanos();
-            }
-            ns.sort_unstable();
-            (
-                ns.iter().sum::<u128>() as f64 / SAMPLES as f64,
-                ns[SAMPLES * 99 / 100],
-                ns[SAMPLES - 1],
-            )
-        };
-        let (empty_ns, _, _) = phase(&mut game);
+        let (empty_ns, _, _) = benchmark_phase(&mut game, |_, _| {});
         let before = heap_bytes();
         for index in 0..MOBS {
             let pos = [
@@ -448,7 +653,7 @@ mod tests {
                     .is_ok()
             );
         }
-        let (idle_ns, idle_p99, idle_max) = phase(&mut game);
+        let (idle_ns, idle_p99, idle_max) = benchmark_phase(&mut game, |_, _| {});
         let idle_bytes = heap_bytes().saturating_sub(before);
         for index in 0..MOBS {
             let slot = game.entities.at(index);
@@ -456,7 +661,7 @@ mod tests {
         }
         let origins: [[f64; 3]; MOBS] =
             std::array::from_fn(|index| game.entities.mob(game.entities.at(index)).pos);
-        let (wander_ns, wander_p99, wander_max) = phase(&mut game);
+        let (wander_ns, wander_p99, wander_max) = benchmark_phase(&mut game, |_, _| {});
         let wander_bytes = heap_bytes().saturating_sub(before);
         let moved = origins
             .iter()
@@ -500,12 +705,60 @@ mod tests {
     }
 
     #[test]
+    fn sunlight_burns_adult_and_baby_zombies_with_exposed_heads() {
+        use patinamc_data::block;
+        use patinamc_protocol::packets::block::BlockPos;
+
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("patinamc-zombie-sun-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        game.rng = crate::rng::Rng::seeded(42);
+        game.world.set_day_time(6000);
+        load(&mut game, ORIGIN);
+        game.world.set_block(BlockPos::new(8, -58, 0), block::STONE);
+        game.world.tick();
+
+        let stationary = Compound::new().with("NoAI", true);
+        let equipment = Compound::new().with(
+            "head",
+            Compound::new()
+                .with("id", "minecraft:carved_pumpkin")
+                .with("count", 1),
+        );
+        for (x, data) in [
+            (0.5, stationary.clone()),
+            (4.5, stationary.clone().with("IsBaby", true)),
+            (8.5, stationary.clone()),
+            (12.5, stationary.with("equipment", equipment)),
+        ] {
+            game.summon("minecraft:zombie", [x, -60.0, 0.5], data)
+                .unwrap();
+        }
+        for _ in 0..150 {
+            game.tick_entities();
+        }
+        let result = game
+            .entities
+            .mob_slots()
+            .map(|slot| {
+                let mob = game.entities.mob(slot);
+                (mob.fire > 0, mob.health < 20.0)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            result,
+            [(true, true), (true, true), (false, false), (false, false)]
+        );
+        game.world.shutdown();
+    }
+
+    #[test]
     fn crossing_an_unloaded_chunk_then_restarting_preserves_both_entities() {
         let dir =
             TestWorld(std::env::temp_dir().join(format!("patinamc-entities-{}", Uuid::new_v4())));
         let region_path = overworld_folder(&dir.0);
         let dormant = Compound::new()
-            .with("id", "minecraft:zombie")
+            .with("id", "minecraft:skeleton")
             .with(
                 "Pos",
                 vec![Tag::Double(17.0), Tag::Double(-60.0), Tag::Double(0.5)],

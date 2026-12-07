@@ -596,6 +596,30 @@ impl World {
         self.navigation_revision
     }
 
+    pub fn sees_sky(&self, pos: BlockPos) -> bool {
+        self.chunks
+            .get(&ChunkPos::of_block(pos))
+            .is_some_and(|chunk| {
+                chunk.light.level(
+                    patinamc_light::Channel::Sky,
+                    (pos.x & 15) as usize,
+                    pos.y,
+                    (pos.z & 15) as usize,
+                ) == 15
+            })
+    }
+
+    pub fn rains_at(&self, pos: BlockPos) -> bool {
+        self.is_raining()
+            && self.sees_sky(pos)
+            && self
+                .chunks
+                .get(&ChunkPos::of_block(pos))
+                .is_some_and(|chunk| {
+                    pos.y >= chunk.height(2, (pos.x & 15) as usize, (pos.z & 15) as usize)
+                })
+    }
+
     /// The block at a world position. Outside the world, or in a chunk that
     /// isn't loaded, that is void air.
     pub fn block(&self, pos: BlockPos) -> BlockState {

@@ -1,5 +1,6 @@
 //! Shared living simulation and the registry of mob definitions.
 
+pub mod hostile;
 pub mod navigation;
 mod vanilla;
 
@@ -63,6 +64,7 @@ impl MobRegistry {
 
     pub fn register(&mut self, name: &str, definition: &'static MobType) {
         let id = EntityTypeId::from_name(name).expect("registered mob needs a baked entity type");
+        assert!(definition.breeding.is_none() || definition.hostile.is_none());
         assert!(!matches!(id.name(), saved::ITEM | saved::ORB));
         let index = &mut self.by_id[usize::from(id.0)];
         assert!(index.is_none(), "mob type {name} already registered");
@@ -102,6 +104,7 @@ pub struct MobType {
     pub panic_speed: f64,
     pub tempt_speed: f64,
     pub breeding: Option<Breeding>,
+    pub hostile: Option<hostile::Hostile>,
     pub food: Option<&'static str>,
     pub tempt_item: Option<&'static str>,
     pub tracking_range: f64,
@@ -264,10 +267,9 @@ pub struct Mob {
     pub fire: i16,
     pub age: i32,
     pub age_locked: bool,
-    pub in_love: i32,
-    /// Runtime network id. Zero means there is no mate or adult to follow.
-    pub animal_target: i32,
-    pub courtship_ticks: u8,
+    /// Runtime network id of the mate, adult or player this mob follows.
+    pub goal_target: i32,
+    pub goals: GoalMemory,
     growth_particles: u8,
     /// Inline bytes owned by the registered type.
     pub state: [u8; 5],
@@ -287,12 +289,37 @@ pub struct Mob {
     step_distance: f32,
 }
 
+/// Breeding and hostile goals are mutually exclusive. Both keep their timers
+/// in the same five bytes, leaving the type's own state available to hooks.
+#[derive(Clone, Copy, Default)]
+pub struct GoalMemory([u8; 5]);
+
+impl GoalMemory {
+    pub fn in_love(self) -> i32 {
+        let [a, b, c, d, _] = self.0;
+        i32::from_ne_bytes([a, b, c, d])
+    }
+
+    pub fn set_in_love(&mut self, ticks: i32) {
+        self.0[..4].copy_from_slice(&ticks.to_ne_bytes());
+    }
+
+    pub fn courtship_ticks(self) -> u8 {
+        self.0[4]
+    }
+
+    pub fn set_courtship_ticks(&mut self, ticks: u8) {
+        self.0[4] = ticks;
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct MobFlags(u8);
 
 impl MobFlags {
     const INVULNERABLE: u8 = 1;
     const SILENT: u8 = 2;
+    const AGGRESSIVE: u8 = 4;
 
     pub fn new(invulnerable: bool, silent: bool) -> Self {
         Self((u8::from(invulnerable) * Self::INVULNERABLE) | (u8::from(silent) * Self::SILENT))
@@ -300,6 +327,10 @@ impl MobFlags {
 
     pub fn invulnerable(self) -> bool {
         self.0 & Self::INVULNERABLE != 0
+    }
+
+    pub fn aggressive(self) -> bool {
+        self.0 & Self::AGGRESSIVE != 0
     }
 
     pub fn silent(self) -> bool {
@@ -329,6 +360,7 @@ pub enum Pursuit {
     Tempt,
     Breed,
     Parent,
+    Melee,
 }
 
 #[derive(Clone, Copy)]
@@ -381,9 +413,8 @@ impl Mob {
             fire: 0,
             age: 0,
             age_locked: false,
-            in_love: 0,
-            animal_target: 0,
-            courtship_ticks: 0,
+            goal_target: 0,
+            goals: GoalMemory::default(),
             growth_particles: 0,
             state: ty.definition.initial_state,
             variant: ty
@@ -473,9 +504,42 @@ impl Mob {
                 breeding.baby_height,
                 breeding.baby_eye_height,
             ]
+        } else if let Some(baby) = ty.hostile.as_ref().and_then(|hostile| hostile.baby) {
+            baby.dimensions
         } else {
             [ty.width * 0.5, ty.height * 0.5, ty.eye_height * 0.5]
         }
+    }
+
+    pub fn speed(&self) -> f64 {
+        let Some(hostile) = &self.ty.hostile else {
+            return self.ty.speed;
+        };
+        let speed = self.attribute("minecraft:movement_speed", self.ty.speed);
+        // Vanilla also saves the baby modifier in the attribute list.
+        let has_baby_modifier = self
+            .extra
+            .as_ref()
+            .and_then(|nbt| nbt.list("attributes"))
+            .into_iter()
+            .flatten()
+            .filter_map(Tag::as_compound)
+            .find(|entry| entry.str("id") == Some("minecraft:movement_speed"))
+            .and_then(|entry| entry.list("modifiers"))
+            .into_iter()
+            .flatten()
+            .filter_map(Tag::as_compound)
+            .any(|entry| entry.str("id") == Some("minecraft:baby"));
+        if self.age < 0 && !has_baby_modifier {
+            speed * hostile.baby.map_or(1.0, |baby| baby.speed_multiplier)
+        } else {
+            speed
+        }
+    }
+
+    pub fn reset_navigation(&mut self) {
+        self.path = None;
+        self.nav_delay = 0;
     }
 
     pub fn set_age(&mut self, age: i32) {
@@ -525,7 +589,9 @@ impl Mob {
             damage - self.last_damage
         };
         self.last_damage = damage;
-        self.in_love = 0;
+        if self.ty.breeding.is_some() {
+            self.goals.set_in_love(0);
+        }
         self.health = (self.health - taken).max(0.0);
         self.sync.dirty = true;
         Some(Hurt {
@@ -591,20 +657,17 @@ impl Mob {
         let [x, y, z] = self.pos;
         let eye_height = self.dimensions()[2];
         let wet = physics::in_water(terrain, [x, y + 0.05, z]);
-        if self.fire > 0 {
-            if wet {
-                self.fire = 0;
-            } else {
-                if self.fire % 20 == 0 {
-                    result.damage = Some((Hazard::Fire, 1.0));
-                }
-                self.fire -= 1;
-            }
-            self.sync.dirty |= self.fire == 0;
+        if self.ty.hostile.is_none() && self.tick_fire(wet) {
+            result.damage = Some((Hazard::Fire, 1.0));
         }
         let before_air = self.air;
         let eye = [x, y + eye_height, z];
         if wet
+            && !self
+                .ty
+                .hostile
+                .as_ref()
+                .is_some_and(|hostile| hostile.water_breathing)
             && physics::in_water(terrain, eye)
             && crate::block::bubble::drag(terrain.block(block_at(eye))).is_none()
         {
@@ -700,16 +763,35 @@ impl Mob {
         result
     }
 
+    /// Returns true on the ticks that deal fire damage.
+    pub fn tick_fire(&mut self, wet: bool) -> bool {
+        if self.fire <= 0 {
+            return false;
+        }
+        let damage = !wet && self.fire % 20 == 0;
+        self.fire = if wet { 0 } else { self.fire - 1 };
+        self.sync.dirty |= self.fire == 0;
+        damage
+    }
+
+    pub fn ignite(&mut self, ticks: i16) {
+        self.sync.dirty |= self.fire <= 0;
+        self.fire = self.fire.max(ticks);
+    }
+
     /// Age and type-specific effects advance after movement and its damage.
     pub fn advance_life(&mut self, rng: &mut Rng, result: &mut MobTick) {
         if self.health > 0.0 {
-            if self.can_grow() || self.age > 0 {
+            if self.ty.hostile.is_none() && (self.can_grow() || self.age > 0) {
                 self.set_age(self.age - self.age.signum());
             }
-            if self.age != 0 {
-                self.in_love = 0;
-            } else if self.in_love > 0 {
-                self.in_love -= 1;
+            if self.ty.breeding.is_some() {
+                let ticks = self.goals.in_love();
+                if self.age != 0 {
+                    self.goals.set_in_love(0);
+                } else if ticks > 0 {
+                    self.goals.set_in_love(ticks - 1);
+                }
             }
             if self.growth_particles != 0 {
                 result.growth_particle = self.growth_particles.is_multiple_of(4);
@@ -760,7 +842,7 @@ impl Mob {
     }
 }
 
-fn block_at([x, y, z]: [f64; 3]) -> BlockPos {
+pub(crate) fn block_at([x, y, z]: [f64; 3]) -> BlockPos {
     BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32)
 }
 
