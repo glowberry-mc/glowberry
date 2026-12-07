@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::{Game, Player, items::position_sync, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, Entities, FALLING_BLOCKS, ITEMS, ORBS, Slot, falling_block,
+        ARROWS, Entities, FALLING_BLOCKS, ITEMS, ORBS, Slot, TNT, falling_block, tnt,
         item::BLOCK_DROP_DELAY,
         mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target},
         physics, projectile,
@@ -45,14 +45,17 @@ impl Game {
         self.world
             .mob_registry()
             .names()
-            .chain([saved::ITEM, saved::ORB, falling_block::NAME])
+            .chain([saved::ITEM, saved::ORB, falling_block::NAME, tnt::NAME])
             .chain(projectile::TYPES.iter().map(|ty| ty.name))
     }
 
     pub(crate) fn summonable_name(&self, name: &str) -> Option<&'static str> {
         let id = EntityTypeId::from_name(name)?;
         let name = id.name();
-        (matches!(name, saved::ITEM | saved::ORB | falling_block::NAME)
+        (matches!(
+            name,
+            saved::ITEM | saved::ORB | falling_block::NAME | tnt::NAME
+        )
             || projectile::TYPES.iter().any(|ty| ty.name == name)
             || self.world.mob_registry().get(id).is_some())
         .then_some(name)
@@ -78,6 +81,7 @@ impl Game {
             StoredEntity::Orb(orb) => orb.uuid,
             StoredEntity::Arrow(arrow) => arrow.uuid,
             StoredEntity::FallingBlock(entity) => entity.uuid,
+            StoredEntity::Tnt(entity) => entity.uuid,
             StoredEntity::Raw(_) => return Err(SummonError::InvalidData),
         };
         if self.players.iter().any(|p| p.uuid.as_u128() == uuid)
@@ -123,6 +127,11 @@ impl Game {
                 self.entities.add_falling_block(entity);
                 default_name("entity.minecraft.falling_block")
             }
+            StoredEntity::Tnt(mut entity) => {
+                entity.id = id;
+                self.entities.add_tnt(entity);
+                default_name("entity.minecraft.tnt")
+            }
             StoredEntity::Raw(_) => unreachable!("raw entity rejected above"),
         })
     }
@@ -142,6 +151,7 @@ impl Game {
                 ORBS => self.tick_orb(slot),
                 ARROWS => self.tick_arrow(slot),
                 FALLING_BLOCKS => self.tick_falling_block(slot),
+                TNT => self.tick_tnt(slot),
                 _ => self.tick_mob(slot),
             }
         }

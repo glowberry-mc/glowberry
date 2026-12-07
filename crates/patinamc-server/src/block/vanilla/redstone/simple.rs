@@ -2,13 +2,13 @@
 //! lamp, levers and buttons.
 
 use patinamc_data::{
-    BlockState,
+    BlockState, SoundEventId,
     property::{LIT, POWERED},
 };
-use patinamc_protocol::packets::block::BlockPos;
+use patinamc_protocol::packets::block::{BlockPos, Sound};
 
 use super::super::{attached::holder_direction, set};
-use crate::block::{Behaviour, BlockWorld, flags, relative};
+use crate::block::{Behaviour, BlockWorld, Effect, flags, relative};
 
 pub static REDSTONE_BLOCK: Behaviour = Behaviour {
     power: |_, _, _, _| 15,
@@ -43,6 +43,50 @@ pub static LAMP: Behaviour = Behaviour {
     },
     ..Behaviour::DEFAULT
 };
+
+/// TNT lights when powered: the block goes and primed TNT takes its place.
+pub static TNT: Behaviour = Behaviour {
+    on_write: |level, pos, state, old| {
+        if old.block() != state.block() && level.is_powered(pos) {
+            ignite(level, pos);
+        }
+    },
+    neighbour_changed: |level, pos, _| {
+        if level.is_powered(pos) {
+            ignite(level, pos);
+        }
+    },
+    ..Behaviour::DEFAULT
+};
+
+pub fn ignite(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    let explodes = level
+        .world()
+        .is_none_or(|world| world.game_rules().get_bool("minecraft:tnt_explodes", true));
+    if !explodes {
+        return;
+    }
+    level.effects.push(Effect::PrimeTnt { pos });
+    // The hiss comes from the entity, which starts at the block's floor.
+    if let Some(sound) = SoundEventId::from_name("minecraft:entity.tnt.primed") {
+        level.effects.push(Effect::Sound {
+            except: None,
+            sound: Sound {
+                sound,
+                source: Sound::BLOCKS,
+                position: [
+                    f64::from(pos.x) + 0.5,
+                    f64::from(pos.y),
+                    f64::from(pos.z) + 0.5,
+                ],
+                volume: 1.0,
+                pitch: 1.0,
+                seed: 0,
+            },
+        });
+    }
+    level.set_block(pos, patinamc_data::block::AIR, flags::DEFAULT);
+}
 
 /// A lever or button powers its neighbours, and strongly the block it is
 /// mounted on.

@@ -8,6 +8,7 @@
 
 pub mod arrow;
 pub mod falling_block;
+pub mod tnt;
 pub mod item;
 pub mod mob;
 pub mod orb;
@@ -23,6 +24,7 @@ use patinamc_protocol::item::ItemStack;
 use crate::{rng::Rng, world::chunk::ChunkPos};
 use arrow::Arrow;
 use falling_block::FallingBlock;
+use tnt::PrimedTnt;
 use item::DroppedItem;
 use mob::{Mob, MobRegistry};
 use orb::Orb;
@@ -65,7 +67,8 @@ pub const ITEMS: usize = 0;
 pub const ORBS: usize = 1;
 pub const ARROWS: usize = 2;
 pub const FALLING_BLOCKS: usize = 3;
-const FIRST_MOB: usize = 4;
+pub const TNT: usize = 4;
+const FIRST_MOB: usize = 5;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -112,6 +115,7 @@ pub struct Entities {
     orbs: Pool<Orb>,
     arrows: Pool<Arrow>,
     falling_blocks: Pool<FallingBlock>,
+    tnt: Pool<PrimedTnt>,
     mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
@@ -171,6 +175,16 @@ impl Entities {
     pub fn falling_block(&self, slot: Slot) -> &FallingBlock {
         debug_assert_eq!(slot.pool(), FALLING_BLOCKS);
         self.falling_blocks.get(slot)
+    }
+
+    pub fn tnt(&self, slot: Slot) -> &PrimedTnt {
+        debug_assert_eq!(slot.pool(), TNT);
+        self.tnt.get(slot)
+    }
+
+    pub fn tnt_mut(&mut self, slot: Slot) -> &mut PrimedTnt {
+        debug_assert_eq!(slot.pool(), TNT);
+        self.tnt.get_mut(slot)
     }
 
     pub fn falling_block_mut(&mut self, slot: Slot) -> &mut FallingBlock {
@@ -252,6 +266,12 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn add_tnt(&mut self, entity: PrimedTnt) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.tnt.add(TNT, entity);
+        self.insert(slot, id, pos)
+    }
+
     pub fn add_mob(&mut self, entity: Mob, mobs: &MobRegistry) -> Slot {
         let ty = mobs.get(entity.type_id).expect("registered mob type");
         let pool = usize::from(ty.pool);
@@ -285,6 +305,10 @@ impl Entities {
                 let entity = self.falling_block(slot);
                 (!entity.removed).then(|| StoredEntity::FallingBlock(entity.clone()))
             }
+            TNT => {
+                let entity = self.tnt(slot);
+                (!entity.removed).then(|| StoredEntity::Tnt(entity.clone()))
+            }
             _ => {
                 let mob = self.mob_mut(slot);
                 (mob.health > 0.0).then(|| StoredEntity::Mob(mob.save_snapshot()))
@@ -310,6 +334,10 @@ impl Entities {
                 let entity = self.falling_block(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
+            TNT => {
+                let entity = self.tnt(slot);
+                (entity.id, entity.uuid, entity.pos)
+            }
             _ => {
                 let mob = self.mob(slot);
                 (mob.id, mob.uuid.as_u128(), mob.pos)
@@ -323,6 +351,7 @@ impl Entities {
             ORBS => entities.orb(slot).count <= 0,
             ARROWS => entities.arrow(slot).removed,
             FALLING_BLOCKS => entities.falling_block(slot).removed,
+            TNT => entities.tnt(slot).removed,
             _ => entities.mob(slot).death_ticks >= 20,
         })
     }
@@ -346,6 +375,7 @@ impl Entities {
                 ORBS => self.orbs.remove(slot),
                 ARROWS => self.arrows.remove(slot),
                 FALLING_BLOCKS => self.falling_blocks.remove(slot),
+                TNT => self.tnt.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
             gone.push(id);

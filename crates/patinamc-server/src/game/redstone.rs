@@ -92,6 +92,9 @@ impl super::Game {
                         item.stack.item().name().trim_start_matches("minecraft:"),
                         item.stack.count()
                     ),
+                    StoredEntity::Tnt(tnt) => {
+                        format!("n tnt {} fuse={}", place(tnt.pos), tnt.fuse)
+                    }
                     StoredEntity::FallingBlock(block) => format!(
                         "n falling_block {} state={}",
                         place(block.pos),

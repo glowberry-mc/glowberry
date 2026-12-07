@@ -1048,6 +1048,7 @@ pub const ITEM_ENTITY_ITEM: u8 = 8;
 
 /// Original block position of a falling block.
 pub const FALLING_BLOCK_ORIGIN: u8 = 8;
+pub const TNT_FUSE: u8 = 8;
 
 /// Entity data slot for the value of an experience orb.
 pub const EXPERIENCE_ORB_VALUE: u8 = 8;

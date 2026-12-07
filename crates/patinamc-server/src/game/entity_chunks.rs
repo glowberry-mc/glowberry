@@ -52,6 +52,11 @@ impl Game {
                                 self.entities.add_falling_block(entity);
                                 state.saved_live = true;
                             }
+                            StoredEntity::Tnt(mut entity) => {
+                                entity.id = id;
+                                self.entities.add_tnt(entity);
+                                state.saved_live = true;
+                            }
                             StoredEntity::Mob(mut mob) => {
                                 mob.id = id;
                                 self.entities.add_mob(mob, self.world.mob_registry());

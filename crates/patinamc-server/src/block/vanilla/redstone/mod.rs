@@ -28,6 +28,7 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "comparator" => &diode::COMPARATOR,
         "redstone_block" => &simple::REDSTONE_BLOCK,
         "redstone_lamp" => &simple::LAMP,
+        "tnt" => &simple::TNT,
         "note_block" => &note::NOTE_BLOCK,
         "piston" | "sticky_piston" => &piston::PISTON,
         "piston_head" => &piston::PISTON_HEAD,

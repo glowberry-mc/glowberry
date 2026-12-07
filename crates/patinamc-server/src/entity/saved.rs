@@ -10,6 +10,7 @@ use patinamc_protocol::item::ItemStack;
 use super::{
     arrow::{self, Arrow, Pickup},
     falling_block::{self, FallingBlock},
+    tnt::{self, PrimedTnt},
     item::{DroppedItem, SyncState},
     mob::{Mob, MobRegistry, RegisteredMob},
     orb::Orb,
@@ -57,6 +58,7 @@ pub enum StoredEntity {
     Orb(Orb),
     Arrow(Arrow),
     FallingBlock(FallingBlock),
+    Tnt(PrimedTnt),
     Mob(Mob),
     Raw(Arc<[u8]>),
 }
@@ -81,6 +83,7 @@ impl StoredEntity {
             ITEM => read_item(nbt, base).map(Self::Item),
             ORB => Some(Self::Orb(read_orb(nbt, base))),
             falling_block::NAME => read_falling_block(nbt, base).map(Self::FallingBlock),
+            tnt::NAME => Some(Self::Tnt(read_tnt(nbt, base))),
             name if projectile::TYPES
                 .iter()
                 .any(|ty| ty.name == name && ty.pool == super::ARROWS) =>
@@ -101,6 +104,7 @@ impl StoredEntity {
             Self::Orb(orb) => Ok(write_orb(orb)),
             Self::Arrow(arrow) => Ok(write_arrow(arrow)),
             Self::FallingBlock(entity) => Ok(write_falling_block(entity)),
+            Self::Tnt(entity) => Ok(write_tnt(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Raw(bytes) => Ok(patinamc_nbt::read_disk_compound_slice(
                 &mut &bytes[..],
@@ -497,6 +501,34 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
     Some(entity)
 }
 
+fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
+    let mut entity = PrimedTnt::new(base.uuid, base.pos, nbt.short("fuse").unwrap_or(tnt::FUSE));
+    entity.velocity = base.velocity;
+    entity.on_ground = base.on_ground;
+    entity.extra = SavedFields::read(nbt, &["fuse"], None).extra;
+    entity
+}
+
+fn write_tnt(entity: PrimedTnt) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: [0.0; 2],
+        on_ground: entity.on_ground,
+    }
+    .write(
+        tnt::NAME,
+        SavedFields {
+            extra: entity.extra,
+            ..SavedFields::default()
+        },
+    );
+    nbt.remove("Health");
+    nbt.insert("fuse", entity.fuse);
+    nbt
+}
+
 fn write_falling_block(entity: FallingBlock) -> Compound {
     let mut nbt = Base {
         uuid: entity.uuid,
@@ -824,7 +856,9 @@ mod tests {
                         StoredEntity::Item(_) => items += 1,
                         StoredEntity::Orb(_) => orbs += 1,
                         StoredEntity::Mob(_) => mobs += 1,
-                        StoredEntity::Arrow(_) | StoredEntity::FallingBlock(_) => {}
+                        StoredEntity::Arrow(_)
+                        | StoredEntity::FallingBlock(_)
+                        | StoredEntity::Tnt(_) => {}
                         StoredEntity::Raw(_) => raw += 1,
                     }
                     assert_eq!(entry.into_nbt().unwrap(), nbt, "entity in chunk {x} {z}");

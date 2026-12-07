@@ -605,6 +605,7 @@ impl Game {
                 } => {
                     self.spawn_falling_block(pos, state, damage_per_block, block_entity);
                 }
+                block::Effect::PrimeTnt { pos } => self.prime_tnt(pos, false),
                 block::Effect::OpenMenu { entity_id, pos } => {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {

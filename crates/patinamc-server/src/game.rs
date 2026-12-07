@@ -69,6 +69,7 @@ mod entity_chunks;
 mod explosion;
 mod falling_blocks;
 mod food;
+mod tnt;
 mod furnaces;
 mod items;
 pub(crate) mod mobs;
@@ -2186,6 +2187,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::ScheduleFluid { .. }
             | Effect::Drops { .. }
             | Effect::FallingBlock { .. }
+            | Effect::PrimeTnt { .. }
             | Effect::OpenMenu { .. } => {
                 continue;
             }

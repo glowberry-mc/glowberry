@@ -18,7 +18,7 @@ use crate::{
     block::{BlockWorld, Blocks, Effect, flags},
     block_entity::BlockEntityData,
     entity::{
-        ITEMS, ORBS, Slot,
+        ITEMS, ORBS, Slot, TNT,
         item::HEIGHT as ITEM_HEIGHT,
         mob::{Mob, block_at},
         stacks_merge,
@@ -83,6 +83,11 @@ impl Game {
     pub(super) fn explode(&mut self, blast: Explosion) {
         if !blast.power.is_finite() || !blast.centre.iter().all(|v| v.is_finite()) {
             return;
+        }
+        #[cfg(test)]
+        if let Some(trace) = &mut self.effect_trace {
+            let [x, y, z] = blast.centre;
+            trace.push(format!("x {x:?} {y:?} {z:?} {:?}", blast.power));
         }
         let rules = self.world.game_rules();
         let griefing = rules.get_bool("minecraft:mob_griefing", true);
@@ -216,6 +221,15 @@ impl Game {
                     }
                     push(&mut orb.velocity, impact.impulse);
                 }
+                TNT => {
+                    let entity = self.entities.tnt(slot);
+                    if entity.removed {
+                        continue;
+                    }
+                    // Vanilla pushes primed TNT from its feet, not its eyes.
+                    let impact = blast.impact(&self.world, pos, 0.0, entity.bounds(), 0.0);
+                    push(&mut self.entities.tnt_mut(slot).velocity, impact.impulse);
+                }
                 _ if slot.is_mob() => {
                     let mob = self.entities.mob(slot);
                     if mob.death_ticks >= 20 {
@@ -307,6 +321,12 @@ impl Game {
     ) {
         let state = self.world.block(pos);
         if state.data().is_air() {
+            return;
+        }
+        if state.block() == block::TNT.block() {
+            // TNT caught in a blast goes off itself instead of dropping.
+            self.blast_write(pos, block::AIR, effects);
+            self.prime_tnt(pos, true);
             return;
         }
         let entity = self.world.remove_block_entity(pos);

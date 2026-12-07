@@ -304,6 +304,15 @@ fn run(layouts: &str) -> String {
                             .unwrap();
                         }
                     }
+                    "x" => writeln!(
+                        out,
+                        "{prefix}x {} {} {} {}",
+                        fields[1],
+                        relative(fields[2]),
+                        fields[3],
+                        fields[4]
+                    )
+                    .unwrap(),
                     _ => {
                         let at =
                             [2, 3, 4].map(|i| fields[i].parse::<f64>().unwrap().floor() as i32);
@@ -357,6 +366,11 @@ fn entity_summary(line: &str) -> String {
         let name = fields[4].rsplit_once('x').map_or(fields[4], |(name, _)| name);
         return format!("item {name}");
     }
+    if fields[0] == "tnt" {
+        // Primed TNT hops off in a random direction; its height and fuse don't vary.
+        let height: f64 = fields[2].parse().unwrap();
+        return format!("tnt {height:.3} {}", fields[4]);
+    }
     let mut out = fields[0].to_owned();
     for field in &fields[1..] {
         match field.parse::<f64>() {
@@ -387,6 +401,12 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         }
         if kind == "n" {
             rest = entity_summary(&rest);
+        }
+        if kind == "x" {
+            // Where primed TNT drifted to is random: its height and power aren't.
+            let fields: Vec<&str> = rest.split(' ').collect();
+            let height: f64 = fields[1].parse().unwrap();
+            rest = format!("{height:.3} {}", fields[3]);
         }
         if cases.last() != Some(&case) {
             cases.push(case);

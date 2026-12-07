@@ -139,6 +139,8 @@ pub enum Effect {
         damage_per_block: f32,
         block_entity: Option<Box<Compound>>,
     },
+    /// The TNT block that stood at `pos` was set off and becomes an entity.
+    PrimeTnt { pos: BlockPos },
     /// A block took a block event, which the players near it hear about.
     BlockEvent(crate::world::scheduled::BlockEvent),
 }
