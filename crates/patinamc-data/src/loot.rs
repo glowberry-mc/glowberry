@@ -39,6 +39,7 @@ pub struct LootTable {
 #[derive(Debug)]
 pub struct LootPool {
     pub rolls: LootNumber,
+    pub bonus: LootNumber,
     pub conditions: &'static [LootCondition],
     pub entries: &'static [LootEntry],
     pub modifiers: &'static [LootFunction],
@@ -49,6 +50,7 @@ pub enum LootEntry {
     Item {
         item: ItemId,
         weight: u32,
+        quality: i32,
         conditions: &'static [LootCondition],
         modifiers: &'static [LootFunction],
     },
@@ -56,6 +58,7 @@ pub enum LootEntry {
     Table {
         table: Option<&'static str>,
         weight: u32,
+        quality: i32,
         conditions: &'static [LootCondition],
         modifiers: &'static [LootFunction],
     },

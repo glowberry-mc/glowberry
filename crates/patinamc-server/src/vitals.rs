@@ -26,6 +26,9 @@ pub enum DamageKind {
     Stalactite,
     FallingBlock,
     OnFire,
+    Drown,
+    Magic,
+    Wither,
     /// `/kill`.
     GenericKill,
 }
@@ -45,6 +48,9 @@ impl DamageKind {
             DamageKind::Stalactite => "minecraft:falling_stalactite",
             DamageKind::FallingBlock => "minecraft:falling_block",
             DamageKind::OnFire => "minecraft:on_fire",
+            DamageKind::Drown => "minecraft:drown",
+            DamageKind::Magic => "minecraft:magic",
+            DamageKind::Wither => "minecraft:wither",
             DamageKind::GenericKill => "minecraft:generic_kill",
         }
     }
@@ -116,6 +122,11 @@ impl Vitals {
         if !self.is_dead() {
             self.health = (self.health + amount).clamp(0.0, MAX_HEALTH);
         }
+    }
+
+    pub fn eat(&mut self, nutrition: i32, saturation: f32) {
+        self.food = (self.food + nutrition).clamp(0, MAX_FOOD);
+        self.saturation = (self.saturation + saturation).clamp(0.0, self.food as f32);
     }
 
     pub fn add_exhaustion(&mut self, amount: f32) {
@@ -204,6 +215,9 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::FallingBlock => "death.attack.fallingBlock",
         DamageKind::OnFire => "death.attack.onFire",
         DamageKind::GenericKill => "death.attack.genericKill",
+        DamageKind::Drown => "death.attack.drown",
+        DamageKind::Magic => "death.attack.magic",
+        DamageKind::Wither => "death.attack.wither",
     }
 }
 

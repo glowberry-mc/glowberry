@@ -1057,6 +1057,7 @@ pub const CREEPER_IGNITED: u8 = 18;
 pub const MOB_BABY: u8 = 16;
 pub const MOB_AGE_LOCKED: u8 = 17;
 pub const SHEEP_WOOL: u8 = 18;
+pub const LIVING_EFFECT_PARTICLES: u8 = 10;
 pub const LIVING_EFFECT_AMBIENCE: u8 = 11;
 pub const LIVING_ARROW_COUNT: u8 = 12;
 pub const LIVING_STINGER_COUNT: u8 = 13;
@@ -1084,6 +1085,7 @@ pub enum EntityData<'a> {
     BlockPos(BlockPos),
     OptionalBlockPos(Option<BlockPos>),
     OptionalUnsignedInt(Option<u32>),
+    EffectParticles(&'a [(i32, Option<u32>)]),
     Pose(EntityPose),
     MainHand(MainHand),
     CowVariant(u8),
@@ -1160,6 +1162,16 @@ impl Clientbound for SetEntityData<'_> {
                 EntityData::OptionalUnsignedInt(v) => {
                     out.put_varint(19);
                     out.put_varint(v.map_or(0, |n| n as i32 + 1));
+                }
+                EntityData::EffectParticles(particles) => {
+                    out.put_varint(17);
+                    out.put_varint(particles.len() as i32);
+                    for &(id, colour) in particles {
+                        out.put_varint(id);
+                        if let Some(colour) = colour {
+                            out.put_u32(colour);
+                        }
+                    }
                 }
                 EntityData::Pose(pose) => {
                     out.put_varint(20);

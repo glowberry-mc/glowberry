@@ -103,6 +103,8 @@ pub struct Tag {
     pub ids: &'static [u32],
 }
 
+pub mod food;
+
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 
 /// A vanilla tag's entry ids, sorted, so membership is a binary search.

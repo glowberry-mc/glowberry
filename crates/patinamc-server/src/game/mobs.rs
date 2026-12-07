@@ -154,6 +154,8 @@ impl Game {
         {
             return;
         }
+        self.tick_mob_effects(slot);
+        let mob = self.entities.mob(slot);
         let target = if let Some(hostile) = &mob.ty.hostile {
             if self.hostile_despawn(slot, &hostile.despawn) {
                 return;
@@ -282,8 +284,11 @@ impl Game {
         if base.piercing {
             return;
         }
-        let damage = melee_attribute(weapon, "minecraft:attack_damage", 1.0, base.damage, 2048.0);
-        let speed = melee_attribute(weapon, "minecraft:attack_speed", 4.0, base.speed, 1024.0);
+        let damage = (melee_attribute(weapon, "minecraft:attack_damage", 1.0, base.damage, 2048.0)
+            + player.effects.attack_modifier())
+        .max(0.0);
+        let speed = melee_attribute(weapon, "minecraft:attack_speed", 4.0, base.speed, 1024.0)
+            * player.effects.attack_speed_multiplier();
         let elapsed = player
             .last_attack
             .map_or(u64::MAX, |last| self.ticks.saturating_sub(last));
@@ -293,6 +298,7 @@ impl Game {
             && !player.on_ground
             && !player.flying
             && !player.sprinting
+            && player.effects.level("minecraft:blindness") == 0
             && player.vitals.fall_distance > 0.0
             && !physics::in_water(&self.world, player.position);
         let sharpness = loot::enchantment_level(weapon, "minecraft:sharpness");
@@ -392,6 +398,10 @@ impl Game {
                     .cause
                     .is_some_and(|(id, _)| self.players.iter().any(|p| p.entity_id == id));
         let mob = self.entities.mob_mut(slot);
+        if source == "minecraft:on_fire" && mob.effects.level("minecraft:fire_resistance") > 0 {
+            return false;
+        }
+        let resistance = mob.effects.resistance(source);
         let explosion = matches!(source, "minecraft:explosion" | "minecraft:player_explosion");
         let falling = matches!(
             source,
@@ -436,6 +446,7 @@ impl Game {
         let mitigate = |damage| {
             crate::vitals::after_armour(damage, defence[0], defence[1])
                 * (1.0 - f32::from(protection.min(20)) / 25.0)
+                * resistance
         };
         let amount = if falling && !mob.equipment("head").is_empty() {
             amount * 0.75
@@ -780,7 +791,16 @@ pub(super) fn custom_name(mob: &Mob) -> Option<Text> {
 
 fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
+    let particles = mob.effects.particles();
     let mut values = Metadata::new();
+    values.push((
+        play::LIVING_EFFECT_PARTICLES,
+        EntityData::EffectParticles(&particles),
+    ));
+    values.push((
+        play::LIVING_EFFECT_AMBIENCE,
+        EntityData::Bool(mob.effects.ambient_particles()),
+    ));
     if full {
         let visible_name = mob
             .extra
@@ -818,7 +838,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     values.extend([
         (
             play::ENTITY_SHARED_FLAGS,
-            EntityData::Byte(u8::from(mob.fire > 0)),
+            EntityData::Byte(u8::from(mob.fire > 0) | mob.effects.shared_flags()),
         ),
         (
             play::ENTITY_AIR_SUPPLY,

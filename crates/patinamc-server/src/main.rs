@@ -7,6 +7,7 @@ mod block_entity;
 mod config;
 mod container;
 mod crafting;
+mod effects;
 mod entity;
 mod experience;
 mod game;

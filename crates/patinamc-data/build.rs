@@ -14,6 +14,8 @@ use serde_json::Value;
 
 #[path = "build/block_data.rs"]
 mod block_data;
+#[path = "build/food.rs"]
+mod food;
 #[path = "build/loot.rs"]
 mod loot;
 #[path = "build/properties.rs"]
@@ -66,6 +68,11 @@ fn main() {
         &blocks,
         &static_registries,
         &block_tags,
+    );
+    food::generate(
+        &out_dir,
+        &data_dir.join("reports/minecraft/components/item"),
+        &static_registries,
     );
     properties::generate(&out_dir, &blocks, &static_registries);
     loot::generate(&out_dir, &data_root, &static_registries);

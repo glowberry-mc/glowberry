@@ -78,6 +78,7 @@ pub struct Breaking<'a> {
     pub tool: &'a ItemStack,
     /// Whether something broke the block, as a player does.
     pub breaker: bool,
+    pub luck: f32,
     /// Set only for explosions whose game rule decays drops.
     pub explosion_radius: Option<f32>,
     /// Reads nearby blocks for `location_check`.
@@ -227,12 +228,19 @@ fn roll_pool<R: LootRandom>(
     if !all(pool.conditions, context, rng) {
         return;
     }
-    let rolls = int(pool.rolls, rng);
+    let rolls = int(pool.rolls, rng)
+        + if context.luck == 0.0 {
+            0
+        } else {
+            (float(pool.bonus, rng) * context.luck).floor() as i64
+        };
     for _ in 0..rolls {
         let mut candidates = SmallVec::<[&LootEntry; 8]>::new();
         for entry in pool.entries {
             expand(entry, context, rng, &mut candidates);
         }
+        let weight = |entry: &LootEntry| weight(entry, context.luck);
+        candidates.retain(|entry| weight(entry) > 0);
         let total: u32 = candidates.iter().map(|e| weight(e)).sum();
         let chosen = match candidates.len() {
             0 => continue,
@@ -286,9 +294,20 @@ fn roll_pool<R: LootRandom>(
     }
 }
 
-fn weight(entry: &LootEntry) -> u32 {
+fn weight(entry: &LootEntry, luck: f32) -> u32 {
     match entry {
-        LootEntry::Item { weight, .. } | LootEntry::Table { weight, .. } => *weight,
+        LootEntry::Item {
+            weight, quality, ..
+        }
+        | LootEntry::Table {
+            weight, quality, ..
+        } => {
+            if luck == 0.0 {
+                *weight
+            } else {
+                (*weight as f32 + *quality as f32 * luck).floor() as u32
+            }
+        }
         _ => 1,
     }
 }
@@ -501,6 +520,14 @@ fn bonus<R: LootRandom>(formula: BonusFormula, count: i64, level: i64, rng: &mut
 }
 
 /// A number as a whole count, as vanilla's int providers give it.
+fn float<R: LootRandom>(number: LootNumber, rng: &mut R) -> f32 {
+    match number {
+        LootNumber::Constant(value) => value,
+        LootNumber::Uniform(min, max) => min + rng.next_f32() * (max - min),
+        LootNumber::Binomial(n, p) => (0..n).filter(|_| rng.next_f32() < p).count() as f32,
+    }
+}
+
 fn int<R: LootRandom>(number: LootNumber, rng: &mut R) -> i64 {
     match number {
         LootNumber::Constant(value) => value.round() as i64,
@@ -742,6 +769,7 @@ mod tests {
             pos: BlockPos::new(0, 64, 0),
             tool,
             breaker: true,
+            luck: 0.0,
             explosion_radius: None,
             block_at: &air,
         };

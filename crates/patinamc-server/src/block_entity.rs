@@ -524,6 +524,7 @@ mod tests {
             pos,
             tool: &ItemStack::EMPTY,
             breaker: true,
+            luck: 0.0,
             explosion_radius: None,
             block_at: &|_| patinamc_data::block::AIR,
         };

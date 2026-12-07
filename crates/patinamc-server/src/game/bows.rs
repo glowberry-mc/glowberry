@@ -25,7 +25,8 @@ pub(super) struct Draw {
     hand: Hand,
     slot: usize,
     start: u64,
-    bow: ItemStack,
+    stack: ItemStack,
+    eat_ticks: Option<u16>,
 }
 
 impl Draw {
@@ -37,11 +38,11 @@ impl Draw {
         player.game_mode != GameMode::Spectator
             && !player.vitals.is_dead()
             && self.slot == hand_slot(player, self.hand)
-            && same_kind(player.inventory.slot(self.slot), &self.bow)
+            && same_kind(player.inventory.slot(self.slot), &self.stack)
     }
 }
 
-fn hand_slot(player: &Player, hand: Hand) -> usize {
+pub(super) fn hand_slot(player: &Player, hand: Hand) -> usize {
     match hand {
         Hand::Main => 36 + player.inventory.selected(),
         Hand::Off => OFF_HAND,
@@ -83,7 +84,7 @@ impl Player {
             (play::LIVING_HAND_STATES, EntityData::Byte(hands)),
             (
                 play::ENTITY_SHARED_FLAGS,
-                EntityData::Byte(u8::from(self.projectile_fire > 0)),
+                EntityData::Byte(u8::from(self.projectile_fire > 0) | self.effects.shared_flags()),
             ),
             (
                 play::LIVING_ARROW_COUNT,
@@ -95,11 +96,19 @@ impl Player {
 
 impl Game {
     pub(super) fn use_equipped_item(&mut self, index: usize, packet: UseItem) {
+        if packet.sequence < 0 {
+            self.acknowledge(index, packet.sequence);
+            return;
+        }
         let player = &self.players[index];
         let slot = hand_slot(player, packet.hand);
         let bow = player.inventory.slot(slot);
         if bow.item().name() != "minecraft:bow" {
-            self.use_raycast_item(index, packet);
+            if self.start_eating(index, packet.hand, slot) {
+                self.acknowledge(index, packet.sequence);
+            } else {
+                self.use_raycast_item(index, packet);
+            }
             return;
         }
         self.acknowledge(index, packet.sequence);
@@ -123,7 +132,8 @@ impl Game {
             hand: packet.hand,
             slot,
             start: self.ticks,
-            bow: player.inventory.slot(slot).clone(),
+            stack: player.inventory.slot(slot).clone(),
+            eat_ticks: None,
         });
         self.sync_hands(index);
         self.sync_player_use(index);
@@ -141,7 +151,10 @@ impl Game {
         };
         self.sync_player_use(index);
         let player = &mut self.players[index];
-        if !draw.still_held(player) || player.awaiting_teleport.is_some() {
+        if draw.eat_ticks.is_some()
+            || !draw.still_held(player)
+            || player.awaiting_teleport.is_some()
+        {
             return;
         }
         let power = bow_power(self.ticks.saturating_sub(draw.start));
@@ -157,7 +170,7 @@ impl Game {
             player.inventory.slot(slot).with_count(1)
         });
         let infinity = ammunition.item().name() == "minecraft:arrow"
-            && enchantment_level(&draw.bow, "minecraft:infinity") > 0;
+            && enchantment_level(&draw.stack, "minecraft:infinity") > 0;
         let intangible = ammunition.has_unit_component("minecraft:intangible_projectile");
         let pickup = if creative || infinity || intangible {
             Pickup::Creative
@@ -197,7 +210,7 @@ impl Game {
                 critical: power == 1.0,
                 pickup,
                 ammunition,
-                weapon: draw.bow,
+                weapon: draw.stack,
             },
         );
         self.damage_held_item(index, draw.hand == Hand::Off, 1);
@@ -222,7 +235,43 @@ impl Game {
         }) {
             self.cancel_bow(index);
         }
+        if self.players[index].draw.as_ref().is_some_and(|draw| {
+            draw.eat_ticks
+                .is_some_and(|ticks| self.ticks.saturating_sub(draw.start) >= u64::from(ticks))
+        }) && let Some(draw) = self.players[index].draw.take()
+        {
+            self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
+            self.sync_player_use(index);
+        }
         self.sync_hands(index);
+    }
+
+    pub(super) fn start_eating(&mut self, index: usize, hand: Hand, slot: usize) -> bool {
+        let Some(player) = self.players.get_mut(index) else {
+            return false;
+        };
+        let stack = player.inventory.slot(slot);
+        let Some(meal) = super::food::meal(stack) else {
+            return false;
+        };
+        if player.draw.is_none()
+            && player.game_mode != GameMode::Spectator
+            && !player.vitals.is_dead()
+            && player.awaiting_teleport.is_none()
+            && (meal.always
+                || player.vitals.food < crate::vitals::MAX_FOOD
+                || player.game_mode == GameMode::Creative)
+        {
+            player.draw = Some(Draw {
+                hand,
+                slot,
+                start: self.ticks,
+                stack: stack.clone(),
+                eat_ticks: Some(meal.ticks),
+            });
+            self.sync_player_use(index);
+        }
+        true
     }
 
     fn sync_hands(&mut self, index: usize) {

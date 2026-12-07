@@ -9,7 +9,7 @@ use patinamc_protocol::{
 };
 use uuid::Uuid;
 
-use super::{CommandError, Game, Player};
+use super::{CommandError, Game};
 
 pub(super) struct Cursor<'a> {
     pub input: &'a str,
@@ -283,6 +283,7 @@ pub(super) struct Query {
     limit: usize,
     order: Order,
     name: Option<(String, bool)>,
+    entity_type: Option<(String, bool)>,
     origin: [Option<f64>; 3],
     min_distance: f64,
     max_distance: f64,
@@ -354,6 +355,26 @@ impl Selector {
     }
 }
 
+impl Selector {
+    pub fn select_living(&self, game: &Game, source: usize) -> Vec<super::super::effects::Living> {
+        use super::super::effects::Living;
+        match self {
+            Self::Query(query) => query.select_living(game, source, !query.only_players),
+            Self::Id(uuid) if !game.players.iter().any(|player| player.uuid == *uuid) => game
+                .entities
+                .find_mob_by_uuid(uuid.as_u128())
+                .map(Living::Mob)
+                .into_iter()
+                .collect(),
+            _ => self
+                .select(game, source)
+                .into_iter()
+                .map(Living::Player)
+                .collect(),
+        }
+    }
+}
+
 impl Query {
     fn parse(reader: &mut Cursor<'_>) -> Result<Self, CommandError> {
         reader.eat('@');
@@ -382,6 +403,7 @@ impl Query {
             limit,
             order,
             name: None,
+            entity_type: None,
             origin: [None; 3],
             min_distance: 0.0,
             max_distance: f64::INFINITY,
@@ -412,6 +434,7 @@ impl Query {
                 "distance" => 4,
                 "limit" => 5,
                 "sort" => 6,
+                "type" => 7,
                 _ => {
                     return Err(CommandError::with_args(
                         "argument.entity.options.unknown",
@@ -491,6 +514,18 @@ impl Query {
                         }
                     };
                 }
+                7 => {
+                    let inverted = reader.eat('!');
+                    reader.skip_whitespace();
+                    let kind = parse_resource_location(reader)?;
+                    let kind = if kind.contains(':') {
+                        kind.to_owned()
+                    } else {
+                        format!("minecraft:{kind}")
+                    };
+                    self.only_players |= !inverted && kind == "minecraft:player";
+                    self.entity_type = Some((kind, inverted));
+                }
                 _ => unreachable!(),
             }
             reader.skip_whitespace();
@@ -504,24 +539,48 @@ impl Query {
     }
 
     fn select(&self, game: &Game, source: usize) -> Vec<usize> {
+        use super::super::effects::Living;
+        self.select_living(game, source, false)
+            .into_iter()
+            .filter_map(|target| match target {
+                Living::Player(index) => Some(index),
+                Living::Mob(_) => None,
+            })
+            .collect()
+    }
+
+    fn select_living(
+        &self,
+        game: &Game,
+        source: usize,
+        mobs: bool,
+    ) -> Vec<super::super::effects::Living> {
+        use super::super::effects::Living;
         let origin: [f64; 3] =
             std::array::from_fn(|i| self.origin[i].unwrap_or(game.players[source].position[i]));
-        let distance = |p: &Player| {
-            p.position
+        let distance = |position: [f64; 3]| {
+            position
                 .into_iter()
                 .zip(origin)
                 .map(|(a, b)| (a - b).powi(2))
                 .sum::<f64>()
         };
-        let filter = |p: &Player| {
-            self.name
-                .as_ref()
-                .is_none_or(|(name, inverted)| (p.name == *name) != *inverted)
-                && (self.min_distance.powi(2)..=self.max_distance.powi(2)).contains(&distance(p))
+        let range = self.min_distance.powi(2)..=self.max_distance.powi(2);
+        let matches = |kind: &str, name: &str, dist: f64| {
+            range.contains(&dist)
+                && self
+                    .name
+                    .as_ref()
+                    .is_none_or(|(filter, inverted)| (name == filter) != *inverted)
+                && self
+                    .entity_type
+                    .as_ref()
+                    .is_none_or(|(filter, inverted)| (kind == filter) != *inverted)
         };
         if self.source_only {
-            return filter(&game.players[source])
-                .then_some(source)
+            let player = &game.players[source];
+            return matches("minecraft:player", &player.name, distance(player.position))
+                .then_some(Living::Player(source))
                 .into_iter()
                 .collect();
         }
@@ -529,30 +588,36 @@ impl Query {
             .players
             .iter()
             .enumerate()
-            .filter(|(_, p)| filter(p))
-            .map(|(i, _)| i)
+            .filter_map(|(index, player)| {
+                let dist = distance(player.position);
+                matches("minecraft:player", &player.name, dist)
+                    .then_some((Living::Player(index), dist))
+            })
             .collect();
+        if mobs {
+            candidates.extend(game.entities.mob_slots().filter_map(|slot| {
+                let mob = game.entities.mob(slot);
+                let dist = distance(mob.pos);
+                let kind = mob.type_id.name();
+                let custom_name = mob.extra.as_ref().and_then(|extra| extra.str("CustomName"));
+                let name =
+                    custom_name.unwrap_or_else(|| kind.strip_prefix("minecraft:").unwrap_or(kind));
+                (mob.health > 0.0 && matches(kind, name, dist)).then_some((Living::Mob(slot), dist))
+            }));
+        }
         match self.order {
             Order::Arbitrary => {}
-            Order::Nearest | Order::Furthest => candidates.sort_by(|&a, &b| {
-                let cmp = distance(&game.players[a]).total_cmp(&distance(&game.players[b]));
-                if self.order == Order::Nearest {
-                    cmp
-                } else {
-                    cmp.reverse()
-                }
-            }),
+            Order::Nearest => candidates.sort_by(|a, b| a.1.total_cmp(&b.1)),
+            Order::Furthest => candidates.sort_by(|a, b| b.1.total_cmp(&a.1)),
             Order::Random => {
                 for i in (1..candidates.len()).rev() {
-                    let Ok(random) = getrandom::u64() else {
-                        break;
-                    };
+                    let Ok(random) = getrandom::u64() else { break };
                     candidates.swap(i, (random % (i as u64 + 1)) as usize);
                 }
             }
         }
         candidates.truncate(self.limit);
-        candidates
+        candidates.into_iter().map(|(target, _)| target).collect()
     }
 }
 

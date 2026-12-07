@@ -312,6 +312,7 @@ impl Game {
                 pos,
                 tool: empty,
                 breaker: has_source,
+                luck: 0.0,
                 explosion_radius: radius,
                 block_at: &|at| self.world.block(at),
             };
@@ -321,6 +322,7 @@ impl Game {
             if let Some(BlockEntityData::Storage(mut storage)) = entity {
                 let table_context = Breaking {
                     breaker: false,
+                    luck: 0.0,
                     explosion_radius: None,
                     ..context
                 };

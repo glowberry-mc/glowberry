@@ -134,6 +134,10 @@ impl Ids<'_> {
 
     fn pool(&mut self, pool: &Value) -> String {
         let rolls = self.number(&pool["rolls"]);
+        let bonus = pool.get("bonus_rolls").map_or_else(
+            || "LootNumber::Constant(0.0)".to_owned(),
+            |value| self.number(value),
+        );
         let conditions = self.conditions(pool.get("condition"));
         let entries = many(pool.get("entries"))
             .into_iter()
@@ -141,7 +145,7 @@ impl Ids<'_> {
             .collect::<Vec<_>>();
         let modifiers = self.modifiers(pool.get("modifier"));
         format!(
-            "LootPool {{ rolls: {rolls}, conditions: {conditions}, entries: {}, modifiers: {modifiers} }}",
+            "LootPool {{ rolls: {rolls}, bonus: {bonus}, conditions: {conditions}, entries: {}, modifiers: {modifiers} }}",
             slice(entries)
         )
     }
@@ -154,19 +158,21 @@ impl Ids<'_> {
                 let name = entry["name"].as_str().unwrap();
                 let item = self.items[name];
                 let weight = entry.get("weight").and_then(Value::as_u64).unwrap_or(1);
+                let quality = entry.get("quality").and_then(Value::as_i64).unwrap_or(0);
                 let modifiers = self.modifiers(entry.get("modifier"));
                 format!(
-                    "LootEntry::Item {{ item: ItemId({item}), weight: {weight}, conditions: {conditions}, modifiers: {modifiers} }}"
+                    "LootEntry::Item {{ item: ItemId({item}), weight: {weight}, quality: {quality}, conditions: {conditions}, modifiers: {modifiers} }}"
                 )
             }
             "minecraft:empty" | "minecraft:loot_table" => {
                 let weight = entry.get("weight").and_then(Value::as_u64).unwrap_or(1);
+                let quality = entry.get("quality").and_then(Value::as_i64).unwrap_or(0);
                 let table = entry["value"]
                     .as_str()
                     .map_or("None".to_owned(), |name| format!("Some({name:?})"));
                 let modifiers = self.modifiers(entry.get("modifier"));
                 format!(
-                    "LootEntry::Table {{ table: {table}, weight: {weight}, conditions: {conditions}, modifiers: {modifiers} }}"
+                    "LootEntry::Table {{ table: {table}, weight: {weight}, quality: {quality}, conditions: {conditions}, modifiers: {modifiers} }}"
                 )
             }
             "minecraft:alternatives" => {

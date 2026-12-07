@@ -95,6 +95,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     admin::register(commands);
     world::register(commands);
     summon::register(commands);
+    effects::register(commands);
     feedback::register(commands);
     recipe::register(commands);
     commands.register(

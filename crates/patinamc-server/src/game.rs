@@ -60,9 +60,11 @@ mod bubbles;
 mod buckets;
 #[path = "commands/mod.rs"]
 mod commands;
+mod effects;
 mod entity_chunks;
 mod explosion;
 mod falling_blocks;
+mod food;
 mod furnaces;
 mod items;
 pub(crate) mod mobs;
@@ -228,6 +230,8 @@ struct Player {
     game_mode: GameMode,
     previous_game_mode: Option<GameMode>,
     vitals: Vitals,
+    effects: crate::effects::Effects,
+    air: i16,
     experience: Experience,
     orb_delay: u8,
     last_attack: Option<u64>,
@@ -330,6 +334,27 @@ impl Player {
     /// The entity data an observer needs when this player comes into view.
     fn pairing_data(&self) -> Option<Bytes> {
         let mut values = Vec::from(self.hands_metadata());
+        let particles = self.effects.particles();
+        if !particles.is_empty() {
+            values.push((
+                play::LIVING_EFFECT_PARTICLES,
+                EntityData::EffectParticles(&particles),
+            ));
+            values.push((
+                play::LIVING_EFFECT_AMBIENCE,
+                EntityData::Bool(self.effects.ambient_particles()),
+            ));
+        }
+        values.push((
+            play::PLAYER_ABSORPTION,
+            EntityData::Float(self.effects.absorption()),
+        ));
+        if self.air != 300 {
+            values.push((
+                play::ENTITY_AIR_SUPPLY,
+                EntityData::VarInt(i32::from(self.air)),
+            ));
+        }
         values.push((
             play::AVATAR_MAIN_HAND,
             EntityData::MainHand(self.client.main_hand),
@@ -616,6 +641,15 @@ impl Game {
             .as_ref()
             .and_then(|data| data.data.short("Fire"))
             .unwrap_or(0);
+        let effects = data
+            .as_ref()
+            .map_or_else(crate::effects::Effects::default, |data| {
+                crate::effects::Effects::load(&data.data)
+            });
+        let air = data
+            .as_ref()
+            .and_then(|data| data.data.short("Air"))
+            .unwrap_or(300);
         let mut player = Player {
             conn: joining.conn,
             ip: joining.ip,
@@ -651,6 +685,8 @@ impl Game {
             game_mode,
             previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
             vitals,
+            effects,
+            air,
             experience: restored
                 .as_ref()
                 .map_or_else(Experience::default, |r| r.experience),
@@ -727,6 +763,7 @@ impl Game {
             });
         }
         player.send(&player.abilities());
+        player.send_effects_on_join();
         self.commands.send_tree(&self.shared, &player);
         player.send(&UpdateRecipes);
         player
@@ -870,6 +907,7 @@ impl Game {
                         pos: p,
                         tool: &ItemStack::EMPTY,
                         breaker: true,
+                        luck: self.players[index].effects.luck(),
                         explosion_radius: None,
                         block_at: &|at| self.world.block(at),
                     },
@@ -1107,6 +1145,8 @@ impl Game {
         };
         player_data::store(data, current, &player.name);
         data.data.insert("Fire", player.projectile_fire);
+        data.data.insert("Air", player.air);
+        player.effects.save(&mut data.data);
         self.world.save_player(player.uuid.as_u128(), data.clone());
     }
 
@@ -1496,6 +1536,7 @@ impl Game {
         };
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = false;
+        let mut pass = false;
         let too_high = || build_limit_message("build.tooHigh", MAX_Y);
         let mut messages = Vec::new();
         let mut effects_out = Vec::new();
@@ -1514,6 +1555,7 @@ impl Game {
             let old = level.block(pos);
             let result = block::use_item_on(&mut level, &actor, item, hit, &obstacles);
             placed = result == UseResult::Placed;
+            pass = result == UseResult::Ignored;
             if powder_bucket && placed {
                 let at = if level.block(pos) != old {
                     pos
@@ -1571,6 +1613,10 @@ impl Game {
             }
         }
         self.apply_effects(effects_out);
+        if pass {
+            let slot = bows::hand_slot(&self.players[index], packet.hand);
+            self.start_eating(index, packet.hand, slot);
+        }
     }
 
     /// Pick block: the block's item into the hand, from the inventory or
@@ -1739,6 +1785,7 @@ impl Game {
         self.tick_entities();
         for i in 0..self.players.len() {
             self.tick_digging(i);
+            self.tick_player_effects(i);
             self.tick_vitals(i);
             self.tick_player_use(i);
             self.tick_player_projectiles(i);

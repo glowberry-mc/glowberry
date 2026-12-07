@@ -228,3 +228,70 @@ impl Clientbound for SetEquipment<'_> {
         }
     }
 }
+
+/// Active effect details for the client. Hidden effects are kept by the server.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateMobEffect {
+    pub entity_id: i32,
+    pub effect_id: i32,
+    pub amplifier: u8,
+    pub duration: i32,
+    pub flags: u8,
+}
+
+impl Clientbound for UpdateMobEffect {
+    const ID: i32 = clientbound::UPDATE_MOB_EFFECT;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_varint(self.effect_id);
+        out.put_varint(i32::from(self.amplifier));
+        out.put_varint(self.duration);
+        out.put_u8(self.flags);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RemoveMobEffect {
+    pub entity_id: i32,
+    pub effect_id: i32,
+}
+
+impl Clientbound for RemoveMobEffect {
+    const ID: i32 = clientbound::REMOVE_MOB_EFFECT;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_varint(self.effect_id);
+    }
+}
+
+pub struct UpdateAttributes<'a> {
+    pub entity_id: i32,
+    pub attributes: &'a [(i32, f64, &'a [AttributeModifier])],
+}
+
+pub struct AttributeModifier {
+    pub id: &'static str,
+    pub amount: f64,
+    pub operation: i32,
+}
+
+impl Clientbound for UpdateAttributes<'_> {
+    const ID: i32 = clientbound::UPDATE_ATTRIBUTES;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_varint(self.attributes.len() as i32);
+        for &(id, base, modifiers) in self.attributes {
+            out.put_varint(id);
+            out.put_f64(base);
+            out.put_varint(modifiers.len() as i32);
+            for modifier in modifiers {
+                out.put_string(modifier.id);
+                out.put_f64(modifier.amount);
+                out.put_varint(modifier.operation);
+            }
+        }
+    }
+}

@@ -433,6 +433,16 @@ impl Game {
                 landed
             }
         };
+        if landed {
+            let ammunition = self.entities.arrow(slot).stack.clone();
+            let living = match target {
+                Target::Player(index) => super::effects::Living::Player(index),
+                Target::Mob(slot) => super::effects::Living::Mob(slot),
+            };
+            for effect in super::food::arrow_effects(&ammunition) {
+                self.add_effect(living, effect);
+            }
+        }
         let arrow = self.entities.arrow_mut(slot);
         if landed {
             arrow.removed = !piercing;

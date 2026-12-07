@@ -153,6 +153,12 @@ impl Game {
                     .filter(|(_, player)| attackable(player))
                     .filter_map(|(index, player)| {
                         let mut visible_range = range;
+                        if player.effects.level("minecraft:invisibility") > 0 {
+                            let armour = crate::inventory::ARMOUR
+                                .filter(|&slot| !player.inventory.slot(slot).is_empty())
+                                .count();
+                            visible_range *= 0.7 * (armour as f64 / 4.0).max(0.1);
+                        }
                         if player.crouching() {
                             visible_range *= 0.8;
                         }
@@ -271,6 +277,7 @@ impl Game {
                 2048.0,
             );
             let source = (mob.id, mob.pos);
+            let damage = (damage + mob.effects.attack_modifier()).max(0.0);
             self.hurt_from(
                 index,
                 DamageKind::MobAttack,

@@ -1,0 +1,514 @@
+//! Active effects, including the weaker instances that continue counting down underneath.
+
+use patinamc_data::StaticRegistry;
+use patinamc_nbt::{Compound, Tag};
+use patinamc_protocol::{item::ComponentValue, packets::play::UpdateMobEffect};
+use smallvec::SmallVec;
+
+use crate::vitals::DamageKind;
+
+const KEY: &str = "active_effects";
+const AMBIENT: u8 = 1;
+const PARTICLES: u8 = 2;
+const ICON: u8 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EffectId(pub u8);
+
+impl EffectId {
+    pub fn named(name: &str) -> Option<Self> {
+        Some(Self(Self::registry().id_of(name)?.try_into().ok()?))
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::registry().entries[usize::from(self.0)]
+    }
+
+    pub fn registry() -> &'static StaticRegistry {
+        StaticRegistry::get("minecraft:mob_effect").expect("vanilla effect registry")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effect {
+    pub id: EffectId,
+    pub duration: i32,
+    pub amplifier: u8,
+    flags: u8,
+    hidden: Option<Box<Self>>,
+}
+
+impl Effect {
+    pub fn new(id: EffectId, duration: i32, amplifier: u8, visible: bool) -> Self {
+        Self {
+            id,
+            duration,
+            amplifier,
+            flags: if visible { PARTICLES | ICON } else { 0 },
+            hidden: None,
+        }
+    }
+
+    pub fn packet(&self, entity_id: i32, blend: bool) -> UpdateMobEffect {
+        UpdateMobEffect {
+            entity_id,
+            effect_id: i32::from(self.id.0),
+            amplifier: self.amplifier,
+            duration: self.duration,
+            flags: self.flags | if blend { 8 } else { 0 },
+        }
+    }
+
+    fn longer_than(&self, other: &Self) -> bool {
+        other.duration != -1 && (self.duration == -1 || self.duration > other.duration)
+    }
+
+    fn merge(&mut self, incoming: Self) -> bool {
+        let mut changed = false;
+        if incoming.amplifier > self.amplifier {
+            if self.longer_than(&incoming) {
+                let snapshot = Self {
+                    hidden: self.hidden.take(),
+                    ..self.clone()
+                };
+                self.hidden = Some(Box::new(snapshot));
+            }
+            self.amplifier = incoming.amplifier;
+            self.duration = incoming.duration;
+            changed = true;
+        } else if incoming.longer_than(self) {
+            if incoming.amplifier == self.amplifier {
+                self.duration = incoming.duration;
+                changed = true;
+            } else if let Some(hidden) = &mut self.hidden {
+                hidden.merge(incoming.clone());
+            } else {
+                self.hidden = Some(Box::new(incoming.clone()));
+            }
+        }
+        let flags = if changed || incoming.flags & AMBIENT == 0 {
+            incoming.flags
+        } else {
+            incoming.flags | (self.flags & AMBIENT)
+        };
+        changed |= self.flags != flags;
+        self.flags = flags;
+        changed
+    }
+
+    fn count_down(&mut self) {
+        if self.duration > 0 {
+            self.duration -= 1;
+        }
+        if let Some(hidden) = &mut self.hidden {
+            hidden.count_down();
+        }
+    }
+
+    fn from_nbt(id: EffectId, nbt: &Compound) -> Self {
+        let particles = nbt.bool("show_particles").unwrap_or(true);
+        let icon = nbt.bool("show_icon").unwrap_or(particles);
+        Self {
+            id,
+            duration: nbt.int("duration").unwrap_or_default(),
+            amplifier: nbt.int("amplifier").unwrap_or_default().clamp(0, 255) as u8,
+            flags: u8::from(nbt.bool("ambient").unwrap_or(false))
+                | (u8::from(particles) << 1)
+                | (u8::from(icon) << 2),
+            hidden: nbt
+                .compound("hidden_effect")
+                .map(|details| Box::new(Self::from_nbt(id, details))),
+        }
+    }
+
+    fn details_nbt(&self) -> Compound {
+        let mut nbt = Compound::new().with("show_icon", self.flags & ICON != 0);
+        if self.amplifier != 0 {
+            nbt.insert("amplifier", i32::from(self.amplifier));
+        }
+        if self.duration != 0 {
+            nbt.insert("duration", self.duration);
+        }
+        if self.flags & AMBIENT != 0 {
+            nbt.insert("ambient", true);
+        }
+        if self.flags & PARTICLES == 0 {
+            nbt.insert("show_particles", false);
+        }
+        if let Some(hidden) = &self.hidden {
+            nbt.insert("hidden_effect", hidden.details_nbt());
+        }
+        nbt
+    }
+
+    pub fn from_component(value: &ComponentValue) -> Option<Self> {
+        use ComponentValue as V;
+        let V::Record(fields) = value else {
+            return None;
+        };
+        let [V::VarInt(id), details] = fields.as_ref() else {
+            return None;
+        };
+        let id = EffectId((*id).try_into().ok()?);
+        Self::component_details(id, details)
+    }
+
+    fn component_details(id: EffectId, value: &ComponentValue) -> Option<Self> {
+        use ComponentValue as V;
+        let V::Record(fields) = value else {
+            return None;
+        };
+        let [
+            V::VarInt(amplifier),
+            V::VarInt(duration),
+            V::Bool(ambient),
+            V::Bool(particles),
+            V::Bool(icon),
+            V::Optional(hidden),
+        ] = fields.as_ref()
+        else {
+            return None;
+        };
+        Some(Self {
+            id,
+            duration: *duration,
+            amplifier: (*amplifier).try_into().ok()?,
+            flags: u8::from(*ambient) | (u8::from(*particles) << 1) | (u8::from(*icon) << 2),
+            hidden: hidden
+                .as_deref()
+                .and_then(|value| Self::component_details(id, value))
+                .map(Box::new),
+        })
+    }
+
+    pub fn action(&self, age: u64, undead: bool) -> Option<Action> {
+        let time = if self.duration == -1 {
+            age
+        } else {
+            self.duration as u64
+        };
+        let level = f32::from(self.amplifier) + 1.0;
+        let interval = |ticks: u64| {
+            time % ticks
+                .checked_shr(u32::from(self.amplifier))
+                .unwrap_or(0)
+                .max(1)
+                == 0
+        };
+        match self.id.name() {
+            "minecraft:regeneration" if interval(50) => Some(Action::Heal(1.0)),
+            "minecraft:poison" if interval(25) => Some(Action::Poison),
+            "minecraft:wither" if interval(40) => Some(Action::Hurt(DamageKind::Wither, 1.0)),
+            "minecraft:hunger" => Some(Action::Exhaust(0.005 * level)),
+            "minecraft:saturation" => Some(Action::Saturate(level as i32)),
+            "minecraft:instant_health" | "minecraft:instant_damage" => {
+                let heal = (self.id.name() == "minecraft:instant_health") != undead;
+                let base: i32 = if heal { 4 } else { 6 };
+                let amount = base.wrapping_shl(u32::from(self.amplifier)).max(0) as f32;
+                if heal {
+                    Some(Action::Heal(amount))
+                } else {
+                    Some(Action::Hurt(DamageKind::Magic, amount))
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub fn instant(&self) -> bool {
+        matches!(
+            self.id.name(),
+            "minecraft:instant_health" | "minecraft:instant_damage" | "minecraft:saturation"
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Action {
+    Heal(f32),
+    Hurt(DamageKind, f32),
+    Poison,
+    Exhaust(f32),
+    Saturate(i32),
+}
+
+pub enum Change {
+    Updated(UpdateMobEffect),
+    Removed(EffectId),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Effects(Option<Box<Active>>);
+
+#[derive(Clone, Debug, Default)]
+struct Active {
+    effects: SmallVec<[Effect; 2]>,
+    absorption: f32,
+}
+
+impl Effects {
+    pub fn load(nbt: &Compound) -> Self {
+        let mut active = Active::default();
+        for effect in nbt
+            .list(KEY)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Tag::as_compound)
+        {
+            if let Some(id) = effect.str("id").and_then(EffectId::named) {
+                active.effects.push(Effect::from_nbt(id, effect));
+            }
+        }
+        active.absorption = nbt.float("AbsorptionAmount").unwrap_or_default().max(0.0);
+        Self((!active.effects.is_empty() || active.absorption > 0.0).then(|| Box::new(active)))
+    }
+
+    pub fn save(&self, nbt: &mut Compound) {
+        nbt.remove(KEY);
+        nbt.insert("AbsorptionAmount", self.absorption());
+        if let Some(active) = &self.0
+            && !active.effects.is_empty()
+        {
+            nbt.insert(
+                KEY,
+                active
+                    .effects
+                    .iter()
+                    .map(|effect| Tag::compound(effect.details_nbt().with("id", effect.id.name())))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Effect> {
+        self.0.iter().flat_map(|active| &active.effects)
+    }
+
+    pub fn level(&self, name: &str) -> u16 {
+        self.iter()
+            .find(|effect| effect.id.name() == name)
+            .map_or(0, |effect| u16::from(effect.amplifier) + 1)
+    }
+
+    pub fn shared_flags(&self) -> u8 {
+        ((self.level("minecraft:invisibility") > 0) as u8) << 5
+            | ((self.level("minecraft:glowing") > 0) as u8) << 6
+    }
+
+    pub fn particles(&self) -> SmallVec<[(i32, Option<u32>); 4]> {
+        let registry =
+            StaticRegistry::get("minecraft:particle_type").expect("vanilla particle registry");
+        let entity_effect = registry
+            .id_of("minecraft:entity_effect")
+            .expect("effect particle") as i32;
+        self.iter()
+            .filter(|effect| effect.flags & PARTICLES != 0)
+            .filter_map(|effect| {
+                let colour = match effect.id.name() {
+                    name @ ("minecraft:raid_omen" | "minecraft:trial_omen") => {
+                        return Some((registry.id_of(name)? as i32, None));
+                    }
+                    "minecraft:absorption" => 0x2552a5,
+                    "minecraft:bad_omen" => 0x0b6138,
+                    "minecraft:blindness" => 0x1f1f23,
+                    "minecraft:breath_of_the_nautilus" => 0x00ffee,
+                    "minecraft:conduit_power" => 0x1dc2d1,
+                    "minecraft:darkness" => 0x292721,
+                    "minecraft:dolphins_grace" => 0x88a3be,
+                    "minecraft:fire_resistance" => 0xff9900,
+                    "minecraft:glowing" => 0x94a061,
+                    "minecraft:haste" => 0xd9c043,
+                    "minecraft:health_boost" => 0xf87d23,
+                    "minecraft:hero_of_the_village" => 0x44ff44,
+                    "minecraft:hunger" => 0x587653,
+                    "minecraft:infested" => 0x8c9b8c,
+                    "minecraft:instant_damage" => 0xa9656a,
+                    "minecraft:instant_health" => 0xf82423,
+                    "minecraft:invisibility" => 0xf6f6f6,
+                    "minecraft:jump_boost" => 0xfdff84,
+                    "minecraft:levitation" => 0xceffff,
+                    "minecraft:luck" => 0x59c106,
+                    "minecraft:mining_fatigue" => 0x4a4217,
+                    "minecraft:nausea" => 0x551d4a,
+                    "minecraft:night_vision" => 0xc2ff66,
+                    "minecraft:oozing" => 0x99ffa3,
+                    "minecraft:poison" => 0x87a363,
+                    "minecraft:regeneration" => 0xcd5cab,
+                    "minecraft:resistance" => 0x9146f0,
+                    "minecraft:saturation" => 0xf82423,
+                    "minecraft:slow_falling" => 0xf3cfb9,
+                    "minecraft:slowness" => 0x8bafe0,
+                    "minecraft:speed" => 0x33ebff,
+                    "minecraft:strength" => 0xffc700,
+                    "minecraft:unluck" => 0xc0a44d,
+                    "minecraft:water_breathing" => 0x98dac0,
+                    "minecraft:weakness" => 0x484d48,
+                    "minecraft:weaving" => 0x78695a,
+                    "minecraft:wind_charged" => 0xbdc9ff,
+                    "minecraft:wither" => 0x736156,
+                    _ => return None,
+                };
+                let alpha = if effect.flags & AMBIENT == 0 { 255 } else { 38 };
+                Some((entity_effect, Some((alpha << 24) | colour)))
+            })
+            .collect()
+    }
+
+    pub fn ambient_particles(&self) -> bool {
+        self.iter()
+            .filter(|effect| effect.flags & PARTICLES != 0)
+            .all(|effect| effect.flags & AMBIENT != 0)
+    }
+
+    pub fn add(&mut self, entity_id: i32, effect: Effect) -> Option<UpdateMobEffect> {
+        let before = self.level("minecraft:absorption");
+        let active = self.0.get_or_insert_with(Default::default);
+        let packet = if let Some(current) = active
+            .effects
+            .iter_mut()
+            .find(|current| current.id == effect.id)
+        {
+            current
+                .merge(effect)
+                .then(|| current.packet(entity_id, true))
+        } else {
+            let packet = effect.packet(entity_id, true);
+            active.effects.push(effect);
+            Some(packet)
+        };
+        let after = self.level("minecraft:absorption");
+        if after > before {
+            let active = self.0.as_mut().expect("absorption effect added");
+            active.absorption = active.absorption.max(f32::from(after) * 4.0);
+        }
+        packet
+    }
+
+    pub fn clear(&mut self, id: Option<EffectId>) -> SmallVec<[EffectId; 4]> {
+        let Some(active) = &mut self.0 else {
+            return SmallVec::new();
+        };
+        let mut removed = SmallVec::new();
+        active.effects.retain(|effect| {
+            if id.is_none_or(|id| id == effect.id) {
+                removed.push(effect.id);
+                false
+            } else {
+                true
+            }
+        });
+        self.trim();
+        removed
+    }
+
+    pub fn tick(&mut self, entity_id: i32) -> SmallVec<[Change; 4]> {
+        let Some(active) = &mut self.0 else {
+            return SmallVec::new();
+        };
+        let mut changes = SmallVec::new();
+        active.effects.retain_mut(|effect| {
+            effect.count_down();
+            if effect.duration == 0
+                && let Some(hidden) = effect.hidden.take()
+            {
+                *effect = *hidden;
+                if effect.duration != 0 {
+                    changes.push(Change::Updated(effect.packet(entity_id, true)));
+                }
+            }
+            if effect.duration == -1 || effect.duration > 0 {
+                true
+            } else {
+                changes.push(Change::Removed(effect.id));
+                false
+            }
+        });
+        if !changes.is_empty() {
+            self.trim();
+        }
+        changes
+    }
+
+    fn trim(&mut self) {
+        let cap = f32::from(self.level("minecraft:absorption")) * 4.0;
+        if let Some(active) = &mut self.0 {
+            active.absorption = active.absorption.min(cap);
+            if active.effects.is_empty() {
+                self.0 = None;
+            }
+        }
+    }
+
+    pub fn absorption(&self) -> f32 {
+        self.0.as_ref().map_or(0.0, |active| active.absorption)
+    }
+
+    pub fn absorb(&mut self, damage: f32) -> f32 {
+        let absorbed = damage.min(self.absorption());
+        if absorbed > 0.0
+            && let Some(active) = &mut self.0
+        {
+            active.absorption -= absorbed;
+            if active.absorption == 0.0 && active.effects.is_empty() {
+                self.0 = None;
+            }
+        }
+        damage - absorbed
+    }
+
+    pub fn resistance(&self, source: &str) -> f32 {
+        if matches!(
+            source,
+            "minecraft:out_of_world" | "minecraft:generic_kill" | "minecraft:starve"
+        ) {
+            return 1.0;
+        }
+        1.0 - f32::from(self.level("minecraft:resistance").min(5)) * 0.2
+    }
+
+    pub fn attack_modifier(&self) -> f32 {
+        3.0 * f32::from(self.level("minecraft:strength"))
+            - 4.0 * f32::from(self.level("minecraft:weakness"))
+    }
+
+    pub fn luck(&self) -> f32 {
+        f32::from(self.level("minecraft:luck")) - f32::from(self.level("minecraft:unluck"))
+    }
+
+    pub fn breathes_underwater(&self) -> bool {
+        self.level("minecraft:water_breathing") > 0 || self.level("minecraft:conduit_power") > 0
+    }
+
+    pub fn attack_speed_multiplier(&self) -> f32 {
+        ((1.0 + 0.1 * f32::from(self.level("minecraft:haste")))
+            * (1.0 - 0.1 * f32::from(self.level("minecraft:mining_fatigue"))))
+        .max(0.0)
+    }
+
+    pub fn move_multiplier(&self) -> f64 {
+        ((1.0 + f64::from(0.2_f32) * f64::from(self.level("minecraft:speed")))
+            * (1.0 - f64::from(0.15_f32) * f64::from(self.level("minecraft:slowness"))))
+        .max(0.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longer_weaker_effect_ticks_underneath_and_survives_save() {
+        let speed = EffectId::named("minecraft:speed").unwrap();
+        let mut effects = Effects::default();
+        effects.add(3, Effect::new(speed, 80, 0, true));
+        effects.add(3, Effect::new(speed, 2, 1, false));
+        let mut nbt = Compound::new();
+        effects.save(&mut nbt);
+        let mut restored = Effects::load(&nbt);
+        assert!(restored.tick(3).is_empty());
+        let changes = restored.tick(3);
+        assert!(
+            matches!(&changes[..], [Change::Updated(p)] if p.duration == 78 && p.amplifier == 0 && p.flags == 14)
+        );
+    }
+}

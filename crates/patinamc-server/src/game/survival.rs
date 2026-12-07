@@ -358,7 +358,12 @@ impl Game {
             in_water: physics::in_water(&self.world, player.eye_position())
                 && enchantment_level(helmet, "minecraft:aqua_affinity") == 0,
             on_ground: player.on_ground,
-            ..MiningModifiers::default()
+            haste: player
+                .effects
+                .level("minecraft:haste")
+                .max(player.effects.level("minecraft:conduit_power"))
+                .min(255) as u8,
+            mining_fatigue: player.effects.level("minecraft:mining_fatigue").min(255) as u8,
         };
         let tool = (!tool.is_empty()).then(|| tool.item());
         destroy_progress_per_tick(state.block(), tool, modifiers)
@@ -380,6 +385,7 @@ impl Game {
             return false;
         }
         let tool = player.inventory.main_hand().clone();
+        let luck = player.effects.luck();
         let actor = player.actor();
         // Breaking the block removes its block entity, so take it first to
         // drop what it holds, and put it back if the block stays.
@@ -398,6 +404,7 @@ impl Game {
                         pos,
                         tool: &ItemStack::EMPTY,
                         breaker: false,
+                        luck: 0.0,
                         explosion_radius: None,
                         block_at: &|at| self.world.block(at),
                     },
@@ -436,6 +443,7 @@ impl Game {
                     pos,
                     tool: &tool,
                     breaker: true,
+                    luck,
                     explosion_radius: None,
                     block_at: &|at| world.block(at),
                 },
@@ -553,6 +561,7 @@ impl Game {
                             pos,
                             tool: &empty,
                             breaker: false,
+                            luck: 0.0,
                             explosion_radius: None,
                             block_at: &|at| world.block(at),
                         },
@@ -631,10 +640,16 @@ impl Game {
             }
         }
 
-        if player.flying || in_water {
+        let slow_falling = player.effects.level("minecraft:slow_falling") > 0 && delta[1] <= 0.0;
+        let levitating = player.effects.level("minecraft:levitation") > 0;
+        if player.flying || in_water || slow_falling || levitating {
             player.vitals.fall_distance = 0.0;
         }
-        let landed = player.vitals.fall(delta[1], player.on_ground, in_water);
+        let landed = player.vitals.fall(
+            delta[1],
+            player.on_ground,
+            in_water || slow_falling || levitating,
+        );
         if let Some(distance) = landed
             && !player.may_fly()
         {
@@ -644,7 +659,8 @@ impl Game {
                 to[2].floor() as i32,
             );
             let multiplier = fall_multiplier(self.world.block(below), player.crouching());
-            let damage = vitals::fall_damage(distance, multiplier);
+            let safe_bonus = f64::from(player.effects.level("minecraft:jump_boost"));
+            let damage = vitals::fall_damage(distance - safe_bonus, multiplier);
             if damage > 0.0 {
                 self.players[index].vitals.last_fall_distance = distance;
                 self.hurt(index, DamageKind::Fall, damage);
@@ -681,6 +697,11 @@ impl Game {
         {
             return false;
         }
+        if kind == DamageKind::OnFire && player.effects.level("minecraft:fire_resistance") > 0 {
+            return false;
+        }
+        let resistance = player.effects.resistance(kind.registry_name());
+        let previous_absorption = player.effects.absorption();
         let animate = player.vitals.invulnerable_ticks <= 10;
         let helmet_slot = crate::inventory::ARMOUR.start;
         let helmet_hit = kind.damages_helmet() && !player.inventory.slot(helmet_slot).is_empty();
@@ -704,11 +725,17 @@ impl Game {
             }
         }
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
-            vitals::after_armour(
+            let damage = vitals::after_armour(
                 if helmet_hit { hit * 0.75 } else { hit },
                 defence[0],
                 defence[1],
             ) * (1.0 - f32::from(protection.min(20)) / 25.0)
+                * resistance;
+            if kind.bypasses_invulnerability() {
+                damage
+            } else {
+                player.effects.absorb(damage)
+            }
         }) else {
             return false;
         };
@@ -765,6 +792,9 @@ impl Game {
             for (slot, event) in crate::inventory::ARMOUR.zip([49, 50, 51, 52]) {
                 self.wear_equipment(index, slot, wear, event);
             }
+        }
+        if self.players[index].effects.absorption() != previous_absorption {
+            self.sync_player_effect_data(index);
         }
         self.players[index].sync_vitals();
         if self.players[index].vitals.is_dead() {
@@ -886,6 +916,8 @@ impl Game {
             data_to_keep: 0,
         });
         player.vitals = Vitals::default();
+        player.effects = crate::effects::Effects::default();
+        player.air = 300;
         player.sent_vitals = None;
         player.spawn_protection = 60;
         player.digging = Digging::default();

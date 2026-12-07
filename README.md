@@ -36,7 +36,9 @@ Use `/summon pig`, `/summon cow`, `/summon sheep` or `/summon chicken`. The comm
 
 `/summon creeper` adds a creeper. It swells within three blocks of its target and defuses beyond seven blocks or out of sight. Flint and steel and fire charges ignite the fuse. Use `/summon creeper ~ ~ ~ {powered:1b}` for a charged creeper. Blasts damage and push entities based on distance and cover. The `mob_griefing` rule controls whether they break blocks, and `mob_explosion_drop_decay` controls whether block drops survive. Creepers killed before detonation drop gunpowder and award experience on player kills.
 
-`/summon skeleton` and `/summon stray` add bow-wielding hostiles. They approach, strafe and shoot, burn in daylight and drop bones, arrows and sometimes their bow. Players can draw and release bows, use Infinity with ordinary arrows, and retrieve eligible arrows from blocks. `/summon arrow` accepts vanilla arrow NBT. Stray arrows retain their Slowness potion contents while status effect simulation is pending.
+`/summon skeleton` and `/summon stray` add bow-wielding hostiles. They approach, strafe and shoot, burn in daylight and drop bones, arrows and sometimes their bow. Players can draw and release bows, use Infinity with ordinary arrows, and retrieve eligible arrows from blocks. `/summon arrow` accepts vanilla arrow NBT. Stray arrows inflict Slowness.
+
+Players and supported mobs keep their status effects in the vanilla save format, including weaker effects queued beneath a stronger one. Operators can use `/effect give` and `/effect clear`. Golden apples, pufferfish, spider eyes, rotten flesh and suspicious stew apply their effects when eaten.
 
 Plants and fixtures respond when their support goes. Crops and attached faces update at once, and cane, cactus, bamboo stalks and kelp collapse one segment per tick. Blocks use their normal loot tables, and water remains where a waterlogged plant or a kelp segment breaks.
 

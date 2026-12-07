@@ -554,6 +554,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     mob.hurt_ticks = nbt.short("HurtTime").unwrap_or(0).clamp(0, 10) as u8;
     mob.death_ticks = nbt.short("DeathTime").unwrap_or(0).clamp(0, 20) as u8;
     mob.air = nbt.short("Air").unwrap_or(300);
+    mob.effects = crate::effects::Effects::load(nbt);
     mob.fall = nbt
         .double("fall_distance")
         .filter(|n| n.is_finite())
@@ -578,7 +579,9 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         let handled = match key {
             "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
             | "DeathTime" | "Air" | "fall_distance" | "Fire" | "Invulnerable" | "NoGravity"
-            | "NoAI" | "Silent" | "Age" | "AgeLocked" => true,
+            | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age" | "AgeLocked" => {
+                true
+            }
             "InLove" if mob.ty.breeding.is_some() => true,
             "variant" | "sound_variant" => {
                 let sound = key == "sound_variant";
@@ -634,6 +637,7 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("fall_distance", mob.fall);
     nbt.insert("Fire", mob.fire);
     nbt.insert("Air", mob.air);
+    mob.effects.save(&mut nbt);
     nbt.insert("Invulnerable", mob.flags.invulnerable());
     nbt.insert("Health", mob.health);
     nbt.insert("HurtTime", i16::from(mob.hurt_ticks));

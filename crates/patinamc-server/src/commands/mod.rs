@@ -3,6 +3,7 @@
 
 mod admin;
 mod arguments;
+mod effects;
 mod feedback;
 mod recipe;
 mod summon;

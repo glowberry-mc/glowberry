@@ -268,6 +268,7 @@ pub struct Mob {
     pub head_yaw: f32,
     pub id: i32,
     pub health: f32,
+    pub effects: crate::effects::Effects,
     pub fall: f64,
     last_damage: f32,
     cooldown: u8,
@@ -453,6 +454,7 @@ impl Mob {
             ty: ty.definition,
             type_id: ty.id,
             health: ty.definition.max_health,
+            effects: crate::effects::Effects::default(),
             id: 0,
             vel: [0.0; 3],
             yaw: 0.0,
@@ -572,9 +574,10 @@ impl Mob {
 
     pub fn speed(&self) -> f64 {
         let Some(hostile) = &self.ty.hostile else {
-            return self.ty.speed;
+            return self.ty.speed * self.effects.move_multiplier();
         };
-        let speed = self.attribute("minecraft:movement_speed", self.ty.speed);
+        let speed = self.attribute("minecraft:movement_speed", self.ty.speed)
+            * self.effects.move_multiplier();
         // Vanilla also saves the baby modifier in the attribute list.
         let has_baby_modifier = self
             .extra
@@ -661,7 +664,13 @@ impl Mob {
         if self.ty.breeding.is_some() {
             self.goals.set_in_love(0);
         }
-        self.health = (self.health - mitigate(taken)).max(0.0);
+        self.health = (self.health
+            - if bypass {
+                mitigate(taken)
+            } else {
+                self.effects.absorb(mitigate(taken))
+            })
+        .max(0.0);
         self.sync.dirty = true;
         Some(Hurt {
             animate,
@@ -748,6 +757,7 @@ impl Mob {
         let before_air = self.air;
         let eye = [x, y + eye_height, z];
         if wet
+            && !self.effects.breathes_underwater()
             && !self
                 .ty
                 .hostile
@@ -770,7 +780,9 @@ impl Mob {
             self.steer(target, step, eye_height, wet, rng);
         }
         let on_ground = self.on_ground;
-        if wet {
+        let levitation = self.effects.level("minecraft:levitation");
+        let slow_falling = self.effects.level("minecraft:slow_falling") > 0 && self.vel[1] <= 0.0;
+        if wet || slow_falling || levitation > 0 {
             self.fall = 0.0;
         }
         let b = self.bbox();
@@ -782,7 +794,7 @@ impl Mob {
             if stepped.delta[0].hypot(stepped.delta[2]) > moved.delta[0].hypot(moved.delta[2]) {
                 moved = stepped;
             } else if step.is_some_and(|step| step.point[1] > self.pos[1] + height) {
-                self.vel[1] = 0.42;
+                self.vel[1] = 0.42 + 0.1 * f64::from(self.effects.level("minecraft:jump_boost"));
                 moved = physics::collide(terrain, &b, self.vel);
             }
         }
@@ -801,7 +813,9 @@ impl Mob {
             {
                 landed(self, distance);
             }
-            let damage = (distance + 1.0e-6 - 3.0).floor() as f32;
+            let damage =
+                (distance + 1.0e-6 - 3.0 - f64::from(self.effects.level("minecraft:jump_boost")))
+                    .floor() as f32;
             self.fall = 0.0;
             if self.ty.fall_damage && damage > 0.0 {
                 result.damage = Some((Hazard::Fall, damage));
@@ -811,7 +825,7 @@ impl Mob {
                 self.step_distance -= 1.65;
                 result.step = !wet && self.health > 0.0;
             }
-        } else if moved.delta[1] < 0.0 {
+        } else if moved.delta[1] < 0.0 && !slow_falling && levitation == 0 {
             self.fall -= moved.delta[1];
         }
         if self.pos[1] < f64::from(MIN_Y - 64) {
@@ -832,8 +846,16 @@ impl Mob {
         };
         self.vel[0] *= friction;
         self.vel[2] *= friction;
-        if !self.no_gravity {
-            self.vel[1] -= if wet { 0.02 } else { 0.08 };
+        if levitation > 0 {
+            self.vel[1] += (0.05 * f64::from(levitation) - self.vel[1]) * 0.2;
+        } else if !self.no_gravity {
+            self.vel[1] -= if wet {
+                0.02
+            } else if slow_falling {
+                0.01
+            } else {
+                0.08
+            };
         }
         self.vel[1] *= if wet { 0.8 } else { 0.98 };
         if let Some(scale) = self.ty.descent_scale

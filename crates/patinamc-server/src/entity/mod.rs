@@ -216,7 +216,6 @@ impl Entities {
             .filter(|slot| slot.pool() == ORBS)
     }
 
-    #[cfg(test)]
     pub fn mob_slots(&self) -> impl Iterator<Item = Slot> + '_ {
         self.order
             .iter()
