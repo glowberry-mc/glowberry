@@ -15,6 +15,7 @@ mod loot;
 mod memory;
 mod net;
 mod player_data;
+mod recipe_book;
 mod rng;
 mod vitals;
 mod world;

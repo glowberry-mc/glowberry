@@ -305,6 +305,12 @@ impl Furnace {
         self.recipes_used.insert(recipe.id, count);
     }
 
+    /// Recipes smelted since the output was last taken, which taking it
+    /// teaches the player.
+    pub fn recipes_used(&self) -> impl Iterator<Item = &str> {
+        self.recipes_used.iter().map(|(id, _)| id)
+    }
+
     pub fn take_experience(&mut self, rng: &mut Rng) -> Vec<i32> {
         std::mem::take(&mut self.recipes_used)
             .into_iter()

@@ -18,6 +18,8 @@ mod block_data;
 mod loot;
 #[path = "build/properties.rs"]
 mod properties;
+#[path = "build/recipe_book.rs"]
+mod recipe_book;
 #[path = "build/recipes.rs"]
 mod recipes;
 #[path = "build/spawns.rs"]
@@ -56,7 +58,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     ids.extend(gen_synced_registries(&mut out, &data_root, &out_dir));
     spawns::generate(&mut out, &data_root, &ids);
-    let block_tags = gen_tags(&mut out, &data_root.join("tags"), &ids);
+    let (block_tags, item_tags) = gen_tags(&mut out, &data_root.join("tags"), &ids);
     block_data::generate(
         &data_dir.join("patinamc/block_data.json"),
         &data_dir.join("reports/minecraft/components/item"),
@@ -72,6 +74,13 @@ fn main() {
         &data_root,
         &data_dir.join("reports/minecraft/components/item"),
         &static_registries,
+    );
+    recipe_book::generate(
+        &out_dir,
+        &data_root,
+        &static_registries,
+        &ids["minecraft:trim_pattern"],
+        &item_tags,
     );
 
     fs::write(out_dir.join("generated.rs"), out).unwrap();
@@ -380,8 +389,9 @@ fn collect_json_ids(root: &Path, dir: &Path, out: &mut Vec<String>) {
 
 /// Flattens every tag of every networked registry into id lists. Tags for
 /// registries the client never sees (structures, presets, trades) are skipped,
-/// as vanilla does. Returns the resolved block tags for tool rule generation.
-fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> BTreeMap<String, Vec<u32>> {
+/// as vanilla does. Returns the resolved block tags, for tool rule generation,
+/// and item tags, for recipe unlocks.
+fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> (TagMap, TagMap) {
     let mut raw: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     for registry in ids.keys() {
         let dir = tags_root.join(registry.strip_prefix("minecraft:").unwrap());
@@ -398,6 +408,7 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> BTreeMap<String
     }
 
     let mut block_tags = BTreeMap::new();
+    let mut item_tags = BTreeMap::new();
     out.push_str("/// Vanilla tags with nested tags resolved, by registry.\npub static TAGS: &[crate::RegistryTags] = &[\n");
     for (registry, tags) in &raw {
         let registry_ids = &ids[registry];
@@ -412,15 +423,24 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> BTreeMap<String
             resolved.sort_unstable();
             resolved.dedup();
             writeln!(out, "crate::Tag {{ name: {name:?}, ids: &{resolved:?} }},").unwrap();
-            if registry == "minecraft:block" {
-                block_tags.insert(name.clone(), resolved);
+            match registry.as_str() {
+                "minecraft:block" => {
+                    block_tags.insert(name.clone(), resolved);
+                }
+                "minecraft:item" => {
+                    item_tags.insert(name.clone(), resolved);
+                }
+                _ => {}
             }
         }
         out.push_str("] },\n");
     }
     out.push_str("];\n");
-    block_tags
+    (block_tags, item_tags)
 }
+
+/// Tag name to its resolved, sorted entry ids.
+type TagMap = BTreeMap<String, Vec<u32>>;
 
 fn resolve_tag(
     name: &str,

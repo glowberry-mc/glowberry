@@ -4,6 +4,7 @@
 mod admin;
 mod arguments;
 mod feedback;
+mod recipe;
 mod summon;
 mod vanilla;
 mod world;
@@ -761,6 +762,8 @@ fn parse_arg<'a>(
         CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader)?),
         CommandArgument::BlockState => Argument::BlockState(arguments::parse_block_state(reader)?),
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
+        | CommandArgument::Resource(_)
+        | CommandArgument::ResourceKey(_) => {
             Argument::String(arguments::parse_resource_location(reader)?)
         }
         CommandArgument::NbtCompound => Argument::NbtCompound(arguments::parse_compound(reader)?),

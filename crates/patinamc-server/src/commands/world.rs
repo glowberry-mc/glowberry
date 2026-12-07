@@ -717,6 +717,9 @@ fn gamerule_set(game: &mut Game, source: usize, context: &Context<'_>) -> Result
             });
         }
         ("limited_crafting", RuleValue::Bool(limited)) => {
+            for player in &mut game.players {
+                player.inventory.recipe_book_mut().limited = limited;
+            }
             game.broadcast(&play::GameEvent {
                 kind: play::GameEventKind::LimitedCrafting,
                 param: if limited { 1.0 } else { 0.0 },

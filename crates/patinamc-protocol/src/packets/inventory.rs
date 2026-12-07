@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::packets::play::{clientbound, serverbound};
+use patinamc_data::{
+    packets::play::{clientbound, serverbound},
+    recipe_book::BookDisplay,
+};
 
 use crate::{
     Clientbound, DecodeError, Reader, Text, WriteExt,
@@ -224,28 +227,140 @@ impl Clientbound for UpdateRecipes {
     }
 }
 
-/// `recipe_book_settings`: open/filtering flags for the four recipe book tabs
-/// (crafting, furnace, blast furnace, smoker).
-pub struct RecipeBookSettings;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    Crafting,
+    Furnace,
+    BlastFurnace,
+    Smoker,
+}
+
+    pub const ALL: [Self; 4] = [
+        Self::Crafting,
+        Self::Furnace,
+        Self::BlastFurnace,
+        Self::Smoker,
+    ];
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        usize::try_from(r.varint()?)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .ok_or(DecodeError::Invalid("recipe book type"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecipeBookSettings(pub u8);
+
+impl RecipeBookSettings {
+        self.0 & (1 << (book as u8 * 2)) != 0
+    }
+
+        self.0 & (2 << (book as u8 * 2)) != 0
+    }
+
+        let shift = book as u8 * 2;
+        self.0 = self.0 & !(3 << shift) | (u8::from(open) | u8::from(filtering) << 1) << shift;
+    }
+}
 
 impl Clientbound for RecipeBookSettings {
     const ID: i32 = clientbound::RECIPE_BOOK_SETTINGS;
 
     fn write(&self, out: &mut BytesMut) {
-        for _ in 0..8 {
-            out.put_bool(false);
+            out.put_bool(self.open(book));
+            out.put_bool(self.filtering(book));
         }
     }
 }
 
-/// `recipe_book_add`: initial empty recipe book sync with `replace = true`.
-pub struct RecipeBookAdd;
+/// `recipe_book_add` flag: show a toast for this entry.
+pub const BOOK_NOTIFY: u8 = 1;
+/// `recipe_book_add` flag: highlight the entry as new in the book.
+pub const BOOK_HIGHLIGHT: u8 = 2;
 
-impl Clientbound for RecipeBookAdd {
+/// `recipe_book_add`: display ids with their flags. The entries are copied
+/// from the encoded book. `replace` clears the client's book first, as the
+/// join sync does.
+pub struct RecipeBookAdd<'a> {
+    pub entries: &'a [(u16, u8)],
+    pub replace: bool,
+}
+
+impl Clientbound for RecipeBookAdd<'_> {
     const ID: i32 = clientbound::RECIPE_BOOK_ADD;
 
     fn write(&self, out: &mut BytesMut) {
-        out.put_varint(0); // entries
-        out.put_bool(true); // replace
+        out.put_varint(self.entries.len() as i32);
+        for &(display, flags) in self.entries {
+            let display = BookDisplay::get(i32::from(display)).expect("a display id in the book");
+            out.put_slice(display.entry());
+            out.put_u8(flags);
+        }
+        out.put_bool(self.replace);
+    }
+}
+
+/// `recipe_book_remove`: display ids to take out of the client's book.
+pub struct RecipeBookRemove<'a>(pub &'a [u16]);
+
+impl Clientbound for RecipeBookRemove<'_> {
+    const ID: i32 = clientbound::RECIPE_BOOK_REMOVE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0.len() as i32);
+        for &display in self.0 {
+            out.put_varint(i32::from(display));
+        }
+    }
+}
+
+/// `place_ghost_recipe`: shows a recipe's missing ingredients in the grid.
+pub struct PlaceGhostRecipe {
+    pub container_id: i32,
+    pub display: &'static BookDisplay,
+}
+
+impl Clientbound for PlaceGhostRecipe {
+    const ID: i32 = clientbound::PLACE_GHOST_RECIPE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.container_id);
+        out.put_slice(self.display.display());
+    }
+}
+
+/// `place_recipe`: the player clicked a recipe in their book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceRecipe {
+    pub container_id: i32,
+    pub display: i32,
+    /// Shift was held: fill the grid for as many crafts as possible.
+    pub use_max_items: bool,
+}
+
+impl PlaceRecipe {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            container_id: r.varint()?,
+            display: r.varint()?,
+            use_max_items: r.bool()?,
+        })
+    }
+}
+
+/// `recipe_book_change_settings`: the player opened, closed or filtered a book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecipeBookChangeSettings {
+    pub open: bool,
+    pub filtering: bool,
+}
+
+impl RecipeBookChangeSettings {
+    pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self {
+            open: r.bool()?,
+            filtering: r.bool()?,
+        })
     }
 }

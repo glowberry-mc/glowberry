@@ -14,7 +14,10 @@ use crate::{
             UseItem, UseItemOn,
         },
         config::{ClientInformation, MainHand},
-        inventory::{ContainerClick, ContainerClose, SetCreativeModeSlot},
+        inventory::{
+            ContainerClick, ContainerClose, PlaceRecipe, RecipeBookChangeSettings,
+            SetCreativeModeSlot,
+        },
         login::{ProfileProperty, write_properties},
         split_id,
     },
@@ -65,6 +68,11 @@ pub enum Serverbound {
     /// `client_command`: the death screen's respawn button, or a request
     /// for statistics.
     ClientCommand(ClientCommand),
+    PlaceRecipe(PlaceRecipe),
+    RecipeBookChangeSettings(RecipeBookChangeSettings),
+    /// `recipe_book_seen_recipe`: the player looked at a highlighted entry,
+    /// by display id.
+    RecipeBookSeenRecipe(i32),
     Other(i32),
 }
 
@@ -185,6 +193,11 @@ impl Serverbound {
                 2 => ClientCommand::RequestGameRules,
                 _ => return Err(DecodeError::Invalid("client command action")),
             }),
+            serverbound::PLACE_RECIPE => Self::PlaceRecipe(PlaceRecipe::read(&mut r)?),
+            serverbound::RECIPE_BOOK_CHANGE_SETTINGS => {
+                Self::RecipeBookChangeSettings(RecipeBookChangeSettings::read(&mut r)?)
+            }
+            serverbound::RECIPE_BOOK_SEEN_RECIPE => Self::RecipeBookSeenRecipe(r.varint()?),
             other => Self::Other(other),
         })
     }

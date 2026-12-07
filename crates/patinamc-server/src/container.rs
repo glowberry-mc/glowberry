@@ -7,6 +7,7 @@ use std::ops::Range;
 use bytes::Bytes;
 use patinamc_data::{
     Aabb, BlockState, StaticRegistry,
+    recipe_book::{BookMenu, BookRecipe},
 };
 use patinamc_protocol::{
     Text, encode,
@@ -25,6 +26,7 @@ use crate::{
     },
     crafting,
     inventory::{Inventory, Known, MAIN, MenuSlots, MenuSync, move_into},
+    recipe_book::{Grid, Placed},
     world::World,
 };
 
@@ -376,6 +378,73 @@ impl OpenContainer {
         }
     }
 
+    /// The recipe book this screen places recipes with.
+    pub fn book_menu(&self) -> BookMenu {
+        match &self.kind {
+            ContainerKind::CraftingTable { .. } => BookMenu::Crafting,
+            ContainerKind::Furnace { kind, .. } => match kind {
+                FurnaceKind::Furnace => BookMenu::Furnace,
+                FurnaceKind::BlastFurnace => BookMenu::BlastFurnace,
+                FurnaceKind::Smoker => BookMenu::Smoker,
+            },
+            ContainerKind::Storage { .. } => BookMenu::None,
+        }
+    }
+
+    /// Places a recipe from the book into this screen's grid, then brings
+    /// the result up to date.
+    pub fn place_recipe(
+        &mut self,
+        recipe: &BookRecipe,
+        use_max: bool,
+        inventory: &mut Inventory,
+        store: &mut impl BlockEntityStore,
+    ) -> Placed {
+        match &mut self.kind {
+            ContainerKind::CraftingTable { result, grid, .. } => {
+                let placed = inventory.place_recipe(
+                    recipe,
+                    Some(Grid {
+                        width: 3,
+                        height: 3,
+                        cells: grid,
+                        furnace: None,
+                    }),
+                    use_max,
+                );
+                *result = crafting::evaluate_grid(3, 3, grid, inventory.recipe_book());
+                placed
+            }
+            ContainerKind::Furnace { pos, kind, .. } => {
+                let Some(furnace) = store
+                    .furnace_mut(*pos)
+                    .filter(|furnace| furnace.kind == *kind)
+                else {
+                    return Placed::Nothing;
+                };
+                // Placing works on copies so a changed input goes through
+                // `set_slot`, which restarts the cooking as vanilla does.
+                let mut items = furnace.items.clone();
+                let [input, fuel, output] = &mut items;
+                let placed = inventory.place_recipe(
+                    recipe,
+                    Some(Grid {
+                        width: 1,
+                        height: 1,
+                        cells: std::slice::from_mut(input),
+                        furnace: Some((fuel, output)),
+                    }),
+                    use_max,
+                );
+                for (slot, stack) in items.into_iter().enumerate() {
+                    furnace.set_slot(slot, stack);
+                }
+                placed
+            }
+            ContainerKind::Storage { .. } => Placed::Nothing,
+        }
+    }
+
     /// Returns cursor and any transient crafting grid items to `inventory` (or
     /// throws what doesn't fit). If `notify` is true, sends `ContainerClose`
     /// to the client.
@@ -694,17 +763,18 @@ impl MenuSlots for CraftingView<'_> {
 
     fn on_slot_changed(&mut self, slot: usize) {
         if CRAFTING_GRID.contains(&slot) {
-            *self.result = crafting::evaluate_grid(3, 3, self.grid);
+            *self.result = crafting::evaluate_grid(3, 3, self.grid, self.inventory.recipe_book());
         }
     }
 
     fn on_take_result(&mut self) {
+        crafting::award_grid(3, 3, self.grid, self.inventory.recipe_book_mut());
         let mut remainders = Vec::new();
         crafting::consume_grid(self.grid, &mut |rem| remainders.push(rem));
         for rem in remainders {
             self.inventory.add_or_throw(rem);
         }
-        *self.result = crafting::evaluate_grid(3, 3, self.grid);
+        *self.result = crafting::evaluate_grid(3, 3, self.grid, self.inventory.recipe_book());
     }
 }
 
@@ -993,7 +1063,7 @@ mod tests {
         if let ContainerKind::CraftingTable { grid, result, .. } = &mut table.kind {
             grid[0] = stack("oak_planks", 3);
             grid[3] = stack("oak_planks", 2);
-            *result = crafting::evaluate_grid(3, 3, grid);
+            *result = crafting::evaluate_grid(3, 3, grid, inv.recipe_book());
         }
         let click = make_click(1, table.sync.state_id, ContainerInput::QuickMove, 0, 0);
         assert!(table.click(&mut inv, &mut store, &click, &mut |_| {}).0);
@@ -1019,7 +1089,7 @@ mod tests {
         );
         if let ContainerKind::CraftingTable { grid, result, .. } = &mut table.kind {
             grid[0] = stack("oak_log", 2);
-            *result = crafting::evaluate_grid(3, 3, grid);
+            *result = crafting::evaluate_grid(3, 3, grid, inv.recipe_book());
         }
         let swap = make_click(1, table.sync.state_id, ContainerInput::Swap, 0, 0);
         table.click(&mut inv, &mut store, &swap, &mut |_| {});

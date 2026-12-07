@@ -97,6 +97,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     world::register(commands);
     summon::register(commands);
     feedback::register(commands);
+    recipe::register(commands);
     commands.register(
         literal("gamemode").requires(gamemaster).then(
             argument("gamemode", CommandArgument::GameMode)

@@ -90,6 +90,30 @@ impl Default for Survival {
     }
 }
 
+/// The `recipeBook` compound: what the player has learnt, which of those
+/// the book still marks as new, and how each of the four books was left.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedRecipeBook {
+    /// `recipes`: recipe ids.
+    pub recipes: Vec<String>,
+    /// `toBeDisplayed`: recipe ids still highlighted.
+    pub highlighted: Vec<String>,
+    /// Open then filtering, for the crafting, furnace, blast furnace and
+    /// smoker books.
+    pub settings: [[bool; 2]; 4],
+}
+
+/// The flag keys of each book's settings, open then filtering.
+const BOOK_FLAGS: [[&str; 2]; 4] = [
+    ["isGuiOpen", "isFilteringCraftable"],
+    ["isFurnaceGuiOpen", "isFurnaceFilteringCraftable"],
+    [
+        "isBlastingFurnaceGuiOpen",
+        "isBlastingFurnaceFilteringCraftable",
+    ],
+    ["isSmokerGuiOpen", "isSmokerFilteringCraftable"],
+];
+
 /// The folder vanilla 26.3 keeps player files in.
 pub fn folder(world: &Path) -> PathBuf {
     world.join("players/data")
@@ -329,6 +353,43 @@ impl PlayerData {
         self.data.insert("SelectedItemSlot", slot);
     }
 
+    /// The `recipeBook` compound. Missing flags are off, as vanilla reads them.
+    pub fn recipe_book(&self) -> Option<SavedRecipeBook> {
+        let saved = self.data.compound("recipeBook")?;
+        let ids = |key| {
+            saved
+                .list(key)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|id| Some(id.as_str()?.to_owned()))
+                .collect()
+        };
+        Some(SavedRecipeBook {
+            recipes: ids("recipes"),
+            highlighted: ids("toBeDisplayed"),
+            settings: BOOK_FLAGS.map(|keys| keys.map(|key| saved.bool(key).unwrap_or(false))),
+        })
+    }
+
+    /// Replaces the `recipeBook` compound. Vanilla leaves flags that are off
+    /// out, and so does this.
+    pub fn set_recipe_book(&mut self, book: &SavedRecipeBook) {
+        let ids = |ids: &[String]| -> Vec<Tag> {
+            ids.iter().map(|id| Tag::string(id.as_str())).collect()
+        };
+        let mut saved = Compound::new()
+            .with("recipes", ids(&book.recipes))
+            .with("toBeDisplayed", ids(&book.highlighted));
+        for (keys, flags) in BOOK_FLAGS.iter().zip(book.settings) {
+            for (key, on) in keys.iter().zip(flags) {
+                if on {
+                    saved.insert(*key, true);
+                }
+            }
+        }
+        self.data.insert("recipeBook", saved);
+    }
+
     /// The `Inventory` list: each saved item with its `Slot`, 0 to 8 for the
     /// hotbar and 9 to 35 for the rest. Entries without a slot are skipped.
     pub fn inventory(&self) -> impl Iterator<Item = (u8, &Compound)> {
@@ -464,6 +525,34 @@ mod tests {
         assert_eq!(saved.get("Slot"), Some(&Tag::Byte(35)));
         let (slot, item) = player.inventory().next().unwrap();
         assert_eq!((slot, item.str("id")), (35, Some("minecraft:stone")));
+    }
+
+    #[test]
+    fn recipe_books_are_saved_as_vanilla_saves_them() {
+        let mut player = PlayerData::new(UUID, 5023);
+        assert_eq!(player.recipe_book(), None);
+        let mut book = SavedRecipeBook {
+            recipes: vec![
+                "minecraft:oak_planks".into(),
+                "minecraft:crafting_table".into(),
+            ],
+            highlighted: vec!["minecraft:oak_planks".into()],
+            ..SavedRecipeBook::default()
+        };
+        book.settings[0] = [true, false];
+        book.settings[3] = [false, true];
+        player.set_recipe_book(&book);
+        assert_eq!(player.recipe_book(), Some(book));
+        let saved = player.data.compound("recipeBook").unwrap();
+        assert_eq!(saved.get("isGuiOpen"), Some(&Tag::Byte(1)));
+        assert_eq!(saved.get("isSmokerFilteringCraftable"), Some(&Tag::Byte(1)));
+        // Flags that are off are left out, as in vanilla's files.
+        assert_eq!(saved.get("isFilteringCraftable"), None);
+        assert_eq!(saved.entries().len(), 4);
+        assert_eq!(
+            saved.list("toBeDisplayed"),
+            Some(&[Tag::string("minecraft:oak_planks")][..])
+        );
     }
 
     /// Reads a file vanilla 26.3 wrote and writes it back unchanged.

@@ -3,15 +3,21 @@
 
 use patinamc_data::{
     ItemId,
-    recipes::{CraftingKind, find_crafting_recipe},
+    recipes::{CraftingKind, CraftingRecipe, find_crafting_recipe},
 };
 use patinamc_protocol::item::{Component, ComponentType, ItemStack};
 
-use crate::inventory::{max_size, same_kind, take, with_count};
+use crate::{
+    inventory::{max_size, same_kind, take, with_count},
+    recipe_book::RecipeBook,
+};
 
-/// Computes the crafting result for a `width x height` row-major grid.
-/// Returns `ItemStack::EMPTY` when nothing matches.
-pub fn evaluate_grid(width: usize, height: usize, grid: &[ItemStack]) -> ItemStack {
+/// The recipe a `width x height` row-major grid makes, if any.
+pub fn grid_recipe(
+    width: usize,
+    height: usize,
+    grid: &[ItemStack],
+) -> Option<&'static CraftingRecipe> {
     debug_assert_eq!(grid.len(), width * height);
     let mut items = [None; 9];
     for (dst, stack) in items.iter_mut().zip(grid) {
@@ -19,7 +25,22 @@ pub fn evaluate_grid(width: usize, height: usize, grid: &[ItemStack]) -> ItemSta
             *dst = Some(stack.item());
         }
     }
-    if let Some(recipe) = find_crafting_recipe(width, height, &items[..width * height]) {
+    find_crafting_recipe(width, height, &items[..width * height])
+}
+
+/// Computes the crafting result for a `width x height` row-major grid.
+/// Returns `ItemStack::EMPTY` when nothing matches, or when the
+/// `limited_crafting` rule hides a recipe the player's book lacks.
+pub fn evaluate_grid(
+    width: usize,
+    height: usize,
+    grid: &[ItemStack],
+    book: &RecipeBook,
+) -> ItemStack {
+    if let Some(recipe) = grid_recipe(width, height, grid) {
+        if book.hides(recipe.id) {
+            return ItemStack::EMPTY;
+        }
         let patch = match recipe.kind {
             CraftingKind::Transmute { input, .. } => grid
                 .iter()
@@ -30,6 +51,15 @@ pub fn evaluate_grid(width: usize, height: usize, grid: &[ItemStack]) -> ItemSta
         return ItemStack::new(recipe.result, i32::from(recipe.count), patch);
     }
     repair_item(grid)
+}
+
+/// Teaches the player the recipe the grid makes, as taking its result does.
+pub fn award_grid(width: usize, height: usize, grid: &[ItemStack], book: &mut RecipeBook) {
+    if let Some(recipe) =
+        grid_recipe(width, height, grid).and_then(|r| patinamc_data::recipe_book::book_recipe(r.id))
+    {
+        book.award(recipe);
+    }
 }
 
 /// Vanilla's `minecraft:crafting_special_repairitem`: two damageable items of
@@ -143,12 +173,22 @@ mod tests {
     #[test]
     fn survival_essentials_craft_with_vanilla_outputs() {
         // Oak log -> 4 oak planks (shapeless via tag #minecraft:oak_logs)
-        let res = evaluate_grid(2, 2, &grid_2x2(["oak_log", "", "", ""]));
+        let res = evaluate_grid(
+            2,
+            2,
+            &grid_2x2(["oak_log", "", "", ""]),
+            &RecipeBook::default(),
+        );
         assert_eq!(res.item().name(), "minecraft:oak_planks");
         assert_eq!(res.count(), 4);
 
         // 2 planks vertically -> 4 sticks (shaped via tag #minecraft:planks)
-        let res = evaluate_grid(2, 2, &grid_2x2(["oak_planks", "", "birch_planks", ""]));
+        let res = evaluate_grid(
+            2,
+            2,
+            &grid_2x2(["oak_planks", "", "birch_planks", ""]),
+            &RecipeBook::default(),
+        );
         assert_eq!(res.item().name(), "minecraft:stick");
         assert_eq!(res.count(), 4);
 
@@ -157,12 +197,18 @@ mod tests {
             2,
             2,
             &grid_2x2(["oak_planks", "spruce_planks", "birch_planks", "oak_planks"]),
+            &RecipeBook::default(),
         );
         assert_eq!(res.item().name(), "minecraft:crafting_table");
         assert_eq!(res.count(), 1);
 
         // Coal + stick -> 4 torches
-        let res = evaluate_grid(2, 2, &grid_2x2(["coal", "", "stick", ""]));
+        let res = evaluate_grid(
+            2,
+            2,
+            &grid_2x2(["coal", "", "stick", ""]),
+            &RecipeBook::default(),
+        );
         assert_eq!(res.item().name(), "minecraft:torch");
         assert_eq!(res.count(), 4);
 
@@ -181,6 +227,7 @@ mod tests {
                 "oak_planks",
                 "oak_planks",
             ]),
+            &RecipeBook::default(),
         );
         assert_eq!(res.item().name(), "minecraft:chest");
         assert_eq!(res.count(), 1);
@@ -200,6 +247,7 @@ mod tests {
                 "cobblestone",
                 "cobblestone",
             ]),
+            &RecipeBook::default(),
         );
         assert_eq!(res.item().name(), "minecraft:furnace");
         assert_eq!(res.count(), 1);
@@ -219,6 +267,7 @@ mod tests {
                 "stick",
                 "",
             ]),
+            &RecipeBook::default(),
         );
         let right_axe = evaluate_grid(
             3,
@@ -234,6 +283,7 @@ mod tests {
                 "stick",
                 "",
             ]),
+            &RecipeBook::default(),
         );
         assert_eq!(left_axe.item().name(), "minecraft:stone_axe");
         assert_eq!(right_axe.item().name(), "minecraft:stone_axe");
@@ -252,7 +302,7 @@ mod tests {
             "wheat",
             "wheat",
         ]);
-        let res = evaluate_grid(3, 3, &grid);
+        let res = evaluate_grid(3, 3, &grid, &RecipeBook::default());
         assert_eq!(res.item().name(), "minecraft:cake");
         assert_eq!(res.count(), 1);
 
@@ -276,7 +326,7 @@ mod tests {
         let a = stack("iron_pickaxe", 1).with_component(dmg_type, Some(Component::Integer(200)));
         let b = stack("iron_pickaxe", 1).with_component(dmg_type, Some(Component::Integer(200)));
         let grid = [a, b, ItemStack::EMPTY, ItemStack::EMPTY];
-        let res = evaluate_grid(2, 2, &grid);
+        let res = evaluate_grid(2, 2, &grid, &RecipeBook::default());
         assert_eq!(res.item().name(), "minecraft:iron_pickaxe");
         assert_eq!(
             res.integer_component("minecraft:damage", Some(0)),

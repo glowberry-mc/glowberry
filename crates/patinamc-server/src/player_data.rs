@@ -5,7 +5,7 @@
 
 use patinamc_anvil::{
     PlayerData,
-    player::{Abilities, Survival},
+    player::{Abilities, SavedRecipeBook, Survival},
 };
 use patinamc_data::WORLD_VERSION;
 use patinamc_protocol::{item::ItemStack, nbt::Compound, packets::play::GameMode};
@@ -54,6 +54,7 @@ pub struct Restored {
     pub experience: Experience,
     pub selected: usize,
     pub items: Vec<(usize, ItemStack)>,
+    pub recipe_book: Option<SavedRecipeBook>,
 }
 
 /// Reads what PatinaMC uses out of a player's file. `name` is for logs.
@@ -103,6 +104,7 @@ pub fn restore(data: &PlayerData, name: &str) -> Restored {
             .selected_slot()
             .map_or(0, |slot| slot.clamp(0, 8) as usize),
         items,
+        recipe_book: data.recipe_book(),
     }
 }
 
@@ -152,6 +154,7 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
         ..saved
     });
     data.set_selected_slot(current.inventory.selected() as i32);
+    data.set_recipe_book(&current.inventory.recipe_book().save());
 
     let save = |slot: usize, previous: Option<&Compound>| {
         let stack = current.inventory.slot(slot);

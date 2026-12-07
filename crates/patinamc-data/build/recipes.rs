@@ -81,7 +81,7 @@ fn item_id(items: &HashMap<String, u32>, name: &str) -> u16 {
         .unwrap_or_else(|| panic!("unknown item in recipe: {full}")) as u16
 }
 
-fn format_ingredient(val: &Value, items: &HashMap<String, u32>) -> String {
+pub(super) fn format_ingredient(val: &Value, items: &HashMap<String, u32>) -> String {
     match val {
         Value::String(s) => {
             if let Some(tag) = s.strip_prefix('#') {

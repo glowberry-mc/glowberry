@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use bytes::Bytes;
-use patinamc_data::EquipmentSlot;
+use patinamc_data::{EquipmentSlot, recipe_book::BookRecipe};
 use patinamc_protocol::{
     encode,
     item::{Component, ComponentType, ComponentValue, HashedStack, ItemStack},
@@ -17,6 +17,8 @@ use patinamc_protocol::{
         ContainerClick, ContainerInput, ContainerSetContent, ContainerSetSlot, SetCursorItem,
     },
 };
+
+use crate::recipe_book::{Grid, Placed, Pockets, RecipeBook};
 
 pub const SLOT_COUNT: usize = 46;
 pub const RESULT: usize = 0;
@@ -717,12 +719,25 @@ fn armour_slot(stack: &ItemStack) -> Option<usize> {
     }
 }
 
-fn is_enchanted(stack: &ItemStack) -> bool {
+pub fn is_enchanted(stack: &ItemStack) -> bool {
     let kind = ComponentType::from_name("minecraft:enchantments");
     matches!(
         kind.and_then(|kind| stack.patch()?.get(kind)),
         Some(Some(Component::Enchantments(list))) if !list.is_empty()
     )
+}
+
+/// Whether the recipe book may move `stack` into a crafting grid: worn,
+/// enchanted or renamed items stay put, as vanilla keeps them.
+pub fn usable_for_crafting(stack: &ItemStack) -> bool {
+    let damaged = stack.item().max_damage().is_some()
+        && stack
+            .integer_component("minecraft:damage", Some(0))
+            .unwrap_or(0)
+            > 0;
+    let named = ComponentType::from_name("minecraft:custom_name")
+        .is_some_and(|kind| matches!(stack.patch().and_then(|p| p.get(kind)), Some(Some(_))));
+    !stack.is_empty() && !damaged && !is_enchanted(stack) && !named
 }
 
 /// Whether `stack` may go in `slot` of the player inventory by a click.
@@ -750,6 +765,7 @@ struct PlayerSlots {
     selected: usize,
     creative: bool,
     thrown: Vec<ItemStack>,
+    book: RecipeBook,
 }
 
 impl PlayerSlots {
@@ -877,17 +893,20 @@ impl MenuSlots for PlayerSlots {
 
     fn on_slot_changed(&mut self, slot: usize) {
         if CRAFTING.contains(&slot) {
-            self.slots[RESULT] = crate::crafting::evaluate_grid(2, 2, &self.slots[CRAFTING]);
+            self.slots[RESULT] =
+                crate::crafting::evaluate_grid(2, 2, &self.slots[CRAFTING], &self.book);
         }
     }
 
     fn on_take_result(&mut self) {
+        crate::crafting::award_grid(2, 2, &self.slots[CRAFTING], &mut self.book);
         let mut remainders = Vec::new();
         crate::crafting::consume_grid(&mut self.slots[CRAFTING], &mut |rem| remainders.push(rem));
         for rem in remainders {
             self.add_or_throw(rem);
         }
-        self.slots[RESULT] = crate::crafting::evaluate_grid(2, 2, &self.slots[CRAFTING]);
+        self.slots[RESULT] =
+            crate::crafting::evaluate_grid(2, 2, &self.slots[CRAFTING], &self.book);
     }
 
     fn quick_move_slot(&mut self, slot: usize) {
@@ -940,6 +959,7 @@ impl Inventory {
                 selected: 0,
                 creative: false,
                 thrown: Vec::new(),
+                book: RecipeBook::default(),
             },
             carried: ItemStack::EMPTY,
             sync: MenuSync::new(
@@ -955,6 +975,54 @@ impl Inventory {
 
     pub fn set_creative_mode(&mut self, creative: bool) {
         self.inner.creative = creative;
+    }
+
+    pub fn recipe_book(&self) -> &RecipeBook {
+        &self.inner.book
+    }
+
+    pub fn recipe_book_mut(&mut self) -> &mut RecipeBook {
+        &mut self.inner.book
+    }
+
+    /// Unlocks from whatever entered the inventory since the last check.
+    pub fn check_unlocks(&mut self) {
+        self.inner
+            .book
+            .check_inventory(&self.inner.slots[ARMOUR.start..SLOT_COUNT]);
+    }
+
+    /// Recomputes the 2x2 result, after the book was placed into the grid
+    /// or `limited_crafting` changed.
+    pub fn refresh_result(&mut self) {
+        self.inner.on_slot_changed(CRAFTING.start);
+    }
+
+    /// Places a recipe from the book into `grid`, or into the 2x2 grid
+    /// when `grid` is `None`.
+    pub fn place_recipe(
+        &mut self,
+        recipe: &BookRecipe,
+        grid: Option<Grid<'_>>,
+        use_max: bool,
+    ) -> Placed {
+        let inner = &mut self.inner;
+        let (own, rest) = inner.slots.split_at_mut(ARMOUR.start);
+        let mut pockets = Pockets {
+            slots: rest,
+            selected: inner.selected,
+            thrown: &mut inner.thrown,
+        };
+        let mut grid = match grid {
+            Some(grid) => grid,
+            None => Grid {
+                width: 2,
+                height: 2,
+                cells: &mut own[CRAFTING],
+                furnace: None,
+            },
+        };
+        crate::recipe_book::place(recipe, &mut grid, &mut pockets, use_max, inner.creative)
     }
 
     pub fn take_thrown(&mut self) -> Vec<ItemStack> {

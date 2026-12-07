@@ -28,7 +28,7 @@ use patinamc_protocol::{
             PlayerAction, PlayerActionKind, SectionBlocksUpdate, Sound, UseItemOn,
         },
         config::ClientInformation,
-        inventory::{RecipeBookAdd, RecipeBookSettings, SetHeldSlot, UpdateRecipes},
+        inventory::{SetHeldSlot, UpdateRecipes},
         login::ProfileProperty,
         play::{self, EntityData, GameMode, MovePlayer, PlayerListEntry},
     },
@@ -46,6 +46,7 @@ use crate::{
     experience::Experience,
     inventory::Inventory,
     player_data,
+    recipe_book::RecipeBook,
     rng::Rng,
     vitals::Vitals,
     world::{
@@ -67,6 +68,7 @@ pub(crate) mod mobs;
 mod orbs;
 mod projectiles;
 mod ray;
+mod recipes;
 mod stats;
 mod survival;
 
@@ -562,7 +564,7 @@ impl Game {
 
     fn join(&mut self, joining: Joining, read: Result<Option<PlayerData>, String>) {
         let data = Self::player_data(&joining.name, joining.uuid, read);
-        let restored = data
+        let mut restored = data
             .as_ref()
             .map(|data| player_data::restore(data, &joining.name));
         let position = restored
@@ -580,6 +582,10 @@ impl Game {
         if let Some(restored) = restored.as_ref() {
             inventory.restore(restored.items.iter().cloned(), restored.selected);
         }
+        let saved_book = restored.as_mut().and_then(|r| r.recipe_book.take());
+        let book = inventory.recipe_book_mut();
+        *book = RecipeBook::load(saved_book, &joining.name);
+        book.limited = self.world.game_rules().limited_crafting();
         let vitals = restored
             .as_ref()
             .map(|r| r.vitals.clone())
@@ -705,8 +711,10 @@ impl Game {
         player.send(&player.abilities());
         self.commands.send_tree(&self.shared, &player);
         player.send(&UpdateRecipes);
-        player.send(&RecipeBookSettings);
-        player.send(&RecipeBookAdd);
+        player
+            .inventory
+            .recipe_book()
+            .send_all(&mut Player::sink(&player.out));
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
         // Tab list: everyone to the newcomer, the newcomer to everyone.
@@ -759,6 +767,9 @@ impl Game {
         player.chunks.update(player.view);
         let Player { inventory, out, .. } = &mut player;
         inventory.send_all(&mut Player::sink(out));
+        // Vanilla's inventory listener sees every slot as it starts up.
+        inventory.check_unlocks();
+        inventory.recipe_book_mut().flush(&mut Player::sink(out));
         player.sync_vitals();
         player.send(&player.experience.packet());
         if player.vitals.is_dead() {
@@ -1264,6 +1275,7 @@ impl Game {
                     );
                 }
                 if let Some(pos) = furnace_output {
+                    self.award_smelted(index, pos);
                     self.award_furnace_output(index, pos);
                 }
                 self.throw_from_inventory(index);
@@ -1285,6 +1297,11 @@ impl Game {
                     self.throw_from_inventory(index);
                 }
             }
+            play::Serverbound::PlaceRecipe(packet) => self.place_recipe(index, packet),
+            play::Serverbound::RecipeBookChangeSettings(packet) => {
+                self.change_book_settings(index, packet);
+            }
+            play::Serverbound::RecipeBookSeenRecipe(display) => self.seen_recipe(index, display),
             play::Serverbound::SetCarriedItem(slot) => {
                 let old = player.inventory.selected();
                 if !player.inventory.select(slot) {
@@ -1741,18 +1758,26 @@ impl Game {
                 self.throw_from_inventory(i);
             }
         }
-        // Then each player's own bookkeeping: acks and inventory changes.
+        // Then each player's own bookkeeping: acks, recipe unlocks and
+        // inventory changes. Unlocks go out before the slots that caused
+        // them, as vanilla's slot listener runs first.
         let world = &self.world;
         for player in &mut self.players {
             if let Some(sequence) = player.ack.take() {
                 player.send(&BlockChangedAck(sequence));
             }
+            let hitbox = player.hitbox();
             let Player {
                 inventory,
                 open_container,
                 out,
                 ..
             } = player;
+            inventory
+                .recipe_book_mut()
+                .tick(|| recipes::touches_water(world, hitbox));
+            inventory.check_unlocks();
+            inventory.recipe_book_mut().flush(&mut Player::sink(out));
             if let Some(container) = open_container.as_mut() {
                 container.send_changes(inventory, world, &mut Player::sink(out));
             } else {

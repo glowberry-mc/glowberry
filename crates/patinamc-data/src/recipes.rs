@@ -54,40 +54,56 @@ pub enum CraftingKind {
     },
 }
 
-/// Returns the first static crafting recipe that matches a `width x height`
-/// row-major grid of optional items.
-pub fn find_crafting_recipe(
+/// The occupied part of a crafting grid: its bounding box and the items in
+/// it, row by row.
+struct GridBox<'a> {
+    grid: &'a [Option<ItemId>],
     width: usize,
-    height: usize,
-    grid: &[Option<ItemId>],
-) -> Option<&'static CraftingRecipe> {
-    debug_assert_eq!(grid.len(), width * height);
-    let (mut min_r, mut max_r) = (usize::MAX, 0usize);
-    let (mut min_c, mut max_c) = (usize::MAX, 0usize);
-    let mut non_empty = [ItemId(0); 9];
-    let mut count = 0usize;
+    min_r: usize,
+    min_c: usize,
+    bw: usize,
+    bh: usize,
+    items: [ItemId; 9],
+    count: usize,
+}
 
-    for r in 0..height {
-        for c in 0..width {
-            if let Some(item) = grid[r * width + c] {
-                min_r = min_r.min(r);
-                max_r = max_r.max(r);
-                min_c = min_c.min(c);
-                max_c = max_c.max(c);
-                non_empty[count] = item;
-                count += 1;
+impl<'a> GridBox<'a> {
+    fn new(width: usize, height: usize, grid: &'a [Option<ItemId>]) -> Option<Self> {
+        debug_assert_eq!(grid.len(), width * height);
+        let (mut min_r, mut max_r) = (usize::MAX, 0usize);
+        let (mut min_c, mut max_c) = (usize::MAX, 0usize);
+        let mut items = [ItemId(0); 9];
+        let mut count = 0usize;
+        for r in 0..height {
+            for c in 0..width {
+                if let Some(item) = grid[r * width + c] {
+                    min_r = min_r.min(r);
+                    max_r = max_r.max(r);
+                    min_c = min_c.min(c);
+                    max_c = max_c.max(c);
+                    items[count] = item;
+                    count += 1;
+                }
             }
         }
+        (count > 0).then(|| Self {
+            grid,
+            width,
+            min_r,
+            min_c,
+            bw: max_c - min_c + 1,
+            bh: max_r - min_r + 1,
+            items,
+            count,
+        })
     }
-    if count == 0 {
-        return None;
-    }
-    let bw = max_c - min_c + 1;
-    let bh = max_r - min_r + 1;
-    let items = &non_empty[..count];
 
-    for recipe in CRAFTING_RECIPES {
-        let matched = match recipe.kind {
+    fn matches(&self, recipe: &CraftingRecipe) -> bool {
+        let items = &self.items[..self.count];
+        let (grid, width, min_r, min_c, bw, bh) = (
+            self.grid, self.width, self.min_r, self.min_c, self.bw, self.bh,
+        );
+        match recipe.kind {
             CraftingKind::Shaped {
                 width: rw,
                 height: rh,
@@ -107,12 +123,34 @@ pub fn find_crafting_recipe(
                     && ((input.matches(Some(items[0])) && material.matches(Some(items[1])))
                         || (input.matches(Some(items[1])) && material.matches(Some(items[0]))))
             }
-        };
-        if matched {
-            return Some(recipe);
         }
     }
-    None
+}
+
+/// Returns the first static crafting recipe that matches a `width x height`
+/// row-major grid of optional items.
+pub fn find_crafting_recipe(
+    width: usize,
+    height: usize,
+    grid: &[Option<ItemId>],
+) -> Option<&'static CraftingRecipe> {
+    let grid = GridBox::new(width, height, grid)?;
+    CRAFTING_RECIPES.iter().find(|recipe| grid.matches(recipe))
+}
+
+impl CraftingRecipe {
+    /// Whether this recipe matches a `width x height` row-major grid.
+    pub fn matches(&self, width: usize, height: usize, grid: &[Option<ItemId>]) -> bool {
+        GridBox::new(width, height, grid).is_some_and(|grid| grid.matches(self))
+    }
+}
+
+/// A crafting recipe by id.
+pub fn crafting_recipe(id: &str) -> Option<&'static CraftingRecipe> {
+    CRAFTING_RECIPES
+        .binary_search_by_key(&id, |recipe| recipe.id)
+        .ok()
+        .map(|i| &CRAFTING_RECIPES[i])
 }
 
 #[allow(clippy::too_many_arguments)]
