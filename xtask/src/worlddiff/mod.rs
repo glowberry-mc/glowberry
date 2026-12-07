@@ -5,6 +5,7 @@ mod generate;
 mod map;
 mod report;
 mod structures;
+mod sweep;
 
 use std::{
     env, fs,
@@ -17,7 +18,7 @@ use crate::{MC_VERSION, Result, workspace_root};
 const MIN_Y: i32 = -64;
 const MAX_Y: i32 = 319;
 const MARGIN: i32 = 2;
-const USAGE: &str = "usage: cargo xtask worlddiff [--seed 42,123] [--radius 8] \
+const USAGE: &str = "usage: cargo xtask worlddiff [--seed 42,123 | --sweep N --sweep-seed U64] [--radius 8] \
                      [--center 0,0] [--slice -20,0,40] [--exact-order] [--twice] [--structures] \
                      [--out /tmp/new-directory]";
 
@@ -60,12 +61,13 @@ struct Options {
     /// Generate both worlds with structures and compare their records.
     structures: bool,
     out: PathBuf,
+    sweep: Option<sweep::Samples>,
 }
 
 impl Options {
     fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
         let mut options = Self {
-            seeds: vec![42],
+            seeds: Vec::new(),
             square: Square {
                 x: 0,
                 z: 0,
@@ -76,7 +78,11 @@ impl Options {
             twice: false,
             structures: false,
             out: temp_path("patinamc-worlddiff"),
+            sweep: None,
         };
+        let mut explicit_centre = false;
+        let mut sweep_count = None;
+        let mut sweep_seed = None;
         while let Some(arg) = args.next() {
             if arg == "--twice" {
                 options.twice = true;
@@ -100,11 +106,26 @@ impl Options {
                         .ok_or("--center needs x,z in chunks")?;
                     options.square.x = x.parse()?;
                     options.square.z = z.parse()?;
+                    explicit_centre = true;
                 }
+                "--sweep" => sweep_count = Some(value.parse::<std::num::NonZeroUsize>()?),
+                "--sweep-seed" => sweep_seed = Some(value.parse()?),
                 "--slice" => options.slices = number_list(&value)?,
                 "--out" => options.out = value.into(),
                 _ => return Err(format!("unknown argument {arg}\n{USAGE}").into()),
             }
+        }
+        if let Some(count) = sweep_count {
+            if !options.exact_order || !options.seeds.is_empty() || explicit_centre {
+                return Err(
+                    "--sweep needs --exact-order and chooses its own seeds and centres".into(),
+                );
+            }
+            options.sweep = Some(sweep::Samples::new(count, sweep_seed));
+        } else if sweep_seed.is_some() {
+            return Err("--sweep-seed needs --sweep".into());
+        } else if options.seeds.is_empty() {
+            options.seeds.push(42);
         }
         if options.exact_order && options.structures {
             // The ordered vanilla probe always generates without structures.
@@ -177,34 +198,68 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     fs::create_dir(&options.out)?;
     let out = options.out.canonicalize()?;
     println!("Writing worlddiff output to {}", out.display());
-    let server = generate::build_server(&root, &out)?;
+    let server = if let Some(server) = env::var_os("PATINAMC_WORLDDIFF_SERVER") {
+        PathBuf::from(server).canonicalize()?
+    } else {
+        generate::build_server(&root, &out)?
+    };
+    if let Some(samples) = &options.sweep {
+        let mut summary = samples.summary(&out, options.square.radius)?;
+        for (index, (seed, square)) in samples.at_radius(options.square.radius).enumerate() {
+            let index = index + 1;
+            println!(
+                "Sample {index}/{}: seed {seed}, centre {},{}",
+                samples.len(),
+                square.x,
+                square.z
+            );
+            let name = format!("sample-{index:03}-seed-{seed}");
+            let results = run_sample(&options, seed, square, &out.join(&name), &jar, &server)?;
+            sweep::record(&mut summary, &name, index, seed, square, &results)?;
+        }
+        println!("Sweep summary: {}", out.join("summary.md").display());
+        return Ok(());
+    }
     for &seed in &options.seeds {
         let seed_dir = out.join(format!("seed-{seed}"));
-        fs::create_dir(&seed_dir)?;
-        let work = temp_path("patinamc-worlddiff-worlds");
-        fs::create_dir(&work)?;
-        run_seed(&options, seed, &seed_dir, &work, &jar, &server)
-            .map_err(|e| format!("{e}; temporary worlds and logs are in {}", work.display()))?;
-        fs::remove_dir_all(work)?;
+        run_sample(&options, seed, options.square, &seed_dir, &jar, &server)?;
     }
     Ok(())
+}
+
+fn run_sample(
+    options: &Options,
+    seed: i64,
+    square: Square,
+    out: &Path,
+    jar: &Path,
+    server: &Path,
+) -> Result<compare::Report> {
+    fs::create_dir(out)?;
+    let work = temp_path("patinamc-worlddiff-worlds");
+    fs::create_dir(&work)?;
+    let report = run_seed(options, seed, square, out, &work, jar, server)
+        .map_err(|e| format!("{e}; temporary worlds and logs are in {}", work.display()))?;
+    fs::remove_dir_all(work)?;
+    Ok(report)
 }
 
 fn run_seed(
     options: &Options,
     seed: i64,
+    square: Square,
     out: &Path,
     work: &Path,
     jar: &Path,
     server: &Path,
-) -> Result<()> {
+) -> Result<compare::Report> {
     let started = Instant::now();
     let mut worlds = Vec::new();
     let mut generation_seconds = Vec::new();
     for trial in 0..=usize::from(options.twice) {
         let vanilla = work.join(format!("vanilla-{}", trial + 1));
         let patina = work.join(format!("patina-{}", trial + 1));
-        let bounds = options.square.with_margin();
+        let bounds = square.with_margin();
         println!("Seed {seed}, run {}: generating vanilla", trial + 1);
         let time = Instant::now();
         let order = if options.exact_order {
@@ -235,28 +290,24 @@ fn run_seed(
 
     println!("Seed {seed}: comparing saved chunks");
     let (vanilla, patina) = &worlds[0];
-    let primary = compare::worlds(
-        vanilla,
-        patina,
-        options.square,
-        Some((out, &options.slices)),
-    )?;
+    let primary = compare::worlds(vanilla, patina, square, Some((out, &options.slices)))?;
     let noise = if let Some((vanilla_again, patina_again)) = worlds.get(1) {
         Some([
-            compare::worlds(vanilla, vanilla_again, options.square, None)?,
-            compare::worlds(patina, patina_again, options.square, None)?,
+            compare::worlds(vanilla, vanilla_again, square, None)?,
+            compare::worlds(patina, patina_again, square, None)?,
         ])
     } else {
         None
     };
     let structures = options
         .structures
-        .then(|| structures::worlds(vanilla, patina, options.square))
+        .then(|| structures::worlds(vanilla, patina, square))
         .transpose()?;
     let elapsed = started.elapsed().as_secs_f64();
     report::write(
         out,
         seed,
+        square,
         options,
         elapsed,
         generation_seconds,
@@ -289,5 +340,5 @@ fn run_seed(
             format!("seed {seed}: ordered generation was not repeatable; see the report").into(),
         );
     }
-    Ok(())
+    Ok(primary)
 }

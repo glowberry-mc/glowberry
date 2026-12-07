@@ -104,6 +104,25 @@ It expands implicit light values and compares positions within the build
 height. The block entity and tick rows count chunks whose saved lists differ.
 Block entities are compared by position. Pending ticks retain list order.
 
+### Random sweeps
+
+```sh
+CARGO_BUILD_JOBS=2 RUSTC_WRAPPER= nice -n 15 cargo run --release -p xtask -- \
+    worlddiff --sweep 20 --sweep-seed 20261207 --exact-order --radius 4
+```
+
+A sweep runs one sample at a time and builds PatinaMC once. It draws signed
+64-bit world seeds and centre coordinates between -256 and 255 chunks on
+each axis. Omit `--sweep-seed` to draw a new sweep seed, which the tool
+prints and records. Use the same sweep seed and radius to repeat a run.
+Replay one row with `--seed`, `--center` and `--radius` in exact-order mode.
+
+The root `summary.md` gains a row after each sample, with exact block-state
+counts, the three most frequent block ID substitutions and differences in
+light values and saved tick queues. Each row links to its full report.
+Set `PATINAMC_WORLDDIFF_SERVER` to a release binary to compare revisions
+with the same tool and skip the server build.
+
 ### Measurements with structures disabled
 
 All of these samples use radius 8 and compare 28,409,856 block states each.

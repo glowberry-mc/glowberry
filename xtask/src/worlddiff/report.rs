@@ -8,7 +8,7 @@ use std::{
 use serde::Serialize;
 
 use super::{
-    MARGIN, Options,
+    MARGIN, Options, Square,
     compare::{Match, Report},
     structures,
 };
@@ -45,12 +45,12 @@ pub struct Results<'a> {
 pub fn write(
     out: &Path,
     seed: i64,
+    square: Square,
     options: &Options,
     elapsed: f64,
     generation_seconds: Vec<[f64; 2]>,
     results: Results<'_>,
 ) -> Result<()> {
-    let square = options.square;
     let Results {
         primary,
         noise,
@@ -318,6 +318,6 @@ fn match_row(md: &mut String, name: &str, stat: &Match) -> std::fmt::Result {
     )
 }
 
-fn short(name: &str) -> &str {
+pub(super) fn short(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
