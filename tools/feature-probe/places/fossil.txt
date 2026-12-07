@@ -1,0 +1,23 @@
+# Fossils: a bone template sunk under the lowest floor above it, then an ore template over the bones.
+bedrock,stone*124,dirt*3,grass_block | 1..40 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..40 | 5 -20 9 | minecraft:swamp | {"feature":"minecraft:fossil_diamonds","placement":[]}
+# As low as they go, where bedrock is protected from them.
+bedrock*14,stone*110,dirt*3,grass_block | 1..12 | 0 -45 0 | minecraft:desert | {"feature":"minecraft:fossil_diamonds","placement":[]}
+bedrock*14,stone*110,dirt*3,grass_block | 1..8 | 0 -36 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+# From above the ground they start at the lowest floor over the template.
+bedrock,stone*124,dirt*3,grass_block | 1..8 | 0 120 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / -40..-2 -40..40 : bedrock,stone*90 | 1..10 | 0 120 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+# Corners in air, water or lava count against a fossil; other blocks don't. Layers give four or eight.
+bedrock,stone*60,air*12,stone*50 | 1..16 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+bedrock,stone*60,water*12,stone*50 | 1..16 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+bedrock,stone*60,lava*12,stone*50 | 1..16 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+bedrock,stone*60,glass*12,stone*50 | 1..4 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+# A cave over one quarter of the template opens two corners, half of it four, three quarters six. A
+# shallower cave over the third quarter opens five when only the top corner is in it.
+bedrock,stone*124,dirt*3,grass_block / 0..40 0..40 : bedrock,stone*50,air*30,stone*47 | 1..6 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / 0..40 -40..40 : bedrock,stone*50,air*30,stone*47 | 1..6 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / 0..40 -40..40 : bedrock,stone*50,air*30,stone*47 / -40..-1 0..40 : bedrock,stone*50,air*30,stone*47 | 1..6 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_coal","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / 0..40 -40..40 : bedrock,stone*50,air*30,stone*47 / -40..-1 0..40 : bedrock,stone*65,air*15,stone*47 | 1..24 | 0 20 0 | minecraft:desert | {"feature":"minecraft:fossil_diamonds","placement":[]}
+# Through the placed features, which pass one chunk in 64.
+bedrock,stone*124,dirt*3,grass_block | 1..400 | 0 -64 0 | minecraft:desert | minecraft:fossil_upper
+bedrock,stone*124,dirt*3,grass_block | 1..400 | 16 -64 -32 | minecraft:mangrove_swamp | minecraft:fossil_lower

@@ -6,6 +6,8 @@ use serde_json::Value;
 
 use crate::{
     cave::Cave,
+    fossil::Fossil,
+    iceberg::Iceberg,
     mushroom::HugeMushroom,
     ocean::{BlockColumn, CoralClaw, CoralTree, UnderwaterMagma},
     ore::Ore,
@@ -25,6 +27,7 @@ pub struct Registries<'a> {
     pub features: &'a Value,
     pub placed: &'a Value,
     pub providers: &'a Value,
+    pub processors: &'a Value,
 }
 
 impl Registries<'_> {
@@ -112,6 +115,8 @@ pub enum Feature {
     SculkVein(Box<SculkVein>),
     SculkPatch(SculkPatch),
     Geode(Box<Geode>),
+    Fossil(Box<Fossil>),
+    Iceberg(Iceberg),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -213,6 +218,8 @@ impl Feature {
             "minecraft:monster_room" => Self::MonsterRoom,
             "minecraft:sculk_patch" => Self::SculkPatch(SculkPatch::parse(json)),
             "minecraft:geode" => Self::Geode(Box::new(Geode::parse(json, registries))),
+            "minecraft:fossil" => Self::Fossil(Box::new(Fossil::parse(json, registries))),
+            "minecraft:iceberg" => Self::Iceberg(Iceberg::parse(json)),
             other => Self::Unsupported(other.into()),
         }
     }
@@ -269,6 +276,8 @@ impl Feature {
             Self::SculkVein(vein) => vein.place(level, random, pos),
             Self::SculkPatch(patch) => patch.place(level, random, pos),
             Self::Geode(geode) => geode.place(level, random, pos),
+            Self::Fossil(fossil) => fossil.place(level, random, pos),
+            Self::Iceberg(iceberg) => iceberg.place(level, random, pos),
             Self::Unsupported(_) => false,
         }
     }

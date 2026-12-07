@@ -13,6 +13,7 @@ patinamc-terrain.workspace = true
 serde_json.workspace = true
 
 [build-dependencies]
+patinamc-nbt.workspace = true
 serde_json.workspace = true
 
 [lints]

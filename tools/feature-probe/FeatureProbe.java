@@ -39,6 +39,7 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
  */
 public final class FeatureProbe {
    static HolderLookup.Provider registries;
+   static net.minecraft.server.packs.resources.ResourceManager resources;
    static NoiseBasedChunkGenerator generator;
    static final LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(-64, 384);
 
@@ -46,7 +47,7 @@ public final class FeatureProbe {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
       // Bind the vanilla data pack's tags to the built-in registries, as a server does on start.
-      var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(
+      resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(
          net.minecraft.server.packs.PackType.SERVER_DATA, List.of(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource().fullResources()));
       var builtin = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
       net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, builtin)
@@ -388,12 +389,14 @@ public final class FeatureProbe {
 
    /**
     * A synthetic world behind vanilla's level interface that logs every read and write. Its terrain is
-    * given as layers from the bottom, `block*count,block*count,...`, with air above.
+    * given as layers from the bottom, `block*count,block*count,...`, with air above. Boxes of columns
+    * may have layers of their own, each added as ` / x1..x2 z1..z2 : layers`; a later box wins.
     */
    static final class Fake implements java.lang.reflect.InvocationHandler {
       final Map<ChunkPos, net.minecraft.world.level.chunk.ProtoChunk> chunks = new HashMap<>();
       final Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.entity.BlockEntity> blockEntities = new HashMap<>();
-      final List<net.minecraft.world.level.block.state.BlockState> layers = new ArrayList<>();
+      final List<net.minecraft.world.level.block.state.BlockState> layers;
+      final List<Box> boxes = new ArrayList<>();
       final Holder<net.minecraft.world.level.biome.Biome> biome;
       /** When set, the biome outside this chunk. */
       Holder<net.minecraft.world.level.biome.Biome> outside;
@@ -401,20 +404,41 @@ public final class FeatureProbe {
       final StringBuilder log;
       boolean quiet;
 
+      record Box(int x1, int x2, int z1, int z2, List<net.minecraft.world.level.block.state.BlockState> layers) {}
+
       Fake(final String terrain, final String biome, final StringBuilder log) throws Exception {
-         for (String layer : terrain.split(",")) {
-            String[] parts = layer.split("\\*");
-            net.minecraft.world.level.block.state.BlockState state = parseState(parts[0]);
-            int count = parts.length > 1 ? Integer.parseInt(parts[1]) : 1;
-            for (int i = 0; i < count; i++) layers.add(state);
+         String[] columns = terrain.split("/");
+         layers = parseLayers(columns[0]);
+         for (int i = 1; i < columns.length; i++) {
+            String[] box = columns[i].split(":");
+            String[] spans = box[0].trim().split(" ");
+            String[] x = spans[0].split("\\.\\.");
+            String[] z = spans[1].split("\\.\\.");
+            boxes.add(new Box(Integer.parseInt(x[0]), Integer.parseInt(x[1]), Integer.parseInt(z[0]), Integer.parseInt(z[1]), parseLayers(box[1])));
          }
          this.biome = registries.lookupOrThrow(Registries.BIOME).getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome)));
          this.log = log;
       }
 
-      net.minecraft.world.level.block.state.BlockState layer(final int y) {
+      static List<net.minecraft.world.level.block.state.BlockState> parseLayers(final String text) throws Exception {
+         List<net.minecraft.world.level.block.state.BlockState> layers = new ArrayList<>();
+         for (String layer : text.trim().split(",")) {
+            String[] parts = layer.split("\\*");
+            net.minecraft.world.level.block.state.BlockState state = parseState(parts[0]);
+            int count = parts.length > 1 ? Integer.parseInt(parts[1]) : 1;
+            for (int i = 0; i < count; i++) layers.add(state);
+         }
+         return layers;
+      }
+
+      /** The block the terrain has at a position before anything is placed. */
+      net.minecraft.world.level.block.state.BlockState layer(final int x, final int y, final int z) {
+         List<net.minecraft.world.level.block.state.BlockState> column = layers;
+         for (Box box : boxes) {
+            if (x >= box.x1 && x <= box.x2 && z >= box.z1 && z <= box.z2) column = box.layers;
+         }
          int i = y + 64;
-         return i >= 0 && i < layers.size() ? layers.get(i) : net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+         return i >= 0 && i < column.size() ? column.get(i) : net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
       }
 
       /** The chunk at `x z`, made from the layers the first time it is asked for. */
@@ -422,9 +446,12 @@ public final class FeatureProbe {
          return chunks.computeIfAbsent(new ChunkPos(x, z), pos -> {
             var chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos, net.minecraft.world.level.chunk.UpgradeData.EMPTY, HEIGHT, factory(biome), null);
             chunk.fillBiomesFromNoise((qx, qy, qz) -> biomeAt(qx >> 2, qz >> 2));
-            for (int y = -64; y < -64 + layers.size(); y++) {
+            for (int y = -64; y < 320; y++) {
                var section = chunk.getSection(chunk.getSectionIndex(y));
-               for (int i = 0; i < 256; i++) section.setBlockState(i & 15, y & 15, i >> 4, layers.get(y + 64), false);
+               for (int i = 0; i < 256; i++) {
+                  var state = layer(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
+                  if (state != net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()) section.setBlockState(i & 15, y & 15, i >> 4, state, false);
+               }
             }
             return chunk;
          });
@@ -553,6 +580,7 @@ public final class FeatureProbe {
                line("generating " + what);
                return null;
             case "isClientSide": return false;
+            case "environmentAttributes": return net.minecraft.world.attribute.EnvironmentAttributeReader.EMPTY; // Lava's tick rate.
             case "getBlockEntity": {
                line("blockentity " + args[0]);
                var entity = blockEntities.get(args[0]);
@@ -590,26 +618,50 @@ public final class FeatureProbe {
       return serverLevel;
    }
 
+   static Object server;
+
+   // A bare server behind the fake level's server level, for what vanilla
+   // fetches through it. Nothing in it runs.
+   static Object server() throws Exception {
+      if (server == null) {
+         var allocator = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+         allocator.setAccessible(true);
+         var unsafe = (sun.misc.Unsafe) allocator.get(null);
+         server = unsafe.allocateInstance(net.minecraft.server.dedicated.DedicatedServer.class);
+         bindField(net.minecraft.server.level.ServerLevel.class, serverLevel(), server);
+      }
+      return server;
+   }
+
    // A seeded fill only needs the server's loot registry holder.
    static void prepareLootServer() throws Exception {
       var allocator = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
       allocator.setAccessible(true);
       var unsafe = (sun.misc.Unsafe) allocator.get(null);
-      var server = unsafe.allocateInstance(net.minecraft.server.dedicated.DedicatedServer.class);
       var resources = unsafe.allocateInstance(net.minecraft.server.ReloadableServerResources.class);
       var holder = new net.minecraft.server.ReloadableServerRegistries.Holder(registries);
       bindField(net.minecraft.server.ReloadableServerResources.class, resources, holder);
       var type = Class.forName("net.minecraft.server.MinecraftServer$ReloadableResources");
       var constructor = type.getDeclaredConstructors()[0];
       constructor.setAccessible(true);
-      bindField(net.minecraft.server.MinecraftServer.class, server, constructor.newInstance(null, resources));
+      bindField(net.minecraft.server.MinecraftServer.class, server(), constructor.newInstance(null, resources));
       var dataType = net.minecraft.world.level.storage.WorldData.class;
       var worldData = java.lang.reflect.Proxy.newProxyInstance(dataType.getClassLoader(), new Class<?>[]{dataType}, (proxy, method, args) -> {
          if (method.getName().equals("enabledFeatures")) return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
          throw new UnsupportedOperationException(method.toString());
       });
-      bindField(net.minecraft.server.MinecraftServer.class, server, worldData);
-      bindField(net.minecraft.server.level.ServerLevel.class, serverLevel(), server);
+      bindField(net.minecraft.server.MinecraftServer.class, server(), worldData);
+   }
+
+   // Fossils fetch their structure templates from the server. The manager
+   // reads them from the vanilla data pack, as a real server's does. It also
+   // wants a world folder to look for saved templates in: an empty one in the
+   // working directory.
+   static void prepareTemplateServer() throws Exception {
+      var storage = net.minecraft.world.level.storage.LevelStorageSource.createDefault(java.nio.file.Path.of("probe-saves")).createAccess("empty");
+      var manager = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(
+         resources, storage, net.minecraft.util.datafix.DataFixers.getDataFixer(), registries.lookupOrThrow(Registries.BLOCK));
+      bindField(net.minecraft.server.MinecraftServer.class, server(), manager);
    }
 
    static void bindField(final Class<?> owner, final Object target, final Object value) throws Exception {
@@ -694,6 +746,7 @@ public final class FeatureProbe {
          : registries.lookupOrThrow(Registries.PLACED_FEATURE).getOrThrow(ResourceKey.create(Registries.PLACED_FEATURE, Identifier.parse(feature))).value();
       StringBuilder log = new StringBuilder();
       Fake fake = new Fake(terrain, biome, log);
+      if (server == null) prepareTemplateServer();
       Recording random = new Recording(new WorldgenRandom(new XoroshiroRandomSource(seed)), log);
       net.minecraft.world.level.WorldGenLevel level = fakeLevel(fake);
       net.minecraft.core.BlockPos origin = new net.minecraft.core.BlockPos(x, y, z);
@@ -819,7 +872,7 @@ public final class FeatureProbe {
          for (int y = -64; y < 320; y++) for (int i = 0; i < 256; i++) {
             var at = new net.minecraft.core.BlockPos(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
             var state = c.getBlockState(at);
-            if (state != fake.layer(y)) log.append("final ").append(at.getX()).append(' ').append(y).append(' ').append(at.getZ()).append(' ').append(describe(state)).append('\n');
+            if (state != fake.layer(at.getX(), y, at.getZ())) log.append("final ").append(at.getX()).append(' ').append(y).append(' ').append(at.getZ()).append(' ').append(describe(state)).append('\n');
          }
       });
    }

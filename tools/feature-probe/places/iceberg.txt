@@ -1,0 +1,35 @@
+# Icebergs: packed or blue ice afloat at sea level, whatever height they are asked for.
+bedrock,stone*100,gravel*3,water*23 | 1..80 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 1..20 | 7 -64 -3 | minecraft:deep_frozen_ocean | {"feature":"minecraft:iceberg_blue","placement":[]}
+# The narrowest icebergs, whose girth comes out at one, nothing or less.
+bedrock,stone*100,gravel*3,water*23 | 3231 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 4010 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 4972 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 7227 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 7735 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 7892 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 96 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 103 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 230 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 639 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 130 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 154 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 166 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 847 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 | 965 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+# A shallow sea, whose floor stops the part under water.
+bedrock,stone*116,gravel*3,water*7 | 1..16 | 0 0 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+# Frozen over, and among the ice and snow the surface rules leave.
+bedrock,stone*100,gravel*3,water*22,ice | 1..16 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*20,packed_ice*3,snow_block*2 | 1..12 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+# A neighbour's decoration may already have laid snow, which a cut through the ice under it takes along.
+bedrock,stone*100,gravel*3,water*20,packed_ice*5,snow | 1..16 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*22,ice,snow_block,snow[layers=3] | 1..12 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_blue","placement":[]}
+# Land beside it, a shelf under it and a snow bank behind it.
+bedrock,stone*100,gravel*3,water*23 / -40..-3 -40..40 : bedrock,stone*124,dirt*3,grass_block | 1..16 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+bedrock,stone*100,gravel*3,water*23 / 4..40 -40..40 : bedrock,stone*112,gravel*3,water*11 / -40..40 5..40 : bedrock,stone*124,snow_block*6 | 1..16 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_blue","placement":[]}
+# Ashore.
+bedrock,stone*124,dirt*3,grass_block | 1..6 | 0 63 0 | minecraft:frozen_ocean | {"feature":"minecraft:iceberg_packed","placement":[]}
+# Through the placed features, which pass one chunk in 16 and one in 200.
+bedrock,stone*100,gravel*3,water*23 | 1..120 | 0 -64 0 | minecraft:frozen_ocean | minecraft:iceberg_packed
+bedrock,stone*100,gravel*3,water*23 | 1..600 | -16 -64 48 | minecraft:deep_frozen_ocean | minecraft:iceberg_blue

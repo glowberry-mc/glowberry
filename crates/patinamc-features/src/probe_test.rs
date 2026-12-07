@@ -3,9 +3,9 @@
 //! blocks vanilla left. The experiments are `tools/feature-probe/places/*.txt`;
 //! the probe's output for `<name>.txt` is `$PATINAMC_FEATURE_PROBE/places/<name>.out`.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use patinamc_data::{BlockState, SyncedRegistry};
+use patinamc_data::{BlockId, BlockState, FluidId, SyncedRegistry};
 use patinamc_nbt::{Compound, Limits, read_disk_compound};
 use serde_json::Value;
 
@@ -17,38 +17,66 @@ use crate::{
     random::FeatureRandom,
 };
 
-/// Layers of blocks from the bottom of the world, the same in every column.
+/// Layers of blocks from the bottom of the world, the same in every column
+/// but for boxes of columns with layers of their own, as the probe's fake
+/// level reads them: `layers / x1..x2 z1..z2 : layers`. A later box wins.
 struct Layered {
     layers: Vec<BlockState>,
+    boxes: Vec<([i32; 4], Vec<BlockState>)>,
     changed: HashMap<[i32; 3], BlockState>,
     entities: BTreeMap<[i32; 3], Compound>,
+    /// Where a fluid tick was scheduled.
+    fluid_ticks: BTreeSet<[i32; 3]>,
     biome: u16,
 }
 
 impl Layered {
     fn new(spec: &str, biome: &str) -> Self {
-        let mut layers = Vec::new();
-        for layer in spec.split(',') {
-            let (name, count) = layer.split_once('*').unwrap_or((layer, "1"));
-            let state: BlockState = name
-                .trim()
-                .parse()
-                .unwrap_or_else(|_| panic!("block {name}"));
-            layers.extend(std::iter::repeat_n(state, count.parse().unwrap()));
-        }
+        let layers = |spec: &str| {
+            let mut layers = Vec::new();
+            for layer in spec.trim().split(',') {
+                let (name, count) = layer.split_once('*').unwrap_or((layer, "1"));
+                let state: BlockState = name
+                    .trim()
+                    .parse()
+                    .unwrap_or_else(|_| panic!("block {name}"));
+                layers.extend(std::iter::repeat_n(state, count.parse().unwrap()));
+            }
+            layers
+        };
+        let mut columns = spec.split('/');
+        let base = layers(columns.next().unwrap());
+        let boxes = columns
+            .map(|column| {
+                let (spans, spec) = column.split_once(':').expect("a box and its layers");
+                let mut ends = spans
+                    .split_whitespace()
+                    .flat_map(|span| span.split(".."))
+                    .map(|end| end.parse().unwrap());
+                (std::array::from_fn(|_| ends.next().unwrap()), layers(spec))
+            })
+            .collect();
         let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
         Self {
-            layers,
+            layers: base,
+            boxes,
             changed: HashMap::new(),
             entities: BTreeMap::new(),
+            fluid_ticks: BTreeSet::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
         }
     }
 
-    fn layer(&self, y: i32) -> BlockState {
+    /// The block the terrain has at a position before anything is placed.
+    fn layer(&self, [x, y, z]: [i32; 3]) -> BlockState {
+        let column = self
+            .boxes
+            .iter()
+            .rfind(|([x1, x2, z1, z2], _)| (*x1..=*x2).contains(&x) && (*z1..=*z2).contains(&z))
+            .map_or(&self.layers, |(_, layers)| layers);
         usize::try_from(y + 64)
             .ok()
-            .and_then(|i| self.layers.get(i).copied())
+            .and_then(|i| column.get(i).copied())
             .unwrap_or(patinamc_data::block::AIR)
     }
 }
@@ -57,7 +85,7 @@ impl Layered {
         self.changed
             .get(&[x, y, z])
             .copied()
-            .unwrap_or_else(|| self.layer(y))
+            .unwrap_or_else(|| self.layer([x, y, z]))
     }
 
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
@@ -77,9 +105,11 @@ impl Layered {
         self.entities.insert(pos, with_metadata(pos, id, data));
     }
 
-    fn schedule_block_tick(&mut self, _: i32, _: i32, _: i32, _: patinamc_data::BlockId) {}
+    fn schedule_block_tick(&mut self, _: i32, _: i32, _: i32, _: BlockId) {}
 
-    fn schedule_fluid_tick(&mut self, _: i32, _: i32, _: i32, _: patinamc_data::FluidId) {}
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, _: FluidId) {
+        self.fluid_ticks.insert([x, y, z]);
+    }
 
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         let counts = |state: BlockState| {
@@ -138,6 +168,7 @@ fn waterlily_patch_stays_on_the_water() {
         features: &data["feature"],
         placed: &data["placed_feature"],
         providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
     };
     let patch = Placed::parse(&serde_json::json!("minecraft:patch_waterlily"), &registries);
     let ground = "bedrock,stone*124,mud*2,water*2";
@@ -223,6 +254,7 @@ fn trees_place_trunks_on_clear_ground() {
         features: &data["feature"],
         placed: &data["placed_feature"],
         providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
     };
     for (tree, log) in [
         ("acacia", "minecraft:acacia_log"),
@@ -250,6 +282,144 @@ fn trees_place_trunks_on_clear_ground() {
     }
 }
 
+/// How many of each block a placement left, and the box they lie in.
+fn census(level: &Layered) -> (BTreeMap<String, usize>, [[i32; 3]; 2]) {
+    let mut counts = BTreeMap::new();
+    let mut bounds = [[i32::MAX; 3], [i32::MIN; 3]];
+    for (pos, state) in &level.changed {
+        if *state == level.layer(*pos) {
+            continue;
+        }
+        *counts.entry(describe(*state)).or_default() += 1;
+        for axis in 0..3 {
+            bounds[0][axis] = bounds[0][axis].min(pos[axis]);
+            bounds[1][axis] = bounds[1][axis].max(pos[axis]);
+        }
+    }
+    (counts, bounds)
+}
+
+/// The probe's fossils on the same layers and seed: the same bones under
+/// coal, and under diamond ore lower down.
+#[test]
+fn fossils_bury_bones_under_ore() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    let ground = "bedrock,stone*124,dirt*3,grass_block";
+    for (fossil, ore, at, bounds) in [
+        (
+            "fossil_coal",
+            "coal_ore",
+            [0, 20, 0],
+            [[-6, -1, -3], [6, 2, 3]],
+        ),
+        (
+            "fossil_diamonds",
+            "deepslate_diamond_ore",
+            [5, -20, 9],
+            [[-1, -41, 6], [11, -38, 12]],
+        ),
+    ] {
+        let feature = Feature::parse(
+            &serde_json::json!(format!("minecraft:{fossil}")),
+            &registries,
+        );
+        let mut level = Layered::new(ground, "minecraft:desert");
+        let mut random = FeatureRandom::new(1);
+        assert!(feature.place(&mut level, &mut random, at, &|_, _| false));
+        let expected = [
+            ("minecraft:bone_block[axis=x]".to_owned(), 11),
+            ("minecraft:bone_block[axis=y]".to_owned(), 28),
+            ("minecraft:bone_block[axis=z]".to_owned(), 38),
+            (format!("minecraft:{ore}"), 19),
+        ];
+        assert_eq!(
+            census(&level),
+            (BTreeMap::from(expected), bounds),
+            "{fossil}"
+        );
+    }
+}
+
+/// A fossil through a layer of water ticks every source beside its blocks,
+/// as the probe's does: 90 of them, all in the two layers of water.
+#[test]
+fn fossils_wake_the_water_beside_them() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    let feature = Feature::parse(&serde_json::json!("minecraft:fossil_coal"), &registries);
+    let mut level = Layered::new("bedrock,stone*61,water*2,stone*60", "minecraft:desert");
+    let mut random = FeatureRandom::new(1);
+    assert!(feature.place(&mut level, &mut random, [0, 20, 0], &|_, _| false));
+    assert_eq!(level.fluid_ticks.len(), 90);
+    assert!(
+        level
+            .fluid_ticks
+            .iter()
+            .all(|[_, y, _]| (-2..=-1).contains(y))
+    );
+}
+
+/// The probe's icebergs on the same sea and seeds: an oval one capped with
+/// snow, the same in blue ice from the bottom of the world, and a bare spire.
+#[test]
+fn icebergs_float_at_sea_level() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    let sea = "bedrock,stone*100,gravel*3,water*23";
+    for (iceberg, seed, at, blocks, bounds) in [
+        (
+            "iceberg_packed",
+            1,
+            [0, 63, 0],
+            &[("packed_ice", 1056), ("snow_block", 425)][..],
+            [[-9, 52, -7], [9, 69, 7]],
+        ),
+        (
+            "iceberg_blue",
+            1,
+            [7, -64, -3],
+            &[("blue_ice", 1056), ("snow_block", 425)][..],
+            [[-2, 52, -10], [16, 69, 4]],
+        ),
+        (
+            "iceberg_packed",
+            2,
+            [0, 63, 0],
+            &[("packed_ice", 1754)][..],
+            [[-5, 46, -5], [5, 83, 5]],
+        ),
+    ] {
+        let feature = Feature::parse(
+            &serde_json::json!(format!("minecraft:{iceberg}")),
+            &registries,
+        );
+        let mut level = Layered::new(sea, "minecraft:frozen_ocean");
+        let mut random = FeatureRandom::new(seed);
+        assert!(feature.place(&mut level, &mut random, at, &|_, _| false));
+        let expected = blocks
+            .iter()
+            .map(|(name, count)| (format!("minecraft:{name}"), *count))
+            .collect();
+        assert_eq!(census(&level), (expected, bounds), "{iceberg} seed {seed}");
+    }
+}
+
 #[derive(Default)]
 struct Trial {
     blocks: BTreeMap<[i32; 3], String>,
@@ -273,6 +443,7 @@ fn places_match_vanilla() {
         features: &data["feature"],
         placed: &data["placed_feature"],
         providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
     };
     let mut checked = 0;
     let mut wrong = Vec::new();
@@ -378,7 +549,7 @@ fn places_match_vanilla() {
                 let ours: BTreeMap<[i32; 3], String> = level
                     .changed
                     .iter()
-                    .filter(|(pos, state)| **state != level.layer(pos[1]))
+                    .filter(|(pos, state)| **state != level.layer(**pos))
                     .map(|(pos, state)| (*pos, describe(*state)))
                     .collect();
                 checked += 1;

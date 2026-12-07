@@ -1,10 +1,11 @@
 //! Developer tasks. Run with `cargo xtask <task>`.
 //!
 //! `datagen` downloads Mojang's server jar for the version PatinaMC targets, runs
-//! the vanilla data generator and the block and item extractor, and leaves
-//! their output in `data/generated`. The
-//! `patinamc-data` build script turns that output into Rust. None of it is ever
-//! committed: it is Mojang's data, covered by their EULA, not our MIT licence.
+//! the vanilla data generator and the block and item extractor, copies the
+//! fossil structure templates out of the jar, and leaves it all in
+//! `data/generated`. The `patinamc-data` and `patinamc-features` build scripts
+//! turn that output into Rust. None of it is ever committed: it is Mojang's
+//! data, covered by their EULA, not our MIT licence.
 //!
 //! `client <address> [username]` downloads the vanilla client into
 //! `data/client` and launches it in offline mode, joining `address` straight
@@ -12,7 +13,7 @@
 
 use std::{
     env, fs,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, ExitCode},
 };
@@ -106,18 +107,18 @@ fn datagen() -> Result<()> {
     archive
         .by_name("version.json")?
         .read_to_string(&mut version)?;
-    extract_block_data(&mut archive, &work_dir, &generated)?;
+    let jars = bundled_jars(&mut archive, &work_dir)?;
+    extract_block_data(&jars, &work_dir, &generated)?;
+    extract_templates(&jars[0], &generated)?;
     fs::write(generated.join("version.json"), version)?;
 
     println!("done: {}", generated.display());
     Ok(())
 }
 
-fn extract_block_data(
-    archive: &mut zip::ZipArchive<fs::File>,
-    work_dir: &Path,
-    generated: &Path,
-) -> Result<()> {
+/// The jars the bundler extracted into `work_dir` when the data generator
+/// ran: the server's own first, then its libraries.
+fn bundled_jars(archive: &mut zip::ZipArchive<fs::File>, work_dir: &Path) -> Result<Vec<PathBuf>> {
     // The bundler records the exact jars it extracted, including nested library paths.
     let mut jars = Vec::new();
     for directory in ["versions", "libraries"] {
@@ -137,6 +138,39 @@ fn extract_block_data(
             jars.push(path);
         }
     }
+    Ok(jars)
+}
+
+/// The structure templates features place. The data generator doesn't export
+/// templates, so they come straight from the server's jar, laid out as in a
+/// data pack.
+const TEMPLATES: &str = "data/minecraft/structure/fossil/";
+
+fn extract_templates(server_jar: &Path, generated: &Path) -> Result<()> {
+    println!("extracting the fossil structure templates");
+    let mut server = zip::ZipArchive::new(fs::File::open(server_jar)?)?;
+    let mut count = 0;
+    for index in 0..server.len() {
+        let mut entry = server.by_index(index)?;
+        let Some(path) = entry.enclosed_name() else {
+            continue;
+        };
+        if !entry.is_file() || !path.starts_with(TEMPLATES) {
+            continue;
+        }
+        let out = generated.join(path);
+        fs::create_dir_all(out.parent().expect("a template is in a directory"))?;
+        io::copy(&mut entry, &mut fs::File::create(out)?)?;
+        count += 1;
+    }
+    if count == 0 {
+        return Err(format!("no templates under {TEMPLATES} in {}", server_jar.display()).into());
+    }
+    Ok(())
+}
+
+fn extract_block_data(jars: &[PathBuf], work_dir: &Path, generated: &Path) -> Result<()> {
+    let mut jars = jars.to_vec();
     let classes = work_dir.join("patinamc-extractor");
     fs::create_dir_all(&classes)?;
     let source = workspace_root().join("xtask/extractor/Extract.java");

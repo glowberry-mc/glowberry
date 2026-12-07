@@ -153,6 +153,7 @@ impl Features {
             features: &data["feature"],
             placed: &data["placed_feature"],
             providers: &data["block_state_provider"],
+            processors: &data["processor_list"],
         };
         let biomes: Vec<&str> = data["overworld_biomes"]
             .as_array()

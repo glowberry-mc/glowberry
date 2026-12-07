@@ -29,7 +29,10 @@ from `PATINAMC_FEATURE_PROBE` and skip when it is unset:
 
 `place` and `places` run on a fake level: the same column of blocks
 everywhere (`bedrock,stone*124,dirt*3,grass_block`, bottom up), one biome,
-and one random seeded per run. A placed feature is an id or inline JSON, so
+and one random seeded per run. Boxes of other columns can follow the terrain,
+each as ` / x1..x2 z1..z2 : layers`, and a later box wins where two overlap:
+`bedrock,stone*61,water*2 / 4..9 -3..3 : bedrock,stone*70` is a sea with a
+block of land in it. A placed feature is an id or inline JSON, so
 a `sequence` can put blocks in the way first. The experiments the tests
 replay are `places/*.txt`, one per line:
 `terrain | first..last seed | x y z | biome | placed feature`.
@@ -46,6 +49,10 @@ Run the probe with `PROBE_NEXT_RANDOM=1` to also compare the random source's
 next value after each placement. The fake level creates vanilla block entities
 for new blocks and dumps their save NBT. Replay compares the binary tags,
 while the adjacent SNBT lines show their contents in the trace.
+
+The fake level's server has a real structure template manager over the
+jar's resources, so features that place templates work. It keeps an empty
+save folder, `probe-saves`, in its working directory under `/tmp`.
 
 Never commit the dumps: they are Mojang's output.
 
@@ -104,3 +111,26 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   order its threads finish, so two vanilla runs of one seed disagree in
   dense forests: on seed 42, only 62% of dark oak leaves match between two
   runs.
+- **Fossils.** One draw turns the fossil, one picks it. Its box is
+  centred on the origin and sits 15 to 24 blocks under the lowest
+  `OCEAN_FLOOR_WG` height of its footprint, no lower than ten above the
+  world's floor. It is given up when more of the box's eight corners are air,
+  water or lava than the feature allows. The bones go in first and the ore
+  over them, each block of a template in the file's order: one float against
+  the integrity, then a read of the block already there, which stays if it is
+  in `features_cannot_replace`. Only `axis` turns with a template. Water or
+  lava sources beside a placed block get a fluid tick.
+- **Icebergs.** Fitted to `place` traces one draw at a time with a throwaway
+  model, then written afresh in Rust; the model replayed all 945 experiments
+  before any Rust existed. The findings that took the longest:
+  - Sizes are single precision, rounded after every operation, and a circle
+    of radius zero divides by zero as Java does, after drawing its float.
+  - Halves truncate towards zero, so a width of minus one still tidies its
+    middle column.
+  - The cut below the waterline draws afresh every time it checks whether
+    to go a layer deeper, including the check that ends it.
+  - Snow depends on up to three draws that are skipped as soon as an earlier
+    condition fails, so the order of the conditions matters.
+  - Tidying removes blocks with air beneath, with the block above, and then
+    blocks with ice on at most one side. It treats a snow layer like the
+    iceberg for the first rule only.
