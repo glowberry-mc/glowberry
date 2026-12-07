@@ -3,12 +3,16 @@
 
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
-use patinamc_data::{BlockId, BlockState};
+use patinamc_data::{BlockId, BlockState, ItemId};
 use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 use uuid::Uuid;
 
 use crate::{
     block::{Actor, BlockWorld, Effect, flags},
+    block_entity::{
+        BlockEntityData, StorageBlockEntity, StorageKind,
+        furnace::{Furnace, FurnaceKind},
+    },
     game::{
         Game,
         entity_chunks::tests::{TestWorld, load, open_game},
@@ -45,6 +49,7 @@ enum Kind<'a> {
     Place([i32; 3], [i32; 3], BlockState),
     Use([i32; 3]),
     Summon(&'a str, [f64; 3]),
+    Items([i32; 3], usize, &'a str, i32),
 }
 
 impl Layout<'_> {
@@ -110,6 +115,12 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
         };
         let kind = match fields[1] {
             "use" => Kind::Use([number(2), number(3), number(4)]),
+            "items" => Kind::Items(
+                [number(2), number(3), number(4)],
+                fields[5].parse().unwrap(),
+                fields[6],
+                number(7),
+            ),
             "summon" => Kind::Summon(
                 fields[2],
                 [3, 4, 5].map(|index| fields[index].parse().unwrap()),
@@ -189,6 +200,41 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
             };
             let state = level.block(pos);
             (level.rules.interact(state))(&mut level, pos, state, &actor);
+        }
+        Kind::Items([x, y, z], slot, item, count) => {
+            let pos = BlockPos::new(x, layout.y + y, z);
+            let stack = ItemId::from_name(&format!("minecraft:{item}"))
+                .map_or(ItemStack::EMPTY, |item| ItemStack::new(item, count, None));
+            let name = level.block(pos).block().name();
+            let world = level.world_mut().unwrap();
+            if let Some(kind) = FurnaceKind::from_id(name) {
+                if world.block_entity(pos).is_none() {
+                    world.set_block_entity(
+                        pos,
+                        BlockEntityData::Furnace(Box::new(Furnace::new(kind))),
+                    );
+                }
+                let furnace = world.block_entity_mut(pos).unwrap().as_furnace_mut();
+                furnace.unwrap().set_slot(slot, stack);
+                // Nor a furnace's, unless it is the slot being smelted.
+                if slot != 0 {
+                    return;
+                }
+            } else {
+                let kind = StorageKind::from_id(name).expect("a container");
+                if world.block_entity(pos).is_none() {
+                    world.set_block_entity(
+                        pos,
+                        BlockEntityData::Storage(StorageBlockEntity::new(kind)),
+                    );
+                }
+                let storage = world.block_entity_mut(pos).unwrap().as_storage_mut();
+                storage.unwrap().items[slot] = stack;
+            }
+            // Vanilla's `item replace` doesn't tell a hopper's comparators.
+            if !name.ends_with("hopper") {
+                crate::block::redstone::notify_comparators(&mut level, pos);
+            }
         }
         Kind::Summon(kind, [x, y, z]) => {
             let effects = std::mem::take(&mut level.effects);
@@ -367,6 +413,10 @@ fn entity_summary(line: &str) -> String {
             .rsplit_once('x')
             .map_or(fields[4], |(name, _)| name);
         return format!("item {name}");
+    }
+    if fields[0] == "arrow" {
+        // A dispenser's aim is random.
+        return "arrow".to_owned();
     }
     if fields[0] == "tnt" {
         // Primed TNT hops off in a random direction; its height and fuse don't vary.

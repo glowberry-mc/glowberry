@@ -54,6 +54,7 @@ impl Game {
                 self.apply_effects(effects);
             }
         }
+        self.notify_container_changes();
     }
 
     pub(super) fn award_furnace_output(&mut self, index: usize, pos: BlockPos) {

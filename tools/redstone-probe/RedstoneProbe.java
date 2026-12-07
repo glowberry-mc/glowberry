@@ -331,6 +331,11 @@ public final class RedstoneProbe {
             if (fields[1].equals("use")) {
                 var pos = position(fields, 2, layout.y());
                 layout.actions().add(new Action(tick, period, "use", pos, pos, null, null));
+            } else if (fields[1].equals("items")) {
+                var pos = position(fields, 2, layout.y());
+                String command = "item replace block " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
+                    + " container." + fields[5] + " with " + fields[6] + " " + fields[7];
+                layout.actions().add(new Action(tick, period, "cmd", null, null, null, command));
             } else if (fields[1].equals("summon")) {
                 // The height is relative, like every other one in a layout.
                 double y = layout.y() + Double.parseDouble(fields[4]);

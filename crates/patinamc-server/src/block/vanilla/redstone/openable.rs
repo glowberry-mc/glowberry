@@ -49,7 +49,8 @@ pub fn door_powered(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) ->
 /// The other half follows through its shape update.
 pub fn door_changed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let powered = door_powered(level, pos, state);
-    if state.get(POWERED) == Some(powered) {
+    // Its other half changing isn't news.
+    if level.source() == state.block() || state.get(POWERED) == Some(powered) {
         return;
     }
     if state.get(OPEN) != Some(powered) {

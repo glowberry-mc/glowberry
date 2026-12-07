@@ -3,12 +3,75 @@
 #[cfg(test)]
 mod tests;
 
-use crate::block::{BlockWorld, advance_moving_block};
+use patinamc_data::property::Direction;
+use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
+
+use super::projectiles::Shot;
+use crate::{
+    block::{BlockWorld, DirectionExt, Dispense, advance_moving_block, dispense_slot, redstone},
+    entity::{arrow::Pickup, projectile},
+};
 
 #[cfg(test)]
 pub(super) use tests::trace_effect;
 
 impl super::Game {
+    /// Tells the comparators beside each container whose contents changed.
+    pub(super) fn notify_container_changes(&mut self) {
+        if self.world.container_changes.is_empty() {
+            return;
+        }
+        let mut changed = std::mem::take(&mut self.world.container_changes);
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        for pos in changed.drain(..) {
+            redstone::notify_comparators(&mut level, pos);
+        }
+        let effects = level.effects;
+        self.world.container_changes = changed;
+        self.apply_effects(effects);
+    }
+
+    /// Sends what a dispenser or dropper let go of on its way.
+    pub(super) fn dispense(&mut self, pos: BlockPos, facing: Direction, item: Dispense) {
+        let step = facing.step().map(f64::from);
+        let mut position = dispense_slot(pos, facing);
+        match item {
+            Dispense::Drop(stack) => {
+                position[1] -= if facing.is_horizontal() {
+                    0.15625
+                } else {
+                    0.125
+                };
+                let speed = self.rng.next_f64() * 0.1 + 0.2;
+                let rng = &mut self.rng;
+                let mut spread =
+                    |centre: f64| centre + 0.103365 * (rng.next_f64() - rng.next_f64());
+                let velocity = [
+                    spread(step[0] * speed),
+                    spread(0.2),
+                    spread(step[2] * speed),
+                ];
+                self.spawn_item(position, velocity, stack, 0, None);
+            }
+            Dispense::Shoot(ammunition) => self.launch_projectile(
+                &projectile::ARROW,
+                Shot {
+                    owner: (0, 0),
+                    position,
+                    direction: [step[0], step[1] + 0.1, step[2]],
+                    inherited: [0.0; 3],
+                    speed: 1.1,
+                    spread: 6.0,
+                    base_damage: 2.0,
+                    critical: false,
+                    pickup: Pickup::Allowed,
+                    ammunition,
+                    weapon: ItemStack::EMPTY,
+                },
+            ),
+        }
+    }
+
     /// Carries every block a piston is moving half a block on, or sets it
     /// down, in the order the blocks set off.
     pub(super) fn tick_moving_blocks(&mut self) {
@@ -96,6 +159,7 @@ impl super::Game {
                         item.stack.item().name().trim_start_matches("minecraft:"),
                         item.stack.count()
                     ),
+                    StoredEntity::Arrow(arrow) => format!("n arrow {}", place(arrow.pos)),
                     StoredEntity::Tnt(tnt) => {
                         format!("n tnt {} fuse={}", place(tnt.pos), tnt.fuse)
                     }

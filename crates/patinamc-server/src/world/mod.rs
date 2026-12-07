@@ -144,6 +144,13 @@ pub struct World {
     /// Set from the start of a game tick until its block events have run.
     /// A piston losing power in that window drops the block it is pushing.
     pub(crate) handling_tick: bool,
+    /// Players looking into each open trapped chest, which is its signal.
+    pub(crate) chest_viewers: HashMap<BlockPos, u8>,
+    /// Containers whose contents changed, for the comparators reading them.
+    pub(crate) container_changes: Vec<BlockPos>,
+    /// Chance in what blocks do by themselves, such as which slot a
+    /// dispenser fires.
+    pub(crate) rng: crate::rng::Rng,
     /// Requested but still waiting on IO, generation or lighting.
     loading: HashSet<ChunkPos>,
     /// Chunks that have come back from the IO thread, ever.
@@ -264,6 +271,9 @@ impl World {
             furnace_tickers: Vec::new(),
             moving_blocks: Vec::new(),
             handling_tick: false,
+            chest_viewers: HashMap::new(),
+            container_changes: Vec::new(),
+            rng: crate::rng::Rng::new(),
             loading: HashSet::new(),
             arrived: 0,
             navigation_revision: 0,
@@ -745,6 +755,38 @@ impl World {
             .block_entity_mut(local)
     }
 
+    /// Fills a container from its loot table, if it still has one to roll.
+    /// `luck` is that of the player opening it; a machine has none.
+    pub fn roll_container_loot(&mut self, pos: BlockPos, luck: f32) {
+        let Some(storage) = self
+            .block_entity(pos)
+            .and_then(|entity| entity.as_storage())
+        else {
+            return;
+        };
+        let mut rng = self.rng.clone();
+        let rolled = storage.roll_loot(
+            &crate::loot::Breaking {
+                state: self.block(pos),
+                pos,
+                tool: &patinamc_protocol::item::ItemStack::EMPTY,
+                breaker: true,
+                luck,
+                explosion_radius: None,
+                block_at: &|at| self.block(at),
+            },
+            &mut rng,
+        );
+        self.rng = rng;
+        if let Some(items) = rolled
+            && let Some(storage) = self
+                .block_entity_mut(pos)
+                .and_then(|entity| entity.as_storage_mut())
+        {
+            storage.store_rolled_loot(items);
+        }
+    }
+
     pub fn set_block_entity(&mut self, pos: BlockPos, data: BlockEntityData) {
         let Some(local) = crate::block_entity::LocalPos::from_block(pos) else {
             return;
@@ -783,6 +825,7 @@ impl World {
     pub fn tick_furnaces(&mut self) -> Vec<(BlockPos, FurnaceTick)> {
         let mut effects = Vec::new();
         let chunks = &mut self.chunks;
+        let changes = &mut self.container_changes;
         self.furnace_tickers.retain(|&pos| {
             let Some(local) = LocalPos::from_block(pos) else {
                 return false;
@@ -793,6 +836,9 @@ impl World {
             let Some(change) = chunk.tick_furnace(local) else {
                 return false;
             };
+            if change.changed {
+                changes.push(pos);
+            }
             if change.lit.is_some() || !change.remainder.is_empty() {
                 effects.push((pos, change));
             }

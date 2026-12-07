@@ -66,6 +66,9 @@ pub enum StorageKind {
     Chest,
     TrappedChest,
     Barrel,
+    Dispenser,
+    Dropper,
+    Hopper,
 }
 
 impl StorageKind {
@@ -74,7 +77,23 @@ impl StorageKind {
             Self::Chest => "minecraft:chest",
             Self::TrappedChest => "minecraft:trapped_chest",
             Self::Barrel => "minecraft:barrel",
+            Self::Dispenser => "minecraft:dispenser",
+            Self::Dropper => "minecraft:dropper",
+            Self::Hopper => "minecraft:hopper",
         }
+    }
+
+    /// How many of the 27 stored slots the container uses.
+    pub fn slots(self) -> usize {
+        match self {
+            Self::Chest | Self::TrappedChest | Self::Barrel => STORAGE_SLOTS,
+            Self::Dispenser | Self::Dropper => 9,
+            Self::Hopper => 5,
+        }
+    }
+
+    pub fn is_chest(self) -> bool {
+        matches!(self, Self::Chest | Self::TrappedChest)
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -82,6 +101,9 @@ impl StorageKind {
             "minecraft:chest" | "chest" => Some(Self::Chest),
             "minecraft:trapped_chest" | "trapped_chest" => Some(Self::TrappedChest),
             "minecraft:barrel" | "barrel" => Some(Self::Barrel),
+            "minecraft:dispenser" | "dispenser" => Some(Self::Dispenser),
+            "minecraft:dropper" | "dropper" => Some(Self::Dropper),
+            "minecraft:hopper" | "hopper" => Some(Self::Hopper),
             _ => None,
         }
     }

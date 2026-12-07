@@ -1039,7 +1039,7 @@ impl Game {
         let Some(kind) = StorageKind::from_id(name) else {
             return;
         };
-        let (primary, secondary) = if kind == StorageKind::Barrel {
+        let (primary, secondary) = if !kind.is_chest() {
             (pos, None)
         } else {
             let (primary, secondary) = resolve_chest_pair(pos, |p| self.world.block(p));
@@ -1054,27 +1054,9 @@ impl Game {
 
         // Each half has its own loot table and seed.
         for p in std::iter::once(primary).chain(secondary) {
-            if let Some(storage) = self.world.block_entity(p).and_then(|be| be.as_storage()) {
-                let rolled = storage.roll_loot(
-                    &crate::loot::Breaking {
-                        state: self.world.block(p),
-                        pos: p,
-                        tool: &ItemStack::EMPTY,
-                        breaker: true,
-                        luck: self.players[index].effects.luck(),
-                        explosion_radius: None,
-                        block_at: &|at| self.world.block(at),
-                    },
-                    &mut self.rng,
-                );
-                if let Some(items) = rolled
-                    && let Some(storage) = self
-                        .world
-                        .block_entity_mut(p)
-                        .and_then(|be| be.as_storage_mut())
-                {
-                    storage.store_rolled_loot(items);
-                }
+            if self.world.block_entity(p).is_some() {
+                let luck = self.players[index].effects.luck();
+                self.world.roll_container_loot(p, luck);
             } else {
                 self.world
                     .set_block_entity(p, BlockEntityData::Storage(StorageBlockEntity::new(kind)));
@@ -1145,11 +1127,12 @@ impl Game {
                         BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                     level.set_block(p, next, flags::DEFAULT);
                 }
-            } else {
+            } else if kind.is_chest() {
                 self.send_block_event(p, 1, count.min(255) as u8);
+                self.trapped_chest_viewers(kind, p, count);
             }
         }
-        if opened {
+        if opened && kind.slots() == crate::block_entity::STORAGE_SLOTS {
             let sound_name = if kind == StorageKind::Barrel {
                 "minecraft:block.barrel.open"
             } else {
@@ -1191,11 +1174,12 @@ impl Game {
                         level.set_block(p, updated, flags::DEFAULT);
                     }
                 }
-            } else {
+            } else if kind.is_chest() {
                 self.send_block_event(p, 1, next.min(255) as u8);
+                self.trapped_chest_viewers(kind, p, next);
             }
         }
-        if closed {
+        if closed && kind.slots() == crate::block_entity::STORAGE_SLOTS {
             let sound_name = if kind == StorageKind::Barrel {
                 "minecraft:block.barrel.close"
             } else {
@@ -1204,6 +1188,25 @@ impl Game {
             let pos = container_sound_pos(kind, primary, secondary, self.world.block(primary));
             self.play_container_sound(sound_name, pos);
         }
+    }
+
+    /// A trapped chest gives off a signal as strong as the number of players
+    /// looking in it.
+    fn trapped_chest_viewers(&mut self, kind: StorageKind, pos: BlockPos, viewers: u32) {
+        if kind != StorageKind::TrappedChest {
+            return;
+        }
+        if viewers == 0 {
+            self.world.chest_viewers.remove(&pos);
+        } else {
+            self.world.chest_viewers.insert(pos, viewers.min(15) as u8);
+        }
+        let block = self.world.block(pos).block();
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        level.notify_neighbours(pos, block);
+        level.notify_neighbours(block::relative(pos, Direction::Down), block);
+        let effects = level.effects;
+        self.apply_effects(effects);
     }
 
     fn send_block_event(&self, pos: BlockPos, action: u8, param: u8) {
@@ -2188,6 +2191,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::Drops { .. }
             | Effect::FallingBlock { .. }
             | Effect::PrimeTnt { .. }
+            | Effect::Dispense { .. }
             | Effect::OpenMenu { .. } => {
                 continue;
             }

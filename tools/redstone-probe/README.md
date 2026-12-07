@@ -55,6 +55,7 @@ that numbered tick runs, and a tick written `n%p` repeats every `p` ticks.
 | `tick place x y z [x2 y2 z2] state` | Shapes each block to its neighbours first, as wire needs. |
 | `tick use x y z` | Right clicks the block, empty handed. |
 | `tick summon entity x y z [nbt]` | Summons an entity. |
+| `tick items x y z slot item count` | Fills one slot of a container. |
 
 `run.sh bench <work> <layouts>` times each tick of the given layouts instead
 and writes `vanilla-bench.txt`.

@@ -67,6 +67,7 @@ impl BlockEntityStore for World {
     }
 
     fn furnace_mut(&mut self, pos: BlockPos) -> Option<&mut Furnace> {
+        self.container_changes.push(pos);
         self.block_entity_mut(pos)?.as_furnace_mut()
     }
 
@@ -84,6 +85,7 @@ impl BlockEntityStore for World {
             && index < STORAGE_SLOTS
         {
             storage.items[index] = stack;
+            self.container_changes.push(pos);
         }
     }
 }
@@ -216,6 +218,9 @@ impl OpenContainer {
             (StorageKind::Barrel, _) => {
                 ("minecraft:generic_9x3", "container.barrel", STORAGE_SLOTS)
             }
+            (StorageKind::Dispenser, _) => ("minecraft:generic_3x3", "container.dispenser", 9),
+            (StorageKind::Dropper, _) => ("minecraft:generic_3x3", "container.dropper", 9),
+            (StorageKind::Hopper, _) => ("minecraft:hopper", "container.hopper", 5),
             (_, true) => (
                 "minecraft:generic_9x6",
                 "container.chestDouble",
@@ -302,14 +307,16 @@ impl OpenContainer {
                 self.sync.send_all(&view, &self.carried, send);
             }
             ContainerKind::Storage {
-                primary, secondary, ..
+                kind,
+                primary,
+                secondary,
             } => {
                 let view = StorageReadView {
                     primary: *primary,
                     secondary: *secondary,
                     store,
                     inventory,
-                    primary_slots: STORAGE_SLOTS,
+                    primary_slots: kind.slots(),
                 };
                 self.sync.send_all(&view, &self.carried, send);
             }
@@ -357,14 +364,16 @@ impl OpenContainer {
                 self.sync.send_changes(&view, &self.carried, send);
             }
             ContainerKind::Storage {
-                primary, secondary, ..
+                kind,
+                primary,
+                secondary,
             } => {
                 let view = StorageReadView {
                     primary: *primary,
                     secondary: *secondary,
                     store,
                     inventory,
-                    primary_slots: STORAGE_SLOTS,
+                    primary_slots: kind.slots(),
                 };
                 self.sync.send_changes(&view, &self.carried, send);
             }
@@ -411,10 +420,13 @@ impl OpenContainer {
                 )
             }
             ContainerKind::Storage {
-                primary, secondary, ..
+                kind,
+                primary,
+                secondary,
             } => {
                 let mut view = StorageView {
                     primary: *primary,
+                    primary_slots: kind.slots(),
                     secondary: *secondary,
                     store,
                     inventory,
@@ -895,6 +907,8 @@ impl<S: BlockEntityStore> MenuSlots for StorageReadView<'_, S> {
 
 struct StorageView<'a, S: BlockEntityStore> {
     primary: BlockPos,
+    /// Dispensers, droppers and hoppers use fewer than a chest's 27.
+    primary_slots: usize,
     secondary: Option<BlockPos>,
     store: &'a mut S,
     inventory: &'a mut Inventory,
@@ -902,11 +916,7 @@ struct StorageView<'a, S: BlockEntityStore> {
 
 impl<S: BlockEntityStore> StorageView<'_, S> {
     fn container_slots(&self) -> usize {
-        if self.secondary.is_some() {
-            STORAGE_SLOTS * 2
-        } else {
-            STORAGE_SLOTS
-        }
+        self.primary_slots + usize::from(self.secondary.is_some()) * STORAGE_SLOTS
     }
 }
 
@@ -917,7 +927,7 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
 
     fn get(&self, slot: usize) -> &ItemStack {
         let n = self.container_slots();
-        if slot < STORAGE_SLOTS {
+        if slot < self.primary_slots {
             self.store.storage_slot(self.primary, slot)
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");
@@ -929,7 +939,7 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
 
     fn set(&mut self, slot: usize, stack: ItemStack) {
         let n = self.container_slots();
-        if slot < STORAGE_SLOTS {
+        if slot < self.primary_slots {
             self.store.set_storage_slot(self.primary, slot, stack);
         } else if slot < n {
             let sec = self.secondary.expect("double chest has secondary");

@@ -60,11 +60,18 @@ pub static TNT: Behaviour = Behaviour {
 };
 
 pub fn ignite(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    if prime(level, pos) {
+        level.set_block(pos, patinamc_data::block::AIR, flags::DEFAULT);
+    }
+}
+
+/// Starts primed TNT in the block space at `pos`, unless the rules forbid it.
+pub fn prime(level: &mut BlockWorld<'_>, pos: BlockPos) -> bool {
     let explodes = level
         .world()
         .is_none_or(|world| world.game_rules().get_bool("minecraft:tnt_explodes", true));
     if !explodes {
-        return;
+        return false;
     }
     level.effects.push(Effect::PrimeTnt { pos });
     // The hiss comes from the entity, which starts at the block's floor.
@@ -85,7 +92,7 @@ pub fn ignite(level: &mut BlockWorld<'_>, pos: BlockPos) {
             },
         });
     }
-    level.set_block(pos, patinamc_data::block::AIR, flags::DEFAULT);
+    true
 }
 
 /// A lever or button powers its neighbours, and strongly the block it is

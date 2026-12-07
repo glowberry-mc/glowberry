@@ -112,7 +112,7 @@ impl Behaviour {
         reshape_diagonals: |_, _, _, _, _| {},
         power: |_, _, _, _| 0,
         strong_power: |_, _, _, _| 0,
-        comparator_output: |_, _, _| 0,
+        comparator_output: super::vanilla::redstone::read_analog,
         block_event: |_, _, _, _, _| false,
         random_tick: |_, _, _| {},
     };

@@ -142,6 +142,12 @@ pub enum Effect {
     },
     /// The TNT block that stood at `pos` was set off and becomes an entity.
     PrimeTnt { pos: BlockPos },
+    /// A dispenser or dropper at `pos` let an item out of its `facing` side.
+    Dispense {
+        pos: BlockPos,
+        facing: Direction,
+        item: super::vanilla::redstone::Dispense,
+    },
     /// A block took a block event, which the players near it hear about.
     BlockEvent(crate::world::scheduled::BlockEvent),
 }

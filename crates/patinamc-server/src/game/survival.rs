@@ -606,6 +606,7 @@ impl Game {
                     self.spawn_falling_block(pos, state, damage_per_block, block_entity);
                 }
                 block::Effect::PrimeTnt { pos } => self.prime_tnt(pos, false),
+                block::Effect::Dispense { pos, facing, item } => self.dispense(pos, facing, item),
                 block::Effect::OpenMenu { entity_id, pos } => {
                     if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
                     {
@@ -620,6 +621,8 @@ impl Game {
 
     /// Vanilla runs scheduled block ticks, then fluid ticks, before entities.
     pub(super) fn run_scheduled_ticks(&mut self) {
+        // What players did to containers since the last tick.
+        self.notify_container_changes();
         self.world.begin_block_ticks();
         loop {
             let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);

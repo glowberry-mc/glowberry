@@ -2,6 +2,7 @@
 # tick x y z [max_x max_y max_z] block_state      sets the blocks as they are
 # tick place x y z [max_x max_y max_z] block_state  shapes them to their neighbours first
 # tick use x y z                                  right clicks the block, empty handed
+# tick items x y z slot item count                 fills a container's slot
 #
 # Heights are relative to the case's base. Tick 0 is the setup. Later
 # actions happen just before that tick runs. A tick written `n%p` repeats
@@ -369,3 +370,117 @@ case rails 160 16 -1 2
 8 use 6 0 13
 8 12 0 9 air
 11 7 0 2 redstone_torch
+
+case comparator_containers 168 24 -1 1
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 chest[facing=north]
+0 3 0 2 comparator[facing=west]
+0 place 4 0 2 redstone_wire
+0 2 0 4 hopper[facing=down]
+0 3 0 4 comparator[facing=west]
+0 place 4 0 4 redstone_wire
+0 2 0 6 furnace
+0 3 0 6 comparator[facing=west]
+0 place 4 0 6 redstone_wire
+0 2 0 8 barrel
+0 3 0 8 stone
+0 4 0 8 comparator[facing=west]
+0 place 5 0 8 redstone_wire
+0 2 0 10 chest[facing=west,type=right]
+0 2 0 11 chest[facing=west,type=left]
+0 3 0 10 comparator[facing=west]
+0 place 4 0 10 redstone_wire
+0 2 0 13 dropper
+0 3 0 13 comparator[facing=west]
+0 place 4 0 13 redstone_wire
+0 8 0 2 cake[bites=2]
+0 9 0 2 comparator[facing=west]
+0 place 10 0 2 redstone_wire
+0 8 0 4 composter[level=5]
+0 9 0 4 comparator[facing=west]
+0 place 10 0 4 redstone_wire
+0 8 0 6 water_cauldron[level=2]
+0 9 0 6 comparator[facing=west]
+0 place 10 0 6 redstone_wire
+0 8 0 8 respawn_anchor[charges=3]
+0 9 0 8 comparator[facing=west]
+0 place 10 0 8 redstone_wire
+0 8 0 10 end_portal_frame[eye=true]
+0 9 0 10 comparator[facing=west]
+0 place 10 0 10 redstone_wire
+0 8 0 12 lava_cauldron
+0 9 0 12 comparator[facing=west]
+0 place 10 0 12 redstone_wire
+2 items 2 0 2 0 stone 64
+4 items 2 0 2 1 ender_pearl 16
+6 items 2 0 2 2 diamond_sword 1
+8 items 2 0 2 3 stone 64
+14 items 2 0 2 0 air 1
+2 items 2 0 4 0 stone 32
+5 items 2 0 4 1 stone 64
+6 items 2 0 4 2 stone 64
+7 items 2 0 4 3 stone 64
+8 items 2 0 4 4 stone 64
+9 items 2 0 4 0 stone 64
+3 items 2 0 6 0 raw_iron 64
+7 items 2 0 6 2 iron_ingot 32
+3 items 2 0 8 0 stone 64
+9 items 2 0 8 0 air 1
+2 items 2 0 10 0 stone 64
+6 items 2 0 11 5 stone 64
+7 items 2 0 11 6 stone 64
+8 items 2 0 11 7 stone 64
+4 items 2 0 13 8 egg 16
+4 8 0 2 cake[bites=5]
+6 8 0 4 composter[level=8]
+8 8 0 6 water_cauldron[level=3]
+10 8 0 8 respawn_anchor[charges=1]
+12 8 0 10 end_portal_frame[eye=false]
+14 8 0 12 cauldron
+
+case dispensers 176 40 -1 3
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 dispenser[facing=east]
+0 2 0 3 comparator[facing=north]
+0 place 2 0 4 redstone_wire
+0 items 2 0 2 0 stone 2
+2 1 0 2 redstone_block
+8 1 0 2 air
+12 1 0 2 redstone_block
+18 1 0 2 air
+22 1 0 2 redstone_block
+0 6 0 2 dispenser[facing=up]
+0 items 6 0 2 4 arrow 3
+3 7 1 2 redstone_block
+9 5 0 2 stone
+0 2 0 6 dropper[facing=east]
+0 3 0 6 chest[facing=north]
+0 4 0 6 comparator[facing=west]
+0 place 5 0 6 redstone_wire
+0 items 2 0 6 0 stone 3
+2 1 0 6 redstone_block
+8 1 0 6 air
+14 1 0 6 redstone_block
+0 2 1 9 dropper[facing=down]
+0 2 0 9 furnace
+0 items 2 1 9 0 raw_iron 2
+4 1 1 9 redstone_block
+0 2 0 11 dropper[facing=east]
+0 3 0 11 furnace
+0 items 2 0 11 0 coal 1
+5 1 0 11 redstone_block
+0 6 0 11 dropper[facing=east]
+0 7 0 11 furnace
+0 items 6 0 11 0 stone 1
+5 5 0 11 redstone_block
+0 2 0 13 dropper[facing=up]
+0 items 2 0 13 0 stone 1
+6 1 0 13 redstone_block
+0 8 0 13 dispenser[facing=east]
+0 items 8 0 13 0 tnt 1
+7 7 0 13 redstone_block
+0 12 0 6 dropper[facing=east]
+0 13 0 6 hopper[facing=down]
+0 14 0 6 comparator[facing=west]
+0 items 12 0 6 3 stone 1
+3 11 0 6 redstone_block
