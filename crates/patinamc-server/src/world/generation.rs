@@ -7,8 +7,14 @@
 //! - **Terrain**: noise, surface rules and carvers, which only touch the
 //!   chunk itself. Each worker keeps its own `Scratch` and converts the
 //!   result straight into the server's palette storage.
-//! - **Decoration**: features, which write into the eight neighbours too,
-//!   so the job borrows all nine chunks and gives them back.
+//! - **Decoration**: structures and features. Features write into the
+//!   eight neighbours too, so the job borrows all nine chunks and gives
+//!   them back.
+//!
+//! A structure's start is worked out from the seed and the terrain's
+//! estimate alone (`patinamc-structures`), so nothing waits on chunks far
+//! away. The chunk it begins in keeps it as vanilla saves it, along with
+//! what its pieces remember between the chunks they are placed in.
 //!
 //! The chunk IO thread decides which job runs when (see `pipeline.rs`).
 //! Results go back to it through its request channel.
@@ -29,10 +35,12 @@ use patinamc_data::{BlockId, BlockState, FluidId};
 use patinamc_features::{
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
+    random::FeatureRandom,
     value::OVERWORLD,
 };
-use patinamc_nbt::Compound;
+use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::packets::block::BlockPos;
+use patinamc_structures::{Bounds, Start, Structures};
 use patinamc_terrain::{Carving, Generator, Scratch};
 use tracing::error;
 
@@ -47,14 +55,36 @@ use super::{
     io::Request,
     palette::{Biomes, Blocks},
     scheduled::{ChunkTicks, Kind},
+    storage,
 };
 
-/// Vanilla's overworld for one seed: terrain, carvers and features.
+/// Vanilla's overworld for one seed: terrain, carvers, structures and
+/// features.
 pub struct Overworld {
     pub generator: Generator,
     carvers: Carvers,
     features: Features,
+    /// `None` in a world made without structures.
+    structures: Option<Structures>,
     seed: i64,
+}
+
+/// The ground as structure starts ask about it, before it is generated.
+struct Estimated<'a>(&'a Generator);
+
+impl patinamc_structures::Terrain for Estimated<'_> {
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+        self.0
+            .base_height(x, z, heightmap == Heightmap::WorldSurfaceWg)
+    }
+
+    fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
+        self.0.biome_at_quart(x, y, z)
+    }
+
+    fn sea_level(&self) -> i32 {
+        self.0.sea_level()
+    }
 }
 
 impl Overworld {
@@ -63,7 +93,29 @@ impl Overworld {
             generator: Generator::new(seed),
             carvers: Carvers::overworld(),
             features: Features::overworld(seed),
+            structures: Some(Structures::overworld(seed)),
             seed,
+        }
+    }
+
+    /// Turns structures on or off, as the world's `generate_structures`
+    /// setting does.
+    pub fn with_structures(mut self, on: bool) -> Self {
+        self.structures = on.then(|| Structures::overworld(self.seed));
+        self
+    }
+
+    /// Gives a chunk with new terrain the structures that begin in it,
+    /// unless it was saved with structures of its own already.
+    pub fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        let Some(structures) = &self.structures else {
+            return;
+        };
+        if storage::has_structures(chunk) {
+            return;
+        }
+        for start in structures.starts_in(&Estimated(&self.generator), (pos.x, pos.z)) {
+            storage::set_structure_start(chunk, start.id(), start.nbt());
         }
     }
 
@@ -90,7 +142,20 @@ impl Overworld {
             written: [false; 9],
             generator: &self.generator,
         };
-        self.features.decorate((centre.x, centre.z), &mut level);
+        let at = (centre.x, centre.z);
+        let touching = self.structures.as_ref().map_or(Vec::new(), |structures| {
+            structures.touching(&Estimated(&self.generator), at)
+        });
+        level.reference(&touching);
+        let clip = Bounds::of_chunk(at);
+        self.features
+            .decorate_with(at, &mut level, |step, level, decoration| {
+                for start in touching.iter().filter(|start| start.step() == step) {
+                    let mut random = FeatureRandom::default();
+                    random.feature_seed(decoration, start.order(), step);
+                    level.place(start, &mut random, &clip);
+                }
+            });
         level.written
     }
 }
@@ -325,6 +390,7 @@ fn work(overworld: &Overworld, jobs: &JobQueue, done: &Sender<Request>) {
                     chunk.retained = saved.retained;
                     chunk.inhabited_time = saved.inhabited_time;
                 }
+                overworld.begin_structures(pos, &mut chunk);
                 Done::Terrain(pos, Box::new(chunk))
             }
             Job::Decorate(centre, mut region) => {
@@ -408,12 +474,79 @@ impl Region<'_> {
             )
         })
     }
+
+    /// The slot of a chunk, if it is in the region.
+    fn slot((x, z): (i32, i32), centre: ChunkPos) -> Option<usize> {
+        let (dx, dz) = (x - centre.x, z - centre.z);
+        ((-1..=1).contains(&dx) && (-1..=1).contains(&dz)).then(|| ((dz + 1) * 3 + dx + 1) as usize)
+    }
+
+    /// Records the structures that reach into the centre chunk with it, as
+    /// vanilla saves them: by structure, the chunks they start in.
+    fn reference(&mut self, touching: &[std::sync::Arc<Start>]) {
+        let Some(chunk) = &mut self.chunks[4] else {
+            return;
+        };
+        let mut rest = touching;
+        while let Some(first) = rest.first() {
+            // `touching` keeps each structure's starts together.
+            let count = rest
+                .iter()
+                .take_while(|start| start.structure == first.structure)
+                .count();
+            let starts: Vec<(i32, i32)> = rest[..count].iter().map(|start| start.chunk).collect();
+            storage::set_structure_references(chunk, first.id(), &starts);
+            rest = &rest[count..];
+        }
+        self.written[4] |= !touching.is_empty();
+    }
+
+    /// Places what a structure has in `clip`, the centre chunk. The chunk
+    /// the structure begins in holds what its pieces remember, when it is
+    /// one of the nine: a start further off is worked out afresh.
+    fn place(&mut self, start: &Start, random: &mut FeatureRandom, clip: &Bounds) {
+        let slot = Self::slot(start.chunk, self.centre).filter(|&slot| self.chunks[slot].is_some());
+        let saved = slot
+            .and_then(|slot| self.chunks[slot].as_deref())
+            .and_then(|chunk| storage::structure_start(chunk, start.id()))
+            .and_then(Start::from_nbt);
+        let before = saved.unwrap_or_else(|| start.clone());
+        let mut placed = before.clone();
+        placed.place(self, random, clip);
+        if placed != before
+            && let Some(slot) = slot
+            && let Some(chunk) = &mut self.chunks[slot]
+        {
+            storage::set_structure_start(chunk, placed.id(), placed.nbt());
+            self.written[slot] = true;
+        }
+    }
+
     fn schedule(&mut self, x: i32, y: i32, z: i32, kind: Kind, id: u16) {
         if let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z))
             && let Some((slot, _, _)) = self.locate(x, z)
             && let Some(chunk) = &mut self.chunks[slot]
         {
             ChunkTicks::generated(&mut chunk.ticks, kind, pos, id);
+            self.written[slot] = true;
+        }
+    }
+}
+
+impl patinamc_structures::World for Region<'_> {
+    fn add_entity(&mut self, mut data: Compound) {
+        let Some([Tag::Double(x), _, Tag::Double(z)]) = data.list("Pos") else {
+            return;
+        };
+        let (x, z) = (x.floor() as i32, z.floor() as i32);
+        if let Some((slot, _, _)) = self.locate(x, z)
+            && let Some(chunk) = &mut self.chunks[slot]
+        {
+            // A template's entities all carry the identity they were saved with.
+            let id = uuid::Uuid::new_v4().as_u128();
+            let words: Vec<i32> = [96, 64, 32, 0].map(|shift| (id >> shift) as i32).to_vec();
+            data.insert("UUID", Tag::int_array(words));
+            storage::add_proto_entity(chunk, data);
             self.written[slot] = true;
         }
     }

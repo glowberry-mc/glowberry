@@ -936,6 +936,7 @@ dependencies = [
  "patinamc-light",
  "patinamc-nbt",
  "patinamc-protocol",
+ "patinamc-structures",
  "patinamc-terrain",
  "rsa",
  "rustls",

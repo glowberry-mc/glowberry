@@ -910,13 +910,15 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
             (Terrain::Flat(flat.clone()), flat.settings(), spawn)
         }
         LevelType::Normal => {
-            let generator = Arc::new(Overworld::new(seed));
+            let generator =
+                Arc::new(Overworld::new(seed).with_structures(config.generate_structures));
             let spawn = spawn::find(&generator.generator);
             let overworld = WorldGenSettings::normal_overworld();
             (Terrain::Normal(generator), overworld, spawn)
         }
     };
     WorldGenSettings::new(seed, overworld, WORLD_VERSION)
+        .with_structures(config.generate_structures)
         .write(dir)
         .map_err(|e| format!("writing world_gen_settings.dat: {e}"))?;
     let name = dir
@@ -974,7 +976,8 @@ fn existing_terrain(dir: &Path) -> Result<(Terrain, i64), String> {
             let seed = settings
                 .seed()
                 .ok_or("world_gen_settings.dat has no seed")?;
-            Ok((Terrain::Normal(Arc::new(Overworld::new(seed))), seed))
+            let overworld = Overworld::new(seed).with_structures(settings.generates_structures());
+            Ok((Terrain::Normal(Arc::new(overworld)), seed))
         }
         _ => Err(unsupported()),
     }

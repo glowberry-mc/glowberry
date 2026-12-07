@@ -99,10 +99,10 @@ pub fn status(chunk: &Chunk) -> Status {
     }
 }
 
-/// Marks a chunk of PatinaMC's own as part way through generation, as if
-/// it had been saved and read back.
-pub fn mark_generating(chunk: &mut Chunk, stage: Stage) {
-    let retained = chunk.retained.get_or_insert_with(|| {
+/// What a chunk of PatinaMC's own carries as if it had been saved and read
+/// back, made on first use: most generated chunks never need it.
+fn retained_mut(chunk: &mut Chunk) -> &mut Retained {
+    chunk.retained.get_or_insert_with(|| {
         Box::new(Retained {
             status: FULL.into(),
             heightmaps: Vec::new(),
@@ -110,8 +110,81 @@ pub fn mark_generating(chunk: &mut Chunk, stage: Stage) {
             outside: Vec::new(),
             extra: new_chunk_extra(),
         })
-    });
-    retained.status = stage_status(stage).into();
+    })
+}
+
+/// Marks a chunk of PatinaMC's own as part way through generation, as if
+/// it had been saved and read back.
+pub fn mark_generating(chunk: &mut Chunk, stage: Stage) {
+    retained_mut(chunk).status = stage_status(stage).into();
+}
+
+/// A part of the chunk's saved `structures`, `starts` or `References`,
+/// made if missing.
+fn structures_mut<'a>(chunk: &'a mut Chunk, part: &str) -> &'a mut Compound {
+    let extra = &mut retained_mut(chunk).extra;
+    if extra.compound("structures").is_none() {
+        extra.insert("structures", Compound::new());
+    }
+    let structures = extra.compound_mut("structures").expect("made above");
+    if structures.compound(part).is_none() {
+        structures.insert(part, Compound::new());
+    }
+    structures.compound_mut(part).expect("made above")
+}
+
+/// The saved start of the structure `id` that begins in this chunk.
+pub fn structure_start<'a>(chunk: &'a Chunk, id: &str) -> Option<&'a Compound> {
+    chunk
+        .retained
+        .as_ref()?
+        .extra
+        .compound("structures")?
+        .compound("starts")?
+        .compound(id)
+}
+
+/// Whether the chunk was saved with any structure starts or references of
+/// its own, as a chunk vanilla began has.
+pub fn has_structures(chunk: &Chunk) -> bool {
+    chunk
+        .retained
+        .as_ref()
+        .and_then(|retained| retained.extra.compound("structures"))
+        .is_some_and(|structures| {
+            ["starts", "References"].iter().any(|part| {
+                structures
+                    .compound(part)
+                    .is_some_and(|part| !part.is_empty())
+            })
+        })
+}
+
+/// Keeps a structure's start with the chunk it begins in, as vanilla saves it.
+pub fn set_structure_start(chunk: &mut Chunk, id: &str, start: Compound) {
+    structures_mut(chunk, "starts").insert(id, start);
+}
+
+/// Records that the structure `id` starting in each of `starts` reaches
+/// into this chunk, as vanilla saves it: chunk positions packed into longs.
+pub fn set_structure_references(chunk: &mut Chunk, id: &str, starts: &[(i32, i32)]) {
+    let packed: Vec<i64> = starts
+        .iter()
+        .map(|&(x, z)| i64::from(x as u32) | (i64::from(z as u32) << 32))
+        .collect();
+    structures_mut(chunk, "References").insert(id, Tag::long_array(packed));
+}
+
+/// Adds an entity generation spawned to the chunk, as vanilla keeps them
+/// in a chunk that isn't finished. [`proto_entities`] hands them on.
+pub fn add_proto_entity(chunk: &mut Chunk, entity: Compound) {
+    let extra = &mut retained_mut(chunk).extra;
+    let mut entities = match extra.remove("entities") {
+        Some(Tag::List(entities)) => entities.into_vec(),
+        _ => Vec::new(),
+    };
+    entities.push(Tag::compound(entity));
+    extra.insert("entities", Tag::list(entities));
 }
 
 /// Readies a partly generated chunk from disk for generation: its

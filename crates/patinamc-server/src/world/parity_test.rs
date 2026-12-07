@@ -14,9 +14,11 @@ use super::{
     storage,
 };
 
-/// A vanilla world's seed and its finished overworld chunks.
+/// A vanilla world's seed, whether it has structures, and its finished
+/// overworld chunks.
 struct Vanilla {
     seed: i64,
+    structures: bool,
     chunks: Vec<(ChunkPos, Chunk)>,
 }
 
@@ -27,11 +29,9 @@ impl Vanilla {
             return None;
         };
         let dir = Path::new(&dir);
-        let seed = WorldGenSettings::read(dir)
-            .unwrap()
-            .unwrap()
-            .seed()
-            .unwrap();
+        let settings = WorldGenSettings::read(dir).unwrap().unwrap();
+        let seed = settings.seed().unwrap();
+        let structures = settings.generates_structures();
         let regions = dir.join("dimensions/minecraft/overworld/region");
         let mut storage = RegionStorage::new(&regions, Compression::default(), 4);
         let mut chunks = Vec::new();
@@ -56,7 +56,11 @@ impl Vanilla {
             }
         }
         chunks.sort_by_key(|(pos, _)| (pos.x, pos.z));
-        Some(Self { seed, chunks })
+        Some(Self {
+            seed,
+            structures,
+            chunks,
+        })
     }
 }
 
@@ -129,7 +133,7 @@ fn carved_terrain_matches_vanilla() {
     let Some(vanilla) = Vanilla::open("PATINAMC_CARVED_WORLD") else {
         return;
     };
-    let overworld = Overworld::new(vanilla.seed);
+    let overworld = Overworld::new(vanilla.seed).with_structures(vanilla.structures);
     let mut scratch = Scratch::default();
     let mut differences = Differences::default();
     for (pos, theirs) in &vanilla.chunks {
@@ -151,7 +155,7 @@ fn decorated_terrain_matches_vanilla() {
     let Some(vanilla) = Vanilla::open("PATINAMC_DECORATED_WORLD") else {
         return;
     };
-    let overworld = Overworld::new(vanilla.seed);
+    let overworld = Overworld::new(vanilla.seed).with_structures(vanilla.structures);
     let mut scratch = Scratch::default();
     let full: HashMap<ChunkPos, &Chunk> = vanilla
         .chunks

@@ -20,6 +20,7 @@ patinamc-features.workspace = true
 patinamc-light.workspace = true
 patinamc-nbt.workspace = true
 patinamc-protocol.workspace = true
+patinamc-structures.workspace = true
 patinamc-terrain.workspace = true
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 # ring rather than ureq's default aws-lc-rs: much smaller, and TLS is only used for session checks.

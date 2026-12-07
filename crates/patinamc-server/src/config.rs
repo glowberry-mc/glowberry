@@ -28,6 +28,9 @@ pub struct Config {
     pub level_type: LevelType,
     /// The seed for a new world, vanilla's `level-seed`: random when `None`.
     pub seed: Option<i64>,
+    /// Whether a new world gets structures, vanilla's `generate-structures`.
+    /// An existing world keeps the setting it was made with.
+    pub generate_structures: bool,
     /// Threads that generate terrain for chunks not on disk yet.
     pub worldgen_threads: usize,
     /// The game mode new players start in, vanilla's `gamemode`.
@@ -114,6 +117,7 @@ impl Default for Config {
             world: "world".into(),
             level_type: LevelType::Normal,
             seed: None,
+            generate_structures: true,
             worldgen_threads: default_worldgen_threads(),
             game_mode: GameMode::Survival,
             tab_stats: false,
@@ -133,8 +137,9 @@ fn default_worldgen_threads() -> usize {
 impl Config {
     /// Defaults, with `PATINAMC_BIND`, `PATINAMC_MOTD`, `PATINAMC_VIEW_DISTANCE`,
     /// `PATINAMC_ONLINE_MODE`, `PATINAMC_WORLD`, `PATINAMC_LEVEL_TYPE`,
-    /// `PATINAMC_SEED`, `PATINAMC_WORLDGEN_THREADS`, `PATINAMC_GAMEMODE` and
-    /// `PATINAMC_TAB_STATS` applied.
+    /// `PATINAMC_SEED`, `PATINAMC_GENERATE_STRUCTURES`,
+    /// `PATINAMC_WORLDGEN_THREADS`, `PATINAMC_GAMEMODE` and `PATINAMC_TAB_STATS`
+    /// applied.
     pub fn from_env() -> Result<Self, String> {
         let mut config = Self::default();
         if let Ok(bind) = env::var("PATINAMC_BIND") {
@@ -163,6 +168,11 @@ impl Config {
         }
         if let Ok(seed) = env::var("PATINAMC_SEED") {
             config.seed = parse_seed(&seed);
+        }
+        if let Ok(structures) = env::var("PATINAMC_GENERATE_STRUCTURES") {
+            config.generate_structures = structures
+                .parse()
+                .map_err(|_| "PATINAMC_GENERATE_STRUCTURES must be true or false")?;
         }
         if let Ok(threads) = env::var("PATINAMC_WORLDGEN_THREADS") {
             config.worldgen_threads = threads

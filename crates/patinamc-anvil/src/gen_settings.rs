@@ -125,6 +125,16 @@ impl WorldGenSettings {
         self.data.long("seed")
     }
 
+    /// Whether new chunks get structures, vanilla's `generate-structures`.
+    pub fn generates_structures(&self) -> bool {
+        self.data.bool("generate_structures").unwrap_or(true)
+    }
+
+    pub fn with_structures(mut self, on: bool) -> Self {
+        self.data.insert("generate_structures", on);
+        self
+    }
+
     /// The overworld's `generator` compound.
     pub fn overworld(&self) -> Option<&Compound> {
         self.data
@@ -181,10 +191,15 @@ mod tests {
         let read = WorldGenSettings::read(&dir).unwrap().unwrap();
         assert_eq!(read, settings);
         assert_eq!(read.seed(), Some(7));
+        assert!(read.generates_structures());
         assert_eq!(
             read.overworld().and_then(|g| g.str("type")),
             Some("minecraft:noise")
         );
+        // Vanilla's `generate-structures=false` survives the round trip.
+        read.with_structures(false).write(&dir).unwrap();
+        let read = WorldGenSettings::read(&dir).unwrap().unwrap();
+        assert!(!read.generates_structures());
         fs::remove_dir_all(dir).unwrap();
     }
 }
