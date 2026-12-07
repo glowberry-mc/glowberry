@@ -89,14 +89,16 @@ impl Multiface {
         faces: &[Direction],
     ) -> bool {
         for &face in faces {
-            if self.supports.contains(get(level, add(pos, face.offset())))
-                && self.put_face(level, pos, face)
-            {
-                if random.next_f32() < self.spread {
-                    self.spread_from(level, random, pos, face);
-                }
-                return true;
+            if !self.supports.contains(get(level, add(pos, face.offset()))) {
+                continue;
             }
+            if !self.put_face(level, pos, face) {
+                return false;
+            }
+            if random.next_f32() < self.spread {
+                self.spread_from(level, random, pos, face);
+            }
+            return true;
         }
         false
     }
@@ -134,8 +136,10 @@ impl Multiface {
     ) {
         let mut directions = Direction::ALL;
         shuffle(random, &mut directions);
+        let state = get(level, pos);
         for side in directions {
-            if side == face || side == face.opposite() {
+            if side == face || side == face.opposite() || state.get_str(side.name()) == Some("true")
+            {
                 continue;
             }
             let adjacent = add(pos, side.offset());

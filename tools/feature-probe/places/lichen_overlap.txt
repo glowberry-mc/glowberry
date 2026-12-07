@@ -1,0 +1,2 @@
+# An existing face on the first suitable support ends that attachment attempt.
+bedrock,stone*63,air*8 / 1..1 0..0 : bedrock,stone*63,glow_lichen[east=true],stone / 2..2 0..0 : bedrock,stone*64 / 1..1 -1..-1 : bedrock,stone*64 | 0..15 | 0 0 0 | minecraft:lush_caves | {"feature":"minecraft:glow_lichen","placement":[]}
