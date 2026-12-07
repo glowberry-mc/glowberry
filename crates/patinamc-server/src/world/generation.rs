@@ -485,6 +485,10 @@ impl Region<'_> {
         }
     }
 
+        // Before the light stage, vanilla's missing sky light reads as full brightness.
+        15
+    }
+
     fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
         let [qx, qy, qz] = self.generator.biome_cell(x, y, z);
         let quart_y = (qy - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);

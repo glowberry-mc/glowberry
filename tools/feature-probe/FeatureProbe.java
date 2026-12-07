@@ -402,6 +402,7 @@ public final class FeatureProbe {
       Holder<net.minecraft.world.level.biome.Biome> outside;
       ChunkPos inside;
       final StringBuilder log;
+      final int brightness = Integer.parseInt(System.getenv().getOrDefault("PROBE_BRIGHTNESS", "0"));
       boolean quiet;
 
       record Box(int x1, int x2, int z1, int z2, List<net.minecraft.world.level.block.state.BlockState> layers) {}
@@ -555,7 +556,7 @@ public final class FeatureProbe {
             case "getMinY": return -64;
             case "getSeaLevel": return 63;
             case "getBrightness":
-            case "getRawBrightness": return 0; // Decoration runs before lighting.
+            case "getRawBrightness": return brightness;
             case "getSeed": return 42L;
             case "getBiome": {
                net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];

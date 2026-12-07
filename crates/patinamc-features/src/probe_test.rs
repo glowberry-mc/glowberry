@@ -28,6 +28,7 @@ struct Layered {
     /// Where a fluid tick was scheduled.
     fluid_ticks: BTreeSet<[i32; 3]>,
     biome: u16,
+    brightness: u8,
 }
 
 impl Layered {
@@ -64,6 +65,7 @@ impl Layered {
             entities: BTreeMap::new(),
             fluid_ticks: BTreeSet::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
+            brightness: 0,
         }
     }
 
@@ -125,6 +127,9 @@ impl Layered {
             .rev()
             .find(|&y| counts(self.block(x, y, z)))
             .map_or(-64, |y| y + 1)
+    }
+
+        self.brightness
     }
 
     fn biome(&self, _: i32, _: i32, _: i32) -> u16 {
@@ -198,6 +203,50 @@ fn waterlily_patch_stays_on_the_water() {
 }
 
 #[test]
+fn sugar_cane_requires_a_supported_bank() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    let cane = Placed::parse(
+        &serde_json::json!({
+            "feature": "minecraft:sugar_cane",
+            "placement": [{
+                "type": "minecraft:block_predicate_filter",
+                "predicate": {"type": "minecraft:would_survive", "state": "minecraft:sugar_cane"}
+            }]
+        }),
+        &registries,
+    );
+    // Outcomes from the probe's would_survive filter on the same columns.
+    for (ground, side, grows) in [
+        ("grass_block", "water", true),
+        ("sand", "water", true),
+        ("snow_block", "water", false),
+        ("stone", "water", false),
+        ("gravel", "water", false),
+        ("grass_block", "ice", false),
+        ("grass_block", "frosted_ice", true),
+        ("grass_block", "air", false),
+        ("water", "water", false),
+        ("grass_block", "oak_slab[waterlogged=true]", true),
+    ] {
+        let terrain = format!("bedrock,stone*125,{side} / 0..0 0..0 : bedrock,stone*125,{ground}");
+        let mut level = Layered::new(&terrain, "minecraft:ice_spikes");
+        let mut random = FeatureRandom::new(4);
+        assert_eq!(
+            cane.place(&mut level, &mut random, [0, 63, 0], &|_, _| true),
+            grows,
+            "{ground} beside {side}"
+        );
+        assert_eq!(level.changed.len(), if grows { 2 } else { 0 });
+    }
+}
+
+#[test]
 fn single_block_features_require_support() {
     // Support cases from `tools/feature-probe place`, before lighting.
     for (block, ground, placed) in [
@@ -243,6 +292,30 @@ fn single_block_features_require_support() {
         );
         if block == "tall_seagrass" && placed {
             assert_eq!(level.block(0, 66, 0).get_str("half"), Some("upper"));
+        }
+    }
+}
+
+#[test]
+fn small_mushrooms_check_brightness_unless_the_ground_overrides_it() {
+    for block in ["brown_mushroom", "red_mushroom"] {
+        let mushroom = Feature::SimpleBlock(StateProvider::Simple(block.parse().unwrap()));
+        for (ground, brightness, grows) in [
+            ("grass_block", 12, true),
+            ("grass_block", 13, false),
+            ("snow_block", 15, false),
+            ("podzol", 15, true),
+            ("mycelium", 15, true),
+        ] {
+            let terrain = format!("bedrock,stone*125,{ground}");
+            let mut level = Layered::new(&terrain, "minecraft:ice_spikes");
+            level.brightness = brightness;
+            let mut random = FeatureRandom::new(4);
+            assert_eq!(
+                mushroom.place(&mut level, &mut random, [0, 63, 0], &|_, _| true),
+                grows,
+                "{block} on {ground} at brightness {brightness}"
+            );
         }
     }
 }

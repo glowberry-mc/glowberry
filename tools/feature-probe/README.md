@@ -50,6 +50,10 @@ next value after each placement. The fake level creates vanilla block entities
 for new blocks and dumps their save NBT. Replay compares the binary tags,
 while the adjacent SNBT lines show their contents in the trace.
 
+The fake level defaults to raw brightness 0, as used by the existing
+placement replays. Set `PROBE_BRIGHTNESS` to test survival at a specific
+brightness.
+
 The fake level's server has a real structure template manager over the
 jar's resources, so features that place templates work. It keeps an empty
 save folder, `probe-saves`, in its working directory under `/tmp`.
@@ -111,6 +115,17 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   order its threads finish, so two vanilla runs of one seed disagree in
   dense forests: on seed 42, only 62% of dark oak leaves match between two
   runs.
+- **Sugar cane.** A stalk can grow on another stalk or on a substrate in
+  `supports_sugar_cane` with water or frosted ice beside that substrate.
+  The placed patch has a separate fluid filter, so frosted ice alone is
+  insufficient for worldgen placement. Plain ice failed the survival probe.
+- **Small mushrooms.** Both colours survive on opaque full blocks at raw
+  brightness 12 and fail at 13. Podzol and mycelium pass at 15. In a real
+  seed 4 world, a probe replaced the freeze feature with sequences that
+  wrote a marker only if a mushroom placed successfully. Grass failed
+  both in the open and under a stone roof, while podzol succeeded. The
+  generator uses full raw brightness during decoration, before the light
+  stage has populated the chunk's sky light.
 - **Fossils.** One draw turns the fossil, one picks it. Its box is
   centred on the origin and sits 15 to 24 blocks under the lowest
   `OCEAN_FLOOR_WG` height of its footprint, no lower than ten above the

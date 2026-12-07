@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use patinamc_data::{
     BlockState, FluidId,
-    block::{MAGMA_BLOCK, TALL_SEAGRASS, WATER},
+    block::{MAGMA_BLOCK, SUGAR_CANE, TALL_SEAGRASS, WATER},
 };
 use serde_json::Value;
 
@@ -108,8 +108,12 @@ enum Support {
     On(Blocks),
     /// On water or a block in this tag, with no fluid occupying the pad.
     LilyPad(Blocks),
-    /// On a full opaque block in the unlit decoration stage, or on a block
-    /// in the tag that bypasses the light and shape checks.
+    SugarCane {
+        ground: Blocks,
+        neighbours: Blocks,
+    },
+    /// On a full opaque block in low light, or on a block in the tag that
+    /// bypasses the light and shape checks.
     Mushroom(Blocks),
     SturdyTop,
     WallCoral,
@@ -165,6 +169,13 @@ fn support(state: BlockState) -> Option<&'static Support> {
             (
                 Blocks::parse(&serde_json::json!("minecraft:lily_pad")),
                 Support::LilyPad(tag("minecraft:supports_lily_pad")),
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:sugar_cane")),
+                Support::SugarCane {
+                    ground: tag("minecraft:supports_sugar_cane"),
+                    neighbours: tag("minecraft:supports_sugar_cane_adjacently"),
+                },
             ),
             (
                 Blocks::parse(&serde_json::json!([
@@ -224,6 +235,14 @@ fn support(state: BlockState) -> Option<&'static Support> {
         Some(Support::LilyPad(ground)) => {
             (below.data().fluid.kind() == WATER.data().fluid.kind() || ground.contains(below))
                 && level.block(x, y, z).data().fluid.is_empty()
+        }
+        Some(Support::SugarCane { ground, neighbours }) => {
+            below.block() == SUGAR_CANE.block()
+                || ground.contains(below)
+                    && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
+                        let side = level.block(x + dx, y - 1, z + dz);
+                        block::is_water(side) || neighbours.contains(side)
+                    })
         }
         Some(Support::Mushroom(ground)) => {
             let data = below.data();
