@@ -13,9 +13,9 @@
 //! The chunk IO thread decides which job runs when (see `pipeline.rs`).
 //! Results go back to it through its request channel.
 //!
-//! A warm scratch is a few megabytes. Keeping it saves about 3 ms a chunk
-//! during a burst, but between bursts it is dead weight, so a worker that
-//! has waited [`IDLE`] for a job drops it and trims the heap.
+//! Terrain keeps nothing between chunks, but a burst leaves freed memory
+//! in the allocator's arenas, so a worker that has waited [`IDLE`] for a
+//! job drops its scratch and trims the heap.
 
 use std::{
     collections::VecDeque,
