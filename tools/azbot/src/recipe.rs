@@ -78,10 +78,8 @@ fn varint(out: &mut Vec<u8>, mut value: u32) {
     out.push(value as u8);
 }
 
-/// Sends a raw packet: this Azalea's `place_recipe` still has a recipe id
-/// where 26.3 has a display id. Raw packets skip Azalea's queue, so it
-/// first waits for queued clicks to go out ahead of it.
-async fn send_raw(bot: &Client, id: u8, body: &[u8]) -> eyre::Result<()> {
+/// Sends a raw packet after queued actions have gone out ahead of it.
+pub(super) async fn send_raw(bot: &Client, id: u8, body: &[u8]) -> eyre::Result<()> {
     bot.wait_ticks(2).await;
     let mut packet = vec![id];
     packet.extend_from_slice(body);
@@ -95,6 +93,7 @@ async fn send_raw(bot: &Client, id: u8, body: &[u8]) -> eyre::Result<()> {
 }
 
 async fn place_recipe(bot: &Client, display: u32, shift: bool) -> eyre::Result<()> {
+    // This Azalea uses a recipe id where 26.3 expects a display id.
     let mut body = vec![0]; // the player's own inventory
     varint(&mut body, display);
     body.push(u8::from(shift));

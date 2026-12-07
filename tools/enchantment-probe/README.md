@@ -14,5 +14,5 @@ PATINAMC_ENCHANTMENT_PROBE="$probe/vanilla.tsv" cargo test -p patinamc-server en
 ```
 
 The dump contains 240 offer rows, including the clue and full enchantment
-list, eight anvil combinations, six melee damage cases and 25 armour
+list, eight anvil combinations, three grindstone cases, six melee damage cases and 25 armour
 cases. The output stays outside the repository.

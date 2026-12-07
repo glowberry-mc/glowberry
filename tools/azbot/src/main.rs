@@ -18,6 +18,7 @@
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
+//! With `--enchant` it checks enchanting, anvil repair, effects and mining speed.
 //! With `--recipe` it unlocks, places and crafts recipes from the recipe
 //! book; `--recipe-dump <file> <recipe folder>` writes the whole book for
 //! diffing.
@@ -32,9 +33,10 @@ use std::{
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
 mod buckets;
-mod plants;
-mod gravity;
 mod creeper;
+mod enchant;
+mod gravity;
+mod plants;
 mod recipe;
 mod skeleton;
 mod zombie;
@@ -73,11 +75,15 @@ async fn main() -> AppExit {
             "--zombie" => state.zombie = true,
             "--creeper" => state.creeper = true,
             "--skeleton" => state.skeleton = true,
+            "--enchant" => state.enchant = true,
             "--recipe" => state.recipe = true,
             "--recipe-dump" => {
                 state.recipe = true;
                 // The output file, then the recipe folder to give from.
-                state.recipe_dump = args.next().zip(args.next()).map(|(file, folder)| format!("{file}\n{folder}"));
+                state.recipe_dump = args
+                    .next()
+                    .zip(args.next())
+                    .map(|(file, folder)| format!("{file}\n{folder}"));
             }
             "--cmd" => {
                 let Some(cmd) = args.next() else {
@@ -110,6 +116,8 @@ pub struct State {
     zombie: bool,
     creeper: bool,
     skeleton: bool,
+    enchant: bool,
+    enchant_wire: enchant::Wire,
     recipe: bool,
     recipe_dump: Option<String>,
     book: recipe::Book,
@@ -198,6 +206,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.craft {
         return craft(bot, event).await;
+    }
+    if state.enchant {
+        return enchant::handle(bot, event, state.enchant_wire).await;
     }
     if state.recipe {
         return recipe::handle(bot, event, state.book, state.recipe_dump).await;

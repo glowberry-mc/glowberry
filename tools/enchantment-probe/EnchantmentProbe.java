@@ -29,6 +29,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.EnchantmentMenu;
+import net.minecraft.world.inventory.GrindstoneMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
@@ -57,6 +58,7 @@ public final class EnchantmentProbe {
             try (var out = new PrintWriter("vanilla.tsv")) {
                 offers(out, world, player);
                 anvil(out, player, world);
+                grindstone(out, player, world);
                 combat(out, world, player);
             }
             server.close();
@@ -129,6 +131,34 @@ public final class EnchantmentProbe {
         out.printf("anvil\t%s\t%d\t%s\t%d\t%d\t%s\t%s%n", name, menu.getCost(),
             result.isEmpty() ? "-" : BuiltInRegistries.ITEM.getKey(result.getItem()), result.getDamageValue(),
             result.getOrDefault(DataComponents.REPAIR_COST, 0), list(result), result.has(DataComponents.CUSTOM_NAME));
+    }
+
+    private static void grindstone(PrintWriter out, ServerPlayer player, ServerLevel world) throws Exception {
+        var cursed = enchanted(world, Items.IRON_PICKAXE, Enchantments.EFFICIENCY, 4);
+        cursed.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.VANISHING_CURSE), 1);
+        cursed.setDamageValue(100);
+        grindstoneCase(out, player, "curse", cursed, ItemStack.EMPTY);
+        grindstoneCase(out, player, "book", enchanted(world, Items.ENCHANTED_BOOK, Enchantments.EFFICIENCY, 4), ItemStack.EMPTY);
+        var first = new ItemStack(Items.IRON_PICKAXE);
+        var second = new ItemStack(Items.IRON_PICKAXE);
+        first.setDamageValue(200);
+        second.setDamageValue(220);
+        grindstoneCase(out, player, "combine", first, second);
+    }
+
+    private static void grindstoneCase(PrintWriter out, ServerPlayer player, String name, ItemStack first, ItemStack second)
+            throws Exception {
+        var menu = new GrindstoneMenu(3, player.getInventory(), ContainerLevelAccess.NULL);
+        menu.getSlot(0).set(first);
+        menu.getSlot(1).set(second);
+        var resultSlot = menu.getSlot(2);
+        var result = resultSlot.getItem();
+        var xp = resultSlot.getClass().getDeclaredMethod("getExperienceFromItem", ItemStack.class);
+        xp.setAccessible(true);
+        int value = (Integer) xp.invoke(resultSlot, first) + (Integer) xp.invoke(resultSlot, second);
+        out.printf("grindstone\t%s\t%s\t%d\t%d\t%s\t%d%n", name,
+            result.isEmpty() ? "-" : BuiltInRegistries.ITEM.getKey(result.getItem()), result.getDamageValue(),
+            result.getOrDefault(DataComponents.REPAIR_COST, 0), list(result), value);
     }
 
     private static void combat(PrintWriter out, ServerLevel world, ServerPlayer player) {

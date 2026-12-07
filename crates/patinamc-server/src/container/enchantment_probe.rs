@@ -50,7 +50,7 @@ fn enchantment_outcomes_match_vanilla() {
     };
     let dump = std::fs::read_to_string(path).unwrap();
     let mut failures = Vec::new();
-    let mut counts = [0; 4];
+    let mut counts = [0; 5];
     for line in dump.lines() {
         let row: Vec<_> = line.split('\t').collect();
         let passed = match row.as_slice() {
@@ -137,6 +137,56 @@ fn enchantment_outcomes_match_vanilla() {
                     got,
                 )
             }
+            ["grindstone", case, name, damage, prior, expected, xp] => {
+                counts[4] += 1;
+                let base = item("minecraft:iron_pickaxe", 1);
+                let inputs = match *case {
+                    "curse" => {
+                        let enchanted = enchant(&base, "minecraft:efficiency", 4);
+                        let cursed = enchant(&base, "minecraft:vanishing_curse", 1);
+                        let levels = [
+                            enchantments::list(&enchanted, false)[0],
+                            enchantments::list(&cursed, false)[0],
+                        ];
+                        let stack = enchantments::with_list(&base, false, &levels);
+                        [integer(&stack, "minecraft:damage", 100), ItemStack::EMPTY]
+                    }
+                    "book" => [
+                        enchant(
+                            &item("minecraft:enchanted_book", 1),
+                            "minecraft:efficiency",
+                            4,
+                        ),
+                        ItemStack::EMPTY,
+                    ],
+                    "combine" => [
+                        integer(&base, "minecraft:damage", 200),
+                        integer(&base, "minecraft:damage", 220),
+                    ],
+                    case => panic!("unknown grindstone case {case}"),
+                };
+                let result = repair::grind(&inputs[0], &inputs[1]);
+                let output = if result.is_empty() {
+                    "-"
+                } else {
+                    result.item().name()
+                };
+                let wear = result
+                    .integer_component("minecraft:damage", Some(0))
+                    .unwrap_or(0);
+                let penalty = result
+                    .integer_component("minecraft:repair_cost", Some(0))
+                    .unwrap_or(0);
+                let got = format!(
+                    "{output}\t{wear}\t{penalty}\t{}\t{}",
+                    list(&result),
+                    repair::grind_xp(&inputs)
+                );
+                (
+                    got == format!("{name}\t{damage}\t{prior}\t{expected}\t{xp}"),
+                    got,
+                )
+            }
             ["attack", enchantment, target, expected] => {
                 counts[2] += 1;
                 let stack = enchant(&item("minecraft:iron_sword", 1), enchantment, 3);
@@ -188,7 +238,7 @@ fn enchantment_outcomes_match_vanilla() {
             failures.push(format!("{line}\n  Rust: {}", passed.1));
         }
     }
-    assert_eq!(counts, [240, 8, 6, 25]);
+    assert_eq!(counts, [240, 8, 6, 25, 3]);
     assert!(
         failures.is_empty(),
         "{} mismatches\n{}",

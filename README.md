@@ -40,6 +40,8 @@ Use `/summon pig`, `/summon cow`, `/summon sheep` or `/summon chicken`. The comm
 
 Players and supported mobs keep their status effects in the vanilla save format, including weaker effects queued beneath a stronger one. Operators can use `/effect give` and `/effect clear`. Golden apples, pufferfish, spider eyes, rotten flesh and suspicious stew apply their effects when eaten.
 
+Enchanting tables count nearby bookshelves and roll their offers from the player's saved enchantment seed. Anvils repair and combine gear and books, and rename items. Grindstones remove non-curse enchantments and return experience. Combat, mining and equipment use the effect components in the vanilla enchantment registry.
+
 Plants and fixtures respond when their support goes. Crops and attached faces update at once, and cane, cactus, bamboo stalks and kelp collapse one segment per tick. Blocks use their normal loot tables, and water remains where a waterlogged plant or a kelp segment breaks.
 
 Sand, gravel, anvils and other gravity blocks fall after a support check. Concrete powder hardens in water, unsupported hanging spikes detach, and anvils can injure mobs and players and chip on impact. Natural leaves recalculate their distance from logs and decay with their usual drops when random ticks reach them. Leaves placed by players are persistent.
