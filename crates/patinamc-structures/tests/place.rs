@@ -108,6 +108,8 @@ impl Layered {
 
     fn schedule_fluid_tick(&mut self, _: i32, _: i32, _: i32, _: FluidId) {}
 
+    fn mark_post_processing(&mut self, _: i32, _: i32, _: i32) {}
+
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         let counts = |state: BlockState| {
             let data = state.data();
