@@ -12,8 +12,9 @@
 //!   the block its first block lands on.
 //! - Blocks are set in the file's order, each turned with the template,
 //!   and only inside the box being placed: the chunk being decorated.
-//! - A block with save data gets it once set. A container then draws a
-//!   long from the decoration's random, whether or not anything uses it.
+//! - A block with save data gets it once set. A container draws a long
+//!   from the decoration's random, which seeds its loot table if the
+//!   template names one and is thrown away if not.
 //! - A block that can hold water, set where a water source was, holds
 //!   that water and asks for a fluid tick.
 //! - Water then spreads into the blocks just set that can hold it and
@@ -28,6 +29,10 @@
 //!   peaceful a hostile one is left out.
 //! - Structure blocks in data mode are never set. Each is handed to the
 //!   piece afterwards as a marker, by its `metadata`.
+//! - A jigsaw block is set with the rest and, once the template has
+//!   settled, replaced by the `final_state` its save data names.
+//! - A piece's processors see each block as the file holds it and where it
+//!   lands; the flip and the turn come after them.
 //!
 //! An ocean ruin's template is worn down first ([`Decay`]). The probe
 //! printed the piece's processors as their own JSON and recorded what they
@@ -42,7 +47,7 @@
 //!   sand in warm seas) become its suspicious kind, with a loot table and
 //!   a seed that is the first long of the random seeded from the block.
 
-use patinamc_data::{BlockState, block};
+use patinamc_data::{BlockId, BlockState, block};
 use patinamc_features::{block::Direction, random::FeatureRandom};
 use patinamc_nbt::{Compound, Limits, Tag, read_disk_compound_slice};
 use patinamc_terrain::random::{Legacy, Rng, hash};
@@ -52,7 +57,7 @@ use crate::{
     shape::{AROUND, updated},
     spawn,
     start::Bounds,
-    transform::Rotation,
+    transform::{Mirror, Rotation},
 };
 
 /// A template as its file holds it. One this crate doesn't place yet has
@@ -106,9 +111,20 @@ impl Template {
     /// The box the template fills once turned about `pivot` and moved so
     /// that its first block is at `origin`.
     pub fn bounds(&self, origin: [i32; 3], rotation: Rotation, pivot: [i32; 2]) -> Bounds {
+        self.bounds_flipped(origin, Mirror::None, rotation, pivot)
+    }
+
+    /// As [`Self::bounds`], for a template flipped before it is turned.
+    pub fn bounds_flipped(
+        &self,
+        origin: [i32; 3],
+        mirror: Mirror,
+        rotation: Rotation,
+        pivot: [i32; 2],
+    ) -> Bounds {
         let far = self.size.map(|side| i32::from(side) - 1);
-        let [x1, z1] = rotation.turn([0, 0], pivot);
-        let [x2, z2] = rotation.turn([far[0], far[2]], pivot);
+        let [x1, z1] = rotation.turn(mirror.flip([0, 0]), pivot);
+        let [x2, z2] = rotation.turn(mirror.flip([far[0], far[2]]), pivot);
         Bounds::spanning([x1, 0, z1], [x2, far[1], z2]).moved(origin)
     }
 }
@@ -136,10 +152,11 @@ enum Fate {
     Suspicious,
 }
 
-/// Where a template goes: its first block at `origin`, turned about
-/// `pivot`, and only what falls inside `clip`.
+/// Where a template goes: its first block at `origin`, flipped, then
+/// turned about `pivot`, and only what falls inside `clip`.
 pub struct Laying<'a> {
     pub origin: [i32; 3],
+    pub mirror: Mirror,
     pub rotation: Rotation,
     pub pivot: [i32; 2],
     pub clip: &'a Bounds,
@@ -148,7 +165,7 @@ pub struct Laying<'a> {
 impl Laying<'_> {
     /// Where a block of the template lands in the world.
     pub fn block(&self, [x, y, z]: [i32; 3]) -> [i32; 3] {
-        let [x, z] = self.rotation.turn([x, z], self.pivot);
+        let [x, z] = self.rotation.turn(self.mirror.flip([x, z]), self.pivot);
         [self.origin[0] + x, self.origin[1] + y, self.origin[2] + z]
     }
 
@@ -156,6 +173,11 @@ impl Laying<'_> {
     /// pivot block.
     fn point(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         let [pivot_x, pivot_z] = self.pivot.map(f64::from);
+        let [x, z] = match self.mirror {
+            Mirror::None => [x, z],
+            Mirror::LeftRight => [x, 1.0 - z],
+            Mirror::FrontBack => [1.0 - x, z],
+        };
         let [x, z] = match self.rotation {
             Rotation::None => [x, z],
             Rotation::Quarter => [pivot_x + pivot_z + 1.0 - z, pivot_z - pivot_x + x],
@@ -174,6 +196,24 @@ fn decode(nbt: &[u8]) -> Compound {
     read_disk_compound_slice(&mut &nbt[..], Limits::unlimited()).expect("baked from valid NBT")
 }
 
+/// A block state as text names it: an id, then any properties in square
+/// brackets.
+fn parse_state(text: &str) -> Option<BlockState> {
+    let (name, properties) = match text.split_once('[') {
+        Some((name, rest)) => (name, rest.strip_suffix(']')?),
+        None => (text, ""),
+    };
+    let mut state = BlockId::from_name(name)?.default_state();
+    for property in properties
+        .split(',')
+        .filter(|property| !property.is_empty())
+    {
+        let (key, value) = property.split_once('=')?;
+        state = state.with_str(key, value)?;
+    }
+    Some(state)
+}
+
 /// Whether a block's save data can name a loot table: vanilla draws a seed
 /// for each of these as a template sets it.
 fn holds_loot(state: BlockState) -> bool {
@@ -187,6 +227,13 @@ fn holds_loot(state: BlockState) -> bool {
             | "minecraft:dropper"
             | "minecraft:hopper"
     ) || name.ends_with("shulker_box")
+}
+
+/// A state holding water, if it can. A double slab has the property and
+/// no room for water.
+fn flooded(state: BlockState) -> Option<BlockState> {
+    let wet = state.with_str("waterlogged", "true")?;
+    (state.get_str("type") != Some("double")).then_some(wet)
 }
 
 /// Spreads water into the blocks a template has just set that can hold
@@ -204,7 +251,7 @@ fn soak(world: &mut impl World, placed: &[[i32; 3]]) {
         .iter()
         .filter_map(|&[x, y, z]| {
             let state = world.block(x, y, z);
-            let wet = state.with_str("waterlogged", "true")?;
+            let wet = flooded(state)?;
             (wet != state).then_some(([x, y, z], wet))
         })
         .collect();
@@ -354,6 +401,29 @@ impl Template {
         random: &mut FeatureRandom,
         laying: &Laying<'_>,
         decay: Option<&Decay>,
+        marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
+    ) {
+        self.place_with(
+            world,
+            random,
+            laying,
+            decay,
+            |_, _, state| Some(state),
+            marker,
+        );
+    }
+
+    /// As [`Self::place`], with each block passed through `process` first:
+    /// it is given the world, where the block lands and the state the file
+    /// holds, before any flip or turn, and returns what to set there, or
+    /// `None` to leave the world as it is.
+    pub fn place_with<W: World>(
+        &self,
+        world: &mut W,
+        random: &mut FeatureRandom,
+        laying: &Laying<'_>,
+        decay: Option<&Decay>,
+        mut process: impl FnMut(&W, [i32; 3], BlockState) -> Option<BlockState>,
         mut marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
     ) {
         let palette = self.palette(laying.origin);
@@ -362,13 +432,14 @@ impl Template {
         let mut data = self.data.iter().peekable();
         let mut markers = Vec::new();
         let mut placed = Vec::new();
+        let mut joints = Vec::new();
         for (index, &(pos, state)) in self.blocks.iter().enumerate() {
             let nbt = data.next_if(|(at, _)| usize::from(*at) == index);
             let pos = laying.block(pos.map(i32::from));
             if !laying.clip.contains(pos) {
                 continue;
             }
-            let state = laying.rotation.state(palette[usize::from(state)]);
+            let state = palette[usize::from(state)];
             if state.block() == block::STRUCTURE_BLOCK.block() {
                 if let Some((_, nbt)) = nbt {
                     let nbt = decode(nbt);
@@ -384,18 +455,32 @@ impl Template {
                 (Fate::Suspicious, Some(decay)) => decay.suspicious,
                 _ => state,
             };
+            let Some(processed) = process(world, pos, state) else {
+                continue;
+            };
+            // Save data belongs to the block the file holds: it goes with
+            // a block turned into another kind.
+            let nbt = nbt.filter(|_| processed.block() == state.block());
+            let state = laying.rotation.state(laying.mirror.state(processed));
             // A block that can hold water keeps the source it replaces.
             let [x, y, z] = pos;
-            let flooded = world.block(x, y, z).data().fluid == water;
-            let wet = state.with_str("waterlogged", "true").filter(|_| flooded);
+            let wet = flooded(state).filter(|_| world.block(x, y, z).data().fluid == water);
             world.set_block(x, y, z, wet.unwrap_or(state));
-            if let Some((_, nbt)) = nbt {
+            if state.block() == block::JIGSAW.block() {
+                // A jigsaw block stands until the template has settled,
+                // then turns into what its save data names.
+                let last = nbt.and_then(|(_, nbt)| parse_state(decode(nbt).str("final_state")?));
+                joints.push((pos, last.unwrap_or(block::AIR)));
+            } else if let Some((_, nbt)) = nbt {
                 let mut nbt = decode(nbt);
+                if holds_loot(state) {
+                    let seed = random.next_i64();
+                    if nbt.str("LootTable").is_some() {
+                        nbt.insert("LootTableSeed", seed);
+                    }
+                }
                 if let Some(Tag::String(id)) = nbt.remove("id") {
                     world.set_block_entity(pos, &id, nbt);
-                }
-                if holds_loot(state) {
-                    random.next_i64();
                 }
             }
             if let (Fate::Suspicious, Some(decay)) = (fate, decay) {
@@ -412,6 +497,9 @@ impl Template {
         }
         soak(world, &placed);
         settle(world, &placed);
+        for ([x, y, z], last) in joints {
+            world.set_block(x, y, z, last);
+        }
         for &(point, block, nbt) in self.entities {
             if !laying.clip.contains(laying.block(block)) {
                 continue;
@@ -477,6 +565,6 @@ mod tests {
             })
             .sum();
         eprintln!("{} templates, {bytes} bytes baked", TEMPLATES.len());
-        assert!(bytes < 256 * 1024, "{bytes} bytes of templates");
+        assert!(bytes < 320 * 1024, "{bytes} bytes of templates");
     }
 }

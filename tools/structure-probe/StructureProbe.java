@@ -257,7 +257,20 @@ public final class StructureProbe {
       }
       var settings = new net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings(java.util.Optional.empty(), fake.biome, List.of())
          .withBiomeAndLayers(layers, java.util.Optional.empty(), fake.biome);
-      return new net.minecraft.world.level.levelgen.FlatLevelSource(settings);
+      // The estimate a start asks for follows the boxes of other columns too.
+      return new net.minecraft.world.level.levelgen.FlatLevelSource(settings) {
+         @Override public int getBaseHeight(int x, int z, net.minecraft.world.level.levelgen.Heightmap.Types type, LevelHeightAccessor height, RandomState state) {
+            for (int y = 319; y >= -64; y--) {
+               if (type.isOpaque().test(fake.layer(x, y, z))) return y + 1;
+            }
+            return -64;
+         }
+         @Override public net.minecraft.world.level.NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor height, RandomState state) {
+            var column = new net.minecraft.world.level.block.state.BlockState[384];
+            for (int i = 0; i < column.length; i++) column[i] = fake.layer(x, i - 64, z);
+            return new net.minecraft.world.level.NoiseColumn(-64, column);
+         }
+      };
    }
 
    /**
@@ -677,6 +690,7 @@ public final class StructureProbe {
             case "getRawBrightness": return brightness;
             case "getSeed": line("seed"); return seed;
             case "getDifficulty": return difficulty();
+            case "enabledFeatures": return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
             // A chunk being decorated has no entities to find.
             case "getEntities": line("entities"); return List.of();
             case "getCurrentDifficultyAt": return new net.minecraft.world.DifficultyInstance(difficulty(), 0L, 0L, 0.0F);

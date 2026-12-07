@@ -77,13 +77,13 @@ pub fn patina(
     verify_seed(dir, seed)
 }
 
-pub fn vanilla_ordered(dir: &Path, seed: i64, square: Square) -> Result<PathBuf> {
+pub fn vanilla_ordered(dir: &Path, seed: i64, square: Square, structures: bool) -> Result<PathBuf> {
     fs::create_dir(dir)?;
     fs::write(dir.join("eula.txt"), "eula=true\n")?;
     fs::write(
         dir.join("server.properties"),
         format!(
-            "level-seed={seed}\ngenerate-structures=false\ndifficulty=peaceful\n\
+            "level-seed={seed}\ngenerate-structures={structures}\n\
              view-distance=2\nsimulation-distance=2\nsync-chunk-writes=false\n"
         ),
     )?;

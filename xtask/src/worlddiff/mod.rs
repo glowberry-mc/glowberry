@@ -127,10 +127,6 @@ impl Options {
         } else if options.seeds.is_empty() {
             options.seeds.push(42);
         }
-        if options.exact_order && options.structures {
-            // The ordered vanilla probe always generates without structures.
-            return Err("--exact-order and --structures can't be combined yet".into());
-        }
         if !(0..=32).contains(&options.square.radius) {
             return Err("--radius must be between 0 and 32 chunks".into());
         }
@@ -263,7 +259,7 @@ fn run_seed(
         println!("Seed {seed}, run {}: generating vanilla", trial + 1);
         let time = Instant::now();
         let order = if options.exact_order {
-            let order = generate::vanilla_ordered(&vanilla, seed, bounds)?;
+            let order = generate::vanilla_ordered(&vanilla, seed, bounds, options.structures)?;
             if trial == 0 {
                 fs::copy(&order, out.join("decoration-order.txt"))?;
             }

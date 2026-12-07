@@ -33,7 +33,9 @@ everywhere (`bedrock,stone*126,dirt*2,grass_block`, bottom up from y -64),
 one biome (`PROBE_BIOME`, plains by default), and a flat generator over that
 column for the start's own questions. Boxes of other columns can follow the
 terrain, each as ` / x1..x2 z1..z2 : layers`, and a later box wins where two
-overlap. `chunks` is `all` for every chunk the structure's box touches, or a
+overlap. The generator answers for the boxes too, so a start that looks at
+several columns (`draws` shows a ruined portal sinking to its corners)
+sees the same ground the level holds. `chunks` is `all` for every chunk the structure's box touches, or a
 list such as `3:5,4:5` to choose the order. With `PROBE_TRACE=1` the dump has
 every random draw, block read, block write and height read in order, draws
 from the level's own random marked `level`. That random is seeded for each

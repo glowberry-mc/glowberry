@@ -15,7 +15,7 @@ use patinamc_structures::{
     Start, Structures, Terrain,
     definition::{Kind, STRUCTURES},
 };
-use patinamc_terrain::Generator;
+use patinamc_terrain::{Estimate, Generator};
 
 struct Estimated<'a>(&'a Generator);
 
@@ -29,6 +29,12 @@ impl Terrain for Estimated<'_> {
     }
     fn sea_level(&self) -> i32 {
         self.0.sea_level()
+    }
+    fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        self.0.base_column(x, z)
+    }
+    fn is_cold(&self, biome: u16, block: [i32; 3]) -> bool {
+        self.0.is_cold(biome, block)
     }
 }
 
@@ -66,6 +72,11 @@ fn starts_match_vanilla() {
         return;
     };
     let only = std::env::var("PATINAMC_STRUCTURE_ONLY").ok();
+    // How many differing starts to describe, in full when more than one.
+    let shown = std::env::var("PATINAMC_STRUCTURE_WRONG")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(1);
     let mut files: Vec<_> = std::fs::read_dir(std::path::Path::new(&dir).join("starts"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -138,7 +149,7 @@ fn starts_match_vanilla() {
                     differ.len(),
                     &differ[..differ.len().min(8)],
                 ));
-                if let Some(&(x, z)) = differ.first() {
+                for &(x, z) in differ.iter().take(shown) {
                     let key = (definition.id.to_owned(), x, z);
                     let (ours, theirs) = (ours[&key].nbt(), &vanilla[&key]);
                     let pieces = |tag: &Compound| tag.list("Children").map_or(0, <[_]>::len);
@@ -147,6 +158,9 @@ fn starts_match_vanilla() {
                         pieces(&ours),
                         pieces(theirs)
                     ));
+                    if shown > 1 {
+                        report.push(format!("    ours   {ours:?}\n    theirs {theirs:?}"));
+                    }
                 }
             }
         }

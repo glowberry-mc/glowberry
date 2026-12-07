@@ -46,7 +46,7 @@ use patinamc_features::{
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::packets::block::BlockPos;
 use patinamc_structures::{Bounds, LevelRandoms, Start, Structures};
-use patinamc_terrain::{Carving, Generator, Scratch};
+use patinamc_terrain::{Carving, Estimate, Generator, Scratch};
 use tracing::error;
 
 use crate::{
@@ -211,6 +211,14 @@ impl patinamc_structures::Terrain for Estimated<'_> {
 
     fn sea_level(&self) -> i32 {
         self.0.sea_level()
+    }
+
+    fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        self.0.base_column(x, z)
+    }
+
+    fn is_cold(&self, biome: u16, block: [i32; 3]) -> bool {
+        self.0.is_cold(biome, block)
     }
 }
 

@@ -147,4 +147,113 @@ for seed in 1 2 4 7; do
     ruin "warm_weeds_$seed" warm "$seed" 'bedrock,stone*90,sand*3,tall_seagrass[half=lower],tall_seagrass[half=upper],water*31'
     ruin "cold_weeds_$seed" cold "$seed" "bedrock,stone*90,gravel*3,seagrass,water*32 / 50..70 70..120 : bedrock,stone*90,gravel*3,kelp_plant*3,kelp,water*29"
 done
+# Ruined portals: the template's first block is at 48,80 before it is
+# flipped and turned, and one chunk places the whole of it. Every variant on
+# flat ground (standard seeds 33 and 37 are giants), then hills with a pond,
+# a pit, a pillar and a lava pool, strips of caves holding air, water and
+# lava for the buried ones, an uneven sea floor, a swamp, tall ground for the
+# ones in mountains, and surface blocks netherrack may and may not replace.
+land='bedrock,stone*126,dirt*2,grass_block'
+hills="$land / 40..52 70..84 : bedrock,stone*129,dirt*2,grass_block / 53..70 85..100 : bedrock,stone*123,dirt*2,grass_block / 50..53 82..86 : bedrock,stone*124,dirt,water*3 / 44..45 86..88 : bedrock,stone*100 / 58..59 78..79 : bedrock,stone*140 / 55..56 81..82 : bedrock,stone*120,lava*9"
+layers() {
+    local out="" i
+    for i in 1 2 3 4 5 6 7; do out="$out$1,"; done
+    echo "$out"
+}
+caves="$land / 40..46 60..100 : bedrock,stone*8,$(layers 'stone*3,air*2,stone*3,water*2,stone*3,lava*2')stone*13,dirt*2,grass_block / 53..58 60..100 : bedrock,stone*12,$(layers 'air*2,stone*3,lava*2,stone*3,water*2,stone*3')stone*9,dirt*2,grass_block"
+seabed='bedrock,stone*90,gravel*3,water*30'
+reefs="$seabed / 40..50 70..84 : bedrock,stone*95,gravel*3,water*25 / 53..70 85..100 : bedrock,stone*86,gravel*3,water*34 / 55..56 81..82 : bedrock,stone*80,lava*9,water*34 / 44..45 86..88 : bedrock,stone*60,air*5,stone*28,water*30"
+marsh='bedrock,stone*122,dirt*3,water*2 / 40..52 70..84 : bedrock,stone*126,dirt*2,grass_block / 53..70 85..100 : bedrock,stone*119,dirt*3,water*5'
+peaks='bedrock,stone*200,dirt*2,grass_block'
+crags="$peaks / 40..52 70..84 : bedrock,stone*150,air*6,stone*20,water*3,stone*24 / 53..70 85..100 : bedrock,stone*140,lava*4,stone*30,air*3,stone*26"
+under='bedrock,stone*126,dirt*2'
+kept="$land / 36..41 60..100 : $under,crying_obsidian / 42..43 60..100 : $under,chest / 44..45 60..100 : $under,iron_bars / 46..47 60..100 : $under,bedrock / 57..58 60..100 : $under,spawner / 59..60 60..100 : $under,grass_block,short_grass / 61..62 60..100 : $under,grass_block,snow / 63..64 60..100 : $under,oak_leaves / 65..70 60..100 : $under,reinforced_deepslate / 48..56 88..89 : $under,end_portal_frame / 48..56 90..91 : $under,vault / 48..56 92..93 : $under,trial_spawner / 48..56 94..96 : $under,ice / 48..56 76..77 : $under,packed_ice / 48..56 74..75 : $under,sand / 48..56 72..73 : $under,oak_log"
+# portal <name> <variant, or std> <seed> <terrain> <biome>
+portal() {
+    local structure=minecraft:ruined_portal
+    [ "$2" = std ] || structure="minecraft:ruined_portal_$2"
+    place "portal_$1" "$structure" "$3" "$4" "minecraft:$5"
+}
+for seed in 1 2 3 4 5 6 7 8 9 10 33 37; do
+    portal "flat_$seed" std "$seed" "$land" plains
+done
+for seed in 1 2 3 4 5 6; do
+    portal "jungle_$seed" jungle "$seed" "$land" jungle
+    portal "swamp_$seed" swamp "$seed" "$land" swamp
+    portal "peak_$seed" mountain "$seed" "$peaks" stony_peaks
+    portal "crag_$seed" mountain "$seed" "$crags" stony_peaks
+done
+for seed in 1 2 3 4; do
+    portal "hills_$seed" std "$seed" "$hills" plains
+    portal "caves_$seed" std "$seed" "$caves" plains
+    portal "snow_hills_$seed" std "$seed" "$hills" snowy_plains
+    portal "snow_caves_$seed" std "$seed" "$caves" snowy_plains
+    portal "jungle_hills_$seed" jungle "$seed" "$hills" jungle
+    portal "desert_$seed" desert "$seed" 'bedrock,stone*120,sand*8' desert
+    portal "desert_hills_$seed" desert "$seed" "$hills" desert
+    portal "sea_$seed" ocean "$seed" "$seabed" ocean
+    portal "reefs_$seed" ocean "$seed" "$reefs" ocean
+    portal "frozen_$seed" ocean "$seed" "$reefs" frozen_ocean
+    portal "marsh_$seed" swamp "$seed" "$marsh" swamp
+done
+for seed in 5 6 7 8 9 10; do
+    portal "hills_$seed" std "$seed" "$hills" plains
+    portal "caves_$seed" std "$seed" "$caves" plains
+done
+portal kept_6 std 6 "$kept" plains
+portal kept_10 std 10 "$kept" plains
+portal jungle_kept_1 jungle 1 "$kept" jungle
+# Leaves, vines and grass a tree or a patch from the next chunk left in the
+# portal's box before its vines are hung.
+canopy="$land / 49..52 78..81 : $under,grass_block,air*5,oak_leaves*2 / 54..55 85..90 : $under,grass_block,air*4,oak_leaves*3 / 50..50 82..82 : $under,grass_block,air*2,vine*3 / 51..52 84..84 : $under,grass_block,short_grass"
+portal canopy_swamp_1 swamp 1 "$canopy" swamp
+portal canopy_swamp_2 swamp 2 "$canopy" swamp
+portal canopy_jungle_1 jungle 1 "$canopy" jungle
+plants="$land / 43..47 81..86 : $under,grass_block,tall_grass[half=lower],tall_grass[half=upper] / 49..53 81..86 : $under,grass_block,short_grass"
+portal plants std 1 "$plants" plains
+# The desert portal of seed 3 has four walls above the sand, at 56 65 81,
+# 53 66 81, 53 66 87 and 53 68 87, with obsidian south of the second and
+# north of the last two. Each set stands blocks beside and over them, to
+# show which a wall joins, how high and whether it keeps its post.
+sand='bedrock,stone*120,sand*8'
+# beside <x> <z> <layers from y 65 up>
+beside() {
+    echo " / $1..$1 $2..$2 : $sand,$3"
+}
+walls() {
+    local name="$1" terrain="$sand"
+    shift
+    while [ "$#" -gt 0 ]; do
+        terrain="$terrain$(beside "$1" "$2" "$3")"
+        shift 3
+    done
+    portal "walls_$name" desert 3 "$terrain" desert
+}
+walls buried 55 81 sand 57 81 sand 56 80 sand 56 82 sand 56 81 air,sand \
+    52 81 air,sand 54 81 air,sand 53 80 air,sand 53 81 air,air,sand \
+    52 87 air,stone,air,stone 54 87 air,stone,air,stone 53 88 air,stone,air,stone
+walls straight 56 80 sand 56 82 sand 53 80 air,sand \
+    52 87 air,stone 54 87 air,stone 53 88 air,air,air,stone
+walls crossed 55 81 sand 57 81 sand 56 80 sand 56 82 sand \
+    52 81 air,sand 54 81 air,sand \
+    52 87 'air,stone_brick_wall,air,oak_fence_gate' 54 87 'air,iron_bars,air,oak_fence_gate[facing=east]' \
+    53 88 air,glass_pane,air,oak_fence
+walls posts 56 80 sand 56 82 sand 56 81 air,stone_brick_wall \
+    53 80 air,sand 53 81 air,air,torch \
+    52 87 air,oak_leaves,air,smooth_stone_slab 54 87 air,glass,air,stone_brick_stairs \
+    53 88 air,pumpkin,air,stone_brick_stairs
+walls slabs 56 80 sand 56 82 sand 56 81 air,smooth_stone_slab \
+    53 80 air,sand 53 81 'air,air,smooth_stone_slab[type=top]' \
+    52 87 air,sand 54 87 air,sand
+walls steps 56 80 sand 56 82 sand 56 81 'air,stone_brick_stairs[half=top]' \
+    53 80 air,sand 53 81 air,air,iron_bars \
+    53 88 air,sand 52 87 air,air,air,sand
+walls fences 55 81 sand 57 81 sand 56 81 air,oak_fence \
+    53 80 air,sand 53 81 'air,air,stone_brick_stairs[facing=south]' \
+    52 87 'air,stone_brick_stairs[facing=east]' 54 87 'air,stone_brick_stairs[facing=east]'
+walls corner 56 80 sand 57 81 sand \
+    53 80 air,sand 53 81 air,air,glass \
+    53 88 'air,oak_fence_gate[facing=east],air,oak_fence_gate'
+walls fork 56 80 sand 56 82 sand 57 81 sand 56 81 'air,stone_brick_stairs[facing=south]' \
+    52 81 air,sand 53 81 air,air,sand
 wait

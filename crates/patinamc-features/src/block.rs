@@ -220,7 +220,7 @@ pub(crate) fn is_full_occluder(state: BlockState) -> bool {
 }
 
 /// Whether `boxes` cover the whole of one face of the block.
-pub(crate) fn covers_face(boxes: &[Aabb], direction: Direction) -> bool {
+pub fn covers_face(boxes: &[Aabb], direction: Direction) -> bool {
     let (axis, at_max) = match direction {
         Direction::Down => (1, false),
         Direction::Up => (1, true),

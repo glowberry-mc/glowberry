@@ -30,7 +30,7 @@ enum Baked {
 /// `patinamc-features`.
 const TEMPLATE_DIRS: [(&str, Baked); 4] = [
     ("igloo", Baked::Whole),
-    ("ruined_portal", Baked::Sizes),
+    ("ruined_portal", Baked::Whole),
     ("shipwreck", Baked::Whole),
     ("underwater_ruin", Baked::Solid),
 ];
@@ -108,7 +108,7 @@ fn write_sets(structures: &[(String, Value)], sets: &[(String, Value)]) -> Strin
         writeln!(
             code,
             "    Definition {{ id: {id:?}, step: {step}, biomes: {biomes}, kind: {} }},",
-            kind(json)
+            kind(id, json)
         )
         .unwrap();
     }
@@ -141,7 +141,7 @@ fn write_sets(structures: &[(String, Value)], sets: &[(String, Value)]) -> Strin
 
 /// A structure's kind and settings as a Rust expression. Kinds this crate
 /// doesn't build yet are `Unsupported`, and never start.
-fn kind(json: &Value) -> String {
+fn kind(id: &str, json: &Value) -> String {
     let float = |key: &str| format!("{:?}", json[key].as_f64().expect("a number") as f32);
     match json["type"].as_str().expect("a structure type") {
         "minecraft:igloo" => "Kind::Igloo".into(),
@@ -156,6 +156,39 @@ fn kind(json: &Value) -> String {
             float("large_probability"),
             float("cluster_probability")
         ),
+        // Keep the Nether portal's weight in the set. Its pieces aren't built here.
+        "minecraft:ruined_portal" if id != "minecraft:ruined_portal_nether" => {
+            let setups: Vec<String> = json["setups"]
+                .as_array()
+                .expect("a portal's setups")
+                .iter()
+                .map(|setup| {
+                    let float = |key: &str| setup[key].as_f64().expect("a number") as f32;
+                    let ground = match setup["placement"].as_str().expect("a placement") {
+                        "on_land_surface" => "Surface",
+                        "partly_buried" => "PartlyBuried",
+                        "on_ocean_floor" => "OceanFloor",
+                        "in_mountain" => "Mountain",
+                        "underground" => "Underground",
+                        "in_nether" => "Nether",
+                        other => panic!("unexpected portal placement {other}"),
+                    };
+                    format!(
+                        "PortalSetup {{ ground: PortalGround::{ground}, weight: {:?}, \
+                         air_pocket: {:?}, mossiness: {:?}, overgrown: {}, vines: {}, \
+                         can_be_cold: {}, blackstone: {} }}",
+                        float("weight"),
+                        float("air_pocket_probability"),
+                        float("mossiness"),
+                        setup["overgrown"],
+                        setup["vines"],
+                        setup["can_be_cold"],
+                        setup["replace_with_blackstone"],
+                    )
+                })
+                .collect();
+            format!("Kind::RuinedPortal {{ setups: &[{}] }}", setups.join(", "))
+        }
         _ => "Kind::Unsupported".into(),
     }
 }

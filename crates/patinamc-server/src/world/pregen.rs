@@ -122,11 +122,11 @@ fn generate_in_order(
         let mut neighbours = around(centre, 1);
         let mut region = std::array::from_fn(|_| {
             let pos = neighbours.next().unwrap();
-            Some(
-                terrain
-                    .remove(&pos)
-                    .unwrap_or_else(|| Box::new(generator.terrain(&mut scratch, pos))),
-            )
+            Some(terrain.remove(&pos).unwrap_or_else(|| {
+                let mut chunk = generator.terrain(&mut scratch, pos);
+                generator.begin_structures(pos, &mut chunk);
+                Box::new(chunk)
+            }))
         });
         generator.decorate(centre, &mut region);
         terrain.extend(around(centre, 1).zip(region.into_iter().flatten()));
@@ -147,7 +147,9 @@ fn generate_in_order(
     }
     world.light.drain(&mut Loaded(&mut world.chunks));
     for pos in finished {
-        let entries = world.generated_mobs(pos);
+        let chunk = world.chunks.get_mut(&pos).unwrap();
+        let mut entries = storage::proto_entities(chunk, &world.mobs);
+        entries.extend(world.generated_mobs(pos));
         if !entries.is_empty() {
             save_entities(world, pos, entries, None);
         }

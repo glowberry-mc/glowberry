@@ -83,8 +83,10 @@ cargo xtask worlddiff --seed 42 --radius 8 --exact-order --twice
 ```
 
 `--exact-order` runs the offline Java probe against the server classes unpacked
-by `cargo xtask datagen`. The probe opens a fresh vanilla world without a
-listener or a tick loop. It waits for each chunk to reach the features stage,
+by `cargo xtask datagen`. Add `--structures` to compare starts, references
+and placed blocks with the same decoration order on both servers. The probe
+opens a fresh vanilla world without a listener or a tick loop. It waits for
+each chunk to reach the features stage,
 in rows from north to south and west to east. Once decoration has finished,
 the probe requests full chunks and runs their generation post-processing.
 Flight Recorder records the features stages vanilla actually ran. The probe

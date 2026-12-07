@@ -22,7 +22,7 @@ use crate::{
     World,
     start::{Bounds, Piece, PieceKind, Placed},
     template::Laying,
-    transform::Rotation,
+    transform::{Mirror, Rotation},
 };
 
 /// The point each template turns about.
@@ -64,6 +64,7 @@ pub fn place(
     let template = placed.template.get();
     let laying = Laying {
         origin,
+        mirror: Mirror::None,
         rotation: placed.rotation,
         pivot,
         clip,

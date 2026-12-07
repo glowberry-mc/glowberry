@@ -33,7 +33,7 @@ use crate::{
     World, spawn,
     start::{Bounds, Piece, PieceKind, Placed},
     template::{Decay, Laying},
-    transform::Rotation,
+    transform::{Mirror, Rotation},
 };
 
 /// Ruins turn about their first block.
@@ -197,6 +197,7 @@ pub fn place(
     *bounds = template.bounds(placed.origin, placed.rotation, PIVOT);
     let laying = Laying {
         origin: placed.origin,
+        mirror: Mirror::None,
         rotation: placed.rotation,
         pivot: PIVOT,
         clip,

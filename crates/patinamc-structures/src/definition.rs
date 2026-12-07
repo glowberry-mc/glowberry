@@ -36,7 +36,60 @@ pub enum Kind {
         /// The chance a large ruin has small ones around it.
         cluster: f32,
     },
+    RuinedPortal {
+        /// The ways it may stand, one of which a start draws by weight.
+        setups: &'static [PortalSetup],
+    },
     Unsupported,
+}
+
+/// One way a ruined portal may stand and look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortalSetup {
+    pub ground: PortalGround,
+    pub weight: f32,
+    /// The chance its template's air is carved out of the ground.
+    pub air_pocket: f32,
+    pub mossiness: f32,
+    pub overgrown: bool,
+    pub vines: bool,
+    /// Whether a cold biome leaves it without lava.
+    pub can_be_cold: bool,
+    pub blackstone: bool,
+}
+
+/// Where a ruined portal looks for its height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortalGround {
+    Surface,
+    PartlyBuried,
+    OceanFloor,
+    Mountain,
+    Underground,
+    Nether,
+}
+
+impl PortalGround {
+    pub const ALL: [Self; 6] = [
+        Self::Surface,
+        Self::PartlyBuried,
+        Self::OceanFloor,
+        Self::Mountain,
+        Self::Underground,
+        Self::Nether,
+    ];
+
+    /// The name vanilla saves it under.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Surface => "on_land_surface",
+            Self::PartlyBuried => "partly_buried",
+            Self::OceanFloor => "on_ocean_floor",
+            Self::Mountain => "in_mountain",
+            Self::Underground => "underground",
+            Self::Nether => "in_nether",
+        }
+    }
 }
 
 impl Kind {
@@ -52,6 +105,7 @@ impl Kind {
                 | Kind::JungleTemple
                 | Kind::Shipwreck { .. }
                 | Kind::OceanRuin { .. }
+                | Kind::RuinedPortal { .. }
         )
     }
 }

@@ -12,10 +12,10 @@ use patinamc_nbt::{Compound, Tag};
 
 use crate::{
     World,
-    definition::STRUCTURES,
+    definition::{PortalGround, STRUCTURES},
     pieces,
     template::{self, TemplateId},
-    transform::Rotation,
+    transform::{Mirror, Rotation},
 };
 
 /// A box of blocks, both corners included.
@@ -170,6 +170,23 @@ pub enum PieceKind {
         traps: [bool; 2],
     },
     BuriedTreasure,
+    RuinedPortal {
+        placed: Placed,
+        mirror: Mirror,
+        ground: PortalGround,
+        look: PortalLook,
+    },
+}
+
+/// How a ruined portal has aged, as its start decided.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortalLook {
+    pub air_pocket: bool,
+    pub cold: bool,
+    pub mossiness: f32,
+    pub overgrown: bool,
+    pub vines: bool,
+    pub blackstone: bool,
 }
 
 /// What every piece built block by block keeps.
@@ -279,6 +296,31 @@ impl Piece {
                 .with("placedTrap2", traps[1])
                 .with("id", "minecraft:tejp"),
             PieceKind::BuriedTreasure => tag.with("O", -1i32).with("id", "minecraft:btp"),
+            PieceKind::RuinedPortal {
+                placed,
+                mirror,
+                ground,
+                look,
+            } => tag
+                .with("O", Facing::North as i32)
+                .with("Template", placed.template.name())
+                .with("Rotation", placed.rotation.name())
+                .with("Mirror", mirror.name())
+                .with("VerticalPlacement", ground.name())
+                .with("TPX", placed.origin[0])
+                .with("TPY", placed.origin[1])
+                .with("TPZ", placed.origin[2])
+                .with(
+                    "Properties",
+                    Compound::new()
+                        .with("air_pocket", look.air_pocket)
+                        .with("cold", look.cold)
+                        .with("mossiness", look.mossiness)
+                        .with("overgrown", look.overgrown)
+                        .with("vines", look.vines)
+                        .with("replace_with_blackstone", look.blackstone),
+                )
+                .with("id", "minecraft:rupo"),
         }
     }
 
@@ -320,6 +362,29 @@ impl Piece {
                 traps: [flag("placedTrap1")?, flag("placedTrap2")?],
             },
             "minecraft:btp" => PieceKind::BuriedTreasure,
+            "minecraft:rupo" => {
+                let properties = tag.compound("Properties")?;
+                let name = tag.str("VerticalPlacement")?;
+                PieceKind::RuinedPortal {
+                    placed: Placed {
+                        template: template::find(tag.str("Template")?)?,
+                        rotation: Rotation::from_name(tag.str("Rotation")?)?,
+                        origin: [tag.int("TPX")?, tag.int("TPY")?, tag.int("TPZ")?],
+                    },
+                    mirror: Mirror::from_name(tag.str("Mirror")?)?,
+                    ground: PortalGround::ALL
+                        .into_iter()
+                        .find(|ground| ground.name() == name)?,
+                    look: PortalLook {
+                        air_pocket: properties.bool("air_pocket")?,
+                        cold: properties.bool("cold")?,
+                        mossiness: properties.float("mossiness")?,
+                        overgrown: properties.bool("overgrown")?,
+                        vines: properties.bool("vines")?,
+                        blackstone: properties.bool("replace_with_blackstone")?,
+                    },
+                }
+            }
             _ => return None,
         };
         Some(Self { bounds, kind })

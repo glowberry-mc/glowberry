@@ -19,6 +19,7 @@ pub mod built;
 pub mod igloo;
 pub mod ocean_ruin;
 pub mod pyramid;
+pub mod ruined_portal;
 pub mod shipwreck;
 pub mod temple;
 pub mod treasure;
@@ -74,6 +75,15 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
         } => {
             let kind = (*warm, *large, *integrity);
             ocean_ruin::place(world, random, clip, &mut piece.bounds, placed, kind);
+        }
+        PieceKind::RuinedPortal {
+            placed,
+            mirror,
+            ground,
+            look,
+        } => {
+            let turned = (&*placed, *mirror);
+            ruined_portal::place(world, random, clip, &piece.bounds, turned, *ground, look);
         }
     }
 }
@@ -176,6 +186,7 @@ pub fn begin(
                 }],
             }
         }
+        Kind::RuinedPortal { setups } => ruined_portal::begin(terrain, random, corner, setups),
         Kind::Unsupported => return None,
     })
 }

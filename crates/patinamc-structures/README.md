@@ -14,6 +14,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Jungle temple | yes | yes, with both chests and both arrow traps |
 | Shipwreck, beached shipwreck | yes | yes, with its chests' loot tables and seeds, the water its blocks hold and the ticks they ask for |
 | Ocean ruins, cold and warm | yes, with the small ruins round a large one | yes, with what each layer loses, its suspicious gravel or sand, its chests and its drowned, down to what they hold and ride |
+| Ruined portals, all six overworld kinds | yes | yes, with the ageing of each block, the chest's loot table and seed, the netherrack spread round them and their vines and leaves |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -28,6 +29,11 @@ all the same, for checking them against vanilla.
   of the ground (`patinamc-terrain`'s `base_height` and biome source). Nothing
   waits on chunks far away, and nothing is stored to find a start again: a
   small cache saves working the same one out for each chunk near it.
+- **A set tries its structures in a drawn order.** Where two kinds of
+  ruined portal could both start (a river running into the sea, a grove
+  on a mountain), the first the chunk's random draws by weight wins.
+  Vanilla's starts over four seeds settle it: drawn the other way round,
+  six of them come out as the wrong kind.
 - **A piece is small.** A template piece is a template number, a rotation and
   an origin; a built piece is the way it faces, its size and the few things
   it must remember. They save as vanilla's own piece NBT, in the chunk the
@@ -55,6 +61,13 @@ all the same, for checking them against vanilla.
   nautilus shell it holds, and the zombie nautilus or chicken it rides.
   On peaceful a structure's hostile mobs never appear, the witch and the
   igloo's zombie villager included.
+- **A portal is a template aged and overrun.** A ruined portal's blocks
+  go through its processors one by one, each on a random seeded from
+  where the block lands: gold goes missing, lava hardens, bricks crumble
+  into stairs and slabs and gather moss. One chunk, the one holding the
+  middle of its box, then places all of it and spreads netherrack, vines
+  and leaves round it from the decoration's random, reaching into the
+  chunks beside it (`pieces/ruined_portal.rs`).
 - **A jigsaw structure would be more pieces of the same kind**: a `Placed`
   template with a pool and processors beside it. Nothing here assumes a
   structure's pieces are known before its start is worked out.
@@ -70,9 +83,9 @@ all the same, for checking them against vanilla.
   under each rotation and mirror, and every read, write and random draw of a
   structure placed on a layered fake level, with the level's own random,
   the ticks it schedules, and a whole structure placed in one go where the
-  order of writes matters; the draws of a start, the processors of a
-  template piece, and thousands of mobs spawned as a structure spawns
-  them;
+  order of writes matters; the draws of a start on flat or stepped
+  ground, the processors of a template piece and what each draws, and
+  thousands of mobs spawned as a structure spawns them;
 - real vanilla worlds, through `cargo xtask worlddiff --structures`, which
   compares the saved starts, references and everything inside each shared
   structure's boxes.
@@ -106,9 +119,9 @@ second.
   sand, so a world saved halfway through a pyramid loses it. PatinaMC
   works it out again from the seed.
 - A template tells the terrain beside it that it has changed, and
-  `shape.rs` knows what water, lava, sand, gravel, stairs, wooden fences
-  and doors make of that. Anything else beside a template (a plant from a
-  chunk decorated earlier, say) is left as it is.
+  `shape.rs` knows what water, lava, sand, gravel, stairs, wooden fences,
+  gates, walls, panes, leaves, grass and doors make of that. Other blocks
+  beside a template keep their states.
 - The witch, the cat, the villager, the zombie villager and the drowned
   are saved as vanilla saves them and stay encoded until PatinaMC has
   those mobs.
@@ -122,6 +135,10 @@ second.
   placed where vanilla places it, but its record keeps the height it
   started with. Vanilla looks for a ruin's ground again in every chunk,
   so nothing reads the stale height.
-- The weighted choice between a set's structures follows the data, but no
-  supported set has two structures that can start in the same biome, so
-  vanilla has never been seen to make the choice.
+- A ruined portal in the Nether would turn to blackstone. Only the
+  overworld's six kinds are built, and none of them does.
+- A portal's vines and leaves depend on what stood in its box when its
+  chunk was decorated. Two ticket-based runs can disagree on whether a
+  neighbouring tree is present. With `worlddiff --exact-order --structures`,
+  the seed 42 swamp portal at chunk `(-19, 11)` matches all 720 block states
+  in its box, its saved start, its references and its chest seed.

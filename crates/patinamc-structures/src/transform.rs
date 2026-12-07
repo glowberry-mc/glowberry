@@ -200,7 +200,14 @@ impl Mirror {
         }
     }
 
-    /// Where `x`, `z` lands when flipped.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::None, Self::LeftRight, Self::FrontBack]
+            .into_iter()
+            .find(|mirror| mirror.name() == name)
+    }
+
+    /// Where `x`, `z` lands when flipped: across the template's own first
+    /// row or column, before any turn.
     pub fn flip(self, [x, z]: [i32; 2]) -> [i32; 2] {
         match self {
             Self::None => [x, z],

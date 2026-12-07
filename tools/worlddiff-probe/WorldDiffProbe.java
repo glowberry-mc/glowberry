@@ -126,14 +126,15 @@ public final class WorldDiffProbe {
       return WorldLoader.load(config, context -> {
          var dimensions = WorldPresets.createNormalWorldDimensions(context.datapackWorldRegistries())
             .bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
+         var options = settings.getProperties().worldOptions;
+         var difficulty = options.generateStructures() ? Difficulty.EASY : Difficulty.PEACEFUL;
          var worldSettings = new LevelSettings("Worlddiff", GameType.SURVIVAL,
-            new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false),
+            new LevelSettings.DifficultySettings(difficulty, false, false),
             true, context.dataConfiguration());
          var data = new PrimaryLevelData(worldSettings, dimensions.specialWorldProperty(), Lifecycle.stable());
          // Skip spawn selection, which otherwise requests chunks before the sample.
          data.setInitialized(true);
-         var generation = new WorldGenSettings(settings.getProperties().worldOptions,
-            new WorldDimensions(dimensions.dimensions()));
+         var generation = new WorldGenSettings(options, new WorldDimensions(dimensions.dimensions()));
          return new WorldLoader.DataLoadOutput<>(
             new LevelDataAndDimensions.WorldDataAndGenSettings(data, generation),
             dimensions.dimensionsRegistryAccess());

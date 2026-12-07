@@ -20,7 +20,7 @@ use crate::{
     World,
     start::{Bounds, Piece, PieceKind, Placed},
     template::Laying,
-    transform::Rotation,
+    transform::{Mirror, Rotation},
 };
 
 /// Every ship turns about the same point.
@@ -120,6 +120,7 @@ pub fn place(
     }
     let laying = Laying {
         origin: placed.origin,
+        mirror: Mirror::None,
         rotation: placed.rotation,
         pivot: PIVOT,
         clip,

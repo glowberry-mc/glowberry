@@ -21,6 +21,7 @@ use std::{
 };
 
 use patinamc_features::{decoration::Heightmap, random::CarverRandom};
+use patinamc_terrain::Estimate;
 
 use crate::{
     definition::{Biomes, Kind, Reduction, SETS, STRUCTURES, Set, Spread},
@@ -36,6 +37,11 @@ pub trait Terrain {
     /// The biome source's biome for a 4 by 4 by 4 cell, as a network id.
     fn biome(&self, cell: [i32; 3]) -> u16;
     fn sea_level(&self) -> i32;
+    /// The terrain's estimate of a whole column, from the bottom of the
+    /// world up.
+    fn column(&self, x: i32, z: i32) -> Box<[Estimate]>;
+    /// Whether a biome is cold enough at a block for water to freeze.
+    fn is_cold(&self, biome: u16, block: [i32; 3]) -> bool;
 }
 
 /// How many cached starts to keep before starting again: a few hundred

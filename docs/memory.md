@@ -388,8 +388,9 @@ Templates are baked into rodata by the crate's build script: positions as
 three bytes, a palette index, and the save data of the few blocks and
 entities that carry any, as binary NBT. The three igloo templates, the 20
 shipwrecks with their eight palettes of wood each, the 48 ocean ruins
-without their air and the sizes of the 13 templates not placed yet come to
-189 KB. Blocks of a template PatinaMC doesn't place are not baked.
+without their air and the 13 ruined portals with theirs, which a buried
+portal carves out of the rock, come to 276 KB. Blocks of a template
+PatinaMC doesn't place are not baked.
 
 ### Players
 
