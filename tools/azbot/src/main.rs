@@ -371,8 +371,9 @@ async fn smelt(bot: Client, event: Event) -> eyre::Result<()> {
         Event::Spawn => {
             let result = async {
                 let feet = bot.position()?;
+                // West of spawn, so `--bucket` (east) can follow in the same world.
                 let ground = BlockPos::new(
-                    feet.x.floor() as i32 + 2,
+                    feet.x.floor() as i32 - 2,
                     feet.y.floor() as i32 - 1,
                     feet.z.floor() as i32,
                 );
