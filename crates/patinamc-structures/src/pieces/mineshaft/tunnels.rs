@@ -345,7 +345,8 @@ fn anchor_platform(tunnel: &mut Tunnel<'_, impl World>, [x, y, z]: [i32; 3]) {
     let mut down = true;
     let mut up = true;
     for distance in 1..=50 {
-        if down && distance <= 20 && world_y - distance > -64 {
+        // The footing can sit one block below twenty logs.
+        if down && distance <= 21 && world_y - distance > -64 {
             let below = tunnel.get([x, y - distance, z]);
                 for at in y - distance + 1..y {
                     tunnel.frame.set([x, at, z], tunnel.wood.log);
@@ -359,7 +360,8 @@ fn anchor_platform(tunnel: &mut Tunnel<'_, impl World>, [x, y, z]: [i32; 3]) {
         if up && world_y + distance < 320 {
             let above = tunnel.get([x, y + distance, z]);
             {
-                tunnel.frame.set([x, y + 1, z], tunnel.wood.fence);
+                // The hanging anchor has no horizontal fence connections.
+                tunnel.frame.set_unturned([x, y + 1, z], tunnel.wood.fence);
                 for at in y + 2..y + distance {
                     tunnel.frame.set([x, at, z], block::IRON_CHAIN);
                 }
