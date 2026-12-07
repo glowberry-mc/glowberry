@@ -468,6 +468,24 @@ fn shelf_mushrooms_avoid_water() {
     assert_eq!(dry.len(), 3);
 }
 
+#[test]
+fn shelf_mushrooms_replace_leaf_litter_but_not_water() {
+    for (cover, placed) in [("leaf_litter", true), ("water", false)] {
+        let terrain = format!("{FOREST_FLOOR} / 90..90 4000..4000 : {FOREST_FLOOR},{cover}");
+        let shelves = placed_blocks(
+            &terrain,
+            "minecraft:fallen_poplar_tree",
+            2,
+            [88, 65, 4001],
+            "minecraft:shelf_mushroom",
+        );
+        assert_eq!(
+            shelves.iter().any(|(pos, _)| *pos == [90, 65, 4000]),
+            placed
+        );
+    }
+}
+
 /// Stone ores replace one another, so the ore placed last owns the overlap.
 /// Vanilla does the same, which is why andesite, diorite and granite swap
 /// with the order neighbouring chunks are decorated in.

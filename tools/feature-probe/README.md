@@ -182,6 +182,10 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   - Both kinds refuse a spot with water beside it
     (`places/shelf_w.txt` for a standing trunk). Lava, leaves, snow,
     glass, cobwebs and short grass don't matter.
+  - At the placement position they replace leaf litter, short grass,
+    snow, glow lichen and lava. They refuse water, leaves and small
+    mushrooms. Taking a shelf's age draw in a patch of leaf litter can
+    change all the later tree attempts in that chunk.
 - **Stone swaps.** Andesite, diorite and granite swapped against vanilla
   are decoration order, not ore placement. Each of these ores replaces
   the other two, so where blobs from two chunks overlap the chunk

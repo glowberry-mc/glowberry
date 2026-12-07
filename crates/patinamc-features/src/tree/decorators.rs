@@ -300,9 +300,11 @@ impl ExtraDecorator {
     }
 }
 
-/// Whether a shelf mushroom may go here: in air, with no water level with
-/// it on any side.
-    growth.get(at).data().is_air()
+/// Whether a shelf mushroom may go here: it can replace ground cover, but
+/// refuses water in its own block or beside it.
+    let state = growth.get(at);
+    state.data().is_replaceable()
+        && !is_water(state)
         && !Direction::HORIZONTAL
             .into_iter()
             .any(|face| is_water(growth.get(offset(at, face, 1))))
