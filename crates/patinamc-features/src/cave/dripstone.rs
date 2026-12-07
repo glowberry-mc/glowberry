@@ -197,8 +197,7 @@ impl Cluster {
                 let interior = (edge as f32 / self.edge_distance as f32).min(1.0);
                 let chance = self.edge_chance + (1.0 - self.edge_chance) * interior;
                 let bias = (1.0 - (dx.abs() + dz.abs()) as f32 / self.height_bias_distance as f32)
-                    .max(0.0)
-                    * (sample.height as f32 / 2.0);
+                    .max(0.0);
                 self.column(level, random, add(pos, [dx, 0, dz]), sample, chance, bias);
             }
         }
@@ -232,11 +231,16 @@ impl Cluster {
             set(level, at, WATER);
             floor = Some(add(at, [0, -1, 0]));
         }
-        let gap = match (ceiling, floor) {
-            (Some(top), Some(bottom)) => top[1] - bottom[1] - 1,
-            _ => height,
+        let (gap, max) = match (ceiling, floor) {
+            // Size each spike using the distance between its anchors, then
+            // shorten the pair if it occupies more blocks than fit between them.
+            (Some(top), Some(bottom)) => {
+                let distance = top[1] - bottom[1];
+                (distance - 1, height.min(distance))
+            }
+            _ => (height, height),
         };
-        let max = height.min(gap);
+        let bias = bias * (max as f32 / 2.0);
         let mut upper = 0;
         if random.next_f64() < f64::from(chance)
             && let Some(at) = ceiling
