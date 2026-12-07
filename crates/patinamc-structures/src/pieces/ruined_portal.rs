@@ -353,6 +353,16 @@ impl Spread {
             block::NETHERRACK
         };
         world.set_block(x, y, z, rock);
+        if rock != block::MAGMA_BLOCK {
+            return;
+        }
+        let above = world.block(x, y + 1, z).block();
+        if above == block::SHORT_GRASS.block() || above == block::TALL_GRASS.block() {
+            world.mark_post_processing(x, y + 1, z);
+            if above == block::TALL_GRASS.block() {
+                world.mark_post_processing(x, y + 2, z);
+            }
+        }
     }
 
     /// Netherrack from `top` downwards: one block, then another for each
