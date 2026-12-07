@@ -69,7 +69,8 @@ Mojang's EULA for its temporary servers.
 
 The default is three trials each with 0, 1 and 5 bots. Use `--runs 5` for more
 repetitions, `--bots 1,5` to select scenarios, or `--patinamc-only` to skip Java
-and the heap search. Each trial uses a fresh world under `/tmp`, offline
+and the heap search. With `--patinamc-only`, `--structures` turns PatinaMC's
+structures on, to measure what they cost. Each trial uses a fresh world under `/tmp`, offline
 mode and both distances set to 10. The world is flat unless you pass
 `--level normal` (with `--seed 42`, say; the default seed is 1). On flat worlds
 vanilla uses the plains biome and matching bedrock, dirt and grass layers. Both

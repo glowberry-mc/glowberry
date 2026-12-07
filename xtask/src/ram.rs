@@ -34,6 +34,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut runs = 3;
     let mut scenarios = vec![0, 1, 5];
     let mut patinamc_only = false;
+    let mut structures = false;
     let mut level = Level::Flat;
     let mut seed = 1;
     while let Some(arg) = args.next() {
@@ -58,6 +59,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                 scenarios.dedup();
             }
             "--patinamc-only" => patinamc_only = true,
+            "--structures" => structures = true,
             "--level" => {
                 level = match args.next().as_deref() {
                     Some("flat") => Level::Flat,
@@ -68,12 +70,17 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             "--seed" => seed = args.next().ok_or("--seed needs a number")?.parse()?,
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--patinamc-only] [--level flat|normal] [--seed N]"
+                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--patinamc-only [--structures]] [--level flat|normal] [--seed N]"
                 );
                 return Ok(());
             }
             _ => return Err(format!("unknown option {arg}").into()),
         }
+    }
+
+    if structures && !patinamc_only {
+        // Vanilla would build structures PatinaMC doesn't have yet.
+        return Err("--structures needs --patinamc-only".into());
     }
 
     ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))?;
@@ -104,6 +111,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         runs,
         level,
         seed,
+        structures,
     };
     println!("Linux load average before: {}", load_average()?);
     let result = bench.run(&scenarios, jar.as_deref());
@@ -148,6 +156,8 @@ struct Benchmark {
     runs: usize,
     level: Level,
     seed: i64,
+    /// Whether PatinaMC generates structures.
+    structures: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -356,8 +366,9 @@ impl Benchmark {
                         },
                     )
                     .env("PATINAMC_SEED", self.seed.to_string())
-                    // Vanilla runs without structures too.
-                    .env("PATINAMC_GENERATE_STRUCTURES", "false")
+                    // Vanilla runs without structures, so PatinaMC does too
+                    // unless it is measured on its own.
+                    .env("PATINAMC_GENERATE_STRUCTURES", self.structures.to_string())
                     .env("RUST_LOG", "info")
                     .env("NO_COLOR", "1");
                 "listening on 127.0.0.1:25731"
