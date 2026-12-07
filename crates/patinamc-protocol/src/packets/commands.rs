@@ -107,14 +107,14 @@ impl CommandArgument {
 }
 
 #[derive(Clone, Copy)]
-pub enum NodeKind {
+pub enum NodeKind<Name> {
     Root,
-    Literal(&'static str),
+    Literal(Name),
     Argument(&'static str, CommandArgument),
 }
 
-pub struct CommandNode {
-    pub kind: NodeKind,
+pub struct CommandNode<'a> {
+    pub kind: NodeKind<&'a str>,
     pub children: Vec<usize>,
     pub redirect: Option<usize>,
     pub executable: bool,
@@ -123,7 +123,7 @@ pub struct CommandNode {
 }
 
 pub struct DeclareCommands<'a> {
-    pub nodes: &'a [CommandNode],
+    pub nodes: &'a [CommandNode<'a>],
     pub root: usize,
 }
 

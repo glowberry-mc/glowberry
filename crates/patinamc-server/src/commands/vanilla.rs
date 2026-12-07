@@ -22,7 +22,6 @@ pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
     let argument = Builder::argument;
     let entity = |name, kind| argument(name, kind).suggests(suggest_entities);
-    let gamemaster = |level| level >= 2;
 
     commands
         .register(literal("me").then(argument("action", CommandArgument::Message).executes(emote)));
@@ -32,7 +31,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
             .then(argument("command", CommandArgument::GreedyString).executes(help)),
     );
     commands.register(
-        literal("kick").requires(|level| level >= 3).then(
+        literal("kick").requires(3).then(
             entity("targets", PLAYERS)
                 .executes(kick)
                 .then(argument("reason", CommandArgument::Message).executes(kick)),
@@ -53,13 +52,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("w").redirect(msg_node));
     commands.register(
         literal("say")
-            .requires(gamemaster)
+            .requires(2)
             .then(argument("message", CommandArgument::Message).executes(say)),
     );
 
     let teleport_node = commands.register(
         literal("teleport")
-            .requires(gamemaster)
+            .requires(2)
             .then(argument("location", CommandArgument::Vec3).executes(teleport))
             .then(entity("destination", ENTITY).executes(teleport))
             .then(
@@ -92,15 +91,14 @@ pub(super) fn register(commands: &mut Dispatcher) {
                     .then(entity("destination", ENTITY).executes(teleport)),
             ),
     );
-    commands.register(literal("tp").requires(gamemaster).redirect(teleport_node));
+    commands.register(literal("tp").requires(2).redirect(teleport_node));
     admin::register(commands);
     world::register(commands);
     summon::register(commands);
     feedback::register(commands);
     recipe::register(commands);
-    rtp::register(commands);
     commands.register(
-        literal("gamemode").requires(gamemaster).then(
+        literal("gamemode").requires(2).then(
             argument("gamemode", CommandArgument::GameMode)
                 .executes(gamemode)
                 .then(entity("target", PLAYERS).executes(gamemode)),
@@ -108,12 +106,12 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
     commands.register(
         literal("kill")
-            .requires(gamemaster)
+            .requires(2)
             .executes(kill)
             .then(entity("targets", ENTITIES).executes(kill)),
     );
     commands.register(
-        literal("give").requires(gamemaster).then(
+        literal("give").requires(2).then(
             entity("targets", PLAYERS).then(
                 argument("item", CommandArgument::ItemStack)
                     .executes(give)
@@ -518,11 +516,7 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
                 Some(display_name(player)),
             )
         };
-    let [x, y, z] = position;
-    if !(-30_000_000.0..30_000_000.0).contains(&x)
-        || !(-20_000_000.0..20_000_000.0).contains(&y)
-        || !(-30_000_000.0..30_000_000.0).contains(&z)
-    {
+    if !valid_teleport_position(position) {
         return Err(CommandError::new("commands.teleport.invalidPosition"));
     }
 
@@ -560,23 +554,37 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
         };
         Text::translate(key, [who, name.into()])
     } else {
-        let key = if single {
-            "commands.teleport.success.location.single"
-        } else {
-            "commands.teleport.success.location.multiple"
-        };
-        Text::translate(
-            key,
-            [
-                who,
-                format!("{x:.6}").into(),
-                format!("{y:.6}").into(),
-                format!("{z:.6}").into(),
-            ],
-        )
+        teleport_location_response(single, who, position)
     };
     feedback(game, source, response);
     Ok(())
+}
+
+pub(in crate::game) fn valid_teleport_position([x, y, z]: [f64; 3]) -> bool {
+    (-30_000_000.0..30_000_000.0).contains(&x)
+        && (-20_000_000.0..20_000_000.0).contains(&y)
+        && (-30_000_000.0..30_000_000.0).contains(&z)
+}
+
+pub(in crate::game) fn teleport_location_response(
+    single: bool,
+    who: TranslationArg,
+    [x, y, z]: [f64; 3],
+) -> Text {
+    let key = if single {
+        "commands.teleport.success.location.single"
+    } else {
+        "commands.teleport.success.location.multiple"
+    };
+    Text::translate(
+        key,
+        [
+            who,
+            format!("{x:.6}").into(),
+            format!("{y:.6}").into(),
+            format!("{z:.6}").into(),
+        ],
+    )
 }
 
 enum Facing {

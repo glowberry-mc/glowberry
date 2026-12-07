@@ -1,0 +1,10 @@
+[package]
+name = "patinamc-plugin"
+description = "Guest API for PatinaMC WebAssembly plugins."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

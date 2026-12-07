@@ -5,10 +5,11 @@ mod admin;
 mod arguments;
 mod feedback;
 mod recipe;
-mod rtp;
 mod summon;
 mod vanilla;
 mod world;
+
+use std::borrow::Cow;
 
 use patinamc_data::BlockState;
 use patinamc_protocol::{
@@ -24,11 +25,17 @@ use uuid::Uuid;
 use super::{ConnId, Game, Player, play};
 use crate::Shared;
 
-pub(super) use vanilla::item_display_name;
+pub(super) use vanilla::{item_display_name, teleport_location_response, valid_teleport_position};
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
 
-type Execute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandError>;
+type NativeExecute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandError>;
+
+#[derive(Clone, Copy)]
+enum Execute {
+    Native(NativeExecute),
+    Plugin { slot: usize, handler: i32 },
+}
 type Suggest = fn(&Game, usize, &str) -> Vec<Suggestion>;
 type NodeId = usize;
 
@@ -100,13 +107,46 @@ impl CommandError {
 
 pub(super) struct Commands {
     dispatcher: Dispatcher,
+    native_nodes: usize,
 }
 
 impl Commands {
     pub(super) fn load() -> Self {
         let mut dispatcher = Dispatcher::new();
         vanilla::register(&mut dispatcher);
-        Self { dispatcher }
+        dispatcher.register(
+            Builder::literal("patinamc").requires(4).then(
+                Builder::literal("reload").then(
+                    Builder::argument("plugin", CommandArgument::Word).executes(reload_plugin),
+                ),
+            ),
+        );
+        let native_nodes = dispatcher.nodes.len();
+        Self {
+            dispatcher,
+            native_nodes,
+        }
+    }
+
+    pub(super) fn register_plugins(
+        &mut self,
+        commands: impl Iterator<Item = (usize, String, u8, i32)>,
+    ) {
+        let dispatcher = &mut self.dispatcher;
+        dispatcher.nodes.truncate(self.native_nodes);
+        dispatcher.nodes[0]
+            .children
+            .retain(|&node| node < self.native_nodes);
+        for (slot, name, level, handler) in commands {
+            if dispatcher.nodes[0].children.iter().any(|&node| {
+                matches!(&dispatcher.nodes[node].kind, NodeKind::Literal(existing) if *existing == name)
+            }) {
+                continue;
+            }
+            let mut builder = Builder::new(NodeKind::Literal(name.into())).requires(level);
+            builder.node.execute = Some(Execute::Plugin { slot, handler });
+            dispatcher.register(builder);
+        }
     }
 
     pub(super) fn permission(&self, shared: &Shared, uuid: Uuid) -> u8 {
@@ -137,7 +177,13 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
         .permission(&game.shared, game.players[source].uuid);
     let parsed = game.commands.dispatcher.parse(input, 0, level);
     let result = match parsed.execute {
-        Some(run) if parsed.cursor == input.len() => run(game, source, &parsed.context),
+        Some(Execute::Native(run)) if parsed.cursor == input.len() => {
+            run(game, source, &parsed.context)
+        }
+        Some(Execute::Plugin { slot, handler }) if parsed.cursor == input.len() => {
+            game.plugin_command(source, slot, handler);
+            Ok(())
+        }
         _ => Err(parsed.error.unwrap_or_else(|| {
             let key = if parsed.cursor != input.len() && parsed.node != 0 {
                 "command.unknown.argument"
@@ -152,6 +198,18 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
     {
         error.send(player, input);
     }
+}
+
+fn reload_plugin(
+    game: &mut Game,
+    source: usize,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
+    let Some(Argument::String(name)) = context.get("plugin") else {
+        unreachable!("the parser requires a plugin name");
+    };
+    game.reload_plugin(source, name);
+    Ok(())
 }
 
 pub(super) fn complete(game: &Game, source: usize, id: i32, input: &str) {
@@ -170,7 +228,7 @@ pub(super) fn complete(game: &Game, source: usize, id: i32, input: &str) {
             continue;
         }
         let child = &dispatcher.nodes[child];
-        match child.kind {
+        match &child.kind {
             NodeKind::Literal(name) if name.starts_with(&lowercase) => {
                 suggestions.push(suggestion(name));
             }
@@ -261,20 +319,20 @@ fn suggest_entities(game: &Game, source: usize, prefix: &str) -> Vec<Suggestion>
 }
 
 struct Node {
-    kind: NodeKind,
+    kind: NodeKind<Cow<'static, str>>,
     execute: Option<Execute>,
-    requires: fn(u8) -> bool,
+    level: u8,
     suggest: Option<Suggest>,
     redirect: Option<NodeId>,
     children: Vec<NodeId>,
 }
 
 impl Node {
-    fn new(kind: NodeKind) -> Self {
+    fn new(kind: NodeKind<Cow<'static, str>>) -> Self {
         Self {
             kind,
             execute: None,
-            requires: |_| true,
+            level: 0,
             suggest: None,
             redirect: None,
             children: Vec::new(),
@@ -290,14 +348,14 @@ struct Builder {
 
 impl Builder {
     fn literal(name: &'static str) -> Self {
-        Self::new(NodeKind::Literal(name))
+        Self::new(NodeKind::Literal(name.into()))
     }
 
     fn argument(name: &'static str, kind: CommandArgument) -> Self {
         Self::new(NodeKind::Argument(name, kind))
     }
 
-    fn new(kind: NodeKind) -> Self {
+    fn new(kind: NodeKind<Cow<'static, str>>) -> Self {
         Self {
             node: Node::new(kind),
             children: Vec::new(),
@@ -313,13 +371,13 @@ impl Builder {
         self
     }
 
-    fn executes(mut self, execute: Execute) -> Self {
-        self.node.execute = Some(execute);
+    fn executes(mut self, execute: NativeExecute) -> Self {
+        self.node.execute = Some(Execute::Native(execute));
         self
     }
 
-    fn requires(mut self, requirement: fn(u8) -> bool) -> Self {
-        self.node.requires = requirement;
+    fn requires(mut self, level: u8) -> Self {
+        self.node.level = level;
         self
     }
 
@@ -371,13 +429,13 @@ impl Dispatcher {
 
     fn allowed(&self, id: NodeId, level: u8) -> bool {
         let node = &self.nodes[id];
-        (node.requires)(level)
+        level >= node.level
             && node
                 .redirect
                 .is_none_or(|target| self.allowed(target, level))
     }
 
-    fn visible_nodes(&self, level: u8) -> Vec<CommandNode> {
+    fn visible_nodes(&self, level: u8) -> Vec<CommandNode<'_>> {
         // Assign wire indices in breadth-first order like the vanilla codec.
         let mut ids = vec![None; self.nodes.len()];
         let mut queue = vec![0];
@@ -401,11 +459,15 @@ impl Dispatcher {
                 .collect();
             let redirect = node.redirect.map(wire_id);
             output.push(CommandNode {
-                kind: node.kind,
+                kind: match &node.kind {
+                    NodeKind::Root => NodeKind::Root,
+                    NodeKind::Literal(name) => NodeKind::Literal(name),
+                    NodeKind::Argument(name, argument) => NodeKind::Argument(name, *argument),
+                },
                 children,
                 redirect,
                 executable: node.execute.is_some(),
-                restricted: !(node.requires)(0),
+                restricted: node.level > 0,
                 asks_server: node.suggest.is_some(),
             });
         }
@@ -428,7 +490,7 @@ impl Dispatcher {
         let literal = children
             .iter()
             .copied()
-            .find(|&id| matches!(self.nodes[id].kind, NodeKind::Literal(name) if name == word));
+            .find(|&id| matches!(&self.nodes[id].kind, NodeKind::Literal(name) if name == word));
         let mut best: Option<Parsed<'a>> = None;
         let mut errors = 0;
         let mut error = None;
@@ -442,13 +504,13 @@ impl Dispatcher {
                 continue;
             }
             let mut cursor = Cursor::new(input, start);
-            let arg = match node.kind {
-                NodeKind::Literal(name) => {
+            let arg = match &node.kind {
+                NodeKind::Literal(_) => {
                     cursor.pos += word.len();
-                    Ok((Some(name), None))
+                    Ok((Some(word), None))
                 }
                 NodeKind::Argument(name, kind) => {
-                    parse_arg(kind, &mut cursor, level).map(|value| (None, Some((name, value))))
+                    parse_arg(*kind, &mut cursor, level).map(|value| (None, Some((*name, value))))
                 }
                 NodeKind::Root => unreachable!(),
             };
@@ -529,13 +591,13 @@ impl Dispatcher {
 
     fn usage(&self, id: NodeId, level: u8, optional: bool, deep: bool) -> String {
         let node = &self.nodes[id];
-        let name = usage_name(node.kind);
+        let name = usage_name(&node.kind);
         let own = if optional { format!("[{name}]") } else { name };
         if deep {
             return own;
         }
         if let Some(target) = node.redirect {
-            return format!("{own} -> {}", usage_name(self.nodes[target].kind));
+            return format!("{own} -> {}", usage_name(&self.nodes[target].kind));
         }
         let children: Vec<_> = node
             .children
@@ -560,7 +622,7 @@ impl Dispatcher {
                 } else {
                     let names = children
                         .iter()
-                        .map(|&id| usage_name(self.nodes[id].kind))
+                        .map(|&id| usage_name(&self.nodes[id].kind))
                         .collect::<Vec<_>>()
                         .join("|");
                     if child_optional {
@@ -574,10 +636,10 @@ impl Dispatcher {
     }
 }
 
-fn usage_name(kind: NodeKind) -> String {
+fn usage_name(kind: &NodeKind<Cow<'static, str>>) -> String {
     match kind {
         NodeKind::Root => "...".to_owned(),
-        NodeKind::Literal(name) => name.to_owned(),
+        NodeKind::Literal(name) => name.to_string(),
         NodeKind::Argument(name, _) => format!("<{name}>"),
     }
 }
@@ -597,7 +659,7 @@ struct Parsed<'a> {
 struct Context<'a> {
     args: Vec<(&'static str, Argument<'a>)>,
     /// Matched literal node names, innermost first.
-    literals: Vec<&'static str>,
+    literals: Vec<&'a str>,
 }
 
 impl<'a> Context<'a> {
@@ -825,14 +887,14 @@ fn list_text(mut names: impl Iterator<Item = Text>) -> Text {
     )
 }
 
-fn system(player: &Player, text: Text) {
+pub(super) fn system(player: &Player, text: Text) {
     player.send(&play::SystemChat {
         text: &text,
         overlay: false,
     });
 }
 
-fn feedback(game: &Game, source: usize, text: Text) {
+pub(super) fn feedback(game: &Game, source: usize, text: Text) {
     let player = &game.players[source];
     send_feedback(game, player.conn, &display_name(player), text);
 }

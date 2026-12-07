@@ -38,9 +38,23 @@ Use `/summon pig`, `/summon cow`, `/summon sheep` or `/summon chicken`. The comm
 
 `/summon skeleton` and `/summon stray` add bow-wielding hostiles. They approach, strafe and shoot, burn in daylight and drop bones, arrows and sometimes their bow. Players can draw and release bows, use Infinity with ordinary arrows, and retrieve eligible arrows from blocks. `/summon arrow` accepts vanilla arrow NBT. Stray arrows retain their Slowness potion contents while status effect simulation is pending.
 
-`/rtp` isn't vanilla. It sends an op to a random spot at y 150, up to 10,000 blocks from the origin on each axis, for looking over new terrain in flight.
-
 The terrain probes compare biomes, terrain shape, aquifers, ore veins, surface layers, badlands pillars and icebergs against vanilla. PatinaMC also generates caves, canyons, ores, trees, flowers, plants, lush and dripstone caves, lakes, springs and snow. Finished worlds still have block-state differences when both servers decorate the same area in the same order. Kelp, coral, geodes, sculk and dungeons are placed too. Dungeon chests roll their loot when first opened or broken, and spawners show their mob in the cage but don't spawn yet. Generated bee nests keep their bees. After features and lighting, new normal chunks get their original farm animals, including biome variants, sheep colours and occasional babies. Superflat worlds skip this generation step, as vanilla does. Fossils are buried, the large icebergs float in frozen oceans and ice spikes stand in their biome. Igloos, with their basements, swamp huts and buried treasure generate where vanilla puts them, block for block, with their chest loot seeded as vanilla seeds it. Their witch, cat, villager and zombie villager are saved for when PatinaMC has those mobs. Other structures are still to come, and `PATINAMC_GENERATE_STRUCTURES=false` makes a world without any. Water and lava flow in the overworld, falling, filling waterlogged blocks and mixing into stone, cobblestone or obsidian, and a new spring starts flowing once its chunk ticks. Magma and soul sand turn water sources into bubble columns, including in newly generated terrain. The currents move items, experience orbs, mobs and players. Buckets collect water and lava sources, including bubble columns, drain waterlogged blocks, pick up powder snow and place their contents. Buckets of aquatic mobs place water. Releasing the mob and using buckets with cauldrons are still to come. `cargo xtask worlddiff --exact-order` compares a patch of PatinaMC's world with vanilla's using the same decoration order ([how](docs/worlddiff.md)). Chunks are saved finished, as vanilla saves its own, so the ones generated now will never gain what's missing; vanilla opening the world generates the same terrain, with all of it, wherever PatinaMC hasn't been. Normal and flat worlds are supported; PatinaMC won't open a world of any other type.
+
+## Plugins
+
+Put ABI v1 `.wasm` files in a `plugins/` folder in the server's working directory. Install the matching `patinamc-plugc` binary beside `patinamc`. On startup the server uses the helper to compile new files and keeps the results in its private `plugins/.cache/` directory. Keep that directory under the server user's exclusive control. Install plugins as `.wasm` and leave cache creation to the server.
+
+`/rtp` is the example plugin. It sends a level 2 operator to a random spot at y 150, within 10,000 blocks of the origin on each axis, keeping their facing. To build and install it from this checkout:
+
+```sh
+cargo build --release --locked --manifest-path tools/patinamc-plugc/Cargo.toml --target-dir target
+rustup target add wasm32-unknown-unknown
+cargo build --release --locked --target wasm32-unknown-unknown -p patinamc-rtp
+mkdir -p plugins
+cp target/wasm32-unknown-unknown/release/rtp.wasm plugins/
+```
+
+Start the server as above. A level 4 operator can run `/patinamc reload rtp` to install or replace it while the server is running. To unload it, remove `rtp.wasm` and run the same command. See the [plugin ABI and limits](docs/extensibility.md#2-plugins).
 
 ## Why the data step
 
@@ -70,7 +84,7 @@ Where PatinaMC differs, as far as I could tell:
 
 - **Memory first.** I built it for a homelab of second-hand machines, where RAM runs out before anything else. When memory and speed pull in different directions, memory wins. Temper and FerrumC list low memory among their goals too.
 - **MIT.** You can use it in anything, open or closed. Pumpkin and Temper are GPL and SteelMC is AGPL, which keeps work built on them open. If you're only running a server it makes no difference; if you're building on the code, pick whichever fits what you're doing.
-- **Ported mods.** The plan is for Java mods to be ported as Rust crates that register the same way vanilla's own content does, with sandboxed WASM plugins beside them. [Feather](https://github.com/feather-rs/feather) had WASM plugins years ago. None of this is built yet; there's only a [design](docs/extensibility.md).
+- **Ported mods.** PatinaMC can run sandboxed WASM plugins today. The [mod design](docs/extensibility.md#3-mods) calls for Java mods to be ported as Rust crates that register the same way vanilla's own content does.
 
 This will go out of date. If I've got your project wrong, or it has moved on, open an issue and I'll fix it.
 

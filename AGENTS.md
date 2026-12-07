@@ -20,6 +20,8 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - `crates/patinamc-protocol`: wire format. Framing and compression, primitives, network NBT, text components, packets. Clientbound packets implement `Clientbound`; serverbound packets decode into one enum per phase.
 - `crates/patinamc-anvil`: region files, chunk compression, the 26.3 block and entity chunk NBT models and player files (`players/data/<uuid>.dat`), with no server dependencies. Unmodelled NBT is kept so saving is lossless.
 - `crates/patinamc-server`: the `patinamc` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks, `world/io.rs` is the chunk IO thread, `world/pipeline.rs` steps new chunks through terrain, structures and features, and `world/generation.rs` runs those jobs on its worldgen threads.
+- `crates/patinamc-plugin`: the Rust guest API for the versioned core WebAssembly plugin ABI. `examples/rtp` builds the optional `rtp.wasm` plugin.
+- `tools/patinamc-plugc`: the sibling compiler binary used by the plugin loader. Its separate Cargo workspace keeps Cranelift out of server builds.
 - `docs/memory.md`: the memory layout design. Read it before changing world storage.
 - `tools/azbot`: an Azalea bot used as a strict test client. Not a workspace member: Azalea needs nightly.
 - `tools/*-harness`, `tools/spawn-probe`, `tools/feature-probe`, `tools/structure-probe`, `tools/fluid-probe`, `tools/mob-probe`, `tools/explosion-probe`: our own Java that runs Mojang's classes as a black box to dump reference values. Each has a README. Their output never goes in the repository.
@@ -35,6 +37,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Pigs, cows, sheep, chickens, zombies, creepers, skeletons, strays, arrows, dropped items and experience orbs load with their chunks and save to `dimensions/minecraft/overworld/entities/` on the chunk IO thread. The current position determines the save slot. Each type has a pool and all live entities share one insertion-ordered tick list. Unsupported entities keep their encoded NBT, including passengers, without joining the simulation. Leave unreadable entity chunks untouched on disk.
 - Creepers detonate within their own tick, before movement. Explosions sample entity exposure against the original terrain, then remove blocks through the usual light, fluid and neighbour update paths.
 - Recipe book entries are encoded at build time into one blob in rodata; a player's book is two bitsets over the learnable recipes, and the join sync and unlocks copy entry bytes from the blob. Display and group ids follow sorted recipe ids, which matches vanilla's display ids. PatinaMC has no advancements, so `recipe_book.rs` checks the `recipes/*` advancements' triggers itself. A recipe taken with `/recipe take` stays taken until given back, but only for the session: advancement progress isn't saved.
+- WASM plugins handle chat and registered commands on the game thread. Their writes wait until the triggering action finishes. Use the ABI in `docs/extensibility.md` and add imports or fire sites when a plugin needs them.
 - No ECS: it would reorder updates that vanilla players can observe.
 
 ## Working here

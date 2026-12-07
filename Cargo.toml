@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "examples/rtp", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ patinamc-data = { path = "crates/patinamc-data" }
 patinamc-features = { path = "crates/patinamc-features" }
 patinamc-light = { path = "crates/patinamc-light" }
 patinamc-nbt = { path = "crates/patinamc-nbt" }
+patinamc-plugin = { path = "crates/patinamc-plugin" }
 patinamc-protocol = { path = "crates/patinamc-protocol" }
 patinamc-structures = { path = "crates/patinamc-structures" }
 patinamc-terrain = { path = "crates/patinamc-terrain" }
@@ -31,7 +32,7 @@ uuid = { version = "1", features = ["v3", "v4"] }
 xxhash-rust = { version = "0.8", features = ["xxh32"] }
 
 [workspace.lints.rust]
-# deny rather than forbid so `patinamc-server`'s one malloc_trim call can allow it.
+# A few FFI and sandbox boundaries have scoped allowances.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]

@@ -66,6 +66,7 @@ mod furnaces;
 mod items;
 pub(crate) mod mobs;
 mod orbs;
+mod plugins;
 mod projectiles;
 mod ray;
 mod recipes;
@@ -109,6 +110,7 @@ const AUTOSAVE_TICKS: u64 = 6000;
 
 pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
     let mut game = Game::new(shared, world);
+    game.load_plugins();
     let mut next_tick = Instant::now();
     loop {
         let now = Instant::now();
@@ -154,6 +156,9 @@ struct Game {
     player_entity_type: i32,
     chat_type: i32,
     commands: commands::Commands,
+    plugins: Option<Box<plugins::Host>>,
+    plugin_events: u8,
+    plugin_reload: Option<Box<plugins::Reload>>,
     /// What every block and block item does.
     rules: Arc<Rules>,
     /// Block changes this tick, sent at its end.
@@ -452,6 +457,9 @@ impl Game {
             player_entity_type,
             chat_type,
             commands: commands::Commands::load(),
+            plugins: None,
+            plugin_events: 0,
+            plugin_reload: None,
             rules,
             changes: Changes::default(),
             autosave: true,
@@ -1104,8 +1112,10 @@ impl Game {
     /// Relays a player's chat message the way vanilla does with secure chat
     /// off and no chat session: an unsigned `player_chat`. Each receiver
     /// counts these packets, so the body differs per player.
-    fn broadcast_chat(&mut self, sender: usize, message: &str) {
+    #[inline]
+    fn relay_chat(&mut self, sender: usize, message: &str) {
         let sender = &self.players[sender];
+        info!("<{}> {message}", sender.name);
         let (uuid, name) = (sender.uuid, Text::plain(sender.name.clone()));
         let timestamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -1221,8 +1231,11 @@ impl Game {
                     self.leave(conn, Some("Illegal characters in chat"));
                     return;
                 }
-                info!("<{}> {message}", player.name);
-                self.broadcast_chat(index, &message);
+                if self.plugin_events & plugins::CHAT != 0 {
+                    self.plugin_chat(index, &message);
+                } else {
+                    self.relay_chat(index, &message);
+                }
             }
             play::Serverbound::ChatCommand(command) => {
                 if command
@@ -1699,6 +1712,9 @@ impl Game {
     }
 
     fn tick(&mut self) {
+        if self.plugin_reload.is_some() {
+            self.finish_plugin_reload();
+        }
         self.ticks += 1;
         self.world.tick();
         self.install_entities();

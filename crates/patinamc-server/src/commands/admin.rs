@@ -11,47 +11,44 @@ use crate::net::offline_uuid;
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
     let argument = Builder::argument;
-    let gamemaster = |level| level >= 2;
-    let admin = |level| level >= 3;
-    let owner = |level| level >= 4;
 
     commands.register(
-        literal("op").requires(admin).then(
+        literal("op").requires(3).then(
             argument("targets", CommandArgument::GameProfile)
                 .suggests(suggest_non_ops)
                 .executes(op),
         ),
     );
     commands.register(
-        literal("deop").requires(admin).then(
+        literal("deop").requires(3).then(
             argument("targets", CommandArgument::GameProfile)
                 .suggests(suggest_ops)
                 .executes(deop),
         ),
     );
     commands.register(
-        literal("ban").requires(admin).then(
+        literal("ban").requires(3).then(
             argument("targets", CommandArgument::GameProfile)
                 .executes(ban)
                 .then(argument("reason", CommandArgument::Message).executes(ban)),
         ),
     );
     commands.register(
-        literal("ban-ip").requires(admin).then(
+        literal("ban-ip").requires(3).then(
             argument("target", CommandArgument::Word)
                 .executes(ban_ip)
                 .then(argument("reason", CommandArgument::Message).executes(ban_ip)),
         ),
     );
     commands.register(
-        literal("pardon").requires(admin).then(
+        literal("pardon").requires(3).then(
             argument("targets", CommandArgument::GameProfile)
                 .suggests(suggest_banned_players)
                 .executes(pardon),
         ),
     );
     commands.register(
-        literal("pardon-ip").requires(admin).then(
+        literal("pardon-ip").requires(3).then(
             argument("target", CommandArgument::Word)
                 .suggests(suggest_banned_ips)
                 .executes(pardon_ip),
@@ -59,14 +56,14 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
     commands.register(
         literal("banlist")
-            .requires(admin)
+            .requires(3)
             .executes(banlist_all)
             .then(literal("ips").executes(banlist_ips))
             .then(literal("players").executes(banlist_players)),
     );
     commands.register(
         literal("whitelist")
-            .requires(admin)
+            .requires(3)
             .then(literal("on").executes(whitelist_on))
             .then(literal("off").executes(whitelist_off))
             .then(literal("list").executes(whitelist_list))
@@ -87,20 +84,20 @@ pub(super) fn register(commands: &mut Dispatcher) {
             ),
     );
 
-    commands.register(literal("stop").requires(owner).executes(stop));
+    commands.register(literal("stop").requires(4).executes(stop));
     commands.register(
         literal("save-all")
-            .requires(owner)
+            .requires(4)
             .executes(save_all)
             .then(literal("flush").executes(save_all)),
     );
-    commands.register(literal("save-on").requires(owner).executes(save_on));
-    commands.register(literal("save-off").requires(owner).executes(save_off));
+    commands.register(literal("save-on").requires(4).executes(save_on));
+    commands.register(literal("save-off").requires(4).executes(save_off));
 
-    commands.register(literal("seed").requires(gamemaster).executes(seed));
+    commands.register(literal("seed").requires(2).executes(seed));
     commands.register(
         literal("difficulty")
-            .requires(gamemaster)
+            .requires(2)
             .executes(difficulty_query)
             .then(literal("peaceful").executes(difficulty_peaceful))
             .then(literal("easy").executes(difficulty_easy))

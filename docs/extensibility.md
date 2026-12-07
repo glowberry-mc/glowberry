@@ -1,15 +1,15 @@
 # Extensibility
 
-Two ways to extend PatinaMC, how each works, and what they share. The plugin and mod APIs are designs. Section 7 lists what in today's code stands in the way.
+PatinaMC has a small WASM plugin ABI. Compiled mods and the wider plugin API are designs. Section 7 lists the work they still need.
 
 - **Plugins** react to events and act through a narrow API. They are untrusted, sandboxed, capped and hot reloadable. Vanilla clients connect unchanged.
 - **Mods** add content (blocks, items, entities, worldgen, recipes) and are ports of Java mods. They are trusted Rust crates that an admin drops into `mods/`; PatinaMC builds a server with them compiled in, and they register exactly as vanilla does.
 
 ## 1. Recommendations
 
-1. **Plugins run as WASM on Wasmtime, loaded precompiled.** The server links Wasmtime without its compiler; a helper binary compiles `plugins/*.wasm` to a cached `.cwasm` in a child process. Measured cost: about 0.5 MiB of RSS for the runtime and the first plugin, about 20 KiB per further instance, 46 ns per event. Nothing is created when `plugins/` is empty.
+1. **Plugins run as WASM on Wasmtime, loaded precompiled.** The server links the Wasmtime runtime. A helper binary compiles `plugins/*.wasm` to a cached `.cwasm` in a child process. Prototype measurements were about 0.5 MiB of RSS for the runtime and first plugin, about 20 KiB per further instance and 46 ns per event. The engine is created on demand.
 2. **The plugin ABI is plain core WASM**: one export per event, scalar arguments, strings as pointer and length. No component model. wasmi can run the same plugins if the helper binary ever becomes a nuisance.
-3. **Events fire at fixed points on the game thread, and plugin writes are queued.** A handler reads state at once and may cancel; anything it changes is applied after the triggering action has finished, in handler order. Plugins never run inside a vanilla action.
+3. **Events fire at fixed points on the game thread, and plugin writes are queued.** A handler may cancel before the action runs. Its queued writes apply after the triggering action in handler order. Vanilla actions keep their existing order.
 4. **Mods are Rust crates in `mods/`, compiled into the server.** An admin drops a mod in and starts the server. `patinamc` sees that the set of mods has changed, builds a server with them linked in, caches it under a hash of the set and runs it. Calls are native, static data is in rodata, and there is no dynamic library ABI and no WASM for mods. The machine that builds needs a Rust toolchain and Java; a prebuilt bundle covers machines with neither.
 5. **Mods compile against `patinamc-mod-api`, a versioned crate, never against the server.** The server's internals can change in any release without breaking a mod.
 6. **Mod data goes through the same build-time pipeline as vanilla's.** The build merges each mod's data into the generated data, with mod blocks and states numbered after vanilla's, and the build script bakes one set of tables into rodata. Vanilla ids never move, lookups stay a static index, and mods cost no heap for static data.
@@ -23,45 +23,52 @@ Two ways to extend PatinaMC, how each works, and what they share. The plugin and
 
 ## 2. Plugins
 
-### Events
+### ABI v1
 
-Each event is one optional export. Exporting it is the subscription; there is no manifest for it.
+Each `plugins/<id>.wasm` file defines one plugin. Plugin ids and command names are 1 to 32 ASCII characters drawn from lowercase letters, digits, underscores and hyphens. Wasmtime loads core WebAssembly. The host supplies just the `patina` imports below. Players are identified by their entity id. An action can target the current handler's player.
 
-| Event | Fires | Cancel means | Site today |
-| --- | --- | --- | --- |
-| `on_join(player)` | After the player is in the world and others know | The join message is not broadcast | `game.rs:467` |
-| `on_leave(player)` | Before the player is removed | The leave message is not broadcast | `game.rs:609` |
-| `on_chat(player, text)` | After validation, before relay | Nobody receives it | `game.rs:725` |
-| `on_command(player, text)` | Before parsing, for every command | The command is swallowed | `commands/mod.rs:156` |
-| `on_block_break(player, pos, state)` | After the reach check, before the write | The block stays; the client is corrected | `game.rs:876` |
-| `on_block_place(player, pos, state, hand)` | Once the placed state is chosen, before the write | Nothing is placed; the client is corrected | `block/interact.rs:72` |
-| `on_interact(player, pos, face, hand)` | Before the block or item sees a right click | The click does nothing | `game.rs:907`, `game.rs:774` |
-| `on_damage(victim, amount, type)` | Before health changes | No damage | Pending in mob and player damage |
-| `on_tick(tick)` | Start of the tick, before `world.tick()` | Not cancellable | `game.rs:1100` |
+| Export | WASM signature | When called |
+| --- | --- | --- |
+| `patina_abi` | `() -> i32` | Required at load. Returns `1`. |
+| `patina_init` | `() -> ()` | Optional. Runs once after version checking. |
+| `patina_command` | `(player: i32, handler: i32) -> ()` | Required when a plugin registers a command. The handler number is the one supplied at registration. |
+| `patina_buffer` | `(len: i32) -> i32` | Required for `on_chat`. Returns the offset of a writable buffer in the exported `memory`. |
+| `on_chat` | `(player: i32, ptr: i32, len: i32) -> i32` | Optional. Fires after chat validation, before relay. Returns `0` to continue or `1` to cancel. |
+| `memory` | wasm32 linear memory | Required when passing strings in either direction. |
 
-Players are named by entity id, which is never reused, so a stale id fails softly. Handlers return 0 to continue or 1 to cancel.
+String pointers and lengths are unsigned byte offsets and byte counts in linear memory, passed as `i32` values. The host checks bounds and UTF-8. The buffer handed to `on_chat` is valid during that call. Mutating imports return `0` when accepted or `1` when rejected.
 
-Block events fire for the player's own action only. Neighbour updates, ripples and fluid flow fire nothing: a per-update event is the most expensive thing a plugin API can offer and the easiest way to reorder vanilla.
+| Import in `patina` | WASM signature | Effect |
+| --- | --- | --- |
+| `register_command` | `(ptr: i32, len: i32, level: i32, handler: i32) -> i32` | Registers a literal command during `patina_init`. The required op level is 0 to 4. |
+| `random_f64` | `() -> f64` | Samples uniformly in [0, 1) from a random source per plugin. |
+| `teleport` | `(player: i32, x: f64, y: f64, z: f64, feedback: i32) -> i32` | Queues an absolute teleport through the server's existing path, preserving rotation. Set `feedback` to `1` for vanilla's translated command feedback or `0` for silence. The same coordinate limits and feedback rule as `/teleport` apply. |
+| `send_message` | `(player: i32, ptr: i32, len: i32) -> i32` | Queues a plain system message. |
 
-### Ordering and cancellation
+The [Rust guest crate](../crates/patinamc-plugin) wraps these imports and exports. [The RTP example](../examples/rtp) shows how to register and run a command. The [README](../README.md#plugins) gives the build and install commands. The example is shipped as source, so admins choose whether to install it.
 
-- Handlers run in a fixed order: mods in registration order (dependencies first, then by id), then plugins by file name. The first cancel stops the dispatch.
-- A cancelled action takes the path vanilla already takes when it refuses the action. A cancelled break resends the block (`game.rs:896`), a cancelled place or interact falls through to the resends at `game.rs:965`. No new client-visible behaviour is invented.
-- During a handler, reads (block at, player position, held item, registry lookups) answer at once. Writes go to a queue.
-- The queue is applied when the triggering action has finished or been cancelled, before the next packet or tick phase. To a player, plugin effects look like packets from an invisible client arriving right after the action. Vanilla's own order within an action is untouched, and the borrow checker agrees: the fire site holds no plugin borrow while the world is being mutated.
-- Queued block writes go through `BlockWorld::set_block` with the default flags, so neighbours reshape and clients hear about it exactly as for a player's edit.
+### Events and queued actions
 
-### Actions (first set)
+The game thread calls chat handlers by plugin file name. The first cancellation stops dispatch and suppresses the chat packet. Accepting a message sends it through the existing vanilla chat path. Successful handlers' queued actions are applied after that decision, in handler order. A plugin command likewise applies its writes after the callback returns. If a callback traps, the server drops its writes, logs the trap, unloads the plugin and resends command trees.
 
-`log`, `send_message(player, text, overlay)`, `broadcast(text)`, `kick(player, reason)`, `teleport(player, pos, rot)`, `set_block(pos, state)`, `get_block(pos)`, `player_name/uuid/position/held_item`, `give(player, item, count, components)`, `play_sound`, `run_command(text)` as the console, `register_command`, `has_permission(player, node)`, `storage_get/set` (a small per-plugin key-value file), `block_state(name)` and `item(name)` to resolve ids.
+The chat fire site tests a subscription bit before calling the host. When the plugin folder is missing or empty there is no engine, store, compiler child or plugin thread. The dispatcher also works for an empty plugin set, so an operator can load the first plugin while the server is running.
 
-Plugins resolve names to ids when they load and never hard-code ids. Not offered: threads, files, sockets, clocks other than the tick count, or any way to add registry entries. A plugin can still make a custom item out of a vanilla item plus components (`item_model`, `item_name`, `custom_data` as its marker) and react to `on_interact`, which is how Paper plugins do it and needs nothing from the server.
+### Planned events and actions
 
-### Zero cost when unused
+Chat gives ABI v1 a testable cancellation path without freezing block, inventory or entity layouts. Add other events as plugins need them.
 
-- `Game` gains one `u32` mask with a bit per event that has any handler, and an `Option<Box<PluginHost>>`. A fire site is `if mask & BIT != 0 { ... }`; the event's arguments are not even gathered otherwise.
-- No engine, store or thread exists until a plugin is loaded.
-- Wasmtime's runtime adds about 0.9 MB to the binary. Text that never runs is never resident. A `plugins` cargo feature (on by default) removes it entirely.
+| Proposed event | Fire site | Effect of cancellation |
+| --- | --- | --- |
+| `on_join(player)` | After the player joins | Suppress the join message |
+| `on_leave(player)` | Before removal | Suppress the leave message |
+| `on_command(player, text)` | Before parsing | Swallow the command |
+| `on_block_break(player, pos, state)` | After validation, before the write | Send the unchanged block to the client |
+| `on_block_place(player, pos, state, hand)` | Once the placement state is chosen | Leave the block unchanged and correct client prediction |
+| `on_interact(player, pos, face, hand)` | Before right click handling | Skip the interaction |
+| `on_damage(victim, amount, type)` | Before health changes | Skip the damage |
+| `on_tick(tick)` | Start of the tick before `world.tick()` | No cancellation |
+
+Block events are for direct player actions. The existing neighbour and fluid update order stays inside each action. Future queued block writes would use `BlockWorld::set_block` to get the normal updates. Possible additions include world reads, block writes, item grants, sounds, permission checks, logging and per-plugin storage.
 
 ### Runtime
 
@@ -76,14 +83,11 @@ Plugins resolve names to ids when they load and never hard-code ids. Not offered
 
 A second, different plugin also maps its own code: about 0.3 MiB for Wasmtime (a 78 KB `.cwasm`, file backed) and about 0.7 MiB for wasmi. For scale, an idle PatinaMC is 8.4 MiB.
 
-**Recommendation: Wasmtime, runtime only.** It is the smallest and the fastest, compiled code is file backed and shared, and dropping a store frees everything a plugin ever allocated.
+**Runtime implementation.** The separate `patinamc-plugc` workspace keeps Cranelift out of production server builds. The server invokes the sibling executable with source bytes on stdin and accepts its compiled output in a fresh private file. Cache keys include the source, target, Wasmtime version and engine settings. The compiler targets baseline CPU features, so machines on the same target can reuse compatible artifacts.
 
-- **Compiling.** A `patinamc-plugc` binary (Wasmtime with Cranelift) turns `name.wasm` into `plugins/.cache/<hash>.cwasm`, keyed by the module's hash, the Wasmtime version and the CPU features. The server spawns it for new or changed plugins, so the 7 MiB compiler peak lands in a short-lived child and never in the server's RSS.
-- **Trust.** `Module::deserialize_file` is `unsafe`: a `.cwasm` is native code. The cache directory must be writable only by the server, and the plugin host crate needs an `unsafe_code` allowance like the one `malloc_trim` has. The `.wasm` is the sandbox boundary; the `.cwasm` is as trusted as the binary.
-- **Memory cap.** `StoreLimits` per plugin, 8 MiB by default, set in server config and never by the plugin. Host-side memory spent on a plugin's behalf is capped too: queue length per handler, string lengths, storage size. Wasmtime reserves about 4 GiB of address space per plugin; that is virtual, not RSS, and `memory_reservation` shrinks it (at 74 ns per event) for hosts that limit address space.
-- **CPU cap.** Epoch interruption, with a deadline of a few milliseconds per call. A Tokio timer bumps the epoch. A plugin that overruns or traps is unloaded and logged; its queued actions are dropped.
-- **Hot reload.** `/patinamc reload <plugin>`: compile in the child, instantiate, call `patina_init`, then swap at a tick boundary, drop the old store, re-register commands and resend command trees. In-memory state does not survive; `storage_*` does. No file watcher.
-- **ABI.** Imports live in a `patina` module and take scalars plus pointer and length pairs. Variable data going in is written to a buffer the guest hands out through `patina_buffer(len)`. A `patina_abi` export carries the version. A `patinamc-plugin` guest crate wraps all of it in a typed Rust API; other languages bind the same dozen imports.
+- **Cache trust.** Only matching files under `plugins/.cache/` are eligible for native loading. The cache directory is owned by the server user with mode 0700. The loader opens paths relative to the cache directory descriptor, rejects symlinks and only maps server-owned, read-only files. The server publishes artifacts by atomic rename because Wasmtime can read mapped pages after loading. The cache and sibling helper have the same trust requirements as the server binary. Delete cache files to reclaim space.
+- **Memory and CPU.** A store has one linear memory capped at 8 MiB, one table capped at 4,096 elements and a 256 KiB WASM stack. Loading has 100,000 fuel for the start function, version check and initialisation together. Each command and each chat dispatch to a plugin gets 100,000 fuel. Fuel bounds guest work without a timer thread. Every invocation can enqueue up to 16 actions. Text is capped at 1,024 bytes. Each plugin gets 16 command registrations. The limits are fixed for ABI v1. The server loads up to 32 plugins, with source files capped at 1 MiB and compiled files at 16 MiB.
+- **Hot reload.** A level 4 operator runs `/patinamc reload <id>`. A worker prepares the compiled module outside the game thread. At the start of a tick, the game thread initialises it, swaps it in and resends the command trees. If compilation or initialisation fails, the current plugin keeps running. Removing the source file and reloading unloads the plugin. A successful replacement starts with fresh guest state.
 
 Rejected:
 
@@ -94,14 +98,11 @@ Rejected:
 
 ### Commands and permissions
 
-Plugin commands join the existing dispatcher, so parsing, suggestions, the client's command tree and vanilla's error messages work unchanged.
+Plugin commands use the existing game dispatcher, including parsing, completion, help and the client command tree. Requirements are numerical op levels from `ops.json`. The dispatcher uses native function pointers and plugin handler ids as two forms of execution.
 
-- A plugin registers a tree of literals and arguments from the existing `CommandArgument` kinds, with a handler index per executable node. Arguments arrive parsed.
-- `Execute` becomes an enum: `Native(fn)` or `Plugin { plugin, handler }`. `Suggest` likewise.
-- A node's requirement becomes data: `Level(u8)` or `Permission(node)`. A permission node is a dotted string with a default op level, declared by whoever registers it. `permissions.json` grants or revokes nodes per player UUID on top of `ops.json`. Groups and inheritance are left to a plugin, through `has_permission`.
-- Visibility is computed per player rather than per level, and a player's tree is resent when their permissions change or a plugin reloads.
-- Vanilla's names win a clash. A plugin command is always reachable as `plugin:name`, as on Bukkit.
-- Unloading a plugin removes its nodes. Names are interned so reloads do not leak.
+Vanilla commands keep priority on name clashes. A plugin's command is also available as `plugin:command`. If two plugins claim the same bare name, the earlier file name gets it. The dispatcher owns plugin names and replaces the plugin nodes on reload.
+
+Literal registration covers `/rtp`. Parsed arguments, custom suggestions, permission nodes, per-player grants and a console source remain future work.
 
 ## 3. Mods
 
@@ -426,11 +427,11 @@ The rule of thumb: what a block, item or entity *is* belongs in a mod's tables; 
 - **Baking data packs.** When a build happens anyway, packs in `mods/` could be merged into rodata too. Not worth a second path until a large pack shows up.
 - **Dumping a Java mod's data.** Running the mod under Fabric with our extractor would give exact `blocks.json` and `block_data.json` fragments as a black box, as `datagen` does for vanilla. It probably works and has not been tried. Otherwise a port's author writes the fragments by hand.
 - **Fabric's client after a remap.** The design assumes it renumbers block states in server block order. Check with a real Fabric client before building on it.
-- **Signed chat.** `on_chat` can cancel freely. Rewriting a message only works while chat is unsigned, as now (`game.rs:667`); with signatures a rewrite has to become a system message.
+- **Signed chat.** The current relay is unsigned. If signed chat is added, a plugin rewriting a message would need to send it as a system message.
 - **Handlers after a cancel.** Logging plugins want to see cancelled events. A later `observe` flag would do; not in the first cut.
 - **Removed mods.** One unknown block empties a whole chunk on screen. A placeholder state that round-trips the saved name would be kinder, at the cost of a side table per chunk.
-- **Per-plugin budgets** (8 MiB, a few milliseconds) are guesses until real plugins exist.
-- **Windows and macOS.** The numbers are Linux's. Precompiled loading works on all three but was only measured here.
+- **Per-plugin budgets.** Tune fuel and memory caps as plugins develop more demanding handlers.
+- **Platforms.** The cache uses Unix file permissions and descriptors. Benchmarks and integration checks run on Linux.
 - **Tick timers.** `on_tick` at 46 ns is cheap enough that a wake-me-in-N-ticks import can wait.
 
 ## 6. Staged plan
@@ -450,17 +451,16 @@ Sizes are rough lines of Rust, tests included.
 | 9 | Data pack overlay for tags and synced registries, per-entry known packs, `/reload`, packs from `mods/` | Data packs | 1,000 |
 | 10 | Custom payload packets, Fabric registry sync, payload channels for ports | Tier C | 600 |
 
-Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 7 deliver the mods folder; 8 to 10 widen what a mod can show clients, and 9 can come any time after 1. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `patinamc-features` and `patinamc-terrain` still match by name. Every type that enters `patinamc-mod-api` is a promise, so add to it as ports need things, not ahead of them.
+ABI v1 implements the plugin portions of steps 2 to 4. The current binary already owns the command graph and the chat fire site, so the mod API, native event handlers and the server library can wait for a mod to use them. Steps 5 to 7 deliver the mods folder; 8 to 10 widen what a mod can show clients, and 9 can come any time after 1. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `patinamc-features` and `patinamc-terrain` still match by name. Every type that enters `patinamc-mod-api` is a promise, so add to it as ports need things, not ahead of them.
 
 ## 7. What blocks this today
 
 - **The server is a binary only** ([`crates/patinamc-server/Cargo.toml`](../crates/patinamc-server/Cargo.toml)). `Behaviour`, `BlockWorld` and `Rules` cannot be named from another crate, and there is no API crate for them to live in. Step 1.
-- **The crates cannot be fetched.** The workspace is `publish = false` at version 0.1.0 with no declared minimum Rust version, and the repository stays private until the last clean-room follow-ups (issue #36) are done. A generated workspace needs `patinamc-server` and `patinamc-mod-api` from crates.io at the running version. Step 6.
+- **The crates cannot be fetched.** The workspace marks its crates `publish = false`. A generated workspace needs `patinamc-server` and `patinamc-mod-api` from crates.io at the running version. Step 6.
 - **Datagen lives in `xtask`** (`xtask/src/main.rs:59`), which admins do not have, and it shells out to `java` and `javac`. The download, the generator run and the merge have to move into a library that `patinamc build` can call. `PATINAMC_DATA_DIR` is already honoured by both build scripts (`patinamc-data/build.rs:58`, `patinamc-terrain/build.rs:17`), so pointing a build at merged data needs nothing new.
-- **`patinamc` takes no arguments.** It is configured by environment variables only, so `build`, `mod` and `bundle` need a small subcommand layer, and nothing yet knows its own version or build key.
-- **Commands are closed.** `Execute` and `Suggest` are bare `fn` pointers taking `&mut Game` (`commands/mod.rs:22`), requirements are `fn(u8) -> bool` (`:269`), `Builder` and `Dispatcher` are private (`:289`, `:341`), the source is a player index so there is no console (`:156`), and visibility is per level (`:383`). Node names are `&'static str` in the protocol crate (`packets/commands.rs:48`).
-- **No fire sites.** Placement decides its state inside `block::use_item_on` (`block/interact.rs:72`), so `on_block_place` needs a hook there rather than in `game.rs`. `Inventory::add` is private (`inventory.rs:556`), which `give` needs.
-- **No damage event.** Living mobs and players can take damage. The server still needs an event call before health changes.
+- **Build commands.** The binary recognises `pregen`. The mod commands `build`, `mod` and `bundle` need their own CLI and build metadata.
+- **Command extensions.** The dispatcher handles native commands and plugin literals, and command trees use op levels. A mod registrar still needs access to the private builder. Console input, plugin arguments, plugin suggestions and per-player permission grants need their own designs.
+- **More fire sites.** Placement decides its state inside `block::use_item_on`, where the placement hook will live. Break and interact hooks need to preserve client correction. Damage hooks need a common point before health changes. Item grants will need to go through the existing inventory and drop paths.
 - **The data build reads one namespace.** `build.rs:85` roots at `data/minecraft`, and `:266`, `:409` and `:417` unwrap a `minecraft:` prefix. `patinamc-terrain/build.rs` embeds vanilla's worldgen the same way.
 - **Vanilla families are found by name** (`block/vanilla/mod.rs:143`). Fine for vanilla, but `Rules::vanilla()` (`:117`, called at `game.rs:382`) has to become the first `Mod`.
 - **Tags are static slices.** `Vanilla` holds `&'static [u32]` (`block/vanilla/mod.rs:32`) and `UpdateTags` takes `&'static [RegistryTags]` (`packets/config.rs:154`). Fine for compiled mods, wrong once a data pack changes a tag.
@@ -468,4 +468,3 @@ Steps 1 to 4 deliver plugins and stand alone. Steps 5 to 7 deliver the mods fold
 - **Missing packets.** No custom payload in either direction (`packets/config.rs:66` and `game.rs:781` drop unknown ids) and no resource pack push. Tiers B and C need them.
 - **Wire ids equal server ids everywhere.** Chunk encoding (`world/palette.rs`), block updates, and the inventory's idea of what the client holds (`inventory.rs:35`) all assume it. Tier B needs the `wire()` boundary. Tier A and tier C mods do not.
 - **Derived tables assume the baked counts**, which stays correct with merged data: `GLOBAL_BITS` (`world/palette.rs:19`) and the occlusion table (`patinamc-light/src/occlusion.rs:38`). Only the biome bit width has to follow the overlay's count.
-- **`unsafe_code = "deny"`** in the workspace lints. The plugin host needs a scoped allowance for loading precompiled modules.

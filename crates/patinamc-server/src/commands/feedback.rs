@@ -16,15 +16,14 @@ const PLAYERS: CommandArgument = CommandArgument::Entity {
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
     let argument = Builder::argument;
-    let gamemaster = |level| level >= 2;
     let players = |name| argument(name, PLAYERS).suggests(suggest_entities);
 
-    commands.register(literal("tellraw").requires(gamemaster).then(
+    commands.register(literal("tellraw").requires(2).then(
         players("targets").then(argument("message", CommandArgument::Component).executes(tellraw)),
     ));
 
     commands.register(
-        literal("title").requires(gamemaster).then(
+        literal("title").requires(2).then(
             players("targets")
                 .then(literal("clear").executes(title_clear))
                 .then(literal("reset").executes(title_reset))
@@ -93,11 +92,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
             ),
         );
     }
-    commands.register(
-        literal("playsound")
-            .requires(gamemaster)
-            .then(playsound_sound),
-    );
+    commands.register(literal("playsound").requires(2).then(playsound_sound));
 
     let mut stopsound_targets = players("targets").executes(stopsound).then(
     );
@@ -107,14 +102,10 @@ pub(super) fn register(commands: &mut Dispatcher) {
                 .executes(stopsound)
         );
     }
-    commands.register(
-        literal("stopsound")
-            .requires(gamemaster)
-            .then(stopsound_targets),
-    );
+    commands.register(literal("stopsound").requires(2).then(stopsound_targets));
 
     commands.register(
-        literal("particle").requires(gamemaster).then(
+        literal("particle").requires(2).then(
             argument("name", CommandArgument::Particle)
                 .executes(particle)
                 .then(

@@ -12,7 +12,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
         single: false,
         players_only: true,
     };
-    let action = |name, execute: Execute| {
+    let action = |name, execute: NativeExecute| {
         literal(name).then(
             argument("targets", players)
                 .suggests(suggest_entities)
@@ -26,7 +26,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     };
     commands.register(
         literal("recipe")
-            .requires(|level| level >= 2)
+            .requires(2)
             .then(action("give", give))
             .then(action("take", take)),
     );

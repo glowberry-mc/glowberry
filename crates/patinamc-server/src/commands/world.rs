@@ -21,10 +21,9 @@ const PLAYERS: CommandArgument = CommandArgument::Entity {
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
     let argument = Builder::argument;
-    let gamemaster = |level| level >= 2;
 
     commands.register(
-        literal("setblock").requires(gamemaster).then(
+        literal("setblock").requires(2).then(
             argument("pos", CommandArgument::BlockPos).then(
                 argument("block", CommandArgument::BlockState)
                     .executes(setblock)
@@ -36,7 +35,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 
     commands.register(
-        literal("fill").requires(gamemaster).then(
+        literal("fill").requires(2).then(
             argument("from", CommandArgument::BlockPos).then(
                 argument("to", CommandArgument::BlockPos).then(
                     argument("block", CommandArgument::BlockState)
@@ -61,7 +60,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
             .then(literal("move").executes(clone_blocks))
     };
     commands.register(
-        literal("clone").requires(gamemaster).then(
+        literal("clone").requires(2).then(
             argument("begin", CommandArgument::BlockPos).then(
                 argument("end", CommandArgument::BlockPos).then(
                     argument("destination", CommandArgument::BlockPos)
@@ -79,7 +78,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
     commands.register(
         literal("setworldspawn")
-            .requires(gamemaster)
+            .requires(2)
             .executes(setworldspawn)
             .then(
                 argument("pos", CommandArgument::BlockPos)
@@ -89,27 +88,21 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 
     commands.register(
-        literal("spawnpoint")
-            .requires(gamemaster)
-            .executes(spawnpoint)
-            .then(
-                argument("targets", PLAYERS)
-                    .suggests(suggest_entities)
-                    .executes(spawnpoint)
-                    .then(
-                        argument("pos", CommandArgument::BlockPos)
-                            .executes(spawnpoint)
-                            .then(
-                                argument("rotation", CommandArgument::Rotation)
-                                    .executes(spawnpoint),
-                            ),
-                    ),
-            ),
+        literal("spawnpoint").requires(2).executes(spawnpoint).then(
+            argument("targets", PLAYERS)
+                .suggests(suggest_entities)
+                .executes(spawnpoint)
+                .then(
+                    argument("pos", CommandArgument::BlockPos)
+                        .executes(spawnpoint)
+                        .then(argument("rotation", CommandArgument::Rotation).executes(spawnpoint)),
+                ),
+        ),
     );
 
     commands.register(
         literal("time")
-            .requires(gamemaster)
+            .requires(2)
             .then(
                 literal("set")
                     .then(literal("day").executes(time_set))
@@ -139,13 +132,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
     };
     commands.register(
         literal("weather")
-            .requires(gamemaster)
+            .requires(2)
             .then(weather_branch("clear"))
             .then(weather_branch("rain"))
             .then(weather_branch("thunder")),
     );
 
-    let mut gamerule_root = literal("gamerule").requires(gamemaster);
+    let mut gamerule_root = literal("gamerule").requires(2);
     for rule in VANILLA_RULES {
         let value_arg = match rule.kind {
             RuleKind::Bool(_) => CommandArgument::Bool,

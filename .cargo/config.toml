@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --package xtask --"
+
+[target.wasm32-unknown-unknown]
+# Installed guests carry code and data. DWARF sections can exceed the loader's file cap.
+rustflags = ["-C", "strip=debuginfo"]

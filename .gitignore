@@ -8,3 +8,8 @@
 /site/.astro/
 /site/dist/
 /site/node_modules/
+# Runtime plugin inputs, cached native artifacts, and the helper's build output.
+/plugins/
+/tools/patinamc-plugc/target/
+*.wasm
+*.cwasm

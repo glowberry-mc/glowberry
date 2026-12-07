@@ -3,21 +3,18 @@ use crate::game::mobs::SummonError;
 
 pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(
-        Builder::literal("summon")
-            .requires(|level| level >= 2)
-            .then(
-                Builder::argument("entity", CommandArgument::Resource("minecraft:entity_type"))
-                    .suggests(suggest_types)
-                    .executes(summon)
-                    .then(
-                        Builder::argument("pos", CommandArgument::Vec3)
-                            .executes(summon)
-                            .then(
-                                Builder::argument("nbt", CommandArgument::NbtCompound)
-                                    .executes(summon),
-                            ),
-                    ),
-            ),
+        Builder::literal("summon").requires(2).then(
+            Builder::argument("entity", CommandArgument::Resource("minecraft:entity_type"))
+                .suggests(suggest_types)
+                .executes(summon)
+                .then(
+                    Builder::argument("pos", CommandArgument::Vec3)
+                        .executes(summon)
+                        .then(
+                            Builder::argument("nbt", CommandArgument::NbtCompound).executes(summon),
+                        ),
+                ),
+        ),
     );
 }
 
