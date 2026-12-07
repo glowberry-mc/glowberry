@@ -8,7 +8,7 @@
 //! world is lossless. Furnaces box their three slots, timers and recipe tally.
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::StaticRegistry;
+use patinamc_data::{BlockState, StaticRegistry, property::Direction};
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::{WriteExt, item::ItemStack, packets::block::BlockPos};
 use tracing::warn;
@@ -154,6 +154,60 @@ impl StorageBlockEntity {
 }
 
 const COMPARATOR_ID: &str = "minecraft:comparator";
+const MOVING_ID: &str = "minecraft:piston";
+
+/// The six directions as vanilla numbers them in NBT and block events.
+pub const DIRECTION_IDS: [Direction; 6] = [
+    Direction::Down,
+    Direction::Up,
+    Direction::North,
+    Direction::South,
+    Direction::West,
+    Direction::East,
+];
+
+/// A block a piston is carrying into this position, or the piston's own
+/// head or base on the way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MovingBlock {
+    /// What arrives.
+    pub state: BlockState,
+    /// The way the piston faces, which a retraction moves against.
+    pub facing: Direction,
+    pub extending: bool,
+    /// Part of the piston itself rather than a block it moves.
+    pub source: bool,
+    /// Half blocks travelled so far. At two it arrives on its next tick.
+    pub steps: u8,
+    /// The game tick it last advanced on, as far as the low bits tell.
+    pub ticked: u32,
+}
+
+impl MovingBlock {
+    fn from_nbt(nbt: &Compound) -> Option<Self> {
+        let entry = patinamc_anvil::BlockStateEntry::from_tag(nbt.get("blockState")?.clone());
+        Some(Self {
+            state: crate::world::block_state(&entry.ok()?).ok()?,
+            facing: *DIRECTION_IDS.get(usize::try_from(nbt.int("facing")?).ok()?)?,
+            extending: nbt.bool("extending").unwrap_or(false),
+            source: nbt.bool("source").unwrap_or(false),
+            steps: (nbt.float("progress").unwrap_or(0.0) * 2.0).clamp(0.0, 2.0) as u8,
+            ticked: 0,
+        })
+    }
+
+    fn write_nbt(&self, nbt: &mut Compound) {
+        let facing = DIRECTION_IDS.iter().position(|&d| d == self.facing);
+        nbt.insert(
+            "blockState",
+            crate::world::block_entry(self.state).into_tag(),
+        );
+        nbt.insert("facing", facing.unwrap_or(0) as i32);
+        nbt.insert("progress", f32::from(self.steps) / 2.0);
+        nbt.insert("extending", i8::from(self.extending));
+        nbt.insert("source", i8::from(self.source));
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum BlockEntityData {
@@ -161,6 +215,7 @@ pub enum BlockEntityData {
     Furnace(Box<Furnace>),
     /// A comparator's output level, which vanilla keeps beside the block.
     Comparator(u8),
+    Moving(MovingBlock),
     /// Any block entity type PatinaMC doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
 }
@@ -174,6 +229,10 @@ impl BlockEntityData {
             Self::Furnace(Box::new(Furnace::from_nbt(kind, *nbt)))
         } else if id == COMPARATOR_ID {
             Self::Comparator(nbt.int("OutputSignal").unwrap_or(0).clamp(0, 15) as u8)
+        } else if id == MOVING_ID
+            && let Some(moving) = MovingBlock::from_nbt(&nbt)
+        {
+            Self::Moving(moving)
         } else {
             Self::Unmodelled(nbt)
         }
@@ -325,6 +384,11 @@ impl BlockEntityData {
             Self::Comparator(output) => {
                 base(COMPARATOR_ID).with("OutputSignal", i32::from(*output))
             }
+            Self::Moving(moving) => {
+                let mut nbt = base(MOVING_ID);
+                moving.write_nbt(&mut nbt);
+                nbt
+            }
             Self::Unmodelled(nbt) => (**nbt).clone(),
         }
     }
@@ -349,6 +413,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Comparator(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(COMPARATOR_ID))
+                .map(|id| id as i32),
+            BlockEntityData::Moving(_) => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of(MOVING_ID))
                 .map(|id| id as i32),
             BlockEntityData::Unmodelled(nbt) => nbt.str("id").and_then(|id| {
                 StaticRegistry::get("minecraft:block_entity_type")
@@ -385,6 +452,11 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                     update.insert(key, value.clone());
                 }
             }
+            Tag::compound(update).write_network(out);
+        } else if let BlockEntityData::Moving(moving) = &be.data {
+            // A client that gets the chunk mid-move carries on from here.
+            let mut update = Compound::new();
+            moving.write_nbt(&mut update);
             Tag::compound(update).write_network(out);
         } else {
             out.put_u8(0);

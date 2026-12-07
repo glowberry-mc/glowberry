@@ -19,6 +19,7 @@ use crate::{
 use patinamc_data::property::Direction;
 
 use super::redstone;
+use super::vanilla::redstone::Structure;
 
 /// What a block write does besides changing the block. Values match
 /// vanilla's, which decide what reaches neighbours.
@@ -91,6 +92,8 @@ pub struct Changes {
     pub chunks: HashMap<ChunkPos, BTreeSet<(i32, u16)>>,
     /// Kept between changes so the queue's storage is reused.
     updates: Updates,
+    /// A piston's working lists, kept for the same reason.
+    structure: Structure,
 }
 
 impl Changes {
@@ -377,6 +380,30 @@ impl<'a> BlockWorld<'a> {
         });
     }
 
+    /// Lets every neighbour of `pos` reshape around `state` there, without
+    /// notifying them otherwise.
+    pub fn reshape_around(&mut self, pos: BlockPos, state: BlockState, flags: u32) {
+        for direction in NEIGHBOUR_ORDER {
+            self.notify_shape(
+                relative(pos, direction),
+                direction.opposite(),
+                state,
+                flags,
+                RIPPLE_BUDGET - 1,
+            );
+        }
+    }
+
+    /// A piston's working lists, to be handed back with
+    /// [`Self::keep_structure`] so their storage is reused.
+    pub fn take_structure(&mut self) -> Structure {
+        std::mem::take(&mut self.changes.structure)
+    }
+
+    pub fn keep_structure(&mut self, structure: Structure) {
+        self.changes.structure = structure;
+    }
+
     /// The state `state` would take at `pos` once every neighbour had
     /// given it a shape update, as a block placed by a structure gets.
     #[cfg(test)]
@@ -657,6 +684,11 @@ impl<'a> BlockWorld<'a> {
     /// see it; a scratch area leaves it to its caller.
     pub fn schedule_tick_at(&mut self, pos: BlockPos, delay: u32, priority: i8) {
         let block = self.block(pos).block();
+        self.schedule_tick_as(pos, block, delay, priority);
+    }
+
+    /// Asks for a tick for `block` at `pos`, whatever is there just now.
+    pub fn schedule_tick_as(&mut self, pos: BlockPos, block: BlockId, delay: u32, priority: i8) {
         match self.world.world_mut() {
             Some(world) => world.schedule_block_tick_at(pos, block, delay, priority),
             None => self

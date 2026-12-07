@@ -256,6 +256,22 @@ impl World {
         self.schedule_tick(Kind::Block, pos, block.0, delay, priority);
     }
 
+    /// Whether `block` has a tick waiting at `pos`. One taken for this game
+    /// tick's run no longer counts.
+    pub fn has_block_tick(&self, pos: BlockPos, block: BlockId) -> bool {
+        let Some(local) = LocalPos::from_block(pos) else {
+            return false;
+        };
+        self.chunks
+            .get(&ChunkPos::of_block(pos))
+            .and_then(|chunk| chunk.ticks.as_deref())
+            .is_some_and(|ticks| {
+                ticks.queues[Kind::Block as usize]
+                    .iter()
+                    .any(|tick| tick.pos == local && tick.id == block.0)
+            })
+    }
+
     /// Whether `block` at `pos` is among this game tick's block ticks and
     /// has yet to run.
     pub fn block_tick_runs_now(&self, pos: BlockPos, block: BlockId) -> bool {

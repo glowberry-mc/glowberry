@@ -650,6 +650,7 @@ impl Game {
         level.run_block_events();
         let effects = level.effects;
         self.apply_effects(effects);
+        self.world.handling_tick = false;
     }
 
     /// Movement's effect on falling and hunger. `from` is where the player

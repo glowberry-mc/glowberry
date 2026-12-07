@@ -138,6 +138,12 @@ pub struct TimeWeatherStep {
 pub struct World {
     dir: PathBuf,
     furnace_tickers: Vec<BlockPos>,
+    /// Blocks pistons are moving, in the order they set off, which is the
+    /// order they advance and arrive in.
+    pub(crate) moving_blocks: Vec<BlockPos>,
+    /// Set from the start of a game tick until its block events have run.
+    /// A piston losing power in that window drops the block it is pushing.
+    pub(crate) handling_tick: bool,
     /// Requested but still waiting on IO, generation or lighting.
     loading: HashSet<ChunkPos>,
     /// Chunks that have come back from the IO thread, ever.
@@ -256,6 +262,8 @@ impl World {
         Ok(Self {
             dir: dir.to_owned(),
             furnace_tickers: Vec::new(),
+            moving_blocks: Vec::new(),
+            handling_tick: false,
             loading: HashSet::new(),
             arrived: 0,
             navigation_revision: 0,
@@ -463,6 +471,7 @@ impl World {
     /// settles light.
     pub fn tick(&mut self) {
         self.time += 1;
+        self.handling_tick = true;
         let start = Instant::now();
         loop {
             let mut entity_chunks = smallvec::SmallVec::<[_; LIGHT_BATCH_SIZE]>::new();
@@ -487,6 +496,13 @@ impl World {
                                 .block_entities
                                 .iter()
                                 .filter(|entry| entry.as_furnace().is_some())
+                                .map(|entry| entry.pos.world_pos(pos)),
+                        );
+                        self.moving_blocks.extend(
+                            chunk
+                                .block_entities
+                                .iter()
+                                .filter(|entry| matches!(entry.data, BlockEntityData::Moving(_)))
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
                         self.chunks.insert(pos, *chunk);
@@ -738,7 +754,18 @@ impl World {
             {
                 self.furnace_tickers.push(pos);
             }
+            if matches!(&data, BlockEntityData::Moving(_)) {
+                self.moving_blocks.push(pos);
+            }
             chunk.set_block_entity(local, data);
+        }
+    }
+
+    /// The block a piston is moving into `pos`, if any.
+    pub fn moving_block(&self, pos: BlockPos) -> Option<crate::block_entity::MovingBlock> {
+        match self.block_entity(pos)?.data {
+            BlockEntityData::Moving(moving) => Some(moving),
+            _ => None,
         }
     }
 
@@ -849,6 +876,8 @@ impl World {
             }
         }
         self.furnace_tickers
+            .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
+        self.moving_blocks
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
     }
 

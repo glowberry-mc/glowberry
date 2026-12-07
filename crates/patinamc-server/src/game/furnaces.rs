@@ -43,6 +43,7 @@ impl Game {
     }
 
     pub(super) fn tick_block_entities(&mut self) {
+        self.tick_moving_blocks();
         for (pos, change) in self.world.tick_furnaces() {
             if let Some(lit) = change.lit
                 && let Some(state) = self.world.block(pos).with(LIT, lit)

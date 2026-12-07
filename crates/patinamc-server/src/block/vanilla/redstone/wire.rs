@@ -13,7 +13,7 @@ use patinamc_protocol::packets::block::BlockPos;
 use super::super::attachments::{WIRE as SHAPE, face_side, wire_base, wire_shape};
 use crate::block::{
     Behaviour, BlockWorld, DirectionExt, Effect, flags,
-    redstone::{POWER_ORDER, SIDES, Wires},
+    redstone::{POWER_ORDER, SIDES, Wires, java_set_order},
     relative,
 };
 
@@ -89,32 +89,14 @@ fn target_power(level: &BlockWorld<'_>, pos: BlockPos) -> u8 {
     from_blocks.max(from_wires.saturating_sub(1))
 }
 
-/// The wire and its six neighbours in the order Java's `HashSet` iterates
-/// them, which is the order vanilla notifies around them in. Redstone
-/// builds depend on it, so it is reproduced exactly: 16 buckets by the
-/// spread hash, insertion order within a bucket.
+/// The wire and its six neighbours in the order vanilla notifies around
+/// them in, which is that of a Java `HashSet`.
 fn notify_order(pos: BlockPos) -> [BlockPos; 7] {
     let mut order = [pos; 7];
     for (slot, direction) in order[1..].iter_mut().zip(POWER_ORDER) {
         *slot = relative(pos, direction);
     }
-    let bucket = |pos: &BlockPos| {
-        let hash = pos
-            .z
-            .wrapping_mul(31)
-            .wrapping_add(pos.y)
-            .wrapping_mul(31)
-            .wrapping_add(pos.x) as u32;
-        (hash ^ (hash >> 16)) & 15
-    };
-    // Seven entries: an insertion sort is stable and allocates nothing.
-    for i in 1..order.len() {
-        let mut j = i;
-        while j > 0 && bucket(&order[j - 1]) > bucket(&order[j]) {
-            order.swap(j - 1, j);
-            j -= 1;
-        }
-    }
+    java_set_order(&mut order, |&pos| pos);
     order
 }
 

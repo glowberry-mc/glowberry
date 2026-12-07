@@ -348,6 +348,25 @@ fn run(layouts: &str) -> String {
     out
 }
 
+/// What of an entity line can be compared. Where an item lands and how
+/// many drop are random, so an item is only its name. Other entities keep
+/// their place to the nearest thousandth of a block.
+fn entity_summary(line: &str) -> String {
+    let fields: Vec<&str> = line.split(' ').collect();
+    if fields[0] == "item" {
+        let name = fields[4].rsplit_once('x').map_or(fields[4], |(name, _)| name);
+        return format!("item {name}");
+    }
+    let mut out = fields[0].to_owned();
+    for field in &fields[1..] {
+        match field.parse::<f64>() {
+            Ok(number) => write!(out, " {number:.3}").unwrap(),
+            Err(_) => write!(out, " {field}").unwrap(),
+        }
+    }
+    out
+}
+
 /// A trace by case and tick, then by the kind of line. Kinds are compared
 /// apart: vanilla sends a sound in the middle of a change, PatinaMC after it.
 type Grouped<'a> = BTreeMap<(usize, &'a str, i32), BTreeMap<&'a str, Vec<String>>>;
@@ -365,6 +384,9 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
             // Pitch is often random: the sound, place and volume have to match.
             let fields: Vec<&str> = rest.split(' ').collect();
             rest = fields[..5].join(" ");
+        }
+        if kind == "n" {
+            rest = entity_summary(&rest);
         }
         if cases.last() != Some(&case) {
             cases.push(case);

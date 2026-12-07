@@ -29,6 +29,32 @@ pub const SIDES: [Direction; 4] = [
     Direction::West,
 ];
 
+/// Sorts positions into the order a Java `HashMap` or `HashSet` of up to
+/// twelve of them iterates in: 16 buckets by the spread hash, insertion
+/// order within a bucket. Vanilla walks such sets when wire tells its
+/// neighbours and when a piston clears the places blocks left, and
+/// redstone builds depend on the order.
+pub fn java_set_order<T: Copy>(entries: &mut [T], pos: impl Fn(&T) -> BlockPos) {
+    let bucket = |entry: &T| {
+        let pos = pos(entry);
+        let hash = pos
+            .z
+            .wrapping_mul(31)
+            .wrapping_add(pos.y)
+            .wrapping_mul(31)
+            .wrapping_add(pos.x) as u32;
+        (hash ^ (hash >> 16)) & 15
+    };
+    // A handful of entries: an insertion sort is stable and allocates nothing.
+    for i in 1..entries.len() {
+        let mut j = i;
+        while j > 0 && bucket(&entries[j - 1]) > bucket(&entries[j]) {
+            entries.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
 /// Vanilla's scheduled tick priorities. Lower runs first among ticks due together.
 pub mod priority {
     pub const EXTREMELY_HIGH: i8 = -3;
@@ -57,6 +83,13 @@ impl BlockWorld<'_> {
 
     pub fn game_time(&self) -> i64 {
         self.world().map_or(0, World::game_time)
+    }
+
+    /// Whether the block has a tick scheduled that hasn't been taken for
+    /// this game tick's run.
+    pub fn has_tick(&self, pos: BlockPos, block: BlockId) -> bool {
+        self.world()
+            .is_some_and(|world| world.has_block_tick(pos, block))
     }
 
     /// Whether the block's tick is among those still to run this game tick.

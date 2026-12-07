@@ -209,6 +209,11 @@ impl Entities {
             .filter(|slot| slot.pool() == ITEMS)
     }
 
+    #[cfg(test)]
+    pub fn all_slots(&self) -> impl Iterator<Item = Slot> + '_ {
+        self.order.iter().copied()
+    }
+
     pub fn orb_slots(&self) -> impl Iterator<Item = Slot> + '_ {
         self.order
             .iter()
