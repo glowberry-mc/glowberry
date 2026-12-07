@@ -181,7 +181,10 @@ pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, water_sources:
             solidify(level, below, block::STONE);
             return;
         }
-        if can_receive(bottom, liquid) && Liquid::of(bottom) != Some(liquid) {
+        let replaces_lava = liquid == Liquid::Water
+            && bottom.block() == block::LAVA.block()
+            && bottom.data().fluid.amount() >= 4;
+        if replaces_lava || can_receive(bottom, liquid) && Liquid::of(bottom) != Some(liquid) {
             let next = supplied_state(level, below, bottom, liquid, convert);
             if !next.data().is_air()
                 && fill(level, below, bottom, next)

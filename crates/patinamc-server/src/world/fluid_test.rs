@@ -110,6 +110,47 @@ fn generation_refreshes_marked_plants_and_snow() {
     });
 }
 
+#[test]
+fn generated_water_falls_into_deep_lava() {
+    scratch_world("generation-water-over-lava", |world| {
+        let at = super::ChunkPos { x: 5, z: -8 };
+        let chunk = world.chunks.entry(at).or_insert_with(super::Chunk::empty);
+        chunk.freeze_worldgen_heightmaps();
+        // Vanilla's direct fluid tick replaces a lava source but keeps level 7.
+        for (x, lava) in [(11, block::LAVA), (14, block::LAVA.with(LEVEL, 7).unwrap())] {
+            chunk.set_block(x, -54, 10, block::WATER);
+            chunk.set_block(x, -55, 10, lava);
+            chunk.set_block(x, -56, 10, block::STONE);
+            for (sx, z) in [(x - 1, 10), (x + 1, 10), (x, 9), (x, 11)] {
+                chunk.set_block(sx, -55, z, block::STONE);
+                chunk.set_block(sx, -54, z, block::STONE);
+            }
+            let mark = crate::block_entity::LocalPos::from_block(BlockPos::new(
+                at.x * 16 + x as i32,
+                -54,
+                at.z * 16 + 10,
+            ))
+            .unwrap();
+            chunk
+                .generation
+                .as_mut()
+                .unwrap()
+                .post_processing
+                .push(mark);
+        }
+        world.finish_generated_shapes(at);
+        let chunk = &world.chunks[&at];
+        assert_eq!(
+            chunk.block(11, -55, 10),
+            block::WATER.with(LEVEL, 8).unwrap()
+        );
+        assert_eq!(
+            chunk.block(14, -55, 10),
+            block::LAVA.with(LEVEL, 7).unwrap()
+        );
+    });
+}
+
 fn state(text: &str) -> BlockState {
     let (name, properties) = text.split_once('[').unwrap_or((text, ""));
     let mut state = BlockId::from_name(name).unwrap().default_state();
