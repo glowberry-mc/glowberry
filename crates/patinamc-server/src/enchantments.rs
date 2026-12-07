@@ -5,7 +5,7 @@ use patinamc_data::{
     enchantments::{Action, Condition, Operation, Target, ValueKind, definition},
     tag,
 };
-use patinamc_protocol::item::{Component, ComponentType, Enchantment, ItemStack};
+use patinamc_protocol::item::{Component, ComponentType, ComponentValue, Enchantment, ItemStack};
 use smallvec::SmallVec;
 
 use crate::rng::Rng;
@@ -39,6 +39,10 @@ pub fn with_list(stack: &ItemStack, stored: bool, values: &[Enchantment]) -> Ite
     stack.with_component(kind, Some(Component::Enchantments(values.into())))
 }
 
+pub fn component<'a>(stack: &'a ItemStack, name: &str) -> Option<Option<&'a Component>> {
+    stack.patch()?.get(ComponentType::from_name(name)?)
+}
+
 pub fn enchantability(stack: &ItemStack) -> i32 {
     stack
         .integer_component(
@@ -46,6 +50,18 @@ pub fn enchantability(stack: &ItemStack) -> i32 {
             Some(patinamc_data::enchantments::enchantability(stack.item())),
         )
         .unwrap_or_default()
+}
+
+pub fn repairable(stack: &ItemStack, material: ItemId) -> bool {
+    match component(stack, "minecraft:repairable") {
+            tag("minecraft:item", tag_id)
+                .is_some_and(|ids| ids.binary_search(&u32::from(material.0)).is_ok())
+        }
+            .iter()
+            .any(|item| matches!(item, ComponentValue::VarInt(id) if *id == i32::from(material.0))),
+        None => patinamc_data::enchantments::repair_materials(stack.item()).contains_item(material),
+        _ => false,
+    }
 }
 
 pub fn effects(

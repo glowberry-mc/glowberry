@@ -16,7 +16,7 @@ use bytes::Bytes;
 use patinamc_anvil::PlayerData;
 use patinamc_data::WORLD_VERSION;
 use patinamc_data::{
-    Aabb, SoundEventId, StaticRegistry, SyncedRegistry,
+    Aabb, BlockState, SoundEventId, StaticRegistry, SyncedRegistry,
     property::{Direction, OPEN},
 };
 use patinamc_protocol::{
@@ -41,7 +41,10 @@ use crate::{
     Shared,
     block::{self, Actor, BlockWorld, Changes, Effect, Rules, UseResult, flags},
     block_entity::{BlockEntityData, StorageBlockEntity, StorageKind, furnace::FurnaceKind},
-    container::{OpenContainer, container_sound_pos, is_chest_blocked_by, resolve_chest_pair},
+    container::{
+        ContainerKind, OpenContainer, StationKind, WorkstationUse, container_sound_pos,
+        is_chest_blocked_by, resolve_chest_pair,
+    },
     entity::Entities,
     experience::Experience,
     inventory::Inventory,
@@ -904,18 +907,95 @@ impl Game {
         );
     }
 
+    fn rename_item(&mut self, index: usize, name: &str) {
+        let player = &mut self.players[index];
+        let Some(container) = &mut player.open_container else {
+            return;
+        };
+        if player.vitals.is_dead()
+            || player.game_mode == GameMode::Spectator
+            || !container.still_valid(player.position, |pos| self.world.block(pos))
+            || !container.rename(name, player.inventory.creative())
+        {
+            return;
+        }
+        let mut send = Player::sink(&player.out);
+        container.send_changes(&player.inventory, &self.world, &mut send);
+        container.update_enchanting(
+            player.enchantment_seed,
+            |pos| self.world.block(pos),
+            false,
+            &mut send,
+        );
+    }
+
+    fn finish_workstation(&mut self, index: usize, used: WorkstationUse) {
+        let (pos, event) = match used {
+            WorkstationUse::Anvil { price, pos } => {
+                let player = &mut self.players[index];
+                if price != 0 {
+                    player.experience.spend_levels(price);
+                    player.send(&player.experience.packet());
+                }
+                let mut event = 1030;
+                if !player.inventory.creative() && self.rng.next_f32() < 0.12 {
+                    let state = self.world.block(pos);
+                    let next = match state.block().name() {
+                        "minecraft:anvil" => Some("minecraft:chipped_anvil"),
+                        "minecraft:chipped_anvil" => Some("minecraft:damaged_anvil"),
+                        _ => None,
+                    };
+                    let facing = state.get_str("facing").unwrap_or("north");
+                    let result = next
+                        .and_then(patinamc_data::BlockId::from_name)
+                        .and_then(|block| block.default_state().with_str("facing", facing))
+                        .unwrap_or(BlockState::AIR);
+                    let mut level =
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    level.set_block(pos, result, flags::DEFAULT);
+                    let effects = level.effects;
+                    self.apply_effects(effects);
+                    if result == BlockState::AIR {
+                        event = 1029;
+                    }
+                }
+                (pos, event)
+            }
+            WorkstationUse::Grindstone { experience, pos } => {
+                if experience > 0 {
+                    let half = (experience + 1) / 2;
+                    let amount = half + self.rng.below(half as u32) as i32;
+                    self.spawn_experience(
+                        [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5),
+                        amount,
+                    );
+                }
+                (pos, 1042)
+            }
+        };
+        self.apply_effects([Effect::Event {
+            except: None,
+            event: patinamc_protocol::packets::block::LevelEvent {
+                event,
+                pos,
+                data: 0,
+                global: false,
+            },
+        }]);
+    }
+
     /// Opens a container screen for player `index` at block `pos`, closing any
     /// screen they already have open.
     pub(super) fn open_menu(&mut self, index: usize, pos: BlockPos) {
         let state = self.world.block(pos);
         let name = state.block().name();
-        if name == "minecraft:enchanting_table" {
+        if let Some(kind) = StationKind::at(name) {
             self.close_open_container(index, false);
             let player = &mut self.players[index];
             player.next_container_id = player.next_container_id % 100 + 1;
-            player.open_container = Some(OpenContainer::open_enchanting(
+            player.open_container = Some(OpenContainer::open_workstation(
                 player.next_container_id,
-                pos,
+                (pos, kind),
                 &player.inventory,
                 &self.world,
                 player.enchantment_seed,
@@ -1384,6 +1464,9 @@ impl Game {
                 }
                 self.throw_from_inventory(index);
             }
+            play::Serverbound::RenameItem(name) => {
+                self.rename_item(index, &name);
+            }
             play::Serverbound::ContainerButtonClick {
                 container_id,
                 button,
@@ -1391,27 +1474,49 @@ impl Game {
                 self.enchant_item(index, container_id, button);
             }
             play::Serverbound::ContainerClick(click) => {
-                let Player {
-                    inventory,
-                    open_container,
-                    out,
-                    ..
-                } = player;
-                let (handled, furnace_output) = if let Some(container) = open_container.as_mut()
+                let (handled, furnace_output, workstation_use) = if let Some(container) =
+                    player.open_container.as_mut()
                     && click.container_id == container.id()
                 {
-                    container.click(inventory, &mut self.world, &click, &mut Player::sink(out))
+                    if let ContainerKind::Workstation(station) = &mut container.kind {
+                        station.available_levels = player.experience.level;
+                    }
+                    let eligible = !matches!(container.kind, ContainerKind::Workstation(_))
+                        || !player.vitals.is_dead()
+                            && player.game_mode != GameMode::Spectator
+                            && container.still_valid(player.position, |pos| self.world.block(pos));
+                    if eligible {
+                        let (handled, furnace) = container.click(
+                            &mut player.inventory,
+                            &mut self.world,
+                            &click,
+                            &mut Player::sink(&player.out),
+                        );
+                        if handled {
+                            container.update_enchanting(
+                                player.enchantment_seed,
+                                |pos| self.world.block(pos),
+                                false,
+                                &mut Player::sink(&player.out),
+                            );
+                        }
+                        let used = match &mut container.kind {
+                            ContainerKind::Workstation(station) => station.used.take(),
+                            _ => None,
+                        };
+                        (handled, furnace, used)
+                    } else {
+                        (false, None, None)
+                    }
                 } else {
-                    (inventory.click(&click, &mut Player::sink(out)), None)
+                    (
+                        player
+                            .inventory
+                            .click(&click, &mut Player::sink(&player.out)),
+                        None,
+                        None,
+                    )
                 };
-                if handled && let Some(container) = open_container.as_mut() {
-                    container.update_enchanting(
-                        player.enchantment_seed,
-                        |pos| self.world.block(pos),
-                        false,
-                        &mut Player::sink(out),
-                    );
-                }
                 if !handled {
                     debug!(
                         slot = click.slot,
@@ -1422,6 +1527,9 @@ impl Game {
                 if let Some(pos) = furnace_output {
                     self.award_smelted(index, pos);
                     self.award_furnace_output(index, pos);
+                }
+                if let Some(used) = workstation_use {
+                    self.finish_workstation(index, used);
                 }
                 self.throw_from_inventory(index);
             }

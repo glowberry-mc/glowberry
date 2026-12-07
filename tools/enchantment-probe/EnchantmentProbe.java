@@ -1,0 +1,172 @@
+import com.mojang.authlib.GameProfile;
+import java.io.PrintWriter;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.world.damagesource.CombatRules;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AnvilMenu;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.inventory.EnchantmentMenu;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.LevelStorageSource;
+
+/** Records results from vanilla menus and combat rules without a network listener. */
+public final class EnchantmentProbe {
+    public static void main(String[] args) {
+        try {
+            SharedConstants.tryDetectVersion();
+            Bootstrap.bootStrap();
+            var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("enchantments");
+            var packs = ServerPacksSource.createPackRepository(storage);
+            var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
+            var initialise = GameTestServer.class.getDeclaredMethod("initServer");
+            initialise.setAccessible(true);
+            initialise.invoke(server);
+            var world = server.overworld();
+            var profile = new GameProfile(new UUID(0, 1), "EnchantProbe");
+            var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+            player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND), player,
+                CommonListenerCookie.createInitial(profile, false));
+            player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            try (var out = new PrintWriter("vanilla.tsv")) {
+                offers(out, world, player);
+                anvil(out, player, world);
+                combat(out, world, player);
+            }
+            server.close();
+        } catch (Exception failure) {
+            failure.printStackTrace();
+            System.exit(1);
+        }
+        System.exit(0);
+    }
+
+    private static void offers(PrintWriter out, ServerLevel world, ServerPlayer player) throws Exception {
+        var centre = world.getRespawnData().pos().atY(120);
+        var offsets = net.minecraft.world.level.block.EnchantingTableBlock.BOOKSHELF_OFFSETS;
+        var access = ContainerLevelAccess.create(world, centre);
+        var seedField = Player.class.getDeclaredField("enchantmentSeed");
+        seedField.setAccessible(true);
+        var registry = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        for (int shelves : new int[]{0, 4, 15, 22}) {
+            for (int i = 0; i < offsets.size(); i++) {
+                world.setBlockAndUpdate(centre.offset(offsets.get(i)), (i < shelves ? Blocks.BOOKSHELF : Blocks.AIR).defaultBlockState());
+            }
+            for (int seed : new int[]{1, 42, -918273, Integer.MAX_VALUE}) {
+                for (var item : Arrays.asList(Items.BOOK, Items.DIAMOND_PICKAXE, Items.GOLDEN_SWORD, Items.BOW, Items.IRON_BOOTS)) {
+                    for (int row = 0; row < 3; row++) {
+                        seedField.setInt(player, seed);
+                        player.experienceLevel = 100;
+                        var menu = new EnchantmentMenu(1, player.getInventory(), access);
+                        menu.getSlot(0).set(new ItemStack(item));
+                        menu.getSlot(1).set(new ItemStack(Items.LAPIS_LAZULI, 3));
+                        int cost = menu.costs[row];
+                        int clue = menu.enchantClue[row];
+                        String name = clue < 0 ? "-" : registry.get(clue).orElseThrow().key().identifier().toString();
+                        int level = menu.levelClue[row];
+                        menu.clickMenuButton(player, row);
+                        out.printf("offer\t%d\t%d\t%s\t%d\t%d\t%s\t%d\t%s%n", seed, shelves, BuiltInRegistries.ITEM.getKey(item),
+                            row, cost, name, level, list(menu.getSlot(0).getItem()));
+                    }
+                }
+            }
+        }
+    }
+
+    private static void anvil(PrintWriter out, ServerPlayer player, ServerLevel world) {
+        var materials = new ItemStack(Items.IRON_INGOT, 3);
+        var worn = new ItemStack(Items.IRON_PICKAXE);
+        worn.setDamageValue(200);
+        anvilCase(out, player, "material", worn, materials, "");
+        anvilCase(out, player, "material_rename", worn, materials, "Probe Pick");
+        var same = new ItemStack(Items.IRON_PICKAXE);
+        same.setDamageValue(220);
+        anvilCase(out, player, "combine", worn, same, "");
+        var first = enchanted(world, Items.ENCHANTED_BOOK, Enchantments.EFFICIENCY, 2);
+        var second = enchanted(world, Items.ENCHANTED_BOOK, Enchantments.EFFICIENCY, 2);
+        anvilCase(out, player, "books", first, second, "");
+        anvilCase(out, player, "apply_book", worn, first, "");
+        var silk = enchanted(world, Items.IRON_PICKAXE, Enchantments.SILK_TOUCH, 1);
+        var fortune = enchanted(world, Items.ENCHANTED_BOOK, Enchantments.FORTUNE, 3);
+        anvilCase(out, player, "incompatible", silk, fortune, "");
+        worn.set(DataComponents.REPAIR_COST, 39);
+        anvilCase(out, player, "only_rename", worn, ItemStack.EMPTY, "Probe Pick");
+        anvilCase(out, player, "too_expensive", worn, materials, "");
+    }
+
+    private static void anvilCase(PrintWriter out, ServerPlayer player, String name, ItemStack first, ItemStack second, String rename) {
+        var menu = new AnvilMenu(2, player.getInventory(), ContainerLevelAccess.NULL);
+        menu.getSlot(0).set(first.copy());
+        menu.getSlot(1).set(second.copy());
+        menu.setItemName(rename);
+        var result = menu.getSlot(2).getItem();
+        out.printf("anvil\t%s\t%d\t%s\t%d\t%d\t%s\t%s%n", name, menu.getCost(),
+            result.isEmpty() ? "-" : BuiltInRegistries.ITEM.getKey(result.getItem()), result.getDamageValue(),
+            result.getOrDefault(DataComponents.REPAIR_COST, 0), list(result), result.has(DataComponents.CUSTOM_NAME));
+    }
+
+    private static void combat(PrintWriter out, ServerLevel world, ServerPlayer player) {
+        var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        for (var enchant : Arrays.asList(Enchantments.SHARPNESS, Enchantments.SMITE, Enchantments.BANE_OF_ARTHROPODS)) {
+            for (var victim : Arrays.asList(pig, zombie)) {
+                var sword = enchanted(world, Items.IRON_SWORD, enchant, 3);
+                var source = world.damageSources().playerAttack(player);
+                float damage = EnchantmentHelper.modifyDamage(world, sword, victim, source, 6.0f);
+                out.printf("attack\t%s\t%s\t%.6f%n", enchant.identifier(), BuiltInRegistries.ENTITY_TYPE.getKey(victim.getType()), damage);
+            }
+        }
+        for (var enchant : Arrays.asList(Enchantments.PROTECTION, Enchantments.FEATHER_FALLING, Enchantments.FIRE_PROTECTION,
+                Enchantments.BLAST_PROTECTION, Enchantments.PROJECTILE_PROTECTION)) {
+            var boots = enchanted(world, Items.DIAMOND_BOOTS, enchant, 4);
+            zombie.setItemSlot(EquipmentSlot.FEET, boots);
+            for (var source : Arrays.asList(world.damageSources().fall(), world.damageSources().onFire(),
+                    world.damageSources().arrow(null, player), world.damageSources().explosion(null, null), world.damageSources().playerAttack(player))) {
+                float protection = EnchantmentHelper.getDamageProtection(world, zombie, source);
+                float damage = source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_ARMOR) ? 10.0f
+                    : CombatRules.getDamageAfterAbsorb(zombie, 10.0f, source, 5.0f, 2.0f);
+                out.printf("armour\t%s\t%s\t%.6f\t%.6f%n", enchant.identifier(),
+                    source.typeHolder().unwrapKey().orElseThrow().identifier(), protection, CombatRules.getDamageAfterMagicAbsorb(damage, protection));
+            }
+        }
+    }
+
+    private static ItemStack enchanted(ServerLevel world, net.minecraft.world.item.Item item,
+            ResourceKey<net.minecraft.world.item.enchantment.Enchantment> enchant, int level) {
+        var stack = new ItemStack(item);
+        stack.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(enchant), level);
+        return stack;
+    }
+
+    private static String list(ItemStack stack) {
+        return EnchantmentHelper.getEnchantmentsForCrafting(stack).entrySet().stream()
+            .map(entry -> entry.getKey().unwrapKey().orElseThrow().identifier() + "=" + entry.getIntValue())
+            .sorted().collect(Collectors.joining(","));
+    }
+}

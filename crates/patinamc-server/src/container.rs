@@ -42,9 +42,11 @@ const FURNACE_HOTBAR: Range<usize> = 30..39;
 
 mod enchanting;
 mod furnace_slots;
+mod repair;
 mod workstation;
 use furnace_slots::FurnaceView;
 use workstation::Workstation;
+pub use workstation::{StationKind, Used as WorkstationUse};
 
 /// Read/write access to container block entities, implemented by `World` and by
 /// in-memory maps in unit tests.
@@ -114,23 +116,28 @@ pub struct OpenContainer {
 }
 
 impl OpenContainer {
-    pub fn open_enchanting(
+    pub fn open_workstation(
         id: i32,
-        pos: BlockPos,
+        station: (BlockPos, StationKind),
         inventory: &Inventory,
         world: &World,
         seed: i32,
         send: &mut impl FnMut(Bytes),
     ) -> Self {
+        let (pos, kind) = station;
+        let (menu, title) = kind.menu();
         send(encode(&OpenScreen {
             container_id: id,
-            menu_type: menu_type_id("minecraft:enchantment"),
-            title: &Text::translate("container.enchant", []),
+            menu_type: menu_type_id(menu),
+            title: &Text::translate(title, []),
         }));
         let mut screen = Self {
-            sync: MenuSync::new(id, vec![Known::Stack(ItemStack::EMPTY); 38]),
+            sync: MenuSync::new(
+                id,
+                vec![Known::Stack(ItemStack::EMPTY); kind.player_start() + PLAYER_SLOTS],
+            ),
             carried: ItemStack::EMPTY,
-            kind: ContainerKind::Workstation(Box::new(Workstation::enchanting(pos))),
+            kind: ContainerKind::Workstation(Box::new(Workstation::new(pos, kind))),
         };
         screen.send_all(inventory, world, send);
         screen.update_enchanting(seed, |pos| world.block(pos), true, send);
@@ -545,7 +552,7 @@ impl OpenContainer {
         match &self.kind {
             ContainerKind::Workstation(station) => {
                 within_reach(player_pos, station.pos)
-                    && block_at(station.pos).block().name() == "minecraft:enchanting_table"
+                    && StationKind::at(block_at(station.pos).block().name()) == Some(station.kind)
             }
             ContainerKind::Furnace { pos, kind, .. } => {
                 block_at(*pos).block().name() == kind.id() && within_reach(player_pos, *pos)
@@ -1257,3 +1264,6 @@ mod tests {
         assert!(!is_chest_blocked_by(chest_id.default_state()));
     }
 }
+
+#[cfg(test)]
+mod enchantment_probe;

@@ -48,6 +48,7 @@ pub enum Serverbound {
         button: i32,
     },
     ContainerClose(i32),
+    RenameItem(String),
     /// The client changed its selected hotbar slot.
     SetCarriedItem(i16),
     PlayerAction(PlayerAction),
@@ -150,6 +151,7 @@ impl Serverbound {
                 container_id: r.varint()?,
                 button: r.varint()?,
             },
+            serverbound::RENAME_ITEM => Self::RenameItem(r.string(32767)?.to_owned()),
             serverbound::CONTAINER_CLICK => Self::ContainerClick(ContainerClick::read(&mut r)?),
             serverbound::CONTAINER_CLOSE => Self::ContainerClose(ContainerClose::read(&mut r)?.0),
             serverbound::SET_CARRIED_ITEM => Self::SetCarriedItem(r.u16()? as i16),
