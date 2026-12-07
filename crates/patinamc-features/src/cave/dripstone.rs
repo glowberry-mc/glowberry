@@ -370,6 +370,12 @@ impl Large {
         ) else {
             return false;
         };
+        if [top, bottom].into_iter().any(|at| {
+            let state = get(level, at);
+            !self.replaceable.contains(state) && state.block() != DRIPSTONE_BLOCK.block()
+        }) {
+            return false;
+        }
         let gap = top[1] - bottom[1] - 1;
         if gap < 4 {
             return false;
@@ -405,8 +411,8 @@ impl Large {
             wind.dx = -f64::from(speed * crate::trig::sin(angle));
             wind.dz = f64::from(speed * crate::trig::cos(angle));
         }
-        let upper = upper.anchor_in(level, &self.replaceable, wind);
-        let lower = lower.anchor_in(level, &self.replaceable, wind);
+        let upper = upper.anchor_in(level, wind);
+        let lower = lower.anchor_in(level, wind);
         for formation in [upper, lower].into_iter().flatten() {
             formation.place(level, random, wind);
         }
@@ -462,7 +468,7 @@ impl Formation {
                 let centre = wind.at(candidate);
                 let support = |pos| {
                     let state = get(level, pos);
-                    replaceable.contains(state) || state.block() == DRIPSTONE_BLOCK.block()
+                    !hollow(state) && state.block() != LAVA.block()
                 };
                 if !support(centre) {
                     continue;
