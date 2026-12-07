@@ -116,6 +116,11 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   order its threads finish, so two vanilla runs of one seed disagree in
   dense forests: on seed 42, only 62% of dark oak leaves match between two
   runs.
+- **Glow lichen at corners.** Initial attachment shuffles the permitted
+  directions with walls in north, east, south, west order. Spreading
+  shuffles all six directions in enum order instead. On a synthetic
+  corner with several suitable walls, seed 2 attaches to the south wall
+  first, then adds the west face at the same position.
 - **Sugar cane.** A stalk can grow on another stalk or on a substrate in
   `supports_sugar_cane` with water or frosted ice beside that substrate.
   The placed patch has a separate fluid filter, so frosted ice alone is

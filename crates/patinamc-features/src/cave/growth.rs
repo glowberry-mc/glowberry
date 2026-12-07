@@ -43,7 +43,12 @@ impl Multiface {
     ) -> ([Direction; 6], usize) {
         let mut directions = [Direction::Down; 6];
         let mut len = 0;
-        for (direction, allowed) in Direction::ALL.into_iter().zip(self.allowed) {
+        // Attachment shuffles walls clockwise. Spreading uses the direction enum order.
+        let attachment_order = [Direction::Down, Direction::Up]
+            .into_iter()
+            .chain(Direction::HORIZONTAL);
+        for direction in attachment_order {
+            let allowed = self.allowed[direction as usize];
             if allowed && Some(direction) != exclude {
                 directions[len] = direction;
                 len += 1;

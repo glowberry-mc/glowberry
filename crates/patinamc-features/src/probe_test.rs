@@ -353,6 +353,29 @@ fn placed_blocks(
 
 const FOREST_FLOOR: &str = "bedrock,stone*124,dirt*3,grass_block";
 
+#[test]
+fn glow_lichen_shuffles_wall_attachments_clockwise() {
+    // The placement probe leaves one lichen attached to the south and west
+    // walls, after trying the available walls in its shuffled order.
+    let terrain = "air*70 / -3..-1 -3..3 : stone*82 / 2..3 -3..3 : tuff*82 \
+                   / 0..1 -3..-1 : deepslate*82 / 0..1 1..3 : calcite*82";
+    assert_eq!(
+        placed_blocks(
+            terrain,
+            "minecraft:glow_lichen",
+            2,
+            [0, 9, 0],
+            "minecraft:glow_lichen"
+        ),
+        vec![(
+            [0, 9, 0],
+            "minecraft:glow_lichen[south=true,west=true]"
+                .parse()
+                .unwrap()
+        )]
+    );
+}
+
 /// Vanilla's fallen poplar for seed 2 lies along x from 90 to 93. Its logs
 /// try north then south without drawing a starting side, and the log at 92
 /// loses its south side to the mushroom beside it.
