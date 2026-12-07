@@ -5,7 +5,7 @@
 //! precision; the fractional position and everything after it are single
 //! precision, so each step rounds to `f32` exactly where vanilla's does.
 
-use crate::random::{Rng, Xoroshiro};
+use crate::random::{Legacy, Rng, Xoroshiro};
 
 /// The sixteen gradient directions, as `(x, y, z)` signs. The last four
 /// repeat earlier ones so a 4-bit hash picks one.
@@ -231,24 +231,38 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
     /// Builds the noise from `random`, the generator vanilla derives for the
     /// noise's name.
     pub fn new(random: &mut Xoroshiro, params: &NoiseParams) -> Self {
+        Self::build(params, || {
+            move |name: &str| Gradient::new(&mut positional.from_name(name))
+        })
+    }
+
+    /// Noise seeded independently of the world, as used by block state providers.
+    pub fn new_legacy(seed: i64, params: &NoiseParams) -> Self {
+        let mut random = Legacy::new(seed);
+        Self::build(params, || {
+            move |name: &str| Gradient::new(&mut positional.from_name(name))
+        })
+    }
+
+    fn build<G: FnMut(&str) -> Gradient>(
+        params: &NoiseParams,
+        mut seed_stack: impl FnMut() -> G,
+    ) -> Self {
         let amplitudes = octave_amplitudes(params);
-        let layers = |random: &mut Xoroshiro| {
+        let mut layers = || {
+            let mut gradient = seed_stack();
             params
                 .amplitude_modifiers
                 .iter()
                 .enumerate()
                 .filter(|&(_, &m)| m != 0.0)
-                .map(|(i, _)| {
+                .map(move |(i, _)| {
                     let octave = params.base_octave + i as i32;
-                    (
-                        i,
-                        Gradient::new(&mut positional.from_name(&format!("octave_{octave}"))),
-                    )
+                    (i, gradient(&format!("octave_{octave}")))
                 })
-                .collect::<Vec<_>>()
         };
-        let first = layers(random);
-        let second = layers(random);
+        let first: Vec<_> = layers().collect();
+        let second = layers();
         let octaves = first
             .into_iter()
             .zip(second)

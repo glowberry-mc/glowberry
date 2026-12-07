@@ -28,6 +28,7 @@ pub enum StateProvider {
         Box<[(BlockPredicate, StateProvider)]>,
         Option<Box<StateProvider>>,
     ),
+    Noise(Box<NoiseProvider>),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -83,6 +84,9 @@ impl StateProvider {
                 json.get("fallback")
                     .map(|f| Box::new(Self::parse(f, providers))),
             ),
+            "minecraft:noise" | "minecraft:noise_threshold" | "minecraft:dual_noise" => {
+                Self::Noise(Box::new(NoiseProvider::parse(json, kind)))
+            }
             other => Self::Unsupported(other.into()),
         }
     }
@@ -133,7 +137,129 @@ impl StateProvider {
                     None => fallback.as_ref()?.pick(level, random, pos),
                 }
             }
+            Self::Noise(provider) => Some(provider.pick(random, pos)),
             Self::Unsupported(_) => None,
         }
     }
+}
+
+/// Spatial choices seeded by the provider, independently of the world and feature.
+#[derive(Clone, Debug)]
+pub struct NoiseProvider {
+    noise: ScaledNoise,
+    choice: NoiseChoice,
+}
+
+#[derive(Clone, Debug)]
+struct ScaledNoise {
+    scale: f64,
+}
+
+impl ScaledNoise {
+    fn parse(seed: i64, noise: &Value, scale: &Value) -> Self {
+        Self {
+            scale: f64::from(scale.as_f64().expect("noise scale") as f32),
+        }
+    }
+
+    fn sample(&self, pos: [i32; 3]) -> f32 {
+        let [x, y, z] = pos.map(|coord| f64::from(coord) * self.scale);
+        self.noise.sample(x, y, z)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum NoiseChoice {
+    States(Box<[BlockState]>),
+    Threshold {
+        threshold: f32,
+        high_chance: f32,
+        default: BlockState,
+        low: Box<[BlockState]>,
+        high: Box<[BlockState]>,
+    },
+    Dual {
+        slow: ScaledNoise,
+        variety: [i32; 2],
+        states: Box<[BlockState]>,
+    },
+}
+
+impl NoiseProvider {
+    fn parse(json: &Value, kind: &str) -> Self {
+        let seed = json["seed"].as_i64().expect("noise seed");
+        let noise = ScaledNoise::parse(seed, &json["noise"], &json["scale"]);
+        let states = |key: &str| {
+            json[key]
+                .as_array()
+                .expect("noise provider states")
+                .iter()
+                .map(block::state)
+                .collect()
+        };
+        let choice = match kind {
+            "minecraft:noise_threshold" => NoiseChoice::Threshold {
+                threshold: json["threshold"].as_f64().expect("noise threshold") as f32,
+                high_chance: json["high_chance"].as_f64().expect("high chance") as f32,
+                default: block::state(&json["default_state"]),
+                low: states("low_states"),
+                high: states("high_states"),
+            },
+            "minecraft:dual_noise" => NoiseChoice::Dual {
+                slow: ScaledNoise::parse(seed, &json["slow_noise"], &json["slow_scale"]),
+                variety: [0, 1].map(|i| json["variety"][i].as_i64().expect("variety bound") as i32),
+                states: states("states"),
+            },
+            _ => NoiseChoice::States(states("states")),
+        };
+        Self { noise, choice }
+    }
+
+    fn pick(&self, random: &mut FeatureRandom, pos: [i32; 3]) -> BlockState {
+        let value = self.noise.sample(pos);
+        match &self.choice {
+            NoiseChoice::States(states) => states[noise_index(value, states.len())],
+            NoiseChoice::Threshold {
+                threshold,
+                high_chance,
+                default,
+                low,
+                high,
+            } => {
+                if value < *threshold {
+                    low[random.below(low.len() as i32) as usize]
+                } else if random.next_f32() < *high_chance {
+                    high[random.below(high.len() as i32) as usize]
+                } else {
+                    *default
+                }
+            }
+            NoiseChoice::Dual {
+                slow,
+                variety: [min, max],
+                states,
+            } => {
+                let count =
+                    *min + (noise_fraction(slow.sample(pos)) * (max + 1 - min) as f32) as i32;
+                let i = noise_index(value, count as usize) as i32;
+                // Each choice in the local palette is drawn from a different point
+                // on the slow noise. Only sample the one the fast noise picks.
+                let [x, y, z] = pos;
+                let choice = slow.sample([
+                    x.wrapping_add(i.wrapping_mul(54_545)),
+                    y,
+                    z.wrapping_add(i.wrapping_mul(34_234)),
+                ]);
+                states[noise_index(choice, states.len())]
+            }
+        }
+    }
+}
+
+fn noise_fraction(value: f32) -> f32 {
+    (value * 0.5 + 0.5).clamp(0.0, 1.0)
+}
+
+fn noise_index(value: f32, len: usize) -> usize {
+    ((noise_fraction(value) * len as f32) as usize).min(len - 1)
 }

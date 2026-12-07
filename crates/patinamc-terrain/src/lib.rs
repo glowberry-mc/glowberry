@@ -15,4 +15,5 @@ mod temperature;
 #[cfg(test)]
 mod test_util;
 
+pub use data::noise_params;
 pub use generator::{Carving, Chunk, Generator, Scratch, Section};
