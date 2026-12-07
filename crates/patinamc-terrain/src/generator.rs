@@ -620,11 +620,11 @@ impl Generator {
     /// What the material rules know of the column at `x`, `z`.
     fn column_info(&self, x: i32, z: i32, steep: bool, point: &Memo) -> Column {
         let noise = |id: u32| &self.graph.noises[id as usize];
+        // A depth between -1 and 0 is zero, which still allows badlands bands.
         let surface_depth =
             (f64::from(noise(self.surface_noise).sample(f64::from(x), 0.0, f64::from(z))) * 2.75
                 + 3.0
-                + self.random.at(x, 0, z).next_double() * 0.25)
-                .floor() as i32;
+                + self.random.at(x, 0, z).next_double() * 0.25) as i32;
         let preliminary =
             self.graph
                 .sample_with(self.router.chunk_surface, [x, 0, z], Mode::Point, point);
@@ -1048,6 +1048,17 @@ mod tests {
             })
             .collect();
         assert!(total == 0, "{total} wrong:\n{}", report.join("\n"));
+    }
+
+    #[test]
+    fn badlands_bands_at_zero_surface_depth() {
+        use patinamc_data::block::{BROWN_TERRACOTTA, STONE, YELLOW_TERRACOTTA};
+
+        // The terrain harness records surface depth zero at (725, -380).
+        let chunk = Generator::new(2024).generate(45, -24);
+        for (y, expected) in [(39, STONE), (40, BROWN_TERRACOTTA), (42, YELLOW_TERRACOTTA)] {
+            assert_eq!(chunk.block(5, y, 4), expected.0, "at y {y}");
+        }
     }
 
     #[test]
