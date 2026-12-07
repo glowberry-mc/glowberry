@@ -100,8 +100,9 @@ pub(crate) struct Connector {
 const FEATURE_CONNECTOR: Connector = Connector {
     position: [0; 3],
     front: Direction::Down,
-    up: Direction::North,
-    name: "minecraft:bottom",
+    up: Direction::South,
+    // Feature sockets have no name, so they can attach to any target.
+    name: "",
     target: "minecraft:empty",
     pool: "minecraft:empty",
     rollable: true,
@@ -877,7 +878,7 @@ impl<'a, T: Terrain> Join<'a, T> {
 
     fn accepts(&self, link: Connector) -> bool {
         self.socket.front == link.front.opposite()
-            && self.socket.target == link.name
+            && (link.name.is_empty() || self.socket.target == link.name)
             && (self.socket.rollable || self.socket.up == link.up)
     }
 

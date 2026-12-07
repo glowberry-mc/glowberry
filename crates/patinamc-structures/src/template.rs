@@ -235,7 +235,8 @@ fn holds_loot(state: BlockState) -> bool {
             | "minecraft:dispenser"
             | "minecraft:dropper"
             | "minecraft:hopper"
-    ) || name.ends_with("shulker_box")
+    ) || name.ends_with("copper_chest")
+        || name.ends_with("shulker_box")
 }
 
 /// A state holding water, if it can. A double slab has the property and
@@ -600,7 +601,7 @@ mod tests {
     #[test]
     fn baked_templates_stay_small() {
         let slice = |len: usize, item: usize| len * item;
-        let (base, jigsaw) = TEMPLATES
+        let [base, jigsaw, mansion] = TEMPLATES
             .iter()
             .map(|(name, template)| {
                 let palettes: usize = template
@@ -625,21 +626,26 @@ mod tests {
                     + data
                     + entities
                     + size_of_val(template.connectors);
-                let jigsaw = name.starts_with("minecraft:village/")
-                    || name.starts_with("minecraft:pillager_outpost/")
-                    || name.starts_with("minecraft:trail_ruins/")
-                    || name.starts_with("minecraft:ancient_city/")
-                    || name.starts_with("minecraft:trial_chambers/");
-                (jigsaw, bytes)
+                let folder = name.split_once('/').map(|(folder, _)| folder);
+                let group = match folder {
+                    Some(
+                        "minecraft:abandoned_camp"
+                        | "minecraft:village"
+                        | "minecraft:pillager_outpost"
+                        | "minecraft:trail_ruins"
+                        | "minecraft:ancient_city"
+                        | "minecraft:trial_chambers",
+                    ) => 1,
+                    Some("minecraft:woodland_mansion") => 2,
+                    _ => 0,
+                };
+                (group, bytes)
             })
-            .fold((0, 0), |(base, jigsaw), (pooled, size)| {
-                if pooled {
-                    (base, jigsaw + size)
-                } else {
-                    (base + size, jigsaw)
-                }
+            .fold([0; 3], |mut totals, (group, size)| {
+                totals[group] += size;
+                totals
             });
-        eprintln!("{base} bytes baked for the original structures, {jigsaw} for jigsaw templates");
+        eprintln!("Baked template bytes: {base} original, {jigsaw} jigsaw, {mansion} mansion");
         assert!(base < 320 * 1024, "{base} bytes of templates");
     }
 }

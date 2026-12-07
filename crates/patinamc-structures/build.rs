@@ -30,7 +30,8 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 10] = [
+const TEMPLATE_DIRS: [(&str, Baked); 11] = [
+    ("abandoned_camp", Baked::Solid),
     ("ancient_city", Baked::Whole),
     ("igloo", Baked::Whole),
     ("pillager_outpost", Baked::Solid),
@@ -200,6 +201,7 @@ fn kind(id: &str, json: &Value) -> String {
         ),
         "minecraft:jigsaw"
             if id.starts_with("minecraft:village_")
+                || id.starts_with("minecraft:abandoned_camp_")
                 || matches!(
                     id,
                     "minecraft:pillager_outpost"

@@ -403,6 +403,7 @@ portal carves out of the rock, come to about 276 KB. The 483 village,
 11 outpost, 84 trail ruin, 58 ancient city and 191 trial chamber templates
 also keep their connectors. Villages and outposts leave empty air out of
 their tables. Mansions keep air in their 73 templates to clear the rooms.
+Abandoned camps bake 297 templates, leaving air out as villages do.
 The pool entries and their processors live in rodata. Generation keeps
 temporary space for the layout, nearby density adjustments and the trail
 ruins' archaeology shuffle.

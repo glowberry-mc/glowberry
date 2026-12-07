@@ -84,6 +84,8 @@ the prefix. The `monument` group covers all four facings, dry ground
 protruding through a frozen sea and a peaceful run without elder guardians.
 The `mansion` group covers mirrored rooms, stepped foundations, loot and
 mob markers, and a peaceful run.
+The `camp_` group places each of the 18 abandoned camp variants on stepped
+ground.
 
 ## What the fake level leaves out
 

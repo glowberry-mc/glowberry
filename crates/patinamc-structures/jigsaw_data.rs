@@ -70,6 +70,7 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
     let root = worldgen.join("template_pool");
     let mut pools = BTreeMap::new();
     for name in [
+        "abandoned_camp",
         "village",
         "pillager_outpost",
         "trail_ruins",

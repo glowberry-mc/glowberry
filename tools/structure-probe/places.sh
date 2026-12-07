@@ -311,4 +311,10 @@ place mansion_stepped minecraft:mansion 2 \
 place mansion_mirrors minecraft:mansion 5 "$flat" minecraft:dark_forest
 PROBE_BRIGHTNESS=15 place mansion_mushrooms minecraft:mansion 6 "$flat" minecraft:dark_forest
 PROBE_DIFFICULTY=peaceful place mansion_peaceful minecraft:mansion 3 "$flat" minecraft:dark_forest
+
+for biome in bamboo_jungle birch_forest cherry_grove dappled_forest flower_forest forest meadow \
+    old_growth_birch_forest old_growth_pine_taiga old_growth_spruce_taiga pale_garden savanna \
+    snowy_taiga sparse_jungle swamp taiga windswept_forest wooded_badlands; do
+    place "camp_$biome" "minecraft:abandoned_camp_$biome" 1 "$hilly" "minecraft:$biome"
+done
 wait

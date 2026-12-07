@@ -24,7 +24,8 @@ with, and the blocks, block entities and entities those pieces place.
 | Mineshafts, including badlands | yes | yes, with rails, timber supports, hanging chains, cave spider spawners and seeded chest minecarts |
 | Ocean monuments | yes | yes, with terraced walls, flooded rooms, wet sponges, the gold vault and elder guardians |
 | Woodland mansions | yes | yes, with corridors, hidden rooms, foundations, loot chests, vindicators, evokers and groups of allays |
-| Everything else | no | no |
+| Abandoned camps, all 18 biome variants | yes | yes, with their tents, campsites, seeded loot and vegetation |
+| Structures outside the overworld | no | no |
 
 A structure whose blocks aren't placed never starts in a world
 (`Structures::overworld`). Vanilla takes a saved start as built, so a start
@@ -92,6 +93,8 @@ all the same, for checking them against vanilla.
   the blocks alongside it during placement. Trial chambers sample their
   depth and choose their mob pools from the world seed and start position.
   Their templates drain the water they replace.
+  Abandoned camps pick biome-specific tents, campsites and vegetation from
+  the same pools, with foundations that blend into the surface.
 - **Strongholds start in rings.** They search a square around each position
   for preferred biomes, and no search runs until generation approaches it.
   A stronghold retries its layout until it has a portal room. Its rooms
