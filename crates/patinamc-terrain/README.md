@@ -51,14 +51,23 @@ Nothing is kept between chunks. A chunk's working memory is about 100 KiB
 returns, and it is all freed when the chunk is done. The crate this replaced
 kept a 3.1 MiB scratch per worker thread.
 
-On one core of an i7-6700K, the server's terrain job (this crate plus
-carvers) takes about 15.9 ms a chunk around the origin of seed 42, against
-13.2 ms for the crate it replaced: about 20% slower, though both run about
-the same number of instructions. Noise is sampled one point at a time, so
-vectorising it is the obvious next step.
+The server's terrain job includes carvers and conversion to the server's
+chunk storage. Each run covered 81 chunks on one core of an i7-6700K under
+shared load. CPU times are medians of five paired runs per area, with the
+build order reversed in successive pairs. Callgrind counted instructions
+over the same chunks.
+
+| Area | CPU ms/chunk before and after | Million instructions/chunk before and after |
+|---|---:|---:|
+| Seed 42, near spawn | 35.85 → 31.20 | 168.17 → 156.72 |
+| Seed 12345, around chunk (62500, -62500) | 37.70 → 31.79 | 170.38 → 159.31 |
 
 What keeps it quick without changing a single value:
 
+- Normal and blended noise share a corner sampler that works out four
+  pairs of gradients together. The coefficients are stored as floats, the
+  lattice index and fraction come from one coordinate split, and small
+  coordinates skip periodic wrapping.
 - Values that only depend on x and z are remembered per column, and 3D
   `cache` nodes remember their last block, as a choice and its branch often
   ask for the same one.

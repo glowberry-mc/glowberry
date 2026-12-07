@@ -9,32 +9,24 @@ use crate::random::{Rng, Xoroshiro};
 
 /// The sixteen gradient directions, as `(x, y, z)` signs. The last four
 /// repeat earlier ones so a 4-bit hash picks one.
-const GRADIENTS: [[i8; 3]; 16] = [
-    [1, 1, 0],
-    [-1, 1, 0],
-    [1, -1, 0],
-    [-1, -1, 0],
-    [1, 0, 1],
-    [-1, 0, 1],
-    [1, 0, -1],
-    [-1, 0, -1],
-    [0, 1, 1],
-    [0, -1, 1],
-    [0, 1, -1],
-    [0, -1, -1],
-    [1, 1, 0],
-    [0, -1, 1],
-    [-1, 1, 0],
-    [0, -1, -1],
+const GRADIENTS: [[f32; 3]; 16] = [
+    [1.0, 1.0, 0.0],
+    [-1.0, 1.0, 0.0],
+    [1.0, -1.0, 0.0],
+    [-1.0, -1.0, 0.0],
+    [1.0, 0.0, 1.0],
+    [-1.0, 0.0, 1.0],
+    [1.0, 0.0, -1.0],
+    [-1.0, 0.0, -1.0],
+    [0.0, 1.0, 1.0],
+    [0.0, -1.0, 1.0],
+    [0.0, 1.0, -1.0],
+    [0.0, -1.0, -1.0],
+    [1.0, 1.0, 0.0],
+    [0.0, -1.0, 1.0],
+    [-1.0, 1.0, 0.0],
+    [0.0, -1.0, -1.0],
 ];
-
-/// The dot product of a gradient with an offset. The gradients are 0 or ±1,
-/// so this is at most two exact sign flips and one rounding addition.
-#[inline(always)]
-fn dot(hash: u8, x: f32, y: f32, z: f32) -> f32 {
-    let [gx, gy, gz] = GRADIENTS[usize::from(hash & 15)];
-    f32::from(gx) * x + f32::from(gy) * y + f32::from(gz) * z
-}
 
 /// `v.floor()` without the library call baseline x86-64 makes for it. Exact
 /// for anything within `i64`'s range, which every noise coordinate is.
@@ -45,6 +37,22 @@ pub(crate) fn floor(v: f64) -> f64 {
         truncated - 1.0
     } else {
         truncated
+    }
+}
+
+/// Split a coordinate into its lattice index and fraction.
+#[inline(always)]
+fn split_coordinate(v: f64) -> (i32, f64) {
+    if v.abs() < 1_073_741_824.0 {
+        // Around 3 × 2^51 consecutive doubles are one unit apart.
+        // The bias has zero low bits, so these bits encode the rounded integer.
+        const BIAS: f64 = (3_u64 << 51) as f64;
+        let nearest = (v + BIAS).to_bits() as i32;
+        let index = nearest - i32::from(f64::from(nearest) > v);
+        (index, v - f64::from(index))
+    } else {
+        let base = floor(v);
+        (base as i32, v - base)
     }
 }
 
@@ -86,12 +94,12 @@ impl Gradient {
     /// The noise at a point.
     pub fn sample(&self, x: f64, y: f64, z: f64) -> f32 {
         let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
-        let (fx, fy, fz) = (floor(x), floor(y), floor(z));
-        let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
-        self.sample_cell(
-            [ix, iy, iz],
-            [(x - fx) as f32, (y - fy) as f32, (z - fz) as f32],
-        )
+        let ((ix, tx), (iy, ty), (iz, tz)) = (
+            split_coordinate(x),
+            split_coordinate(y),
+            split_coordinate(z),
+        );
+        self.sample_cell([ix, iy, iz], tx as f32, ty as f32, tz as f32, ty as f32)
     }
 
     /// The noise with its y axis smeared: the gradients see y snapped down
@@ -99,9 +107,11 @@ impl Gradient {
     /// non-negative), while the fade still follows the true y.
     pub fn sample_smeared(&self, x: f64, y: f64, z: f64, y_step: f64, y_cap: f64) -> f32 {
         let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
-        let (fx, fy, fz) = (floor(x), floor(y), floor(z));
-        let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
-        let ty = y - fy;
+        let ((ix, tx), (iy, ty), (iz, tz)) = (
+            split_coordinate(x),
+            split_coordinate(y),
+            split_coordinate(z),
+        );
         let snap = if y_step == 0.0 {
             0.0
         } else {
@@ -112,22 +122,20 @@ impl Gradient {
             };
             floor(capped / y_step + 1.0e-7) * y_step
         };
-        self.sample_cell_fade(
+        self.sample_cell(
             [ix, iy, iz],
-            [(x - fx) as f32, (ty - snap) as f32, (z - fz) as f32],
+            tx as f32,
+            (ty - snap) as f32,
+            tz as f32,
             ty as f32,
         )
     }
 
-    /// The noise at an offset `t` within the lattice cell `cell`.
-    #[inline(always)]
-    fn sample_cell(&self, cell: [i32; 3], t: [f32; 3]) -> f32 {
-        self.sample_cell_fade(cell, t, t[1])
-    }
-
-    /// As `sample_cell`, fading along y by `fade_y` rather than `t`'s y.
-    #[inline(always)]
-    fn sample_cell_fade(&self, [ix, iy, iz]: [i32; 3], [x, y, z]: [f32; 3], fade_y: f32) -> f32 {
+    /// The noise within one cell, fading along y by the unsmeared fraction.
+    // Keeping one kernel gives the compiler the same four-lane loop for
+    // normal and blended noise.
+    #[inline(never)]
+    fn sample_cell(&self, [ix, iy, iz]: [i32; 3], x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
         let a = i32::from(self.hash(ix));
         let b = i32::from(self.hash(ix + 1));
         let aa = i32::from(self.hash(a + iy));
@@ -135,20 +143,22 @@ impl Gradient {
         let ba = i32::from(self.hash(b + iy));
         let bb = i32::from(self.hash(b + iy + 1));
         let (x1, y1, z1) = (x - 1.0, y - 1.0, z - 1.0);
-        let d000 = dot(self.hash(aa + iz), x, y, z);
-        let d100 = dot(self.hash(ba + iz), x1, y, z);
-        let d010 = dot(self.hash(ab + iz), x, y1, z);
-        let d110 = dot(self.hash(bb + iz), x1, y1, z);
-        let d001 = dot(self.hash(aa + iz + 1), x, y, z1);
-        let d101 = dot(self.hash(ba + iz + 1), x1, y, z1);
-        let d011 = dot(self.hash(ab + iz + 1), x, y1, z1);
-        let d111 = dot(self.hash(bb + iz + 1), x1, y1, z1);
-        let (u, v, w) = (fade(x), fade(fade_y), fade(z));
-        lerp(
-            w,
-            lerp(v, lerp(u, d000, d100), lerp(u, d010, d110)),
-            lerp(v, lerp(u, d001, d101), lerp(u, d011, d111)),
-        )
+        // Lanes are the four (y, z) pairs. Keep the dot product's addition
+        // order and interpolate along x before reducing along y and z.
+        let low = [aa + iz, ab + iz, aa + iz + 1, ab + iz + 1];
+        let high = [ba + iz, bb + iz, ba + iz + 1, bb + iz + 1];
+        let ys = [y, y1, y, y1];
+        let zs = [z, z, z1, z1];
+        let u = fade(x);
+        let d: [f32; 4] = std::array::from_fn(|i| {
+            let [lx, ly, lz] = GRADIENTS[usize::from(self.hash(low[i]) & 15)];
+            let [hx, hy, hz] = GRADIENTS[usize::from(self.hash(high[i]) & 15)];
+            let a = (lx * x + ly * ys[i]) + lz * zs[i];
+            let b = (hx * x1 + hy * ys[i]) + hz * zs[i];
+            lerp(u, a, b)
+        });
+        let v = fade(fade_y);
+        lerp(fade(z), lerp(v, d[0], d[1]), lerp(v, d[2], d[3]))
     }
 }
 
@@ -159,7 +169,12 @@ impl Gradient {
 #[inline(always)]
 pub fn wrap(v: f64) -> f64 {
     const PERIOD: f64 = 33_554_432.0;
-    v - floor(v / PERIOD + 0.5) * PERIOD
+    // In this interval the computed period count is exactly zero.
+    if v.abs() <= PERIOD / 4.0 {
+        v
+    } else {
+        v - floor(v / PERIOD + 0.5) * PERIOD
+    }
 }
 
 /// A noise's shape as the data pack gives it.
@@ -296,6 +311,30 @@ pub(crate) mod tests {
         let path = data_dir().join(format!("data/minecraft/worldgen/noise/{name}.json"));
         let text = std::fs::read_to_string(path).unwrap();
         crate::data::noise_params(&serde_json::from_str(&text).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn coordinate_split_preserves_floor_and_fraction() {
+        let limit = 1_073_741_824.0;
+        for v in [
+            -limit - 0.5,
+            -limit + 0.5,
+            -1.000_000_000_000_000_2,
+            -0.5,
+            -f64::EPSILON,
+            -0.0,
+            0.0,
+            f64::EPSILON,
+            0.5,
+            0.999_999_999_999_999_9,
+            limit - 0.5,
+            limit + 0.5,
+        ] {
+            let base = floor(v);
+            let (index, fraction) = split_coordinate(v);
+            assert_eq!(index, base as i32, "{v}");
+            assert_eq!(fraction.to_bits(), (v - base).to_bits(), "{v}");
+        }
     }
 
     #[test]
