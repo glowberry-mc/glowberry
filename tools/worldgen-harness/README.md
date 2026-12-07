@@ -11,8 +11,8 @@ tools/worldgen-harness/run.sh /tmp/worldgen-ref chunk 0 5 7
 PATINAMC_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p patinamc-terrain
 ```
 
-`run.sh` also takes `random`, `noise`, `temperature`, `density`, `volumes`
-and `chunks` to write one set of files. The terrain crate's README describes
+`run.sh` also takes `random`, `noise`, `temperature`, `density`, `volumes`,
+`chunks` and `carving` to write one set of files. The terrain crate's README describes
 each file.
 
 `Probe.java` answers one question per line on standard input, for working

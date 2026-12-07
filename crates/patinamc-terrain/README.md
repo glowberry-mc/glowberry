@@ -8,6 +8,14 @@ let chunk = generator.generate_with(&mut scratch, chunk_x, chunk_z);
 let state = chunk.block(x, y, z);
 ```
 
+Carvers work through `generate_carved`, which hands the finished chunk to a
+closure with a `Carving` handle: `opened` says what a carved-out block holds
+(what the aquifer puts where the density is zero, or `None` where it stays
+solid) and `top_material` what the material rules put on top of ground a
+carver exposed. `Chunk::set_block` keeps the chunk's heights current, since
+`top_material` judges slopes by them. `biome_cell` gives the quart cell a
+block takes its biome from.
+
 `Generator` is built once per world and shared between threads. A chunk
 comes back as 24 sections of block state ids and biome registry ids.
 `climate(x, y, z)` gives the six quantised climate values the spawn search
@@ -43,11 +51,13 @@ Nothing is kept between chunks. A chunk's working memory is about 100 KiB
 returns, and it is all freed when the chunk is done. The crate this replaced
 kept a 3.1 MiB scratch per worker thread.
 
-On one core of an i7-6700K it makes about 70 chunks a second near the origin
-of seed 42 and about 61 a second around chunk 300, 300 of another seed, level
-with the crate it replaced.
+On one core of an i7-6700K, the server's terrain job (this crate plus
+carvers) takes about 15.9 ms a chunk around the origin of seed 42, against
+13.2 ms for the crate it replaced: about 20% slower, though both run about
+the same number of instructions. Noise is sampled one point at a time, so
+vectorising it is the obvious next step.
 
-What makes it fast without changing a single value:
+What keeps it quick without changing a single value:
 
 - Values that only depend on x and z are remembered per column, and 3D
   `cache` nodes remember their last block, as a choice and its branch often
@@ -109,6 +119,7 @@ pass. `PATINAMC_REF_ONLY=<text>` limits the chunk tests to lines of
 | `density.txt` | the router's functions at single blocks | `points_match_vanilla` |
 | `volumes.txt`, `volume_*.bin` | the router's functions over whole chunks | `volumes_match_vanilla` |
 | `temperature.txt` | snow and iceberg melt answers at scattered blocks | `temperature_matches_vanilla` |
+| `carving.txt` | per chunk: the aquifer at density zero, columns dug down, then the top material near the surface | `carving_matches_vanilla` |
 | `chunks.txt`, `chunk_*.bin`, `biomes.txt` | per chunk: quart biomes, blocks after the fill, surface heights, blocks after the surface | `biomes_match_vanilla`, `fill_matches_vanilla`, `surface_matches_vanilla` |
 
 `all` writes 146 chunks over four seeds, including a negative one: fixed
