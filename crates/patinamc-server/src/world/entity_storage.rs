@@ -1,8 +1,8 @@
-//! The chunk IO thread's access to the overworld's separate entity regions.
+//! The chunk IO thread's access to its dimension's separate entity regions.
 
 use std::{path::Path, sync::Arc};
 
-use patinamc_anvil::{Compression, EntityChunk, RegionStorage, entities::overworld_folder};
+use patinamc_anvil::{Compression, EntityChunk, RegionStorage};
 use patinamc_data::{VERSION_NAME, WORLD_VERSION, spawns::Counts};
 use patinamc_nbt::Compound;
 use tracing::error;
@@ -31,9 +31,10 @@ pub struct EntityStorage {
 }
 
 impl EntityStorage {
-    pub fn new(world: &Path, mobs: Arc<MobRegistry>) -> Self {
+    /// Entity regions under a dimension's folder.
+    pub fn new(dimension: &Path, mobs: Arc<MobRegistry>) -> Self {
         Self {
-            regions: RegionStorage::new(overworld_folder(world), Compression::default(), 4),
+            regions: RegionStorage::new(dimension.join("entities"), Compression::default(), 4),
             mobs,
         }
     }

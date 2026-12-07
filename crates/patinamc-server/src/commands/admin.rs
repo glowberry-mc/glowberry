@@ -725,6 +725,7 @@ fn set_difficulty(game: &mut Game, source: usize, target: Difficulty) -> Result<
         ));
     }
     game.world.set_difficulty(target);
+    game.difficulty_changed();
     game.broadcast(&play::ChangeDifficulty {
         difficulty: target as u8,
         locked: game.world.difficulty_locked(),

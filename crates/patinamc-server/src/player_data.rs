@@ -15,9 +15,10 @@ use crate::{
     experience::Experience,
     inventory::{Inventory, OFF_HAND},
     vitals::Vitals,
+    world::Dimension,
 };
 
-/// The only dimension PatinaMC has so far.
+/// The dimension of the world spawn, and of players whose own is unknown.
 pub const OVERWORLD: &str = "minecraft:overworld";
 
 /// Keys of the saved `equipment` map and the window slots they fill.
@@ -44,6 +45,8 @@ pub struct Restored {
     /// `None` puts them at world spawn: nothing saved yet, or a position in
     /// a dimension PatinaMC doesn't have.
     pub position: Option<[f64; 3]>,
+    /// The dimension `position` is in.
+    pub dimension: Dimension,
     /// Yaw then pitch.
     pub rotation: [f32; 2],
     pub abilities: Abilities,
@@ -59,17 +62,20 @@ pub struct Restored {
 
 /// Reads what PatinaMC uses out of a player's file. `name` is for logs.
 pub fn restore(data: &PlayerData, name: &str) -> Restored {
-    let dimension = data.dimension().unwrap_or(OVERWORLD);
+    let saved = data.dimension().unwrap_or(OVERWORLD);
+    let dimension = Dimension::from_id(saved);
     let position = data
         .pos()
         .filter(|pos| pos.iter().all(|v| v.is_finite()))
-        .filter(|_| dimension == OVERWORLD);
+        .filter(|_| dimension.is_some());
     if data.pos().is_some() && position.is_none() {
         warn!(
             name,
-            dimension, "can't place a player saved in another dimension; using world spawn"
+            dimension = saved,
+            "can't place a player saved in another dimension; using world spawn"
         );
     }
+    let dimension = dimension.unwrap_or(Dimension::Overworld);
     let rotation = data
         .rotation()
         .filter(|r| r.iter().all(|v| v.is_finite()))
@@ -94,6 +100,7 @@ pub fn restore(data: &PlayerData, name: &str) -> Restored {
 
     Restored {
         position,
+        dimension,
         rotation,
         abilities: data.abilities(),
         game_mode: data.game_mode().and_then(GameMode::from_id),
@@ -110,6 +117,7 @@ pub fn restore(data: &PlayerData, name: &str) -> Restored {
 
 /// The player's current state, to write into their file.
 pub struct Current<'a> {
+    pub dimension: Dimension,
     pub position: [f64; 3],
     pub rotation: [f32; 2],
     pub game_mode: GameMode,
@@ -127,7 +135,7 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
     current.experience.save(data);
     data.set_pos(current.position);
     data.set_rotation(current.rotation);
-    data.set_dimension(OVERWORLD);
+    data.set_dimension(current.dimension.id());
     data.set_game_mode(current.game_mode as i32);
     data.set_previous_game_mode(current.previous_game_mode.map(|mode| mode as i32));
     let vitals = current.vitals;
@@ -246,6 +254,7 @@ mod tests {
         store(
             &mut stored,
             Current {
+                dimension: restored.dimension,
                 position: restored.position.unwrap(),
                 rotation: restored.rotation,
                 game_mode: GameMode::Creative,
@@ -308,11 +317,17 @@ mod tests {
     }
 
     #[test]
-    fn players_in_other_dimensions_start_at_spawn() {
+    fn players_in_missing_dimensions_start_at_spawn() {
         let mut data = PlayerData::new(UUID, WORLD_VERSION);
         data.set_pos([100.5, 70.0, 0.5]);
+        data.set_dimension("minecraft:the_end");
+        let restored = restore(&data, "test");
+        assert_eq!(restored.position, None);
+        assert_eq!(restored.dimension, Dimension::Overworld);
         data.set_dimension("minecraft:the_nether");
-        assert_eq!(restore(&data, "test").position, None);
+        let restored = restore(&data, "test");
+        assert_eq!(restored.position, Some([100.5, 70.0, 0.5]));
+        assert_eq!(restored.dimension, Dimension::Nether);
     }
 
     /// A player file vanilla 26.3 wrote comes back unchanged after PatinaMC

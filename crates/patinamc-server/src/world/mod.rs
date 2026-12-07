@@ -19,6 +19,7 @@
 //! gain structures later.
 
 pub mod chunk;
+mod dimension;
 pub(crate) mod entity_storage;
 pub mod flat;
 pub(crate) mod fluid;
@@ -39,6 +40,7 @@ mod storage;
 pub(crate) use storage::{block_entry, block_state};
 mod view;
 
+pub use dimension::Dimension;
 pub use view::View;
 
 use std::{
@@ -47,15 +49,15 @@ use std::{
     hash::{BuildHasherDefault, Hasher},
     io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, mpsc::Sender},
     time::{Duration, Instant},
 };
 
 use bytes::Bytes;
-use chunk::{Chunk, ChunkPos, LIGHT_HEIGHT, MIN_Y};
+use chunk::{Chunk, ChunkPos};
 use entity_storage::{EntityRead, EntityWrite};
 use flat::FlatGenerator;
-use generation::{Overworld, Terrain};
+use generation::{Nether, Overworld, Terrain};
 pub use io::PlayerRead;
 use io::{Io, Request};
 use patinamc_anvil::{
@@ -136,7 +138,37 @@ pub struct TimeWeatherStep {
     pub thunder_level: Option<f32>,
 }
 
+/// What every dimension of a world shares: `level.dat`, the rules, the
+/// clocks and the weather. One game thread works in one dimension at a
+/// time, so this travels with the dimension it is in (see
+/// [`World::hand_over`]) and the other dimensions go without.
+struct LevelState {
+    level: LevelData,
+    seed: i64,
+    spawn: Spawn,
+    flat: bool,
+    generate_structures: bool,
+    worldgen_threads: usize,
+    game_rules: GameRules,
+    clocks: WorldClocks,
+    weather: WeatherData,
+    rain_level: f32,
+    thunder_level: f32,
+    /// The light levels the sky has lost, fixed as each tick starts.
+    sky_darken: u8,
+    /// Player files read since the game thread last asked.
+    players_read: Vec<PlayerRead>,
+    /// The overworld's IO thread, which also keeps `level.dat` and the
+    /// player files, so a save and the read after it stay in order.
+    files: Sender<Request>,
+    /// Held for as long as the world is open.
+    _lock: File,
+}
+
+/// One dimension of a world: its chunks, light, pending ticks and IO.
 pub struct World {
+    dimension: Dimension,
+    height: Height,
     dir: PathBuf,
     furnace_tickers: Vec<BlockPos>,
     /// Blocks pistons are moving, in the order they set off, which is the
@@ -164,8 +196,10 @@ pub struct World {
     mobs: Arc<MobRegistry>,
     pub block_rules: Arc<crate::block::Rules>,
     overworld: Option<Arc<generation::Overworld>>,
-    level: LevelData,
-    /// Game time in ticks, as `level.dat` stores it.
+    /// The staged generator, for pregeneration in a recorded order.
+    staged: Option<Arc<dyn generation::Staged>>,
+    /// Game time in ticks, as `level.dat` stores it. Every open dimension
+    /// is ticked to the same time.
     time: i64,
     next_tick_order: i64,
     ticking: HashSet<ChunkPos>,
@@ -179,24 +213,12 @@ pub struct World {
     /// test wants them.
     #[cfg(test)]
     pub(crate) trace: Option<Vec<Traced>>,
-    seed: i64,
-    spawn: Spawn,
-    flat: bool,
-    game_rules: GameRules,
-    clocks: WorldClocks,
-    weather: WeatherData,
-    rain_level: f32,
-    thunder_level: f32,
-    /// The light levels the sky has lost, fixed as each tick starts.
-    sky_darken: u8,
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
-    /// Player files read since the game thread last asked.
-    players_read: Vec<PlayerRead>,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
     entities_read: Vec<(ChunkPos, Result<Box<EntityRead>, ()>)>,
-    /// Held for as long as the world is open.
-    _lock: File,
+    /// `None` while the game thread is working in another dimension.
+    state: Option<Box<LevelState>>,
 }
 
 impl World {
@@ -230,17 +252,19 @@ impl World {
         };
         let overworld = match &terrain {
             Terrain::Normal(overworld) => Some(overworld.clone()),
-            Terrain::Flat(_) => None,
+            Terrain::Flat(_) | Terrain::Nether(_) => None,
         };
+        let staged = terrain.staged();
         let flat = overworld.is_none();
-        if let Some(overworld) = &overworld {
-            overworld.set_peaceful(level.difficulty() == Difficulty::Peaceful);
+        if let Some(staged) = &staged {
+            staged.set_peaceful(level.difficulty() == Difficulty::Peaceful);
         }
         // Only a level.dat edited by hand lacks a spawn.
         let spawn = level.spawn().unwrap_or_else(|| Spawn {
             pos: match &terrain {
                 Terrain::Flat(flat) => [0, flat.surface_y(), 0],
                 Terrain::Normal(overworld) => spawn::find(&overworld.generator),
+                Terrain::Nether(_) => unreachable!("a world opens in the overworld"),
             },
             yaw: 0.0,
             pitch: 0.0,
@@ -272,7 +296,38 @@ impl World {
         let rain_level = if weather.raining { 1.0 } else { 0.0 };
         let thunder_level = if weather.thundering { 1.0 } else { 0.0 };
         let sky_darken = sky::darken(clocks.overworld_ticks(), rain_level, thunder_level);
+        let generate_structures = WorldGenSettings::read(dir)
+            .ok()
+            .flatten()
+            .is_none_or(|settings| settings.generates_structures());
+        let dimension = Dimension::Overworld;
+        let io = Io::start(
+            dir.to_owned(),
+            dimension,
+            terrain,
+            config.worldgen_threads,
+            mobs.clone(),
+        );
+        let state = LevelState {
+            seed,
+            spawn,
+            flat,
+            generate_structures,
+            worldgen_threads: config.worldgen_threads,
+            game_rules,
+            clocks,
+            weather,
+            sky_darken,
+            rain_level,
+            thunder_level,
+            players_read: Vec::new(),
+            files: io.requests(),
+            _lock: lock,
+            level,
+        };
         Ok(Self {
+            dimension,
+            height: dimension.height(),
             dir: dir.to_owned(),
             furnace_tickers: Vec::new(),
             moving_blocks: Vec::new(),
@@ -284,38 +339,106 @@ impl World {
             arrived: 0,
             navigation_revision: 0,
             failed: HashSet::new(),
-            io: Io::start(
-                dir.to_owned(),
-                terrain,
-                config.worldgen_threads,
-                mobs.clone(),
-            ),
+            io,
             mobs,
             block_rules: Arc::new(crate::block::Rules::vanilla()),
             overworld,
-            time: level.time(),
+            staged,
+            time: state.level.time(),
             next_tick_order: 0,
+            ticking: HashSet::new(),
             tick_run: Default::default(),
             block_events: Default::default(),
             torch_toggles: Vec::new(),
             #[cfg(test)]
             trace: None,
-            ticking: HashSet::new(),
-            seed,
-            level,
-            spawn,
-            flat,
-            game_rules,
-            clocks,
-            weather,
-            sky_darken,
             daylight_detectors: Vec::new(),
-            rain_level,
-            thunder_level,
-            players_read: Vec::new(),
             entities_read: Vec::new(),
-            _lock: lock,
+            state: Some(Box::new(state)),
         })
+    }
+
+    /// Opens another dimension of this world, which starts its own IO and
+    /// worldgen threads. Call it on the dimension the game thread is in.
+    pub fn open_dimension(&self, dimension: Dimension) -> Self {
+        let state = self.state();
+        let terrain = match dimension {
+            Dimension::Overworld => unreachable!("the overworld opens with the world"),
+            Dimension::Nether => Terrain::Nether(Arc::new(
+                Nether::new(state.seed).with_structures(state.generate_structures),
+            )),
+        };
+        let staged = terrain.staged();
+        info!(dimension = dimension.id(), "opening a dimension");
+        Self {
+            dimension,
+            height: dimension.height(),
+            dir: self.dir.clone(),
+            furnace_tickers: Vec::new(),
+            moving_blocks: Vec::new(),
+            handling_tick: false,
+            chest_viewers: HashMap::new(),
+            container_changes: Vec::new(),
+            rng: crate::rng::Rng::new(),
+            loading: HashSet::new(),
+            arrived: 0,
+            navigation_revision: 0,
+            failed: HashSet::new(),
+            io: Io::start(
+                self.dir.clone(),
+                dimension,
+                terrain,
+                state.worldgen_threads,
+                self.mobs.clone(),
+            ),
+            mobs: self.mobs.clone(),
+            block_rules: self.block_rules.clone(),
+            overworld: None,
+            staged,
+            time: self.time,
+            next_tick_order: 0,
+            ticking: HashSet::new(),
+            tick_run: Default::default(),
+            block_events: Default::default(),
+            torch_toggles: Vec::new(),
+            #[cfg(test)]
+            trace: None,
+            daylight_detectors: Vec::new(),
+            entities_read: Vec::new(),
+            state: None,
+        }
+    }
+
+    /// Passes the level's shared state to the dimension the game thread
+    /// works in next.
+    pub fn hand_over(&mut self, to: &mut Self) {
+        to.state = self.state.take();
+    }
+
+    fn state(&self) -> &LevelState {
+        self.state
+            .as_deref()
+            .expect("the game thread is working in this dimension")
+    }
+
+    fn state_mut(&mut self) -> &mut LevelState {
+        self.state
+            .as_deref_mut()
+            .expect("the game thread is working in this dimension")
+    }
+
+    pub fn dimension(&self) -> Dimension {
+        self.dimension
+    }
+
+    /// The lowest block y.
+    pub fn min_y(&self) -> i32 {
+        self.height.min_y
+    }
+
+    /// The highest block y.
+    pub fn max_y(&self) -> i32 {
+        self.height.max_y() - 1
     }
 
     pub fn mob_registry(&self) -> &MobRegistry {
@@ -323,17 +446,18 @@ impl World {
     }
 
     pub fn spawn(&self) -> Spawn {
-        self.spawn
+        self.state().spawn
     }
 
     pub fn set_spawn(&mut self, spawn: Spawn) {
-        self.spawn = spawn;
-        self.level.set_spawn(spawn);
+        let state = self.state_mut();
+        state.spawn = spawn;
+        state.level.set_spawn(spawn);
         self.save_level();
     }
 
     pub fn seed(&self) -> i64 {
-        self.seed
+        self.state().seed
     }
 
     pub fn game_time(&self) -> i64 {
@@ -341,42 +465,44 @@ impl World {
     }
 
     pub fn day_time(&self) -> i64 {
-        self.clocks.overworld_ticks()
+        self.state().clocks.overworld_ticks()
     }
 
     pub fn set_day_time(&mut self, ticks: i64) {
-        self.clocks.set_overworld_ticks(ticks.max(0));
+        self.state_mut().clocks.set_overworld_ticks(ticks.max(0));
     }
 
     pub fn add_day_time(&mut self, delta: i64) {
-        let next = self.clocks.overworld_ticks().saturating_add(delta).max(0);
-        self.clocks.set_overworld_ticks(next);
+        let clocks = &mut self.state_mut().clocks;
+        let next = clocks.overworld_ticks().saturating_add(delta).max(0);
+        clocks.set_overworld_ticks(next);
     }
 
     pub fn game_rules(&self) -> &GameRules {
-        &self.game_rules
+        &self.state().game_rules
     }
 
     pub fn set_game_rule(&mut self, rule: &RuleDef, value: RuleValue) -> bool {
-        if !self.game_rules.set(rule, value) {
+        if !self.state_mut().game_rules.set(rule, value) {
             return false;
         }
-        if let Err(e) = self.game_rules.write(&self.dir) {
+        if let Err(e) = self.state().game_rules.write(&self.dir) {
             tracing::warn!("could not write game_rules.dat: {e}");
         }
         true
     }
 
+    /// Whether it is raining in this dimension. Only the overworld has weather.
     pub fn is_raining(&self) -> bool {
-        self.weather.raining
+        self.dimension == Dimension::Overworld && self.state().weather.raining
     }
 
     pub fn rain_level(&self) -> f32 {
-        self.rain_level
+        self.state().rain_level
     }
 
     pub fn thunder_level(&self) -> f32 {
-        self.thunder_level
+        self.state().thunder_level
     }
 
     pub fn set_weather(
@@ -386,13 +512,14 @@ impl World {
         raining: bool,
         thundering: bool,
     ) -> TimeWeatherStep {
-        let was_raining = self.weather.raining;
-        self.weather.clear_weather_time = clear_time;
-        self.weather.rain_time = rain_time;
-        self.weather.thunder_time = rain_time;
-        self.weather.raining = raining;
-        self.weather.thundering = thundering;
-        if let Err(e) = self.weather.write(&self.dir) {
+        let weather = &mut self.state_mut().weather;
+        let was_raining = weather.raining;
+        weather.clear_weather_time = clear_time;
+        weather.rain_time = rain_time;
+        weather.thunder_time = rain_time;
+        weather.raining = raining;
+        weather.thundering = thundering;
+        if let Err(e) = self.state().weather.write(&self.dir) {
             tracing::warn!("could not write weather.dat: {e}");
         }
         TimeWeatherStep {
@@ -405,93 +532,111 @@ impl World {
 
     /// Advances the overworld day/night clock and weather cycle by one tick.
     pub fn step_time_and_weather(&mut self) -> TimeWeatherStep {
-        let hour = self.clocks.overworld_ticks();
-        if self.game_rules.advance_time() {
-            let next = self.clocks.overworld_ticks().saturating_add(1);
-            self.clocks.set_overworld_ticks(next);
+        let time = self.time;
+        let state = self.state_mut();
+        let hour = state.clocks.overworld_ticks();
+        if state.game_rules.advance_time() {
+            let next = state.clocks.overworld_ticks().saturating_add(1);
+            state.clocks.set_overworld_ticks(next);
         }
 
-        let was_raining = self.weather.raining;
-        if self.game_rules.advance_weather() {
-            if self.weather.clear_weather_time > 0 {
-                self.weather.clear_weather_time -= 1;
-                self.weather.thunder_time = if self.weather.thundering { 0 } else { 1 };
-                self.weather.rain_time = if self.weather.raining { 0 } else { 1 };
-                self.weather.thundering = false;
-                self.weather.raining = false;
+        let weather = &mut state.weather;
+        let was_raining = weather.raining;
+        if state.game_rules.advance_weather() {
+            if weather.clear_weather_time > 0 {
+                weather.clear_weather_time -= 1;
+                weather.thunder_time = if weather.thundering { 0 } else { 1 };
+                weather.rain_time = if weather.raining { 0 } else { 1 };
+                weather.thundering = false;
+                weather.raining = false;
             } else {
-                if self.weather.thunder_time > 0 {
-                    self.weather.thunder_time -= 1;
-                    if self.weather.thunder_time == 0 {
-                        self.weather.thundering = !self.weather.thundering;
+                if weather.thunder_time > 0 {
+                    weather.thunder_time -= 1;
+                    if weather.thunder_time == 0 {
+                        weather.thundering = !weather.thundering;
                     }
-                } else if self.weather.thundering {
-                    self.weather.thunder_time = random_range(3600, 15_600);
+                } else if weather.thundering {
+                    weather.thunder_time = random_range(3600, 15_600);
                 } else {
-                    self.weather.thunder_time = random_range(12_000, 180_000);
+                    weather.thunder_time = random_range(12_000, 180_000);
                 }
 
-                if self.weather.rain_time > 0 {
-                    self.weather.rain_time -= 1;
-                    if self.weather.rain_time == 0 {
-                        self.weather.raining = !self.weather.raining;
+                if weather.rain_time > 0 {
+                    weather.rain_time -= 1;
+                    if weather.rain_time == 0 {
+                        weather.raining = !weather.raining;
                     }
-                } else if self.weather.raining {
-                    self.weather.rain_time = random_range(12_000, 24_000);
+                } else if weather.raining {
+                    weather.rain_time = random_range(12_000, 24_000);
                 } else {
-                    self.weather.rain_time = random_range(12_000, 180_000);
+                    weather.rain_time = random_range(12_000, 180_000);
                 }
             }
         }
 
-        let prev_rain = self.rain_level;
-        let prev_thunder = self.thunder_level;
-        self.rain_level =
-            (self.rain_level + if self.weather.raining { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
-        self.thunder_level = (self.thunder_level
-            + if self.weather.thundering { 0.01 } else { -0.01 })
-        .clamp(0.0, 1.0);
+        let prev_rain = state.rain_level;
+        let prev_thunder = state.thunder_level;
+        state.rain_level =
+            (state.rain_level + if weather.raining { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
+        state.thunder_level =
+            (state.thunder_level + if weather.thundering { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
         // Vanilla settles the sky's light before it moves the clock on.
-        self.sky_darken = sky::darken(hour, self.rain_level, self.thunder_level);
+        state.sky_darken = sky::darken(hour, state.rain_level, state.thunder_level);
 
         TimeWeatherStep {
-            sync_time: self.time % 20 == 0,
-            raining_changed: (was_raining != self.weather.raining).then_some(self.weather.raining),
-            rain_level: (self.rain_level != prev_rain).then_some(self.rain_level),
-            thunder_level: (self.thunder_level != prev_thunder).then_some(self.thunder_level),
+            sync_time: time % 20 == 0,
+            raining_changed: (was_raining != weather.raining).then_some(weather.raining),
+            rain_level: (state.rain_level != prev_rain).then_some(state.rain_level),
+            thunder_level: (state.thunder_level != prev_thunder).then_some(state.thunder_level),
         }
     }
 
     pub fn difficulty(&self) -> Difficulty {
-        self.level.difficulty()
+        self.state().level.difficulty()
     }
 
     pub fn difficulty_locked(&self) -> bool {
-        self.level.difficulty_locked()
+        self.state().level.difficulty_locked()
     }
 
+    /// Sets the level's difficulty. The caller tells the other open
+    /// dimensions through [`Self::difficulty_changed`].
     pub fn set_difficulty(&mut self, difficulty: Difficulty) {
-        self.level.set_difficulty(difficulty);
-        if let Some(overworld) = &self.overworld {
-            overworld.set_peaceful(difficulty == Difficulty::Peaceful);
-        }
+        self.state_mut().level.set_difficulty(difficulty);
+        self.difficulty_changed(difficulty);
         self.save_level();
+    }
+
+    /// Tells this dimension's generator whether hostile structure mobs spawn.
+    pub fn difficulty_changed(&self, difficulty: Difficulty) {
+        if let Some(staged) = &self.staged {
+            staged.set_peaceful(difficulty == Difficulty::Peaceful);
+        }
     }
 
     /// Whether the client should treat this as a superflat world, which
     /// moves its horizon and void fog.
     pub fn is_flat(&self) -> bool {
-        self.flat
+        self.dimension == Dimension::Overworld && self.state().flat
     }
 
     pub fn sea_level(&self) -> i32 {
-        if self.flat { -63 } else { 63 }
+        match self.dimension {
+            Dimension::Overworld if self.state().flat => -63,
+            Dimension::Overworld => 63,
+            Dimension::Nether => 32,
+        }
     }
 
     /// Advances game time, installs chunks the IO thread has finished and
     /// settles light.
     pub fn tick(&mut self) {
-        self.time += 1;
+        self.tick_at(self.time + 1);
+    }
+
+    /// As [`Self::tick`], at the game time another dimension has reached.
+    pub fn tick_at(&mut self, time: i64) {
+        self.time = time;
         self.handling_tick = true;
         let start = Instant::now();
         loop {
@@ -532,7 +677,7 @@ impl World {
                     }
                     io::Loaded::Failed(pos) => {
                         self.failed.insert(pos);
-                        self.chunks.insert(pos, Chunk::empty());
+                        self.chunks.insert(pos, Chunk::empty_in(self.height));
                         pos
                     }
                     io::Loaded::Cancelled(pos) => {
@@ -540,7 +685,9 @@ impl World {
                         continue;
                     }
                     io::Loaded::Player(read) => {
-                        self.players_read.push(read);
+                        if let Some(state) = &mut self.state {
+                            state.players_read.push(read);
+                        }
                         continue;
                     }
                 };
@@ -566,7 +713,7 @@ impl World {
                         let chunk = self.chunks.get_mut(&pos).unwrap();
                         let spawned = storage::has_spawned(chunk);
                         let (mut entries, counts) = storage::proto_entities(chunk, &self.mobs);
-                        if !spawned {
+                        if !spawned && self.overworld.is_some() {
                             entries.extend(self.generated_mobs(pos));
                         }
                         if !entries.is_empty() {
@@ -602,9 +749,13 @@ impl World {
     }
 
     fn generated_mobs(&self, pos: ChunkPos) -> Vec<crate::entity::saved::StoredEntity> {
-        population::populate(self.seed, pos, &self.chunks[&pos], &self.mobs, |at| {
-            self.biome(at)
-        })
+        population::populate(
+            self.state().seed,
+            pos,
+            &self.chunks[&pos],
+            &self.mobs,
+            |at| self.biome(at),
+        )
     }
 
     pub fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
@@ -615,7 +766,8 @@ impl World {
         let [x, y, z] = generator.map_or([x >> 2, y >> 2, z >> 2], |generator| {
             generator.biome_cell(x, y, z)
         });
-        let y = y.clamp(MIN_Y >> 2, (MIN_Y + chunk::HEIGHT - 1) >> 2);
+        let (min_y, max_y) = (self.min_y(), self.max_y());
+        let y = y.clamp(min_y >> 2, max_y >> 2);
         self.chunks
             .get(&ChunkPos {
                 x: x >> 2,
@@ -626,7 +778,7 @@ impl World {
                 |chunk| {
                     chunk.biome(
                         (x & 3) as usize,
-                        (y - (MIN_Y >> 2)) as usize,
+                        (y - (min_y >> 2)) as usize,
                         (z & 3) as usize,
                     )
                 },
@@ -686,17 +838,24 @@ impl World {
     /// Asks for a player's file on the IO thread. It arrives through
     /// `players_read` once a tick has passed.
     pub fn load_player(&self, conn: u64, uuid: u128) {
-        self.io.send(Request::LoadPlayer { conn, uuid });
+        self.send_file_request(Request::LoadPlayer { conn, uuid });
+    }
+
+    /// `level.dat` and player files go through the overworld's IO thread.
+    fn send_file_request(&self, request: Request) {
+        if self.state().files.send(request).is_err() {
+            error!("the overworld's IO thread has stopped; a request was lost");
+        }
     }
 
     /// Player files read since the last call.
     pub fn players_read(&mut self) -> Vec<PlayerRead> {
-        std::mem::take(&mut self.players_read)
+        std::mem::take(&mut self.state_mut().players_read)
     }
 
     /// Queues a player's file to be written on the IO thread.
     pub fn save_player(&self, uuid: u128, data: PlayerData) {
-        self.io.send(Request::SavePlayer {
+        self.send_file_request(Request::SavePlayer {
             uuid,
             data: Box::new(data),
         });
@@ -747,7 +906,7 @@ impl World {
 
     /// How many light levels the sky has lost to the hour and the weather.
     pub fn sky_darken(&self) -> u8 {
-        self.sky_darken
+        self.state().sky_darken
     }
 
     /// A detector newly set down joins the ones that look at the sky.
@@ -784,7 +943,7 @@ impl World {
     /// The block at a world position. Outside the world, or in a chunk that
     /// isn't loaded, that is void air.
     pub fn block(&self, pos: BlockPos) -> BlockState {
-        if !(MIN_Y..MIN_Y + chunk::HEIGHT).contains(&pos.y) {
+        if !(self.height.min_y..self.height.max_y()).contains(&pos.y) {
             return block::VOID_AIR;
         }
         self.chunks
@@ -822,7 +981,7 @@ impl World {
     /// removes it, contents and all. Callers that should drop the contents,
     /// as a player breaking a chest does, take the block entity first.
     pub fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
-        if !(MIN_Y..MIN_Y + chunk::HEIGHT).contains(&pos.y) {
+        if !(self.height.min_y..self.height.max_y()).contains(&pos.y) {
             return None;
         }
         let chunk = self.chunks.get_mut(&ChunkPos::of_block(pos))?;
@@ -1057,26 +1216,42 @@ impl World {
                 saved += 1;
             }
         }
-        self.save_level();
-        self.save_world_data();
-        info!(chunks = saved, "saving the world");
+        if self.state.is_some() {
+            self.save_level();
+            self.save_world_data();
+        }
+        info!(
+            dimension = self.dimension.id(),
+            chunks = saved,
+            "saving the world"
+        );
     }
 
     fn save_world_data(&self) {
-        if let Err(e) = self.game_rules.write(&self.dir) {
+        let state = self.state();
+        if let Err(e) = state.game_rules.write(&self.dir) {
             tracing::warn!("could not write game_rules.dat: {e}");
         }
-        if let Err(e) = self.clocks.write(&self.dir) {
+        if let Err(e) = state.clocks.write(&self.dir) {
             tracing::warn!("could not write world_clocks.dat: {e}");
         }
-        if let Err(e) = self.weather.write(&self.dir) {
+        if let Err(e) = state.weather.write(&self.dir) {
             tracing::warn!("could not write weather.dat: {e}");
         }
     }
 
     fn save_level(&mut self) {
-        self.level.mark_saved(self.time, BRAND);
-        self.io.send(Request::Level(Box::new(self.level.clone())));
+        let time = self.time;
+        let state = self.state_mut();
+        state.level.mark_saved(time, BRAND);
+        let level = Box::new(state.level.clone());
+        self.send_file_request(Request::Level(level));
+    }
+
+    /// Whether nothing here is loaded or on its way, so the dimension can
+    /// be closed.
+    pub fn is_idle(&self) -> bool {
+        self.chunks.is_empty() && self.loading.is_empty()
     }
 
     /// Saves everything and waits for it to reach the disk.
@@ -1093,9 +1268,16 @@ impl World {
                 saved += 1;
             }
         }
-        self.save_level();
-        self.save_world_data();
-        info!(chunks = saved, "saving the world before stopping");
+        // The dimension holding the level's state stops last, and saves it.
+        if self.state.is_some() {
+            self.save_level();
+            self.save_world_data();
+        }
+        info!(
+            dimension = self.dimension.id(),
+            chunks = saved,
+            "saving the world before stopping"
+        );
         self.io.finish(self.time);
         if !failed.is_empty() {
             error!(
@@ -1398,7 +1580,7 @@ mod tests {
         let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
         let data = storage::save(ChunkPos { x: 0, z: 0 }, center, 0);
         assert!(data.light_on);
-        let loaded = storage::load(data).unwrap();
+        let loaded = storage::load(data, Height::OVERWORLD).unwrap();
         assert!(loaded.light.is_lit());
         assert_eq!(loaded.light.settled_faces(), 0b1111);
         for y in [-62, -61, -60, -59, -50, 0, 319] {

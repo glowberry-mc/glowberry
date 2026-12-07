@@ -49,7 +49,11 @@ impl Vanilla {
                 let Some(bytes) = storage.read(pos.x, pos.z).unwrap() else {
                     continue;
                 };
-                let chunk = storage::load(ChunkData::from_bytes(&bytes).unwrap()).unwrap();
+                let chunk = storage::load(
+                    ChunkData::from_bytes(&bytes).unwrap(),
+                    patinamc_light::Height::OVERWORLD,
+                )
+                .unwrap();
                 if matches!(storage::status(&chunk), storage::Status::Full) {
                     chunks.push((pos, chunk));
                 }

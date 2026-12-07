@@ -41,6 +41,7 @@ pub enum CommandArgument {
     },
     GameMode,
     ItemStack,
+    Dimension,
 }
 
 impl CommandArgument {
@@ -67,6 +68,7 @@ impl CommandArgument {
             Self::Time { .. } => "minecraft:time",
             Self::GameMode => "minecraft:gamemode",
             Self::ItemStack => "minecraft:item_stack",
+            Self::Dimension => "minecraft:dimension",
         };
         let id = StaticRegistry::get("minecraft:command_argument_type")
             .and_then(|registry| registry.id_of(name))

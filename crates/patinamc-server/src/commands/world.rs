@@ -8,7 +8,6 @@ use patinamc_protocol::packets::block::BlockPos;
 use super::*;
 use crate::{
     block::{self, BlockWorld},
-    game::{MAX_Y, MIN_Y},
     player_data::OVERWORLD,
     world::chunk::ChunkPos,
 };
@@ -179,7 +178,7 @@ fn resolve_block_pos(
 }
 
 fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), CommandError> {
-    if !(MIN_Y..=MAX_Y).contains(&pos.y) {
+    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
         return Err(CommandError::new("argument.pos.outofworld"));
     }
     if game.world.loaded(ChunkPos::of_block(pos)).is_none() {
@@ -189,7 +188,7 @@ fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), CommandError> {
 }
 
 fn check_region_loaded(game: &Game, min: BlockPos, max: BlockPos) -> Result<(), CommandError> {
-    if min.y < MIN_Y || max.y > MAX_Y {
+    if min.y < game.world.min_y() || max.y > game.world.max_y() {
         return Err(CommandError::new("argument.pos.outofworld"));
     }
     let min_cx = min.x >> 4;
@@ -449,7 +448,7 @@ fn setworldspawn(
 ) -> Result<(), CommandError> {
     let pos = resolve_block_pos(game, source, context, "pos")
         .unwrap_or_else(|| sender_block_pos(game, source));
-    if !(MIN_Y..=MAX_Y).contains(&pos.y) {
+    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
         return Err(CommandError::new("argument.pos.outofbounds"));
     }
     let [yaw, pitch] = match context.get("rotation") {
@@ -507,7 +506,7 @@ fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
     };
     let pos = resolve_block_pos(game, source, context, "pos")
         .unwrap_or_else(|| sender_block_pos(game, source));
-    if !(MIN_Y..=MAX_Y).contains(&pos.y) {
+    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
         return Err(CommandError::new("argument.pos.outofbounds"));
     }
     let [yaw, pitch] = match context.get("rotation") {

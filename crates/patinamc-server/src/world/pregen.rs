@@ -113,8 +113,8 @@ fn generate_in_order(
     order: Vec<ChunkPos>,
 ) -> Result<(), String> {
     let generator = world
-        .overworld
-        .as_ref()
+        .staged
+        .clone()
         .ok_or("ordered pregeneration requires a normal world")?;
     let mut terrain = HashMap::new();
     let mut scratch = patinamc_terrain::Scratch::default();
@@ -163,7 +163,9 @@ fn generate_in_order(
     for pos in finished {
         let chunk = world.chunks.get_mut(&pos).unwrap();
         let (mut entries, _) = storage::proto_entities(chunk, &world.mobs);
-        entries.extend(world.generated_mobs(pos));
+        if world.overworld.is_some() {
+            entries.extend(world.generated_mobs(pos));
+        }
         if !entries.is_empty() {
             save_entities(world, pos, entries, None);
         }

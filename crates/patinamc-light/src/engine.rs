@@ -991,6 +991,10 @@ fn stops_sky(above: BlockState, below: BlockState) -> bool {
 }
 
 /// The lowest y in a column that sky light reaches undimmed.
+    if !height.sky {
+        // No column is open, so the sky channel is never seeded.
+        return height.max_y() + 16;
+    }
     let mut above = BlockState::AIR;
     for section in (0..height.sections).rev() {
         let bottom = height.min_y + section as i32 * 16;

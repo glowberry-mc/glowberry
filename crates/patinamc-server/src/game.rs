@@ -53,8 +53,8 @@ use crate::{
     rng::Rng,
     vitals::Vitals,
     world::{
-        View, World,
-        chunk::{ChunkPacket, ChunkPos, HEIGHT, MIN_Y},
+        Dimension, View, World,
+        chunk::{ChunkPacket, ChunkPos},
     },
 };
 
@@ -63,6 +63,7 @@ mod bubbles;
 mod buckets;
 #[path = "commands/mod.rs"]
 mod commands;
+mod dimensions;
 mod effects;
 mod enchantment_effects;
 mod entity_chunks;
@@ -115,8 +116,6 @@ const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Vanilla stops sending chunks while this many batches are unacknowledged.
 const MAX_BATCHES_IN_FLIGHT: u32 = 10;
-/// The highest block y in the world.
-const MAX_Y: i32 = MIN_Y + HEIGHT - 1;
 /// Vanilla saves the world every five minutes.
 const AUTOSAVE_TICKS: u64 = 6000;
 
@@ -142,9 +141,7 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
             Err(RecvTimeoutError::Timeout) => {}
             // The network side has stopped: save and stop too.
             Err(RecvTimeoutError::Disconnected) => {
-                game.save_players();
-                game.shutdown_entities();
-                game.world.shutdown();
+                game.shutdown();
                 return;
             }
         }
@@ -153,9 +150,15 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
 
 struct Game {
     shared: Arc<Shared>,
+    /// The dimension the game thread is working in: see `dimensions.rs`.
+    /// The players, entities and block changes below are that dimension's.
     world: World,
     players: Vec<Player>,
     views_changed: bool,
+    /// The other open dimensions.
+    parked: Vec<dimensions::Parked>,
+    /// Dimensions closed for being empty, until their last writes land.
+    closing: Vec<(Dimension, std::thread::JoinHandle<()>)>,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -164,7 +167,6 @@ struct Game {
     tab_stats: Option<stats::TabStats>,
     started: Instant,
     spawn: [f64; 3],
-    dimension_type: i32,
     overworld_clock_id: i32,
     player_entity_type: i32,
     chat_type: i32,
@@ -468,9 +470,6 @@ impl Game {
         let spawning = spawning::Cycle::new(world.mob_registry().natural_categories());
         let [x, y, z] = world.spawn().pos;
         let spawn = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
-        let dimension_type = SyncedRegistry::get("minecraft:dimension_type")
-            .and_then(|r| r.id_of("minecraft:overworld"))
-            .expect("vanilla has the overworld") as i32;
         let overworld_clock_id = SyncedRegistry::get("minecraft:world_clock")
             .and_then(|r| r.id_of("minecraft:overworld"))
             .expect("vanilla has the overworld clock") as i32;
@@ -493,13 +492,14 @@ impl Game {
             world,
             players: Vec::new(),
             views_changed: false,
+            parked: Vec::new(),
+            closing: Vec::new(),
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
             tab_stats: None,
             started: Instant::now(),
             spawn,
-            dimension_type,
             overworld_clock_id,
             player_entity_type,
             chat_type,
@@ -529,10 +529,16 @@ impl Game {
 
     /// The world as a login or respawn describes it to the client.
     fn spawn_info(&self, index: usize) -> play::SpawnInfo<'static> {
-        let player = &self.players[index];
+        self.spawn_info_for(&self.players[index])
+    }
+
+    /// As [`Self::spawn_info`], for a player who is on their way into the
+    /// dimension the game thread is in.
+    fn spawn_info_for(&self, player: &Player) -> play::SpawnInfo<'static> {
+        let dimension = self.world.dimension();
         play::SpawnInfo {
-            dimension_type: self.dimension_type,
-            dimension: "minecraft:overworld",
+            dimension_type: dimension.type_id(),
+            dimension: dimension.id(),
             hashed_seed: 0,
             game_mode: player.game_mode,
             previous_game_mode: player.previous_game_mode,
@@ -551,7 +557,7 @@ impl Game {
                 self.leave(conn, None);
             }
             Event::Packet { conn, packet } => {
-                if let Some(index) = self.players.iter().position(|p| p.conn == conn) {
+                if let Some(index) = self.locate(conn) {
                     self.handle_packet(index, packet);
                 }
             }
@@ -567,12 +573,11 @@ impl Game {
     fn begin_join(&mut self, joining: Joining) {
         // Vanilla kicks the older session when someone logs in twice. Its
         // save is queued before the read, so the read sees it.
-        if let Some(old) = self
-            .players
-            .iter()
+        let old = self
+            .all_players()
             .find(|p| p.uuid == joining.uuid)
-            .map(|p| p.conn)
-        {
+            .map(|p| p.conn);
+        if let Some(old) = old {
             self.leave(old, Some("You logged in from another location"));
         }
         // Dropping a waiting connection's queue closes it.
@@ -632,6 +637,12 @@ impl Game {
             .as_ref()
             .and_then(|r| r.position)
             .unwrap_or(self.spawn);
+        // The player appears in the dimension they were saved in.
+        self.enter(
+            restored
+                .as_ref()
+                .map_or(Dimension::Overworld, |r| r.dimension),
+        );
         let [yaw, pitch] = restored.as_ref().map_or([0.0; 2], |r| r.rotation);
         let abilities = restored.as_ref().map(|r| r.abilities).unwrap_or_default();
         let game_mode = restored
@@ -739,24 +750,14 @@ impl Game {
         player.send(&play::Login {
             entity_id,
             hardcore: false,
-            dimensions: &["minecraft:overworld"],
+            dimensions: &Dimension::ALL.map(Dimension::id),
             max_players: config.max_players as i32,
             view_distance: i32::from(config.view_distance),
             simulation_distance: i32::from(config.simulation_distance),
             reduced_debug_info: game_rules.reduced_debug_info(),
             show_death_screen: !game_rules.immediate_respawn(),
             limited_crafting: game_rules.limited_crafting(),
-            spawn: play::SpawnInfo {
-                dimension_type: self.dimension_type,
-                dimension: "minecraft:overworld",
-                hashed_seed: 0,
-                game_mode,
-                previous_game_mode: player.previous_game_mode,
-                is_debug: false,
-                is_flat: self.world.is_flat(),
-                portal_cooldown: 0,
-                sea_level: self.world.sea_level(),
-            },
+            spawn: self.spawn_info_for(&player),
             online_mode: config.online_mode,
             enforces_secure_chat: false,
         });
@@ -798,34 +799,15 @@ impl Game {
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
         // Tab list: everyone to the newcomer, the newcomer to everyone.
-        let mut entries: Vec<_> = self.players.iter().map(Player::list_entry).collect();
+        // Only those in the same dimension see each other in the world.
+        let mut entries: Vec<_> = self.all_players().map(Player::list_entry).collect();
         entries.push(player.list_entry());
         player.send(&play::PlayerInfoAdd(&entries));
-        let announce = encode(&play::PlayerInfoAdd(&[player.list_entry()]));
-        let spawn_newcomer = encode(&player.add_entity(self.player_entity_type));
-        let newcomer_data = player.pairing_data();
-        for other in &self.players {
-            other.send_bytes(announce.clone());
-            other.send_bytes(spawn_newcomer.clone());
-            if let Some(data) = &newcomer_data {
-                other.send_bytes(data.clone());
-            }
-            other.send(&play::SetEquipment {
-                entity_id,
-                slots: &player.hand_equipment(),
-            });
-            player.send(&other.add_entity(self.player_entity_type));
-            player.send(&play::SetEquipment {
-                entity_id: other.entity_id,
-                slots: &other.hand_equipment(),
-            });
-            if let Some(data) = other.pairing_data() {
-                player.send_bytes(data);
-            }
-        }
+        self.broadcast(&play::PlayerInfoAdd(&[player.list_entry()]));
+        self.pair_with_others(&player);
         // Vanilla syncs a player's own entity data to them too: their skin
         // layers in third person come from it.
-        if let Some(data) = newcomer_data {
+        if let Some(data) = player.pairing_data() {
             player.send_bytes(data);
         }
 
@@ -868,9 +850,7 @@ impl Game {
         .color("yellow");
         self.players.push(player);
         self.views_changed = true;
-        self.shared
-            .online
-            .store(self.players.len(), Ordering::Relaxed);
+        self.shared.online.store(self.online(), Ordering::Relaxed);
         self.broadcast(&play::SystemChat {
             text: &message,
             overlay: false,
@@ -1256,7 +1236,7 @@ impl Game {
 
     /// Removes a player. With a reason, they are kicked with that message.
     fn leave(&mut self, conn: ConnId, kick_reason: Option<&str>) {
-        let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
+        let Some(index) = self.locate(conn) else {
             return;
         };
         // The cursor, open container and crafting grid go back in, or on the floor.
@@ -1271,9 +1251,7 @@ impl Game {
         self.save_player(&mut player);
         // Dropping `player` drops its queue, which closes the connection.
         info!(name = %player.name, "left");
-        self.shared
-            .online
-            .store(self.players.len(), Ordering::Relaxed);
+        self.shared.online.store(self.online(), Ordering::Relaxed);
         self.broadcast(&play::PlayerInfoRemove(&[player.uuid]));
         self.broadcast(&play::RemoveEntities(&[player.entity_id]));
         let message = Text::translate(
@@ -1295,6 +1273,7 @@ impl Game {
             return;
         };
         let current = player_data::Current {
+            dimension: self.world.dimension(),
             position: player.position,
             rotation: [player.yaw, player.pitch],
             game_mode: player.game_mode,
@@ -1312,7 +1291,8 @@ impl Game {
         self.world.save_player(player.uuid.as_u128(), data.clone());
     }
 
-    /// Saves every player, as vanilla's autosave and shutdown do.
+    /// Saves every player in this dimension, as vanilla's autosave and
+    /// shutdown do.
     fn save_players(&mut self) {
         let mut players = std::mem::take(&mut self.players);
         for player in &mut players {
@@ -1332,13 +1312,14 @@ impl Game {
         let timestamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as i64);
-        for player in &mut self.players {
+        let chat_type = self.chat_type;
+        for player in self.all_players_mut() {
             player.send(&play::PlayerChat {
                 global_index: player.chat_index,
                 sender: uuid,
                 content: message,
                 timestamp,
-                chat_type: self.chat_type,
+                chat_type,
                 sender_name: &name,
                 target_name: None,
                 decorated_content: None,
@@ -1347,9 +1328,10 @@ impl Game {
         }
     }
 
+    /// Sends a packet to everyone online, in every dimension.
     fn broadcast<P: Clientbound>(&self, packet: &P) {
         let body = encode(packet);
-        self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+        self.all_players().for_each(|p| p.send_bytes(body.clone()));
     }
 
     fn time_packet(&self) -> [(i32, i64, f32, f32); 1] {
@@ -1382,26 +1364,35 @@ impl Game {
             self.broadcast_time();
         }
         if let Some(raining) = step.raining_changed {
-            self.broadcast(&play::GameEvent {
-                kind: if raining {
-                    play::GameEventKind::StartRaining
-                } else {
-                    play::GameEventKind::StopRaining
+            self.broadcast_in(
+                Dimension::Overworld,
+                &play::GameEvent {
+                    kind: if raining {
+                        play::GameEventKind::StartRaining
+                    } else {
+                        play::GameEventKind::StopRaining
+                    },
+                    param: 0.0,
                 },
-                param: 0.0,
-            });
+            );
         }
         if let Some(level) = step.rain_level {
-            self.broadcast(&play::GameEvent {
-                kind: play::GameEventKind::RainLevelChange,
-                param: level,
-            });
+            self.broadcast_in(
+                Dimension::Overworld,
+                &play::GameEvent {
+                    kind: play::GameEventKind::RainLevelChange,
+                    param: level,
+                },
+            );
         }
         if let Some(level) = step.thunder_level {
-            self.broadcast(&play::GameEvent {
-                kind: play::GameEventKind::ThunderLevelChange,
-                param: level,
-            });
+            self.broadcast_in(
+                Dimension::Overworld,
+                &play::GameEvent {
+                    kind: play::GameEventKind::ThunderLevelChange,
+                    param: level,
+                },
+            );
         }
     }
 
@@ -1712,6 +1703,7 @@ impl Game {
             return;
         }
         let protected = self.spawn_protects(index, packet.hit.pos);
+        let (min_y, max_y) = (self.world.min_y(), self.world.max_y());
         let Game {
             players,
             world,
@@ -1741,13 +1733,13 @@ impl Game {
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = false;
         let mut pass = false;
-        let too_high = || build_limit_message("build.tooHigh", MAX_Y);
+        let too_high = || build_limit_message("build.tooHigh", max_y);
         let mut messages = Vec::new();
         let mut effects_out = Vec::new();
-        if pos.y > MAX_Y {
+        if pos.y > max_y {
             messages.push(too_high());
-        } else if pos.y < MIN_Y {
-            messages.push(build_limit_message("build.tooLow", MIN_Y));
+        } else if pos.y < min_y {
+            messages.push(build_limit_message("build.tooLow", min_y));
         } else if protected {
             messages.push(spawn_protection_message(pos));
         } else if player.awaiting_teleport.is_some() {
@@ -1778,10 +1770,10 @@ impl Game {
             // Vanilla checks the top of the world twice over, and says so twice.
             let placing = result != UseResult::Done && is_placement_attempt(item);
             let face = hit.face;
-            if placing && face == Direction::Up && pos.y >= MAX_Y {
+            if placing && face == Direction::Up && pos.y >= max_y {
                 messages.extend([too_high(), too_high()]);
-            } else if placing && face == Direction::Down && pos.y <= MIN_Y {
-                messages.push(build_limit_message("build.tooLow", MIN_Y));
+            } else if placing && face == Direction::Down && pos.y <= min_y {
+                messages.push(build_limit_message("build.tooLow", min_y));
             }
         }
         for text in &messages {
@@ -1978,11 +1970,47 @@ impl Game {
             self.finish_plugin_reload();
         }
         self.ticks += 1;
+        // Vanilla ticks its levels in this order, the overworld first.
+        self.enter(Dimension::Overworld);
         self.world.tick();
+        let time = self.world.game_time();
+        for dimension in Dimension::ALL {
+            if dimension != Dimension::Overworld {
+                if !self.is_open(dimension) {
+                    continue;
+                }
+                self.enter(dimension);
+                self.world.tick_at(time);
+            }
+            self.tick_dimension();
+            // A join can leave the game thread in the newcomer's dimension.
+            self.enter(dimension);
+            self.finish_dimension_tick();
+        }
+        self.enter(Dimension::Overworld);
+        self.close_idle_dimensions();
+        if self.ticks.is_multiple_of(20 * 60) {
+            let (chunks, entities) = self.totals();
+            info!(
+                players = self.online(),
+                chunks,
+                entities,
+                rss_mib = crate::rss_bytes().map(|b| b / (1024 * 1024)),
+                "status"
+            );
+        }
+    }
+
+    /// One tick of the dimension the game thread is in, after its chunks
+    /// have been installed.
+    fn tick_dimension(&mut self) {
         self.install_entities();
-        let step = self.world.step_time_and_weather();
-        self.apply_time_weather(step);
-        self.finish_joins();
+        if self.dimension() == Dimension::Overworld {
+            let step = self.world.step_time_and_weather();
+            self.apply_time_weather(step);
+            self.finish_joins();
+            self.enter(Dimension::Overworld);
+        }
         self.send_light_updates();
         self.run_scheduled_ticks();
         self.spawn_natural_mobs();
@@ -2068,7 +2096,11 @@ impl Game {
             }
             player.sync_vitals();
         }
+    }
 
+    /// The end of a dimension's tick: chunk sending, keep-alives, unloading
+    /// and autosave.
+    fn finish_dimension_tick(&mut self) {
         if std::mem::take(&mut self.views_changed) {
             self.world
                 .set_views(self.players.iter().map(|player| player.view).collect());
@@ -2105,15 +2137,6 @@ impl Game {
             self.save_players();
             self.save_entities();
             self.world.save_all();
-        }
-        if self.ticks.is_multiple_of(20 * 60) {
-            info!(
-                players = self.players.len(),
-                chunks = self.world.loaded_chunks(),
-                entities = self.entities.len(),
-                rss_mib = crate::rss_bytes().map(|b| b / (1024 * 1024)),
-                "status"
-            );
         }
     }
 

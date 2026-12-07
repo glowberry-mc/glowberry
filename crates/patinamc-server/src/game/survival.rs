@@ -17,18 +17,14 @@ use patinamc_protocol::{
     },
 };
 
-use super::{Game, MAX_Y, Player, View, projectiles::HitSource, redstone::Present, send_effects};
+use super::{Game, Player, View, projectiles::HitSource, redstone::Present, send_effects};
 use crate::{
     block::{self, BlockWorld},
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{item::BLOCK_DROP_DELAY, physics},
     loot::{self, Breaking},
     vitals::{self, DamageKind, Vitals},
-    world::{
-        chunk::{ChunkPos, MIN_Y},
-        fluid,
-        scheduled::Kind,
-    },
+    world::{Dimension, chunk::ChunkPos, fluid, scheduled::Kind},
 };
 
 /// Vanilla's per-player digging state.
@@ -158,7 +154,7 @@ impl Game {
             }
             return;
         }
-        if pos.y > MAX_Y {
+        if pos.y > self.world.max_y() {
             self.resend_block(index, pos);
             return;
         }
@@ -989,6 +985,15 @@ impl Game {
         if !self.players[index].vitals.is_dead() {
             return;
         }
+        // The world spawn is in the overworld, wherever the player died.
+        let arrived = self.dimension() != Dimension::Overworld;
+        let index = if arrived {
+            let player = self.take_player(index, Dimension::Overworld);
+            self.players.push(player);
+            self.players.len() - 1
+        } else {
+            index
+        };
         let spawn_info = self.spawn_info(index);
         let spawn = self.spawn;
         let player = &mut self.players[index];
@@ -1029,8 +1034,15 @@ impl Game {
         });
         player.chunks.update(view);
         self.teleport_player(index, spawn, [0.0, 0.0], [false; 5]);
-        // Others see the player vanish and appear at spawn.
         let player = &self.players[index];
+        if arrived {
+            // The client starts a new world, so it needs the others too.
+            self.send_level_info(player);
+            self.pair_with_others(player);
+            self.views_changed = true;
+            return;
+        }
+        // Others see the player vanish and appear at spawn.
         let remove = encode(&play::RemoveEntities(&[entity_id]));
         let add = encode(&player.add_entity(self.player_entity_type));
         let data = player.pairing_data();
@@ -1053,7 +1065,7 @@ impl Game {
         let player = &mut self.players[index];
         player.spawn_protection = player.spawn_protection.saturating_sub(1);
         player.vitals.tick();
-        if player.position[1] < f64::from(MIN_Y - 64) {
+        if player.position[1] < f64::from(self.world.min_y() - 64) {
             self.hurt(index, DamageKind::OutOfWorld, 4.0);
         }
         let difficulty = self.world.difficulty();

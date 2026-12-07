@@ -15,7 +15,6 @@ use super::{Behaviour, VEGETATION, redstone, set, toggle_open, unless};
 use crate::block::{
     Actor, BlockWorld, DirectionExt, Placing, Support, level::flags, relative, shape::is_full_block,
 };
-use crate::world::chunk::{HEIGHT, MIN_Y};
 
     state
         .get(DOUBLE_BLOCK_HALF)
@@ -25,7 +24,8 @@ use crate::world::chunk::{HEIGHT, MIN_Y};
 pub(super) fn room_above(context: &Placing<'_, '_>) -> bool {
     let pos = context.pos();
     let above = context.block(relative(pos, Direction::Up));
-    pos.y < MIN_Y + HEIGHT - 1 && (context.level.rules.behaviour(above).replaceable)(context, above)
+    pos.y < context.level.max_y()
+        && (context.level.rules.behaviour(above).replaceable)(context, above)
 }
 
 /// Remove a paired part before the clicked block so normal neighbour updates

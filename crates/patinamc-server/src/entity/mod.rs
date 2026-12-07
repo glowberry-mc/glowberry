@@ -134,6 +134,10 @@ impl Entities {
         self.order.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
     pub fn at(&self, index: usize) -> Slot {
         self.order[index]
     }

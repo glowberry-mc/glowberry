@@ -55,7 +55,7 @@ use crate::{
 };
 
 use super::{
-    World,
+    Dimension, World,
     chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y, Section},
     flat::FlatGenerator,
     io::Request,
@@ -412,11 +412,136 @@ impl Overworld {
     }
 }
 
-/// How a world makes new chunks.
+/// A dimension's generator as the worldgen pool runs it, in vanilla's
+/// stages.
+pub trait Staged: Send + Sync {
+    /// The chunk at `pos` with its terrain carved, ready to decorate.
+    fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk;
+
+    /// Gives a chunk with new terrain the structures that begin in it.
+    fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk);
+
+    /// Decorates the middle chunk of `region`.
+    fn decorate(
+        &self,
+        centre: ChunkPos,
+        region: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration;
+
+    /// Whether the world is on peaceful difficulty.
+    fn set_peaceful(&self, peaceful: bool);
+}
+
+impl Staged for Overworld {
+    fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk {
+        Overworld::terrain(self, scratch, pos)
+    }
+
+    fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        Overworld::begin_structures(self, pos, chunk);
+    }
+
+    fn decorate(
+        &self,
+        centre: ChunkPos,
+        region: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration {
+        Overworld::decorate(self, centre, region, read_spawner)
+    }
+
+    fn set_peaceful(&self, peaceful: bool) {
+        Overworld::set_peaceful(self, peaceful);
+    }
+}
+
+/// Vanilla's Nether for one seed.
+pub struct Nether {
+    seed: i64,
+    structures: bool,
+    peaceful: AtomicBool,
+}
+
+impl Nether {
+    pub fn new(seed: i64) -> Self {
+        Self {
+            seed,
+            structures: true,
+            peaceful: AtomicBool::new(false),
+        }
+    }
+
+    /// Turns structures on or off, as the world's `generate_structures`
+    /// setting does.
+    pub fn with_structures(mut self, on: bool) -> Self {
+        self.structures = on;
+        self
+    }
+}
+
+impl Staged for Nether {
+    fn terrain(&self, _: &mut Scratch, _: ChunkPos) -> Chunk {
+        // A stand-in until the terrain crate generates the Nether: a floor
+        // of netherrack between bedrock.
+        let _ = (self.seed, self.structures);
+        let mut chunk = Chunk::empty_in(Dimension::Nether.height());
+        let biome = patinamc_data::SyncedRegistry::get("minecraft:worldgen/biome")
+            .and_then(|registry| registry.id_of("minecraft:nether_wastes"))
+            .expect("vanilla has nether wastes");
+        chunk.fill_biome(biome as u16);
+        for x in 0..16 {
+            for z in 0..16 {
+                chunk.set_block(x, 0, z, block::BEDROCK);
+                for y in 1..32 {
+                    chunk.set_block(x, y, z, block::NETHERRACK);
+                }
+                chunk.set_block(x, 127, z, block::BEDROCK);
+            }
+        }
+        chunk.dirty = true;
+        chunk.freeze_worldgen_heightmaps();
+        chunk
+    }
+
+    fn begin_structures(&self, _: ChunkPos, _: &mut Chunk) {}
+
+    fn decorate(
+        &self,
+        _: ChunkPos,
+        _: &mut [Option<Box<Chunk>>; 9],
+        _: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration {
+        Decoration {
+            written: [false; 9],
+            room_starts: Vec::new(),
+            cave_spawners: Vec::new(),
+        }
+    }
+
+    fn set_peaceful(&self, peaceful: bool) {
+        self.peaceful.store(peaceful, atomic::Ordering::Relaxed);
+    }
+}
+
+/// How a dimension makes new chunks.
 #[derive(Clone)]
 pub enum Terrain {
     Flat(FlatGenerator),
     Normal(Arc<Overworld>),
+    Nether(Arc<Nether>),
+}
+
+impl Terrain {
+    /// The generator the worldgen pool runs, unless chunks are made on the
+    /// IO thread.
+    pub fn staged(&self) -> Option<Arc<dyn Staged>> {
+        match self {
+            Self::Flat(_) => None,
+            Self::Normal(overworld) => Some(overworld.clone()),
+            Self::Nether(nether) => Some(nether.clone()),
+        }
+    }
 }
 
 /// A job for the worldgen pool.
@@ -576,17 +701,17 @@ pub struct Pool {
 }
 
 impl Pool {
-    pub fn start(overworld: Arc<Overworld>, threads: usize, done: Sender<Request>) -> Self {
+    pub fn start(generator: Arc<dyn Staged>, threads: usize, done: Sender<Request>) -> Self {
         let jobs = Arc::new(JobQueue {
             pending: Mutex::new(Some(PendingJobs::default())),
             ready: Condvar::new(),
         });
         let threads = (0..threads)
             .map(|i| {
-                let (overworld, jobs, done) = (overworld.clone(), jobs.clone(), done.clone());
+                let (generator, jobs, done) = (generator.clone(), jobs.clone(), done.clone());
                 std::thread::Builder::new()
                     .name(format!("worldgen-{i}"))
-                    .spawn(move || work(&overworld, &jobs, &done))
+                    .spawn(move || work(&*generator, &jobs, &done))
                     .expect("spawning a worldgen thread")
             })
             .collect();
@@ -628,7 +753,7 @@ impl Drop for Pool {
     }
 }
 
-fn work(overworld: &Overworld, jobs: &JobQueue, done: &Sender<Request>) {
+fn work(generator: &dyn Staged, jobs: &JobQueue, done: &Sender<Request>) {
     let mut scratch = None;
     loop {
         let job = match jobs.next(scratch.is_some()) {
@@ -643,16 +768,16 @@ fn work(overworld: &Overworld, jobs: &JobQueue, done: &Sender<Request>) {
         let result = match job {
             Job::Terrain(pos, saved) => {
                 let mut chunk =
-                    overworld.terrain(scratch.get_or_insert_with(Scratch::default), pos);
+                    generator.terrain(scratch.get_or_insert_with(Scratch::default), pos);
                 if let Some(saved) = saved {
                     chunk.retained = saved.retained;
                     chunk.inhabited_time = saved.inhabited_time;
                 }
-                overworld.begin_structures(pos, &mut chunk);
+                generator.begin_structures(pos, &mut chunk);
                 Done::Terrain(pos, Box::new(chunk))
             }
             Job::Decorate(centre, mut region) => {
-                let decoration = overworld.decorate(centre, &mut region, &|spots, claim| {
+                let decoration = generator.decorate(centre, &mut region, &|spots, claim| {
                     let (reply, found) = channel();
                     done.send(Request::FindCaveSpider(spots, claim, reply))
                         .is_ok()

@@ -92,6 +92,11 @@ pub(super) fn register(commands: &mut Dispatcher) {
             ),
     );
     commands.register(literal("tp").requires(2).redirect(teleport_node));
+    // The one part of `execute` PatinaMC has: running a command in another
+    // dimension, which is how a teleport crosses between them.
+    commands.register(literal("execute").requires(2).then(literal("in").then(
+        argument("dimension", CommandArgument::Dimension).then(literal("run").redirect(ROOT)),
+    )));
     admin::register(commands);
     world::register(commands);
     summon::register(commands);
@@ -489,9 +494,18 @@ fn kick(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
 }
 
 fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let mut source = source;
     let targets = select(game, source, context, "targets")?;
     let player = &game.players[source];
-    let (origin, yaw, pitch) = (player.position, player.yaw, player.pitch);
+    let (mut origin, yaw, pitch) = (player.position, player.yaw, player.pitch);
+    // `execute in` scales where the command runs from, as a portal would.
+    let dimension = match context.get("dimension") {
+        Some(Argument::Dimension(dimension)) => *dimension,
+        _ => game.dimension(),
+    };
+    let scale = game.dimension().coordinate_scale() / dimension.coordinate_scale();
+    origin[0] *= scale;
+    origin[2] *= scale;
     let (position, rotation, relative, location) =
         if let Some(Argument::Position(location)) = context.get("location") {
             let (rotation, angles) = match context.get("rotation") {
@@ -533,20 +547,39 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
         None
     };
 
-    for &target in &targets {
-        let player = &game.players[target];
-        let angles = rotation.unwrap_or([player.yaw, player.pitch]);
-        game.teleport_player(target, position, angles, relative);
-        if let Some(facing) = &facing {
-            facing.apply(game, target);
-        }
-    }
-
     let (single, who) = if targets.len() == 1 {
         (true, display_name(&game.players[targets[0]]).into())
     } else {
         (false, TranslationArg::Number(targets.len() as i32))
     };
+    if dimension == game.dimension() {
+        for &target in &targets {
+            let player = &game.players[target];
+            let angles = rotation.unwrap_or([player.yaw, player.pitch]);
+            game.teleport_player(target, position, angles, relative);
+            if let Some(facing) = &facing {
+                facing.apply(game, target);
+            }
+        }
+    } else {
+        // Leaving a dimension renumbers the players left in it.
+        let home = game.dimension();
+        let sender = game.players[source].conn;
+        let conns: Vec<_> = targets.iter().map(|&t| game.players[t].conn).collect();
+        for conn in conns {
+            game.enter(home);
+            let Some(target) = game.players.iter().position(|p| p.conn == conn) else {
+                continue;
+            };
+            let player = &game.players[target];
+            let angles = rotation.unwrap_or([player.yaw, player.pitch]);
+            let target = game.change_dimension(target, dimension, position, angles);
+            if let Some(facing @ Facing::Position(_)) = &facing {
+                facing.apply(game, target);
+            }
+        }
+        source = game.locate(sender).expect("the sender is still online");
+    }
     let response = if let Some(name) = location {
         let key = if single {
             "commands.teleport.success.entity.single"

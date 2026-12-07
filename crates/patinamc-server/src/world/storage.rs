@@ -14,8 +14,7 @@ use crate::block_entity::{BlockEntityData, LocalPos};
 
 use super::{
     chunk::{
-        Chunk, ChunkPos, HEIGHTMAP_WORDS, HEIGHTMAPS, Heightmap, LIGHT_HEIGHT, LIGHT_SECTIONS,
-        MIN_Y, SECTIONS, Section, WORLDGEN_HEIGHTMAPS,
+        Chunk, ChunkPos, HEIGHTMAP_WORDS, HEIGHTMAPS, Heightmap, Section, WORLDGEN_HEIGHTMAPS,
     },
     palette::{Biomes, Blocks, DiskContainer},
     pipeline::Stage,
@@ -26,7 +25,9 @@ const FULL: &str = "minecraft:full";
 /// A PatinaMC tag that vanilla ignores. Missing on vanilla and older saves.
 const SETTLED_LIGHT_FACES: &str = "patinamc:settled_light_faces";
 /// The y of light section 0, one below the world.
-const LOWEST_LIGHT_Y: i32 = (MIN_Y >> 4) - 1;
+fn lowest_light_y(height: Height) -> i32 {
+    (height.min_y >> 4) - 1
+}
 
 /// What a loaded chunk carries that PatinaMC doesn't model yet.
 #[derive(Clone)]
@@ -102,13 +103,14 @@ pub fn status(chunk: &Chunk) -> Status {
 /// What a chunk of PatinaMC's own carries as if it had been saved and read
 /// back, made on first use: most generated chunks never need it.
 fn retained_mut(chunk: &mut Chunk) -> &mut Retained {
+    let sections = chunk.sections.len();
     chunk.retained.get_or_insert_with(|| {
         Box::new(Retained {
             status: FULL.into(),
             heightmaps: Vec::new(),
             section_extra: Vec::new(),
             outside: Vec::new(),
-            extra: new_chunk_extra(),
+            extra: new_chunk_extra(sections),
         })
     })
 }
@@ -371,13 +373,14 @@ pub fn take_up(chunk: &mut Chunk) {
             .as_ref()
             .and_then(|r| r.extra.list("PostProcessing"))
         {
-            for (index, section) in sections.iter().take(SECTIONS).enumerate() {
+            let min_y = chunk.light.height().min_y;
+            for (index, section) in sections.iter().take(chunk.sections.len()).enumerate() {
                 for tag in section.as_list().unwrap_or_default() {
                     let Tag::Short(packed @ 0..=4095) = *tag else {
                         continue;
                     };
                     let [x, y, z] = [packed & 15, (packed >> 4) & 15, packed >> 8].map(i32::from);
-                    let y = MIN_Y + index as i32 * 16 + y;
+                    let y = min_y + index as i32 * 16 + y;
                     proto
                         .post_processing
                         .push(LocalPos::from_block(BlockPos::new(x, y, z)).unwrap());
@@ -462,15 +465,15 @@ pub fn save_generating(pos: ChunkPos, chunk: &Chunk, stage: Stage, time: i64) ->
                 .push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
         }
         if !proto.post_processing.is_empty() {
-            let mut sections: [Vec<Tag>; SECTIONS] = std::array::from_fn(|_| Vec::new());
+            let mut sections: Vec<Vec<Tag>> = vec![Vec::new(); chunk.sections.len()];
             for pos in &proto.post_processing {
-                let y = pos.y() - MIN_Y;
+                let y = pos.y() - chunk.min_y();
                 let packed = (pos.z() << 8) | ((y as usize & 15) << 4) | pos.x();
                 sections[y as usize >> 4].push(Tag::Short(packed as i16));
             }
             data.extra.insert(
                 "PostProcessing",
-                Tag::list(sections.map(Tag::list).to_vec()),
+                Tag::list(sections.into_iter().map(Tag::list).collect::<Vec<_>>()),
             );
         }
     }
@@ -570,7 +573,7 @@ fn load_section(
 
 /// Builds a chunk from its stored form. Anything PatinaMC can't represent
 /// exactly is an error, so the chunk is never saved in a damaged form.
-pub fn load(data: ChunkData) -> Result<Chunk, String> {
+pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
     if data.data_version != WORLD_VERSION {
         return Err(format!(
             "saved with data version {}, but PatinaMC only reads {WORLD_VERSION} \
@@ -579,9 +582,10 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
         ));
     }
     let full = matches!(Status::parse(&data.status)?, Status::Full);
-    let mut chunk = Chunk::empty();
-    let mut sky_light = vec![None; LIGHT_SECTIONS];
-    let mut block_light = vec![None; LIGHT_SECTIONS];
+    let mut chunk = Chunk::empty_in(height);
+    let light_sections = height.light_sections();
+    let mut sky_light = vec![None; light_sections];
+    let mut block_light = vec![None; light_sections];
     // Vanilla fills sections missing from disk with air in plains.
     chunk.fill_biome(biomes().id_of("minecraft:plains").expect("plains") as u16);
     let mut retained = Retained {
@@ -593,11 +597,11 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
     };
 
     for section in data.sections {
-        let light_index = i32::from(section.y) - LOWEST_LIGHT_Y;
+        let light_index = i32::from(section.y) - lowest_light_y(height);
         let index = light_index - 1;
-        let in_world = (0..SECTIONS as i32).contains(&index);
+        let in_world = (0..height.sections as i32).contains(&index);
         let has_blocks = section.block_states.is_some() || section.biomes.is_some();
-        if !(0..LIGHT_SECTIONS as i32).contains(&light_index) || (has_blocks && !in_world) {
+        if !(0..light_sections as i32).contains(&light_index) || (has_blocks && !in_world) {
             retained.outside.push(section);
             continue;
         }
@@ -636,13 +640,8 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
         Some(Tag::Byte(mask @ 0..=15)) => mask as u8,
         _ => 0,
     };
-    chunk.light = ChunkLight::from_saved(
-        LIGHT_HEIGHT,
-        data.light_on,
-        settled_faces,
-        sky_light,
-        block_light,
-    );
+    chunk.light =
+        ChunkLight::from_saved(height, data.light_on, settled_faces, sky_light, block_light);
     chunk.inhabited_time = data.inhabited_time;
     crate::block_entity::load_from_extra(&mut retained.extra, &mut chunk.block_entities);
     chunk.ticks = ChunkTicks::load(
@@ -660,9 +659,9 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
 }
 
 /// The NBT vanilla writes for a chunk it generated with nothing in it yet.
-fn new_chunk_extra() -> Compound {
+fn new_chunk_extra(sections: usize) -> Compound {
     let empty = || Tag::list(Vec::new());
-    let post_processing: Vec<Tag> = (0..SECTIONS).map(|_| empty()).collect();
+    let post_processing: Vec<Tag> = (0..sections).map(|_| empty()).collect();
     let structures = Compound::new()
         .with("starts", Compound::new())
         .with("References", Compound::new());
@@ -678,9 +677,10 @@ fn new_chunk_extra() -> Compound {
 pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
     let retained = chunk.retained.as_deref();
     let biome_names = biomes().entries;
-    let mut sections = Vec::with_capacity(LIGHT_SECTIONS);
-    for light_index in 0..LIGHT_SECTIONS {
-        let y = (light_index as i32 + LOWEST_LIGHT_Y) as i8;
+    let height = chunk.light.height();
+    let mut sections = Vec::with_capacity(height.light_sections());
+    for light_index in 0..height.light_sections() {
+        let y = (light_index as i32 + lowest_light_y(height)) as i8;
         let section = light_index
             .checked_sub(1)
             .and_then(|index| chunk.sections.get(index));
@@ -738,7 +738,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
             sections.extend(r.outside.iter().cloned());
             (r.status.clone(), r.extra.clone())
         }
-        None => (FULL.into(), new_chunk_extra()),
+        None => (FULL.into(), new_chunk_extra(chunk.sections.len())),
     };
     crate::block_entity::save_into_extra(pos, &chunk.block_entities, &mut extra);
     ChunkTicks::save(chunk.ticks.as_deref(), pos, time, &mut extra);
@@ -751,7 +751,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         data_version: WORLD_VERSION,
         x: pos.x,
         z: pos.z,
-        y: MIN_Y >> 4,
+        y: height.min_y >> 4,
         status,
         last_update: time,
         inhabited_time: chunk.inhabited_time,
@@ -767,7 +767,10 @@ mod tests {
     use patinamc_data::block;
 
     use super::*;
-    use crate::world::flat::FlatGenerator;
+    use crate::world::{
+        chunk::{MIN_Y, SECTIONS},
+        flat::FlatGenerator,
+    };
 
     #[test]
     fn block_entries_use_vanilla_forms() {
@@ -813,7 +816,7 @@ mod tests {
         assert_eq!(data.extra.list("PostProcessing").unwrap().len(), SECTIONS);
 
         let bytes = data.clone().to_bytes().unwrap();
-        let mut loaded = load(ChunkData::from_bytes(&bytes).unwrap()).unwrap();
+        let mut loaded = load(ChunkData::from_bytes(&bytes).unwrap(), Height::OVERWORLD).unwrap();
         for (x, y, z) in [
             (0, MIN_Y, 0),
             (3, 10, 4),
@@ -835,7 +838,7 @@ mod tests {
     fn rejects_other_data_versions() {
         let mut data = save(ChunkPos { x: 0, z: 0 }, &Chunk::empty(), 0);
         data.data_version -= 1;
-        let Err(message) = load(data) else {
+        let Err(message) = load(data, Height::OVERWORLD) else {
             panic!("loaded a chunk from another version")
         };
         assert!(message.contains("upgrade"));
@@ -865,7 +868,7 @@ mod tests {
             let expected: BlockState = parts.next().unwrap().parse().unwrap();
             let chunk = chunks.entry((x >> 4, z >> 4)).or_insert_with(|| {
                 let bytes = storage.read(x >> 4, z >> 4).unwrap().unwrap();
-                load(ChunkData::from_bytes(&bytes).unwrap()).unwrap()
+                load(ChunkData::from_bytes(&bytes).unwrap(), Height::OVERWORLD).unwrap()
             });
             let found = chunk.block((x & 15) as usize, y, (z & 15) as usize);
             assert_eq!(found, expected, "at {x} {y} {z}");

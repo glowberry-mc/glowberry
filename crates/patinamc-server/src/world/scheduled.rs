@@ -492,7 +492,7 @@ mod tests {
                 ]),
             );
 
-            let mut chunk = storage::load(data).unwrap();
+            let mut chunk = storage::load(data, patinamc_light::Height::OVERWORLD).unwrap();
             chunk.ticks.as_mut().unwrap().activate(100);
             world.time = 105;
             world.chunks.insert(at, chunk);

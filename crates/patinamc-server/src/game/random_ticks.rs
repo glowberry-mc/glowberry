@@ -4,10 +4,7 @@ use patinamc_anvil::{RuleDef, RuleValue, gamerules::find_rule};
 use patinamc_protocol::packets::{block::BlockPos, play::GameMode};
 
 use super::{Game, Player};
-use crate::{
-    block::BlockWorld,
-    world::chunk::{ChunkPos, MIN_Y},
-};
+use crate::{block::BlockWorld, world::chunk::ChunkPos};
 
 impl Game {
     pub(super) fn run_random_ticks(&mut self) {
@@ -45,9 +42,10 @@ impl Game {
         let Some(chunk) = self.world.loaded(pos) else {
             return;
         };
+        let min_y = chunk.min_y();
         let mut sections = chunk.random_block_sections();
         while sections != 0 {
-            let y = MIN_Y + 16 * sections.trailing_zeros() as i32;
+            let y = min_y + 16 * sections.trailing_zeros() as i32;
             sections &= sections - 1;
             for _ in 0..speed {
                 let offset = self.rng.next_u64() as i32;

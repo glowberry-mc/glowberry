@@ -18,7 +18,6 @@ use crate::{
         relative,
     },
     block_entity::{BlockEntityData, DIRECTION_IDS, MovingBlock},
-    world::chunk::{HEIGHT, MIN_Y},
 };
 
 /// The most blocks one piston moves.
@@ -266,16 +265,16 @@ fn stick_together(a: BlockState, b: BlockState) -> bool {
 /// looking at the block from, which decides blocks that are pushed but
 /// never pulled.
 fn pushable(
-    _: &BlockWorld<'_>,
+    level: &BlockWorld<'_>,
     state: BlockState,
     pos: BlockPos,
     motion: Direction,
     may_break: bool,
     along: Direction,
 ) -> bool {
-    let top = MIN_Y + HEIGHT - 1;
-    if !(MIN_Y..=top).contains(&pos.y)
-        || (motion == Direction::Down && pos.y == MIN_Y)
+    let (bottom, top) = (level.min_y(), level.max_y());
+    if !(bottom..=top).contains(&pos.y)
+        || (motion == Direction::Down && pos.y == bottom)
         || (motion == Direction::Up && pos.y == top)
     {
         return false;

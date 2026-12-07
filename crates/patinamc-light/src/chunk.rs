@@ -86,6 +86,8 @@ impl ChunkLight {
                         light.written[channel as usize] |= 1 << index;
                     }
                     // Unsaved sky in open air settles to what the layers above imply.
+                    None if channel == Channel::Sky && height.sky => {
+                    }
                     None => {}
                 }
             }
@@ -144,7 +146,7 @@ impl ChunkLight {
     pub fn level(&self, channel: Channel, x: usize, y: i32, z: usize) -> u8 {
         match self.height.light_index(y) {
             Some(index) => self.get(channel, index, local_index(x, y, z)),
-            None if channel == Channel::Sky && y >= self.height.max_y() => 15,
+            None if channel == Channel::Sky && self.height.sky && y >= self.height.max_y() => 15,
             None => 0,
         }
     }
@@ -284,6 +286,8 @@ impl ChunkLight {
     }
 
     fn write_packet_data(&self, out: &mut BytesMut, sky_filter: u64, block_filter: u64) {
+        // A dimension without sky light sends no sky layers, not even empty ones.
+        let sky_filter = if self.height.sky { sky_filter } else { 0 };
         let masks = |channel: Channel, filter: u64| {
             let present = filter & self.stored;
             let data = present & self.written[channel as usize];

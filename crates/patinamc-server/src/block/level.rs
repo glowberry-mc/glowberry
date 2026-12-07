@@ -14,7 +14,11 @@ use crate::{
         BlockEntityData,
         furnace::{Furnace, FurnaceKind},
     },
-    world::{World, chunk::ChunkPos, fluid},
+    world::{
+        World,
+        chunk::{ChunkPos, HEIGHT, MIN_Y},
+        fluid,
+    },
 };
 use patinamc_data::property::Direction;
 
@@ -261,6 +265,14 @@ pub trait Blocks {
     fn world_mut(&mut self) -> Option<&mut World> {
         None
     }
+    /// The lowest block y, which differs between dimensions.
+    fn min_y(&self) -> i32 {
+        MIN_Y
+    }
+    /// The highest block y, which differs between dimensions.
+    fn max_y(&self) -> i32 {
+        MIN_Y + HEIGHT - 1
+    }
 }
 
 impl Blocks for World {
@@ -283,6 +295,14 @@ impl Blocks for World {
     fn block_entity_data(&self, pos: BlockPos) -> Option<Box<Compound>> {
         self.block_entity(pos)
             .map(|be| Box::new(be.data.save_nbt(pos)))
+    }
+
+    fn min_y(&self) -> i32 {
+        World::min_y(self)
+    }
+
+    fn max_y(&self) -> i32 {
+        World::max_y(self)
     }
 
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
@@ -396,6 +416,14 @@ impl<'a> BlockWorld<'a> {
 
     pub fn brightness(&self, pos: BlockPos) -> u8 {
         self.world.brightness(pos)
+    }
+
+    pub fn min_y(&self) -> i32 {
+        self.world.min_y()
+    }
+
+    pub fn max_y(&self) -> i32 {
+        self.world.max_y()
     }
 
     /// Whether `pos` holds still water, the only water placement fills from.

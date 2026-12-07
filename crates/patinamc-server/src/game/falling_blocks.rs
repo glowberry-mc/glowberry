@@ -27,7 +27,7 @@ use crate::{
         mob::block_at,
     },
     vitals::DamageKind,
-    world::chunk::{ChunkPos, HEIGHT, MIN_Y},
+    world::chunk::ChunkPos,
 };
 
 impl Game {
@@ -96,7 +96,8 @@ impl Game {
                 self.falling_block_impact(slot);
             }
             self.land_falling_block(slot, at, hardened);
-        } else if entity.age > 600 || (entity.age > 100 && !(MIN_Y..MIN_Y + HEIGHT).contains(&at.y))
+        } else if entity.age > 600
+            || (entity.age > 100 && !(self.world.min_y()..=self.world.max_y()).contains(&at.y))
         {
             self.finish_falling_block(slot, at, false);
         }

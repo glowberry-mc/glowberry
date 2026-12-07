@@ -33,6 +33,9 @@ pub struct Height {
     pub min_y: i32,
     /// Sections of blocks.
     pub sections: usize,
+    /// Whether the dimension has sky light. Without it the sky channel
+    /// stays dark and is neither saved nor sent.
+    pub sky: bool,
 }
 
 impl Height {
@@ -42,7 +45,16 @@ impl Height {
     pub const fn new(min_y: i32, sections: usize) -> Self {
         // Section masks are one u64 and column tops are packed in 9 bits.
         assert!(min_y % 16 == 0 && sections + 2 <= 31);
-        Self { min_y, sections }
+        Self {
+            min_y,
+            sections,
+            sky: true,
+        }
+    }
+
+    /// The same extent in a dimension with no sky light, such as the Nether.
+    pub const fn without_sky(self) -> Self {
+        Self { sky: false, ..self }
     }
 
     pub const fn light_sections(self) -> usize {

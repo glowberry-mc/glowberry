@@ -139,7 +139,10 @@ impl Cycle {
 
 impl Game {
     pub(super) fn spawn_natural_mobs(&mut self) {
-        if self.players.is_empty()
+        // Every mob natural spawning knows so far is an overworld one, and
+        // its caps and column checks assume the overworld's height.
+        if self.dimension() != crate::world::Dimension::Overworld
+            || self.players.is_empty()
             || !self
                 .world
                 .game_rules()

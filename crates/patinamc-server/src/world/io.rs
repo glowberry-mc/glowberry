@@ -24,12 +24,13 @@ use std::{
 };
 
 use patinamc_anvil::{ChunkData, Compression, LevelData, PlayerData, RegionStorage};
+use patinamc_light::Height;
 use tracing::{debug, error, info};
 
 use crate::entity::mob::MobRegistry;
 
 use super::{
-    View,
+    Dimension, View,
     chunk::{Chunk, ChunkPos},
     entity_storage::{EntityRead, EntityStorage, EntityWrite},
     flat::FlatGenerator,
@@ -104,22 +105,32 @@ pub struct Io {
 impl Io {
     /// Starts the IO thread, and with it `threads` worldgen threads if the
     /// terrain needs them.
-    pub fn start(world: PathBuf, terrain: Terrain, threads: usize, mobs: Arc<MobRegistry>) -> Self {
+    pub fn start(
+        world: PathBuf,
+        dimension: Dimension,
+        terrain: Terrain,
+        threads: usize,
+        mobs: Arc<MobRegistry>,
+    ) -> Self {
         let (requests, requests_rx) = channel();
         let (loaded_tx, loaded) = channel();
         let done = requests.clone();
         let thread = std::thread::Builder::new()
             .name("chunk-io".into())
             .spawn(move || {
-                let regions = world.join("dimensions/minecraft/overworld/region");
-                let generation = match terrain {
-                    Terrain::Flat(flat) => Generation::Flat(flat),
-                    Terrain::Normal(overworld) => Generation::Staged(Box::new(Pipeline::new(
-                        Pool::start(overworld, threads, done),
-                    ))),
+                let folder = dimension.folder(&world);
+                let regions = folder.join("region");
+                let height = dimension.height();
+                let generation = match (terrain.staged(), terrain) {
+                    (Some(staged), _) => Generation::Staged(Box::new(Pipeline::new(Pool::start(
+                        staged, threads, done,
+                    )))),
+                    (None, Terrain::Flat(flat)) => Generation::Flat(flat),
+                    (None, _) => unreachable!("every other terrain is staged"),
                 };
                 let worker = Worker {
-                    entities: EntityStorage::new(&world, mobs),
+                    entities: EntityStorage::new(&folder, mobs),
+                    height,
                     world,
                     storage: RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
                     generation,
@@ -137,6 +148,11 @@ impl Io {
             loaded,
             thread,
         }
+    }
+
+    /// A second handle on the request queue, for the level's files.
+    pub fn requests(&self) -> Sender<Request> {
+        self.requests.clone()
     }
 
     pub fn send(&self, request: Request) {
@@ -177,6 +193,8 @@ type Pending = (Box<Chunk>, i64, Option<Stage>);
 
 struct Worker {
     world: PathBuf,
+    /// The dimension's extent, which stored chunks are read with.
+    height: Height,
     storage: RegionStorage,
     entities: EntityStorage,
     generation: Generation,
@@ -352,8 +370,8 @@ impl Worker {
         let Generation::Staged(pipeline) = &mut self.generation else {
             return;
         };
-        let (storage, pending) = (&mut self.storage, &self.pending);
-        let finished = pipeline.pump(&mut |pos| stored(storage, pending, pos));
+        let (storage, pending, height) = (&mut self.storage, &self.pending, self.height);
+        let finished = pipeline.pump(&mut |pos| stored(storage, pending, pos, height));
         let partials = pipeline.sweep();
         for (pos, mut chunk) in finished {
             // A partial may still be queued from before generation resumed.
@@ -408,7 +426,7 @@ impl Worker {
             pipeline.want(pos, Stored::Absent);
             return None;
         }
-        let mut result = read(&mut self.storage, &self.pending, pos);
+        let mut result = read(&mut self.storage, &self.pending, pos, self.height);
         if let Ok(Some(chunk)) = &mut result {
             storage::finish_generated_rooms(chunk, saved_rooms(&mut self.storage));
         }
@@ -564,6 +582,7 @@ fn read(
     storage: &mut RegionStorage,
     pending: &HashMap<ChunkPos, Pending>,
     pos: ChunkPos,
+    height: Height,
 ) -> Result<Option<Box<Chunk>>, ()> {
     if let Some((chunk, time, stage)) = pending.get(&pos) {
         let mut chunk = chunk.clone();
@@ -585,7 +604,7 @@ fn read(
                 .map(|bytes| ChunkData::from_bytes(&bytes).map_err(|e| e.to_string()))
                 .transpose()
         })
-        .and_then(|data| data.map(storage::load).transpose());
+        .and_then(|data| data.map(|data| storage::load(data, height)).transpose());
     match result {
         Ok(chunk) => Ok(chunk.map(Box::new)),
         Err(e) => {
@@ -606,8 +625,9 @@ fn stored(
     storage: &mut RegionStorage,
     pending: &HashMap<ChunkPos, Pending>,
     pos: ChunkPos,
+    height: Height,
 ) -> Stored {
-    match read(storage, pending, pos) {
+    match read(storage, pending, pos, height) {
         Ok(None) => Stored::Absent,
         Err(()) => Stored::Full,
         Ok(Some(chunk)) => {
@@ -673,9 +693,14 @@ mod tests {
         let mut room_chunk = Box::new(Chunk::empty());
         storage::set_structure_references(&mut room_chunk, HOLD, &[(root.x, root.z)]);
         let completed = |worker: &mut Worker| {
-            let root_chunk = read(&mut worker.storage, &worker.pending, root)
-                .unwrap()
-                .unwrap();
+            let root_chunk = read(
+                &mut worker.storage,
+                &worker.pending,
+                root,
+                Height::OVERWORLD,
+            )
+            .unwrap()
+            .unwrap();
             storage::structure_start(&root_chunk, HOLD)
                 .unwrap()
                 .list("Children")
@@ -719,6 +744,7 @@ mod tests {
             let pool = Pool::start(Arc::new(Overworld::new(42)), 1, done);
             let worker = Worker {
                 world: self.0.clone(),
+                height: Height::OVERWORLD,
                 storage: self.storage(),
                 entities: EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla())),
                 generation: Generation::Staged(Box::new(Pipeline::new(pool))),
@@ -795,7 +821,12 @@ mod tests {
         flush(&mut worker);
         let saved = disk_chunk(&mut worker.storage, ORIGIN);
         assert_eq!(&*saved.status, "minecraft:full");
-        assert_eq!(storage::load(saved).unwrap().block(0, 200, 0), block::GLASS);
+        assert_eq!(
+            storage::load(saved, Height::OVERWORLD)
+                .unwrap()
+                .block(0, 200, 0),
+            block::GLASS
+        );
     }
 
     #[test]
@@ -936,9 +967,12 @@ mod tests {
         worker.queue_write(ORIGIN, Box::new(chunk), 0, Some(Stage::Terrain));
 
         let load = |worker: &mut Worker| {
-            let Stored::Partial(chunk, Stage::Terrain) =
-                stored(&mut worker.storage, &worker.pending, ORIGIN)
-            else {
+            let Stored::Partial(chunk, Stage::Terrain) = stored(
+                &mut worker.storage,
+                &worker.pending,
+                ORIGIN,
+                Height::OVERWORLD,
+            ) else {
                 panic!("expected saved terrain");
             };
             chunk
@@ -968,9 +1002,12 @@ mod tests {
         flush(&mut worker);
 
         let (mut reopened, _, _) = world.worker();
-        let Stored::Partial(saved, Stage::Terrain) =
-            stored(&mut reopened.storage, &reopened.pending, pos)
-        else {
+        let Stored::Partial(saved, Stage::Terrain) = stored(
+            &mut reopened.storage,
+            &reopened.pending,
+            pos,
+            Height::OVERWORLD,
+        ) else {
             panic!("the neighbour should reload as partial");
         };
         let terrain = Overworld::new(42).terrain(&mut Scratch::default(), pos);

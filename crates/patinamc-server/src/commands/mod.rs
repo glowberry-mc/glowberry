@@ -24,7 +24,7 @@ use patinamc_protocol::{
 use uuid::Uuid;
 
 use super::{ConnId, Game, Player, play};
-use crate::Shared;
+use crate::{Shared, world::Dimension};
 
 pub(super) use vanilla::item_display_name;
 #[cfg(feature = "plugins")]
@@ -45,6 +45,8 @@ enum Execute {
 }
 type Suggest = fn(&Game, usize, &str) -> Vec<Suggestion>;
 type NodeId = usize;
+/// The node every command hangs off, for a redirect that starts over.
+const ROOT: NodeId = 0;
 
 struct CommandError {
     key: &'static str,
@@ -186,7 +188,19 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
         .commands
         .permission(&game.shared, game.players[source].uuid);
     let parsed = game.commands.dispatcher.parse(input, 0, level);
+    // `execute in` only moves a teleport: every other command works on the
+    // dimension its sender is in. The client shows an unknown key as it is.
+    let elsewhere = matches!(
+        parsed.context.get("dimension"),
+        Some(Argument::Dimension(dimension)) if *dimension != game.dimension()
+    );
+    let teleports = ["teleport", "tp"]
+        .iter()
+        .any(|name| parsed.context.has_literal(name));
     let result = match parsed.execute {
+        Some(Execute::Native(_)) if elsewhere && !teleports && parsed.cursor == input.len() => Err(
+            CommandError::new("Only teleport can run in another dimension so far"),
+        ),
         Some(Execute::Native(run)) if parsed.cursor == input.len() => {
             run(game, source, &parsed.context)
         }
@@ -425,12 +439,7 @@ impl Dispatcher {
 
     fn insert(&mut self, mut builder: Builder) -> NodeId {
         let id = self.nodes.len();
-        assert!(
-            builder
-                .node
-                .redirect
-                .is_none_or(|target| target > 0 && target < id)
-        );
+        assert!(builder.node.redirect.is_none_or(|target| target < id));
         self.nodes.push(builder.node);
         for child in builder.children.drain(..) {
             let child = self.insert(child);
@@ -704,6 +713,7 @@ enum Argument<'a> {
     GameMode(play::GameMode),
     ItemStack(ItemStack),
     NbtCompound(patinamc_nbt::Compound),
+    Dimension(Dimension),
 }
 
 enum GameProfileTarget {
@@ -858,6 +868,25 @@ fn parse_arg<'a>(
             }
         }
         CommandArgument::ItemStack => Argument::ItemStack(arguments::parse_item_stack(reader)?),
+        CommandArgument::Dimension => {
+            let start = reader.pos;
+            let id = arguments::parse_resource_location(reader)?;
+            let full = if id.contains(':') {
+                id.to_owned()
+            } else {
+                format!("minecraft:{id}")
+            };
+            match Dimension::from_id(&full) {
+                Some(dimension) => Argument::Dimension(dimension),
+                None => {
+                    return Err(CommandError::with_args(
+                        "argument.dimension.invalid",
+                        [full.into()],
+                        Some(start),
+                    ));
+                }
+            }
+        }
         CommandArgument::EntityAnchor => {
             let start = reader.pos;
             match reader.word() {
@@ -925,7 +954,7 @@ fn send_feedback(game: &Game, source: ConnId, sender: &Text, text: Text) {
         text: &admin,
         overlay: false,
     });
-    for player in &game.players {
+    for player in game.all_players() {
         if player.conn == source {
             system(player, text.clone());
         } else if game

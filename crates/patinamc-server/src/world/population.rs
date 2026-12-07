@@ -499,7 +499,8 @@ mod tests {
         for (seed, pos, biome, snapshot, expected) in snapshots {
             let data =
                 patinamc_anvil::ChunkData::from_bytes(&std::fs::read(&snapshot).unwrap()).unwrap();
-            let chunk = super::super::storage::load(data).unwrap();
+            let chunk =
+                super::super::storage::load(data, patinamc_light::Height::OVERWORLD).unwrap();
             let generator = generators
                 .entry(seed)
                 .or_insert_with(|| patinamc_terrain::Generator::new(seed));

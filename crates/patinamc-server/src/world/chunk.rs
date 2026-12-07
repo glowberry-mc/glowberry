@@ -14,12 +14,11 @@ use super::{
     storage::Retained,
 };
 
-/// Overworld height. Other dimensions come with the dimension type registry.
+/// Overworld height. A chunk of another dimension carries its own extent
+/// in its light (see [`Chunk::min_y`]).
 pub const MIN_Y: i32 = -64;
 pub const HEIGHT: i32 = 384;
 pub const SECTIONS: usize = (HEIGHT / 16) as usize;
-/// Light also covers one section below and one above the world.
-pub const LIGHT_SECTIONS: usize = SECTIONS + 2;
 pub const LIGHT_HEIGHT: Height = Height::new(MIN_Y, SECTIONS);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,7 +108,7 @@ fn heightmap_matches(state: BlockState) -> [bool; 4] {
 }
 
 /// For each column, one above the highest matching block, counted from
-/// `MIN_Y`. Packed the way both the disk and the client expect it.
+/// the bottom of the dimension. Nine bits cover every vanilla dimension. Packed the way both the disk and the client expect it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Heightmap(pub [u64; HEIGHTMAP_WORDS]);
 
@@ -154,7 +153,13 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    /// An empty overworld chunk.
     pub fn empty() -> Self {
+        Self::empty_in(LIGHT_HEIGHT)
+    }
+
+    /// An empty chunk of a dimension with this extent.
+    pub fn empty_in(height: Height) -> Self {
         let section = || Section {
             blocks: Blocks::Uniform(BlockState::AIR),
             biomes: Biomes::Uniform(0),
@@ -163,9 +168,9 @@ impl Chunk {
             random_blocks: 0,
         };
         Self {
-            sections: (0..SECTIONS).map(|_| section()).collect(),
+            sections: (0..height.sections).map(|_| section()).collect(),
             heightmaps: std::array::from_fn(|_| Heightmap([0; HEIGHTMAP_WORDS])),
-            light: ChunkLight::new(LIGHT_HEIGHT),
+            light: ChunkLight::new(height),
             inhabited_time: 0,
             block_entities: Vec::new(),
             ticks: None,
@@ -173,6 +178,16 @@ impl Chunk {
             generation: None,
             dirty: false,
         }
+    }
+
+    /// The lowest block y of the chunk's dimension.
+    pub fn min_y(&self) -> i32 {
+        self.light.height().min_y
+    }
+
+    /// One above the highest block y of the chunk's dimension.
+    pub fn max_y(&self) -> i32 {
+        self.light.height().max_y()
     }
 
     /// Whether blocks or light changed since the last save, clearing both.
@@ -211,7 +226,7 @@ impl Chunk {
                     .any_state(|state| rules.bubble_base(state).is_some())
             })
             .flat_map(move |(section, _)| {
-                let bottom = MIN_Y + (section as i32) * 16;
+                let bottom = self.min_y() + (section as i32) * 16;
                 (0..4096).filter_map(move |index| {
                     let (x, y, z) = (index & 15, bottom + (index >> 8) as i32, (index >> 4) & 15);
                     (rules.bubble_base(self.block(x, y, z)).is_some()
@@ -232,7 +247,7 @@ impl Chunk {
 
     /// Sets a block from chunk-local x and z (0 to 15) and a world y.
     pub fn set_block(&mut self, x: usize, y: i32, z: usize, state: BlockState) -> BlockState {
-        let local_y = (y - MIN_Y) as usize;
+        let local_y = (y - self.min_y()) as usize;
         let section = &mut self.sections[local_y >> 4];
         let old = section.blocks.set(section_index(x, local_y & 15, z), state);
         let counts = |s: BlockState| {
@@ -254,7 +269,8 @@ impl Chunk {
     /// Keeps each heightmap right for one column after a block there changed.
     fn update_heightmaps(&mut self, x: usize, y: i32, z: usize, state: BlockState) {
         let matches = heightmap_matches(state);
-        let height = (y + 1 - MIN_Y) as u16;
+        let min_y = self.min_y();
+        let height = (y + 1 - min_y) as u16;
         for kind in 0..4 {
             let current = self.heightmaps[kind].get(x, z);
             if matches[kind] {
@@ -263,10 +279,10 @@ impl Chunk {
                 }
             } else if height == current {
                 // The top block stopped counting: find the next one down.
-                let below = (MIN_Y..y)
+                let below = (min_y..y)
                     .rev()
                     .find(|&below| heightmap_matches(self.block(x, below, z))[kind])
-                    .map_or(0, |below| (below + 1 - MIN_Y) as u16);
+                    .map_or(0, |below| (below + 1 - min_y) as u16);
                 self.heightmaps[kind].set(x, z, below);
             }
         }
@@ -275,7 +291,7 @@ impl Chunk {
     /// One above the highest block in column `x`, `z` that counts for
     /// `HEIGHTMAPS[kind]`, as a world y.
     pub fn height(&self, kind: usize, x: usize, z: usize) -> i32 {
-        MIN_Y + i32::from(self.heightmaps[kind].get(x, z))
+        self.min_y() + i32::from(self.heightmaps[kind].get(x, z))
     }
 
     /// Keeps the surface and ocean floor heightmaps as they are now, for
@@ -292,7 +308,7 @@ impl Chunk {
     /// frozen worldgen heightmaps where the chunk has them.
     pub fn worldgen_height(&self, kind: usize, x: usize, z: usize) -> i32 {
         match &self.generation {
-            Some(proto) => MIN_Y + i32::from(proto.heightmaps[kind].get(x, z)),
+            Some(proto) => self.min_y() + i32::from(proto.heightmaps[kind].get(x, z)),
             None => self.height(kind, x, z),
         }
     }
@@ -311,7 +327,7 @@ impl Chunk {
             if !held.blocks.any_state(detector) {
                 continue;
             }
-            let bottom = MIN_Y + (section as i32) * 16;
+            let bottom = self.min_y() + (section as i32) * 16;
             found.extend((0..4096).filter_map(|index| {
                 let (x, y, z) = (index & 15, bottom + (index >> 8) as i32, (index >> 4) & 15);
                 detector(self.block(x, y, z))
@@ -321,7 +337,7 @@ impl Chunk {
     }
 
     pub fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
-        let local_y = (y - MIN_Y) as usize;
+        let local_y = (y - self.min_y()) as usize;
         self.sections[local_y >> 4]
             .blocks
             .get(section_index(x, local_y & 15, z))
@@ -357,15 +373,16 @@ impl Chunk {
     }
 
     pub fn prime_heightmaps(&mut self, which: [bool; 4]) {
+        let (min_y, max_y) = (self.min_y(), self.max_y());
         for x in 0..16 {
             for z in 0..16 {
                 let mut found = which.map(|wanted| !wanted);
-                for y in (MIN_Y..MIN_Y + HEIGHT).rev() {
+                for y in (min_y..max_y).rev() {
                     let matches = heightmap_matches(self.block(x, y, z));
                     for kind in 0..4 {
                         if !found[kind] && matches[kind] {
                             found[kind] = true;
-                            self.heightmaps[kind].set(x, z, (y + 1 - MIN_Y) as u16);
+                            self.heightmaps[kind].set(x, z, (y + 1 - min_y) as u16);
                         }
                     }
                     if found.iter().all(|&f| f) {
@@ -443,7 +460,7 @@ impl Clientbound for ChunkPacket<'_> {
 
         chunk
             .light
-            .packet_data([LIGHT_HEIGHT.light_mask(); 2])
+            .packet_data([chunk.light.height().light_mask(); 2])
             .write_light(out);
     }
 }
