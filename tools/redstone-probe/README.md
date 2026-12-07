@@ -22,9 +22,9 @@ PATINAMC_REDSTONE_TRACE="$work/vanilla.txt" \
 ```
 
 The Rust test builds the same circuits, takes the same actions and compares
-every line. Set `PATINAMC_REDSTONE_LAYOUTS` to a comma separated list of case
-names to run a few, and `PATINAMC_REDSTONE_ACTUAL` to a scratch file to keep
-PatinaMC's trace for a diff. Keep traces and test worlds outside the
+every line. Set `PATINAMC_REDSTONE_LAYOUTS` to another layouts file, with a
+trace recorded from it, to run a few cases, and `PATINAMC_REDSTONE_ACTUAL` to a
+scratch file to keep PatinaMC's trace for a diff. Keep traces and test worlds outside the
 repository.
 
 ## Trace lines
@@ -56,6 +56,9 @@ that numbered tick runs, and a tick written `n%p` repeats every `p` ticks.
 | `tick use x y z` | Right clicks the block, empty handed. |
 | `tick summon entity x y z [nbt]` | Summons an entity. |
 | `tick items x y z slot item count` | Fills one slot of a container. |
+| `tick kill` | Removes every entity. |
 
-`run.sh bench <work> <layouts>` times each tick of the given layouts instead
-and writes `vanilla-bench.txt`.
+`run.sh bench <work> <layouts>` times each tick of the given layouts instead,
+with the actions made just before it, and writes `vanilla-bench.txt`.
+`cargo xtask redstone-bench` runs it on the heavy circuits in `bench.txt`,
+times PatinaMC on the same circuits and prints both.

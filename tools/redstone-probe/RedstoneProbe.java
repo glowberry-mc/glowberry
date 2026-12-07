@@ -180,11 +180,12 @@ public final class RedstoneProbe {
                     Recorder.prefix = layout.name() + " " + tick + " ";
                     // Setup is not part of the comparison: a fill is thousands of changes.
                     Recorder.out = bench || tick == 0 ? null : trace;
+                    // A timing covers the actions too: wire settles inside the change that powers it.
+                    long start = System.nanoTime();
                     for (Action action : layout.actions()) {
                         if (action.due(tick)) apply(server, world, player, layout, action);
                     }
                     if (tick != 0) {
-                        long start = System.nanoTime();
                         world.tick(() -> true);
                         long took = System.nanoTime() - start;
                         if (bench) {

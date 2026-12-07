@@ -564,3 +564,46 @@ fn matches_vanilla_redstone_traces() {
     println!("{} of {total} layouts match vanilla", total - failed.len());
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// Times every tick of the layouts in `PATINAMC_REDSTONE_BENCH`, as the
+/// probe's `bench` mode does for vanilla, and writes `name tick nanoseconds`
+/// lines to `PATINAMC_REDSTONE_BENCH_OUT`. `cargo xtask redstone-bench` runs
+/// both and compares them.
+#[test]
+#[ignore = "a benchmark: run it through cargo xtask redstone-bench"]
+fn redstone_bench() {
+    let layouts = std::env::var_os("PATINAMC_REDSTONE_BENCH").expect("a layouts file");
+    let layouts = fs::read_to_string(layouts).unwrap();
+    let dir = TestWorld(std::env::temp_dir().join(format!("patinamc-redstone-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    for x in -RADIUS..=RADIUS {
+        for z in -RADIUS..=RADIUS {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let mut out = String::new();
+    for layout in parse(&layouts) {
+        for tick in 0..=layout.ticks {
+            let start = std::time::Instant::now();
+            for action in &layout.actions {
+                let due = if action.period == 0 {
+                    tick == action.tick
+                } else {
+                    tick % action.period == action.tick
+                };
+                if due {
+                    apply(&mut game, &layout, action);
+                }
+            }
+            if tick != 0 {
+                step(&mut game);
+                game.send_light_updates();
+                game.send_block_changes();
+                writeln!(out, "{} {tick} {}", layout.name, start.elapsed().as_nanos()).unwrap();
+            }
+        }
+        game.discard_entities_for_trace();
+    }
+    let path = std::env::var_os("PATINAMC_REDSTONE_BENCH_OUT").expect("an output file");
+    fs::write(Path::new(&path), out).unwrap();
+}
