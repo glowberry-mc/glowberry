@@ -390,6 +390,23 @@ fn leaf_litter_uses_the_trunk_footprint_on_a_slope() {
 }
 
 #[test]
+fn leaf_litter_uses_the_lowest_write_above_existing_soil() {
+    let terrain = format!("{FOREST_FLOOR} / 0..0 0..0 : bedrock,stone*124,dirt*4");
+    let litter = placed_blocks(
+        &terrain,
+        "minecraft:red_poplar_leaf_litter",
+        1,
+        [0, 65, 0],
+        "minecraft:leaf_litter",
+    );
+    assert_eq!(litter.len(), 24);
+    let state = "minecraft:leaf_litter[facing=north,segment_amount=1]"
+        .parse()
+        .unwrap();
+    assert!(litter.contains(&([-2, 65, -3], state)));
+}
+
+#[test]
 fn glow_lichen_shuffles_wall_attachments_clockwise() {
     // The placement probe leaves one lichen attached to the south and west
     // walls, after trying the available walls in its shuffled order.

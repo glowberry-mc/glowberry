@@ -110,12 +110,15 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   distance. The walk also takes in other trees' logs and leaves inside the
   tree's box: a log, or leaves that already have a smaller distance, joins
   that layer, and the walk goes back to it at once.
-- **Leaf litter on slopes.** Ground decoration draws from the footprint of
-  the lowest logs the tree placed, with the configured radius on each
-  side. A dark oak whose slope blocks three of its four lowest logs uses
-  a 9 by 9 area at radius 4. With two logs it uses 9 by 10 or 10 by 9,
-  according to which axis the logs span. A shifted draw can change which
-  trees grow later in that chunk.
+- **Leaf litter on slopes.** Ground decoration centres its vertical range
+  one block above the lowest trunk or soil write. A poplar that leaves
+  existing dirt beneath its trunk draws one block higher than a tree that
+  writes soil there. Its horizontal range starts at the footprint of the
+  lowest writes and expands by the configured radius on each side. A dark
+  oak whose slope blocks three of its four lowest logs uses a 9 by 9 area
+  at radius 4. With two logs it uses 9 by 10 or 10 by 9, according to which
+  axis the writes span. A shifted draw can change which trees grow later
+  in that chunk.
 - **Decoration order.** Features read the live `OCEAN_FLOOR` and
   `MOTION_BLOCKING` heightmaps, so trees hanging in from a neighbour move
   where a chunk's own trees go. Vanilla decorates neighbours in whatever

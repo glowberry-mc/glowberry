@@ -185,7 +185,7 @@ struct Growth<'a, L> {
     sources: JavaSet,
     /// The blocks actually placed for the trunk, including its soil.
     logs: JavaSet,
-    /// The footprint of the lowest layer of placed trunk blocks.
+    /// The footprint of the lowest layer of placed trunk or soil blocks.
     trunk_base: Option<TrunkBase>,
     /// Where this tree put leaves, so each is listed once below.
     leaves: JavaSet,
@@ -240,7 +240,7 @@ struct TrunkBase {
     fn soil(&mut self, random: &mut FeatureRandom, tree: &Tree, pos: [i32; 3]) {
         if let Some(state) = tree.soil.pick(self.level, random, pos) {
             self.set(pos, state);
-            self.logs.insert(pos);
+            self.record_trunk(pos);
         }
         self.sources.insert(pos);
     }
@@ -1132,7 +1132,9 @@ impl Decorator {
                     let dx = random.below(2 * radius + 1 + max_x - min_x) - radius;
                     let dy = random.below(2 * height + 1) - height;
                     let dz = random.below(2 * radius + 1 + max_z - min_z) - radius;
-                    let pos = [min_x + dx, y + dy, min_z + dz];
+                    // The scatter starts above the lowest write. Existing soil
+                    // that the tree kept is not part of that footprint.
+                    let pos = [min_x + dx, y + 1 + dy, min_z + dz];
                     let below = growth.get([pos[0], pos[1] - 1, pos[2]]);
                     if growth.get(pos).data().is_air()
                         && pos[1]
