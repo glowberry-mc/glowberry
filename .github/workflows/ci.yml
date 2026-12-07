@@ -28,6 +28,16 @@ jobs:
       - name: Generate vanilla data
         run: cargo xtask datagen
 
+      # The probes aren't built by Cargo, so check they still compile against
+      # the server jar datagen just fetched.
+      - name: Compile the Java tools
+        run: |
+          data=data/datagen-work
+          classpath="$(find "$data/versions" -name 'server-*.jar' | head -n 1):$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
+          for source in tools/*/*.java; do
+            javac -nowarn -cp "$classpath" -d "target/tools-check/$(basename "$source" .java)" "$source"
+          done
+
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
