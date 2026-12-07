@@ -1,10 +1,10 @@
 //! Block state providers: how a feature picks the block it places.
 
-use patinamc_data::BlockState;
+use patinamc_data::{BlockId, BlockState};
 use serde_json::Value;
 
 use crate::{
-    block::{self, Direction},
+    block::{self, Blocks, Direction},
     predicate::BlockPredicate,
     random::FeatureRandom,
     value::IntProvider,
@@ -29,6 +29,8 @@ pub enum StateProvider {
         Option<Box<StateProvider>>,
     ),
     Noise(Box<NoiseProvider>),
+    /// A uniform random block from a set (tag or list), in its default state.
+    RandomBlock(Blocks),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -87,6 +89,7 @@ impl StateProvider {
             "minecraft:noise" | "minecraft:noise_threshold" | "minecraft:dual_noise" => {
                 Self::Noise(Box::new(NoiseProvider::parse(json, kind)))
             }
+            "minecraft:random_block" => Self::RandomBlock(Blocks::parse_ordered(&json["blocks"])),
             other => Self::Unsupported(other.into()),
         }
     }
@@ -138,6 +141,14 @@ impl StateProvider {
                 }
             }
             Self::Noise(provider) => Some(provider.pick(random, pos)),
+            Self::RandomBlock(blocks) => {
+                let ids = blocks.ids();
+                if ids.is_empty() {
+                    return None;
+                }
+                let pick = random.below(ids.len() as i32) as usize;
+                Some(BlockId(ids[pick]).default_state())
+            }
             Self::Unsupported(_) => None,
         }
     }

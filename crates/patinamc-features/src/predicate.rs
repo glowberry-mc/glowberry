@@ -112,6 +112,7 @@ enum Support {
     /// in the tag that bypasses the light and shape checks.
     Mushroom(Blocks),
     SturdyTop,
+    WallCoral,
     SeaPickle,
     Seagrass,
     SporeBlossom,
@@ -176,6 +177,8 @@ fn support(state: BlockState) -> Option<&'static Support> {
                 Blocks::parse(&serde_json::json!("minecraft:leaf_litter")),
                 Support::SturdyTop,
             ),
+            (tag("minecraft:corals"), Support::SturdyTop),
+            (tag("minecraft:wall_corals"), Support::WallCoral),
             (
                 Blocks::parse(&serde_json::json!("minecraft:sea_pickle")),
                 Support::SeaPickle,
@@ -226,6 +229,10 @@ fn support(state: BlockState) -> Option<&'static Support> {
             let data = below.data();
             ground.contains(below)
                     && matches!(data.occlusion.boxes(), [bounds] if bounds.min == [0.0; 3] && bounds.max == [1.0; 3])
+        }
+        Some(Support::WallCoral) => {
+            let facing = Direction::parse(state.get_str("facing").unwrap_or("north"));
+            let [dx, dy, dz] = facing.opposite().offset();
         }
         Some(Support::SeaPickle) => {
                 || below

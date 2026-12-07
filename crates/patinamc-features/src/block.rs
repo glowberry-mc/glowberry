@@ -75,8 +75,28 @@ impl Blocks {
         }
     }
 
+    /// A tag (`#name`), one block or a list of blocks, preserving vanilla's
+    /// JSON tag declaration order for indexed picks such as `random_block`.
+    pub fn parse_ordered(json: &Value) -> Self {
+        match json {
+            Value::String(name) if name.starts_with('#') => {
+                let name = name.trim_start_matches('#');
+                let ids = crate::data::BLOCK_TAG_ORDER
+                    .binary_search_by_key(&name, |&(k, _)| k)
+                    .map(|idx| crate::data::BLOCK_TAG_ORDER[idx].1)
+                    .unwrap_or_else(|_| panic!("no block tag {name}"));
+                Self(ids.into())
+            }
+            _ => Self::parse(json),
+        }
+    }
+
     pub fn contains(&self, state: BlockState) -> bool {
         self.0.contains(&state.block().0)
+    }
+
+    pub fn ids(&self) -> &[u16] {
+        &self.0
     }
 }
 
