@@ -849,6 +849,19 @@ fn geodes_give_up_with_two_points_in_air() {
     assert!(level.changed.is_empty());
 }
 
+#[test]
+fn sculk_cursor_can_pass_a_sensor_from_the_side() {
+
+    // The deep dark probe's cursor could pass a sensor's side. The sensor's
+    // base stopped it from squeezing past the adjacent deepslate.
+    let level = Layered::new(
+        "air / 0..0 0..0 : air*63,deepslate,sculk,sculk_sensor \
+         / 0..0 -1..-1 : air*64,deepslate,sculk \
+         / 1..1 0..0 : air*64,sculk_sensor",
+        "minecraft:deep_dark",
+    );
+}
+
 #[derive(Default)]
 struct Trial {
     blocks: BTreeMap<[i32; 3], String>,
