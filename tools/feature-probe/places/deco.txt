@@ -4,3 +4,5 @@ bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | 
 bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:super_birch_bees","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:oak_bees_005","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..10 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:birch_bees_0002_leaf_litter","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / -4..4 -4..4 : bedrock,stone*124,dirt*3,grass_block,vine[north=true] / 0..0 0..0 : bedrock,stone*124,dirt*3,grass_block | 1..6 | 0 65 0 | minecraft:dark_forest | {"feature":"minecraft:oak_leaf_litter","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / -3..3 -3..3 : bedrock,stone*124,dirt*3,grass_block,tall_grass[half=lower],tall_grass[half=upper] / 0..0 0..0 : bedrock,stone*124,dirt*3,grass_block | 1..4 | 0 65 0 | minecraft:mangrove_swamp | {"feature":"minecraft:mangrove","placement":[]}

@@ -327,6 +327,30 @@ fn small_mushrooms_check_brightness_unless_the_ground_overrides_it() {
     }
 }
 
+/// Vanilla's tree edge shape update drops an adjacent fallen-log mushroom in
+/// bright light (verified with `PROBE_BRIGHTNESS=15` against `0`).
+#[test]
+fn tree_edge_refresh_drops_bright_mushroom_beside_leaf_litter() {
+    let fallen = configured_feature("minecraft:fallen_oak_tree");
+    let oak = configured_feature("minecraft:oak_leaf_litter");
+    for (brightness, survives) in [(0, true), (15, false)] {
+        let mut level = Layered::new("bedrock,stone*124,dirt*3,grass_block", "minecraft:forest");
+        level.brightness = brightness;
+        let mut random = FeatureRandom::new(3);
+        fallen.place(&mut level, &mut random, [0, 65, 0], &|_, _| false);
+        assert_eq!(
+            level.block(0, 66, -3).block().name(),
+            "minecraft:red_mushroom"
+        );
+        oak.place(&mut level, &mut random, [2, 65, 0], &|_, _| false);
+        assert_eq!(
+            level.block(0, 66, -3).block().name() == "minecraft:red_mushroom",
+            survives,
+            "red_mushroom at brightness {brightness}"
+        );
+    }
+}
+
 fn configured_feature(feature: &str) -> Feature {
     let data = data::worldgen();
     let registries = Registries {

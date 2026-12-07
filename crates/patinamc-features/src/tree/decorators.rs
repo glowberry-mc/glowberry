@@ -79,7 +79,7 @@ impl ExtraDecorator {
     pub(super) fn place(
         &self,
         random: &mut FeatureRandom,
-        origin: [i32; 3],
+        _origin: [i32; 3],
     ) {
         match self {
             Self::LeafVine(chance) => {
@@ -219,10 +219,13 @@ impl ExtraDecorator {
                     }
                     return;
                 }
+                let Some(lowest) = logs.first().map(|pos| pos[1]) else {
+                    return;
+                };
                 let first = random.below(4) as usize;
                 for log in logs
                     .into_iter()
-                    .filter(|pos| (0..4).contains(&(pos[1] - origin[1])))
+                    .filter(|pos| (1..=4).contains(&(pos[1] - lowest)))
                 {
                     for side in [
                         Direction::HORIZONTAL[first],

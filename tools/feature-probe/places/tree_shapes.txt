@@ -5,7 +5,7 @@ bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"fea
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:jungle_bush","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:azalea_tree","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:orange_poplar","placement":[]}
-bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:cherry","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..40 | 0 65 0 | minecraft:plains | {"feature":"minecraft:cherry","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:mangrove","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:tall_mangrove","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:pale_oak_creaking","placement":[]}
@@ -16,5 +16,6 @@ bedrock,stone*124,dirt*3,mud,water*2 | 1..4 | 0 65 0 | minecraft:mangrove_swamp 
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:red_poplar_leaf_litter","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:yellow_poplar_leaf_litter","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:orange_poplar_leaf_litter","placement":[]}
+bedrock,stone*124,dirt*3,coarse_dirt | 1..30 | 0 65 0 | minecraft:dappled_forest | {"feature":"minecraft:orange_poplar_leaf_litter","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:cherry_bees_005","placement":[]}
 bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:plains | {"feature":"minecraft:fancy_oak_bees","placement":[]}

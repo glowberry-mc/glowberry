@@ -6,3 +6,7 @@ bedrock,stone*124,dirt*3,grass_block | 1..20 | 0 65 0 | minecraft:forest | {"fea
 bedrock,stone*124,dirt*2,water,air | 1..6 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
 bedrock,stone*124,dirt*2,snow[layers=1],air | 1..6 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
 bedrock,stone*124,dirt*2,short_grass,air | 1..6 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / 4..4 -8..8 : bedrock,stone*124,dirt*2 / -4..-4 -8..8 : bedrock,stone*124,dirt*2 / -8..8 4..4 : bedrock,stone*124,dirt*2 / -8..8 -4..-4 : bedrock,stone*124,dirt*2 | 1..12 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / 4..5 -8..8 : bedrock,stone*124,dirt*2 / -5..-4 -8..8 : bedrock,stone*124,dirt*2 / -8..8 4..5 : bedrock,stone*124,dirt*2 / -8..8 -5..-4 : bedrock,stone*124,dirt*2 | 1..12 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / 4..6 -8..8 : bedrock,stone*124,dirt*2 / -6..-4 -8..8 : bedrock,stone*124,dirt*2 / -8..8 4..6 : bedrock,stone*124,dirt*2 / -8..8 -6..-4 : bedrock,stone*124,dirt*2 | 1..12 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}
+bedrock,stone*119,dirt*3,grass_block / -1..1 -1..1 : bedrock,stone*124,dirt*3,grass_block | 1..12 | 0 65 0 | minecraft:forest | {"feature":"minecraft:fallen_oak_tree","placement":[]}

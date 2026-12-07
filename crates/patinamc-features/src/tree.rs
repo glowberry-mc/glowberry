@@ -189,6 +189,8 @@ struct Growth<'a, L> {
     trunk_base: Option<TrunkBase>,
     /// Where this tree put leaves, so each is listed once below.
     leaves: JavaSet,
+    /// Non-leaf cells placed by this tree, carried into the edge shape update.
+    shaped: Vec<[i32; 3]>,
     track_leaves: bool,
     lowest_leaf: Option<i32>,
     /// Whether these are a fallen tree's logs, which shelf mushrooms treat
@@ -212,6 +214,7 @@ struct TrunkBase {
             logs: JavaSet::default(),
             trunk_base: None,
             leaves: Default::default(),
+            shaped: Vec::new(),
             track_leaves: false,
             lowest_leaf: None,
             fallen: false,
@@ -230,6 +233,7 @@ struct TrunkBase {
     fn set(&mut self, [x, y, z]: [i32; 3], state: BlockState) {
         self.level.set_block(x, y, z, state);
         self.extend([x, y, z]);
+        self.shaped.push([x, y, z]);
     }
 
     fn get(&self, [x, y, z]: [i32; 3]) -> BlockState {
@@ -241,8 +245,8 @@ struct TrunkBase {
         if let Some(state) = tree.soil.pick(self.level, random, pos) {
             self.set(pos, state);
             self.record_trunk(pos);
+            self.sources.insert(pos);
         }
-        self.sources.insert(pos);
     }
 
     /// A log, if the tree may grow there, turned along `axis` if given.
@@ -265,6 +269,28 @@ struct TrunkBase {
         self.set(pos, state);
         self.sources.insert(pos);
         self.record_trunk(pos);
+        true
+    }
+
+    /// A log placed by a foliage placer (such as a poplar cross-branch): it
+    /// writes the log block without joining the trunk set read by decorators.
+    fn foliage_log(
+        &mut self,
+        random: &mut FeatureRandom,
+        tree: &Tree,
+        pos: [i32; 3],
+        axis: Option<&str>,
+    ) -> bool {
+        if !tree.trunk.can_grow_through(self.get(pos)) {
+            return false;
+        }
+        let Some(mut state) = tree.trunk_state.pick(self.level, random, pos) else {
+            return false;
+        };
+        if let Some(axis) = axis {
+            state = state.with_str("axis", axis).unwrap_or(state);
+        }
+        self.set(pos, state);
         true
     }
 
@@ -299,7 +325,9 @@ struct TrunkBase {
         if is_water(here) {
             state = state.with_str("waterlogged", "true").unwrap_or(state);
         }
-        self.set(pos, state);
+        // Leaves join the edge shape only if the distance walk reaches them.
+        self.level.set_block(pos[0], pos[1], pos[2], state);
+        self.extend(pos);
         self.lowest_leaf = Some(self.lowest_leaf.map_or(pos[1], |y| y.min(pos[1])));
         if self.track_leaves {
             self.leaves.insert(pos);
@@ -317,6 +345,9 @@ struct TrunkBase {
     fn set_distances(&mut self) {
         let (low, high) = (self.low, self.high);
         let inside = |p: [i32; 3]| (0..3).all(|i| (low[i]..=high[i]).contains(&p[i]));
+        for &pos in &self.shaped {
+            shape.fill(pos);
+        }
         let mut seen = std::collections::HashSet::new();
         let mut layers: [JavaSet; 7] = Default::default();
         layers[0] = std::mem::take(&mut self.sources);
@@ -327,6 +358,7 @@ struct TrunkBase {
                 continue;
             }
             let pos = layers[distance].pop_first();
+            shape.fill(pos);
             if distance > 0 {
                 let state = self.get(pos);
                 if let Some(state) = state.with_str("distance", &distance.to_string()) {
@@ -357,6 +389,251 @@ struct TrunkBase {
                 }
             }
         }
+        self.update_edges(&shape);
+    }
+
+    /// Runs shape updates across the boundary of the placed tree in vanilla's
+    /// Z, Y, X axis order so adjacent vines and snowy soil stay consistent.
+        let [lx, ly, lz] = shape.low;
+        let [sx, sy, sz] = shape.size;
+        let visit = |this: &mut Self, a: [i32; 3], b: [i32; 3], dir: Direction| {
+            this.refresh_edge(a, dir);
+            this.refresh_edge(b, dir.opposite());
+        };
+        for dx in 0..sx {
+            for dy in 0..sy {
+                for dz in 0..sz {
+                    if !shape.get(dx, dy, dz) {
+                        continue;
+                    }
+                    let pos = [lx + dx, ly + dy, lz + dz];
+                    if dz == 0 || !shape.get(dx, dy, dz - 1) {
+                        visit(self, pos, [pos[0], pos[1], pos[2] - 1], Direction::North);
+                    }
+                    if dz + 1 == sz || !shape.get(dx, dy, dz + 1) {
+                        visit(self, pos, [pos[0], pos[1], pos[2] + 1], Direction::South);
+                    }
+                }
+            }
+        }
+        for dz in 0..sz {
+            for dx in 0..sx {
+                for dy in 0..sy {
+                    if !shape.get(dx, dy, dz) {
+                        continue;
+                    }
+                    let pos = [lx + dx, ly + dy, lz + dz];
+                    if dy == 0 || !shape.get(dx, dy - 1, dz) {
+                        visit(self, pos, [pos[0], pos[1] - 1, pos[2]], Direction::Down);
+                    }
+                    if dy + 1 == sy || !shape.get(dx, dy + 1, dz) {
+                        visit(self, pos, [pos[0], pos[1] + 1, pos[2]], Direction::Up);
+                    }
+                }
+            }
+        }
+        for dy in 0..sy {
+            for dz in 0..sz {
+                for dx in 0..sx {
+                    if !shape.get(dx, dy, dz) {
+                        continue;
+                    }
+                    let pos = [lx + dx, ly + dy, lz + dz];
+                    if dx == 0 || !shape.get(dx - 1, dy, dz) {
+                        visit(self, pos, [pos[0] - 1, pos[1], pos[2]], Direction::West);
+                    }
+                    if dx + 1 == sx || !shape.get(dx + 1, dy, dz) {
+                        visit(self, pos, [pos[0] + 1, pos[1], pos[2]], Direction::East);
+                    }
+                }
+            }
+        }
+    }
+
+    fn refresh_edge(&mut self, pos: [i32; 3], from: Direction) {
+        use patinamc_data::block::{
+            AIR, BROWN_MUSHROOM, COCOA, MANGROVE_LEAVES, MANGROVE_PROPAGULE, PALE_HANGING_MOSS,
+            RED_MUSHROOM, TALL_SEAGRASS, VINE, WATER,
+        };
+        let state = self.get(pos);
+        let block = state.block();
+        let updated = if block == VINE.block() {
+            update_vine(self.level, pos, state, from)
+        } else if block == RED_MUSHROOM.block() || block == BROWN_MUSHROOM.block() {
+            if crate::predicate::survives(state, self.level, pos) {
+                state
+            } else {
+                AIR
+            }
+        } else if block == MANGROVE_PROPAGULE.block() {
+            if state.get_str("hanging") == Some("true") {
+                if from == Direction::Up
+                    && self.get([pos[0], pos[1] + 1, pos[2]]).block() != MANGROVE_LEAVES.block()
+                {
+                    AIR
+                } else {
+                    state
+                }
+            } else if from == Direction::Down && !crate::predicate::survives(state, self.level, pos)
+            {
+                AIR
+            } else {
+                state
+            }
+        } else if block == PALE_HANGING_MOSS.block() {
+            if from == Direction::Up {
+                let above = self.get([pos[0], pos[1] + 1, pos[2]]);
+                let ok = above.block() == PALE_HANGING_MOSS.block()
+                    || air_or_leaves(above) && !above.data().is_air()
+                if ok { state } else { AIR }
+            } else if from == Direction::Down {
+                let below = self.get([pos[0], pos[1] - 1, pos[2]]);
+                let tip = if below.block() == PALE_HANGING_MOSS.block() {
+                    "false"
+                } else {
+                    "true"
+                };
+                state.with_str("tip", tip).unwrap_or(state)
+            } else {
+                state
+            }
+        } else if block == COCOA.block() {
+            static JUNGLE_LOGS: OnceLock<Blocks> = OnceLock::new();
+            let facing = Direction::parse(state.get_str("facing").unwrap_or("north"));
+            if from == facing {
+                let [dx, dy, dz] = facing.offset();
+                let support = self.get([pos[0] + dx, pos[1] + dy, pos[2] + dz]);
+                if JUNGLE_LOGS
+                    .get_or_init(|| Blocks::tag("minecraft:jungle_logs"))
+                    .contains(support)
+                {
+                    state
+                } else {
+                    AIR
+                }
+            } else {
+                state
+            }
+        } else if let Some(half) = state.get_str("half") {
+            let empty = if block == TALL_SEAGRASS.block() {
+                WATER
+            } else {
+                AIR
+            };
+            match (half, from) {
+                ("lower", Direction::Up) => {
+                    let above = self.get([pos[0], pos[1] + 1, pos[2]]);
+                    if above.block() == block && above.get_str("half") == Some("upper") {
+                        state
+                    } else {
+                        empty
+                    }
+                }
+                ("upper", Direction::Down) => {
+                    let below = self.get([pos[0], pos[1] - 1, pos[2]]);
+                    if below.block() == block && below.get_str("half") == Some("lower") {
+                        state
+                    } else {
+                        empty
+                    }
+                }
+                ("lower", Direction::Down)
+                    if !crate::predicate::survives(state, self.level, pos) =>
+                {
+                    empty
+                }
+                _ => state,
+            }
+        } else if from == Direction::Up && state.get_str("snowy").is_some() {
+            static SNOW: OnceLock<Blocks> = OnceLock::new();
+            let above = self.get([pos[0], pos[1] + 1, pos[2]]);
+            let snowy = SNOW
+                .get_or_init(|| Blocks::tag("minecraft:snow"))
+                .contains(above);
+            state
+                .with_str("snowy", if snowy { "true" } else { "false" })
+                .unwrap_or(state)
+        } else {
+            return;
+        };
+        if updated != state {
+            self.level.set_block(pos[0], pos[1], pos[2], updated);
+        }
+    }
+}
+
+fn vine_supports(state: BlockState, face: Direction) -> bool {
+        || crate::block::covers_face(state.data().collision.boxes(), face)
+}
+
+fn update_vine(
+    [x, y, z]: [i32; 3],
+    state: BlockState,
+    from: Direction,
+) -> BlockState {
+    if from == Direction::Down {
+        return state;
+    }
+    let above = level.block(x, y + 1, z);
+    let above_vine = above.block() == patinamc_data::block::VINE.block();
+    let mut updated = state;
+    let mut any = false;
+    for side in Direction::HORIZONTAL {
+        let name = side.name();
+        if state.get_str(name) != Some("true") {
+            continue;
+        }
+        let [dx, dy, dz] = side.offset();
+        let neighbour = level.block(x + dx, y + dy, z + dz);
+        let supported = vine_supports(neighbour, side.opposite())
+            || (above_vine && above.get_str(name) == Some("true"));
+        if supported {
+            any = true;
+        } else {
+            updated = updated.with_str(name, "false").unwrap();
+        }
+    }
+    let up = state.get_str("up") == Some("true") && vine_supports(above, Direction::Down);
+    if state.get_str("up") == Some("true") && !up {
+        updated = updated.with_str("up", "false").unwrap();
+    }
+    if !any && !up {
+        return patinamc_data::block::AIR;
+    }
+    updated
+}
+
+/// Compact bitset over a tree's bounding box for edge shape updates.
+    low: [i32; 3],
+    size: [i32; 3],
+    bits: Vec<u64>,
+}
+
+    fn new(low: [i32; 3], high: [i32; 3]) -> Self {
+        let size = [0, 1, 2].map(|i| (high[i] - low[i] + 1).max(0));
+        let count = size[0] as usize * size[1] as usize * size[2] as usize;
+        Self {
+            low,
+            size,
+            bits: vec![0; count.div_ceil(64)],
+        }
+    }
+
+    fn index(&self, dx: i32, dy: i32, dz: i32) -> usize {
+        ((dx as usize * self.size[1] as usize) + dy as usize) * self.size[2] as usize + dz as usize
+    }
+
+    fn fill(&mut self, pos: [i32; 3]) {
+        let d = [0, 1, 2].map(|i| pos[i] - self.low[i]);
+        if (0..3).all(|i| (0..self.size[i]).contains(&d[i])) {
+            let idx = self.index(d[0], d[1], d[2]);
+            self.bits[idx / 64] |= 1 << (idx % 64);
+        }
+    }
+
+    fn get(&self, dx: i32, dy: i32, dz: i32) -> bool {
+        let idx = self.index(dx, dy, dz);
+        (self.bits[idx / 64] >> (idx % 64)) & 1 != 0
     }
 }
 
@@ -1135,8 +1412,9 @@ impl Decorator {
                     // The scatter starts above the lowest write. Existing soil
                     // that the tree kept is not part of that footprint.
                     let pos = [min_x + dx, y + 1 + dy, min_z + dz];
+                    let here = growth.get(pos);
                     let below = growth.get([pos[0], pos[1] - 1, pos[2]]);
-                    if growth.get(pos).data().is_air()
+                    if (here.data().is_air() || here.block() == patinamc_data::block::VINE.block())
                         && pos[1]
                             >= growth.level.height(
                                 Heightmap::MotionBlockingNoLeaves,
@@ -1271,12 +1549,29 @@ impl Fallen {
         // Free, with ground under it.
             replaceable(level.block(x, y, z))
         }
-        let Some(y) = (y - 5..=y + 1).rev().find(|&y| fits(level, along(0, y))) else {
-            return true;
-        };
+        let mut y = y + 1;
+        for _ in 0..6 {
+            if fits(level, along(0, y)) {
+                break;
+            }
+            y -= 1;
+        }
         let count = length - 2;
-        if !(0..count).all(|i| fits(level, along(i, y))) {
-            return true;
+        // A fallen log tolerates up to two consecutive overhanging blocks.
+        let mut unsupported = 0;
+        for i in 0..count {
+            let pos = along(i, y);
+            if !replaceable(level.block(pos[0], pos[1], pos[2])) {
+                return true;
+            }
+            {
+                unsupported = 0;
+            } else {
+                unsupported += 1;
+                if unsupported > 2 {
+                    return true;
+                }
+            }
         }
         let axis = if dx != 0 { "x" } else { "z" };
         let mut growth = Growth::new(level, origin);

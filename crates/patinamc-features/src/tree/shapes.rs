@@ -223,7 +223,7 @@ impl ExtraTrunk {
                     let [dx, dz] = HORIZONTAL[(direction + 2 * i) % 4];
                     let axis = if dx == 0 { "z" } else { "x" };
                     let end = height - 1 + end.sample(random);
-                    let extra = central || i == 1 || end < start;
+                    let extra = central || start < trunk - 1 || end < start;
                     let length = length.sample(random) + i32::from(extra);
                     let mut pos = [x, y + start, z];
                     let target = [x + length * dx, y + end, z + length * dz];
@@ -416,10 +416,10 @@ impl ExtraFoliage {
                         for d in -reach..=reach {
                             if d == 0 {
                                 for dz in -reach..=reach {
-                                    growth.log(random, tree, [x, y, z + dz], Some("z"));
+                                    growth.foliage_log(random, tree, [x, y, z + dz], Some("z"));
                                 }
                             } else {
-                                growth.log(random, tree, [x + d, y, z], Some("x"));
+                                growth.foliage_log(random, tree, [x + d, y, z], Some("x"));
                             }
                         }
                     }
