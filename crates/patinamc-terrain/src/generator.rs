@@ -156,6 +156,15 @@ pub struct Generator {
     band_offset_noise: u32,
 }
 
+/// What the generator's estimate holds at a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Estimate {
+    Air,
+    Water,
+    Lava,
+    Solid,
+}
+
 /// Per-thread working memory for generating chunks.
 #[derive(Default)]
 pub struct Scratch {}
@@ -356,6 +365,66 @@ impl Generator {
     pub fn biome_at_quart(&self, x: i32, y: i32, z: i32) -> u16 {
         let climate = self.climate(x * 4, y * 4, z * 4);
         self.biome_ids[self.biomes.biome_index(&climate, &mut None)]
+    }
+
+    /// The generator's estimate of the column at `x`, `z` from the bottom
+    /// of the world up, as structures see the ground before any chunk is
+    /// made: the terrain's density and the aquifers, without surface rules
+    /// or carvers. `tools/structure-probe heights` showed the aquifers
+    /// count: land below sea level can be dry, and the walls between
+    /// aquifers are solid.
+    pub fn base_column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        let (chunk_x, chunk_z) = (x >> 4, z >> 4);
+        let roots = [self.router.final_density];
+        let mut lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
+        let memos = Memos {
+            point: Memo::new(&self.graph),
+            chunk: Memo::new(&self.graph),
+        };
+        lattices.focus(x, z, lattices.reach(0..1));
+        let pass = column::Column {
+            graph: &self.graph,
+            lattices: &lattices,
+            memo: &memos.chunk,
+            x,
+            z,
+        };
+        let mut densities = Box::new([0.0; column::LEN]);
+        pass.eval(
+            self.router.final_density,
+            &mut densities,
+            &column::ALL,
+            &mut column::Buffers::default(),
+        );
+            &self.graph,
+            &memos.point,
+            &self.router.aquifer,
+            self.aquifer_random,
+            self.sea_level,
+            chunk_x,
+            chunk_z,
+        );
+        densities
+            .iter()
+            .zip(MIN_Y..)
+            .map(|(&density, y)| match aquifer.substance([x, y, z], density) {
+                Substance::Solid => Estimate::Solid,
+                Substance::Air => Estimate::Air,
+                Substance::Fluid => Estimate::Water,
+                Substance::Lava => Estimate::Lava,
+            })
+            .collect()
+    }
+
+    /// One above the highest block of [`Self::base_column`] that is solid,
+    /// or with `fluid` that isn't air: vanilla's `OCEAN_FLOOR_WG` and
+    /// `WORLD_SURFACE_WG` heights of the estimate.
+    pub fn base_height(&self, x: i32, z: i32, fluid: bool) -> i32 {
+        let column = self.base_column(x, z);
+        column
+            .iter()
+            .rposition(|&block| block == Estimate::Solid || fluid && block != Estimate::Air)
+            .map_or(MIN_Y, |index| MIN_Y + index as i32 + 1)
     }
 
     #[cfg(test)]
@@ -849,6 +918,43 @@ mod tests {
 
     use super::*;
     use crate::test_util::ReferenceChunk;
+
+    /// The height estimates `tools/structure-probe heights` dumped, which
+    /// structure starts are placed by.
+    #[test]
+    fn base_heights_match_vanilla() {
+        let Some(dir) = std::env::var_os("PATINAMC_STRUCTURE_PROBE") else {
+            eprintln!("PATINAMC_STRUCTURE_PROBE unset: base heights not checked");
+            return;
+        };
+        let text = std::fs::read_to_string(std::path::Path::new(&dir).join("heights.txt")).unwrap();
+        let mut generators: HashMap<i64, Generator> = HashMap::new();
+        let mut wrong = Vec::new();
+        let mut checked = 0;
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let ["height", seed, x, z, surface, floor] = fields[..] else {
+                continue;
+            };
+            let seed: i64 = seed.parse().unwrap();
+            let [x, z, surface, floor] = [x, z, surface, floor].map(|v| v.parse::<i32>().unwrap());
+            let generator = generators
+                .entry(seed)
+                .or_insert_with(|| Generator::new(seed));
+            let ours = [true, false].map(|fluid| generator.base_height(x, z, fluid));
+            if ours != [surface, floor] {
+                wrong.push(format!("{line}: ours {ours:?}"));
+            }
+            checked += 1;
+        }
+        assert!(checked > 0, "no heights in the dump");
+        assert!(
+            wrong.is_empty(),
+            "{} of {checked} differ, first: {:?}",
+            wrong.len(),
+            &wrong[..wrong.len().min(100)]
+        );
+    }
 
     #[test]
     fn fill_matches_vanilla() {
