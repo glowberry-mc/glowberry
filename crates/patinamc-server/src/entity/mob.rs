@@ -370,6 +370,7 @@ impl MobSync {
     const ON_GROUND: u8 = 1;
     const URGENT: u8 = 2;
     const ARROWS_CHANGED: u8 = 4;
+    const EFFECTS_CHANGED: u8 = 8;
 
     pub fn on_ground(self) -> bool {
         self.flags & Self::ON_GROUND != 0
@@ -397,6 +398,19 @@ impl MobSync {
 
     pub fn clear_arrows_changed(&mut self) {
         self.flags &= !Self::ARROWS_CHANGED;
+    }
+
+    pub fn effects_changed(self) -> bool {
+        self.flags & Self::EFFECTS_CHANGED != 0
+    }
+
+    pub fn mark_effects_changed(&mut self) {
+        self.flags |= Self::EFFECTS_CHANGED;
+        self.dirty = true;
+    }
+
+    pub fn clear_effects_changed(&mut self) {
+        self.flags &= !Self::EFFECTS_CHANGED;
     }
 
     fn mark_arrows_changed(&mut self) {
@@ -889,8 +903,20 @@ impl Mob {
     }
 
     pub fn ignite(&mut self, ticks: i16) {
-        self.sync.dirty |= self.fire <= 0;
-        self.fire = self.fire.max(ticks);
+        let reduction = self
+            .equipped()
+            .map(|(slot, _, stack)| {
+                crate::enchantments::attribute_value(
+                    &stack,
+                    1 << slot,
+                    "minecraft:burning_time",
+                    1.0,
+                ) - 1.0
+            })
+            .sum::<f64>();
+        let duration = (f64::from(ticks) * (1.0 + reduction).max(0.0)) as i16;
+        self.sync.dirty |= self.fire <= 0 && duration > 0;
+        self.fire = self.fire.max(duration);
     }
 
     /// Age and type-specific effects advance after movement and its damage.

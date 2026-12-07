@@ -327,7 +327,18 @@ impl Game {
         }
         player.arrows_stuck = player.arrows_stuck.saturating_add(u8::from(stuck));
         if burning {
-            player.projectile_fire = player.projectile_fire.max(100);
+            let reduction = crate::inventory::ARMOUR
+                .map(|slot| {
+                    enchanting::attribute_value(
+                        player.inventory.slot(slot),
+                        enchanting::armour_mask(slot),
+                        "minecraft:burning_time",
+                        1.0,
+                    ) - 1.0
+                })
+                .sum::<f64>();
+            let duration = (100.0 * (1.0 + reduction).max(0.0)) as i16;
+            player.projectile_fire = player.projectile_fire.max(duration);
         }
         self.sync_player_use(index);
     }

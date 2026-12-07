@@ -141,16 +141,52 @@ impl Game {
     }
 
     pub(super) fn thaw_frost(&mut self, pos: BlockPos, state: patinamc_data::BlockState) {
-        let age = state
-            .get_str("age")
-            .and_then(|age| age.parse::<usize>().ok())
-            .unwrap_or(0);
-        let next = ["1", "2", "3"]
-            .get(age)
-            .and_then(|age| state.with_str("age", age))
-            .unwrap_or(block::WATER);
+        let ice = state.block();
+        let adjacent = [
+            BlockPos::new(pos.x, pos.y - 1, pos.z),
+            BlockPos::new(pos.x, pos.y + 1, pos.z),
+            BlockPos::new(pos.x, pos.y, pos.z - 1),
+            BlockPos::new(pos.x, pos.y, pos.z + 1),
+            BlockPos::new(pos.x - 1, pos.y, pos.z),
+            BlockPos::new(pos.x + 1, pos.y, pos.z),
+        ];
+        let age = |state: patinamc_data::BlockState| {
+            state
+                .get_str("age")
+                .and_then(|age| age.parse::<usize>().ok())
+                .unwrap_or(0)
+        };
+        let threshold = 11i32 - age(state) as i32 - i32::from(state.data().light_block);
+        let melts = (self.rng.below(3) == 0
+            || adjacent
+                .iter()
+                .filter(|&&pos| self.world.block(pos).block() == ice)
+                .count()
+                < 4)
+            && i32::from(self.world.brightness(pos)) > threshold;
+        let advance = |state| {
+            ["1", "2", "3"]
+                .get(age(state))
+                .and_then(|age| state.with_str("age", age))
+                .unwrap_or(block::WATER)
+        };
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        if level.set_block(pos, next, flags::DEFAULT) && next != block::WATER {
+        let next = if melts { advance(state) } else { state };
+        if next != state {
+            level.set_block(pos, next, flags::DEFAULT);
+        }
+        if next == block::WATER {
+            for neighbour in adjacent {
+                let prior = level.block(neighbour);
+                if prior.block() == ice {
+                    let next = advance(prior);
+                    level.set_block(neighbour, next, flags::DEFAULT);
+                    if next != block::WATER {
+                        level.schedule_tick(neighbour, self.rng.between(20, 40) as u32);
+                    }
+                }
+            }
+        } else {
             level.schedule_tick(pos, self.rng.between(20, 40) as u32);
         }
         let effects = level.effects;

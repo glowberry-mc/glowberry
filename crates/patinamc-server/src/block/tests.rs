@@ -879,6 +879,7 @@ fn plant_columns_break_one_segment_per_tick() {
                     state: expected[i],
                     tool: &ItemStack::EMPTY,
                     breaker: false,
+                    luck: 0.0,
                     explosion_radius: None,
                     block_at: &|at| level.block(at),
                 },

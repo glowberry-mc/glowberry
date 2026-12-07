@@ -184,10 +184,14 @@ impl Vitals {
 
 /// Armour points are less effective against harder blows.
 pub fn after_armour(damage: f32, points: f32, toughness: f32) -> f32 {
+    damage * (1.0 - armour_fraction(damage, points, toughness))
+}
+
+pub fn armour_fraction(damage: f32, points: f32, toughness: f32) -> f32 {
     let points = points.clamp(0.0, 30.0);
     let toughness = toughness.clamp(0.0, 20.0);
     let absorbed = (points - damage / (2.0 + toughness / 4.0)).clamp(points * 0.2, 20.0);
-    damage * (1.0 - absorbed / 25.0)
+    absorbed / 25.0
 }
 
 /// Damage from landing after falling `distance` onto a block that scales

@@ -147,7 +147,7 @@ impl Game {
                 self.players[index].send_effect_attributes();
                 self.sync_player_effect_data(index);
             }
-            Living::Mob(slot) => self.entities.mob_mut(slot).sync.dirty = true,
+            Living::Mob(slot) => self.entities.mob_mut(slot).sync.mark_effects_changed(),
         }
     }
 

@@ -629,7 +629,7 @@ pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
     xp
 }
 
-pub fn mob_equipment_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 8]> {
+pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[ItemStack; 8]> {
     let mut drops = SmallVec::new();
     if mob.ty.hostile.is_none() {
         return drops;
@@ -638,9 +638,7 @@ pub fn mob_equipment_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[I
         let chance = mob.equipment_drop_chance(slot);
         let preserved = chance > 1.0;
         if chance <= 0.0
-            || (!preserved
-                && (mob.player_damage_ticks == 0
-                    || rng.next_f32() >= chance + f32::from(looting) * 0.01))
+            || (!preserved && (mob.player_damage_ticks == 0 || rng.next_f32() >= chance + bonus))
             || crate::enchantments::enabled(
                 &stack,
                 crate::enchantments::ANY,

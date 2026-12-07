@@ -738,6 +738,8 @@ impl Game {
             damage: Some(kind.registry_name()),
             ..EnchantContext::default()
         };
+        let uses_effects =
+            !enchanting::damage_tag(kind.registry_name(), "minecraft:bypasses_effects");
         for slot in crate::inventory::ARMOUR {
             let stack = player.inventory.slot(slot);
             let mask = enchanting::armour_mask(slot);
@@ -749,14 +751,16 @@ impl Game {
                 defence[0] += points;
                 defence[1] += toughness;
             }
-            protection = enchanting::modify(
-                stack,
-                mask,
-                ValueKind::Protection,
-                protection,
-                context,
-                None,
-            );
+            if uses_effects {
+                protection = enchanting::modify(
+                    stack,
+                    mask,
+                    ValueKind::Protection,
+                    protection,
+                    context,
+                    None,
+                );
+            }
         }
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
             let damage = vitals::after_armour(
@@ -923,7 +927,11 @@ impl Game {
         };
         let closed_storage = player.open_container.take().map(|container| {
             let info = container.storage_info();
-            items.extend(container.take_all_leftovers());
+            if keep_inventory {
+                container.close(&mut player.inventory, false, &mut Player::sink(&player.out));
+            } else {
+                items.extend(container.take_all_leftovers());
+            }
             info
         });
         player.digging.active = false;
@@ -936,8 +944,15 @@ impl Game {
         });
         self.players.iter().for_each(|p| p.send_bytes(body.clone()));
         for stack in items {
-            self.drop_from_player(index, stack, true);
+            if !enchanting::enabled(
+                &stack,
+                enchanting::ANY,
+                patinamc_data::enchantments::Action::Vanishing,
+            ) {
+                self.drop_from_player(index, stack, true);
+            }
         }
+        self.throw_from_inventory(index);
     }
 
     /// The respawn button: back to world spawn with full health.

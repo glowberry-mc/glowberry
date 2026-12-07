@@ -411,6 +411,39 @@ impl Game {
                 && attack
                     .cause
                     .is_some_and(|(id, _)| self.players.iter().any(|p| p.entity_id == id));
+        let attacker = attack
+            .cause
+            .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
+        let victim = self.entities.mob(slot).type_id.name();
+        let context = if arrow {
+            EnchantContext::arrow(victim, attacker.map(|_| "minecraft:player"))
+        } else if player_attack {
+            EnchantContext::melee(victim)
+        } else {
+            EnchantContext {
+                damage: Some(source),
+                ..EnchantContext::default()
+            }
+        };
+        let weapon = if arrow {
+            attack
+                .direct
+                .and_then(|id| self.entities.by_id(id))
+                .filter(|slot| slot.pool() == crate::entity::ARROWS)
+                .map(|slot| self.entities.arrow(slot).weapon.clone())
+        } else {
+            attacker.map(|attacker| attacker.inventory.main_hand().clone())
+        };
+        let drop_bonus = weapon.as_ref().map_or(0.0, |weapon| {
+            enchanting::modify(
+                weapon,
+                enchanting::MAIN,
+                ValueKind::EquipmentDrops,
+                0.0,
+                context,
+                None,
+            )
+        });
         let mob = self.entities.mob_mut(slot);
         if source == "minecraft:on_fire" && mob.effects.level("minecraft:fire_resistance") > 0 {
             return false;
@@ -421,13 +454,10 @@ impl Game {
             source,
             "minecraft:falling_anvil" | "minecraft:falling_stalactite" | "minecraft:falling_block"
         );
-        let context = EnchantContext {
-            damage: Some(source),
-            ..EnchantContext::default()
-        };
         let mut defence = [0.0; 2];
         let mut protection = 0.0;
         let uses_armour = !enchanting::damage_tag(source, "minecraft:bypasses_armor");
+        let uses_effects = !enchanting::damage_tag(source, "minecraft:bypasses_effects");
         if uses_armour {
             let natural = mob
                 .ty
@@ -447,38 +477,35 @@ impl Game {
                 defence[0] += points;
                 defence[1] += toughness;
             }
-            protection = enchanting::modify(
-                &equipment,
-                mask,
-                ValueKind::Protection,
-                protection,
-                context,
-                None,
-            );
+            if uses_effects {
+                protection = enchanting::modify(
+                    &equipment,
+                    mask,
+                    ValueKind::Protection,
+                    protection,
+                    context,
+                    None,
+                );
+            }
         }
-        let armour_effectiveness = if player_attack {
-            attack
-                .cause
-                .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
-                .map_or(1.0, |attacker| {
+        let mitigate = |damage| {
+            let armour = crate::vitals::armour_fraction(damage, defence[0], defence[1]);
+            let armour = weapon
+                .as_ref()
+                .filter(|_| uses_armour)
+                .map_or(armour, |weapon| {
                     enchanting::modify(
-                        attacker.inventory.main_hand(),
+                        weapon,
                         enchanting::MAIN,
                         ValueKind::ArmourEffectiveness,
-                        1.0,
+                        armour,
                         context,
                         None,
                     )
-                })
-        } else {
-            1.0
-        };
-        let mitigate = |damage| {
-            crate::vitals::after_armour(
-                damage,
-                defence[0] * armour_effectiveness.max(0.0),
-                defence[1],
-            ) * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
+                });
+            damage
+                * (1.0 - armour.clamp(0.0, 1.0))
+                * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
                 * resistance
         };
         let amount = if falling && !mob.equipment("head").is_empty() {
@@ -578,7 +605,7 @@ impl Game {
             {
                 let mob = self.entities.mob(slot);
                 let drops = loot::mob_drops(mob, looting, &mut self.rng);
-                let equipped = loot::mob_equipment_drops(mob, looting, &mut self.rng);
+                let equipped = loot::mob_equipment_drops(mob, drop_bonus, &mut self.rng);
                 for stack in drops.chain(equipped) {
                     self.mob_drop(pos, stack);
                 }
@@ -722,6 +749,7 @@ impl Game {
         }
         mob.sync.dirty = false;
         mob.sync.clear_arrows_changed();
+        mob.sync.clear_effects_changed();
         let sync = &mut mob.sync;
         if sync.urgent() || mob.ticks.is_multiple_of(3) || !has_viewers {
             let moving = distance_squared(sync.base, pos) >= 7.629_394_5e-6;
@@ -838,14 +866,21 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
     let mut values = Metadata::new();
-    values.push((
-        play::LIVING_EFFECT_PARTICLES,
-        EntityData::EffectParticles(&particles),
-    ));
-    values.push((
-        play::LIVING_EFFECT_AMBIENCE,
-        EntityData::Bool(mob.effects.ambient_particles()),
-    ));
+    let sync_effects = if full {
+        !particles.is_empty()
+    } else {
+        mob.sync.effects_changed()
+    };
+    if sync_effects {
+        values.push((
+            play::LIVING_EFFECT_PARTICLES,
+            EntityData::EffectParticles(&particles),
+        ));
+        values.push((
+            play::LIVING_EFFECT_AMBIENCE,
+            EntityData::Bool(mob.effects.ambient_particles()),
+        ));
+    }
     if full {
         let visible_name = mob
             .extra
