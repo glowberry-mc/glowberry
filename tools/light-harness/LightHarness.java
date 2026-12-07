@@ -92,6 +92,7 @@ public final class LightHarness {
                 runGlowstoneUnderWater(outDir.resolve("glowstone_under_water.txt"));
                 runSlabsAndStairs(outDir.resolve("slabs_and_stairs.txt"));
                 runSkyOverhang(outDir.resolve("sky_overhang.txt"));
+                runSavedBorderReference(outDir.resolve("saved_border.txt"));
                 runRoofHole(outDir.resolve("roof_hole.txt"));
                 runLeavesAndGlass(outDir.resolve("leaves_and_glass.txt"));
                 runChunkAndSectionBorders(outDir.resolve("chunk_and_section_borders.txt"));
@@ -524,6 +525,20 @@ public final class LightHarness {
             }
             world.runUpdates();
             writeBox(w, world, "extended", 0, 0, 0, 15, 12, 20);
+        }
+    }
+
+    static void runSavedBorderReference(Path out) throws IOException {
+        MiniWorld world = new MiniWorld(0, 64, true);
+        world.createChunk(0, 0);
+        world.createChunk(0, 1);
+        world.fillRaw(0, 0, 0, 15, 0, 31, Blocks.STONE.defaultBlockState());
+        world.fillRaw(0, 10, 0, 15, 10, 15, Blocks.STONE.defaultBlockState());
+        world.setBlockRaw(0, 5, 16, Blocks.GLOWSTONE.defaultBlockState());
+        world.setBlockRaw(15, 5, 15, Blocks.TORCH.defaultBlockState());
+        world.lightFixtures();
+        try (BufferedWriter w = Files.newBufferedWriter(out)) {
+            writeBox(w, world, "shared_face", 0, 0, 0, 15, 24, 31);
         }
     }
 

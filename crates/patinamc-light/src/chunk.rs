@@ -32,6 +32,7 @@ pub struct ChunkLight {
     /// Layers written during the current drain, for compaction afterwards.
     pub(crate) touched: [u64; 2],
     lit: bool,
+    settled_faces: u8,
     unsaved: bool,
     /// Part of the current drain's work area.
     pub(crate) in_area: bool,
@@ -54,6 +55,7 @@ impl ChunkLight {
             changed: [0; 2],
             touched: [0; 2],
             lit: false,
+            settled_faces: 0,
             unsaved: false,
             in_area: false,
         }
@@ -65,6 +67,7 @@ impl ChunkLight {
     pub fn from_saved(
         height: Height,
         lit: bool,
+        settled_faces: u8,
         sky: Vec<Option<Box<[u8; 2048]>>>,
         block: Vec<Option<Box<[u8; 2048]>>>,
     ) -> Self {
@@ -73,6 +76,7 @@ impl ChunkLight {
             return light;
         }
         light.lit = true;
+        light.settled_faces = settled_faces & 0b1111;
         for (channel, arrays) in [(Channel::Sky, sky), (Channel::Block, block)] {
             for (index, array) in arrays.into_iter().enumerate() {
                 let layer = &mut light.layers[channel as usize][index];
@@ -100,6 +104,18 @@ impl ChunkLight {
 
     pub(crate) fn set_lit(&mut self) {
         self.lit = true;
+    }
+
+    /// Settled horizontal faces in north, south, west, east bit order, lowest first.
+    pub fn settled_faces(&self) -> u8 {
+        self.settled_faces
+    }
+
+    pub(crate) fn settle_face(&mut self, bit: u8) {
+        if self.settled_faces & bit == 0 {
+            self.settled_faces |= bit;
+            self.unsaved = true;
+        }
     }
 
     /// Whether light changed since this was last cleared, so the chunk needs saving.

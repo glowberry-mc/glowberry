@@ -865,12 +865,13 @@ mod tests {
             [(-1, -1), (-1, 0), (0, -1), (0, 0), (0, 1), (1, 0)]
         );
 
-        // Saved with isLightOn, so loading keeps the light as it was.
+        // Saving preserves the light and which neighbours settled with it.
         let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
         let data = storage::save(ChunkPos { x: 0, z: 0 }, center, 0);
         assert!(data.light_on);
         let loaded = storage::load(data).unwrap();
         assert!(loaded.light.is_lit());
+        assert_eq!(loaded.light.settled_faces(), 0b1111);
         for y in [-62, -61, -60, -59, -50, 0, 319] {
             for channel in Channel::BOTH {
                 assert_eq!(

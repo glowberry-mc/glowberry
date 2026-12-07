@@ -315,6 +315,84 @@ fn sky_overhang() {
 }
 
 #[test]
+fn separately_saved_chunks_match_vanilla_at_the_shared_face() {
+    let fixture = || {
+        let mut world = World::new(0, 64);
+        world.chunks(0..=0, 0..=1);
+        world.fill([0, 0, 0], [15, 0, 31], state(STONE));
+        world.fill([0, 10, 0], [15, 10, 15], state(STONE));
+        world.set_raw(0, 5, 16, state("glowstone"));
+        world.set_raw(15, 5, 15, state(TORCH));
+        world
+    };
+
+    let mut apart = fixture();
+    let south = apart.chunks.0.remove(&(0, 1)).unwrap();
+    apart.engine.chunk_loaded(0, 0);
+    apart.run();
+
+    let north = apart.chunks.0.remove(&(0, 0)).unwrap();
+    apart.chunks.0.insert((0, 1), south);
+    apart.engine.chunk_loaded(0, 1);
+    apart.run();
+    apart.chunks.0.insert((0, 0), north);
+
+    assert_eq!(apart.level(0, 5, 15).0, 0);
+    assert_eq!(apart.level(15, 5, 16).0, 0);
+    assert_eq!(apart.level(8, 5, 15).1, 0);
+    for chunk in apart.chunks.0.values_mut() {
+        let arrays = |channel| {
+            (0..apart.height.light_sections())
+                .map(|i| {
+                    chunk
+                        .light
+                        .saved_layer(channel, i)
+                })
+                .collect()
+        };
+        chunk.light = ChunkLight::from_saved(
+            apart.height,
+            true,
+            0,
+            arrays(Channel::Sky),
+            arrays(Channel::Block),
+        );
+    }
+
+    let north = apart.chunks.0.remove(&(0, 0)).unwrap();
+    apart.engine.chunk_loaded(0, 1);
+    apart.run();
+    apart.chunks.0.insert((0, 0), north);
+    apart.engine.chunk_loaded(0, 0);
+    apart.run();
+
+    assert_eq!(apart.chunks.0[&(0, 0)].light.settled_faces(), 0b0010);
+    assert_eq!(apart.chunks.0[&(0, 1)].light.settled_faces(), 0b0001);
+    assert_eq!(apart.level(0, 5, 15).0, 14);
+    assert_eq!(apart.level(15, 5, 16).0, 13);
+    assert_eq!(apart.level(8, 5, 15).1, 14);
+
+    let mut together = fixture();
+    together.light_all();
+    for y in -16..80 {
+        for x in 0..16 {
+            for z in 0..32 {
+                assert_eq!(
+                    apart.level(x, y, z),
+                    together.level(x, y, z),
+                    "(block, sky) at {x} {y} {z}"
+                );
+            }
+        }
+    }
+
+    if let Some(mut check) = Check::open("saved_border") {
+        check.step(&mut apart);
+        check.done();
+    }
+}
+
+#[test]
 fn roof_hole() {
     let Some(mut check) = Check::open("roof_hole") else {
         return;

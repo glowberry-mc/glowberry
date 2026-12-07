@@ -10,8 +10,9 @@
 //! 3. The removal pass clears every neighbour that may have been lit through
 //!    a removed level: anything dimmer than it. Anything as bright or brighter
 //!    lit itself independently and is queued to spread again.
-//! 4. The spreading pass runs from 15 down. Since every step costs at least
-//!    one level, a voxel's level is final by the time its bucket is reached.
+//! 4. Unsettled faces between saved chunks seed light in both directions.
+//!    Then the spreading pass runs from 15 down. Since every step costs at
+//!    least one level, a voxel's level is final by the time its bucket is reached.
 //! 5. Stored sections are trimmed, layers compacted, and the sections that
 //!    changed are recorded for light update packets.
 
@@ -73,6 +74,16 @@ impl Direction {
         1 << self as u8
     }
 
+    fn face_bit(self) -> u8 {
+        match self {
+            Direction::North => 1,
+            Direction::South => 2,
+            Direction::West => 4,
+            Direction::East => 8,
+            _ => unreachable!(),
+        }
+    }
+
     /// 0 for x, 1 for y, 2 for z.
     pub(crate) fn axis(self) -> usize {
         match self {
@@ -94,6 +105,17 @@ impl Direction {
             Direction::South => Direction::North,
             Direction::West => Direction::East,
             Direction::East => Direction::West,
+        }
+    }
+
+    /// Local coordinates on a horizontal face.
+    fn face_column(self, along: usize) -> (usize, usize) {
+        match self {
+            Direction::North => (along, 0),
+            Direction::South => (along, 15),
+            Direction::West => (0, along),
+            Direction::East => (15, along),
+            _ => unreachable!(),
         }
     }
 
@@ -175,8 +197,8 @@ impl Entry {
         }
     }
 
-    /// A chunk was added to the world. Unlit chunks are lit; lit ones keep
-    /// their light.
+    /// A chunk was added to the world. Light it if needed and settle newly
+    /// shared faces.
     pub fn chunk_loaded(&mut self, x: i32, z: i32) {
         self.loads.push([x, z]);
     }
@@ -227,6 +249,7 @@ impl Entry {
         for channel in Channel::BOTH {
             self.remove(world, channel);
         }
+        self.seed_faces(world, &loads);
         for channel in Channel::BOTH {
             self.spread(world, channel);
         }
@@ -434,13 +457,8 @@ impl Entry {
                     }
                     for along in 0..16 {
                         // The neighbour's column at the face, and ours beside it.
-                        let (lx, lz, ox, oz) = match direction {
-                            Direction::West => (15, along, 0, along),
-                            Direction::East => (0, along, 15, along),
-                            Direction::North => (along, 15, along, 0),
-                            Direction::South => (along, 0, along, 15),
-                            _ => unreachable!(),
-                        };
+                        let (lx, lz) = direction.opposite().face_column(along);
+                        let (ox, oz) = direction.face_column(along);
                         let our_top = tops[oz * 16 + ox];
                         for y in bottom..bottom + 16 {
                             if channel == Channel::Sky && y >= our_top {
@@ -452,6 +470,76 @@ impl Entry {
                                 self.spreads[channel as usize][usize::from(level)]
                                     .push(Entry::towards(pos, level, direction.opposite().bit()));
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fresh light already spreads across loaded faces. When both chunks
+    /// came with saved light, they may have been lit with the other absent.
+    fn seed_faces<W: LightWorld>(&mut self, world: &mut W, loads: &[[i32; 2]]) {
+        for &[x, z] in loads {
+            for direction in Direction::HORIZONTAL {
+                let [nx, _, nz] = direction.step([x, 0, z]);
+                let (Some(chunk), Some(neighbour)) = (world.chunk(x, z), world.chunk(nx, nz))
+                else {
+                    continue;
+                };
+                let (light, other) = (chunk.light(), neighbour.light());
+                let (bit, opposite) = (direction.face_bit(), direction.opposite().face_bit());
+                // One side may have saved successfully before the other.
+                if light.settled_faces() & bit != 0 && other.settled_faces() & opposite != 0 {
+                    continue;
+                }
+                if light.is_lit() && other.is_lit() {
+                    self.seed_saved_face([x, z], direction, light, other);
+                }
+                world.chunk_mut(x, z).unwrap().light_mut().settle_face(bit);
+                world
+                    .chunk_mut(nx, nz)
+                    .unwrap()
+                    .light_mut()
+                    .settle_face(opposite);
+            }
+        }
+    }
+
+    fn seed_saved_face(
+        &mut self,
+        [x, z]: [i32; 2],
+        direction: Direction,
+        light: &ChunkLight,
+        other: &ChunkLight,
+    ) {
+        for channel in Channel::BOTH {
+            for index in 0..self.height.light_sections() {
+                    (light.layer(channel, index), other.layer(channel, index))
+                    && a.abs_diff(*b) <= 1
+                {
+                    continue;
+                }
+                let bottom = self.height.min_light_y() + index as i32 * 16;
+                for along in 0..16 {
+                    let (lx, lz) = direction.face_column(along);
+                    for y in bottom..bottom + 16 {
+                        let pos = [x * 16 + lx as i32, y, z * 16 + lz as i32];
+                        let across = direction.step(pos);
+                        let a = light.get(channel, index, local_index(lx, y, lz));
+                        let b = other.get(channel, index, local_at(across));
+                        if a > b + 1 {
+                            self.spreads[channel as usize][usize::from(a)].push(Entry::towards(
+                                pos,
+                                a,
+                                direction.bit(),
+                            ));
+                        } else if b > a + 1 {
+                            self.spreads[channel as usize][usize::from(b)].push(Entry::towards(
+                                across,
+                                b,
+                                direction.opposite().bit(),
+                            ));
                         }
                     }
                 }
