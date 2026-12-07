@@ -234,6 +234,7 @@ struct Player {
     effects: crate::effects::Effects,
     air: i16,
     experience: Experience,
+    enchantment_seed: i32,
     orb_delay: u8,
     last_attack: Option<u64>,
     attack_item: patinamc_data::ItemId,
@@ -652,6 +653,11 @@ impl Game {
             .as_ref()
             .and_then(|data| data.data.short("Air"))
             .unwrap_or(300);
+        let enchantment_seed = data
+            .as_ref()
+            .and_then(|data| data.data.int("XpSeed"))
+            .filter(|&seed| seed != 0)
+            .unwrap_or_else(|| self.rng.next_u64() as i32);
         let mut player = Player {
             conn: joining.conn,
             ip: joining.ip,
@@ -692,6 +698,7 @@ impl Game {
             experience: restored
                 .as_ref()
                 .map_or_else(Experience::default, |r| r.experience),
+            enchantment_seed,
             orb_delay: 0,
             last_attack: None,
             attack_item: patinamc_data::ItemId(0),
@@ -855,11 +862,67 @@ impl Game {
         });
     }
 
+    fn enchant_item(&mut self, index: usize, id: i32, button: i32) {
+        let player = &mut self.players[index];
+        let Some(container) = &mut player.open_container else {
+            return;
+        };
+        if container.id() != id
+            || player.vitals.is_dead()
+            || player.game_mode == GameMode::Spectator
+            || !container.still_valid(player.position, |pos| self.world.block(pos))
+        {
+            return;
+        }
+        let Some(pos) = container.enchant(
+            button as usize,
+            &mut player.enchantment_seed,
+            &mut player.experience,
+            player.game_mode == GameMode::Creative,
+            |pos| self.world.block(pos),
+            &mut self.rng,
+        ) else {
+            return;
+        };
+        let mut send = Player::sink(&player.out);
+        container.send_changes(&player.inventory, &self.world, &mut send);
+        container.update_enchanting(
+            player.enchantment_seed,
+            |pos| self.world.block(pos),
+            false,
+            &mut send,
+        );
+        drop(send);
+        player.send(&player.experience.packet());
+        let pitch = 0.9 + self.rng.next_f32() * 0.1;
+        self.entity_sound_from(
+            "minecraft:block.enchantment_table.use",
+            [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5),
+            1.0,
+            pitch,
+            4,
+        );
+    }
+
     /// Opens a container screen for player `index` at block `pos`, closing any
     /// screen they already have open.
     pub(super) fn open_menu(&mut self, index: usize, pos: BlockPos) {
         let state = self.world.block(pos);
         let name = state.block().name();
+        if name == "minecraft:enchanting_table" {
+            self.close_open_container(index, false);
+            let player = &mut self.players[index];
+            player.next_container_id = player.next_container_id % 100 + 1;
+            player.open_container = Some(OpenContainer::open_enchanting(
+                player.next_container_id,
+                pos,
+                &player.inventory,
+                &self.world,
+                player.enchantment_seed,
+                &mut Player::sink(&player.out),
+            ));
+            return;
+        }
         if name == "minecraft:crafting_table" {
             self.close_open_container(index, false);
             let player = &mut self.players[index];
@@ -1148,6 +1211,7 @@ impl Game {
         };
         player_data::store(data, current, &player.name);
         data.data.insert("Fire", player.projectile_fire);
+        data.data.insert("XpSeed", player.enchantment_seed);
         data.data.insert("Air", player.air);
         player.effects.save(&mut data.data);
         self.world.save_player(player.uuid.as_u128(), data.clone());
@@ -1320,6 +1384,12 @@ impl Game {
                 }
                 self.throw_from_inventory(index);
             }
+            play::Serverbound::ContainerButtonClick {
+                container_id,
+                button,
+            } => {
+                self.enchant_item(index, container_id, button);
+            }
             play::Serverbound::ContainerClick(click) => {
                 let Player {
                     inventory,
@@ -1334,6 +1404,14 @@ impl Game {
                 } else {
                     (inventory.click(&click, &mut Player::sink(out)), None)
                 };
+                if handled && let Some(container) = open_container.as_mut() {
+                    container.update_enchanting(
+                        player.enchantment_seed,
+                        |pos| self.world.block(pos),
+                        false,
+                        &mut Player::sink(out),
+                    );
+                }
                 if !handled {
                     debug!(
                         slot = click.slot,

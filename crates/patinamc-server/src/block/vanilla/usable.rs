@@ -174,11 +174,11 @@ pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
         "note_block" => tune_note_block,
         "lectern" | "jukebox" => when_filled,
         "crafting_table" | "chest" | "trapped_chest" | "barrel" | "furnace" | "blast_furnace"
-        | "smoker" => open_menu,
+        | "smoker" | "enchanting_table" => open_menu,
         "crafter" | "ender_chest" | "shulker_box" | "dispenser" | "dropper" | "hopper"
-        | "brewing_stand" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"
-        | "grindstone" | "stonecutter" | "loom" | "cartography_table" | "smithing_table"
-        | "beacon" | "bell" | "cake" => take_click,
+        | "brewing_stand" | "anvil" | "chipped_anvil" | "damaged_anvil" | "grindstone"
+        | "stonecutter" | "loom" | "cartography_table" | "smithing_table" | "beacon" | "bell"
+        | "cake" => take_click,
         _ if ends("copper_chest")
             || ends("_shulker_box")
             || ends("_bed")

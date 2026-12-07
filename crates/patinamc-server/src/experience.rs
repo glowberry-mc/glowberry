@@ -36,6 +36,15 @@ impl Experience {
         }
     }
 
+    pub fn spend_levels(&mut self, amount: i32) {
+        self.level -= amount;
+        if self.level < 0 {
+            self.level = 0;
+            self.progress = 0.0;
+            self.total = 0;
+        }
+    }
+
     fn next_level_cost(self) -> f32 {
         match self.level {
             0..=14 => (7 + self.level * 2) as f32,

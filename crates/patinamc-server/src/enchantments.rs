@@ -29,6 +29,25 @@ pub fn list(stack: &ItemStack, stored: bool) -> &[Enchantment] {
     }
 }
 
+pub fn with_list(stack: &ItemStack, stored: bool, values: &[Enchantment]) -> ItemStack {
+    let name = if stored {
+        "minecraft:stored_enchantments"
+    } else {
+        "minecraft:enchantments"
+    };
+    let kind = ComponentType::from_name(name).expect("enchantment component");
+    stack.with_component(kind, Some(Component::Enchantments(values.into())))
+}
+
+pub fn enchantability(stack: &ItemStack) -> i32 {
+    stack
+        .integer_component(
+            "minecraft:enchantable",
+            Some(patinamc_data::enchantments::enchantability(stack.item())),
+        )
+        .unwrap_or_default()
+}
+
 pub fn effects(
     stack: &ItemStack,
     slot: u8,

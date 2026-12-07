@@ -40,8 +40,11 @@ const PLAYER_SLOTS: usize = 36;
 const FURNACE_MAIN: Range<usize> = furnace::SLOTS..30;
 const FURNACE_HOTBAR: Range<usize> = 30..39;
 
+mod enchanting;
 mod furnace_slots;
+mod workstation;
 use furnace_slots::FurnaceView;
+use workstation::Workstation;
 
 /// Read/write access to container block entities, implemented by `World` and by
 /// in-memory maps in unit tests.
@@ -85,6 +88,7 @@ impl BlockEntityStore for World {
 
 /// What kind of container a player currently has open.
 pub enum ContainerKind {
+    Workstation(Box<Workstation>),
     Furnace {
         pos: BlockPos,
         kind: FurnaceKind,
@@ -110,6 +114,29 @@ pub struct OpenContainer {
 }
 
 impl OpenContainer {
+    pub fn open_enchanting(
+        id: i32,
+        pos: BlockPos,
+        inventory: &Inventory,
+        world: &World,
+        seed: i32,
+        send: &mut impl FnMut(Bytes),
+    ) -> Self {
+        send(encode(&OpenScreen {
+            container_id: id,
+            menu_type: menu_type_id("minecraft:enchantment"),
+            title: &Text::translate("container.enchant", []),
+        }));
+        let mut screen = Self {
+            sync: MenuSync::new(id, vec![Known::Stack(ItemStack::EMPTY); 38]),
+            carried: ItemStack::EMPTY,
+            kind: ContainerKind::Workstation(Box::new(Workstation::enchanting(pos))),
+        };
+        screen.send_all(inventory, world, send);
+        screen.update_enchanting(seed, |pos| world.block(pos), true, send);
+        screen
+    }
+
     pub fn open_furnace(
         container_id: i32,
         pos: BlockPos,
@@ -234,6 +261,10 @@ impl OpenContainer {
         send: &mut impl FnMut(Bytes),
     ) {
         match &mut self.kind {
+            ContainerKind::Workstation(station) => {
+                self.sync
+                    .send_all(&station.view(inventory), &self.carried, send);
+            }
             ContainerKind::Furnace {
                 pos, properties, ..
             } => {
@@ -246,7 +277,7 @@ impl OpenContainer {
                 };
                 self.sync.send_all(&view, &self.carried, send);
                 if let Some(furnace) = store.furnace(*pos) {
-                    sync_furnace_data(
+                    sync_properties(
                         self.sync.container_id,
                         properties,
                         furnace.properties(),
@@ -285,6 +316,10 @@ impl OpenContainer {
         send: &mut impl FnMut(Bytes),
     ) {
         match &mut self.kind {
+            ContainerKind::Workstation(station) => {
+                self.sync
+                    .send_changes(&station.view(inventory), &self.carried, send);
+            }
             ContainerKind::Furnace {
                 pos, properties, ..
             } => {
@@ -297,7 +332,7 @@ impl OpenContainer {
                 };
                 self.sync.send_changes(&view, &self.carried, send);
                 if let Some(furnace) = store.furnace(*pos) {
-                    sync_furnace_data(
+                    sync_properties(
                         self.sync.container_id,
                         properties,
                         furnace.properties(),
@@ -337,6 +372,13 @@ impl OpenContainer {
         send: &mut impl FnMut(Bytes),
     ) -> (bool, Option<BlockPos>) {
         match &mut self.kind {
+            ContainerKind::Workstation(station) => {
+                let mut view = workstation::View { station, inventory };
+                (
+                    self.sync.click(&mut view, &mut self.carried, click, send),
+                    None,
+                )
+            }
             ContainerKind::Furnace { pos, kind, .. } => {
                 let Some(furnace) = store
                     .furnace_mut(*pos)
@@ -387,7 +429,7 @@ impl OpenContainer {
                 FurnaceKind::BlastFurnace => BookMenu::BlastFurnace,
                 FurnaceKind::Smoker => BookMenu::Smoker,
             },
-            ContainerKind::Storage { .. } => BookMenu::None,
+            ContainerKind::Storage { .. } | ContainerKind::Workstation(_) => BookMenu::None,
         }
     }
 
@@ -441,7 +483,7 @@ impl OpenContainer {
                 }
                 placed
             }
-            ContainerKind::Storage { .. } => Placed::Nothing,
+            ContainerKind::Storage { .. } | ContainerKind::Workstation(_) => Placed::Nothing,
         }
     }
 
@@ -457,6 +499,11 @@ impl OpenContainer {
                 if !item.is_empty() {
                     inventory.add_or_throw(item);
                 }
+            }
+        }
+        if let ContainerKind::Workstation(station) = &mut self.kind {
+            for item in &mut station.inputs {
+                inventory.add_or_throw(std::mem::take(item));
             }
         }
         if notify {
@@ -479,6 +526,13 @@ impl OpenContainer {
                 }
             }
         }
+        if let ContainerKind::Workstation(station) = &mut self.kind {
+            taken.extend(
+                std::mem::take(&mut station.inputs)
+                    .into_iter()
+                    .filter(|item| !item.is_empty()),
+            );
+        }
         taken
     }
 
@@ -489,6 +543,10 @@ impl OpenContainer {
         block_at: impl Fn(BlockPos) -> BlockState,
     ) -> bool {
         match &self.kind {
+            ContainerKind::Workstation(station) => {
+                within_reach(player_pos, station.pos)
+                    && block_at(station.pos).block().name() == "minecraft:enchanting_table"
+            }
             ContainerKind::Furnace { pos, kind, .. } => {
                 block_at(*pos).block().name() == kind.id() && within_reach(player_pos, *pos)
             }
@@ -518,10 +576,10 @@ impl OpenContainer {
     }
 }
 
-fn sync_furnace_data(
+fn sync_properties<const N: usize>(
     container_id: i32,
-    known: &mut [i16; 4],
-    values: [i16; 4],
+    known: &mut [i16; N],
+    values: [i16; N],
     full: bool,
     send: &mut impl FnMut(Bytes),
 ) {

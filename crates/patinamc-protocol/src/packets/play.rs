@@ -43,6 +43,10 @@ pub enum Serverbound {
     ClientInformation(ClientInformation),
     SetCreativeModeSlot(SetCreativeModeSlot),
     ContainerClick(ContainerClick),
+    ContainerButtonClick {
+        container_id: i32,
+        button: i32,
+    },
     ContainerClose(i32),
     /// The client changed its selected hotbar slot.
     SetCarriedItem(i16),
@@ -142,6 +146,10 @@ impl Serverbound {
             serverbound::SET_CREATIVE_MODE_SLOT => {
                 Self::SetCreativeModeSlot(SetCreativeModeSlot::read(&mut r)?)
             }
+            serverbound::CONTAINER_BUTTON_CLICK => Self::ContainerButtonClick {
+                container_id: r.varint()?,
+                button: r.varint()?,
+            },
             serverbound::CONTAINER_CLICK => Self::ContainerClick(ContainerClick::read(&mut r)?),
             serverbound::CONTAINER_CLOSE => Self::ContainerClose(ContainerClose::read(&mut r)?.0),
             serverbound::SET_CARRIED_ITEM => Self::SetCarriedItem(r.u16()? as i16),
