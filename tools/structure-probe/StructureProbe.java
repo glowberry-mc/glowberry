@@ -128,7 +128,11 @@ public final class StructureProbe {
                var box = start.getBoundingBox();
                System.out.println("start " + seed + " " + id + " " + cx + " " + cz + " " + box.minX() + " " + box.minY() + " " + box.minZ()
                   + " " + box.maxX() + " " + box.maxY() + " " + box.maxZ() + " " + start.getPieces().size());
-               if (pieces) System.out.println("tag " + start.createTag(context, pos));
+               if (pieces) {
+                  var tag = start.createTag(context, pos);
+                  System.out.println("tag " + tag);
+                  System.out.println("nbt " + hex(tag));
+               }
             }
          }
       }
@@ -205,6 +209,17 @@ public final class StructureProbe {
       }
    }
 
+   /** A tag as the bytes of an unnamed binary NBT file, in hex. */
+   static String hex(final net.minecraft.nbt.CompoundTag tag) {
+      var bytes = new java.io.ByteArrayOutputStream();
+      try (var output = new java.io.DataOutputStream(bytes)) {
+         net.minecraft.nbt.NbtIo.write(tag, output);
+      } catch (java.io.IOException error) {
+         throw new java.io.UncheckedIOException(error);
+      }
+      return java.util.HexFormat.of().formatHex(bytes.toByteArray());
+   }
+
    /** A flat generator over the first column of a fake level's terrain, so starts see the same ground. */
    static net.minecraft.world.level.levelgen.FlatLevelSource flat(final Fake fake) {
       List<net.minecraft.world.level.levelgen.flat.FlatLayerInfo> layers = new ArrayList<>();
@@ -246,6 +261,7 @@ public final class StructureProbe {
          return;
       }
       System.out.println("tag " + start.createTag(context, origin));
+      System.out.println("nbt " + hex(start.createTag(context, origin)));
       // Where the structure comes in its step, which seeds it.
       int index = 0;
       for (Structure other : registry) {
@@ -294,6 +310,7 @@ public final class StructureProbe {
             return;
          }
          log.append("tag after ").append(start.createTag(context, origin)).append('\n');
+         log.append("nbt after ").append(hex(start.createTag(context, origin))).append('\n');
       }
       for (String entity : fake.entities) log.append("final entity ").append(entity).append('\n');
       finals(fake, log);
@@ -515,7 +532,7 @@ public final class StructureProbe {
                var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(net.minecraft.util.ProblemReporter.DISCARDING, access);
                entity.save(output);
                line("entity " + output.buildResult());
-               entities.add(output.buildResult().toString());
+               entities.add(hex(output.buildResult()) + " " + output.buildResult());
                return true;
             }
             case "getBiome": {
