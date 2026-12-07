@@ -5,12 +5,18 @@
 //! Chests must match in loot table and seed. Other block entities are
 //! checked for where they are and what they are: vanilla rewrites their
 //! data as it loads it, PatinaMC keeps the template's. Entities are checked
-//! for kind, position and rotation; their identities are random. Ticks
-//! are checked for where they are and what they are for. A swamp hut's
+//! for kind, position and rotation; their identities are random. A ruin's
+//! drowned is also checked for what the level's random gave it: its hand,
+//! its age, what it holds and what it rides. Ticks are checked for where
+//! they are and what they are for. A swamp hut's
 //! fences are checked for where they are: vanilla joins them to their
 //! neighbours once the chunk is finished, after the probe has stopped, so
 //! only a real world (`cargo xtask worlddiff --structures`) shows their
 //! sides.
+//!
+//! `$PATINAMC_STRUCTURE_PROBE/spawn/` holds `spawn` dumps: thousands of
+//! drowned, each from a level random seeded with its number, which must
+//! come out as vanilla's did.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -20,7 +26,7 @@ use patinamc_features::{
     random::FeatureRandom,
 };
 use patinamc_nbt::{Compound, Limits, read_disk_compound_slice};
-use patinamc_structures::{Bounds, LevelRandoms, Start, World, definition::STRUCTURES};
+use patinamc_structures::{Bounds, LevelRandoms, Start, World, definition::STRUCTURES, spawn};
 use patinamc_terrain::random::Xoroshiro;
 
 /// The probe's fake level: layers of blocks from the bottom of the world,
@@ -187,6 +193,10 @@ impl World for Layered {
     fn random(&mut self) -> &mut Xoroshiro {
         &mut self.random
     }
+
+    fn peaceful(&self) -> bool {
+        false
+    }
 }
 
 fn unhex(text: &str) -> Compound {
@@ -217,13 +227,63 @@ fn comparable<'a>(dump: &str, state: &'a str) -> &'a str {
     }
 }
 
-/// What of an entity must match: its kind, where it is and how it faces.
+/// What of an entity must match: its kind, where it is and how it faces,
+/// and for a ruin's drowned and what it rides, what [`mob_summary`] lists.
 fn entity_summary(nbt: &Compound) -> String {
+    let id = nbt.str("id").unwrap_or("?");
+    let mob = match id {
+        "minecraft:drowned" | "minecraft:zombie_nautilus" | "minecraft:chicken" => {
+            mob_summary(nbt, true)
+        }
+        _ => String::new(),
+    };
     format!(
-        "{} {:?} {:?}",
-        nbt.str("id").unwrap_or("?"),
+        "{id} {:?} {:?} {mob}",
         nbt.list("Pos"),
         nbt.list("Rotation")
+    )
+}
+
+/// What the level's random decides about a spawned mob and its riders.
+/// `persistence` leaves out whether it is kept for good, which the piece
+/// that spawns it decides.
+fn mob_summary(nbt: &Compound, persistence: bool) -> String {
+    let flag = |key: &str| nbt.bool(key).unwrap_or(false);
+    let held = |slot: &str| {
+        let item = nbt.compound("equipment")?.compound(slot)?;
+        item.str("id")
+    };
+    let cooldown = nbt
+        .compound("Brain")
+        .and_then(|brain| brain.compound("memories"))
+        .and_then(|memories| memories.compound("minecraft:attack_target_cooldown"))
+        .and_then(|memory| memory.int("value"));
+    // A chicken is logged as it is added, before its rider is given
+    // anything to hold.
+    let chicken = nbt.str("id") == Some("minecraft:chicken");
+    let riders: Vec<String> = nbt
+        .compound_list("Passengers")
+        .into_iter()
+        .flatten()
+        .map(|rider| {
+            let mut rider = rider.clone();
+            if chicken {
+                rider.remove("equipment");
+            }
+            mob_summary(&rider, persistence)
+        })
+        .collect();
+    format!(
+        "{} left={} baby={} jockey={} kept={} {:?} {:?} {:?} {:?} {cooldown:?} {riders:?}",
+        nbt.str("id").unwrap_or("?"),
+        flag("LeftHanded"),
+        flag("IsBaby"),
+        flag("IsChickenJockey"),
+        persistence && flag("PersistenceRequired"),
+        held("mainhand"),
+        held("offhand"),
+        nbt.str("variant"),
+        nbt.str("sound_variant"),
     )
 }
 
@@ -290,7 +350,13 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                 );
             }
             "nbt" if fields[1] == "after" => last_tag = Some(unhex(fields[2])),
-            "final" if fields[1] == "entity" => entities.push(entity_summary(&unhex(fields[2]))),
+            // A rider is saved by what it rides, and alone comes out empty.
+            "final" if fields[1] == "entity" => {
+                let entity = unhex(fields[2]);
+                if !entity.is_empty() {
+                    entities.push(entity_summary(&entity));
+                }
+            }
             "final" if fields[1] == "tick" => {
                 ticks.insert(fields[2..].join(" "));
             }
@@ -354,7 +420,9 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         ));
     }
     let total = wrong.len();
-    wrong.truncate(12);
+    // `PATINAMC_STRUCTURE_WRONG` lists more than the first dozen.
+    let listed = std::env::var("PATINAMC_STRUCTURE_WRONG").ok();
+    wrong.truncate(listed.and_then(|count| count.parse().ok()).unwrap_or(12));
     wrong
         .into_iter()
         .map(|line| format!("{name} ({total} wrong): {line}"))
@@ -386,4 +454,61 @@ fn places_match_vanilla() {
     eprintln!("{replayed} placements replayed");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(replayed > 0, "no placement dumps");
+}
+
+#[test]
+fn spawned_mobs_match_vanilla() {
+    let Some(dir) = std::env::var_os("PATINAMC_STRUCTURE_PROBE") else {
+        eprintln!("PATINAMC_STRUCTURE_PROBE unset: spawned mobs not checked");
+        return;
+    };
+    let Ok(files) = std::fs::read_dir(std::path::Path::new(&dir).join("spawn")) else {
+        eprintln!("no spawn dumps: spawned mobs not checked");
+        return;
+    };
+    let mut wrong = Vec::new();
+    let mut spawned = 0;
+    for file in files {
+        let path = file.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        // mob <id> <biome>, then for each turn: spawn <number>, the draws
+        // and `spawned <nbt as hex> <nbt as text>`.
+        let mut lines = text.lines().skip_while(|line| !line.starts_with("mob "));
+        let header: Vec<&str> = lines.next().expect("a mob line").split(' ').collect();
+        assert_eq!(header[1], "minecraft:drowned");
+        let mut world = Layered::new("bedrock,stone*90,gravel*3,water*33", header[2], 0);
+        let mut turn = 0;
+        for line in lines {
+            let fields: Vec<&str> = line.split(' ').collect();
+            match fields[0] {
+                "spawn" => turn = fields[1].parse().unwrap(),
+                "spawned" => {
+                    world.random = Xoroshiro::from_seed(turn);
+                    let ours = spawn::drowned(&mut world, [48, 31, 80]).expect("not peaceful");
+                    let [ours, theirs] = [&ours, &unhex(fields[1])].map(|mob| {
+                        let chicken = mob.str("id") == Some("minecraft:chicken");
+                        // The whole of a chicken's rider is there by now.
+                        let riders: Vec<String> = mob
+                            .compound_list("Passengers")
+                            .into_iter()
+                            .flatten()
+                            .filter(|_| chicken)
+                            .map(|rider| mob_summary(rider, false))
+                            .collect();
+                        format!("{} {riders:?}", mob_summary(mob, false))
+                    });
+                    spawned += 1;
+                    if ours != theirs && wrong.len() < 12 {
+                        wrong.push(format!(
+                            "{} turn {turn}: ours {ours}, theirs {theirs}",
+                            path.display()
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    eprintln!("{spawned} mobs spawned");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

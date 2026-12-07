@@ -13,15 +13,26 @@ use std::{
 use patinamc_nbt::{Compound, Limits, Tag, read_gzip_file, to_disk_bytes};
 use serde_json::Value;
 
-/// The template folders this crate knows, and whether it places them yet.
-/// A folder that isn't placed is baked as sizes alone, which is all a start
-/// needs for its pieces' boxes, so the binary carries no blocks it never
-/// sets. Fossils belong to `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, bool); 4] = [
-    ("igloo", true),
-    ("ruined_portal", false),
-    ("shipwreck", true),
-    ("underwater_ruin", false),
+/// How much of a folder's templates the binary carries.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Baked {
+    /// Sizes alone, which is all a start needs for its pieces' boxes: the
+    /// folder isn't placed yet, so it carries no blocks it never sets.
+    Sizes,
+    /// Every block.
+    Whole,
+    /// Every block but air, for templates whose placement leaves air out.
+    /// Most of an ocean ruin's file is air.
+    Solid,
+}
+
+/// The template folders this crate knows. Fossils belong to
+/// `patinamc-features`.
+const TEMPLATE_DIRS: [(&str, Baked); 4] = [
+    ("igloo", Baked::Whole),
+    ("ruined_portal", Baked::Sizes),
+    ("shipwreck", Baked::Whole),
+    ("underwater_ruin", Baked::Solid),
 ];
 
 /// Vanilla's decoration steps, in order.
@@ -215,7 +226,7 @@ fn write_templates(data_dir: &Path) -> String {
     code
 }
 
-fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, placed: bool) {
+fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, baked: Baked) {
     let bytes = |tag: &Compound, key: &str| -> [u8; 3] {
         let mut list = tag.int_list(key).expect("a list of integers");
         std::array::from_fn(|_| {
@@ -223,7 +234,7 @@ fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, 
             u8::try_from(value).expect("a template fits in a byte")
         })
     };
-    if !placed {
+    if baked == Baked::Sizes {
         writeln!(
             code,
             "    ({id:?}, Template {{ size: {:?}, palettes: &[], blocks: &[], data: &[], entities: &[] }}),",
@@ -239,18 +250,33 @@ fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, 
         format!("&[{}]", states.join(", "))
     };
     // A template holds one palette, or several of the same length to pick from.
-    let palettes: Vec<String> = match root.list("palettes") {
+    let palettes: Vec<Vec<&Compound>> = match root.list("palettes") {
         Some(lists) => lists
             .iter()
             .map(|list| {
                 let entries = list.as_list().expect("a palette is a list");
-                palette(&mut entries.iter().map(|e| e.as_compound().expect("a state")))
+                entries
+                    .iter()
+                    .map(|e| e.as_compound().expect("a state"))
+                    .collect()
             })
             .collect(),
-        None => vec![palette(
-            &mut root.compound_list("palette").expect("a template's palette"),
-        )],
+        None => vec![
+            root.compound_list("palette")
+                .expect("a template's palette")
+                .collect(),
+        ],
     };
+    let is_air = |state: usize| {
+        palettes.iter().all(|palette| {
+            let entry = palette[state];
+            entry.str("Name").or_else(|| entry.str("id")) == Some("minecraft:air")
+        })
+    };
+    let palettes: Vec<String> = palettes
+        .iter()
+        .map(|entries| palette(&mut entries.iter().copied()))
+        .collect();
     writeln!(
         code,
         "    ({id:?}, Template {{ size: {:?}, palettes: &[{}], blocks: &[",
@@ -259,11 +285,14 @@ fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, 
     )
     .unwrap();
     let mut data = Vec::new();
-    for (index, block) in root
+    let kept = root
         .compound_list("blocks")
         .expect("a block list")
-        .enumerate()
-    {
+        .filter(|block| {
+            let state = block.int("state").expect("a palette index") as usize;
+            baked != Baked::Solid || !is_air(state)
+        });
+    for (index, block) in kept.enumerate() {
         let state = block.int("state").expect("a palette index");
         writeln!(code, "        ({:?}, {state}),", bytes(block, "pos")).unwrap();
         if let Some(nbt) = block.compound("nbt") {

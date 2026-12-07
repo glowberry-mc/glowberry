@@ -387,9 +387,9 @@ rotation and origin, or a facing and a size.
 Templates are baked into rodata by the crate's build script: positions as
 three bytes, a palette index, and the save data of the few blocks and
 entities that carry any, as binary NBT. The three igloo templates, the 20
-shipwrecks with their eight palettes of wood each and the sizes of the 61
-templates not placed yet come to 99 KB. Blocks of a template PatinaMC
-doesn't place are not baked.
+shipwrecks with their eight palettes of wood each, the 48 ocean ruins
+without their air and the sizes of the 13 templates not placed yet come to
+189 KB. Blocks of a template PatinaMC doesn't place are not baked.
 
 ### Players
 

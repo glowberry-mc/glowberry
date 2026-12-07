@@ -66,8 +66,15 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
             let bounds = &mut piece.bounds;
             shipwreck::place(world, random, clip, bounds, placed, *beached, settled);
         }
-        // Not built yet: its start is worked out, nothing is placed.
-        PieceKind::OceanRuin { .. } => {}
+        PieceKind::OceanRuin {
+            placed,
+            warm,
+            large,
+            integrity,
+        } => {
+            let kind = (*warm, *large, *integrity);
+            ocean_ruin::place(world, random, clip, &mut piece.bounds, placed, kind);
+        }
     }
 }
 

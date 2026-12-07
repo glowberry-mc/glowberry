@@ -22,7 +22,8 @@ through the normal generation pipeline. Vanilla runs from the datagen server
 jar or `PATINAMC_SERVER_JAR`, on loopback using a free port from 25771 to 25779.
 Running the tool accepts Mojang's EULA for these temporary servers. Vanilla
 uses a peaceful normal world with ticks frozen while generating, and no
-structures unless `--structures` is given. Vanilla still runs generation
+structures unless `--structures` is given, which also puts it on easy, as a
+new PatinaMC world is. Vanilla still runs generation
 post-processing, so naturally generated bubble columns appear in the saved
 sample while ticks are frozen.
 Both sides generate a two-chunk margin. Only full chunks inside the
@@ -57,15 +58,16 @@ cargo xtask worlddiff --structures --seed 12345 --center 107,2 --radius 2
 - Each start both worlds saved in the same chunk, whether the saved NBT is
   the same, and how many blocks, block entities and entities differ inside
   its pieces' boxes. Block entities are compared by id, loot table and loot
-  seed; entities by id and position. The first few differences are listed.
+  seed; entities by id and position. The first few differences are listed,
+  those between the saved records by piece and key.
 - The starts only one world has, by structure. Vanilla has many PatinaMC
   doesn't build yet, and their blocks show up in the block totals above.
 - By structure, how many chunks agree on their references to it.
 
 To find something to look at, `tools/structure-probe starts` lists every
-start of a seed with its chunk. The servers run on peaceful, so vanilla
-leaves out a swamp hut's witch and an igloo's zombie villager, which
-PatinaMC saves whatever the difficulty.
+start of a seed with its chunk. Both servers run on easy here, so a swamp
+hut's witch, an igloo's zombie villager and an ocean ruin's drowned are
+spawned and compared; on peaceful neither server spawns them.
 
 ## Generation order
 

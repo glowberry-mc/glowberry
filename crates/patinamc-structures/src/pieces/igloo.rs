@@ -68,15 +68,21 @@ pub fn place(
         pivot,
         clip,
     };
-    template.place(world, random, &laying, |world, random, name, [x, y, z]| {
-        if name == "chest" {
-            world.set_block(x, y, z, block::AIR);
-            let chest = Compound::new()
-                .with("LootTable", "minecraft:chests/igloo_chest")
-                .with("LootTableSeed", random.next_i64());
-            world.set_block_entity([x, y - 1, z], "minecraft:chest", chest);
-        }
-    });
+    template.place(
+        world,
+        random,
+        &laying,
+        None,
+        |world, random, name, [x, y, z]| {
+            if name == "chest" {
+                world.set_block(x, y, z, block::AIR);
+                let chest = Compound::new()
+                    .with("LootTable", "minecraft:chests/igloo_chest")
+                    .with("LootTableSeed", random.next_i64());
+                world.set_block_entity([x, y - 1, z], "minecraft:chest", chest);
+            }
+        },
+    );
     let [x, y, z] = laying.block(TRAPDOOR);
     if placed.template.name() == "minecraft:igloo/top" && clip.contains([x, y, z]) {
         let below = world.block(x, y - 1, z);

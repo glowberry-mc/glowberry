@@ -88,6 +88,7 @@ public final class StructureProbe {
                draws(args[1], seed, Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5]);
             }
          }
+         case "spawn" -> spawn(args[1], Integer.parseInt(args[2]));
          case "decorate" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], true);
          default -> throw new IllegalArgumentException(args[0]);
       }
@@ -352,6 +353,39 @@ public final class StructureProbe {
    }
 
    /** Where a start's own random draws are written while `draws` runs. */
+   /**
+    * A mob as a structure spawns it, `count` times over, each with the level's own random seeded with the
+    * turn's number: every draw it makes from that random, then what it saves, under whatever it rides.
+    */
+   static void spawn(final String name, final int count) throws Exception {
+      var type = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(name));
+      var reason = net.minecraft.world.entity.EntitySpawnReason.STRUCTURE;
+      String biomeName = System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains");
+      System.out.println("mob " + name + " " + biomeName);
+      for (int turn = 0; turn < count; turn++) {
+         StringBuilder log = new StringBuilder();
+         Fake fake = new Fake("bedrock,stone*90,gravel*3,water*33", biomeName, log);
+         fake.levelRandom = new Recording(new net.minecraft.world.level.levelgen.XoroshiroRandomSource(turn), log, "level ");
+         var level = fakeLevel(fake);
+         var pos = new net.minecraft.core.BlockPos(48, 31, 80);
+         var entity = type.create(serverLevel(), reason);
+         System.out.println("spawn " + turn);
+         if (entity == null) {
+            System.out.println("nothing");
+            continue;
+         }
+         entity.snapTo(pos, 0.0F, 0.0F);
+         if (entity instanceof net.minecraft.world.entity.Mob mob) {
+            mob.finalizeSpawn(level, level.getCurrentDifficultyAt(pos), reason, null);
+         }
+         level.addFreshEntityWithPassengers(entity);
+         System.out.print(log);
+         var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(net.minecraft.util.ProblemReporter.DISCARDING, access);
+         entity.getRootVehicle().save(output);
+         System.out.println("spawned " + hex(output.buildResult()) + " " + output.buildResult());
+      }
+   }
+
    static StringBuilder drawLog;
 
    /**
@@ -642,7 +676,10 @@ public final class StructureProbe {
             case "getBrightness":
             case "getRawBrightness": return brightness;
             case "getSeed": line("seed"); return seed;
-            case "getCurrentDifficultyAt": return new net.minecraft.world.DifficultyInstance(net.minecraft.world.Difficulty.NORMAL, 0L, 0L, 0.0F);
+            case "getDifficulty": return difficulty();
+            // A chunk being decorated has no entities to find.
+            case "getEntities": line("entities"); return List.of();
+            case "getCurrentDifficultyAt": return new net.minecraft.world.DifficultyInstance(difficulty(), 0L, 0L, 0.0F);
             case "addFreshEntity": {
                var entity = (net.minecraft.world.entity.Entity)args[0];
                var output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(net.minecraft.util.ProblemReporter.DISCARDING, access);
@@ -721,7 +758,13 @@ public final class StructureProbe {
       return serverLevel;
    }
 
-   /** A normal world with structures on, at normal difficulty, that has generated nothing yet. */
+   /** The difficulty of the fake level and its server: `PROBE_DIFFICULTY`, or normal. */
+   static net.minecraft.world.Difficulty difficulty() {
+      String name = System.getenv("PROBE_DIFFICULTY");
+      return name == null ? net.minecraft.world.Difficulty.NORMAL : net.minecraft.world.Difficulty.valueOf(name.toUpperCase());
+   }
+
+   /** A normal world with structures on, at `difficulty()`, that has generated nothing yet. */
    static net.minecraft.gametest.framework.GameTestServer server(final long seed) throws Exception {
       var folder = java.nio.file.Files.createTempDirectory(java.nio.file.Path.of("."), "world-");
       Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -739,7 +782,7 @@ public final class StructureProbe {
       var stem = net.minecraft.util.Util.blockUntilDone(executor -> net.minecraft.server.WorldLoader.load(config, context -> {
          var dimensions = net.minecraft.world.level.levelgen.presets.WorldPresets.createNormalWorldDimensions(context.datapackWorldRegistries());
          var baked = dimensions.bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
-         var difficulty = new net.minecraft.world.level.LevelSettings.DifficultySettings(net.minecraft.world.Difficulty.NORMAL, false, false);
+         var difficulty = new net.minecraft.world.level.LevelSettings.DifficultySettings(difficulty(), false, false);
          var settings = new net.minecraft.world.level.LevelSettings("Structure Probe", net.minecraft.world.level.GameType.SURVIVAL, difficulty, false, context.dataConfiguration());
          var data = new net.minecraft.world.level.storage.PrimaryLevelData(settings, baked.specialWorldProperty(), com.mojang.serialization.Lifecycle.stable());
          // No spawn preparation: nothing generates until a command asks for it.

@@ -13,7 +13,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Desert pyramid | yes | yes, with its four chests, the buried room and its suspicious sand |
 | Jungle temple | yes | yes, with both chests and both arrow traps |
 | Shipwreck, beached shipwreck | yes | yes, with its chests' loot tables and seeds, the water its blocks hold and the ticks they ask for |
-| Ocean ruins | start chunk and main piece | no; the small ruins around a large one aren't worked out |
+| Ocean ruins, cold and warm | yes, with the small ruins round a large one | yes, with what each layer loses, its suspicious gravel or sand, its chests and its drowned, down to what they hold and ride |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -45,6 +45,16 @@ all the same, for checking them against vanilla.
   agree on their halves, and water, gravel and sand next to a wreck ask for
   the ticks vanilla schedules. `shape.rs` holds what each block does when
   told; a block it has no rule for keeps the state the template gave it.
+- **A ruin is a template worn down.** Each block of an ocean ruin stays
+  or goes by a random seeded from where it lands, and a few of the
+  gravel or sand blocks left become suspicious, chosen by a shuffle the
+  world seed and the template's origin decide (`template::Decay`).
+- **A spawned mob follows the seed too.** Vanilla makes a ruin's drowned
+  up from the level's own random, so `spawn.rs` draws as it does: which
+  hand it favours, whether it is a baby, the trident, fishing rod or
+  nautilus shell it holds, and the zombie nautilus or chicken it rides.
+  On peaceful a structure's hostile mobs never appear, the witch and the
+  igloo's zombie villager included.
 - **A jigsaw structure would be more pieces of the same kind**: a `Placed`
   template with a pool and processors beside it. Nothing here assumes a
   structure's pieces are known before its start is worked out.
@@ -60,7 +70,9 @@ all the same, for checking them against vanilla.
   under each rotation and mirror, and every read, write and random draw of a
   structure placed on a layered fake level, with the level's own random,
   the ticks it schedules, and a whole structure placed in one go where the
-  order of writes matters;
+  order of writes matters; the draws of a start, the processors of a
+  template piece, and thousands of mobs spawned as a structure spawns
+  them;
 - real vanilla worlds, through `cargo xtask worlddiff --structures`, which
   compares the saved starts, references and everything inside each shared
   structure's boxes.
@@ -97,8 +109,19 @@ second.
   `shape.rs` knows what water, lava, sand, gravel, stairs, wooden fences
   and doors make of that. Anything else beside a template (a plant from a
   chunk decorated earlier, say) is left as it is.
-- The witch, the cat, the villager and the zombie villager are saved as
-  vanilla saves them and stay encoded until PatinaMC has those mobs.
+- The witch, the cat, the villager, the zombie villager and the drowned
+  are saved as vanilla saves them and stay encoded until PatinaMC has
+  those mobs.
+- A spawned mob's attribute bonuses come partly from a random no seed
+  reaches, so none is saved: vanilla loads the mob without them. A
+  drowned is made up as Normal difficulty would in a chunk nobody has
+  lived in; only Hard could also let it pick up loot there.
+- A piece's saved record is brought up to date in the chunk its
+  structure starts in when that chunk is next to the one being
+  decorated. A small ruin two chunks from the middle of its cluster is
+  placed where vanilla places it, but its record keeps the height it
+  started with. Vanilla looks for a ruin's ground again in every chunk,
+  so nothing reads the stale height.
 - The weighted choice between a set's structures follows the data, but no
   supported set has two structures that can start in the same biome, so
   vanilla has never been seen to make the choice.

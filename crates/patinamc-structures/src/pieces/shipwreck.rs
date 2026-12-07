@@ -124,16 +124,22 @@ pub fn place(
         pivot: PIVOT,
         clip,
     };
-    template.place(world, random, &laying, |world, random, name, [x, y, z]| {
-        let loot = match name {
-            "map_chest" => "minecraft:chests/shipwreck_map",
-            "treasure_chest" => "minecraft:chests/shipwreck_treasure",
-            "supply_chest" => "minecraft:chests/shipwreck_supply",
-            _ => return,
-        };
-        let chest = Compound::new()
-            .with("LootTable", loot)
-            .with("LootTableSeed", random.next_i64());
-        world.set_block_entity([x, y - 1, z], "minecraft:chest", chest);
-    });
+    template.place(
+        world,
+        random,
+        &laying,
+        None,
+        |world, random, name, [x, y, z]| {
+            let loot = match name {
+                "map_chest" => "minecraft:chests/shipwreck_map",
+                "treasure_chest" => "minecraft:chests/shipwreck_treasure",
+                "supply_chest" => "minecraft:chests/shipwreck_supply",
+                _ => return,
+            };
+            let chest = Compound::new()
+                .with("LootTable", loot)
+                .with("LootTableSeed", random.next_i64());
+            world.set_block_entity([x, y - 1, z], "minecraft:chest", chest);
+        },
+    );
 }

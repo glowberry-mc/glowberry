@@ -9,12 +9,16 @@
 //!
 //! A template tells each block it sets about its neighbours, and
 //! [`updated`] is what the block makes of that. The rules are the ones the
-//! probe's traces of shipwrecks showed, block by block: which neighbours a
-//! block reads, what it turns into and which ticks it asks for.
+//! probe's traces of shipwrecks and ocean ruins showed, block by block:
+//! which neighbours a block reads, what it turns into and which ticks it
+//! asks for. Sea plants a neighbouring chunk left in the way react too,
+//! as traces of ruins set among them showed.
 
 use std::sync::OnceLock;
 
 use patinamc_data::{BlockId, BlockState, block};
+
+use patinamc_terrain::random::Rng;
 
 use crate::World;
 
@@ -41,7 +45,9 @@ struct Reacting {
     stairs: Blocks,
     fences: Blocks,
     doors: Blocks,
-    falling: [BlockId; 3],
+    falling: [BlockId; 5],
+    /// What turns the water above it into a column of bubbles.
+    bubbling: [BlockId; 2],
 }
 
 fn reacting() -> &'static Reacting {
@@ -50,7 +56,15 @@ fn reacting() -> &'static Reacting {
         stairs: Blocks::tag("minecraft:stairs"),
         fences: Blocks::tag("minecraft:wooden_fences"),
         doors: Blocks::tag("minecraft:doors"),
-        falling: [block::SAND, block::RED_SAND, block::GRAVEL].map(BlockState::block),
+        falling: [
+            block::SAND,
+            block::RED_SAND,
+            block::GRAVEL,
+            block::SUSPICIOUS_SAND,
+            block::SUSPICIOUS_GRAVEL,
+        ]
+        .map(BlockState::block),
+        bubbling: [block::MAGMA_BLOCK, block::SOUL_SAND].map(BlockState::block),
     })
 }
 
@@ -118,9 +132,46 @@ pub fn updated(
     if state.get_str("waterlogged") == Some("true") {
         world.schedule_fluid_tick(x, y, z, fluid.kind());
     }
-    if block == block::WATER.block() || block == block::LAVA.block() {
+    let kelp = [block::KELP, block::KELP_PLANT].map(BlockState::block);
+    if block == block::TALL_SEAGRASS.block() {
+        // Half of a tall seagrass without its other half is gone, and
+        // leaves air behind, not water.
+        let (other, wanted) = match state.get_str("half") {
+            Some("lower") => (Direction::Up, "upper"),
+            _ => (Direction::Down, "lower"),
+        };
+        let whole = neighbour.block() == block && neighbour.get_str("half") == Some(wanted);
+        if side == other && !whole {
+            return block::AIR;
+        }
+    } else if block == block::SEAGRASS.block() {
+        world.schedule_fluid_tick(x, y, z, fluid.kind());
+    } else if kelp.contains(&block) {
+        // Kelp that has lost its footing asks for the tick that breaks
+        // it. A stem with no kelp above it grows a new tip, whose age the
+        // level's own random draws.
+        let under = world.block(x, y - 1, z);
+        let rooted = kelp.contains(&under.block())
+            || (under.block() != block::MAGMA_BLOCK.block()
+        if !rooted {
+            world.schedule_block_tick(x, y, z, block);
+        }
+        world.schedule_fluid_tick(x, y, z, fluid.kind());
+        if block == block::KELP_PLANT.block()
+            && side == Direction::Up
+            && !kelp.contains(&neighbour.block())
+        {
+            let age = world.random().next_int_below(25);
+            return block::KELP
+                .with_str("age", &age.to_string())
+                .expect("kelp has an age");
+        }
+    } else if block == block::WATER.block() || block == block::LAVA.block() {
         if fluid.is_source() || neighbour.data().fluid.is_source() {
             world.schedule_fluid_tick(x, y, z, fluid.kind());
+        }
+        if side == Direction::Down && reacting.bubbling.contains(&neighbour.block()) {
+            world.schedule_block_tick(x, y, z, block);
         }
     } else if reacting.falling.contains(&block) {
         world.schedule_block_tick(x, y, z, block);

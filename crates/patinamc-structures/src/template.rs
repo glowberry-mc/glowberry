@@ -4,7 +4,6 @@
 //! `cargo xtask datagen` copies the templates out of the server jar and the
 //! build script turns them into static tables, so none of them is on the
 //! heap.
-
 //!
 //! How vanilla lays one down was read off `tools/structure-probe place`
 //! traces:
@@ -25,9 +24,23 @@
 //!   is told about the one outside, then the one outside about it.
 //! - Every block just set is then told about its six neighbours, in the
 //!   file's order.
-//! - Entities come next, turned about the middle of the pivot block.
+//! - Entities come next, turned about the middle of the pivot block. On
+//!   peaceful a hostile one is left out.
 //! - Structure blocks in data mode are never set. Each is handed to the
 //!   piece afterwards as a marker, by its `metadata`.
+//!
+//! An ocean ruin's template is worn down first ([`Decay`]). The probe
+//! printed the piece's processors as their own JSON and recorded what they
+//! drew; the rest was fitted to which blocks its traces set:
+//!
+//! - Each block survives if a random seeded from where it lands draws a
+//!   float no higher than the piece's integrity. Air and structure blocks
+//!   are dropped whatever they draw, though a marker is still handed on.
+//! - The survivors of the whole template, in the file's order, are
+//!   shuffled with a random the world seed makes at the template's
+//!   origin. The first few that are the ruin's loose block (gravel, or
+//!   sand in warm seas) become its suspicious kind, with a loot table and
+//!   a seed that is the first long of the random seeded from the block.
 
 use patinamc_data::{BlockState, block};
 use patinamc_features::{block::Direction, random::FeatureRandom};
@@ -37,6 +50,7 @@ use patinamc_terrain::random::{Legacy, Rng, hash};
 use crate::{
     World,
     shape::{AROUND, updated},
+    spawn,
     start::Bounds,
     transform::Rotation,
 };
@@ -97,6 +111,29 @@ impl Template {
         let [x2, z2] = rotation.turn([far[0], far[2]], pivot);
         Bounds::spanning([x1, 0, z1], [x2, far[1], z2]).moved(origin)
     }
+}
+
+/// How a ruin's template is worn down on its way into the world.
+#[derive(Clone, Copy, Debug)]
+pub struct Decay {
+    /// The share of blocks that survive.
+    pub integrity: f32,
+    /// The loose block a few of which hold something to brush out.
+    pub loose: BlockState,
+    /// What those few become.
+    pub suspicious: BlockState,
+    /// The loot table they are given.
+    pub loot: &'static str,
+    /// How many there are at most.
+    pub limit: usize,
+}
+
+/// What becomes of one block of a decaying template.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Gone,
+    Kept,
+    Suspicious,
 }
 
 /// Where a template goes: its first block at `origin`, turned about
@@ -280,18 +317,48 @@ impl Template {
         }
     }
 
-    /// Lays the template into `world`. `marker` is called for each data
-    /// marker inside the clip with its name and position, after the blocks
-    /// and entities.
+    /// What becomes of each block of the template as it decays, in the
+    /// file's order. This looks at the whole template, whatever the clip:
+    /// which blocks turn suspicious depends on all of them.
+    fn fates(&self, seed: i64, laying: &Laying<'_>, decay: &Decay) -> Vec<Fate> {
+        let palette = self.palette(laying.origin);
+        let mut fates = vec![Fate::Gone; self.blocks.len()];
+        let mut survivors = Vec::new();
+        for (index, &(pos, state)) in self.blocks.iter().enumerate() {
+            let state = palette[usize::from(state)];
+            let [x, y, z] = laying.block(pos.map(i32::from));
+            let dropped = state.data().is_air() || state.block() == block::STRUCTURE_BLOCK.block();
+            if !dropped && Legacy::new(hash::block_seed(x, y, z)).next_float() <= decay.integrity {
+                fates[index] = Fate::Kept;
+                survivors.push(index);
+            }
+        }
+        let [x, y, z] = laying.origin;
+        for last in (1..survivors.len()).rev() {
+            survivors.swap(last, random.next_int_below(last as i32 + 1) as usize);
+        }
+        survivors
+            .into_iter()
+            .filter(|&index| palette[usize::from(self.blocks[index].1)] == decay.loose)
+            .take(decay.limit)
+            .for_each(|index| fates[index] = Fate::Suspicious);
+        fates
+    }
+
+    /// Lays the template into `world`, worn down first if `decay` says
+    /// how. `marker` is called for each data marker inside the clip with
+    /// its name and position, after the blocks and entities.
     pub fn place<W: World>(
         &self,
         world: &mut W,
         random: &mut FeatureRandom,
         laying: &Laying<'_>,
+        decay: Option<&Decay>,
         mut marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
     ) {
         let palette = self.palette(laying.origin);
         let water = block::WATER.data().fluid;
+        let fates = decay.map(|decay| self.fates(world.seed(), laying, decay));
         let mut data = self.data.iter().peekable();
         let mut markers = Vec::new();
         let mut placed = Vec::new();
@@ -311,6 +378,12 @@ impl Template {
                 }
                 continue;
             }
+            let fate = fates.as_ref().map_or(Fate::Kept, |fates| fates[index]);
+            let state = match (fate, decay) {
+                (Fate::Gone, _) => continue,
+                (Fate::Suspicious, Some(decay)) => decay.suspicious,
+                _ => state,
+            };
             // A block that can hold water keeps the source it replaces.
             let [x, y, z] = pos;
             let flooded = world.block(x, y, z).data().fluid == water;
@@ -325,6 +398,13 @@ impl Template {
                     random.next_i64();
                 }
             }
+            if let (Fate::Suspicious, Some(decay)) = (fate, decay) {
+                let seed = Legacy::new(hash::block_seed(x, y, z)).next_long();
+                let loot = Compound::new()
+                    .with("LootTable", decay.loot)
+                    .with("LootTableSeed", seed);
+                world.set_block_entity(pos, "minecraft:brushable_block", loot);
+            }
             if wet.is_some() {
                 world.schedule_fluid_tick(x, y, z, water.kind());
             }
@@ -337,6 +417,9 @@ impl Template {
                 continue;
             }
             let mut nbt = decode(nbt);
+            if world.peaceful() && nbt.str("id").is_some_and(spawn::hostile) {
+                continue;
+            }
             let point = laying.point(point);
             nbt.insert("Pos", Tag::list(point.map(Tag::from).to_vec()));
             if let Some([Tag::Float(yaw), pitch]) = nbt.list("Rotation") {
@@ -394,6 +477,6 @@ mod tests {
             })
             .sum();
         eprintln!("{} templates, {bytes} bytes baked", TEMPLATES.len());
-        assert!(bytes < 128 * 1024, "{bytes} bytes of templates");
+        assert!(bytes < 256 * 1024, "{bytes} bytes of templates");
     }
 }

@@ -197,6 +197,9 @@ impl World {
             Terrain::Flat(_) => None,
         };
         let flat = overworld.is_none();
+        if let Some(overworld) = &overworld {
+            overworld.set_peaceful(level.difficulty() == Difficulty::Peaceful);
+        }
         // Only a level.dat edited by hand lacks a spawn.
         let spawn = level.spawn().unwrap_or_else(|| Spawn {
             pos: match &terrain {
@@ -417,6 +420,9 @@ impl World {
 
     pub fn set_difficulty(&mut self, difficulty: Difficulty) {
         self.level.set_difficulty(difficulty);
+        if let Some(overworld) = &self.overworld {
+            overworld.set_peaceful(difficulty == Difficulty::Peaceful);
+        }
         self.save_level();
     }
 

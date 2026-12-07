@@ -115,4 +115,36 @@ for seed in 1 2 3 4; do
     place "beached_dunes_$seed" minecraft:shipwreck_beached "$seed" "$beach / 48..52 70..120 : bedrock,stone*120,sand*2 / 53..70 95..120 : bedrock,stone*120,sand*14" minecraft:beach
     place "beached_tide_$seed" minecraft:shipwreck_beached "$seed" "$beach / 40..53 70..120 : bedrock,stone*120,sand*3,water*5" minecraft:beach
 done
+
+# Ocean ruins: the first block is at 48,80 and the ruin turns about it. Small
+# ones on a flat floor, over pits, in a sea too shallow to cover them, and
+# large ones with small ones round them (seeds 3, 5, 13 and 15) or alone
+# (warm seed 8).
+cold='bedrock,stone*90,gravel*3,water*33'
+warm='bedrock,stone*90,sand*3,water*33'
+pits='/ 40..46 70..90 : bedrock,stone*86,gravel*3,water*37 / 47..60 82..83 : bedrock,stone*80,gravel*3,water*43'
+ruin() {
+    place "ruin_$1" "minecraft:ocean_ruin_$2" "$3" "$4" "minecraft:${2}_ocean"
+}
+for seed in 1 2 4 7 9 10; do
+    ruin "cold_$seed" cold "$seed" "$cold"
+    ruin "warm_$seed" warm "$seed" "$warm"
+done
+for seed in 1 2 4; do
+    ruin "cold_pits_$seed" cold "$seed" "$cold $pits"
+    ruin "cold_shallow_$seed" cold "$seed" 'bedrock,stone*90,gravel*3,water*2'
+    ruin "warm_shallow_$seed" warm "$seed" 'bedrock,stone*90,sand*3,water*4'
+done
+for seed in 3 5 13 15; do
+    ruin "cold_large_$seed" cold "$seed" "$cold"
+    ruin "warm_large_$seed" warm "$seed" "$warm"
+done
+ruin warm_large_8 warm 8 "$warm"
+ruin cold_large_pits_3 cold 3 "$cold $pits"
+# Sea plants a neighbouring chunk left where the ruin goes: tall seagrass,
+# then seagrass and kelp.
+for seed in 1 2 4 7; do
+    ruin "warm_weeds_$seed" warm "$seed" 'bedrock,stone*90,sand*3,tall_seagrass[half=lower],tall_seagrass[half=upper],water*31'
+    ruin "cold_weeds_$seed" cold "$seed" "bedrock,stone*90,gravel*3,seagrass,water*32 / 50..70 70..120 : bedrock,stone*90,gravel*3,kelp_plant*3,kelp,water*29"
+done
 wait

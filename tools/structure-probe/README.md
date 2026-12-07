@@ -23,6 +23,7 @@ under `/tmp`: they never go in the repository.
 | `decorate <structure> <seed> cx cz <terrain> <chunks>` | | The same through vanilla's own decoration of each chunk, which finds the box and seeds the random itself |
 | `shuffle <seed> x y z <count>` | | The first draws of the random a world seed and a block make, and the numbers below `count` as vanilla shuffles them with it |
 | `draws <structure> <seed> cx cz <terrain>` | | Every draw a start makes from its own random in a chunk of a flat world, then the pieces it led to. `<seed>` may be a range, `1..60` |
+| `spawn <entity> <count>` | `spawn/<name>.txt` | A mob spawned as a structure spawns it, `count` times, each with the level's random seeded with its number: every draw, then what the mob and whatever it rides would save |
 
 `starts` runs vanilla's own start search over the real overworld generator,
 so it needs no world: 512 by 512 chunks take a couple of minutes.
@@ -50,6 +51,17 @@ processors draw (`settings <piece> ...`), and each piece's processors are
 printed afterwards as their JSON (`processors <piece> {...}`). The blocks
 of such a run differ from a real one, which seeds those draws from each
 block's position.
+
+`PROBE_DIFFICULTY` (`peaceful`, `easy`, `normal` or `hard`; normal by
+default) sets the difficulty of the fake level, which decides whether a
+structure's hostile mobs appear at all.
+
+`spawn` takes its biome from `PROBE_BIOME` too, which picks the variant of
+what a mob rides. The replay test reads every file under `spawn/`:
+
+```sh
+PROBE_BIOME=minecraft:cold_ocean tools/structure-probe/run.sh spawn minecraft:drowned 8000 > /tmp/probe/spawn/drowned_cold.txt
+```
 
 `places.sh <directory> [prefix]` writes the dumps the replay test reads into
 `<directory>/place`, four at a time, or only those whose names start with

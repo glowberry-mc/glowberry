@@ -251,9 +251,12 @@ pub fn swamp_hut<W: World>(
                 )
                 .with("PersistenceRequired", true)
         };
+        // On peaceful the hut still counts its witch as spawned.
         if !*witch {
             *witch = true;
-            frame.world.add_entity(entity("minecraft:witch"));
+            if !frame.world.peaceful() {
+                frame.world.add_entity(entity("minecraft:witch"));
+            }
         }
         if !*cat {
             *cat = true;

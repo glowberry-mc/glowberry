@@ -113,15 +113,6 @@ fn starts_match_vanilla() {
             for (key, tag) in vanilla.iter().filter(|(key, _)| key.0 == definition.id) {
                 match ours.get(key) {
                     None => missing.push((key.1, key.2)),
-                    // Only an ocean ruin's main piece is worked out so far.
-                    Some(start) if matches!(definition.kind, Kind::OceanRuin { .. }) => {
-                        let main = |tag: &Compound| tag.list("Children").map(|all| all[0].clone());
-                        if main(&start.nbt()) == main(tag) {
-                            matched += 1;
-                        } else {
-                            differ.push((key.1, key.2));
-                        }
-                    }
                     Some(start) if start.nbt() != *tag => differ.push((key.1, key.2)),
                     Some(start) => {
                         // What was written must read back the same.

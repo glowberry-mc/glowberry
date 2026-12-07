@@ -26,7 +26,11 @@
 use std::{
     cmp::{Ordering, Reverse},
     collections::BinaryHeap,
-    sync::{Arc, Condvar, Mutex, mpsc::Sender},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{self, AtomicBool},
+        mpsc::Sender,
+    },
     thread::JoinHandle,
     time::Duration,
 };
@@ -187,6 +191,9 @@ pub struct Overworld {
     structures: Option<Structures>,
     level_randoms: LevelRandoms,
     seed: i64,
+    /// Whether the world is on peaceful difficulty, which the game thread
+    /// keeps up to date: a structure's hostile mobs stay away then.
+    peaceful: AtomicBool,
 }
 
 /// The ground as structure starts ask about it, before it is generated.
@@ -216,7 +223,12 @@ impl Overworld {
             structures: Some(Structures::overworld(seed)),
             level_randoms: LevelRandoms::new(seed),
             seed,
+            peaceful: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_peaceful(&self, peaceful: bool) {
+        self.peaceful.store(peaceful, atomic::Ordering::Relaxed);
     }
 
     /// Turns structures on or off, as the world's `generate_structures`
@@ -269,6 +281,7 @@ impl Overworld {
             generator: &self.generator,
             seed: self.seed,
             random: self.level_randoms.of_chunk((centre.x, centre.z)),
+            peaceful: self.peaceful.load(atomic::Ordering::Relaxed),
         };
         let at = (centre.x, centre.z);
         let touching = self.structures.as_ref().map_or(Vec::new(), |structures| {
@@ -594,6 +607,7 @@ struct Region<'a> {
     seed: i64,
     /// The level's own random for this chunk's decoration.
     random: patinamc_terrain::random::Xoroshiro,
+    peaceful: bool,
 }
 
 impl Region<'_> {
@@ -671,6 +685,10 @@ impl Region<'_> {
 impl patinamc_structures::World for Region<'_> {
     fn random(&mut self) -> &mut patinamc_terrain::random::Xoroshiro {
         &mut self.random
+    }
+
+    fn peaceful(&self) -> bool {
+        self.peaceful
     }
 
     fn add_entity(&mut self, mut data: Compound) {

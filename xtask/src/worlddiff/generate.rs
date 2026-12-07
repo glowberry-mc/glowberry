@@ -113,6 +113,9 @@ pub fn vanilla(
         .find(|&port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok())
         .ok_or("no free loopback port in 25771 to 25779")?;
 
+    // A structure's hostile mobs only appear off peaceful, so a structure
+    // run takes the difficulty a new PatinaMC world has.
+    let difficulty = if structures { "easy" } else { "peaceful" };
     fs::create_dir(dir)?;
     fs::write(dir.join("eula.txt"), "eula=true\n")?;
     fs::write(
@@ -120,7 +123,7 @@ pub fn vanilla(
         format!(
             "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\n\
              level-type=minecraft:normal\nlevel-seed={seed}\nview-distance=2\n\
-             simulation-distance=2\ngenerate-structures={structures}\ndifficulty=peaceful\n\
+             simulation-distance=2\ngenerate-structures={structures}\ndifficulty={difficulty}\n\
              pause-when-empty-seconds=-1\nmax-tick-time=-1\nsync-chunk-writes=false\n"
         ),
     )?;

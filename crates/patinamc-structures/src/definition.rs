@@ -51,6 +51,7 @@ impl Kind {
                 | Kind::DesertPyramid
                 | Kind::JungleTemple
                 | Kind::Shipwreck { .. }
+                | Kind::OceanRuin { .. }
         )
     }
 }

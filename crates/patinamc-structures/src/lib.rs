@@ -5,6 +5,7 @@ pub mod definition;
 pub mod pieces;
 pub mod placement;
 mod shape;
+pub mod spawn;
 pub mod start;
 pub mod template;
 pub mod transform;
@@ -22,6 +23,9 @@ pub use start::{Bounds, Piece, PieceKind, Start};
     /// the one their placement is handed. A chunk's decoration has one,
     /// made by [`LevelRandoms`].
     fn random(&mut self) -> &mut Xoroshiro;
+    /// Whether the world is on peaceful difficulty, where a structure's
+    /// hostile mobs never appear.
+    fn peaceful(&self) -> bool;
 }
 
 /// Makes the random a level hands out while one chunk is decorated.

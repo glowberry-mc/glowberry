@@ -86,6 +86,42 @@ fn boxes(start: &Compound) -> Vec<[i32; 6]> {
         .collect()
 }
 
+/// Where two saved starts differ: each key of the start and of each pair of
+/// pieces that isn't the same in both.
+fn record_differences(ours: &Compound, theirs: &Compound) -> Vec<String> {
+    fn keys(label: &str, ours: &Compound, theirs: &Compound, found: &mut Vec<String>) {
+        let all: BTreeSet<&str> = ours
+            .iter()
+            .chain(theirs.iter())
+            .map(|(key, _)| key)
+            .collect();
+        for key in all.into_iter().filter(|&key| key != "Children") {
+            let [a, b] = [ours.get(key), theirs.get(key)];
+            if a != b {
+                found.push(format!("record, {label}{key}: {a:?} / {b:?}"));
+            }
+        }
+    }
+    let pieces = |start: &Compound| -> Vec<Compound> {
+        start
+            .compound_list("Children")
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    };
+    let mut found = Vec::new();
+    keys("", ours, theirs, &mut found);
+    let [a, b] = [pieces(ours), pieces(theirs)];
+    if a.len() != b.len() {
+        found.push(format!("record, pieces: {} / {}", a.len(), b.len()));
+    }
+    for (index, (a, b)) in a.iter().zip(&b).enumerate() {
+        keys(&format!("piece {index} "), a, b, &mut found);
+    }
+    found
+}
+
 /// The block state saved at a position, as `name[key=value,...]`.
 fn state_at(chunk: &ChunkData, x: i32, y: i32, z: i32) -> Result<String> {
     let Some(blocks) = chunk
@@ -184,7 +220,12 @@ pub fn worlds(left: &Path, right: &Path, square: Square) -> Result<Report> {
         let (ours, theirs) = (starts(&a), starts(&b));
         for (&id, &start) in &ours {
             match theirs.get(id) {
-                Some(&other) => shared.push((id.to_owned(), [x, z], start.clone(), start == other)),
+                Some(&other) => shared.push((
+                    id.to_owned(),
+                    [x, z],
+                    start.clone(),
+                    record_differences(start, other),
+                )),
                 None => report.left_only.entry(id.into()).or_default().push([x, z]),
             }
         }
@@ -202,16 +243,17 @@ pub fn worlds(left: &Path, right: &Path, square: Square) -> Result<Report> {
         }
     }
 
-    for (id, chunk, start, same_record) in shared {
+    for (id, chunk, start, record) in shared {
         let boxes = boxes(&start);
         let mut result = Shared {
             id,
             chunk,
-            same_record,
+            same_record: record.is_empty(),
             blocks: Match::default(),
             block_entities: Match::default(),
             entities: Match::default(),
-            examples: Vec::new(),
+            // Half the list at most, so differing blocks still show.
+            examples: record.into_iter().take(EXAMPLES / 2).collect(),
         };
         let mut example = |text: String| {
             if result.examples.len() < EXAMPLES {
