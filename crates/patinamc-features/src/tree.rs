@@ -185,12 +185,12 @@ struct Growth<'a, L> {
     sources: JavaSet,
     /// The blocks actually placed for the trunk, including its soil.
     logs: JavaSet,
+    /// The footprint of the lowest layer of placed trunk blocks.
+    trunk_base: Option<TrunkBase>,
     /// Where this tree put leaves, so each is listed once below.
     leaves: JavaSet,
     track_leaves: bool,
     lowest_leaf: Option<i32>,
-    /// Whether the trunk is two by two, which widens what decorators cover.
-    wide: bool,
     /// Whether these are a fallen tree's logs, which shelf mushrooms treat
     /// differently from a standing trunk.
     fallen: bool,
@@ -199,15 +199,21 @@ struct Growth<'a, L> {
     high: [i32; 3],
 }
 
+struct TrunkBase {
+    y: i32,
+    x: [i32; 2],
+    z: [i32; 2],
+}
+
     fn new(level: &'a mut L, origin: [i32; 3]) -> Self {
         Self {
             level,
             sources: JavaSet::default(),
             logs: JavaSet::default(),
+            trunk_base: None,
             leaves: Default::default(),
             track_leaves: false,
             lowest_leaf: None,
-            wide: false,
             fallen: false,
             low: origin,
             high: origin,
@@ -258,8 +264,27 @@ struct Growth<'a, L> {
         }
         self.set(pos, state);
         self.sources.insert(pos);
-        self.logs.insert(pos);
+        self.record_trunk(pos);
         true
+    }
+
+    fn record_trunk(&mut self, pos: [i32; 3]) {
+        self.logs.insert(pos);
+        let [x, y, z] = pos;
+        match &mut self.trunk_base {
+            Some(base) if y > base.y => {}
+            Some(base) if y == base.y => {
+                base.x = [base.x[0].min(x), base.x[1].max(x)];
+                base.z = [base.z[0].min(z), base.z[1].max(z)];
+            }
+            base => {
+                *base = Some(TrunkBase {
+                    y,
+                    x: [x; 2],
+                    z: [z; 2],
+                })
+            }
+        }
     }
 
     /// A leaf, if the tree may grow there.
@@ -501,7 +526,6 @@ impl Trunk {
             }
             Self::DarkOak { .. } => {
                 let square = [[0, 0], [1, 0], [0, 1], [1, 1]];
-                growth.wide = true;
                 for [dx, dz] in square {
                     growth.soil(random, tree, [x + dx, y - 1, z + dz]);
                 }
@@ -1094,12 +1118,21 @@ impl Decorator {
                 height,
                 provider,
             } => {
-                let across = 2 * radius + 1 + i32::from(growth.wide);
+                // A two-by-two trunk may only manage one or two logs at its
+                // foot on a slope. The draws use the footprint it placed.
+                let Some(&TrunkBase {
+                    y,
+                    x: [min_x, max_x],
+                    z: [min_z, max_z],
+                }) = growth.trunk_base.as_ref()
+                else {
+                    return;
+                };
                 for _ in 0..*tries {
-                    let dx = random.below(across) - radius;
+                    let dx = random.below(2 * radius + 1 + max_x - min_x) - radius;
                     let dy = random.below(2 * height + 1) - height;
-                    let dz = random.below(across) - radius;
-                    let pos = [x + dx, y + dy, z + dz];
+                    let dz = random.below(2 * radius + 1 + max_z - min_z) - radius;
+                    let pos = [min_x + dx, y + dy, min_z + dz];
                     let below = growth.get([pos[0], pos[1] - 1, pos[2]]);
                     if growth.get(pos).data().is_air()
                         && pos[1]
@@ -1223,7 +1256,7 @@ impl Fallen {
         level.set_block(x, y, z, stump);
         let mut growth = Growth::new(level, origin);
         growth.fallen = true;
-        growth.logs.insert(origin);
+        growth.record_trunk(origin);
         for decorator in &self.stump {
             decorator.place(&mut growth, random, origin);
         }
@@ -1250,7 +1283,7 @@ impl Fallen {
             let pos = along(i, y);
             if let Some(state) = self.trunk.pick(growth.level, random, pos) {
                 growth.set(pos, state.with_str("axis", axis).unwrap_or(state));
-                growth.logs.insert(pos);
+                growth.record_trunk(pos);
             }
         }
         for decorator in &self.log {

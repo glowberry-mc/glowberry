@@ -364,6 +364,32 @@ fn placed_blocks(
 const FOREST_FLOOR: &str = "bedrock,stone*124,dirt*3,grass_block";
 
 #[test]
+fn leaf_litter_uses_the_trunk_footprint_on_a_slope() {
+    let raised = "bedrock,stone*124,dirt*4,grass_block";
+    let both = format!("{FOREST_FLOOR} / 1..1 0..1 : {raised} / 0..0 1..1 : {raised}");
+    let east = format!("{FOREST_FLOOR} / 1..1 0..1 : {raised}");
+    let south = format!("{FOREST_FLOOR} / 0..1 1..1 : {raised}");
+    for (terrain, count, pos) in [
+        (both, 17, [2, 65, -4]),
+        (east, 21, [2, 65, -2]),
+        (south, 23, [-1, 65, -4]),
+    ] {
+        let litter = placed_blocks(
+            &terrain,
+            "minecraft:dark_oak_leaf_litter",
+            0,
+            [0, 65, 0],
+            "minecraft:leaf_litter",
+        );
+        assert_eq!(litter.len(), count);
+        let state = "minecraft:leaf_litter[facing=north,segment_amount=2]"
+            .parse()
+            .unwrap();
+        assert!(litter.contains(&(pos, state)));
+    }
+}
+
+#[test]
 fn glow_lichen_shuffles_wall_attachments_clockwise() {
     // The placement probe leaves one lichen attached to the south and west
     // walls, after trying the available walls in its shuffled order.

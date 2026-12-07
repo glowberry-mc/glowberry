@@ -127,7 +127,6 @@ impl ExtraTrunk {
                 attachments
             }
             Self::Giant { jungle } => {
-                growth.wide = true;
                 let square = [[0, 0], [1, 0], [1, 1], [0, 1]];
                 for [dx, dz] in [[0, 0], [1, 0], [0, 1], [1, 1]] {
                     growth.soil(random, tree, [x + dx, y - 1, z + dz]);
