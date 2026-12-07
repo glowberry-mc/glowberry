@@ -407,12 +407,14 @@ impl Generator {
         densities
             .iter()
             .zip(MIN_Y..)
-            .map(|(&density, y)| match aquifer.substance([x, y, z], density) {
-                Substance::Solid => Estimate::Solid,
-                Substance::Air => Estimate::Air,
-                Substance::Fluid => Estimate::Water,
-                Substance::Lava => Estimate::Lava,
-            })
+            .map(
+                |(&density, y)| match aquifer.substance([x, y, z], density) {
+                    Substance::Solid => Estimate::Solid,
+                    Substance::Air => Estimate::Air,
+                    Substance::Fluid => Estimate::Water,
+                    Substance::Lava => Estimate::Lava,
+                },
+            )
             .collect()
     }
 
