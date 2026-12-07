@@ -112,15 +112,15 @@ before the generation fixes.
 
 | Seed | Centre | Area | Baseline differences | Remaining differences |
 | ---: | --- | --- | ---: | ---: |
-| 42 | 0,0 | Dark forest and lush caves | 195,363 | 15,403 |
+| 42 | 0,0 | Dark forest and lush caves | 195,363 | 10,751 |
 | 4 | 0,-112 | Ice spikes and frozen river | 828 | 0 |
 | 7 | -23,33 | Dappled forest, plains and coast | 3,423 | 0 |
-| 12345 | 0,0 | Ocean, lush caves and deep dark | 92,213 | 13,634 |
-| 12345 | 39,-50 | Cherry grove, ice spikes and dappled forest | 26,067 | 22,595 |
-| -7698004251479945323 | 0,0 | Ocean, beach and lush caves | 9,252 | 5 |
-| -7698004251479945323 | -42,6 | Mangrove swamp and lukewarm ocean | 32,614 | 32,351 |
-| -7201781277196754223 | 0,0 | Frozen peaks, grove and deep dark | 56,743 | 32,190 |
-| -7201781277196754223 | -45,177 | Badlands, desert and dripstone caves | 3,018 | 518 |
+| 12345 | 0,0 | Ocean, lush caves and deep dark | 92,213 | 13,632 |
+| 12345 | 39,-50 | Cherry grove, ice spikes and dappled forest | 26,067 | 139 |
+| -7698004251479945323 | 0,0 | Ocean, beach and lush caves | 9,252 | 4 |
+| -7698004251479945323 | -42,6 | Mangrove swamp and lukewarm ocean | 32,614 | 11 |
+| -7201781277196754223 | 0,0 | Frozen peaks, grove and deep dark | 56,743 | 27,486 |
+| -7201781277196754223 | -45,177 | Badlands, desert and dripstone caves | 3,018 | 391 |
 
 Both servers reproduced all 28,409,856 block states in the seed 42 and
 seed 7 repeats before the cave fixes.
@@ -172,14 +172,17 @@ spike placements still differ in the badlands. The ordered run completes
 decoration before lighting. A run that interleaves lighting is needed to
 check grass mushrooms near partly lit neighbours.
 
-In the mangrove sample a tree in chunk `(-43,3)` removes unsupported
-vines at `(-671,66,59)` and `(-671,65,59)` after placing its roots and
-canopy. PatinaMC leaves those vines in place. The following tree in
-chunk `(-42,3)` tries to hang a propagule there and the next candidates
-diverge. The cherry sample also has trees with the same trunk origin
-and differing leaves, including `(634,109,-914)`. These traces locate
-the divergences. The full tree shape refresh and the cause of the
-remaining cherry leaf differences are open.
+After a tree is placed, the blocks along the boundary of what it wrote,
+and of the leaves its distance walk reached, get a single shape update
+each, axis by axis. That removes unsupported vines and refreshes hanging
+propagules, pale hanging moss, cocoa, two-block plants, fallen log
+mushrooms and snowy soil, as the mangrove sample at chunk `(-43,3)`
+showed. With that, the cherry branch fix, huge mushroom caps that replace
+`#minecraft:replaceable_by_mushrooms` and cactus survival checks, the
+remaining differences are underground, apart from one dandelion in the
+cherry sample at `(512,63,-759)`. It stays on sand after a sand disk
+replaced the grass under it; generation post-processing doesn't yet
+remove unsupported flowers.
 
 The live generation path uses the same multithreaded ticket pipeline.
 In three alternating 11 by 11 chunk runs with two workers on Linux
