@@ -38,6 +38,24 @@ pub fn destroy_progress_per_tick(
     tool: Option<ItemId>,
     modifiers: MiningModifiers,
 ) -> f32 {
+    let level = f32::from(modifiers.efficiency);
+    let efficiency = if level > 0.0 {
+        level * level + 1.0
+    } else {
+        0.0
+    };
+    let submerged = if modifiers.in_water { 0.2 } else { 1.0 };
+    destroy_progress_with_attributes(block, tool, modifiers, efficiency, submerged)
+}
+
+/// Uses the actual attribute values when a stack supplies generated enchantment effects.
+pub fn destroy_progress_with_attributes(
+    block: BlockId,
+    tool: Option<ItemId>,
+    modifiers: MiningModifiers,
+    efficiency: f32,
+    submerged: f32,
+) -> f32 {
     let hardness = block.data().destroy_speed;
     if hardness < 0.0 {
         return 0.0;
@@ -49,9 +67,8 @@ pub fn destroy_progress_per_tick(
     let tool_data = tool.and_then(ItemId::tool);
     let mut speed = tool_data.map_or(1.0, |t| t.mining_speed(block));
 
-    if speed > 1.0 && modifiers.efficiency > 0 {
-        let level = f32::from(modifiers.efficiency);
-        speed += level * level + 1.0;
+    if speed > 1.0 {
+        speed += efficiency;
     }
     if modifiers.haste > 0 {
         speed *= 1.0 + f32::from(modifiers.haste) * 0.2;
@@ -65,9 +82,7 @@ pub fn destroy_progress_per_tick(
         };
         speed *= penalty;
     }
-    if modifiers.in_water {
-        speed /= 5.0;
-    }
+    speed *= submerged;
     if !modifiers.on_ground {
         speed /= 5.0;
     }

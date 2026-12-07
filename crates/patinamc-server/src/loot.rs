@@ -641,7 +641,11 @@ pub fn mob_equipment_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[I
             || (!preserved
                 && (mob.player_damage_ticks == 0
                     || rng.next_f32() >= chance + f32::from(looting) * 0.01))
-            || enchantment_level(&stack, "minecraft:vanishing_curse") > 0
+            || crate::enchantments::enabled(
+                &stack,
+                crate::enchantments::ANY,
+                patinamc_data::enchantments::Action::Vanishing,
+            )
         {
             continue;
         }

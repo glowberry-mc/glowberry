@@ -225,6 +225,10 @@ pub trait MenuSlots {
     }
 
     /// Whether `stack` may be placed into `slot` by a click.
+    fn can_take(&self, _slot: usize) -> bool {
+        true
+    }
+
     fn accepts(&self, slot: usize, _stack: &ItemStack) -> bool {
         !self.is_result(slot)
     }
@@ -375,7 +379,9 @@ fn pickup<M: MenuSlots + ?Sized>(
         }
         return;
     }
-    let Some(slot) = slot else { return };
+    let Some(slot) = slot.filter(|&slot| menu.can_take(slot)) else {
+        return;
+    };
     if menu.is_result(slot) {
         let target = menu.get(slot).clone();
         if target.is_empty() {
@@ -435,7 +441,7 @@ fn pickup<M: MenuSlots + ?Sized>(
 /// the same result is produced and at least one item fits, dropping any
 /// partial remainder on the final craft as vanilla does.
 fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, slot: usize) {
-    if menu.get(slot).is_empty() {
+    if menu.get(slot).is_empty() || !menu.can_take(slot) {
         return;
     }
     if menu.is_result(slot) {
@@ -469,7 +475,9 @@ fn quick_move<M: MenuSlots + ?Sized>(menu: &mut M, slot: usize) {
 /// Number key (0 to 8) or off-hand key (40) over a slot: swaps that slot with
 /// the player's hotbar slot or off hand.
 fn swap<M: MenuSlots + ?Sized>(menu: &mut M, slot: Option<usize>, button: i8) {
-    let Some(slot) = slot else { return };
+    let Some(slot) = slot.filter(|&slot| menu.can_take(slot)) else {
+        return;
+    };
     let Some(held_ref) = menu.get_swap(button) else {
         return;
     };
@@ -532,7 +540,9 @@ fn throw<M: MenuSlots + ?Sized>(
     if button != 0 && button != 1 {
         return;
     }
-    let Some(slot) = slot else { return };
+    let Some(slot) = slot.filter(|&slot| menu.can_take(slot)) else {
+        return;
+    };
     if !carried.is_empty() {
         return;
     }
@@ -841,6 +851,20 @@ impl MenuSlots for PlayerSlots {
 
     fn is_result(&self, slot: usize) -> bool {
         slot == RESULT
+    }
+
+    fn can_take(&self, slot: usize) -> bool {
+        self.creative
+            || !ARMOUR.contains(&slot)
+            || !crate::enchantments::enabled(
+                &self.slots[slot],
+                crate::enchantments::armour_mask(slot),
+                patinamc_data::enchantments::Action::Binding,
+            )
+    }
+
+    fn can_gather(&self, slot: usize) -> bool {
+        slot != RESULT && self.can_take(slot)
     }
 
     fn accepts(&self, slot: usize, stack: &ItemStack) -> bool {

@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 use super::{Game, Player, items::position_sync};
 use crate::{
+    enchantments::{self as enchanting, Context as EnchantContext},
     entity::{ORBS, Slot, intersects, orb::Orb, physics},
     inventory::OFF_HAND,
-    loot::enchantment_level,
     world::{
         World,
         chunk::{ChunkPos, MIN_Y},
@@ -344,11 +344,14 @@ fn mend(player: &mut Player, rng: &mut crate::rng::Rng, mut points: i32) -> i32 
         let mut count = 0;
         for slot in [36 + player.inventory.selected(), OFF_HAND, 5, 6, 7, 8] {
             let stack = player.inventory.slot(slot);
-            if enchantment_level(stack, "minecraft:mending") > 0
-                && stack
-                    .integer_component("minecraft:damage", Some(0))
-                    .unwrap_or(0)
-                    > 0
+            if enchanting::supports_value(
+                stack,
+                enchanting::ANY,
+                patinamc_data::enchantments::ValueKind::RepairWithXp,
+            ) && stack
+                .integer_component("minecraft:damage", Some(0))
+                .unwrap_or(0)
+                > 0
             {
                 candidates[count] = slot;
                 count += 1;
@@ -362,11 +365,22 @@ fn mend(player: &mut Player, rng: &mut crate::rng::Rng, mut points: i32) -> i32 
         let damage = stack
             .integer_component("minecraft:damage", Some(0))
             .unwrap_or(0);
-        let repair = damage.min(points * 2);
+        let capacity = enchanting::modify(
+            stack,
+            enchanting::ANY,
+            patinamc_data::enchantments::ValueKind::RepairWithXp,
+            points as f32,
+            EnchantContext::default(),
+            None,
+        ) as i32;
+        if capacity <= 0 {
+            break;
+        }
+        let repair = damage.min(capacity);
         let ty = ComponentType::from_name("minecraft:damage").unwrap();
         let stack = stack.with_component(ty, Some(Component::Integer(damage - repair)));
         player.inventory.set_slot(slot, stack);
-        points -= repair / 2;
+        points -= (i64::from(repair) * i64::from(points) / i64::from(capacity)) as i32;
     }
     points
 }

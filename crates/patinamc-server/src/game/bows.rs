@@ -11,13 +11,13 @@ use patinamc_protocol::{
 
 use super::{Game, Player, projectiles::Shot};
 use crate::{
+    enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
         arrow::{Pickup, plain_arrow},
         mob::block_at,
         physics, projectile,
     },
     inventory::{OFF_HAND, same_kind, same_stack},
-    loot::enchantment_level,
     vitals::DamageKind,
 };
 
@@ -169,8 +169,19 @@ impl Game {
         let ammunition = ammo.map_or_else(plain_arrow, |slot| {
             player.inventory.slot(slot).with_count(1)
         });
-        let infinity = ammunition.item().name() == "minecraft:arrow"
-            && enchantment_level(&draw.stack, "minecraft:infinity") > 0;
+        let ammunition_used = enchanting::modify(
+            &draw.stack,
+            enchanting::MAIN,
+            patinamc_data::enchantments::ValueKind::AmmoUse,
+            1.0,
+            EnchantContext {
+                item: Some(ammunition.item()),
+                ..EnchantContext::default()
+            },
+            None,
+        )
+        .max(0.0) as i32;
+        let infinity = ammunition_used == 0;
         let intangible = ammunition.has_unit_component("minecraft:intangible_projectile");
         let pickup = if creative || infinity || intangible {
             Pickup::Creative
@@ -181,7 +192,7 @@ impl Game {
             let stack = player.inventory.slot(slot);
             player
                 .inventory
-                .set_slot(slot, stack.with_count(stack.count() - 1));
+                .set_slot(slot, stack.with_count(stack.count() - ammunition_used));
         }
         let (sin_yaw, cos_yaw) = player.yaw.to_radians().sin_cos();
         let (sin_pitch, cos_pitch) = player.pitch.to_radians().sin_cos();
@@ -244,6 +255,7 @@ impl Game {
             self.sync_player_use(index);
         }
         self.sync_hands(index);
+        self.players[index].sync_enchantment_attributes();
     }
 
     pub(super) fn start_eating(&mut self, index: usize, hand: Hand, slot: usize) -> bool {

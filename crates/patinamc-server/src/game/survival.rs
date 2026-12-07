@@ -1,8 +1,10 @@
 //! Survival on the game thread: game modes, digging blocks over time,
 //! drops and tool wear, damage, hunger, death and respawning.
 
-use patinamc_data::SyncedRegistry;
-use patinamc_data::{BlockState, MiningModifiers, destroy_progress_per_tick, property::Direction};
+use patinamc_data::{
+    BlockState, MiningModifiers, destroy_progress_with_attributes, property::Direction,
+};
+use patinamc_data::{SyncedRegistry, enchantments::ValueKind};
 use patinamc_protocol::{
     Text, encode,
     item::{Component, ComponentType, ItemStack},
@@ -18,8 +20,9 @@ use patinamc_protocol::{
 use super::{Game, MAX_Y, Player, View, projectiles::HitSource, send_effects};
 use crate::{
     block::{self, BlockWorld},
+    enchantments::{self as enchanting, Context as EnchantContext},
     entity::{item::BLOCK_DROP_DELAY, physics},
-    loot::{self, Breaking, enchantment_level},
+    loot::{self, Breaking},
     vitals::{self, DamageKind, Vitals},
     world::{
         chunk::{ChunkPos, MIN_Y},
@@ -352,11 +355,7 @@ impl Game {
     fn dig_progress(&self, index: usize, state: BlockState) -> f32 {
         let player = &self.players[index];
         let tool = player.inventory.main_hand();
-        let helmet = player.inventory.slot(5);
         let modifiers = MiningModifiers {
-            efficiency: enchantment_level(tool, "minecraft:efficiency"),
-            in_water: physics::in_water(&self.world, player.eye_position())
-                && enchantment_level(helmet, "minecraft:aqua_affinity") == 0,
             on_ground: player.on_ground,
             haste: player
                 .effects
@@ -364,9 +363,23 @@ impl Game {
                 .max(player.effects.level("minecraft:conduit_power"))
                 .min(255) as u8,
             mining_fatigue: player.effects.level("minecraft:mining_fatigue").min(255) as u8,
+            ..MiningModifiers::default()
+        };
+        let efficiency =
+            enchanting::attribute_value(tool, enchanting::MAIN, "minecraft:mining_efficiency", 0.0)
+                as f32;
+        let submerged = if physics::in_water(&self.world, player.eye_position()) {
+            enchanting::attribute_value(
+                player.inventory.slot(5),
+                enchanting::HEAD,
+                "minecraft:submerged_mining_speed",
+                0.2,
+            ) as f32
+        } else {
+            1.0
         };
         let tool = (!tool.is_empty()).then(|| tool.item());
-        destroy_progress_per_tick(state.block(), tool, modifiers)
+        destroy_progress_with_attributes(state.block(), tool, modifiers, efficiency, submerged)
     }
 
     /// A player breaks a block: the block goes, and in survival the tool
@@ -455,10 +468,20 @@ impl Game {
                 .world
                 .game_rules()
                 .get_bool("minecraft:block_drops", true)
-                && enchantment_level(&tool, "minecraft:silk_touch") == 0
                 && let Some((min, max)) = ore_experience(state)
             {
-                let points = self.rng.between(min, max) as i32;
+                let points = self.rng.between(min, max) as f32;
+                let points = enchanting::modify(
+                    &tool,
+                    enchanting::MAIN,
+                    ValueKind::BlockExperience,
+                    points,
+                    EnchantContext {
+                        item: Some(tool.item()),
+                        ..EnchantContext::default()
+                    },
+                    Some(&mut self.rng),
+                ) as i32;
                 self.spawn_experience(block_centre(pos), points);
             }
         }
@@ -491,7 +514,7 @@ impl Game {
         self.wear_equipment(index, slot, cost, if off_hand { 48 } else { 47 });
     }
 
-    fn wear_equipment(&mut self, index: usize, slot: usize, cost: u16, break_event: u8) {
+    pub(super) fn wear_equipment(&mut self, index: usize, slot: usize, cost: u16, break_event: u8) {
         let tool = self.players[index].inventory.slot(slot).clone();
         let Some(max) = tool.integer_component(
             "minecraft:max_damage",
@@ -502,14 +525,7 @@ impl Game {
         if tool.has_unit_component("minecraft:unbreakable") {
             return;
         }
-        // Unbreaking spares each point with chance level / (level + 1).
-        let unbreaking = u32::from(enchantment_level(&tool, "minecraft:unbreaking"));
-        let mut amount = 0;
-        for _ in 0..cost {
-            if unbreaking == 0 || self.rng.below(unbreaking + 1) == 0 {
-                amount += 1;
-            }
-        }
+        let amount = enchanting::durability(&tool, cost, &mut self.rng);
         if amount == 0 {
             return;
         }
@@ -595,6 +611,10 @@ impl Game {
         for (pos, id) in self.world.due_ticks(Kind::Block) {
             let state = self.world.block(pos);
             if state.block().0 == id {
+                if state.block().name() == "minecraft:frosted_ice" {
+                    self.thaw_frost(pos, state);
+                    continue;
+                }
                 let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                 (self.rules.behaviour(state).scheduled_tick)(&mut level, pos, state);
                 let effects = level.effects;
@@ -666,6 +686,13 @@ impl Game {
                 self.hurt(index, DamageKind::Fall, damage);
             }
         }
+        let player = &self.players[index];
+        if player.on_ground
+            && crate::entity::mob::block_at(from) != crate::entity::mob::block_at(to)
+        {
+            let boots = player.inventory.slot(8).clone();
+            self.frost_walk(to, &boots);
+        }
     }
 
     /// Hurts a player, minding game mode and recent hits. Everyone near sees
@@ -706,30 +733,37 @@ impl Game {
         let helmet_slot = crate::inventory::ARMOUR.start;
         let helmet_hit = kind.damages_helmet() && !player.inventory.slot(helmet_slot).is_empty();
         let mut defence = [0.0; 2];
-        let mut protection = 0;
-        if kind.uses_armour() {
-            for slot in crate::inventory::ARMOUR {
-                let stack = player.inventory.slot(slot);
+        let mut protection = 0.0;
+        let context = EnchantContext {
+            damage: Some(kind.registry_name()),
+            ..EnchantContext::default()
+        };
+        for slot in crate::inventory::ARMOUR {
+            let stack = player.inventory.slot(slot);
+            let mask = enchanting::armour_mask(slot);
+            if enchanting::immune(stack, mask, context) {
+                return false;
+            }
+            if kind.uses_armour() {
                 let [points, toughness] = super::mobs::armour(stack, 12 - slot as i32);
                 defence[0] += points;
                 defence[1] += toughness;
-                protection += u16::from(enchantment_level(stack, "minecraft:protection"));
-                if kind.is_explosion() {
-                    protection +=
-                        2 * u16::from(enchantment_level(stack, "minecraft:blast_protection"));
-                }
-                if kind == DamageKind::Arrow {
-                    protection +=
-                        2 * u16::from(enchantment_level(stack, "minecraft:projectile_protection"));
-                }
             }
+            protection = enchanting::modify(
+                stack,
+                mask,
+                ValueKind::Protection,
+                protection,
+                context,
+                None,
+            );
         }
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
             let damage = vitals::after_armour(
                 if helmet_hit { hit * 0.75 } else { hit },
                 defence[0],
                 defence[1],
-            ) * (1.0 - f32::from(protection.min(20)) / 25.0)
+            ) * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
                 * resistance;
             if kind.bypasses_invulnerability() {
                 damage
@@ -797,6 +831,9 @@ impl Game {
             self.sync_player_effect_data(index);
         }
         self.players[index].sync_vitals();
+        if let Some((id, _)) = attack.cause {
+            self.player_thorns(index, id);
+        }
         if self.players[index].vitals.is_dead() {
             self.die(index, attack.cause.map(|(id, _)| id));
         }

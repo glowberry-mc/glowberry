@@ -265,6 +265,15 @@ impl Game {
         let old_air = player.air;
         let mut drown = false;
         if submerged && !player.effects.breathes_underwater() {
+            let oxygen = crate::enchantments::attribute_value(
+                player.inventory.slot(5),
+                crate::enchantments::HEAD,
+                "minecraft:oxygen_bonus",
+                0.0,
+            );
+            if oxygen > 0.0 && f64::from(self.rng.next_f32()) < oxygen / (oxygen + 1.0) {
+                return;
+            }
             player.air -= 1;
             if player.air <= -20 {
                 player.air = 0;

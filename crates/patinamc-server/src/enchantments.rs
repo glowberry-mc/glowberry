@@ -1,0 +1,303 @@
+//! Evaluates gameplay effects from the generated enchantment definitions.
+
+use patinamc_data::{
+    ItemId, StaticRegistry, SyncedRegistry,
+    enchantments::{Action, Condition, Operation, Target, ValueKind, definition},
+    tag,
+};
+use patinamc_protocol::item::{Component, ComponentType, Enchantment, ItemStack};
+use smallvec::SmallVec;
+
+use crate::rng::Rng;
+
+pub const MAIN: u8 = 1;
+pub const OFF: u8 = 2;
+pub const FEET: u8 = 4;
+pub const HEAD: u8 = 32;
+pub const ANY: u8 = u8::MAX;
+
+pub fn list(stack: &ItemStack, stored: bool) -> &[Enchantment] {
+    let name = if stored {
+        "minecraft:stored_enchantments"
+    } else {
+        "minecraft:enchantments"
+    };
+    let kind = ComponentType::from_name(name).expect("enchantment component");
+    match stack.patch().and_then(|patch| patch.get(kind).flatten()) {
+        Some(Component::Enchantments(list)) => list,
+        _ => &[],
+    }
+}
+
+pub fn effects(
+    stack: &ItemStack,
+    slot: u8,
+) -> impl Iterator<Item = (u8, &'static patinamc_data::enchantments::Effect)> + '_ {
+    list(stack, false)
+        .iter()
+        .filter_map(move |entry| {
+            let enchantment = definition(entry.id)?;
+            (enchantment.slots & slot != 0 && entry.level != 0)
+                .then_some((entry.level, enchantment.effects))
+        })
+        .flat_map(|(level, effects)| effects.iter().map(move |effect| (level, effect)))
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Context {
+    pub target: Option<&'static str>,
+    pub attacker: Option<&'static str>,
+    pub direct: Option<&'static str>,
+    pub damage: Option<&'static str>,
+    pub item: Option<ItemId>,
+}
+
+impl Context {
+    pub fn melee(target: &'static str) -> Self {
+        Self {
+            target: Some(target),
+            attacker: Some("minecraft:player"),
+            direct: Some("minecraft:player"),
+            damage: Some("minecraft:player_attack"),
+            item: None,
+        }
+    }
+
+    pub fn arrow(target: &'static str, attacker: Option<&'static str>) -> Self {
+        Self {
+            target: Some(target),
+            attacker,
+            direct: Some("minecraft:arrow"),
+            damage: Some("minecraft:arrow"),
+            item: None,
+        }
+    }
+
+    fn matches(self, condition: Condition, level: u8, rng: &mut Option<&mut Rng>) -> bool {
+        match condition {
+            Condition::Always => true,
+            Condition::Never => false,
+            Condition::Entity(target, set) => {
+                let name = match target {
+                    Target::Victim => self.target,
+                    Target::Attacker => self.attacker,
+                    Target::Direct => self.direct,
+                };
+                name.is_some_and(|name| {
+                    let id =
+                        StaticRegistry::get("minecraft:entity_type").and_then(|r| r.id_of(name));
+                    id.is_some_and(|id| set.contains("minecraft:entity_type", id, name))
+                })
+            }
+            Condition::Direct(wanted) => {
+                self.damage.is_some() && (self.direct == self.attacker) == wanted
+            }
+            Condition::DamageTags(checks) => self.damage.is_some_and(|name| {
+                let id = SyncedRegistry::get("minecraft:damage_type")
+                    .and_then(|registry| registry.id_of(name));
+                checks.iter().all(|(name, expected)| {
+                    id.zip(tag("minecraft:damage_type", name))
+                        .is_some_and(|(id, tag)| tag.binary_search(&id).is_ok())
+                        == *expected
+                })
+            }),
+            Condition::Tool(set) => self.item.is_some_and(|item| set.contains_item(item)),
+            Condition::All(conditions) => conditions
+                .iter()
+                .all(|&condition| self.matches(condition, level, rng)),
+            Condition::Not(condition) => !self.matches(*condition, level, rng),
+            Condition::Chance(chance) => rng
+                .as_mut()
+                .is_some_and(|rng| rng.next_f32() < chance.value(level)),
+        }
+    }
+}
+
+pub fn modify(
+    stack: &ItemStack,
+    slot: u8,
+    kind: ValueKind,
+    mut value: f32,
+    context: Context,
+    mut rng: Option<&mut Rng>,
+) -> f32 {
+    for (level, effect) in effects(stack, slot) {
+        let Action::Value(component, operation, amount) = effect.action else {
+            continue;
+        };
+        if component != kind || !context.matches(effect.condition, level, &mut rng) {
+            continue;
+        }
+        let amount = amount.value(level);
+        match operation {
+            Operation::Add => value += amount,
+            Operation::Multiply => value *= amount,
+            Operation::Set => value = amount,
+            Operation::RemoveBinomial => {
+                if let Some(rng) = rng.as_mut() {
+                    value -= (0..value as u32)
+                        .filter(|_| rng.next_f32() < amount)
+                        .count() as f32;
+                }
+            }
+        }
+    }
+    value
+}
+
+pub fn durability(stack: &ItemStack, amount: u16, rng: &mut Rng) -> i32 {
+    modify(
+        stack,
+        ANY,
+        ValueKind::ItemDamage,
+        f32::from(amount),
+        Context {
+            item: Some(stack.item()),
+            ..Context::default()
+        },
+        Some(rng),
+    ) as i32
+}
+
+pub fn enabled(stack: &ItemStack, slot: u8, flag: Action) -> bool {
+    effects(stack, slot).any(|(_, effect)| {
+        matches!(
+            (flag, effect.action),
+            (Action::Binding, Action::Binding) | (Action::Vanishing, Action::Vanishing)
+        )
+    })
+}
+
+pub fn supports_value(stack: &ItemStack, slot: u8, kind: ValueKind) -> bool {
+    effects(stack, slot).any(
+        |(_, effect)| matches!(effect.action, Action::Value(component, ..) if component == kind),
+    )
+}
+
+pub fn immune(stack: &ItemStack, slot: u8, context: Context) -> bool {
+    effects(stack, slot).any(|(level, effect)| {
+        matches!(effect.action, Action::DamageImmunity)
+            && context.matches(effect.condition, level, &mut None)
+    })
+}
+
+pub fn attributes(
+    stack: &ItemStack,
+    slot: u8,
+    attribute: &str,
+) -> SmallVec<[(&'static str, u8, f64); 2]> {
+    effects(stack, slot)
+        .filter_map(|(level, effect)| {
+            let Action::Attribute(name, id, operation, amount) = effect.action else {
+                return None;
+            };
+            (name == attribute).then(|| (id, operation, f64::from(amount.value(level))))
+        })
+        .collect()
+}
+
+pub fn attribute_value(stack: &ItemStack, slot: u8, attribute: &str, base: f64) -> f64 {
+    let modifiers = attributes(stack, slot, attribute);
+    let mut added = base;
+    for &(_, op, amount) in &modifiers {
+        if op == 0 {
+            added += amount;
+        }
+    }
+    let total = added
+        + modifiers
+            .iter()
+            .filter(|(_, op, _)| *op == 1)
+            .map(|(_, _, amount)| amount * added)
+            .sum::<f64>();
+    modifiers
+        .iter()
+        .filter(|(_, op, _)| *op == 2)
+        .fold(total, |value, (_, _, amount)| value * (1.0 + amount))
+}
+
+pub fn burn_seconds(stack: &ItemStack, context: Context) -> f32 {
+    effects(stack, MAIN)
+        .filter_map(|(level, effect)| {
+            if let Action::Ignite(duration) = effect.action
+                && context.matches(effect.condition, level, &mut None)
+            {
+                return Some(duration.value(level));
+            }
+            None
+        })
+        .fold(0.0, f32::max)
+}
+
+pub fn projectile_fire_ticks(stack: &ItemStack) -> i16 {
+    effects(stack, MAIN)
+        .filter_map(|(level, effect)| {
+            if let Action::ProjectileIgnite(duration) = effect.action {
+                return Some((duration.value(level) * 20.0) as i16);
+            }
+            None
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+pub fn inflicted(
+    stack: &ItemStack,
+    context: Context,
+    rng: &mut Rng,
+) -> SmallVec<[crate::effects::Effect; 1]> {
+    effects(stack, MAIN)
+        .filter_map(|(level, effect)| {
+            let Action::Inflict(id, min, max, amplifier) = effect.action else {
+                return None;
+            };
+            if !context.matches(effect.condition, level, &mut Some(rng)) {
+                return None;
+            }
+            let min = min.value(level);
+            let seconds = min + rng.next_f32() * (max.value(level) - min);
+            Some(crate::effects::Effect::new(
+                crate::effects::EffectId::named(id)?,
+                (seconds * 20.0).round() as i32,
+                amplifier.value(level) as u8,
+                true,
+            ))
+        })
+        .collect()
+}
+
+pub fn retaliation(stack: &ItemStack, slot: u8, rng: &mut Rng) -> SmallVec<[(f32, u16); 1]> {
+    effects(stack, slot)
+        .filter_map(|(level, effect)| {
+            let Action::Retaliate(min, max, cost) = effect.action else {
+                return None;
+            };
+            if !Context::default().matches(effect.condition, level, &mut Some(rng)) {
+                return None;
+            }
+            let min = min.value(level);
+            let damage = min + rng.next_f32() * (max.value(level) - min);
+            Some((damage, cost.value(level) as u16))
+        })
+        .collect()
+}
+
+pub fn frost_radius(stack: &ItemStack) -> f32 {
+    effects(stack, FEET)
+        .filter_map(|(level, effect)| match effect.action {
+            Action::Frost(radius) => Some(radius.value(level)),
+            _ => None,
+        })
+        .fold(0.0, f32::max)
+}
+
+pub fn damage_tag(name: &str, tag_name: &str) -> bool {
+    SyncedRegistry::get("minecraft:damage_type")
+        .and_then(|registry| registry.id_of(name))
+        .zip(tag("minecraft:damage_type", tag_name))
+        .is_some_and(|(id, entries)| entries.binary_search(&id).is_ok())
+}
+
+pub fn armour_mask(slot: usize) -> u8 {
+    1 << (10 - slot)
+}

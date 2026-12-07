@@ -214,12 +214,8 @@ impl Mob {
         ) else {
             return false;
         };
-        let unbreaking = u32::from(crate::loot::enchantment_level(
-            &helmet,
-            "minecraft:unbreaking",
-        ));
         if helmet.has_unit_component("minecraft:unbreakable")
-            || (unbreaking != 0 && rng.below(unbreaking + 1) != 0)
+            || crate::enchantments::durability(&helmet, 1, rng) == 0
         {
             return false;
         }

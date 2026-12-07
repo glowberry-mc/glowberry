@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::{Game, Player, items::position_sync, ray::Ray};
 use crate::{
+    enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
         ARROWS, Entities, Slot,
         arrow::{self, Arrow, FLIGHT, Pickup},
@@ -20,7 +21,6 @@ use crate::{
         physics,
         projectile::{self, ProjectileType, length_squared},
     },
-    loot::enchantment_level,
     vitals::DamageKind,
     world::chunk::{ChunkPos, MIN_Y},
 };
@@ -79,11 +79,7 @@ impl Game {
                 arrow.critical = shot.critical;
                 arrow.pickup = shot.pickup;
                 arrow.set_stack(shot.ammunition);
-                arrow.fire = if enchantment_level(&shot.weapon, "minecraft:flame") > 0 {
-                    2000
-                } else {
-                    0
-                };
+                arrow.fire = enchanting::projectile_fire_ticks(&shot.weapon);
                 arrow.weapon = shot.weapon;
                 self.entities.add_arrow(arrow);
             }
@@ -347,10 +343,23 @@ impl Game {
         target: Target,
         owner: Option<(i32, [f64; 3], Aabb, bool)>,
     ) -> bool {
-        let target_id = match target {
-            Target::Player(index) => self.players[index].entity_id,
-            Target::Mob(slot) => self.entities.mob(slot).id,
+        let (target_id, target_type) = match target {
+            Target::Player(index) => (self.players[index].entity_id, "minecraft:player"),
+            Target::Mob(slot) => {
+                let mob = self.entities.mob(slot);
+                (mob.id, mob.type_id.name())
+            }
         };
+        let attacker = owner.and_then(|(id, _, _, player)| {
+            if player {
+                return Some("minecraft:player");
+            }
+            self.entities
+                .by_id(id)
+                .filter(|&slot| Entities::is_mob(slot))
+                .map(|slot| self.entities.mob(slot).type_id.name())
+        });
+        let context = EnchantContext::arrow(target_type, attacker);
         let arrow = self.entities.arrow_mut(slot);
         let piercing = arrow.pierce as i8 > 0;
         if piercing {
@@ -363,7 +372,14 @@ impl Game {
         }
         let id = arrow.id;
         let [x, _, z] = arrow.velocity;
-        let punch = f64::from(enchantment_level(&arrow.weapon, "minecraft:punch")) * 0.6;
+        let punch = f64::from(enchanting::modify(
+            &arrow.weapon,
+            enchanting::MAIN,
+            patinamc_data::enchantments::ValueKind::Knockback,
+            0.0,
+            context,
+            None,
+        )) * 0.6;
         let horizontal = x.hypot(z);
         let push = if punch > 0.0 && horizontal >= 1.0e-5 {
             [x / horizontal * punch, 0.1, z / horizontal * punch]
@@ -378,7 +394,7 @@ impl Game {
             direction: Some([x, z]),
             push,
         };
-        let damage = arrow.damage(&mut self.rng);
+        let damage = arrow.damage(context, &mut self.rng);
         let burning = arrow.fire > 0;
         let landed = match target {
             Target::Player(index) => {

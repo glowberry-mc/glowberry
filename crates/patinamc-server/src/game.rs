@@ -61,6 +61,7 @@ mod buckets;
 #[path = "commands/mod.rs"]
 mod commands;
 mod effects;
+mod enchantment_effects;
 mod entity_chunks;
 mod explosion;
 mod falling_blocks;
@@ -238,6 +239,7 @@ struct Player {
     attack_item: patinamc_data::ItemId,
     draw: Option<bows::Draw>,
     sent_hands: [ItemStack; 2],
+    sent_enchantment_attributes: [f32; 4],
     last_tick_position: [f64; 3],
     known_movement: [f64; 3],
     projectile_fire: i16,
@@ -695,6 +697,7 @@ impl Game {
             attack_item: patinamc_data::ItemId(0),
             draw: None,
             sent_hands: [ItemStack::EMPTY; 2],
+            sent_enchantment_attributes: [0.0, 0.2, 0.0, 0.0],
             last_tick_position: position,
             known_movement: [0.0; 3],
             projectile_fire,

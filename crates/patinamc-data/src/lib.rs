@@ -16,7 +16,9 @@ pub use block_data::{
     FluidId, FluidState, ItemData, ItemId, MeleeData, ShapeId, SoundEventId, SoundGroup,
     SoundGroupId, ToolBlocks, ToolData, ToolRule,
 };
-pub use mining::{MiningModifiers, destroy_progress_per_tick, mining_time_ticks};
+pub use mining::{
+    MiningModifiers, destroy_progress_per_tick, destroy_progress_with_attributes, mining_time_ticks,
+};
 pub use properties::{ParseBlockStateError, Property, PropertyValue, property};
 
 /// A block state's global id, as used in the global palette and on the wire.
@@ -103,6 +105,7 @@ pub struct Tag {
     pub ids: &'static [u32],
 }
 
+pub mod enchantments;
 pub mod food;
 
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));

@@ -14,6 +14,8 @@ use serde_json::Value;
 
 #[path = "build/block_data.rs"]
 mod block_data;
+#[path = "build/enchantments.rs"]
+mod enchantments;
 #[path = "build/food.rs"]
 mod food;
 #[path = "build/loot.rs"]
@@ -68,6 +70,13 @@ fn main() {
         &blocks,
         &static_registries,
         &block_tags,
+    );
+    enchantments::generate(
+        &out_dir,
+        &data_root,
+        &data_dir.join("reports/minecraft/components/item"),
+        &static_registries,
+        &ids["minecraft:enchantment"],
     );
     food::generate(
         &out_dir,

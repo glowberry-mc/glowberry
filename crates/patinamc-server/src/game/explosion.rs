@@ -23,7 +23,7 @@ use crate::{
         mob::{Mob, block_at},
         stacks_merge,
     },
-    loot::{self, Breaking, enchantment_level},
+    loot::{self, Breaking},
     vitals::DamageKind,
     world::chunk::{HEIGHT, MIN_Y},
 };
@@ -221,15 +221,18 @@ impl Game {
                     if mob.death_ticks >= 20 {
                         continue;
                     }
-                    let levels = mob
-                        .equipped()
-                        .filter(|(slot, _, _)| (2..=5).contains(slot))
-                        .map(|(_, _, stack)| {
-                            enchantment_level(&stack, "minecraft:blast_protection") as u32
-                        })
-                        .sum::<u32>();
                     let resistance = mob.attribute("minecraft:explosion_knockback_resistance", 0.0)
-                        + f64::from(levels) * 0.15;
+                        + mob
+                            .equipped()
+                            .map(|(slot, _, stack)| {
+                                crate::enchantments::attribute_value(
+                                    &stack,
+                                    1 << slot,
+                                    "minecraft:explosion_knockback_resistance",
+                                    0.0,
+                                )
+                            })
+                            .sum::<f64>();
                     let impact = blast.impact(
                         &self.world,
                         pos,
@@ -263,21 +266,23 @@ impl Game {
             {
                 continue;
             }
-            let levels = crate::inventory::ARMOUR
+            let resistance = crate::inventory::ARMOUR
                 .map(|slot| {
-                    u32::from(enchantment_level(
+                    crate::enchantments::attribute_value(
                         player.inventory.slot(slot),
-                        "minecraft:blast_protection",
-                    ))
+                        crate::enchantments::armour_mask(slot),
+                        "minecraft:explosion_knockback_resistance",
+                        0.0,
+                    )
                 })
-                .sum::<u32>();
+                .sum::<f64>();
             let eye_height = player.actor().eye_position()[1] - player.position[1];
             let impact = blast.impact(
                 &self.world,
                 player.position,
                 eye_height,
                 player.hitbox(),
-                f64::from(levels) * 0.15,
+                resistance,
             );
             if player.game_mode != GameMode::Creative || !player.flying {
                 *impulse = Some(impact.impulse);

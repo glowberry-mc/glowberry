@@ -132,15 +132,17 @@ impl Arrow {
         self.has_been_shot = true;
     }
 
-    pub fn damage(&self, rng: &mut crate::rng::Rng) -> f32 {
+    pub fn damage(&self, context: crate::enchantments::Context, rng: &mut crate::rng::Rng) -> f32 {
         let power = length_squared(self.velocity).sqrt() as f32;
-        let enchantment = crate::loot::enchantment_level(&self.weapon, "minecraft:power");
-        let bonus = if enchantment == 0 {
-            0.0
-        } else {
-            f64::from(enchantment) * 0.5 + 0.5
-        };
-        let base = (f64::from(power) * (self.base_damage + bonus)).ceil() as i32;
+        let damage = crate::enchantments::modify(
+            &self.weapon,
+            crate::enchantments::MAIN,
+            patinamc_data::enchantments::ValueKind::Damage,
+            self.base_damage as f32,
+            context,
+            None,
+        );
+        let base = (f64::from(power) * f64::from(damage)).ceil() as i32;
         let base = base.max(0);
         if self.critical {
             base.saturating_add(rng.below(base as u32 / 2 + 2) as i32) as f32

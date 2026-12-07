@@ -1,6 +1,8 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
 mod breeding;
+use crate::enchantments::{self as enchanting, Context as EnchantContext};
+use patinamc_data::enchantments::ValueKind;
 pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
 mod ranged;
@@ -301,27 +303,34 @@ impl Game {
             && player.effects.level("minecraft:blindness") == 0
             && player.vitals.fall_distance > 0.0
             && !physics::in_water(&self.world, player.position);
-        let sharpness = loot::enchantment_level(weapon, "minecraft:sharpness");
-        let enchanted = if sharpness == 0 {
-            0.0
-        } else {
-            (0.5 + f32::from(sharpness) * 0.5) * charge
-        };
-        let damage = scaled_damage(damage, charge, critical) + enchanted;
+        let context = EnchantContext::melee(self.entities.mob(slot).type_id.name());
+        let enchanted = enchanting::modify(
+            weapon,
+            enchanting::MAIN,
+            ValueKind::Damage,
+            damage,
+            context,
+            None,
+        ) - damage;
+        let damage = scaled_damage(damage, charge, critical) + enchanted * charge;
         let looting = loot::enchantment_level(weapon, "minecraft:looting");
-        let flame = loot::enchantment_level(weapon, "minecraft:fire_aspect");
-        let knockback = f64::from(loot::enchantment_level(weapon, "minecraft:knockback")) * 0.5
+        let flame = (enchanting::burn_seconds(weapon, context) * 20.0) as i16;
+        let knockback = f64::from(enchanting::modify(
+            weapon,
+            enchanting::MAIN,
+            ValueKind::Knockback,
+            0.0,
+            context,
+            None,
+        )) * 0.5
             + if full && player.sprinting { 0.5 } else { 0.0 };
+        let weapon = weapon.clone();
         let (attacker, pos, yaw) = (player.entity_id, player.position, player.yaw);
         player.last_attack = Some(self.ticks);
         if damage <= 0.0 {
             return;
         }
 
-        let previous_fire = self.entities.mob(slot).fire;
-        if flame != 0 {
-            self.entities.mob_mut(slot).fire = previous_fire.max(i16::from(flame) * 80);
-        }
         if self.damage_mob(
             slot,
             damage,
@@ -330,6 +339,12 @@ impl Game {
             looting,
             false,
         ) {
+            if flame > 0 {
+                self.entities.mob_mut(slot).ignite(flame);
+            }
+            for effect in enchanting::inflicted(&weapon, context, &mut self.rng) {
+                self.add_effect(super::effects::Living::Mob(slot), effect);
+            }
             if knockback > 0.0 {
                 let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
                 self.entities
@@ -358,7 +373,6 @@ impl Game {
             self.players[index].vitals.add_exhaustion(0.1);
             self.damage_held_item(index, false, u16::from(base.durability));
         } else {
-            self.entities.mob_mut(slot).fire = previous_fire;
             self.entity_sound_from("minecraft:entity.player.attack.nodamage", pos, 1.0, 1.0, 7);
         }
     }
@@ -367,7 +381,7 @@ impl Game {
         &mut self,
         slot: Slot,
         amount: f32,
-        source: &str,
+        source: &'static str,
         attacker: Option<(i32, [f64; 3])>,
         looting: u8,
         bypass: bool,
@@ -386,7 +400,7 @@ impl Game {
         &mut self,
         slot: Slot,
         amount: f32,
-        source: &str,
+        source: &'static str,
         attack: HitSource,
         looting: u8,
         bypass: bool,
@@ -407,45 +421,64 @@ impl Game {
             source,
             "minecraft:falling_anvil" | "minecraft:falling_stalactite" | "minecraft:falling_block"
         );
+        let context = EnchantContext {
+            damage: Some(source),
+            ..EnchantContext::default()
+        };
         let mut defence = [0.0; 2];
-        let mut protection = 0;
-        if arrow
-            || explosion
-            || falling
-            || source == "minecraft:player_attack" && mob.ty.hostile.is_some()
-        {
-            let armour_points = mob
+        let mut protection = 0.0;
+        let uses_armour = !enchanting::damage_tag(source, "minecraft:bypasses_armor");
+        if uses_armour {
+            let natural = mob
                 .ty
                 .hostile
                 .as_ref()
                 .map_or(0.0, |hostile| hostile.armour);
-            defence[0] = mob.attribute("minecraft:armor", f64::from(armour_points)) as f32;
+            defence[0] = mob.attribute("minecraft:armor", f64::from(natural)) as f32;
             defence[1] = mob.attribute("minecraft:armor_toughness", 0.0) as f32;
-            for (slot, _, equipment) in mob.equipped() {
-                if (2..=5).contains(&slot) {
-                    let [points, toughness] = armour(&equipment, i32::from(slot) + 2);
-                    defence[0] += points;
-                    defence[1] += toughness;
-                    let special = if arrow {
-                        Some("minecraft:projectile_protection")
-                    } else if explosion {
-                        Some("minecraft:blast_protection")
-                    } else {
-                        None
-                    };
-                    if special.is_some() || falling {
-                        protection +=
-                            u16::from(loot::enchantment_level(&equipment, "minecraft:protection"));
-                    }
-                    if let Some(special) = special {
-                        protection += 2 * u16::from(loot::enchantment_level(&equipment, special));
-                    }
-                }
-            }
         }
+        for (slot, _, equipment) in mob.equipped() {
+            let mask = 1 << slot;
+            if enchanting::immune(&equipment, mask, context) {
+                return false;
+            }
+            if uses_armour && (2..=5).contains(&slot) {
+                let [points, toughness] = armour(&equipment, i32::from(slot) + 2);
+                defence[0] += points;
+                defence[1] += toughness;
+            }
+            protection = enchanting::modify(
+                &equipment,
+                mask,
+                ValueKind::Protection,
+                protection,
+                context,
+                None,
+            );
+        }
+        let armour_effectiveness = if player_attack {
+            attack
+                .cause
+                .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
+                .map_or(1.0, |attacker| {
+                    enchanting::modify(
+                        attacker.inventory.main_hand(),
+                        enchanting::MAIN,
+                        ValueKind::ArmourEffectiveness,
+                        1.0,
+                        context,
+                        None,
+                    )
+                })
+        } else {
+            1.0
+        };
         let mitigate = |damage| {
-            crate::vitals::after_armour(damage, defence[0], defence[1])
-                * (1.0 - f32::from(protection.min(20)) / 25.0)
+            crate::vitals::after_armour(
+                damage,
+                defence[0] * armour_effectiveness.max(0.0),
+                defence[1],
+            ) * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
                 * resistance
         };
         let amount = if falling && !mob.equipment("head").is_empty() {
@@ -453,16 +486,19 @@ impl Game {
         } else {
             amount
         };
-        let damage = if arrow { amount } else { mitigate(amount) };
-        let Some(hurt) =
-            mob.hurt_mitigated(
-                damage,
-                bypass,
-                |hit| if arrow { mitigate(hit) } else { hit },
-            )
-        else {
+        let Some(hurt) = mob.hurt_mitigated(amount, bypass, mitigate) else {
             return false;
         };
+        let mut thorns = SmallVec::<[f32; 4]>::new();
+        if player_attack {
+            for (slot, _, stack) in mob.equipped() {
+                thorns.extend(
+                    enchanting::retaliation(&stack, 1 << slot, &mut self.rng)
+                        .into_iter()
+                        .map(|(damage, _)| damage),
+                );
+            }
+        }
         let (id, pos) = (mob.id, mob.pos);
         if player_attack {
             mob.player_damage_ticks = 100;
@@ -550,6 +586,15 @@ impl Game {
                 if points > 0 {
                     self.spawn_experience(pos, points);
                 }
+            }
+        }
+        if let Some(index) = attack.cause.and_then(|(attacker, _)| {
+            self.players
+                .iter()
+                .position(|player| player.entity_id == attacker)
+        }) {
+            for damage in thorns {
+                self.hurt(index, crate::vitals::DamageKind::Thorns, damage);
             }
         }
         true

@@ -29,6 +29,7 @@ pub enum DamageKind {
     Drown,
     Magic,
     Wither,
+    Thorns,
     /// `/kill`.
     GenericKill,
 }
@@ -51,6 +52,7 @@ impl DamageKind {
             DamageKind::Drown => "minecraft:drown",
             DamageKind::Magic => "minecraft:magic",
             DamageKind::Wither => "minecraft:wither",
+            DamageKind::Thorns => "minecraft:thorns",
             DamageKind::GenericKill => "minecraft:generic_kill",
         }
     }
@@ -61,9 +63,7 @@ impl DamageKind {
 
     /// Vanilla's `bypasses_armor` tag lists none of these.
     pub fn uses_armour(self) -> bool {
-        matches!(self, Self::MobAttack | Self::Arrow)
-            || self.is_explosion()
-            || self.damages_helmet()
+        !crate::enchantments::damage_tag(self.registry_name(), "minecraft:bypasses_armor")
     }
 
     pub fn damages_helmet(self) -> bool {
@@ -218,6 +218,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::Drown => "death.attack.drown",
         DamageKind::Magic => "death.attack.magic",
         DamageKind::Wither => "death.attack.wither",
+        DamageKind::Thorns => "death.attack.thorns",
     }
 }
 
