@@ -246,3 +246,175 @@ shared the machine.
 | ---: | ---: | ---: | ---: | ---: |
 | 42 | 62.45 | 62.38 | 19.5 | 19.5 |
 | -7201781277196754223 | 78.27 | 82.00 | 20.1 | 20.1 |
+
+### Sweep findings
+
+The seed 2024 cave traces located the first large differences in giant
+dripstone. Its wind turns through half a revolution, and a cone continues
+past pointed dripstone and other obstacles outside its replaceable rock
+tag. The changed caves also change where later clusters and clay pools can
+grow. A cluster's pool can replace an ore or lava at its centre, but keeps
+existing spikes. The badlands material probe found a surface depth below
+zero that truncates to zero, allowing the terracotta bands to reach y 40.
+
+In seed 1, a marked water source flows sideways into deep lava. A shallow
+lava block can guide the slope search even though the spread stops there.
+At `(128,32,116)`, underwater magma marks the seagrass above it for a shape
+update. The shape pass leaves water and queues a later bubble column check.
+
+The sweep also found wildflowers above sand laid by a later chunk and a
+small dripleaf that grew through a vine. The wildflowers use the usual
+vegetation support rules. The top half of a small dripleaf can replace dry
+vegetation and snow, and still requires a source to grow into water.
+
+Sulphur pools test their placement predicate along the cavity boundary.
+An existing spike can survive on the boundary by causing the whole pool
+to reject that site. A spike inside the cavity can be overwritten. The
+largest sample also exposed missing sulphur spring templates. At
+`(-2070,70,-42)` vanilla's spring clears grass before tree decoration,
+changing the positions of leaf litter and the random draws for the
+remaining trees. Replaying the spring restores the cave, forest and
+both light channels. Run `cargo xtask datagen` in an existing checkout
+to extract the spring templates.
+
+In the second sweep, sand and gravel disks also left firefly bushes
+unsupported. Vanilla removes them during post-processing. A marked,
+waterlogged dripstone tip at `(-746,16,573)` lost its merged shape when
+the other tip was missing. PatinaMC now refreshes that shape too.
+
+In the jungle sample, a tree refreshes short grass over sand even when
+the changed neighbour is beside it. That changes what the grass patch
+can place afterward. A gravel vein in the second sweep also reached one
+block too far. Vanilla rounds the sum of the quantised sine and its
+offset at single precision, before scaling the vein's radius.
+
+On seed 1, the saved block queues lack 1,033 vanilla entries across 96
+chunks. They consist of 738 gravel checks, 274 sand checks, 20 bubble
+column ticks and one water tick. The fluid queue contents match but
+appear in a different order in 27 chunks. Another 11 chunks have
+different entries, mostly vanilla water ticks with no delay and extra
+PatinaMC lava ticks with a 30-tick delay.
+
+Sample 14 of the initial sweep has 2,093 differing block light values in
+the ordered probe's save. Repeating it while waiting for vanilla's
+lighting queue to drain gave 0 light differences.
+
+The fresh sweep found a cave vine whose tip lava removes during
+post-processing at `(3021,-24,-570)`. Vanilla turns the body above it into
+a new tip. The original save has age 22 and a replay with the same
+decoration order has age 19. PatinaMC still leaves the body there.
+Matching the exact tip state will also need the post-processing random
+draw, which the decoration replay currently cannot reproduce.
+
+The fresh cave-vine sample also had 189 block light differences. A
+second comparison after draining vanilla's lighting queue matched
+every light value and still had the one vine difference.
+
+### Sweep results
+
+Both servers used the same decoration order, with structures disabled.
+Each radius 4 sample compares 7,962,624 block states. Before and after
+are exact counts from the per-seed reports. The first sweep compares
+`eb42c42` with the completed fixes. The second sweep's before column
+includes the initial dripstone, terrain and fluid fixes. The fresh
+sweep uses the completed fixes on eight new seeds and centres.
+
+Tick columns count chunks with differing saved lists. Light columns
+count positions. The paired runs and fixed samples reuse the saved
+vanilla worlds and their recorded decoration order.
+
+#### 20-sample sweep with seed 20261207
+
+| Sample | Seed | Centre | Before | After | Block ticks | Fluid ticks | Sky light | Block light |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5136735609204658477 | 5,-122 | 0 | 0 | 41 | 12 | 0 | 0 |
+| 2 | 8459770011048550429 | -7,-205 | 0 | 0 | 26 | 6 | 0 | 0 |
+| 3 | 7274293669673171288 | 246,56 | 0 | 0 | 68 | 18 | 0 | 0 |
+| 4 | 5722095566782869092 | 146,-114 | 2,643 | 0 | 6 | 4 | 0 | 0 |
+| 5 | 7675212023487097302 | -151,-217 | 0 | 0 | 79 | 13 | 0 | 0 |
+| 6 | -899801043023712062 | 79,21 | 0 | 0 | 43 | 20 | 0 | 0 |
+| 7 | -6626750405251596659 | 173,-247 | 0 | 0 | 80 | 16 | 0 | 0 |
+| 8 | 1845725692440299763 | -90,19 | 0 | 0 | 26 | 25 | 0 | 0 |
+| 9 | 2677846237122676386 | 214,21 | 2 | 0 | 81 | 8 | 0 | 0 |
+| 10 | 1201781167150176053 | 30,11 | 4 | 0 | 80 | 19 | 0 | 0 |
+| 11 | 6051635884924165403 | 61,-244 | 0 | 0 | 74 | 15 | 0 | 0 |
+| 12 | -6709133430328610652 | -25,-148 | 2 | 0 | 80 | 4 | 0 | 0 |
+| 13 | 2636787720504278915 | -57,-230 | 0 | 0 | 21 | 6 | 0 | 17 |
+| 14 | 7117509049474453987 | -177,218 | 0 | 0 | 49 | 20 | 0 | 2,093 |
+| 15 | 7181842022571026002 | -161,-106 | 0 | 0 | 58 | 19 | 0 | 0 |
+| 16 | 2695209999015427895 | 167,140 | 0 | 0 | 27 | 18 | 0 | 0 |
+| 17 | -5323093434815840632 | -199,-143 | 776 | 0 | 47 | 18 | 0 | 0 |
+| 18 | -9164259602969795329 | 23,24 | 0 | 0 | 48 | 34 | 0 | 0 |
+| 19 | -8831974165288365638 | -129,-2 | 19,528 | 0 | 59 | 11 | 0 | 0 |
+| 20 | -952243041088404322 | 235,-129 | 0 | 0 | 28 | 13 | 0 | 139 |
+
+Total block states different across these samples fell from 22,955 to 0.
+
+#### Second 10-sample sweep with seed 20261208
+
+| Sample | Seed | Centre | Before | After | Block ticks | Fluid ticks | Sky light | Block light |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2424586158403615125 | 36,-233 | 577 | 0 | 40 | 21 | 0 | 0 |
+| 2 | 8360657771074158227 | -119,-59 | 0 | 0 | 16 | 3 | 0 | 0 |
+| 3 | 6173689256370173275 | -79,191 | 0 | 0 | 28 | 17 | 0 | 0 |
+| 4 | 2314275150852386757 | 16,175 | 0 | 0 | 48 | 17 | 0 | 0 |
+| 5 | -2316048493000774172 | -151,-189 | 0 | 0 | 45 | 19 | 0 | 0 |
+| 6 | -1238280361053788438 | -121,40 | 0 | 0 | 7 | 0 | 0 | 0 |
+| 7 | -8958342739856269270 | 192,141 | 1 | 0 | 78 | 3 | 0 | 0 |
+| 8 | 8722443341294713810 | 120,-202 | 0 | 0 | 78 | 9 | 0 | 0 |
+| 9 | -4988003878259849947 | -8,143 | 0 | 0 | 24 | 21 | 0 | 0 |
+| 10 | 1464958221658498276 | -45,31 | 22 | 0 | 74 | 28 | 0 | 13 |
+
+Total block states different across these samples fell from 600 to 0.
+
+#### Fresh sweep with seed 20261209
+
+| Sample | Seed | Centre | Block states | Block ticks | Fluid ticks | Sky light | Block light |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | -4638422148632272208 | 135,-156 | 0 | 26 | 26 | 0 | 0 |
+| 2 | -6580385909225615862 | 184,-35 | 1 | 23 | 16 | 0 | 189 |
+| 3 | -1746345163302762520 | -226,101 | 0 | 27 | 10 | 0 | 0 |
+| 4 | 5962083058495314189 | 246,-255 | 0 | 30 | 16 | 0 | 0 |
+| 5 | -248082921822887375 | 71,-165 | 0 | 2 | 0 | 0 | 0 |
+| 6 | -8794008118116905867 | 3,-113 | 0 | 79 | 4 | 0 | 0 |
+| 7 | 7469891484244114776 | -202,-141 | 0 | 80 | 13 | 0 | 0 |
+| 8 | -8103331162466114782 | 209,-27 | 0 | 32 | 1 | 0 | 39 |
+
+#### Fixed radius 8 samples
+
+| Seed | Centre | Block states | Block ticks | Fluid ticks | Sky light | Block light |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 42 | 0,0 | 0 | 269 | 62 | 0 | 0 |
+| 4 | 0,-112 | 0 | 50 | 18 | 0 | 0 |
+| 7 | -23,33 | 0 | 122 | 32 | 0 | 0 |
+| 12345 | 0,0 | 0 | 145 | 44 | 0 | 0 |
+| 12345 | 39,-50 | 0 | 141 | 25 | 0 | 0 |
+| -7698004251479945323 | 0,0 | 0 | 169 | 67 | 0 | 0 |
+| -7698004251479945323 | -42,6 | 0 | 183 | 62 | 0 | 5 |
+| -7201781277196754223 | 0,0 | 0 | 234 | 15 | 0 | 0 |
+| -7201781277196754223 | -45,177 | 0 | 91 | 20 | 0 | 0 |
+| 1 | 0,0 | 0 | 96 | 38 | 0 | 0 |
+| 2024 | 40,-25 | 0 | 107 | 32 | 0 | 0 |
+
+Both initial problem samples have zero differing block states and light
+values. The initial seed 1 comparison had 4 block-state and 268 block
+light differences. Seed 2024 had 5,341 block-state and 815 block light
+differences.
+
+### Generation cost
+
+The ticket-based benchmark alternated `eb42c42` and the completed fixes
+on fresh 11 by 11 chunk worlds with the default structure settings.
+Each row shows the median CPU time and peak RSS across paired runs.
+
+| Seed | Workers | Pairs | CPU ms per chunk before | CPU ms per chunk after | Peak RSS before (MiB) | Peak RSS after (MiB) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 42 | 1 | 5 | 67.36 | 69.73 | 18.9 | 18.8 |
+| 2024 | 1 | 5 | 67.33 | 64.92 | 17.9 | 18.1 |
+| 42 | 2 | 3 | 52.62 | 58.08 | 19.7 | 19.5 |
+| 2024 | 2 | 3 | 70.53 | 69.32 | 18.7 | 18.8 |
+| 42 | 2, pinned | 5 | 38.63 | 36.66 | 19.4 | 19.6 |
+
+Seed 42's CPU results varied with load on the shared host. Its two-worker
+median cost rose in the unpinned run and fell in the pinned run. Peak RSS
+medians moved by at most 0.2 MiB.
