@@ -62,6 +62,8 @@ pub enum Request {
     },
     /// A worldgen job finished.
     Generated(Done),
+    /// A corridor reaches into an already finished or unborrowed chunk.
+    FindCaveSpider(Vec<[i32; 3]>, Option<[i32; 3]>, Sender<bool>),
     /// Save any replies still in the inbox, then flush the queued writes.
     Shutdown {
         inbox: Receiver<Loaded>,
@@ -123,6 +125,7 @@ impl Io {
                     generation,
                     pending: HashMap::new(),
                     placed_rooms: HashMap::new(),
+                    cave_spawners: HashMap::new(),
                     order: VecDeque::new(),
                     loaded: loaded_tx,
                 };
@@ -139,7 +142,7 @@ impl Io {
     pub fn send(&self, request: Request) {
         debug_assert!(!matches!(
             request,
-            Request::Generated(_) | Request::Shutdown { .. }
+            Request::Generated(_) | Request::FindCaveSpider(..) | Request::Shutdown { .. }
         ));
         if self.requests.send(request).is_err() {
             error!("the chunk IO thread has stopped; a request was lost");
@@ -178,8 +181,10 @@ struct Worker {
     entities: EntityStorage,
     generation: Generation,
     pending: HashMap<ChunkPos, Pending>,
-    /// Update a stronghold start once the chunk with its room is on disk.
+    /// Update a start once the chunk with its chest or spawner is on disk.
     placed_rooms: HashMap<ChunkPos, Vec<ChunkPos>>,
+    /// Spawners whose chunks are still waiting to be written.
+    cave_spawners: HashMap<ChunkPos, Vec<[i32; 3]>>,
     /// Pending writes, oldest first.
     order: VecDeque<ChunkPos>,
     loaded: Sender<Loaded>,
@@ -279,6 +284,9 @@ impl Worker {
                 }
             }
             Request::Generated(done) => self.generated(done),
+            Request::FindCaveSpider(spots, claim, reply) => {
+                self.find_cave_spider(spots, claim, reply)
+            }
             Request::Shutdown { .. } => unreachable!("handled by run"),
         }
     }
@@ -287,14 +295,48 @@ impl Worker {
         if let Done::Decorated {
             centre, decoration, ..
         } = &mut done
-            && !decoration.strongholds.is_empty()
         {
-            self.placed_rooms
-                .insert(*centre, std::mem::take(&mut decoration.strongholds));
+            if !decoration.room_starts.is_empty() {
+                self.placed_rooms
+                    .insert(*centre, std::mem::take(&mut decoration.room_starts));
+            }
+            if !decoration.cave_spawners.is_empty() {
+                self.cave_spawners
+                    .insert(*centre, std::mem::take(&mut decoration.cave_spawners));
+            }
         }
         if let Generation::Staged(pipeline) = &mut self.generation {
             pipeline.done(done);
         }
+    }
+
+    fn find_cave_spider(
+        &mut self,
+        spots: Vec<[i32; 3]>,
+        claim: Option<[i32; 3]>,
+        reply: Sender<bool>,
+    ) {
+        let mut chunks = SavedRoomChunks::new(&mut self.storage);
+        let found = spots.into_iter().any(|at| {
+            let pos = storage::spawner_chunk(at);
+            self.cave_spawners
+                .get(&pos)
+                .is_some_and(|spawners| spawners.contains(&at))
+                || if let Some((chunk, _, _)) = self.pending.get(&pos) {
+                    storage::cave_spider_spawner(chunk, at)
+                } else {
+                    chunks
+                        .get(pos)
+                        .is_some_and(|data| storage::saved_cave_spider_spawner(data, at))
+                }
+        });
+        if !found && let Some(at) = claim {
+            self.cave_spawners
+                .entry(storage::spawner_chunk(at))
+                .or_default()
+                .push(at);
+        }
+        let _ = reply.send(found);
     }
 
     fn queue_write(&mut self, pos: ChunkPos, chunk: Box<Chunk>, time: i64, stage: Option<Stage>) {
@@ -342,6 +384,9 @@ impl Worker {
         while self.is_generating() {
             match requests.recv() {
                 Ok(Request::Generated(done)) => self.generated(done),
+                Ok(Request::FindCaveSpider(spots, claim, reply)) => {
+                    self.find_cave_spider(spots, claim, reply)
+                }
                 Ok(_) => {}
                 Err(_) => break,
             }
@@ -365,9 +410,7 @@ impl Worker {
         }
         let mut result = read(&mut self.storage, &self.pending, pos);
         if let Ok(Some(chunk)) = &mut result {
-            storage::finish_generated_hold(chunk, |room, root| {
-                saved_room(&mut self.storage, room, root)
-            });
+            storage::finish_generated_rooms(chunk, saved_rooms(&mut self.storage));
         }
         if let Generation::Staged(pipeline) = &mut self.generation {
             let stored = match result {
@@ -429,20 +472,23 @@ impl Worker {
             Some(stage) => storage::save_generating(pos, &chunk, stage, time),
         };
         // The game thread may have loaded the start before a distant room finished.
-        storage::finish_saved_hold(&mut data, |room, root| {
-            saved_room(&mut self.storage, room, root)
-        });
+        storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage));
         let result = data
             .to_bytes()
             .and_then(|bytes| self.storage.write(pos.x, pos.z, &bytes));
         match result {
             Ok(()) => {
-                if let Some(roots) = self.placed_rooms.remove(&pos) {
+                if stage != Some(Stage::Terrain) {
+                    self.cave_spawners.remove(&pos);
+                }
+                if stage != Some(Stage::Terrain)
+                    && let Some(roots) = self.placed_rooms.remove(&pos)
+                {
                     for root in roots {
                         if root != pos
-                            && let Err(e) = self.refresh_hold(root)
+                            && let Err(e) = self.refresh_rooms(root)
                         {
-                            error!(x = root.x, z = root.z, "saving stronghold progress: {e}");
+                            error!(x = root.x, z = root.z, "saving structure progress: {e}");
                         }
                     }
                 }
@@ -457,7 +503,7 @@ impl Worker {
         }
     }
 
-    fn refresh_hold(&mut self, root: ChunkPos) -> patinamc_anvil::Result<()> {
+    fn refresh_rooms(&mut self, root: ChunkPos) -> patinamc_anvil::Result<()> {
         // A queued save will pick the flags up when it writes the start.
         if self.pending.contains_key(&root) {
             return Ok(());
@@ -466,22 +512,47 @@ impl Worker {
             return Ok(());
         };
         let mut data = ChunkData::from_bytes(&bytes)?;
-        if storage::finish_saved_hold(&mut data, |room, root| {
-            saved_room(&mut self.storage, room, root)
-        }) {
+        if storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage)) {
             self.storage.write(root.x, root.z, &data.to_bytes()?)?;
         }
         Ok(())
     }
 }
 
-fn saved_room(storage: &mut RegionStorage, room: ChunkPos, root: ChunkPos) -> bool {
-    storage
-        .read(room.x, room.z)
-        .ok()
-        .flatten()
-        .and_then(|bytes| ChunkData::from_bytes(&bytes).ok())
-        .is_some_and(|data| storage::holds_finished_room(&data, root))
+fn saved_rooms(storage: &mut RegionStorage) -> impl FnMut(storage::Room, ChunkPos) -> bool + '_ {
+    let mut chunks = SavedRoomChunks::new(storage);
+    move |room, root| {
+        chunks
+            .get(room.chunk())
+            .is_some_and(|data| storage::holds_finished_room(data, room, root))
+    }
+}
+
+struct SavedRoomChunks<'a> {
+    storage: &'a mut RegionStorage,
+    cached: Option<(ChunkPos, Option<ChunkData>)>,
+}
+
+impl<'a> SavedRoomChunks<'a> {
+    fn new(storage: &'a mut RegionStorage) -> Self {
+        Self {
+            storage,
+            cached: None,
+        }
+    }
+
+    fn get(&mut self, pos: ChunkPos) -> Option<&ChunkData> {
+        if self.cached.as_ref().is_none_or(|(chunk, _)| *chunk != pos) {
+            let data = self
+                .storage
+                .read(pos.x, pos.z)
+                .ok()
+                .flatten()
+                .and_then(|bytes| ChunkData::from_bytes(&bytes).ok());
+            self.cached = Some((pos, data));
+        }
+        self.cached.as_ref().and_then(|(_, data)| data.as_ref())
+    }
 }
 
 /// How often the IO thread wakes while generating with nothing to do.
@@ -571,6 +642,19 @@ mod tests {
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
 
     #[test]
+    fn a_corridor_reserves_only_one_spawner_across_chunks() {
+        let world = TestWorld::new();
+        let (mut worker, _, _) = world.worker();
+        let near = [15, 14, 30];
+        let far = [32, 14, 30];
+        let (reply, result) = channel();
+        worker.find_cave_spider(vec![far], Some(near), reply.clone());
+        assert!(!result.recv().unwrap());
+        worker.find_cave_spider(vec![near], Some(far), reply);
+        assert!(result.recv().unwrap());
+    }
+
+    #[test]
     fn a_distant_portal_room_updates_its_saved_stronghold() {
         const HOLD: &str = "minecraft:stronghold";
         let world = TestWorld::new();
@@ -640,6 +724,7 @@ mod tests {
                 generation: Generation::Staged(Box::new(Pipeline::new(pool))),
                 pending: HashMap::new(),
                 placed_rooms: HashMap::new(),
+                cave_spawners: HashMap::new(),
                 order: VecDeque::new(),
                 loaded,
             };
@@ -804,7 +889,12 @@ mod tests {
         flush(&mut worker);
         let full = disk_chunk(&mut worker.storage, ORIGIN);
         assert_eq!(&*full.status, "minecraft:full");
-        assert_eq!(full.extra.compound("structures"), Some(&structures));
+        assert_eq!(
+            full.extra
+                .compound("structures")
+                .and_then(|saved| saved.compound("starts")),
+            structures.compound("starts"),
+        );
     }
 
     #[test]

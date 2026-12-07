@@ -18,6 +18,7 @@ use crate::{
 pub mod built;
 pub mod igloo;
 pub mod jigsaw;
+pub mod mineshaft;
 pub mod ocean_ruin;
 pub mod pyramid;
 pub mod ruined_portal;
@@ -91,6 +92,7 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
         PieceKind::Stronghold(layout) => {
             stronghold::place(layout, world, random, clip, piece.bounds)
         }
+        PieceKind::Mineshaft(layout) => mineshaft::place(layout, world, random, clip, piece.bounds),
     }
 }
 
@@ -199,6 +201,7 @@ pub fn begin(
             return jigsaw::begin(terrain, random, corner, seed, settings, allows);
         }
         Kind::Stronghold => return stronghold::begin(terrain, corner, seed, allows),
+        Kind::Mineshaft { mesa } => mineshaft::begin(terrain, random, corner, mesa),
         Kind::Unsupported => return None,
     };
     allows(begun.reference).then_some(begun)

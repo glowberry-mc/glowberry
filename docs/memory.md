@@ -386,6 +386,9 @@ and size of a built piece. A jigsaw piece also keeps its junctions.
 Strongholds keep 128 candidate centres and seeds per world, with one
 cached chunk per candidate once generation approaches it and searches for
 a preferred biome. Rooms use the same bounded start cache as jigsaw pieces.
+Mineshafts keep their corridor flags in the start's piece records. Chunk IO
+tracks a newly placed cave spider spawner until its chunk is saved, so a
+corridor spanning several chunks can place only one.
 
 Templates are baked into rodata by the crate's build script: positions as
 three bytes, a palette index, and the save data of the few blocks and

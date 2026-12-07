@@ -21,6 +21,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Ancient cities | yes | yes, with the city centre, walls and side rooms, weathering, sculk and seeded loot |
 | Trial chambers | yes | yes, with the spawner pools, vault configurations, copper weathering and seeded loot |
 | Strongholds | yes, in concentric rings | yes, including the library, prison and portal room, with its silverfish spawner and eyes |
+| Mineshafts, including badlands | yes | yes, with rails, timber supports, hanging chains, cave spider spawners and seeded chest minecarts |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -93,6 +94,10 @@ all the same, for checking them against vanilla.
   for preferred biomes, and no search runs until generation approaches it.
   A stronghold retries its layout until it has a portal room. Its rooms
   reinforce the ground, then build their walls and doorways during decoration.
+- **Mineshafts branch from a chamber.** Each corridor, crossing and stair is
+  laid out before the next branch. Pieces leave flooded borders and deep
+  dark alone. Platforms bear on logs or hang from chains, and each spider
+  corridor keeps track of the spawner it placed.
 
 ## Clean room
 
@@ -151,12 +156,10 @@ second.
   reaches, so none is saved: vanilla loads the mob without them. A
   drowned is made up as Normal difficulty would in a chunk nobody has
   lived in; only Hard could also let it pick up loot there.
-- A piece's saved record is brought up to date in the chunk its
-  structure starts in when that chunk is next to the one being
-  decorated. A small ruin two chunks from the middle of its cluster is
-  placed where vanilla places it, but its record keeps the height it
-  started with. Vanilla looks for a ruin's ground again in every chunk,
-  so nothing reads the stale height.
+- Ocean ruin records are updated by chunks within one chunk of the start.
+  A small ruin two chunks away settles at the right height during placement
+  and keeps its original height in the saved record. Vanilla looks for the
+  ruin's ground again in each decorated chunk.
 - A ruined portal in the Nether would turn to blackstone. Only the
   overworld's six kinds are built, and none of them does.
 - A portal's vines and leaves depend on what stood in its box when its

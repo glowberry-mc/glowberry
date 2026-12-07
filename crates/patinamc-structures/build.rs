@@ -184,6 +184,10 @@ fn kind(id: &str, json: &Value) -> String {
         "minecraft:jungle_temple" => "Kind::JungleTemple".into(),
         "minecraft:buried_treasure" => "Kind::BuriedTreasure".into(),
         "minecraft:stronghold" => "Kind::Stronghold".into(),
+        "minecraft:mineshaft" => format!(
+            "Kind::Mineshaft {{ mesa: {} }}",
+            json["mineshaft_type"] == "mesa"
+        ),
         "minecraft:shipwreck" => format!("Kind::Shipwreck {{ beached: {} }}", json["is_beached"]),
         "minecraft:ocean_ruin" => format!(
             "Kind::OceanRuin {{ warm: {}, large: {}, cluster: {} }}",
@@ -283,6 +287,7 @@ fn spread(json: &Value, sets: &[(String, Value)]) -> String {
         None => Some("Reduction::Default"),
         Some("legacy_type_1") => Some("Reduction::Regional"),
         Some("legacy_type_2") => Some("Reduction::Salted"),
+        Some("legacy_type_3") => Some("Reduction::ChunkSeed"),
         Some(_) => None,
     };
     let (true, Some(reduction)) = (json["type"] == "minecraft:random_spread", reduction) else {

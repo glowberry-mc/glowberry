@@ -13,7 +13,12 @@ use patinamc_nbt::{Compound, Tag};
 use crate::{
     World,
     definition::{Kind, PortalGround, STRUCTURES},
-    pieces::{self, jigsaw::JigsawPiece, stronghold::HoldPiece},
+    pieces::{
+        self,
+        jigsaw::JigsawPiece,
+        mineshaft::{MinePiece, SpawnerSpots},
+        stronghold::HoldPiece,
+    },
     template::{self, TemplateId},
     transform::{Mirror, Rotation},
 };
@@ -185,6 +190,7 @@ pub enum PieceKind {
     },
     Jigsaw(JigsawPiece),
     Stronghold(HoldPiece),
+    Mineshaft(MinePiece),
 }
 
 /// How a ruined portal has aged, as its start decided.
@@ -261,6 +267,7 @@ impl Piece {
         match &self.kind {
             PieceKind::Jigsaw(piece) => piece.nbt(tag),
             PieceKind::Stronghold(piece) => piece.nbt(tag),
+            PieceKind::Mineshaft(piece) => piece.nbt(tag),
             PieceKind::Igloo(placed) => placed.write(tag).with("id", "minecraft:iglu"),
             PieceKind::Shipwreck {
                 placed,
@@ -397,6 +404,7 @@ impl Piece {
                     },
                 }
             }
+            id if id.starts_with("minecraft:ms") => PieceKind::Mineshaft(MinePiece::read(id, tag)?),
             id => PieceKind::Stronghold(HoldPiece::read(id, tag)?),
         };
         Some(Self { bounds, kind })
@@ -432,6 +440,15 @@ impl Start {
             };
             let (flag, chunk) = room.pending_flag(piece.bounds)?;
             Some((index, flag, chunk))
+        })
+    }
+
+    pub fn pending_mineshaft_spawners(&self) -> impl Iterator<Item = (usize, SpawnerSpots)> {
+        self.pieces.iter().enumerate().filter_map(|(index, piece)| {
+            let PieceKind::Mineshaft(tunnel) = &piece.kind else {
+                return None;
+            };
+            Some((index, tunnel.pending_spawner(piece.bounds)?))
         })
     }
 

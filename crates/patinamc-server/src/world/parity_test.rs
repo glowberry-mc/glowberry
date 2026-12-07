@@ -188,7 +188,7 @@ fn decorated_terrain_matches_vanilla() {
         for (slot, near) in around(*pos).enumerate() {
             region[slot] = ours.get_mut(&near).unwrap().take();
         }
-        overworld.decorate(*pos, &mut region);
+        overworld.decorate(*pos, &mut region, &|_, _| false);
         for (slot, near) in around(*pos).enumerate() {
             *ours.get_mut(&near).unwrap() = region[slot].take();
         }

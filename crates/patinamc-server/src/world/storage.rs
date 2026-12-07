@@ -10,7 +10,7 @@ use patinamc_data::{BlockId, BlockState, SyncedRegistry, VERSION_NAME, WORLD_VER
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::packets::block::BlockPos;
 
-use crate::block_entity::LocalPos;
+use crate::block_entity::{BlockEntityData, LocalPos};
 
 use super::{
     chunk::{
@@ -171,65 +171,147 @@ fn pack_reference(x: i32, z: i32) -> i64 {
     i64::from(x as u32) | (i64::from(z as u32) << 32)
 }
 
-/// Marks chests and spawners whose rooms have already been decorated.
-/// A room's chunk can be decorated long after its start chunk was saved.
-fn finish_hold(
-    extra: &mut Compound,
-    mut decorated: impl FnMut(ChunkPos, ChunkPos) -> bool,
-) -> bool {
-    let Some(record) = extra
+/// A saved room flag can be recovered from its completed chunk or spawner.
+#[derive(Clone, Copy)]
+pub enum Room {
+    Stronghold(ChunkPos),
+    Mineshaft {
+        at: [i32; 3],
+        structure: &'static str,
+    },
+}
+
+impl Room {
+    pub fn chunk(self) -> ChunkPos {
+        match self {
+            Self::Stronghold(chunk) => chunk,
+            Self::Mineshaft { at, .. } => spawner_chunk(at),
+        }
+    }
+}
+
+pub fn spawner_chunk([x, _, z]: [i32; 3]) -> ChunkPos {
+    ChunkPos {
+        x: x >> 4,
+        z: z >> 4,
+    }
+}
+
+fn finish_rooms(extra: &mut Compound, mut completed: impl FnMut(Room, ChunkPos) -> bool) -> bool {
+    let Some(starts) = extra
         .compound_mut("structures")
         .and_then(|structures| structures.compound_mut("starts"))
-        .and_then(|starts| starts.compound_mut(STRONGHOLD))
     else {
         return false;
     };
-    let Some(start) = patinamc_structures::Start::from_nbt(record) else {
-        return false;
-    };
-    let Some(Tag::List(children)) = record.get_mut("Children") else {
-        return false;
-    };
-    let root = ChunkPos {
-        x: start.chunk.0,
-        z: start.chunk.1,
-    };
     let mut changed = false;
-    for (index, flag, (x, z)) in start.pending_stronghold_flags() {
-        if decorated(ChunkPos { x, z }, root)
-            && let Some(piece) = children.get_mut(index).and_then(Tag::as_compound_mut)
-        {
-            piece.insert(flag, true);
-            changed = true;
+    for id in [
+        STRONGHOLD,
+        "minecraft:mineshaft",
+        "minecraft:mineshaft_mesa",
+    ] {
+        let Some(record) = starts.compound_mut(id) else {
+            continue;
+        };
+        let Some(start) = patinamc_structures::Start::from_nbt(record) else {
+            continue;
+        };
+        let Some(Tag::List(children)) = record.get_mut("Children") else {
+            continue;
+        };
+        let root = ChunkPos {
+            x: start.chunk.0,
+            z: start.chunk.1,
+        };
+        let mut mark = |index: usize, key: &str| {
+            if let Some(piece) = children[index].as_compound_mut() {
+                piece.insert(key, true);
+                changed = true;
+            }
+        };
+        for (index, flag, (x, z)) in start.pending_stronghold_flags() {
+            if completed(Room::Stronghold(ChunkPos { x, z }), root) {
+                mark(index, flag);
+            }
+        }
+        for (index, spots) in start.pending_mineshaft_spawners() {
+            if spots
+                .positions()
+                .any(|at| completed(Room::Mineshaft { at, structure: id }, root))
+            {
+                mark(index, "hps");
+            }
         }
     }
     changed
 }
 
-pub fn finish_saved_hold(
+pub fn finish_saved_rooms(
     data: &mut ChunkData,
-    decorated: impl FnMut(ChunkPos, ChunkPos) -> bool,
+    completed: impl FnMut(Room, ChunkPos) -> bool,
 ) -> bool {
-    finish_hold(&mut data.extra, decorated)
+    finish_rooms(&mut data.extra, completed)
 }
 
-pub fn finish_generated_hold(chunk: &mut Chunk, decorated: impl FnMut(ChunkPos, ChunkPos) -> bool) {
+pub fn finish_generated_rooms(chunk: &mut Chunk, completed: impl FnMut(Room, ChunkPos) -> bool) {
     if let Some(saving) = &mut chunk.retained {
-        chunk.dirty |= finish_hold(&mut saving.extra, decorated);
+        chunk.dirty |= finish_rooms(&mut saving.extra, completed);
     }
 }
 
-pub fn holds_finished_room(chunk: &ChunkData, root: ChunkPos) -> bool {
+pub fn cave_spider_spawner(chunk: &Chunk, [x, y, z]: [i32; 3]) -> bool {
+    let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z)) else {
+        return false;
+    };
+    matches!(chunk.block_entity(pos).map(|entity| &entity.data),
+        Some(BlockEntityData::Unmodelled(nbt)) if spawns_cave_spiders(nbt))
+}
+
+pub fn spawns_cave_spiders(nbt: &Compound) -> bool {
+    nbt.str("id") == Some("minecraft:mob_spawner")
+        && nbt
+            .compound("SpawnData")
+            .and_then(|spawn| spawn.compound("entity"))
+            .and_then(|entity| entity.str("id"))
+            == Some("minecraft:cave_spider")
+}
+
+pub fn holds_finished_room(chunk: &ChunkData, room: Room, root: ChunkPos) -> bool {
+    let id = match room {
+        Room::Stronghold(_) => STRONGHOLD,
+        Room::Mineshaft { structure, .. } => structure,
+    };
     let start = pack_reference(root.x, root.z);
-    matches!(
+    if !matches!(
         Status::parse(&chunk.status),
         Ok(Status::Full | Status::Generating(Stage::Decorated))
-    ) && chunk
+    ) || !chunk
         .extra
         .compound("structures")
         .and_then(|structures| structures.compound("References"))
-        .and_then(|refs| refs.long_array(STRONGHOLD))
+        .and_then(|refs| refs.long_array(id))
         .is_some_and(|refs| refs.contains(&start))
+    {
+        return false;
+    }
+    match room {
+        Room::Stronghold(_) => true,
+        Room::Mineshaft { at, .. } => saved_cave_spider_spawner(chunk, at),
+    }
+}
+
+pub fn saved_cave_spider_spawner(chunk: &ChunkData, [x, y, z]: [i32; 3]) -> bool {
+    chunk
+        .extra
+        .compound_list("block_entities")
+        .is_some_and(|entities| {
+            entities.into_iter().any(|entity| {
+                entity.int("x") == Some(x)
+                    && entity.int("y") == Some(y)
+                    && entity.int("z") == Some(z)
+                    && spawns_cave_spiders(entity)
+            })
+        })
 }
 
 /// Records that the structure `id` starting in each of `starts` reaches

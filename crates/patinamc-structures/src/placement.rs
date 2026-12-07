@@ -127,7 +127,7 @@ impl Structures {
         let has_adapted = SETS.iter().filter(|set| enabled(set)).any(|set| {
             set.structures.iter().any(|&(structure, _)| {
                 let kind = STRUCTURES[usize::from(structure)].kind;
-                kind.is_placed() && matches!(kind, Kind::Jigsaw(_) | Kind::Stronghold)
+                kind.is_placed() && adjusts_terrain(kind)
             })
         });
         Self {
@@ -162,6 +162,9 @@ impl Structures {
             chunk.0.div_euclid(spread.spacing),
             chunk.1.div_euclid(spread.spacing),
         );
+        if spread.spacing == 1 {
+            return square;
+        }
         let mut random = CarverRandom::new(
             i64::from(square.0)
                 .wrapping_mul(341_873_128_712)
@@ -203,6 +206,11 @@ impl Structures {
                         .wrapping_add(10_387_320),
                 );
                 random.next_f32() < spread.frequency
+            }
+            Reduction::ChunkSeed => {
+                let mut random = CarverRandom::default();
+                random.chunk_seed(self.seed, chunk.0, chunk.1);
+                random.next_f64() < f64::from(spread.frequency)
             }
         };
         passes_frequency
@@ -360,10 +368,27 @@ impl Structures {
     /// places them: by step, then by registry order. These are the chunk's
     /// structure references.
     pub fn touching(&self, terrain: &impl Terrain, chunk: (i32, i32)) -> Vec<Arc<Start>> {
+        self.find_touching(terrain, chunk, false)
+    }
+
+    fn find_touching(
+        &self,
+        terrain: &impl Terrain,
+        chunk: (i32, i32),
+        adapted: bool,
+    ) -> Vec<Arc<Start>> {
         let column = Bounds::of_chunk(chunk);
         let mut starts = Vec::new();
         for &set_index in &self.sets {
             let set = &SETS[usize::from(set_index)];
+            if adapted
+                && !set
+                    .structures
+                    .iter()
+                    .any(|&(id, _)| adjusts_terrain(STRUCTURES[usize::from(id)].kind))
+            {
+                continue;
+            }
             let spread = set.spread.as_ref().expect("kept sets have one");
             let reach = if reaches_out(set) { REACH } else { 0 };
             // One possible start for each grid square in reach.
@@ -410,11 +435,15 @@ impl Structures {
         }
         let column = Bounds::of_chunk(chunk);
         let mut density = StructureDensity::default();
-        for start in self.touching(terrain, chunk) {
+        for start in self.find_touching(terrain, chunk, true) {
             start.add_density(column, &mut density);
         }
         Some(density)
     }
+}
+
+fn adjusts_terrain(kind: Kind) -> bool {
+    matches!(kind, Kind::Jigsaw(_) | Kind::Stronghold)
 }
 
 /// Whether any structure of a set can leave the chunk it starts in.

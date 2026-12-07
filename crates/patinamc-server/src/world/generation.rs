@@ -29,7 +29,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{self, AtomicBool},
-        mpsc::Sender,
+        mpsc::{Sender, channel},
     },
     thread::JoinHandle,
     time::Duration,
@@ -369,13 +369,20 @@ impl Overworld {
     }
 
     /// Decorates the middle chunk of `region`, laid out as [`Region`] is.
-    /// Returns which chunks it wrote to and which strongholds placed a chest or spawner.
-    pub fn decorate(&self, centre: ChunkPos, region: &mut [Option<Box<Chunk>>; 9]) -> Decoration {
+    /// Returns which chunks it wrote to and which starts placed a chest or spawner.
+    pub fn decorate(
+        &self,
+        centre: ChunkPos,
+        region: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration {
         let mut level = Region {
             centre,
             chunks: region,
             written: [false; 9],
-            strongholds: Vec::new(),
+            room_starts: Vec::new(),
+            cave_spawners: Vec::new(),
+            read_spawner,
             generator: &self.generator,
             seed: self.seed,
             random: self.level_randoms.of_chunk((centre.x, centre.z)),
@@ -397,7 +404,8 @@ impl Overworld {
             });
         Decoration {
             written: level.written,
-            strongholds: level.strongholds,
+            room_starts: level.room_starts,
+            cave_spawners: level.cave_spawners,
         }
     }
 }
@@ -420,7 +428,8 @@ pub enum Job {
 
 pub struct Decoration {
     pub written: [bool; 9],
-    pub strongholds: Vec<ChunkPos>,
+    pub room_starts: Vec<ChunkPos>,
+    pub cave_spawners: Vec<[i32; 3]>,
 }
 
 /// A finished job, sent back to the chunk IO thread.
@@ -641,7 +650,12 @@ fn work(overworld: &Overworld, jobs: &JobQueue, done: &Sender<Request>) {
                 Done::Terrain(pos, Box::new(chunk))
             }
             Job::Decorate(centre, mut region) => {
-                let decoration = overworld.decorate(centre, &mut region);
+                let decoration = overworld.decorate(centre, &mut region, &|spots, claim| {
+                    let (reply, found) = channel();
+                    done.send(Request::FindCaveSpider(spots, claim, reply))
+                        .is_ok()
+                        && found.recv().unwrap_or(false)
+                });
                 Done::Decorated {
                     centre,
                     region,
@@ -708,7 +722,9 @@ struct Region<'a> {
     centre: ChunkPos,
     chunks: &'a mut [Option<Box<Chunk>>; 9],
     written: [bool; 9],
-    strongholds: Vec<ChunkPos>,
+    room_starts: Vec<ChunkPos>,
+    cave_spawners: Vec<[i32; 3]>,
+    read_spawner: &'a dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     /// For the biome zoom.
     generator: &'a Generator,
     seed: i64,
@@ -770,8 +786,11 @@ impl Region<'_> {
         let mut placed = before.clone();
         placed.place(self, random, clip);
         if placed != before {
-            if placed.id() == "minecraft:stronghold" {
-                self.strongholds.push(ChunkPos {
+            if matches!(
+                placed.id(),
+                "minecraft:stronghold" | "minecraft:mineshaft" | "minecraft:mineshaft_mesa"
+            ) {
+                self.room_starts.push(ChunkPos {
                     x: start.chunk.0,
                     z: start.chunk.1,
                 });
@@ -783,6 +802,27 @@ impl Region<'_> {
                 self.written[slot] = true;
             }
         }
+    }
+
+    fn find_cave_spider(
+        &self,
+        spots: impl Iterator<Item = [i32; 3]>,
+        claim: Option<[i32; 3]>,
+    ) -> bool {
+        let mut outside = Vec::new();
+        for at in spots {
+            let local = self
+                .locate(at[0], at[2])
+                .and_then(|(slot, _, _)| self.chunks[slot].as_deref());
+            if let Some(chunk) = local {
+                if storage::cave_spider_spawner(chunk, at) {
+                    return true;
+                }
+            } else {
+                outside.push(at);
+            }
+        }
+        !outside.is_empty() && (self.read_spawner)(outside, claim)
     }
 
     fn schedule(&mut self, x: i32, y: i32, z: i32, kind: Kind, id: u16) {
@@ -803,6 +843,18 @@ impl patinamc_structures::World for Region<'_> {
 
     fn peaceful(&self) -> bool {
         self.peaceful
+    }
+
+    fn has_cave_spider_spawner(&self, spots: impl Iterator<Item = [i32; 3]>) -> bool {
+        self.find_cave_spider(spots, None)
+    }
+
+    fn claim_cave_spider_spawner(
+        &self,
+        at: [i32; 3],
+        spots: impl Iterator<Item = [i32; 3]>,
+    ) -> bool {
+        !self.find_cave_spider(spots, Some(at))
     }
 
     fn add_entity(&mut self, mut data: Compound) {
@@ -859,6 +911,9 @@ impl patinamc_structures::World for Region<'_> {
             && let Some(chunk) = &mut self.chunks[slot]
         {
             let nbt = with_metadata([x, y, z], id, data).with("keepPacked", 0i8);
+            if storage::spawns_cave_spiders(&nbt) {
+                self.cave_spawners.push([x, y, z]);
+            }
             chunk.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
             self.written[slot] = true;
         }

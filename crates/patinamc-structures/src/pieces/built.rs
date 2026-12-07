@@ -134,6 +134,7 @@ pub fn refresh_after_decoration(state: BlockState) -> bool {
         block::IRON_BARS,
         block::LADDER,
         block::OAK_FENCE,
+        block::DARK_OAK_FENCE,
         block::TORCH,
         block::WALL_TORCH,
     ]

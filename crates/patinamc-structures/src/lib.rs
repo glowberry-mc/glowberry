@@ -27,6 +27,18 @@ pub use start::{Bounds, Piece, PieceKind, Start};
     /// Whether the world is on peaceful difficulty, where a structure's
     /// hostile mobs never appear.
     fn peaceful(&self) -> bool;
+    /// Whether a corridor already placed its cave spider spawner in one of these spots.
+    fn has_cave_spider_spawner(&self, _spots: impl Iterator<Item = [i32; 3]>) -> bool {
+        false
+    }
+    /// Two outer chunks of one corridor can reach placement concurrently.
+    fn claim_cave_spider_spawner(
+        &self,
+        _at: [i32; 3],
+        _spots: impl Iterator<Item = [i32; 3]>,
+    ) -> bool {
+        true
+    }
 }
 
 /// Makes the random a level hands out while one chunk is decorated.

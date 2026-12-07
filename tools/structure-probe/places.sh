@@ -284,4 +284,15 @@ place trial_chambers_flat minecraft:trial_chambers 1 \
     'bedrock,deepslate*33,stone*93,dirt*2,grass_block' minecraft:plains
 place trial_chambers_wet minecraft:trial_chambers 8 \
     'bedrock,deepslate*26,water*19,stone*82,dirt*2,grass_block / 40..60 50..100 : bedrock,deepslate*4,bedrock*28,water*14,stone*81,dirt*2,grass_block' minecraft:plains
+place stronghold_flat minecraft:stronghold 1 'bedrock,stone*126,dirt*2,grass_block' minecraft:plains
+place stronghold_stepped minecraft:stronghold 2 \
+    'bedrock,stone*86 / 40..100 80..120 : bedrock,deepslate*70,water*23' minecraft:plains
+place stronghold_air minecraft:stronghold 3 bedrock minecraft:plains
+place stronghold_retry minecraft:stronghold 18 'bedrock,stone*126,dirt*2,grass_block' minecraft:plains
+place mine_flat minecraft:mineshaft 1 'bedrock,stone*126,dirt*2,grass_block' minecraft:plains
+place mine_surface minecraft:mineshaft 1 'bedrock,stone*86' minecraft:plains
+place mine_wet minecraft:mineshaft 1 \
+    'bedrock,stone*126 / 54..58 77..81 : bedrock,stone*73,air*13,stone*60 / 54..58 62..67 : bedrock,stone*50,air*36,stone*60 / 40..46 83..90 : bedrock,stone*65,water*25' minecraft:plains
+place mine_mesa minecraft:mineshaft_mesa 1 \
+    'bedrock,stone*155,dirt*3,grass_block / 54..58 77..81 : bedrock,stone*91,air*15,stone*63' minecraft:badlands
 wait

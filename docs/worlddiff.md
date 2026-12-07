@@ -72,8 +72,13 @@ spawned and compared; on peaceful neither server spawns them.
 Two strongholds on seed 42 were compared with `--exact-order --structures`.
 The start records, all 143 reference chunks and all 22 block entities in
 the two samples match. The stronghold at `(-25, -141)` matches all 31,595
-blocks inside its pieces. At `(107, 48)`, 34,484 of 34,485 match, with
-ordinary air where vanilla has cave air in one corridor.
+blocks inside its pieces. At `(107, 48)`, all 34,485 match once the
+intersecting mineshaft is also placed. That mineshaft starts in `(108, 46)`
+and matches all 20,946 block states, five block entities, five chest minecarts and
+110 reference chunks.
+The badlands mineshaft at `(-48, 179)` on seed `-7201781277196754223` matches
+its full start record, all 13,196 blocks, one block entity, three minecarts
+and 120 reference chunks.
 
 ## Generation order
 

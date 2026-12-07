@@ -42,6 +42,9 @@ pub enum Kind {
     },
     Jigsaw(crate::pieces::jigsaw::Settings),
     Stronghold,
+    Mineshaft {
+        mesa: bool,
+    },
     Unsupported,
 }
 
@@ -110,6 +113,7 @@ impl Kind {
                 | Kind::RuinedPortal { .. }
                 | Kind::Jigsaw(_)
                 | Kind::Stronghold
+                | Kind::Mineshaft { .. }
         )
     }
 }
@@ -159,6 +163,8 @@ pub enum Reduction {
     Regional,
     /// Seeded from the chunk and a fixed salt: buried treasure's.
     Salted,
+    /// A draw from the same seed a carver uses in that chunk.
+    ChunkSeed,
 }
 
 include!(concat!(env!("OUT_DIR"), "/sets.rs"));

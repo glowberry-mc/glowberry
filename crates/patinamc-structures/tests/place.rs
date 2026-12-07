@@ -47,7 +47,7 @@ struct Layered {
     ticks: BTreeSet<String>,
     biome: u16,
     seed: i64,
-    stronghold: bool,
+    flat_depth: bool,
     /// The level's own random for the chunk being placed.
     random: Xoroshiro,
 }
@@ -101,7 +101,7 @@ impl Layered {
             ticks: BTreeSet::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
             seed,
-            stronghold: false,
+            flat_depth: false,
             random: Xoroshiro::from_seed(0),
         }
     }
@@ -258,14 +258,14 @@ impl Terrain for Layered {
     }
 
     fn sea_level(&self) -> i32 {
-        if self.stronghold {
+        if self.flat_depth {
             -63
         } else {
         }
     }
 
     fn min_y(&self) -> i32 {
-        if self.stronghold { 0 } else { -64 }
+        if self.flat_depth { 0 } else { -64 }
     }
 
     fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
@@ -315,6 +315,9 @@ fn entity_summary(nbt: &Compound) -> String {
     let mob = match id {
         "minecraft:drowned" | "minecraft:zombie_nautilus" | "minecraft:chicken" => {
             mob_summary(nbt, true)
+        }
+        "minecraft:chest_minecart" => {
+            format!("{:?} {:?}", nbt.str("LootTable"), nbt.long("LootTableSeed"))
         }
         _ => String::new(),
     };
@@ -380,6 +383,7 @@ fn block_entity_summary(nbt: &Compound) -> (String, Compound) {
         "minecraft:trial_spawner" => &["normal_config", "ominous_config"],
         "minecraft:vault" => &["config"],
         "minecraft:decorated_pot" => &["sherds"],
+        "minecraft:mob_spawner" => &["SpawnData", "SpawnPotentials"],
         _ => &[],
     };
     let mut data = Compound::new();
@@ -424,8 +428,11 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         .count();
 
     let mut world = Layered::new(terrain, biome, seed);
-    // Strongholds use the probe's flat generator bounds to settle at depth.
-    world.stronghold = STRUCTURES[structure].kind == Kind::Stronghold;
+    // The probe's flat generator supplies the depth of built underground structures.
+    world.flat_depth = matches!(
+        STRUCTURES[structure].kind,
+        Kind::Stronghold | Kind::Mineshaft { .. }
+    );
     let level_randoms = LevelRandoms::new(seed);
     let mut start: Option<Start> = None;
     let mut wrong = Vec::new();
@@ -443,7 +450,10 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                 let tag = unhex(fields[1]);
                 let vanilla = Start::from_nbt(&tag).expect("a start this crate builds");
                 let kind = STRUCTURES[structure].kind;
-                if matches!(kind, Kind::Jigsaw(_) | Kind::Stronghold) {
+                if matches!(
+                    kind,
+                    Kind::Jigsaw(_) | Kind::Stronghold | Kind::Mineshaft { .. }
+                ) {
                     let mut random = CarverRandom::default();
                     random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);
                     let ours =

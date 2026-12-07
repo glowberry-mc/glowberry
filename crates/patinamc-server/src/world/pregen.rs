@@ -128,14 +128,27 @@ fn generate_in_order(
                 Box::new(chunk)
             }))
         });
-        generator.decorate(centre, &mut region);
+        generator.decorate(centre, &mut region, &|spots, _| {
+            spots.into_iter().any(|at| {
+                terrain
+                    .get(&storage::spawner_chunk(at))
+                    .is_some_and(|chunk| storage::cave_spider_spawner(chunk, at))
+            })
+        });
         terrain.extend(around(centre, 1).zip(region.into_iter().flatten()));
     }
     for pos in finished.clone() {
         let mut chunk = terrain
             .remove(&pos)
             .expect("the decoration order covers the sample");
-        storage::finish_generated_hold(&mut chunk, |room, _| order.contains(&room));
+        storage::finish_generated_rooms(&mut chunk, |room, _| match room {
+            storage::Room::Stronghold(pos) => order.contains(&pos),
+            storage::Room::Mineshaft { at, .. } => terrain
+                .get(&room.chunk())
+                .map(Box::as_ref)
+                .or_else(|| world.chunks.get(&room.chunk()))
+                .is_some_and(|chunk| storage::cave_spider_spawner(chunk, at)),
+        });
         if let Some(ticks) = &mut chunk.ticks {
             ticks.activate(world.time);
         }
