@@ -70,7 +70,14 @@ pub enum Request {
 }
 
 pub enum Loaded {
-    Chunk(ChunkPos, Box<Chunk>, Result<Option<Box<EntityRead>>, ()>),
+    Chunk {
+        pos: ChunkPos,
+        chunk: Box<Chunk>,
+        entities: Result<Option<Box<EntityRead>>, ()>,
+        /// Its terrain and features are complete. The game settles light
+        /// and adds any original mobs before saving it at full status.
+        promote: bool,
+    },
     /// The chunk is on disk but can't be used. It must not be overwritten.
     Failed(ChunkPos),
     /// Allows the game to ask again if the chunk comes back into view.
@@ -207,10 +214,15 @@ impl Worker {
             if let Request::Shutdown { inbox, time } = request {
                 self.stop_generating(&requests);
                 for loaded in inbox.try_iter() {
-                    if let Loaded::Chunk(pos, mut chunk, _) = loaded
+                    if let Loaded::Chunk {
+                        pos,
+                        mut chunk,
+                        promote,
+                        ..
+                    } = loaded
                         && chunk.needs_saving()
                     {
-                        self.queue_write(pos, chunk, time, None);
+                        self.queue_write(pos, chunk, time, promote.then_some(Stage::Decorated));
                     }
                 }
                 break;
@@ -293,8 +305,13 @@ impl Worker {
             if self.pending.remove(&pos).is_some() {
                 self.order.retain(|&queued| queued != pos);
             }
-            storage::finish_generating(&mut chunk);
-            let loaded = self.with_entities(pos, chunk);
+            chunk.dirty = true;
+            let loaded = Loaded::Chunk {
+                pos,
+                chunk,
+                entities: self.entities.load(pos),
+                promote: true,
+            };
             let _ = self.loaded.send(loaded);
         }
         for (pos, chunk, stage) in partials {
@@ -369,7 +386,12 @@ impl Worker {
     }
 
     fn with_entities(&mut self, pos: ChunkPos, chunk: Box<Chunk>) -> Loaded {
-        Loaded::Chunk(pos, chunk, self.entities.load(pos))
+        Loaded::Chunk {
+            pos,
+            chunk,
+            entities: self.entities.load(pos),
+            promote: false,
+        }
     }
 
     fn write_next(&mut self) {
@@ -553,9 +575,15 @@ mod tests {
         let world = TestWorld::new();
         let (mut worker, requests, inbox) = world.worker();
         generate(&mut worker, &requests, ORIGIN);
-        let Loaded::Chunk(ORIGIN, mut chunk, _) = inbox.try_recv().unwrap() else {
+        let Loaded::Chunk {
+            pos: ORIGIN,
+            mut chunk,
+            ..
+        } = inbox.try_recv().unwrap()
+        else {
             panic!("the first chunk should be finished");
         };
+        storage::finish_generating(&mut chunk);
         chunk.set_block(0, 200, 0, block::GLASS);
         flush(&mut worker);
 
@@ -608,12 +636,12 @@ mod tests {
         assert!(!worker.is_generating());
         assert!(matches!(
             inbox.try_recv().unwrap(),
-            Loaded::Chunk(ORIGIN, _, _)
+            Loaded::Chunk { pos: ORIGIN, .. }
         ));
     }
 
     #[test]
-    fn shutdown_saves_completed_chunks_still_in_the_inbox() {
+    fn shutdown_leaves_unpromoted_chunks_ready_to_populate() {
         let world = TestWorld::new();
         let (mut worker, requests, inbox) = world.worker();
         generate(&mut worker, &requests, ORIGIN);
@@ -622,9 +650,9 @@ mod tests {
         sender.send(Request::Shutdown { inbox, time: 20 }).unwrap();
         worker.run(shutdown);
         let mut storage = world.storage();
-        let full = disk_chunk(&mut storage, ORIGIN);
-        assert_eq!(&*full.status, "minecraft:full");
-        assert_eq!(full.last_update, 20);
+        let ready = disk_chunk(&mut storage, ORIGIN);
+        assert_eq!(&*ready.status, "minecraft:features");
+        assert_eq!(ready.last_update, 20);
         let neighbour = disk_chunk(&mut storage, ChunkPos { x: -1, z: 0 });
         assert_eq!(&*neighbour.status, "minecraft:features");
     }
@@ -649,10 +677,16 @@ mod tests {
         write_chunk(&mut worker.storage, early);
 
         generate(&mut worker, &requests, ORIGIN);
-        let Loaded::Chunk(ORIGIN, chunk, _) = inbox.try_recv().unwrap() else {
+        let Loaded::Chunk {
+            pos: ORIGIN,
+            mut chunk,
+            ..
+        } = inbox.try_recv().unwrap()
+        else {
             panic!("the early chunk should advance to full");
         };
         assert_eq!(chunk.block(0, MIN_Y, 0), block::BEDROCK);
+        storage::finish_generating(&mut chunk);
         worker.handle(Request::Save {
             pos: ORIGIN,
             chunk,

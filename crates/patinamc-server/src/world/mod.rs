@@ -13,7 +13,8 @@
 //! A new world writes `data/minecraft/world_gen_settings.dat` as vanilla
 //! does, so vanilla carries on generating the same terrain beyond what
 //! PatinaMC has saved. Normal chunks are generated in stages (`pipeline.rs`):
-//! terrain with its surface, ore veins and carvers, then features. They have
+//! terrain with its surface, ore veins and carvers, then features. Lighting
+//! and population run when the game takes the finished terrain. Chunks have
 //! no structures yet, and finished chunks are saved as full, so they won't
 //! gain structures later.
 
@@ -29,6 +30,7 @@ pub mod palette;
 #[cfg(test)]
 mod parity_test;
 mod pipeline;
+mod population;
 pub mod pregen;
 pub(crate) mod scheduled;
 mod spawn;
@@ -136,6 +138,7 @@ pub struct World {
     failed: HashSet<ChunkPos>,
     io: Io,
     mobs: Arc<MobRegistry>,
+    overworld: Option<Arc<generation::Overworld>>,
     level: LevelData,
     /// Game time in ticks, as `level.dat` stores it.
     time: i64,
@@ -186,7 +189,11 @@ impl World {
             Ok(None) => create(dir, config)?,
             Err(e) => return Err(format!("reading level.dat in {}: {e}", dir.display())),
         };
-        let flat = matches!(terrain, Terrain::Flat(_));
+        let overworld = match &terrain {
+            Terrain::Normal(overworld) => Some(overworld.clone()),
+            Terrain::Flat(_) => None,
+        };
+        let flat = overworld.is_none();
         // Only a level.dat edited by hand lacks a spawn.
         let spawn = level.spawn().unwrap_or_else(|| Spawn {
             pos: match &terrain {
@@ -235,6 +242,7 @@ impl World {
                 mobs.clone(),
             ),
             mobs,
+            overworld,
             time: level.time(),
             next_tick_order: 0,
             ticking: HashSet::new(),
@@ -424,12 +432,18 @@ impl World {
         let start = Instant::now();
         let mut replies = self.io.loaded();
         loop {
+            let mut entity_chunks = smallvec::SmallVec::<[_; LIGHT_BATCH_SIZE]>::new();
             let mut count = 0;
             for loaded in replies.by_ref() {
                 let pos = match loaded {
-                    io::Loaded::Chunk(pos, mut chunk, entities) => {
-                        if let Some(entities) = entities.transpose() {
-                            self.entities_read.push((pos, entities));
+                    io::Loaded::Chunk {
+                        pos,
+                        mut chunk,
+                        entities,
+                        promote,
+                    } => {
+                        if promote || !matches!(entities, Ok(None)) {
+                            entity_chunks.push((pos, entities, promote));
                         }
                         if let Some(ticks) = &mut chunk.ticks {
                             ticks.activate(self.time);
@@ -469,10 +483,65 @@ impl World {
             }
             // The first pass also settles any edits from the previous tick.
             self.light.drain(&mut Loaded(&mut self.chunks));
+            for (pos, mut entities, promote) in entity_chunks {
+                if promote {
+                    if let Ok(read) = &mut entities {
+                        let chunk = self.chunks.get_mut(&pos).unwrap();
+                        let spawned = storage::has_spawned(chunk);
+                        let mut entries = storage::proto_entities(chunk, &self.mobs);
+                        if !spawned {
+                            entries.extend(self.generated_mobs(pos));
+                        }
+                        if !entries.is_empty() {
+                            if let Some(read) = read {
+                                read.entries.extend(entries);
+                            } else {
+                                *read = Some(Box::new(EntityRead {
+                                    entries,
+                                    extra: None,
+                                }));
+                            }
+                        }
+                    }
+                    storage::finish_generating(self.chunks.get_mut(&pos).unwrap());
+                }
+                if let Some(entities) = entities.transpose() {
+                    self.entities_read.push((pos, entities));
+                }
+            }
             if count < LIGHT_BATCH_SIZE || start.elapsed() >= LIGHT_BUDGET {
                 break;
             }
         }
+    }
+
+    fn generated_mobs(&self, pos: ChunkPos) -> Vec<crate::entity::saved::StoredEntity> {
+        let generator = &self.overworld.as_ref().expect("normal terrain").generator;
+        population::populate(
+            self.seed,
+            pos,
+            &self.chunks[&pos],
+            &self.mobs,
+            |[x, y, z]| {
+                let [x, y, z] = generator.biome_cell(x, y, z);
+                let y = y.clamp(MIN_Y >> 2, (MIN_Y + chunk::HEIGHT - 1) >> 2);
+                self.chunks
+                    .get(&ChunkPos {
+                        x: x >> 2,
+                        z: z >> 2,
+                    })
+                    .map_or_else(
+                        || generator.biome_at_quart(x, y, z),
+                        |chunk| {
+                            chunk.biome(
+                                (x & 3) as usize,
+                                (y - (MIN_Y >> 2)) as usize,
+                                (z & 3) as usize,
+                            )
+                        },
+                    )
+            },
+        )
     }
 
     /// Asks for a player's file on the IO thread. It arrives through

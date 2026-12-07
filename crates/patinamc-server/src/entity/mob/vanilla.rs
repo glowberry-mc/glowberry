@@ -140,6 +140,7 @@ static SHEEP: MobType = MobType {
         read_field: Some(read_sheep),
         write_fields: Some(write_sheep),
         interact: Some(shear),
+        generated: Some(generated_sheep),
         ..MobHooks::DEFAULT
     },
 };
@@ -188,6 +189,7 @@ static CHICKEN: MobType = MobType {
         read_field: Some(read_chicken),
         write_fields: Some(write_chicken),
         summoned: Some(summoned_chicken),
+        generated: Some(|mob, _, random| set_egg_timer(mob, 6000 + random.below(6000))),
         tick: Some(lay_egg),
         sound: Some(chicken_sound),
         ..MobHooks::DEFAULT
@@ -258,6 +260,26 @@ fn read_sheep(mob: &mut Mob, key: &str, value: &Tag) -> bool {
 fn write_sheep(mob: &Mob, nbt: &mut Compound) {
     nbt.insert("Color", (mob.state[0] & COLOUR) as i8);
     nbt.insert("Sheared", sheared(mob));
+}
+
+fn generated_sheep(mob: &mut Mob, biome: u16, random: &mut FeatureRandom) {
+    let climate = |name| {
+        tag("minecraft:worldgen/biome", name)
+            .is_some_and(|ids| ids.binary_search(&u32::from(biome)).is_ok())
+    };
+    let (common, uncommon) = if climate("minecraft:spawns_cold_variant_farm_animals") {
+        (15, [0, 7, 8, 12])
+    } else if climate("minecraft:spawns_warm_variant_farm_animals") {
+        (12, [0, 7, 8, 15])
+    } else {
+        (0, [15, 7, 8, 12])
+    };
+    mob.state[0] = match random.below(100) {
+        i @ 0..=14 => uncommon[(i / 5) as usize],
+        15..=17 => uncommon[3],
+        _ if random.below(500) == 0 => 6,
+        _ => common,
+    };
 }
 
 fn shear(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> {

@@ -207,6 +207,10 @@ installs live entities into their pools in file order. A sparse map keeps
 encoded NBT for dormant entities and tracks chunks with saved live entities
 that may have moved or despawned. Empty entity chunks allocate no per-chunk
 heap storage. Live entities with extra NBT share it with their save snapshot.
+Population reads baked biome spawn tables after lighting a newly generated
+normal chunk. The chunk's animal placements flow through the same install
+path as entity region reads. Worldgen workers hold no animal pools or spawn
+buffers, and the live mob layout is unchanged.
 
 Autosave and unload group live entities by their current chunk coordinates.
 An entity crossing out of loaded terrain stops ticking. The IO thread can

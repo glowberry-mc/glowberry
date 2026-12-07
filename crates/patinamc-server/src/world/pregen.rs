@@ -2,7 +2,7 @@
 
 use std::{fs, thread, time::Duration};
 
-use super::{ChunkPos, World};
+use super::{ChunkPos, World, entity_storage::EntityWrite};
 use crate::config::Config;
 
 pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), String> {
@@ -40,6 +40,25 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
     }
     while world.waiting_chunks() > 0 {
         world.tick();
+        // Offline pregeneration has no game thread simulation to install and
+        // save the newly promoted animals.
+        for (pos, read) in world.entity_reads() {
+            if let Ok(read) = read {
+                world.save_entities(
+                    pos,
+                    EntityWrite {
+                        entries: read
+                            .entries
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, entry)| (index as i32, entry))
+                            .collect(),
+                        extra: read.extra,
+                        append: false,
+                    },
+                );
+            }
+        }
         thread::sleep(Duration::from_millis(10));
     }
     let failed = world.failed.len();

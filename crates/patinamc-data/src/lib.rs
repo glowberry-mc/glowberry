@@ -6,6 +6,7 @@ pub mod loot;
 mod mining;
 mod properties;
 pub mod recipes;
+pub mod spawns;
 #[cfg(test)]
 mod tests;
 

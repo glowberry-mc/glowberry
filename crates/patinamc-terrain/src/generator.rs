@@ -352,6 +352,12 @@ impl Generator {
         biome::zoom(self.zoom_seed, x, y, z)
     }
 
+    /// Samples a quart cell when the chunk that owns its stored biome is absent.
+    pub fn biome_at_quart(&self, x: i32, y: i32, z: i32) -> u16 {
+        let climate = self.climate(x * 4, y * 4, z * 4);
+        self.biome_ids[self.biomes.biome_index(&climate, &mut None)]
+    }
+
     #[cfg(test)]
     fn generate_until(&self, chunk_x: i32, chunk_z: i32, stage: Stage) -> Chunk {
         self.build(chunk_x, chunk_z, stage, |_, _| {})

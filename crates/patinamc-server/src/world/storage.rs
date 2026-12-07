@@ -137,6 +137,40 @@ pub fn take_up(chunk: &mut Chunk) {
     }
 }
 
+/// Vanilla protochunks from the spawn stage already contain their animals.
+pub fn has_spawned(chunk: &Chunk) -> bool {
+    chunk
+        .retained
+        .as_ref()
+        .is_some_and(|retained| &*retained.status == "minecraft:spawn")
+}
+
+/// Transfers protochunk entities after a successful entity region read.
+pub fn proto_entities(
+    chunk: &mut Chunk,
+    mobs: &crate::entity::mob::MobRegistry,
+) -> Vec<crate::entity::saved::StoredEntity> {
+    let Some(retained) = &mut chunk.retained else {
+        return Vec::new();
+    };
+    let Some(tags) = retained.extra.list("entities") else {
+        return Vec::new();
+    };
+    let decoded = tags
+        .iter()
+        .map(|tag| crate::entity::saved::StoredEntity::read(tag.as_compound()?.clone(), mobs).ok())
+        .collect::<Option<Vec<_>>>();
+    if let Some(decoded) = decoded {
+        retained.extra.remove("entities");
+        decoded
+    } else {
+        tracing::warn!(
+            "could not transfer the protochunk's entities; leaving their NBT in the block region"
+        );
+        Vec::new()
+    }
+}
+
 /// Marks a chunk generation has finished, so it is saved as full.
 pub fn finish_generating(chunk: &mut Chunk) {
     if let Some(retained) = &mut chunk.retained {
@@ -150,7 +184,9 @@ pub fn finish_generating(chunk: &mut Chunk) {
 /// As [`save`], for a chunk part way through generation.
 pub fn save_generating(pos: ChunkPos, chunk: &Chunk, stage: Stage, time: i64) -> ChunkData {
     let mut data = save(pos, chunk, time);
-    data.status = stage_status(stage).into();
+    if !has_spawned(chunk) {
+        data.status = stage_status(stage).into();
+    }
     data.heightmaps
         .retain(|(name, _)| !HEIGHTMAPS.iter().any(|(known, _)| *known == &**name));
     for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {

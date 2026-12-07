@@ -166,7 +166,11 @@ metadata and shearing. Chickens also register egg laying and their descent
 settings.
 
 Registration gives the type a pool and makes it available to `/summon` and
-the entity chunk codec. Unknown entity ids and passenger trees stay encoded
+the entity chunk codec. New normal chunks select original animals from the
+biome's baked creature groups. The registry controls which of the selected
+types enter the simulation. A generated mob can initialise type-specific
+state through a hook, as sheep do for wool and chickens do for egg timers.
+Unknown entity ids and passenger trees stay encoded
 on disk. The future `Registrar` can expose the same registration call once
 mod entity ids are part of the baked data.
 

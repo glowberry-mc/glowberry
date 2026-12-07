@@ -5,6 +5,7 @@ mod vanilla;
 use std::sync::Arc;
 
 use patinamc_data::{Aabb, EntityTypeId, ItemId, StaticRegistry, SyncedRegistry, tag};
+use patinamc_features::random::FeatureRandom;
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::{
     item::ItemStack,
@@ -36,6 +37,12 @@ pub struct RegisteredMob {
     id: EntityTypeId,
     pub(super) pool: u8,
     definition: &'static MobType,
+}
+
+impl RegisteredMob {
+    pub fn dimensions(self) -> (f32, f32) {
+        (self.definition.width as f32, self.definition.height as f32)
+    }
 }
 
 impl MobRegistry {
@@ -157,6 +164,7 @@ pub struct MobHooks {
     pub read_field: Option<fn(&mut Mob, &str, &Tag) -> bool>,
     pub write_fields: Option<fn(&Mob, &mut Compound)>,
     pub summoned: Option<fn(&mut Mob, &Compound, &mut Rng)>,
+    pub generated: Option<fn(&mut Mob, u16, &mut FeatureRandom)>,
     /// Runs after age advances. Any drop is applied after movement and damage.
     pub tick: Option<TickHook>,
     pub interact: Option<InteractHook>,
@@ -170,6 +178,7 @@ impl MobHooks {
         read_field: None,
         write_fields: None,
         summoned: None,
+        generated: None,
         tick: None,
         interact: None,
         sound: None,
@@ -355,6 +364,32 @@ impl Mob {
             sound_ticks: 0,
             step_distance: 0.0,
         }
+    }
+
+    pub fn set_generated(&mut self, biome: u16, group_index: u8, random: &mut FeatureRandom) {
+        if let Some(appearance) = &self.ty.appearance
+            && let Some(rule) = patinamc_data::spawns::variants(appearance.registry)
+                .iter()
+                .filter(|rule| rule.matches(biome))
+                .max_by_key(|rule| rule.priority)
+        {
+            self.variant = rule.id;
+        }
+        if let Some(voice) = &self.ty.voice
+            && let Some(registry) = SyncedRegistry::get(voice.registry)
+            && !registry.entries.is_empty()
+        {
+            self.voice = random.below(registry.entries.len() as i32) as u8;
+        }
+        if group_index > 0 && random.next_f32() <= 0.05 {
+            self.age = -24_000;
+        }
+        self.follow_bonus = Some(random.next_gaussian() * 0.05);
+        if let Some(initialise) = self.ty.hooks.generated {
+            initialise(self, biome, random);
+        }
+        self.sync.angles =
+            [self.yaw, self.pitch, self.head_yaw].map(patinamc_protocol::packets::play::pack_angle);
     }
 
     pub fn bbox(&self) -> Aabb {
