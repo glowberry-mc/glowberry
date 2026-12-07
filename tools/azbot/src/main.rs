@@ -19,6 +19,8 @@
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
 //! With `--enchant` it checks enchanting, anvil repair, effects and mining speed.
+//! With `--redstone` it checks a lever circuit, a repeater clock, a sticky
+//! piston and TNT set off by a button.
 //! With `--recipe` it unlocks, places and crafts recipes from the recipe
 //! book; `--recipe-dump <file> <recipe folder>` writes the whole book for
 //! diffing.
@@ -38,6 +40,7 @@ mod enchant;
 mod gravity;
 mod plants;
 mod recipe;
+mod redstone;
 mod skeleton;
 mod zombie;
 
@@ -69,6 +72,7 @@ async fn main() -> AppExit {
             "--bucket" => state.bucket = true,
             "--plants" => state.plants = true,
             "--gravity" => state.gravity = true,
+            "--redstone" => state.redstone = true,
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
             "--path" => state.path = true,
@@ -110,6 +114,7 @@ pub struct State {
     bucket: bool,
     plants: bool,
     gravity: bool,
+    redstone: bool,
     mob: bool,
     breed: bool,
     path: bool,
@@ -191,6 +196,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.mob {
         return mob(bot, event).await;
+    }
+    if state.redstone {
+        return redstone::handle(bot, event).await;
     }
     if state.gravity {
         return gravity::handle(bot, event).await;
