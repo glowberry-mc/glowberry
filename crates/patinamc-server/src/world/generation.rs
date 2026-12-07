@@ -31,8 +31,9 @@ use std::{
     time::Duration,
 };
 
-use patinamc_data::{BlockId, BlockState, FluidId, block};
+use patinamc_data::{BlockId, BlockState, FluidId, block, property::Direction};
 use patinamc_features::{
+    block::supports_seagrass,
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
     random::FeatureRandom,
@@ -67,6 +68,7 @@ impl World {
         let rules = Arc::clone(&self.block_rules);
         let water_sources = self.water_source_conversion();
         let updates = self.chunks.get_mut(&at).unwrap().take_generation_updates();
+        let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
         let mut changes = Changes::default();
         for local in updates {
             let pos = local.world_pos(at);
@@ -94,20 +96,26 @@ impl World {
             }
             let level = BlockWorld::new(self, &rules, &mut changes);
             let mut state = before;
-            for direction in NEIGHBOUR_ORDER {
-                let neighbour = level.block(relative(pos, direction));
-                state = (rules.behaviour(state).reshape)(
-                    &level,
-                    NeighbourChange {
-                        pos,
-                        state,
-                        direction,
-                        neighbour,
-                    },
-                );
-                if state.data().is_air() {
-                    state = level.fluid_left_behind(before);
-                    break;
+            if before == block::SEAGRASS
+                && !supports_seagrass(level.block(relative(pos, Direction::Down)))
+            {
+                state = block::WATER;
+            } else {
+                for direction in NEIGHBOUR_ORDER {
+                    let neighbour = level.block(relative(pos, direction));
+                    state = (rules.behaviour(state).reshape)(
+                        &level,
+                        NeighbourChange {
+                            pos,
+                            state,
+                            direction,
+                            neighbour,
+                        },
+                    );
+                    if state.data().is_air() {
+                        state = level.fluid_left_behind(before);
+                        break;
+                    }
                 }
             }
             if state != before {
@@ -117,11 +125,20 @@ impl World {
                 if state.block() != before.block() {
                     chunk.remove_block_entity(local);
                 }
+                if state == block::WATER {
+                    // Water exposed by a shape update starts its bubble column on a later tick.
+                    let mut level = BlockWorld::new(self, &rules, &mut changes);
+                    (crate::block::bubble::COLUMN_WATER.on_write)(&mut level, pos, state);
+                    let effects = level.effects;
+                    self.schedule_generation_effects(effects);
+                }
             }
         }
-        let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
         for (x, y, z) in bases {
             let pos = BlockPos::new(at.x * 16 + x as i32, y + 1, at.z * 16 + z as i32);
+            if self.block(pos) != block::WATER {
+                continue;
+            }
             let mut level = BlockWorld::new(self, &rules, &mut changes);
             (crate::block::bubble::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
             let effects = level.effects;

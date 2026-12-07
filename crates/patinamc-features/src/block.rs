@@ -44,6 +44,10 @@ pub(crate) fn is_water(state: BlockState) -> bool {
     water.contains(&state.data().fluid.kind())
 }
 
+pub fn supports_seagrass(state: BlockState) -> bool {
+    state.block() != patinamc_data::block::MAGMA_BLOCK.block()
+}
+
 /// A set of blocks: a tag, or a list in the data.
 #[derive(Clone, Debug)]
 pub struct Blocks(Box<[u16]>);

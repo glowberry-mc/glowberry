@@ -185,10 +185,7 @@ pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, water_sources:
             solidify(level, below, block::STONE);
             return;
         }
-        let replaces_lava = liquid == Liquid::Water
-            && bottom.block() == block::LAVA.block()
-            && bottom.data().fluid.amount() >= 4;
-        if replaces_lava || can_receive(bottom, liquid) && Liquid::of(bottom) != Some(liquid) {
+        if can_receive(bottom, liquid) && Liquid::of(bottom) != Some(liquid) {
             let next = supplied_state(level, below, bottom, liquid, convert);
             if !next.data().is_air()
                 && fill(level, below, bottom, next)
@@ -267,7 +264,8 @@ fn can_receive(state: BlockState, liquid: Liquid) -> bool {
         return liquid == Liquid::Water && !wet;
     }
     if let Some(existing) = Liquid::of(state) {
-        return liquid == existing;
+        // The slope search can choose shallow lava, even when the spread stops there.
+        return liquid == existing || liquid == Liquid::Water && existing == Liquid::Lava;
     }
     if state.data().is_air() {
         return true;
@@ -284,6 +282,12 @@ fn can_receive(state: BlockState, liquid: Liquid) -> bool {
 }
 
 fn fill(level: &mut BlockWorld<'_>, pos: BlockPos, old: BlockState, next: BlockState) -> bool {
+    if old.block() == block::LAVA.block()
+        && next.block() == block::WATER.block()
+        && old.data().fluid.amount() < 4
+    {
+        return false;
+    }
     let filled = if let Some(wet) = old.with(WATERLOGGED, true) {
         if !next.data().fluid.is_source() {
             return false;

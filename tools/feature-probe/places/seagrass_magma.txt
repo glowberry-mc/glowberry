@@ -1,0 +1,2 @@
+# An existing plant survives decoration when underwater magma replaces its floor.
+bedrock,stone*64,water*8 / 0..0 0..0 : bedrock,stone*64,seagrass,water*7 | 0..5 | 0 5 0 | minecraft:deep_ocean | {"feature":{"type":"minecraft:underwater_magma","floor_search_range":5,"placement_radius_around_floor":1,"placement_probability_per_valid_position":1.0},"placement":[]}

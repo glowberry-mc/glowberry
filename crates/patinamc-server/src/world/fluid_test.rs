@@ -111,6 +111,40 @@ fn generation_refreshes_marked_plants_and_snow() {
 }
 
 #[test]
+fn generation_refreshes_seagrass_over_magma() {
+    scratch_world("generation-seagrass", |world| {
+        let at = super::ChunkPos { x: 8, z: 7 };
+        let chunk = world.chunks.entry(at).or_insert_with(super::Chunk::empty);
+        chunk.freeze_worldgen_heightmaps();
+        // Seed 1 grows seagrass across the chunk edge before magma replaces the gravel.
+        chunk.set_block(0, 31, 4, block::MAGMA_BLOCK);
+        chunk.set_block(0, 32, 4, block::SEAGRASS);
+        chunk.set_block(0, 33, 4, block::WATER);
+        let pos = BlockPos::new(128, 32, 116);
+        let mark = crate::block_entity::LocalPos::from_block(pos).unwrap();
+        chunk
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(mark);
+
+        world.finish_generated_shapes(at);
+        assert_eq!(world.block(pos), block::WATER);
+        let saved = super::storage::save(at, &world.chunks[&at], world.time);
+        let ticks = saved.extra.list("block_ticks").unwrap();
+        assert!(ticks.iter().any(|entry| {
+            let tick = entry.as_compound().unwrap();
+            tick.str("i") == Some("minecraft:water")
+                && tick.int("x") == Some(pos.x)
+                && tick.int("y") == Some(pos.y)
+                && tick.int("z") == Some(pos.z)
+                && tick.int("t") == Some(20)
+        }));
+    });
+}
+
+#[test]
 fn generated_water_falls_into_deep_lava() {
     scratch_world("generation-water-over-lava", |world| {
         let at = super::ChunkPos { x: 5, z: -8 };
@@ -148,6 +182,51 @@ fn generated_water_falls_into_deep_lava() {
             chunk.block(14, -55, 10),
             block::LAVA.with(LEVEL, 7).unwrap()
         );
+    });
+}
+
+#[test]
+fn generated_water_spreads_sideways_into_deep_lava() {
+    scratch_world("generation-water-beside-lava", |world| {
+        let at = super::ChunkPos { x: 0, z: 0 };
+        let chunk = world.chunks.entry(at).or_insert_with(super::Chunk::empty);
+        chunk.freeze_worldgen_heightmaps();
+        // A direct vanilla fluid tick lets water replace lava levels 0 to 4.
+        for (z, lava) in [(4, block::LAVA), (8, block::LAVA.with(LEVEL, 5).unwrap())] {
+            for x in 6..=10 {
+                for side in z - 1..=z + 1 {
+                    chunk.set_block(x, 63, side, block::STONE);
+                    let state = match (x, side == z) {
+                        (7, true) => block::WATER,
+                        (8 | 9, true) => lava,
+                        _ => block::STONE,
+                    };
+                    chunk.set_block(x, 64, side, state);
+                }
+            }
+            let pos = BlockPos::new(7, 64, z as i32);
+            let mark = crate::block_entity::LocalPos::from_block(pos).unwrap();
+            chunk
+                .generation
+                .as_mut()
+                .unwrap()
+                .post_processing
+                .push(mark);
+        }
+        // The shallow lava wins the slope search over the level outlet to the west.
+        chunk.set_block(8, 63, 8, block::AIR);
+        chunk.set_block(6, 64, 8, block::AIR);
+        world.finish_generated_shapes(at);
+        assert_eq!(
+            world.block(BlockPos::new(8, 64, 4)),
+            block::WATER.with(LEVEL, 1).unwrap()
+        );
+        assert_eq!(world.block(BlockPos::new(9, 64, 4)), block::OBSIDIAN);
+        assert_eq!(
+            world.block(BlockPos::new(8, 64, 8)),
+            block::LAVA.with(LEVEL, 5).unwrap()
+        );
+        assert_eq!(world.block(BlockPos::new(6, 64, 8)), block::AIR);
     });
 }
 

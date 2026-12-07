@@ -4,7 +4,7 @@
 //! Matched against `tools/feature-probe` traces for draw order, block reads
 //! and final block states.
 
-use patinamc_data::block::{MAGMA_BLOCK, WATER};
+use patinamc_data::block::{MAGMA_BLOCK, SEAGRASS, WATER};
 use serde_json::Value;
 
 use crate::{
@@ -297,6 +297,10 @@ impl UnderwaterMagma {
                 for x in (ox - r)..=(ox + r) {
                     if random.next_f32() < self.probability && valid_magma_pos(level, [x, y, z]) {
                         level.set_block(x, y, z, MAGMA_BLOCK);
+                        if level.block(x, y + 1, z) == SEAGRASS {
+                            // A neighbouring chunk may already have planted this column.
+                            level.mark_post_processing(x, y + 1, z);
+                        }
                         placed = true;
                     }
                 }

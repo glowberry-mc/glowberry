@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use patinamc_data::{
     BlockState, FluidId,
-    block::{CACTUS, LAVA, MAGMA_BLOCK, SUGAR_CANE, TALL_SEAGRASS, WATER},
+    block::{CACTUS, LAVA, SUGAR_CANE, TALL_SEAGRASS, WATER},
 };
 use serde_json::Value;
 
@@ -280,7 +280,7 @@ fn support(state: BlockState) -> Option<&'static Support> {
         Some(Support::Seagrass) => match state.get_str("half") {
             Some("upper") => below == TALL_SEAGRASS,
             half => {
-                below.block() != MAGMA_BLOCK.block()
+                block::supports_seagrass(below)
                     && (half.is_none() || level.block(x, y, z).data().fluid == WATER.data().fluid)
             }
         },
