@@ -369,6 +369,27 @@ zombie idle and chase means rose by 0.045 ms and 0.086 ms respectively.
 | Zombies, idle with AI | 352.1 | 351.8 | 0.876 | 0.921 | 1.264 | 1.361 |
 | Zombies, chasing | 686.9 | 686.6 | 1.883 | 1.969 | 16.433 | 16.886 |
 
+### Structures
+
+A structure costs a loaded chunk nothing unless it starts there or reaches
+into it. Those chunks keep vanilla's own `structures` compound in their
+retained NBT: the start with its pieces in the chunk it begins in, and a long
+per start in each chunk it reaches. That NBT is what gets saved, so there is
+no second model of it in memory.
+
+A start is a pure function of the world seed and the terrain's estimate of
+the ground, so generation never keeps a map of them. `Structures` holds a
+cache of at most 2,048 starts (and the squares found empty), cleared when it
+fills: a few hundred kilobytes at the very most, a few tens in practice. A
+piece is its box and under 40 bytes of what it is: a template number,
+rotation and origin, or a facing and a size.
+
+Templates are baked into rodata by the crate's build script: positions as
+three bytes, a palette index, and the save data of the few blocks and
+entities that carry any, as binary NBT. The three igloo templates and the
+sizes of the 81 templates not placed yet come to 16.7 KB. Blocks of a
+template PatinaMC doesn't place are not baked.
+
 ### Players
 
 - Chunk view is a centre and a radius, as in vanilla. The pending send list is a `VecDeque<ChunkPos>` bounded by the view area.
