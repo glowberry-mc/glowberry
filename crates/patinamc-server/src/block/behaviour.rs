@@ -23,6 +23,12 @@ pub struct Behaviour {
     pub interact: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool,
     /// Runs when a player breaks the block, before its break effect.
     pub before_break: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>),
+    /// A block state was written by the world, including non-player edits.
+    pub on_write: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
+    /// A direct neighbour notification, before the shape updates.
+    pub neighbour_changed: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
+    /// Asks for ticks in response to a neighbour shape update.
+    pub schedule_neighbour_ticks: fn(&mut BlockWorld<'_>, NeighbourChange),
     /// A tick the block scheduled for itself came due.
     pub scheduled_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
 }
@@ -60,6 +66,7 @@ struct BlockRules {
     support: SupportShape,
     /// Whether the block counts as solid, where its shape doesn't decide it.
     solid: Option<bool>,
+    bubble_drag: Option<bool>,
     /// Replaces the family's reaction to a right click.
     interact: Option<Interact>,
 }
@@ -74,6 +81,9 @@ impl Behaviour {
         after_place: |_, _, _| {},
         interact: |_, _, _, _| false,
         before_break: |_, _, _, _| {},
+        on_write: |_, _, _| {},
+        neighbour_changed: |_, _, _| {},
+        schedule_neighbour_ticks: |_, _| {},
         scheduled_tick: |_, _, _| {},
     };
 }
@@ -127,6 +137,7 @@ impl Rules {
                     behaviour: &PLAIN,
                     support: SupportShape::Collision,
                     solid: None,
+                    bubble_drag: None,
                     interact: None,
                 };
                 block_count
@@ -149,6 +160,15 @@ impl Rules {
     /// Makes `block` count as solid, or not, whatever its shape.
     pub fn set_solid(&mut self, block: BlockId, solid: bool) {
         self.blocks[usize::from(block.0)].solid = Some(solid);
+    }
+
+    /// Allows this block to start a bubble column, with the given drag direction.
+    pub fn set_bubble_base(&mut self, block: BlockId, drag: bool) {
+        self.blocks[usize::from(block.0)].bubble_drag = Some(drag);
+    }
+
+    pub fn bubble_base(&self, state: BlockState) -> Option<bool> {
+        self.blocks[usize::from(state.block().0)].bubble_drag
     }
 
     /// Gives one block its own reaction to right clicks, whatever its family does.

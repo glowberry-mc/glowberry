@@ -4,7 +4,7 @@ use patinamc_data::Aabb;
 use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
-    physics::{self, Terrain},
+    physics::{self, BubbleContact, BubbleSurfaces, Terrain},
     saved::SavedFields,
 };
 use crate::{rng::Rng, world::chunk::MIN_Y};
@@ -119,11 +119,11 @@ impl DroppedItem {
 
     /// One game tick of movement and ageing. Returns whether the item moved
     /// into another block, which makes it look for stacks to merge with sooner.
-    pub fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) -> bool {
+    pub fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) -> (bool, BubbleSurfaces) {
         self.ticks += 1;
         if self.stack.is_empty() || self.pos[1] < f64::from(MIN_Y - 64) {
             self.removed = true;
-            return false;
+            return (false, BubbleSurfaces::new());
         }
         if self.pickup_delay > 0 && self.pickup_delay != NEVER_PICK_UP {
             self.pickup_delay -= 1;
@@ -152,9 +152,13 @@ impl DroppedItem {
         let resting = self.on_ground
             && self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] <= f64::from(1.0e-5f32)
             && (self.ticks as i64 + i64::from(self.id)) % 4 != 0;
-        if !resting {
-            self.step(terrain, stuck);
-        }
+        let bubbles = if resting && !stuck {
+            BubbleContact::apply(terrain, self.bbox(), [0.0; 3], &mut self.vel[1]).surfaces
+        } else if !resting {
+            self.step(terrain, stuck)
+        } else {
+            BubbleSurfaces::new()
+        };
 
         if self.age != NEVER_DESPAWN {
             self.age = self.age.saturating_add(1);
@@ -166,11 +170,14 @@ impl DroppedItem {
         if self.age >= LIFETIME {
             self.removed = true;
         }
-        (0..3).any(|i| old_pos[i].floor() != self.pos[i].floor())
+        (
+            (0..3).any(|i| old_pos[i].floor() != self.pos[i].floor()),
+            bubbles,
+        )
     }
 
     /// Moves by the velocity, then applies friction and bounces.
-    fn step(&mut self, terrain: &dyn Terrain, through_blocks: bool) {
+    fn step(&mut self, terrain: &dyn Terrain, through_blocks: bool) -> BubbleSurfaces {
         let wanted = self.vel;
         let moved = if through_blocks {
             physics::Moved {
@@ -195,6 +202,11 @@ impl DroppedItem {
             self.vel[1] = 0.0;
         }
 
+        let bubbles = if through_blocks {
+            BubbleSurfaces::new()
+        } else {
+            BubbleContact::apply(terrain, self.bbox(), moved.delta, &mut self.vel[1]).surfaces
+        };
         let air = f64::from(0.98f32);
         let mut ground = air;
         if self.on_ground {
@@ -212,6 +224,7 @@ impl DroppedItem {
         if self.on_ground && self.vel[1] < 0.0 {
             self.vel[1] *= -0.5;
         }
+        bubbles
     }
 
     /// Vanilla's way out of a block: a push along the nearest open side, or up.
@@ -276,6 +289,25 @@ mod tests {
         let stack = ItemStack::new(ItemId::from_name("minecraft:stone").unwrap(), 1, None);
         let mut rng = Rng::seeded(1);
         DroppedItem::new(1, 1, [0.5, grid_y, 0.5], vel, stack, &mut rng)
+    }
+
+    #[test]
+    fn submerged_upward_column_moves_items_at_vanilla_speeds() {
+        let mut grid = Grid::default();
+        grid.0
+            .insert((0, 100, 0), crate::block::bubble::column(false));
+        grid.0.insert((0, 101, 0), block::WATER);
+        let mut entity = item(100.2, [0.0; 3]);
+        let mut rng = Rng::seeded(1);
+        for (height, speed) in [
+            (100.200500000, 0.059290001),
+            (100.260290001, 0.117394203),
+            (100.377684205, 0.173846323),
+        ] {
+            entity.tick(&grid, &mut rng);
+            assert!((entity.pos[1] - height).abs() < 1.0e-9);
+            assert!((entity.vel[1] - speed).abs() < 1.0e-9);
+        }
     }
 
     #[test]

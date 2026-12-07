@@ -94,3 +94,20 @@ case lava_stair 296 95 -2 1 true
 0 0 -2 0 15 -2 15 stone
 0 0 -1 0 8 -1 15 stone
 0 6 0 7 lava
+
+case bubble_columns 310 98 -1 7 true
+0 4 -1 4 10 7 10 stone
+0 6 0 7 6 5 7 water
+0 8 0 7 magma_block
+0 8 1 7 8 3 7 water
+0 8 4 7 stone_slab[type=top,waterlogged=true]
+0 8 5 7 water
+3 6 -1 7 soul_sand
+27 6 6 7 water
+37 6 -1 7 magma_block
+46 6 3 7 stone
+55 6 3 7 water
+65 6 -1 7 stone
+75 6 -1 7 soul_sand
+83 9 1 7 air
+83 9 2 7 air

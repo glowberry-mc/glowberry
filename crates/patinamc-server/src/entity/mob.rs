@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     FIRST_MOB,
-    physics::{self, Terrain},
+    physics::{self, BubbleContact, BubbleSurfaces, Terrain},
     saved,
 };
 use crate::{loot::MobLoot, rng::Rng, world::chunk::MIN_Y};
@@ -346,6 +346,7 @@ pub struct MobTick {
     pub ambient: bool,
     pub step: bool,
     pub growth_particle: bool,
+    pub bubble_surfaces: BubbleSurfaces,
 }
 
 pub struct Hurt {
@@ -602,7 +603,11 @@ impl Mob {
             self.sync.dirty |= self.fire == 0;
         }
         let before_air = self.air;
-        if wet && physics::in_water(terrain, [x, y + eye_height, z]) {
+        let eye = [x, y + eye_height, z];
+        if wet
+            && physics::in_water(terrain, eye)
+            && crate::block::bubble::drag(terrain.block(block_at(eye))).is_none()
+        {
             self.air = self.air.saturating_sub(1);
             if self.air <= -20 {
                 self.air = 0;
@@ -681,6 +686,13 @@ impl Mob {
             && self.vel[1] < 0.0
         {
             self.vel[1] *= scale;
+        }
+        if self.health > 0.0 {
+            let contact = BubbleContact::apply(terrain, self.bbox(), moved.delta, &mut self.vel[1]);
+            if contact.submerged {
+                self.fall = 0.0;
+            }
+            result.bubble_surfaces = contact.surfaces;
         }
         if result.damage.is_none() {
             self.advance_life(rng, &mut result);

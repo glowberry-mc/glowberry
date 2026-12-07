@@ -54,6 +54,7 @@ use crate::{
     },
 };
 
+mod bubbles;
 mod buckets;
 #[path = "commands/mod.rs"]
 mod commands;
@@ -148,7 +149,7 @@ struct Game {
     chat_type: i32,
     commands: commands::Commands,
     /// What every block and block item does.
-    rules: Rules,
+    rules: Arc<Rules>,
     /// Block changes this tick, sent at its end.
     changes: Changes,
     /// Toggled by `/save-on` and `/save-off`.
@@ -408,6 +409,7 @@ impl Game {
             .and_then(|r| r.id_of("minecraft:chat"))
             .expect("vanilla has the chat chat type") as i32;
         let entities = Entities::new(world.mob_registry());
+        let rules = world.block_rules.clone();
         Self {
             shared,
             world,
@@ -424,7 +426,7 @@ impl Game {
             player_entity_type,
             chat_type,
             commands: commands::Commands::load(),
-            rules: Rules::vanilla(),
+            rules,
             changes: Changes::default(),
             autosave: true,
             entities,
@@ -1635,6 +1637,7 @@ impl Game {
         for i in 0..self.players.len() {
             self.tick_digging(i);
             self.tick_vitals(i);
+            self.tick_player_bubbles(i);
             self.pick_up_items(i);
         }
         self.pick_up_orbs();
@@ -1811,7 +1814,10 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: Vec<Effect>) {
                 let range = 16.0 * f64::from(sound.volume.max(1.0));
                 (except, encode(&sound), sound.position, range)
             }
-            Effect::ScheduleTick { .. } | Effect::Drops { .. } | Effect::OpenMenu { .. } => {
+            Effect::ScheduleTick { .. }
+            | Effect::ScheduleFluid { .. }
+            | Effect::Drops { .. }
+            | Effect::OpenMenu { .. } => {
                 continue;
             }
         };

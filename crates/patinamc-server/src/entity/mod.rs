@@ -21,7 +21,7 @@ use crate::{rng::Rng, world::chunk::ChunkPos};
 use item::DroppedItem;
 use mob::{Mob, MobRegistry};
 use orb::Orb;
-use physics::Terrain;
+use physics::{BubbleSurfaces, Terrain};
 use saved::StoredEntity;
 
 /// A 16 block cube of the world, packed for use as a key.
@@ -310,19 +310,25 @@ impl Entities {
         }
     }
 
-    pub fn tick_item(&mut self, slot: Slot, terrain: &dyn Terrain, rng: &mut Rng) {
+    pub fn tick_item(
+        &mut self,
+        slot: Slot,
+        terrain: &dyn Terrain,
+        rng: &mut Rng,
+    ) -> BubbleSurfaces {
         let item = self.item(slot);
         let before = item.pos;
         if item.removed || !terrain.is_loaded(ChunkPos::containing(before[0], before[2])) {
-            return;
+            return BubbleSurfaces::new();
         }
-        let moved = self.item_mut(slot).tick(terrain, rng);
+        let (moved, bubbles) = self.item_mut(slot).tick(terrain, rng);
         self.refile(slot, before);
         let entity = self.item(slot);
         let rate = if moved { 2 } else { 40 };
         if !entity.removed && entity.ticks.is_multiple_of(rate) && entity.mergeable() {
             self.merge_neighbours(slot);
         }
+        bubbles
     }
 
     #[cfg(test)]

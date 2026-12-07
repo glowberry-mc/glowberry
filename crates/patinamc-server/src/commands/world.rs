@@ -239,7 +239,10 @@ fn setblock(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
     // `destroy` behaves as `replace` until item drops exist.
     let changed = {
         let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-        level.set_block(pos, state, block::flags::DEFAULT)
+        let changed = level.set_block(pos, state, block::flags::DEFAULT);
+        let effects = level.effects;
+        game.apply_effects(effects);
+        changed
     };
     if !changed {
         return Err(CommandError::new("commands.setblock.failed"));
@@ -318,12 +321,18 @@ fn fill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
                     } else {
                         block_state
                     };
-                    if level.set_block(pos, target, block::flags::SEND | block::flags::NO_RESHAPE) {
+                    if level.set_block(
+                        pos,
+                        target,
+                        block::flags::DEFAULT | block::flags::NO_RESHAPE,
+                    ) {
                         changed += 1;
                     }
                 }
             }
         }
+        let effects = level.effects;
+        game.apply_effects(effects);
     }
     if changed == 0 {
         return Err(CommandError::new("commands.fill.failed"));
@@ -417,15 +426,17 @@ fn clone_blocks(game: &mut Game, source: usize, context: &Context<'_>) -> Result
                 level.set_block(
                     from,
                     BlockState::AIR,
-                    block::flags::SEND | block::flags::NO_RESHAPE,
+                    block::flags::DEFAULT | block::flags::NO_RESHAPE,
                 );
             }
         }
         for &(_, to, state) in &copies {
-            if level.set_block(to, state, block::flags::SEND | block::flags::NO_RESHAPE) {
+            if level.set_block(to, state, block::flags::DEFAULT | block::flags::NO_RESHAPE) {
                 changed += 1;
             }
         }
+        let effects = level.effects;
+        game.apply_effects(effects);
     }
     if changed == 0 {
         return Err(CommandError::new("commands.clone.failed"));

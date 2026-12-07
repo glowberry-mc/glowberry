@@ -24,6 +24,7 @@ use super::{
     level::flags,
 };
 
+pub use super::bubble::{BUBBLE_COLUMN, COLUMN_WATER};
 pub use attached::*;
 pub use connecting::*;
 pub use simple::*;
@@ -134,6 +135,14 @@ impl Rules {
             }
             usable::register(&mut rules, block, name);
         }
+        for (tag, drag) in [
+            ("minecraft:enables_bubble_column_drag_down", true),
+            ("minecraft:enables_bubble_column_push_up", false),
+        ] {
+            for &block in block_tag(tag) {
+                rules.set_bubble_base(BlockId(block as u16), drag);
+            }
+        }
         for index in 0..items.entries.len() {
             let item = ItemId(index as u16);
             rules.register_item(item, item_placement(item, blocks.entries.len()));
@@ -151,6 +160,8 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         | "nether_portal" | "bamboo_sapling" => return None,
         _ if name.starts_with("potted_") => return None,
         "torch" | "soul_torch" | "copper_torch" | "redstone_torch" => &TORCH,
+        "bubble_column" => &BUBBLE_COLUMN,
+        "water" => &COLUMN_WATER,
         "ladder" => &LADDER,
         "snow" => &SNOW_LAYER,
         "anvil" | "chipped_anvil" | "damaged_anvil" => &ANVIL,

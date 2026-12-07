@@ -6,7 +6,7 @@ random ticks, places the blocks in `layouts.txt` and advances the world one
 game tick at a time. It samples block state IDs after each tick, including
 states that change to air, and records a line even when nothing changes.
 It opens no network socket. PatinaMC's implementation was written without
-reading the decompiled fluid classes.
+reading the decompiled fluid flow code.
 
 Run both sides from the repository root with Java 25 and the server jar from
 `cargo xtask datagen`.
@@ -31,8 +31,11 @@ Subsequent edits happen immediately before that numbered tick. Each case
 uses a different height so earlier layouts can finish draining in the same
 world. The layouts cover flat spread and decay, stairs and drop selection,
 source conversion, both directions of water and lava contact, waterlogged
-slabs, falling columns and a blocked source whose neighbour is removed.
+slabs, falling water and a blocked source whose neighbour is removed.
+They also cover the scheduled creation, extension, reversal and collapse
+of bubble columns, how waterlogged blocks stop them, and how a column
+supplies flowing water when a side opens.
 
-All 15 layouts matched, covering 721 sampled frames. The decoration probe
+All 16 layouts matched, covering 820 sampled frames. The decoration probe
 also recorded a delay-zero fluid tick from a spring and delay-zero cave-air
 block ticks from a lake's carved space.

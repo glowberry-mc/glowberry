@@ -2,7 +2,7 @@ use std::{fmt::Write as _, fs, path::Path};
 
 use patinamc_data::{BlockId, BlockState, block, property::LEVEL};
 
-use crate::block::{BlockWorld, Changes, Rules, flags};
+use crate::block::{BlockWorld, Changes, Effect, Rules, flags};
 
 use super::{World, fluid, scheduled::Kind};
 
@@ -27,10 +27,35 @@ fn state(text: &str) -> BlockState {
 
 fn advance(world: &mut World, rules: &Rules, changes: &mut Changes, sources: bool) {
     world.time += 1;
+    for (pos, id) in world.due_ticks(Kind::Block) {
+        let state = world.block(pos);
+        if state.block().0 == id {
+            let mut level = BlockWorld::new(world, rules, changes);
+            (rules.behaviour(state).scheduled_tick)(&mut level, pos, state);
+            let effects = level.effects;
+            schedule(world, effects);
+        }
+    }
     let due = world.due_ticks(Kind::Fluid);
     let mut level = BlockWorld::new(world, rules, changes);
     for (pos, id) in due {
         fluid::tick(&mut level, pos, id, sources);
+    }
+    let effects = level.effects;
+    schedule(world, effects);
+}
+
+fn schedule(world: &mut World, effects: Vec<Effect>) {
+    for effect in effects {
+        match effect {
+            Effect::ScheduleTick { pos, block, delay } => {
+                world.schedule_block_tick(pos, block, delay)
+            }
+            Effect::ScheduleFluid { pos, fluid, delay } => {
+                world.schedule_tick(Kind::Fluid, pos, fluid.0, delay)
+            }
+            _ => {}
+        }
     }
 }
 
@@ -84,6 +109,8 @@ fn matches_vanilla_fluid_traces() {
                             }
                         }
                     }
+                    let effects = level.effects;
+                    schedule(world, effects);
                 }
                 if tick != 0 {
                     advance(world, &rules, &mut changes, sources);

@@ -175,6 +175,34 @@ impl Chunk {
             .for_each(|s| s.biomes = Biomes::Uniform(biome));
     }
 
+    /// Apply water's column update before a newly generated chunk can be sent.
+    pub(super) fn finish_bubble_columns(&mut self, rules: &crate::block::Rules) {
+        for section in 0..self.sections.len() {
+            if !self.sections[section]
+                .blocks
+                .any_state(|state| rules.bubble_base(state).is_some())
+            {
+                continue;
+            }
+            let bottom = MIN_Y + (section as i32) * 16;
+            for y in bottom..bottom + 16 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        let Some(drag) = rules.bubble_base(self.block(x, y, z)) else {
+                            continue;
+                        };
+                        let column = crate::block::bubble::column(drag);
+                        let mut above = y + 1;
+                        while self.block(x, above, z) == patinamc_data::block::WATER {
+                            self.set_block(x, above, z, column);
+                            above += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Sets a block from chunk-local x and z (0 to 15) and a world y.
     pub fn set_block(&mut self, x: usize, y: i32, z: usize, state: BlockState) -> BlockState {
         let local_y = (y - MIN_Y) as usize;

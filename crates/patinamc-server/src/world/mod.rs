@@ -139,6 +139,7 @@ pub struct World {
     failed: HashSet<ChunkPos>,
     io: Io,
     mobs: Arc<MobRegistry>,
+    pub block_rules: Arc<crate::block::Rules>,
     overworld: Option<Arc<generation::Overworld>>,
     level: LevelData,
     /// Game time in ticks, as `level.dat` stores it.
@@ -244,6 +245,7 @@ impl World {
                 mobs.clone(),
             ),
             mobs,
+            block_rules: Arc::new(crate::block::Rules::vanilla()),
             overworld,
             time: level.time(),
             next_tick_order: 0,
@@ -444,6 +446,9 @@ impl World {
                         entities,
                         promote,
                     } => {
+                        if promote {
+                            chunk.finish_bubble_columns(&self.block_rules);
+                        }
                         if promote || !matches!(entities, Ok(None)) {
                             entity_chunks.push((pos, entities, promote));
                         }

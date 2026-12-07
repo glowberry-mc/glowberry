@@ -240,7 +240,8 @@ fn pick_up(level: &mut BlockWorld<'_>, pos: BlockPos) -> Option<(ItemStack, &'st
     let dry = state
         .with(WATERLOGGED, false)
         .filter(|&after| after != state);
-    let (item, sound) = if state == blocks::WATER || dry.is_some() {
+    let water_source = state == blocks::WATER || block::bubble::drag(state).is_some();
+    let (item, sound) = if water_source || dry.is_some() {
         ("minecraft:water_bucket", "minecraft:item.bucket.fill")
     } else if state == blocks::LAVA {
         ("minecraft:lava_bucket", "minecraft:item.bucket.fill_lava")
@@ -333,6 +334,25 @@ mod tests {
         fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
             Some(self.0.insert(pos, state).unwrap_or(blocks::AIR))
         }
+    }
+
+    #[test]
+    fn a_bucket_removes_a_bubble_block_and_fills_with_water() {
+        let lower = BlockPos::new(0, 0, 0);
+        let upper = BlockPos::new(0, 1, 0);
+        let column = block::bubble::column(true);
+        let mut world = Scratch(HashMap::from([(lower, column), (upper, column)]));
+        let rules = block::Rules::vanilla();
+        let mut changes = block::Changes::default();
+        let mut level = BlockWorld::new(&mut world, &rules, &mut changes);
+        let (bucket, _) = pick_up(&mut level, lower).unwrap();
+        assert_eq!(bucket.item().name(), "minecraft:water_bucket");
+        assert_eq!(level.block(lower), blocks::AIR);
+        assert_eq!(level.block(upper), column);
+        assert!(level.effects.iter().any(|effect| matches!(
+            effect,
+            block::Effect::ScheduleTick { pos, delay: 5, .. } if *pos == upper
+        )));
     }
 
     #[test]

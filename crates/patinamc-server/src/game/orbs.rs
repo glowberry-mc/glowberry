@@ -61,7 +61,12 @@ impl Orb {
         [add, data]
     }
 
-    fn tick(&mut self, world: &World, players: &[Player], rng: &mut crate::rng::Rng) {
+    fn tick(
+        &mut self,
+        world: &World,
+        players: &[Player],
+        rng: &mut crate::rng::Rng,
+    ) -> physics::BubbleSurfaces {
         let active = |p: &&Player| {
             !p.vitals.is_dead()
                 && p.game_mode != GameMode::Spectator
@@ -120,22 +125,25 @@ impl Orb {
             if axis != 1 && moved.collided[axis] {
                 self.velocity[axis] = 0.0;
             }
-            self.velocity[axis] *= drag;
         }
-        if self.on_ground {
-            self.velocity[1] = if fall_speed < -0.03 {
-                -fall_speed * 0.4
-            } else {
-                0.0
-            };
-        } else if moved.collided[1] {
+        if moved.collided[1] {
             self.velocity[1] = 0.0;
+        }
+        let bubbles =
+            physics::BubbleContact::apply(world, self.hitbox(), moved.delta, &mut self.velocity[1])
+                .surfaces;
+        for axis in &mut self.velocity {
+            *axis *= drag;
+        }
+        if self.on_ground && fall_speed < -0.03 {
+            self.velocity[1] = -fall_speed * 0.4;
         }
         self.age = self.age.saturating_add(1);
         self.ticks = self.ticks.wrapping_add(1);
         if self.age >= 6000 || self.pos[1] < f64::from(MIN_Y - 64) {
             self.count = 0;
         }
+        bubbles
     }
 }
 
@@ -239,10 +247,12 @@ impl Game {
                 orb.age = orb.age.min(age);
             }
         }
-        self.entities
+        let bubbles = self
+            .entities
             .orb_mut(slot)
             .tick(&self.world, &self.players, &mut self.rng);
         self.entities.refile(slot, before);
+        self.bubble_particles(bubbles);
     }
 
     pub(super) fn pick_up_orbs(&mut self) {

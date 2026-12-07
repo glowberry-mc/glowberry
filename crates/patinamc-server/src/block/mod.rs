@@ -6,6 +6,7 @@
 //! A mod's blocks register into the same table the same way.
 
 mod behaviour;
+pub(crate) mod bubble;
 mod interact;
 mod level;
 mod place;

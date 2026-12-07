@@ -528,6 +528,9 @@ impl Game {
                 block::Effect::ScheduleTick { pos, block, delay } => {
                     self.world.schedule_block_tick(pos, block, delay);
                 }
+                block::Effect::ScheduleFluid { pos, fluid, delay } => {
+                    self.world.schedule_tick(Kind::Fluid, pos, fluid.0, delay);
+                }
                 block::Effect::Drops { pos, state } => {
                     let world = &self.world;
                     let empty = ItemStack::EMPTY;

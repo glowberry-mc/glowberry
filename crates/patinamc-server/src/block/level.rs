@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use patinamc_data::{BlockId, SoundEventId};
+use patinamc_data::{BlockId, FluidId, SoundEventId};
 use patinamc_data::{BlockState, block, property::LEVEL};
 use patinamc_protocol::packets::block::{BlockPos, LevelEvent, Sound};
 
@@ -63,6 +63,12 @@ pub enum Effect {
     ScheduleTick {
         pos: BlockPos,
         block: BlockId,
+        delay: u32,
+    },
+    /// The fluid at `pos` wants a scheduled tick.
+    ScheduleFluid {
+        pos: BlockPos,
+        fluid: FluidId,
         delay: u32,
     },
     /// A block broke on its own, as a torch does when its wall goes, and
@@ -157,7 +163,15 @@ impl<'a> BlockWorld<'a> {
                 fluid::quench(self, at, self.block(at));
             }
         }
-        if flags & flags::NO_RESHAPE == 0 && budget > 0 {
+        (self.rules.behaviour(state).on_write)(self, pos, state);
+        if flags & flags::NOTIFY != 0 {
+            for direction in fluid::NOTIFY_ORDER {
+                let at = relative(pos, direction);
+                let neighbour = self.block(at);
+                (self.rules.behaviour(neighbour).neighbour_changed)(self, at, neighbour);
+            }
+        }
+        if budget > 0 && (flags & flags::NO_RESHAPE == 0 || flags & flags::NOTIFY != 0) {
             // Neighbours always send their changes and drop their items.
             self.ripple(
                 pos,
@@ -181,7 +195,12 @@ impl<'a> BlockWorld<'a> {
                 direction: direction.opposite(),
                 neighbour: state,
             };
-            let after = (self.rules.behaviour(before).reshape)(self, change);
+            let behaviour = self.rules.behaviour(before);
+            (behaviour.schedule_neighbour_ticks)(self, change);
+            if flags & flags::NO_RESHAPE != 0 {
+                continue;
+            }
+            let after = (behaviour.reshape)(self, change);
             if after == before {
                 continue;
             }
@@ -271,6 +290,11 @@ impl<'a> BlockWorld<'a> {
             block: self.block(pos).block(),
             delay,
         });
+    }
+
+    pub fn schedule_fluid(&mut self, pos: BlockPos, fluid: FluidId, delay: u32) {
+        self.effects
+            .push(Effect::ScheduleFluid { pos, fluid, delay });
     }
 
     pub fn open_menu(&mut self, entity_id: i32, pos: BlockPos) {

@@ -22,7 +22,9 @@ through the normal generation pipeline. Vanilla runs from the datagen server
 jar or `PATINAMC_SERVER_JAR`, on loopback using a free port from 25771 to 25779.
 Running the tool accepts Mojang's EULA for these temporary servers. Vanilla
 uses a peaceful normal world with structures disabled and ticks frozen while
-generating. Both sides generate a two-chunk margin. Only full chunks inside the
+generating. Vanilla still runs generation post-processing, so naturally
+generated bubble columns appear in the saved sample while ticks are frozen.
+Both sides generate a two-chunk margin. Only full chunks inside the
 requested square enter the comparison.
 
 Block-state matches include block properties. The report also gives block ID

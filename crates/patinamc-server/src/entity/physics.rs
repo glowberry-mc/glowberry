@@ -65,6 +65,112 @@ pub fn in_water(terrain: &dyn Terrain, point: [f64; 3]) -> bool {
     fluid_at(terrain, pos).is_some_and(|(surface, water)| water && point[1] < surface)
 }
 
+pub type BubbleSurfaces = SmallVec<[BlockPos; 2]>;
+
+#[derive(Default)]
+pub struct BubbleContact {
+    pub submerged: bool,
+    pub surfaces: BubbleSurfaces,
+}
+
+impl BubbleContact {
+    /// Applies each touched block's current, after movement. A body can span
+    /// several column blocks, each of which contributes its own impulse.
+    pub fn apply(terrain: &dyn Terrain, bounds: Aabb, delta: [f64; 3], y_speed: &mut f64) -> Self {
+        let mut contact = Self::default();
+        let inset = f64::from(1.0e-5f32);
+        let distance_squared: f64 = delta.iter().map(|v| v * v).sum();
+        let moving = distance_squared >= inset * inset;
+        let fast = distance_squared > (1.0 - inset).powi(2);
+        let start = Aabb {
+            min: std::array::from_fn(|i| bounds.min[i] + inset - delta[i]),
+            max: std::array::from_fn(|i| bounds.max[i] - inset - delta[i]),
+        };
+        let lo: [i32; 3] = std::array::from_fn(|i| {
+            (bounds.min[i] + inset - if fast { delta[i].max(0.0) } else { 0.0 }).floor() as i32
+        });
+        let hi: [i32; 3] = std::array::from_fn(|i| {
+            (bounds.max[i] - inset - if fast { delta[i].min(0.0) } else { 0.0 }).floor() as i32
+        });
+        let [outer, middle, inner] = if !moving || delta[0].abs() < delta[2].abs() {
+            [1, 2, 0]
+        } else {
+            [1, 0, 2]
+        };
+        let offset = |axis: usize, index| {
+            if moving && delta[axis] < 0.0 {
+                hi[axis] - index
+            } else {
+                lo[axis] + index
+            }
+        };
+        let mut crossed = SmallVec::<[_; 4]>::new();
+        for a in 0..=hi[outer] - lo[outer] {
+            for b in 0..=hi[middle] - lo[middle] {
+                for c in 0..=hi[inner] - lo[inner] {
+                    let mut cell = [0; 3];
+                    cell[outer] = offset(outer, a);
+                    cell[middle] = offset(middle, b);
+                    cell[inner] = offset(inner, c);
+                    let [x, y, z] = cell;
+                    let pos = BlockPos::new(x, y, z);
+                    if let Some(drag) = crate::block::bubble::drag(terrain.block(pos)) {
+                        if moving {
+                            if let Some(entry) = block_entry(start, delta, cell) {
+                                crossed.push((entry, pos, drag));
+                            }
+                        } else {
+                            contact.push(terrain, pos, drag, y_speed);
+                        }
+                    }
+                }
+            }
+        }
+        crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, pos, drag) in crossed {
+            contact.push(terrain, pos, drag, y_speed);
+        }
+        contact
+    }
+
+    fn push(&mut self, terrain: &dyn Terrain, pos: BlockPos, drag: bool, y_speed: &mut f64) {
+        let above = terrain.block(BlockPos::new(pos.x, pos.y + 1, pos.z)).data();
+        let surface = above.fluid.is_empty() && above.collision.boxes().is_empty();
+        if surface {
+            self.surfaces.push(pos);
+        } else {
+            self.submerged = true;
+        }
+        *y_speed = match (drag, surface) {
+            (true, true) => (*y_speed - 0.03).max(-0.9),
+            (true, false) => (*y_speed - 0.03).max(-0.3),
+            (false, true) => (*y_speed + 0.1).min(1.8),
+            (false, false) => (*y_speed + 0.06).min(0.7),
+        };
+    }
+}
+
+/// Time of first contact between a moving box and a block, in ticks.
+fn block_entry(start: Aabb, delta: [f64; 3], block: [i32; 3]) -> Option<f64> {
+    let mut entry = 0.0f64;
+    let mut exit = 1.0f64;
+    for (axis, low) in block.map(f64::from).into_iter().enumerate() {
+        let high = low + 1.0;
+        let speed = delta[axis];
+        if speed == 0.0 {
+            if start.max[axis] <= low || start.min[axis] >= high {
+                return None;
+            }
+            continue;
+        }
+        let a = (low - start.max[axis]) / speed;
+        let b = (high - start.min[axis]) / speed;
+        entry = entry.max(a.min(b));
+        exit = exit.min(a.max(b));
+    }
+    (entry < exit).then_some(entry)
+}
+
 /// Vanilla's tolerance when comparing a box with a shape.
 const EPSILON: f64 = 1.0e-7;
 
@@ -236,6 +342,39 @@ pub mod tests {
                 }
             }
             grid
+        }
+    }
+
+    #[test]
+    fn bubble_currents_match_vanilla_impulses_and_caps() {
+        let bounds = Aabb {
+            min: [0.375, 100.2, 0.375],
+            max: [0.625, 100.45, 0.625],
+        };
+        for (drag, surface, initial, expected) in [
+            (false, false, 0.0, 0.06),
+            (false, false, 0.68, 0.7),
+            (false, true, 0.0, 0.1),
+            (false, true, 2.0, 1.8),
+            (true, false, 0.0, -0.03),
+            (true, false, -1.0, -0.3),
+            (true, true, 0.0, -0.03),
+            (true, true, -1.0, -0.9),
+        ] {
+            let mut grid = Grid::default();
+            grid.0
+                .insert((0, 100, 0), crate::block::bubble::column(drag));
+            if !surface {
+                grid.0.insert((0, 101, 0), block::WATER);
+            }
+            let mut vertical = initial;
+            let result = BubbleContact::apply(&grid, bounds, [0.0; 3], &mut vertical);
+            assert!((vertical - expected).abs() < 1.0e-9);
+            assert_eq!(result.submerged, !surface);
+            assert_eq!(
+                result.surfaces.first().copied(),
+                surface.then_some(BlockPos::new(0, 100, 0))
+            );
         }
     }
 

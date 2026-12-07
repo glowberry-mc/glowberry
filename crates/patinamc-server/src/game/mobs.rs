@@ -115,7 +115,10 @@ impl Game {
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             match slot.pool() {
-                ITEMS => self.entities.tick_item(slot, &self.world, &mut self.rng),
+                ITEMS => {
+                    let bubbles = self.entities.tick_item(slot, &self.world, &mut self.rng);
+                    self.bubble_particles(bubbles);
+                }
                 ORBS => self.tick_orb(slot),
                 _ => self.tick_mob(slot),
             }
@@ -162,6 +165,7 @@ impl Game {
                 .mob_mut(slot)
                 .advance_life(&mut self.rng, &mut result);
         }
+        self.bubble_particles(result.bubble_surfaces);
         if result.growth_particle {
             self.send_growth_particle(slot);
         }

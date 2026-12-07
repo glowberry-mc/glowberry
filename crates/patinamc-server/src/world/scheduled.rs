@@ -217,7 +217,7 @@ impl World {
         self.schedule_tick(Kind::Block, pos, block.0, delay);
     }
 
-    pub(super) fn schedule_tick(&mut self, kind: Kind, pos: BlockPos, id: u16, delay: u32) {
+    pub(crate) fn schedule_tick(&mut self, kind: Kind, pos: BlockPos, id: u16, delay: u32) {
         let Some(local) = LocalPos::from_block(pos) else {
             return;
         };
