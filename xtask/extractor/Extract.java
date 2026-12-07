@@ -43,6 +43,7 @@ import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.piston.MovingPistonBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.pathfinder.PathComputationType;
@@ -57,7 +58,12 @@ public final class Extract {
                  boolean oceanFloor, boolean motionBlocking, boolean motionBlockingNoLeaves,
                  int fluid, int fluidAmount, boolean fluidFalling, boolean fluidSource,
                  boolean replaceable, boolean randomTicks, boolean correctTool,
-                 boolean lightOcclusionShape, boolean landPassable, boolean solid) {}
+                 boolean lightOcclusionShape, boolean landPassable, boolean solid,
+                 boolean conductor, boolean signalSource, boolean analogOutput, int pushReaction,
+                 int instrument) {}
+
+    // What a note block plays, in the order of the state property's values.
+    record Instrument(String name, int sound, boolean tunable, boolean worksAbove) {}
 
     record SoundGroup(float volume, float pitch, int breakSound, int stepSound, int placeSound,
                       int hitSound, int fallSound) {}
@@ -69,7 +75,7 @@ public final class Extract {
     record ItemData(int id, String name, int maxStackSize, int block) {}
 
     record Data(List<State> states, List<BlockData> blocks, List<ItemData> items,
-                List<SoundGroup> soundGroups) {}
+                List<SoundGroup> soundGroups, List<Instrument> instruments) {}
 
     public static void main(String[] args) throws IOException {
         Path generated = Path.of(args[0]);
@@ -104,7 +110,10 @@ public final class Extract {
                 item.getDefaultMaxStackSize(),
                 item instanceof BlockItem blockItem ? BuiltInRegistries.BLOCK.getId(blockItem.getBlock()) : -1
             )).toList(),
-            soundGroups);
+            soundGroups,
+            java.util.Arrays.stream(NoteBlockInstrument.values()).map(instrument -> new Instrument(
+                instrument.getSerializedName(), soundEventId(instrument.getSoundEvent().value()),
+                instrument.isTunable(), instrument.worksAboveNoteBlock())).toList());
         Path output = generated.resolve("patinamc/block_data.json");
         Files.createDirectories(output.getParent());
         try (var writer = Files.newBufferedWriter(output)) {
@@ -132,7 +141,10 @@ public final class Extract {
             BuiltInRegistries.FLUID.getId(fluid.getType()), fluid.getAmount(),
             fluid.getOptionalValue(FlowingFluid.FALLING).orElse(false), fluid.isSource(),
             state.canBeReplaced(), state.isRandomlyTicking(), state.requiresCorrectToolForDrops(),
-            state.useShapeForLightOcclusion(), state.isPathfindable(PathComputationType.LAND), state.isSolid());
+            state.useShapeForLightOcclusion(), state.isPathfindable(PathComputationType.LAND), state.isSolid(),
+            state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), state.isSignalSource(),
+            state.hasAnalogOutputSignal(), state.getPistonPushReaction().ordinal(),
+            state.instrument().ordinal());
     }
 
     private static List<double[]> boxes(VoxelShape shape) {

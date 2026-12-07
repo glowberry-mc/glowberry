@@ -138,6 +138,62 @@ pub struct BlockStateData {
     pub occlusion: ShapeId,
 }
 
+/// What a piston does to a block in its way, in vanilla's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+    /// Pushed, and pulled by a sticky piston.
+    Normal,
+    /// Pushed, but never pulled.
+    PushOnly,
+    /// Breaks.
+    Destroy,
+    /// Stops the piston.
+    Block,
+    /// Moves as normal; only entities treat it differently.
+    IgnoreEntity,
+}
+
+/// What a note block sounds like over, or under, some block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Instrument {
+    /// The value of the note block's `instrument` property.
+    pub name: &'static str,
+    pub sound: SoundEventId,
+    /// Whether the note changes the pitch.
+    pub tunable: bool,
+    /// Mob heads work from on top of the note block, not under it.
+    pub works_above: bool,
+}
+
+impl Instrument {
+    /// The instrument a note block's `instrument` property names.
+    pub fn from_name(name: &str) -> Option<&'static Self> {
+        INSTRUMENTS
+            .iter()
+            .find(|instrument| instrument.name == name)
+    }
+}
+
+impl BlockData {
+    /// Whether the block can power its neighbours of its own accord.
+        self.redstone & 1 != 0
+    }
+
+    /// Whether a comparator reads a signal from the block.
+    pub fn has_analog_output(&self) -> bool {
+        self.redstone & 2 != 0
+    }
+
+        match self.redstone >> 2 {
+        }
+    }
+
+    /// The instrument a note block next to this block plays.
+    pub fn instrument(&self) -> &'static Instrument {
+        &INSTRUMENTS[usize::from(self.instrument)]
+    }
+}
+
 macro_rules! state_flags {
     ($($constant:ident = $bit:literal => $accessor:ident;)*) => {
         $(const $constant: u16 = 1 << $bit;)*
@@ -201,6 +257,9 @@ pub struct BlockData {
     block_entity: u16,
     item: ItemId,
     sound_group: SoundGroupId,
+    /// Signal source and analogue output bits, then the piston push reaction.
+    redstone: u8,
+    instrument: u8,
 }
 
 impl BlockData {

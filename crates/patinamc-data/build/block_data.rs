@@ -15,6 +15,7 @@ struct Extracted {
     blocks: Vec<Block>,
     items: Vec<Item>,
     sound_groups: Vec<SoundGroup>,
+    instruments: Vec<Instrument>,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +58,20 @@ struct State {
     light_occlusion_shape: bool,
     land_passable: bool,
     solid: bool,
+    conductor: bool,
+    signal_source: bool,
+    analog_output: bool,
+    push_reaction: u8,
+    instrument: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Instrument {
+    name: String,
+    sound: u16,
+    tunable: bool,
+    works_above: bool,
 }
 
 #[derive(Deserialize)]
@@ -195,6 +210,8 @@ pub fn generate(
 
     let mut out = String::from("static STATES: &[BlockStateData] = &[\n");
     let mut shapes = Shapes::default();
+    // Facts every state of a block shares go in the block's row instead.
+    let mut block_redstone: Vec<Option<(u8, u8)>> = vec![None; data.blocks.len()];
     for (id, state) in data.states.into_iter().enumerate() {
         assert_eq!(usize::from(state.id), id);
         assert!(usize::from(state.fluid) < fluid_types.len());
@@ -215,6 +232,7 @@ pub fn generate(
             (state.motion_blocking_no_leaves, "MOTION_BLOCKING_NO_LEAVES"),
             (state.land_passable, "LAND_PASSABLE"),
             (state.solid, "SOLID"),
+            (state.conductor, "REDSTONE_CONDUCTOR"),
         ];
         let flags: Vec<_> = flags
             .into_iter()
@@ -227,6 +245,18 @@ pub fn generate(
         };
         let collision = shapes.intern(state.collision);
         let occlusion = shapes.intern(state.occlusion);
+        assert!(state.push_reaction < 8 && usize::from(state.instrument) < data.instruments.len());
+        let redstone = u8::from(state.signal_source)
+            | u8::from(state.analog_output) << 1
+            | state.push_reaction << 2;
+        let shared =
+            block_redstone[usize::from(state.block)].get_or_insert((redstone, state.instrument));
+        assert_eq!(
+            *shared,
+            (redstone, state.instrument),
+            "block {} varies by state",
+            state.block
+        );
         writeln!(out,
             "BlockStateData {{ block: BlockId({}), flags: {flags}, light_emission: {}, light_block: {}, fluid: FluidState::new({}, {}, {}, {}), collision: ShapeId({collision}), occlusion: ShapeId({occlusion}) }},",
             state.block, state.light_emission, state.light_block, state.fluid, state.fluid_amount, state.fluid_falling, state.fluid_source,
@@ -247,10 +277,20 @@ pub fn generate(
         )
         .unwrap();
     }
+    out.push_str("];\nstatic INSTRUMENTS: &[Instrument] = &[\n");
+    for instrument in &data.instruments {
+        writeln!(
+            out,
+            "Instrument {{ name: {:?}, sound: SoundEventId({}), tunable: {}, works_above: {} }},",
+            instrument.name, instrument.sound, instrument.tunable, instrument.works_above,
+        )
+        .unwrap();
+    }
     out.push_str("];\nstatic BLOCK_DATA: &[BlockData] = &[\n");
-    for block in &data.blocks {
+    for (block, redstone) in data.blocks.iter().zip(block_redstone) {
+        let (redstone, instrument) = redstone.expect("every block has a state");
         writeln!(out,
-            "BlockData {{ destroy_speed: {:?}, explosion_resistance: {:?}, friction: {:?}, speed_factor: {:?}, jump_factor: {:?}, block_entity: {}, item: ItemId({}), sound_group: SoundGroupId({}) }},",
+            "BlockData {{ destroy_speed: {:?}, explosion_resistance: {:?}, friction: {:?}, speed_factor: {:?}, jump_factor: {:?}, block_entity: {}, item: ItemId({}), sound_group: SoundGroupId({}), redstone: {redstone}, instrument: {instrument} }},",
             block.destroy_speed, block.explosion_resistance, block.friction, block.speed_factor,
             block.jump_factor, optional_id(block.block_entity), block.item, block.sound_group,
         ).unwrap();
