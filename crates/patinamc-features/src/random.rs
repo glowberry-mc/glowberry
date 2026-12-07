@@ -184,9 +184,10 @@ impl<B: Bits> Random<B> {
         seed
     }
 
-    /// Seeds the source for the feature at `index` within decoration `step`.
+    /// Seeds the source for a feature, keeping any unused normal draw from
+    /// the previous feature in this chunk.
     pub fn feature_seed(&mut self, decoration: i64, index: usize, step: usize) {
-        self.reseed(
+        self.source.reseed(
             decoration
                 .wrapping_add(index as i64)
                 .wrapping_add(10_000 * step as i64),
@@ -208,6 +209,17 @@ impl<B: Bits> Random<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feature_seeding_keeps_the_unused_normal_draw() {
+        let mut random = FeatureRandom::new(42);
+        random.next_gaussian();
+        random.feature_seed(75, 0, 0);
+
+        // Vanilla returns the second draw from seed 42 without advancing seed 75.
+        assert!((random.next_gaussian() - 0.5598682783023714).abs() < 1e-15);
+        assert_eq!(random.next_i64(), FeatureRandom::new(75).next_i64());
+    }
 
     /// Values from `tools/feature-probe seeds`.
     #[test]
