@@ -1,0 +1,60 @@
+# Redstone probe
+
+This tests redstone against vanilla 26.3 as a black box. PatinaMC's redstone,
+piston, neighbour update and tick scheduling code was written without reading
+the decompiled server: only against what this probe records.
+
+The Java driver starts vanilla's game-test overworld with 25 forced chunks,
+turns random ticks off, builds each circuit in `layouts.txt` and steps the
+world one game tick at a time. A small Java agent adds a recording call to
+the start of a few of Mojang's methods (found by name with `javap`), so the
+trace holds what happened inside a tick as well as the result. It opens no
+network socket.
+
+Run both sides from the repository root with Java 25 and the server jar from
+`cargo xtask datagen`.
+
+```sh
+work="$(mktemp -d /tmp/patinamc-redstone-probe.XXXXXX)"
+tools/redstone-probe/run.sh "$work"
+PATINAMC_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p patinamc-server matches_vanilla_redstone_traces -- --nocapture
+```
+
+The Rust test builds the same circuits, takes the same actions and compares
+every line. Set `PATINAMC_REDSTONE_LAYOUTS` to a comma separated list of case
+names to run a few, and `PATINAMC_REDSTONE_ACTUAL` to a scratch file to keep
+PatinaMC's trace for a diff. Keep traces and test worlds outside the
+repository.
+
+## Trace lines
+
+Each line starts with the case name and the tick.
+
+| Kind | Meaning |
+| --- | --- |
+| `s x,y,z=id` | A block state written during the tick, in the order written. |
+| `e x,y,z block type data` | A block event as it was queued. |
+| `l event x,y,z data` | A level event. |
+| `p sound x y z volume pitch` | A sound. The test leaves the pitch out, since many are random. |
+| `x X Y Z power` | An explosion. |
+| `=` | Every sampled block that differs from the tick before. |
+| `m x,y,z state direction extending source progress` | A moving piston block. |
+| `n type x y z ...` | An entity, sorted. |
+
+## Layouts
+
+A case names a base Y, a tick count, the range of relative Y values to sample
+and, optionally, the sampled area. Coordinates are relative to the base. Tick
+0 is the setup and isn't recorded in order. Later actions happen just before
+that numbered tick runs, and a tick written `n%p` repeats every `p` ticks.
+
+| Action | Meaning |
+| --- | --- |
+| `tick x y z [x2 y2 z2] state` | Sets the blocks as written, with neighbour updates. |
+| `tick place x y z [x2 y2 z2] state` | Shapes each block to its neighbours first, as wire needs. |
+| `tick use x y z` | Right clicks the block, empty handed. |
+| `tick summon entity x y z [nbt]` | Summons an entity. |
+
+`run.sh bench <work> <layouts>` times each tick of the given layouts instead
+and writes `vanilla-bench.txt`.

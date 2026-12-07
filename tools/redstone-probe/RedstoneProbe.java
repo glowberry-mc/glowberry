@@ -1,0 +1,359 @@
+import com.mojang.authlib.GameProfile;
+import java.io.BufferedWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.SharedConstants;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.ticks.LevelChunkTicks;
+import net.minecraft.world.ticks.ScheduledTick;
+
+/**
+ * Drives vanilla's game-test world by hand, with no network socket, and
+ * records what redstone does: every block change in the order it happens,
+ * block events, level events, sounds and explosions, then the blocks, moving
+ * pistons and entities left at the end of each tick.
+ */
+public final class RedstoneProbe {
+    /** Chunks either side of chunk 0,0 that tick. */
+    static final int RADIUS = 2;
+
+    record Action(int tick, int period, String kind, BlockPos min, BlockPos max, BlockState state, String text) {
+        boolean due(int now) {
+            return period == 0 ? now == tick : now % period == tick;
+        }
+    }
+
+    record Layout(String name, int y, int ticks, int bottom, int top, int[] bounds, List<Action> actions) {}
+
+    /** Called from Mojang's methods by {@link ProbeAgent}. */
+    public static final class Recorder {
+        static BufferedWriter out;
+        static Layout layout;
+        static String prefix;
+
+        static boolean inside(BlockPos pos) {
+            int y = pos.getY() - layout.y();
+            int[] bounds = layout.bounds();
+            return y >= layout.bottom() && y <= layout.top() && pos.getX() >= bounds[0]
+                && pos.getZ() >= bounds[1] && pos.getX() <= bounds[2] && pos.getZ() <= bounds[3];
+        }
+
+        static String at(BlockPos pos) {
+            return pos.getX() + "," + (pos.getY() - layout.y()) + "," + pos.getZ();
+        }
+
+        static void line(String text) {
+            try {
+                out.write(prefix + text);
+                out.newLine();
+            } catch (Exception failure) {
+                throw new RuntimeException(failure);
+            }
+        }
+
+        public static void set(Object chunk, Object position, Object state) {
+            if (out == null) return;
+            var pos = (BlockPos) position;
+            if (inside(pos) && ((LevelChunk) chunk).getBlockState(pos) != state) {
+                line("s " + at(pos) + "=" + Block.getId((BlockState) state));
+            }
+        }
+
+        public static void blockEvent(Object position, Object block, int type, int data) {
+            if (out == null) return;
+            var pos = (BlockPos) position;
+            if (inside(pos)) {
+                line("e " + at(pos) + " " + BuiltInRegistries.BLOCK.getKey((Block) block).getPath()
+                    + " " + type + " " + data);
+            }
+        }
+
+        public static void levelEvent(int type, Object position, int data) {
+            if (out == null) return;
+            var pos = (BlockPos) position;
+            if (inside(pos)) line("l " + type + " " + at(pos) + " " + data);
+        }
+
+        @SuppressWarnings("unchecked")
+        public static void sound(double x, double y, double z, Object sound, float volume, float pitch) {
+            if (out == null) return;
+            if (!inside(BlockPos.containing(x, y, z))) return;
+            var event = ((Holder<SoundEvent>) sound).value();
+            line("p " + event.location().getPath() + " " + x + " " + (y - layout.y()) + " " + z
+                + " " + volume + " " + pitch);
+        }
+
+        public static void explosion(double x, double y, double z, float power) {
+            if (out == null) return;
+            line("x " + x + " " + (y - layout.y()) + " " + z + " " + power);
+        }
+    }
+
+    public static void main(String[] args) {
+        try {
+            run(args);
+        } catch (Exception failure) {
+            failure.printStackTrace();
+            System.exit(1);
+        }
+        System.exit(0);
+    }
+
+    static void run(String[] args) throws Exception {
+        boolean bench = args[0].equals("bench");
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("redstone");
+        var packs = ServerPacksSource.createPackRepository(storage);
+        var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
+        // Initialise the normal game-test world, then step its overworld ourselves.
+        // The game-test runner would otherwise stop the server when its tests end.
+        var initialise = GameTestServer.class.getDeclaredMethod("initServer");
+        initialise.setAccessible(true);
+        initialise.invoke(server);
+        var world = server.overworld();
+        world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        for (int x = -RADIUS; x <= RADIUS; x++) {
+            for (int z = -RADIUS; z <= RADIUS; z++) world.setChunkForced(x, z, true);
+        }
+        var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        runTasks.setAccessible(true);
+        var pollTask = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
+        pollTask.setAccessible(true);
+        // Queued server tasks only run once the server's own tick counter has
+        // moved on, and nothing here ticks the server itself.
+        var tickCount = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        tickCount.setAccessible(true);
+        long deadline = System.nanoTime() + 60_000_000_000L;
+        while (!ready(world)) {
+            runTasks.invoke(server);
+            tickCount.setInt(server, tickCount.getInt(server) + 1);
+            for (int task = 0; task < 256 && (boolean) pollTask.invoke(server); task++) {}
+            for (int task = 0; task < 256 && world.getChunkSource().pollTask(); task++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunks did not become ready");
+            Thread.sleep(1);
+        }
+        var player = new Player(world, new GameProfile(UUID.randomUUID(), "probe")) {
+            @Override
+            public GameType gameMode() {
+                return GameType.CREATIVE;
+            }
+        };
+        String inspect = System.getenv("PATINAMC_PROBE_TICK_ORDER");
+        try (var trace = Files.newBufferedWriter(Path.of(args[2]))) {
+            for (Layout layout : layouts(Path.of(args[1]))) {
+                Recorder.layout = layout;
+                int[] bounds = layout.bounds();
+                int width = bounds[2] - bounds[0] + 1;
+                int depth = bounds[3] - bounds[1] + 1;
+                int[] previous = new int[width * depth * (layout.top() - layout.bottom() + 1)];
+                for (int tick = 0; tick <= layout.ticks(); tick++) {
+                    Recorder.prefix = layout.name() + " " + tick + " ";
+                    // Setup is not part of the comparison: a fill is thousands of changes.
+                    Recorder.out = bench || tick == 0 ? null : trace;
+                    for (Action action : layout.actions()) {
+                        if (action.due(tick)) apply(server, world, player, layout, action);
+                    }
+                    if (tick != 0) {
+                        long start = System.nanoTime();
+                        world.tick(() -> true);
+                        long took = System.nanoTime() - start;
+                        if (bench) {
+                            trace.write(layout.name() + " " + tick + " " + took);
+                            trace.newLine();
+                        }
+                    }
+                    Recorder.out = null;
+                    if (bench) continue;
+                    var states = new StringBuilder(Recorder.prefix + "=");
+                    int index = 0;
+                    for (int y = layout.bottom(); y <= layout.top(); y++) {
+                        for (int z = bounds[1]; z <= bounds[3]; z++) {
+                            for (int x = bounds[0]; x <= bounds[2]; x++, index++) {
+                                int state = Block.getId(world.getBlockState(new BlockPos(x, layout.y() + y, z)));
+                                if (previous[index] != state) {
+                                    states.append(" " + x + "," + y + "," + z + "=" + state);
+                                    previous[index] = state;
+                                }
+                            }
+                        }
+                    }
+                    trace.write(states.toString());
+                    trace.newLine();
+                    Recorder.out = trace;
+                    moving(world, layout);
+                    entities(world, layout);
+                    Recorder.out = null;
+                    if (layout.name().equals(inspect)) dumpTicks(world, layout, tick);
+                }
+                // Leave nothing behind for the next layout to trip over.
+                for (Entity entity : world.getAllEntities()) entity.discard();
+            }
+        }
+        server.close();
+    }
+
+    static boolean ready(ServerLevel world) {
+        for (int x = -RADIUS; x <= RADIUS; x++) {
+            for (int z = -RADIUS; z <= RADIUS; z++) {
+                long chunk = net.minecraft.world.level.ChunkPos.pack(x, z);
+                if (!world.isPositionTickingWithEntitiesLoaded(chunk)) return false;
+            }
+        }
+        return true;
+    }
+
+    static void apply(net.minecraft.server.MinecraftServer server, ServerLevel world, Player player,
+                      Layout layout, Action action) {
+        switch (action.kind()) {
+            case "set" -> {
+                for (BlockPos pos : BlockPos.betweenClosed(action.min(), action.max())) {
+                    world.setBlock(pos, action.state(), Block.UPDATE_ALL);
+                }
+            }
+            case "place" -> {
+                // The state a builder would get: shaped by what is around it.
+                for (BlockPos pos : BlockPos.betweenClosed(action.min(), action.max())) {
+                    world.setBlock(pos, Block.updateFromNeighbourShapes(action.state(), world, pos), Block.UPDATE_ALL);
+                }
+            }
+            case "use" -> {
+                var pos = action.min();
+                var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+                world.getBlockState(pos).useWithoutItem(world, player, hit);
+            }
+            case "cmd" -> server.getCommands().performPrefixedCommand(
+                server.createCommandSourceStack().withSuppressedOutput(), action.text());
+            default -> throw new IllegalArgumentException(action.kind());
+        }
+    }
+
+    static void moving(ServerLevel world, Layout layout) {
+        var found = new ArrayList<PistonMovingBlockEntity>();
+        for (int x = -RADIUS; x <= RADIUS; x++) {
+            for (int z = -RADIUS; z <= RADIUS; z++) {
+                for (var entity : world.getChunk(x, z).getBlockEntities().values()) {
+                    if (entity instanceof PistonMovingBlockEntity piston && Recorder.inside(piston.getBlockPos())) {
+                        found.add(piston);
+                    }
+                }
+            }
+        }
+        found.sort(Comparator.comparing((PistonMovingBlockEntity piston) -> piston.getBlockPos().getY())
+            .thenComparing(piston -> piston.getBlockPos().getZ())
+            .thenComparing(piston -> piston.getBlockPos().getX()));
+        for (var piston : found) {
+            Recorder.line("m " + Recorder.at(piston.getBlockPos()) + " " + Block.getId(piston.getMovedState())
+                + " " + piston.getDirection().getName() + " " + piston.isExtending() + " "
+                + piston.isSourcePiston() + " " + piston.getProgress(1.0F));
+        }
+    }
+
+    static void entities(ServerLevel world, Layout layout) {
+        var lines = new ArrayList<String>();
+        for (Entity entity : world.getAllEntities()) {
+            if (entity instanceof Player) continue;
+            String extra = switch (entity) {
+                case PrimedTnt tnt -> " fuse=" + tnt.getFuse();
+                case ItemEntity item -> " " + BuiltInRegistries.ITEM.getKey(item.getItem().getItem()).getPath()
+                    + "x" + item.getItem().getCount();
+                case FallingBlockEntity falling -> " state=" + Block.getId(falling.getBlockState());
+                default -> "";
+            };
+            lines.add("n " + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getPath() + " "
+                + entity.getX() + " " + (entity.getY() - layout.y()) + " " + entity.getZ() + extra);
+        }
+        lines.sort(Comparator.naturalOrder());
+        lines.forEach(Recorder::line);
+    }
+
+    static void dumpTicks(ServerLevel world, Layout layout, int tick) {
+        for (int x = -RADIUS; x <= RADIUS; x++) {
+            for (int z = -RADIUS; z <= RADIUS; z++) {
+                var ticks = (LevelChunkTicks<?>) world.getChunk(x, z).getBlockTicks();
+                ticks.getAll()
+                    .filter(entry -> Recorder.inside(entry.pos()))
+                    .sorted(Comparator.comparingLong(ScheduledTick::subTickOrder))
+                    .forEach(entry -> System.out.printf("pending %s %d %s due=%d priority=%s order=%d%n",
+                        layout.name(), tick, Recorder.at(entry.pos()),
+                        entry.triggerTick() - world.getGameTime(), entry.priority(), entry.subTickOrder()));
+            }
+        }
+    }
+
+    static List<Layout> layouts(Path path) throws Exception {
+        var layouts = new ArrayList<Layout>();
+        Layout layout = null;
+        for (String line : Files.readAllLines(path)) {
+            line = line.strip();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            var fields = line.split("\\s+");
+            if (fields[0].equals("case")) {
+                int[] bounds = {0, 0, 15, 15};
+                for (int i = 0; i < 4 && fields.length == 10; i++) bounds[i] = number(fields, 6 + i);
+                layout = new Layout(fields[1], number(fields, 2), number(fields, 3),
+                    number(fields, 4), number(fields, 5), bounds, new ArrayList<>());
+                layouts.add(layout);
+                continue;
+            }
+            var when = fields[0].split("%");
+            int tick = Integer.parseInt(when[0]);
+            int period = when.length == 2 ? Integer.parseInt(when[1]) : 0;
+            if (fields[1].equals("use")) {
+                var pos = position(fields, 2, layout.y());
+                layout.actions().add(new Action(tick, period, "use", pos, pos, null, null));
+            } else if (fields[1].equals("summon")) {
+                // The height is relative, like every other one in a layout.
+                double y = layout.y() + Double.parseDouble(fields[4]);
+                String rest = fields.length > 6 ? " " + String.join(" ", List.of(fields).subList(6, fields.length)) : "";
+                String command = "summon " + fields[2] + " " + fields[3] + " " + y + " " + fields[5] + rest;
+                layout.actions().add(new Action(tick, period, "cmd", null, null, null, command));
+            } else {
+                int first = fields[1].equals("place") ? 2 : 1;
+                var min = position(fields, first, layout.y());
+                var max = fields.length == first + 7 ? position(fields, first + 3, layout.y()) : min;
+                var state = BlockStateParser.parseForBlock(BuiltInRegistries.BLOCK, fields[fields.length - 1], false)
+                    .blockState();
+                layout.actions().add(new Action(tick, period, first == 2 ? "place" : "set", min, max, state, null));
+            }
+        }
+        return layouts;
+    }
+
+    static BlockPos position(String[] fields, int first, int y) {
+        return new BlockPos(number(fields, first), y + number(fields, first + 1), number(fields, first + 2));
+    }
+
+    static int number(String[] fields, int index) {
+        return Integer.parseInt(fields[index]);
+    }
+}

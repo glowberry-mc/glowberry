@@ -1,0 +1,97 @@
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassHierarchyResolver;
+import java.lang.classfile.ClassTransform;
+import java.lang.classfile.CodeBuilder;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.CodeTransform;
+import java.lang.constant.ClassDesc;
+import java.lang.constant.MethodTypeDesc;
+import java.lang.instrument.ClassFileTransformer;
+import java.lang.instrument.Instrumentation;
+import java.security.ProtectionDomain;
+import java.util.function.Consumer;
+
+/**
+ * Adds a call to the probe's recorder at the start of a few of Mojang's
+ * methods, so the probe sees block changes, block events, level events and
+ * sounds in the order vanilla makes them. It reads no Mojang code: it only
+ * needs the methods' names and signatures.
+ */
+public final class ProbeAgent {
+    static final ClassDesc RECORDER = ClassDesc.of("RedstoneProbe$Recorder");
+    static final String OBJECT = "Ljava/lang/Object;";
+
+    public static void premain(String arguments, Instrumentation instrumentation) {
+        instrumentation.addTransformer(new ClassFileTransformer() {
+            @Override
+            public byte[] transform(ClassLoader loader, String name, Class<?> redefined,
+                                    ProtectionDomain domain, byte[] bytes) {
+                if (name == null) return null;
+                try {
+                    return switch (name) {
+                        case "net/minecraft/world/level/chunk/LevelChunk" -> hook(loader, bytes, "setBlockState",
+                            "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)"
+                                + "Lnet/minecraft/world/level/block/state/BlockState;",
+                            code -> code.aload(0).aload(1).aload(2).invokestatic(RECORDER, "set",
+                                MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + OBJECT + ")V")));
+                        case "net/minecraft/server/level/ServerLevel" -> {
+                            byte[] next = hook(loader, bytes, "blockEvent",
+                                "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;II)V",
+                                code -> code.aload(1).aload(2).iload(3).iload(4).invokestatic(RECORDER, "blockEvent",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + "II)V")));
+                            next = hook(loader, next, "levelEvent",
+                                "(Lnet/minecraft/world/entity/Entity;ILnet/minecraft/core/BlockPos;I)V",
+                                code -> code.iload(2).aload(3).iload(4).invokestatic(RECORDER, "levelEvent",
+                                    MethodTypeDesc.ofDescriptor("(I" + OBJECT + "I)V")));
+                            next = hook(loader, next, "playSeededSound",
+                                "(Lnet/minecraft/world/entity/Entity;DDDLnet/minecraft/core/Holder;"
+                                    + "Lnet/minecraft/sounds/SoundSource;FFJ)V",
+                                code -> code.dload(2).dload(4).dload(6).aload(8).fload(10).fload(11)
+                                    .invokestatic(RECORDER, "sound",
+                                        MethodTypeDesc.ofDescriptor("(DDD" + OBJECT + "FF)V")));
+                            yield hook(loader, next, "explode",
+                                "(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/damagesource/DamageSource;"
+                                    + "Lnet/minecraft/world/level/ExplosionDamageCalculator;DDDFZ"
+                                    + "Lnet/minecraft/world/level/Level$ExplosionInteraction;"
+                                    + "Lnet/minecraft/core/particles/ParticleOptions;"
+                                    + "Lnet/minecraft/core/particles/ParticleOptions;"
+                                    + "Lnet/minecraft/util/random/WeightedList;Lnet/minecraft/core/Holder;)V",
+                                code -> code.dload(4).dload(6).dload(8).fload(10).invokestatic(RECORDER, "explosion",
+                                    MethodTypeDesc.ofDescriptor("(DDDF)V")));
+                        }
+                        default -> null;
+                    };
+                } catch (Throwable failure) {
+                    failure.printStackTrace();
+                    System.exit(2);
+                    return null;
+                }
+            }
+        });
+    }
+
+    static byte[] hook(ClassLoader loader, byte[] bytes, String method, String descriptor,
+                       Consumer<CodeBuilder> prologue) {
+        var resolver = ClassHierarchyResolver.ofResourceParsing(loader)
+            .orElse(ClassHierarchyResolver.defaultResolver());
+        var file = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver));
+        boolean[] found = {false};
+        byte[] result = file.transformClass(file.parse(bytes), ClassTransform.transformingMethodBodies(
+            candidate -> candidate.methodName().equalsString(method)
+                && candidate.methodType().equalsString(descriptor),
+            new CodeTransform() {
+                @Override
+                public void atStart(CodeBuilder code) {
+                    found[0] = true;
+                    prologue.accept(code);
+                }
+
+                @Override
+                public void accept(CodeBuilder code, CodeElement element) {
+                    code.with(element);
+                }
+            }));
+        if (!found[0]) throw new IllegalStateException("no method " + method + descriptor);
+        return result;
+    }
+}
