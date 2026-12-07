@@ -8,7 +8,7 @@ use patinamc_data::block::{MAGMA_BLOCK, WATER};
 use serde_json::Value;
 
 use crate::{
-    block::{self, Direction},
+    block::Direction,
     feature::{InBiome, Placed, Registries},
     predicate::BlockPredicate,
     provider::StateProvider,
@@ -305,12 +305,12 @@ impl UnderwaterMagma {
         placed
     }
 
-        if level.block(x, y, z) != WATER {
+        if level.block(x, y, z).block() != WATER.block() {
             return None;
         }
         for d in 1..self.floor_search_range {
             let cy = y - d;
-            if level.block(x, cy, z) != WATER {
+            if level.block(x, cy, z).block() != WATER.block() {
                 return Some(cy);
             }
         }
@@ -318,12 +318,9 @@ impl UnderwaterMagma {
     }
 }
 
-fn is_water_or_air(state: patinamc_data::BlockState) -> bool {
-    block::is_water(state) || state.data().is_air()
-}
-
-/// Magma replaces solid rock that has no water or air below or to any side.
-    if is_water_or_air(level.block(x, y, z)) {
+/// The magma needs a full, occluding block underneath and on every side.
+    let state = level.block(x, y, z);
+    if state.block() == WATER.block() || state.data().is_air() {
         return false;
     }
     for dir in [
@@ -334,7 +331,7 @@ fn is_water_or_air(state: patinamc_data::BlockState) -> bool {
         Direction::West,
     ] {
         let [dx, dy, dz] = dir.offset();
-        if is_water_or_air(level.block(x + dx, y + dy, z + dz)) {
+        let support = level.block(x + dx, y + dy, z + dz).data();
             return false;
         }
     }
