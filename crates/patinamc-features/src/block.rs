@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use patinamc_data::{Aabb, BlockId, BlockState, TAGS};
+use patinamc_data::{Aabb, BlockId, BlockState, FluidId, TAGS};
 use serde_json::Value;
 
 /// A block state as the data writes one: a bare id, or an object with
@@ -34,6 +34,14 @@ pub fn state(json: &Value) -> BlockState {
 
 pub fn block(name: &str) -> BlockId {
     BlockId::from_name(name).unwrap_or_else(|| panic!("unknown block {name}"))
+}
+
+pub(crate) fn is_water(state: BlockState) -> bool {
+    static WATER: OnceLock<[FluidId; 2]> = OnceLock::new();
+    let water = WATER.get_or_init(|| {
+        ["minecraft:water", "minecraft:flowing_water"].map(|name| FluidId::from_name(name).unwrap())
+    });
+    water.contains(&state.data().fluid.kind())
 }
 
 /// A set of blocks: a tag, or a list in the data.

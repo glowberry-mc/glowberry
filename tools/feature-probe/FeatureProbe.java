@@ -481,6 +481,7 @@ public final class FeatureProbe {
             }
             case "getMinY": return -64;
             case "getSeaLevel": return 63;
+            case "getRawBrightness": return 0; // Decoration runs before lighting.
             case "getSeed": return 42L;
             case "getBiome": {
                net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];

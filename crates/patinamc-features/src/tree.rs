@@ -19,11 +19,11 @@
 
 use std::sync::OnceLock;
 
-use patinamc_data::{BlockState, FluidId};
+use patinamc_data::BlockState;
 use serde_json::Value;
 
 use crate::{
-    block::{Blocks, Direction},
+    block::{Blocks, Direction, is_water},
     feature::Registries,
     provider::StateProvider,
     random::FeatureRandom,
@@ -137,14 +137,6 @@ fn is_log(state: BlockState) -> bool {
 
 fn is_leaves(state: BlockState) -> bool {
     state.get_str("distance").is_some() && state.get_str("persistent").is_some()
-}
-
-fn is_water(state: BlockState) -> bool {
-    static WATER: OnceLock<[FluidId; 2]> = OnceLock::new();
-    let water = WATER.get_or_init(|| {
-        ["minecraft:water", "minecraft:flowing_water"].map(|name| FluidId::from_name(name).unwrap())
-    });
-    water.contains(&state.data().fluid.kind())
 }
 
 /// A tree being placed: the level, and what the distance pass needs.

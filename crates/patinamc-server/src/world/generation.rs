@@ -117,8 +117,35 @@ const IDLE: Duration = Duration::from_secs(10);
 
 struct JobQueue {
     /// Closed when the pool is dropped.
-    pending: Mutex<Option<VecDeque<Job>>>,
+    pending: Mutex<Option<PendingJobs>>,
     ready: Condvar,
+}
+
+#[derive(Default)]
+struct PendingJobs {
+    terrain: VecDeque<Job>,
+    decoration: VecDeque<Job>,
+}
+
+impl PendingJobs {
+    fn push(&mut self, job: Job) {
+        match job {
+            Job::Terrain(..) => self.terrain.push_back(job),
+            Job::Decorate(..) => self.decoration.push_back(job),
+        }
+    }
+
+    fn pop(&mut self) -> Option<Job> {
+        // Ready decoration can finish a chunk the player is waiting for.
+        // Terrain queued for the rest of the view must not hold it up.
+        self.decoration
+            .pop_front()
+            .or_else(|| self.terrain.pop_front())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.terrain.is_empty() && self.decoration.is_empty()
+    }
 }
 
 enum NextJob {
@@ -131,7 +158,7 @@ impl JobQueue {
     fn next(&self, warm: bool) -> NextJob {
         let pending = self.pending.lock().expect("worldgen job queue");
         let empty =
-            |pending: &mut Option<VecDeque<Job>>| pending.as_ref().is_some_and(VecDeque::is_empty);
+            |pending: &mut Option<PendingJobs>| pending.as_ref().is_some_and(PendingJobs::is_empty);
         // The condition variable releases the queue while each worker waits.
         let mut pending = if warm {
             self.ready
@@ -144,13 +171,13 @@ impl JobQueue {
                 .expect("worldgen job queue")
         };
         match pending.as_mut() {
-            Some(jobs) => jobs.pop_front().map_or(NextJob::Idle, NextJob::Run),
+            Some(jobs) => jobs.pop().map_or(NextJob::Idle, NextJob::Run),
             None => NextJob::Closed,
         }
     }
 }
 
-/// Worker threads that take worldgen jobs in the order given.
+/// Worker threads that finish ready decoration before starting more terrain.
 pub struct Pool {
     jobs: Arc<JobQueue>,
     threads: Vec<JoinHandle<()>>,
@@ -159,7 +186,7 @@ pub struct Pool {
 impl Pool {
     pub fn start(overworld: Arc<Overworld>, threads: usize, done: Sender<Request>) -> Self {
         let jobs = Arc::new(JobQueue {
-            pending: Mutex::new(Some(VecDeque::new())),
+            pending: Mutex::new(Some(PendingJobs::default())),
             ready: Condvar::new(),
         });
         let threads = (0..threads)
@@ -181,7 +208,7 @@ impl Pool {
             .expect("worldgen job queue")
             .as_mut()
             .expect("the worldgen pool is open")
-            .push_back(job);
+            .push(job);
         self.jobs.ready.notify_one();
     }
 }
@@ -361,5 +388,25 @@ impl Region<'_> {
             }
         }
         biomes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_decoration_runs_before_the_terrain_backlog() {
+        let mut jobs = PendingJobs::default();
+        let first = ChunkPos { x: 0, z: 0 };
+        let second = ChunkPos { x: 3, z: 0 };
+        let distant = ChunkPos { x: 10, z: 0 };
+        jobs.push(Job::Terrain(distant, None));
+        jobs.push(Job::Decorate(first, Box::default()));
+        jobs.push(Job::Decorate(second, Box::default()));
+        assert!(matches!(jobs.pop(), Some(Job::Decorate(pos, _)) if pos == first));
+        assert!(matches!(jobs.pop(), Some(Job::Decorate(pos, _)) if pos == second));
+        assert!(matches!(jobs.pop(), Some(Job::Terrain(pos, _)) if pos == distant));
+        assert!(jobs.is_empty());
     }
 }

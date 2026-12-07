@@ -10,7 +10,8 @@ use serde_json::Value;
 
 use crate::{
     data,
-    feature::{Placed, Registries},
+    feature::{Feature, Placed, Registries},
+    provider::StateProvider,
     random::FeatureRandom,
 };
 
@@ -96,6 +97,119 @@ fn describe(state: BlockState) -> String {
         out += &format!("[{}]", properties.join(","));
     }
     out
+}
+
+#[test]
+fn waterlily_patch_stays_on_the_water() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+    };
+    let patch = Placed::parse(&serde_json::json!("minecraft:patch_waterlily"), &registries);
+    let ground = "bedrock,stone*124,mud*2,water*2";
+    let biome = "minecraft:mangrove_swamp";
+    let mut level = Layered::new(ground, biome);
+    let mut random = FeatureRandom::new(6_947_845_299_269_018_909);
+    assert!(patch.place(&mut level, &mut random, [0, -64, 0], &|_, _| true));
+    let mut positions: Vec<_> = level.changed.into_keys().collect();
+    positions.sort_unstable();
+    // The probe's patch on the same layers and seed.
+    assert_eq!(
+        positions,
+        [
+            [0, 65, 3],
+            [2, 65, -1],
+            [3, 65, 1],
+            [3, 65, 15],
+            [4, 65, 10],
+            [5, 65, 5],
+            [6, 65, 14],
+            [7, 65, -6],
+            [7, 65, 7],
+            [8, 65, 1],
+            [10, 65, -4],
+        ]
+    );
+}
+
+#[test]
+fn single_block_features_require_support() {
+    // Support cases from `tools/feature-probe place`, before lighting.
+    for (block, ground, placed) in [
+        ("lily_pad", "water", true),
+        ("lily_pad", "water[level=4]", false),
+        ("lily_pad", "water[level=8]", false),
+        ("lily_pad", "water*2", false),
+        ("lily_pad", "oak_leaves[waterlogged=true]", true),
+        ("lily_pad", "frosted_ice", true),
+        ("brown_mushroom", "water", false),
+        ("brown_mushroom", "mud", true),
+        ("brown_mushroom", "glass", false),
+        ("red_mushroom", "podzol", true),
+        ("red_mushroom", "oak_slab[type=top]", false),
+        ("leaf_litter", "oak_leaves", false),
+        ("leaf_litter", "stone", true),
+        ("seagrass", "air,water", false),
+        ("seagrass", "ice,water", true),
+        ("tall_seagrass", "stone,water*2", true),
+        ("tall_seagrass", "stone,water,water[level=4]", false),
+        ("tall_seagrass", "stone,water[level=4],water", false),
+        ("tall_seagrass", "magma_block,water*2", false),
+        ("sea_pickle", "oak_slab[type=bottom],water", false),
+        ("sea_pickle", "stone,water", true),
+        ("spore_blossom", "air*2,stone", true),
+        ("spore_blossom", "air*2,oak_leaves", false),
+        ("spore_blossom", "air,water,stone", false),
+        ("spore_blossom", "air,lava,stone", true),
+    ] {
+        let configured = Feature::SimpleBlock(StateProvider::Simple(block.parse().unwrap()));
+        let mut level = Layered::new(&format!("air*128,{ground}"), "minecraft:swamp");
+        let mut random = FeatureRandom::new(1);
+        let pos = [0, 65, 0];
+        assert_eq!(
+            configured.place(&mut level, &mut random, pos, &|_, _| false),
+            placed,
+            "{block} on {ground}"
+        );
+        assert_eq!(
+            level.changed.contains_key(&pos),
+            placed,
+            "{block} on {ground}"
+        );
+        if block == "tall_seagrass" && placed {
+            assert_eq!(level.block(0, 66, 0).get_str("half"), Some("upper"));
+        }
+    }
+}
+
+#[test]
+fn unsupported_trees_leave_the_ground_untouched() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+    };
+    for tree in [
+        "mangrove",
+        "tall_mangrove",
+        "acacia",
+        "mega_spruce",
+        "mega_jungle_tree",
+        "cherry",
+        "azalea_tree",
+    ] {
+        let feature = Feature::parse(&serde_json::json!(format!("minecraft:{tree}")), &registries);
+        let mut level = Layered::new("bedrock,stone*124,dirt*3,grass_block", "minecraft:plains");
+        let mut random = FeatureRandom::new(1);
+        assert!(
+            !feature.place(&mut level, &mut random, [0, 65, 0], &|_, _| false),
+            "{tree}"
+        );
+        assert!(level.changed.is_empty(), "{tree}");
+    }
 }
 
 /// Runs every experiment of every dump and lists those whose blocks differ.

@@ -3,7 +3,10 @@
 
 use std::sync::OnceLock;
 
-use patinamc_data::{BlockState, FluidId};
+use patinamc_data::{
+    BlockState, FluidId,
+    block::{MAGMA_BLOCK, TALL_SEAGRASS, WATER},
+};
 use serde_json::Value;
 
 use crate::{
@@ -103,6 +106,15 @@ fn fluid(name: &str) -> FluidId {
 enum Support {
     /// On a block in this tag.
     On(Blocks),
+    /// On water or a block in this tag, with no fluid occupying the pad.
+    LilyPad(Blocks),
+    /// On a full opaque block in the unlit decoration stage, or on a block
+    /// in the tag that bypasses the light and shape checks.
+    Mushroom(Blocks),
+    SturdyTop,
+    SeaPickle,
+    Seagrass,
+    SporeBlossom,
     /// The top half of a two-block plant, over its own bottom half.
     UpperHalf,
 }
@@ -150,6 +162,36 @@ fn support(state: BlockState) -> Option<&'static Support> {
                 Support::On(tag("minecraft:supports_bamboo")),
             ),
             (
+                Blocks::parse(&serde_json::json!("minecraft:lily_pad")),
+                Support::LilyPad(tag("minecraft:supports_lily_pad")),
+            ),
+            (
+                Blocks::parse(&serde_json::json!([
+                    "minecraft:brown_mushroom",
+                    "minecraft:red_mushroom",
+                ])),
+                Support::Mushroom(tag("minecraft:overrides_mushroom_light_requirement")),
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:leaf_litter")),
+                Support::SturdyTop,
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:sea_pickle")),
+                Support::SeaPickle,
+            ),
+            (
+                Blocks::parse(&serde_json::json!([
+                    "minecraft:seagrass",
+                    "minecraft:tall_seagrass",
+                ])),
+                Support::Seagrass,
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:spore_blossom")),
+                Support::SporeBlossom,
+            ),
+            (
                 Blocks::parse(&serde_json::json!([
                     "minecraft:sunflower",
                     "minecraft:lilac",
@@ -173,6 +215,33 @@ fn support(state: BlockState) -> Option<&'static Support> {
     match support(state) {
         None => true,
         Some(Support::On(ground)) => ground.contains(below),
+        Some(Support::LilyPad(ground)) => {
+            (below.data().fluid.kind() == WATER.data().fluid.kind() || ground.contains(below))
+                && level.block(x, y, z).data().fluid.is_empty()
+        }
+        Some(Support::Mushroom(ground)) => {
+            let data = below.data();
+            ground.contains(below)
+                    && matches!(data.occlusion.boxes(), [bounds] if bounds.min == [0.0; 3] && bounds.max == [1.0; 3])
+        }
+        Some(Support::SeaPickle) => {
+                || below
+                    .data()
+                    .collision
+                    .boxes()
+                    .iter()
+                    .any(|shape| shape.min[1] <= 1.0 && shape.max[1] >= 1.0)
+        }
+        Some(Support::Seagrass) => match state.get_str("half") {
+            Some("upper") => below == TALL_SEAGRASS,
+            half => {
+                below.block() != MAGMA_BLOCK.block()
+                    && (half.is_none() || level.block(x, y, z).data().fluid == WATER.data().fluid)
+            }
+        },
+        Some(Support::SporeBlossom) => {
+                && !block::is_water(level.block(x, y, z))
+        }
         Some(Support::UpperHalf) => {
             if state.get_str("half") == Some("upper") {
                 below.block() == state.block() && below.get_str("half") == Some("lower")
