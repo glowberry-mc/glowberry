@@ -188,6 +188,41 @@ fn generated_water_solidifies_lava_across_a_chunk_edge() {
     });
 }
 
+#[test]
+fn generated_water_looks_past_dry_dripstone_for_a_drop() {
+    scratch_world("generation-water-slope", |world| {
+        let at = super::ChunkPos { x: 43, z: -45 };
+        let chunk = world.chunks.entry(at).or_insert_with(super::Chunk::empty);
+        chunk.freeze_worldgen_heightmaps();
+        // At (699, 16, -706), north and east share a drop one turn away.
+        for (x, y, z, state) in [
+            (11, 16, 14, block::WATER),
+            (11, 16, 15, block::WATER),
+            (12, 16, 15, block::WATER),
+            (10, 16, 14, block::STONE),
+            (11, 15, 13, block::STONE),
+            (11, 15, 14, block::STONE),
+            (12, 15, 14, block::POINTED_DRIPSTONE),
+        ] {
+            chunk.set_block(x, y, z, state);
+        }
+        let origin = BlockPos::new(699, 16, -706);
+        let local = crate::block_entity::LocalPos::from_block(origin).unwrap();
+        chunk
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(local);
+
+        world.finish_generated_shapes(at);
+        assert_eq!(
+            world.block(BlockPos::new(699, 16, -707)),
+            block::WATER.with(LEVEL, 1).unwrap()
+        );
+    });
+}
+
 fn state(text: &str) -> BlockState {
     let (name, properties) = text.split_once('[').unwrap_or((text, ""));
     let mut state = BlockId::from_name(name).unwrap().default_state();

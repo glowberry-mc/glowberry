@@ -348,7 +348,10 @@ fn distance_to_drop(
     distance: u8,
 ) -> u8 {
     let below = level.block(relative(pos, Direction::Down));
-    if (can_receive(below, liquid) || Liquid::of(below) == Some(liquid))
+    // A dry waterloggable block can take a source, but does not provide
+    // a downward path for the falling water used in the slope search.
+    if (Liquid::of(below) == Some(liquid)
+        || below.get(WATERLOGGED).is_none() && can_receive(below, liquid))
         && !seals_face(state, below, Direction::Down)
     {
         return distance;
