@@ -75,7 +75,8 @@ PROBE_BIOME=minecraft:cold_ocean tools/structure-probe/run.sh spawn minecraft:dr
 
 `places.sh <directory> [prefix]` writes the dumps the replay test reads into
 `<directory>/place`, four at a time, or only those whose names start with
-the prefix.
+the prefix. The `monument` group covers all four facings, dry ground
+protruding through a frozen sea and a peaceful run without elder guardians.
 
 ## What the fake level leaves out
 

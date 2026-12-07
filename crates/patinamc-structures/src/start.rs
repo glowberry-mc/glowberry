@@ -191,6 +191,7 @@ pub enum PieceKind {
     Jigsaw(JigsawPiece),
     Stronghold(HoldPiece),
     Mineshaft(MinePiece),
+    Monument(Facing),
 }
 
 /// How a ruined portal has aged, as its start decided.
@@ -268,6 +269,7 @@ impl Piece {
             PieceKind::Jigsaw(piece) => piece.nbt(tag),
             PieceKind::Stronghold(piece) => piece.nbt(tag),
             PieceKind::Mineshaft(piece) => piece.nbt(tag),
+            PieceKind::Monument(face) => tag.with("id", "minecraft:omb").with("O", *face as i32),
             PieceKind::Igloo(placed) => placed.write(tag).with("id", "minecraft:iglu"),
             PieceKind::Shipwreck {
                 placed,
@@ -404,6 +406,7 @@ impl Piece {
                     },
                 }
             }
+            "minecraft:omb" => PieceKind::Monument(Facing::from_saved(tag.int("O")?)?),
             id if id.starts_with("minecraft:ms") => PieceKind::Mineshaft(MinePiece::read(id, tag)?),
             id => PieceKind::Stronghold(HoldPiece::read(id, tag)?),
         };

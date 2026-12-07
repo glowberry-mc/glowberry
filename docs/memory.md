@@ -389,6 +389,8 @@ a preferred biome. Rooms use the same bounded start cache as jigsaw pieces.
 Mineshafts keep their corridor flags in the start's piece records. Chunk IO
 tracks a newly placed cave spider spawner until its chunk is saved, so a
 corridor spanning several chunks can place only one.
+An ocean monument keeps one piece record. Its room graph and layout are
+rebuilt in fixed-size arrays during decoration, with no per-monument cache.
 
 Templates are baked into rodata by the crate's build script: positions as
 three bytes, a palette index, and the save data of the few blocks and

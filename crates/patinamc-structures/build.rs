@@ -184,6 +184,7 @@ fn kind(id: &str, json: &Value) -> String {
         "minecraft:jungle_temple" => "Kind::JungleTemple".into(),
         "minecraft:buried_treasure" => "Kind::BuriedTreasure".into(),
         "minecraft:stronghold" => "Kind::Stronghold".into(),
+        "minecraft:ocean_monument" => "Kind::Monument".into(),
         "minecraft:mineshaft" => format!(
             "Kind::Mineshaft {{ mesa: {} }}",
             json["mineshaft_type"] == "mesa"

@@ -22,6 +22,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Trial chambers | yes | yes, with the spawner pools, vault configurations, copper weathering and seeded loot |
 | Strongholds | yes, in concentric rings | yes, including the library, prison and portal room, with its silverfish spawner and eyes |
 | Mineshafts, including badlands | yes | yes, with rails, timber supports, hanging chains, cave spider spawners and seeded chest minecarts |
+| Ocean monuments | yes | yes, with terraced walls, flooded rooms, wet sponges, the gold vault and elder guardians |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -98,6 +99,12 @@ all the same, for checking them against vanilla.
   laid out before the next branch. Pieces leave flooded borders and deep
   dark alone. Platforms bear on logs or hang from chains, and each spider
   corridor keeps track of the spawner it placed.
+- **Monuments keep one building record.** The start checks its surrounding
+  biomes. Decoration rebuilds the rooms from the seed and draws which
+  passages to close while retaining a route from each room to the entrance.
+  The shell floods the building and steps out into the surrounding water,
+  retaining its ice. Each room builds and places its contents inside the
+  current chunk.
 
 ## Clean room
 
@@ -173,3 +180,5 @@ second.
   comparison still finds sculk differences inside the piece boxes.
 - Trial spawners and vaults keep their vanilla configuration on disk.
   PatinaMC does not run their gameplay yet.
+- Ocean monuments save their elder guardians. PatinaMC has no guardian
+  simulation or monument-specific natural spawning during play.

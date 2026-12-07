@@ -45,6 +45,7 @@ pub enum Kind {
     Mineshaft {
         mesa: bool,
     },
+    Monument,
     Unsupported,
 }
 
@@ -114,6 +115,7 @@ impl Kind {
                 | Kind::Jigsaw(_)
                 | Kind::Stronghold
                 | Kind::Mineshaft { .. }
+                | Kind::Monument
         )
     }
 }

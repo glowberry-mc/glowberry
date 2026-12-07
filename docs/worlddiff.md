@@ -80,6 +80,11 @@ The badlands mineshaft at `(-48, 179)` on seed `-7201781277196754223` matches
 its full start record, all 13,196 blocks, one block entity, three minecarts
 and 120 reference chunks.
 
+The ocean monument at `(-18, -88)` on seed 42 matches all 77,372 blocks
+inside its box, its start, 16 reference chunks and three elder guardians.
+Across all 81 compared chunks, block states, biomes, heightmaps and both
+light channels agree. The saved tick queues still differ in some chunks.
+
 ## Generation order
 
 With `--twice`, both servers regenerate from scratch with reversed request

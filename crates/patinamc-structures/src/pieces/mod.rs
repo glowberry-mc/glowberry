@@ -19,6 +19,7 @@ pub mod built;
 pub mod igloo;
 pub mod jigsaw;
 pub mod mineshaft;
+pub mod monument;
 pub mod ocean_ruin;
 pub mod pyramid;
 pub mod ruined_portal;
@@ -93,6 +94,7 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
             stronghold::place(layout, world, random, clip, piece.bounds)
         }
         PieceKind::Mineshaft(layout) => mineshaft::place(layout, world, random, clip, piece.bounds),
+        PieceKind::Monument(facing) => monument::place(world, random, clip, piece.bounds, *facing),
     }
 }
 
@@ -202,6 +204,7 @@ pub fn begin(
         }
         Kind::Stronghold => return stronghold::begin(terrain, corner, seed, allows),
         Kind::Mineshaft { mesa } => mineshaft::begin(terrain, random, corner, mesa),
+        Kind::Monument => monument::begin(terrain, random, corner)?,
         Kind::Unsupported => return None,
     };
     allows(begun.reference).then_some(begun)

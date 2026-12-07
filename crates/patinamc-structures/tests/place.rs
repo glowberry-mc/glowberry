@@ -48,6 +48,7 @@ struct Layered {
     biome: u16,
     seed: i64,
     flat_depth: bool,
+    peaceful: bool,
     /// The level's own random for the chunk being placed.
     random: Xoroshiro,
 }
@@ -102,6 +103,7 @@ impl Layered {
             biome: biomes.id_of(biome).unwrap() as u16,
             seed,
             flat_depth: false,
+            peaceful: false,
             random: Xoroshiro::from_seed(0),
         }
     }
@@ -245,7 +247,7 @@ impl World for Layered {
     }
 
     fn peaceful(&self) -> bool {
-        false
+        self.peaceful
     }
 }
 
@@ -318,6 +320,9 @@ fn entity_summary(nbt: &Compound) -> String {
         }
         "minecraft:chest_minecart" => {
             format!("{:?} {:?}", nbt.str("LootTable"), nbt.long("LootTableSeed"))
+        }
+        "minecraft:elder_guardian" => {
+            format!("{:?} {}", nbt.float("Health"), mob_summary(nbt, true),)
         }
         _ => String::new(),
     };
@@ -428,6 +433,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         .count();
 
     let mut world = Layered::new(terrain, biome, seed);
+    world.peaceful = parts.next() == Some("peaceful");
     // The probe's flat generator supplies the depth of built underground structures.
     world.flat_depth = matches!(
         STRUCTURES[structure].kind,
@@ -452,7 +458,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                 let kind = STRUCTURES[structure].kind;
                 if matches!(
                     kind,
-                    Kind::Jigsaw(_) | Kind::Stronghold | Kind::Mineshaft { .. }
+                    Kind::Jigsaw(_) | Kind::Stronghold | Kind::Mineshaft { .. } | Kind::Monument
                 ) {
                     let mut random = CarverRandom::default();
                     random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);

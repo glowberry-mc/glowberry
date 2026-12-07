@@ -346,7 +346,9 @@ public final class StructureProbe {
       StringBuilder log = new StringBuilder();
       String biomeName = System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains");
       Fake fake = new Fake(terrain, biomeName, log);
-      System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain + " | " + biomeName);
+      String difficulty = System.getenv().getOrDefault("PROBE_DIFFICULTY", "normal");
+      System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain + " | " + biomeName +
+         (difficulty.equals("normal") ? "" : " | " + difficulty));
       fake.seed = seed;
       worldSeed = seed;
       fake.quiet = !System.getenv().containsKey("PROBE_TRACE");

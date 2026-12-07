@@ -57,6 +57,17 @@ fn body(id: &str, [x, y, z]: [i32; 3], left_handed: bool) -> Compound {
         .with("LeftHanded", left_handed)
 }
 
+pub(crate) fn elder_guardian(world: &mut impl World, pos: [i32; 3]) {
+    if !world.peaceful() {
+        let left_handed = handedness(world.random());
+        world.add_entity(
+            body("minecraft:elder_guardian", pos, left_handed)
+                .with("Health", 80.0f32)
+                .with("PersistenceRequired", true),
+        );
+    }
+}
+
 /// The drowned an ocean ruin spawns at `pos`, as the entity to add: the
 /// drowned itself, or what it rides with the drowned on its back. `None`
 /// on peaceful, where vanilla spawns nothing and draws nothing.
