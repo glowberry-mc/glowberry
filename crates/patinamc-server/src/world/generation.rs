@@ -108,6 +108,18 @@ impl World {
                 }
                 continue;
             }
+            if patinamc_structures::pieces::built::refresh_after_decoration(before)
+                || patinamc_structures::wall_under_foliage(before, || {
+                    self.block(BlockPos::new(pos.x, pos.y + 1, pos.z))
+                })
+            {
+                let refreshed = self.refresh_structure_shape(pos, before, &rules, &mut changes);
+                if refreshed != before {
+                    let chunk = self.chunks.get_mut(&at).unwrap();
+                    chunk.set_block(local.x(), local.y(), local.z(), refreshed);
+                }
+                continue;
+            }
             let level = BlockWorld::new(self, &rules, &mut changes);
             let mut state = before;
             if before == block::SEAGRASS
@@ -129,20 +141,6 @@ impl World {
                     || tip.get_str("vertical_direction") != Some(opposite)
                 {
                     state = before.with_str("thickness", "tip").unwrap();
-                }
-            } else if patinamc_structures::pieces::built::refresh_after_decoration(current)
-                || patinamc_structures::wall_under_foliage(current, || {
-                    self.block(BlockPos::new(pos.x, pos.y + 1, pos.z))
-                })
-            {
-                let refreshed = self.refresh_structure_shape(pos, current, &rules, &mut changes);
-                if refreshed != current {
-                    self.chunks.get_mut(&at).unwrap().set_block(
-                        local.x(),
-                        local.y(),
-                        local.z(),
-                        refreshed,
-                    );
                 }
             } else {
                 for direction in NEIGHBOUR_ORDER {
@@ -225,7 +223,7 @@ impl World {
     fn generated_faces(&self, pos: BlockPos, state: BlockState) -> BlockState {
         let mut refreshed = state;
         let mut supported = false;
-        for face in Direction::ALL {
+        for face in patinamc_features::block::Direction::ALL {
             if state.get_str(face.name()) != Some("true") {
                 continue;
             }
