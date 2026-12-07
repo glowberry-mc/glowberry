@@ -39,6 +39,11 @@ for f in tools/feature-probe/places/*.txt; do
 done
 ```
 
+Set `PATINAMC_FEATURE_PROBE_CASE` to a filename stem, such as `tree_shapes`,
+to replay a single experiment file with the `places_match_vanilla` test.
+Run the probe with `PROBE_NEXT_RANDOM=1` to also compare the random source's
+next value after each placement.
+
 Never commit the dumps: they are Mojang's output.
 
 ## Vanilla worlds

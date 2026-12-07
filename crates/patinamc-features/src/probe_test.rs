@@ -198,30 +198,43 @@ fn single_block_features_require_support() {
 }
 
 #[test]
-fn unsupported_trees_leave_the_ground_untouched() {
+fn trees_place_trunks_on_clear_ground() {
     let data = data::worldgen();
     let registries = Registries {
         features: &data["feature"],
         placed: &data["placed_feature"],
         providers: &data["block_state_provider"],
     };
-    for tree in [
-        "mangrove",
-        "tall_mangrove",
-        "acacia",
-        "mega_spruce",
-        "mega_jungle_tree",
-        "cherry",
+    for (tree, log) in [
+        ("acacia", "minecraft:acacia_log"),
+        ("mega_spruce", "minecraft:spruce_log"),
+        ("mega_jungle_tree", "minecraft:jungle_log"),
+        ("cherry", "minecraft:cherry_log"),
+        ("azalea_tree", "minecraft:oak_log"),
+        ("mangrove", "minecraft:mangrove_log"),
+        ("tall_mangrove", "minecraft:mangrove_log"),
     ] {
         let feature = Feature::parse(&serde_json::json!(format!("minecraft:{tree}")), &registries);
         let mut level = Layered::new("bedrock,stone*124,dirt*3,grass_block", "minecraft:plains");
         let mut random = FeatureRandom::new(1);
         assert!(
-            !feature.place(&mut level, &mut random, [0, 65, 0], &|_, _| false),
+            feature.place(&mut level, &mut random, [0, 65, 0], &|_, _| false),
             "{tree}"
         );
-        assert!(level.changed.is_empty(), "{tree}");
+        assert!(
+            level
+                .changed
+                .values()
+                .any(|state| state.block().name() == log),
+            "{tree}"
+        );
     }
+}
+
+#[derive(Default)]
+struct Trial {
+    blocks: BTreeMap<[i32; 3], String>,
+    next_random: Option<i64>,
 }
 
 /// Runs every experiment of every dump and lists those whose blocks differ.
@@ -248,9 +261,11 @@ fn places_match_vanilla() {
         .map(|e| e.unwrap().path())
         .collect();
     names.sort();
+    let only = std::env::var_os("PATINAMC_FEATURE_PROBE_CASE");
     for input in names
         .iter()
         .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+        .filter(|p| only.as_ref().is_none_or(|case| p.file_stem() == Some(case)))
     {
         let dump = dumps.join(input.with_extension("out").file_name().unwrap());
         let output = match std::fs::read_to_string(&dump) {
@@ -260,13 +275,13 @@ fn places_match_vanilla() {
         };
         // The probe's output by run name, in order: experiments on different
         // terrain share names.
-        let mut runs: HashMap<String, VecDeque<BTreeMap<[i32; 3], String>>> = HashMap::new();
+        let mut runs: HashMap<String, VecDeque<Trial>> = HashMap::new();
         let mut current = None;
         for line in output.lines() {
             if let Some(rest) = line.strip_prefix("experiment ") {
                 runs.entry(rest.to_owned())
                     .or_default()
-                    .push_back(BTreeMap::new());
+                    .push_back(Trial::default());
                 current = Some(rest.to_owned());
             } else if let Some(rest) = line.strip_prefix("final ")
                 && let Some(finals) = current
@@ -275,7 +290,13 @@ fn places_match_vanilla() {
             {
                 let fields: Vec<&str> = rest.splitn(4, ' ').collect();
                 let pos = std::array::from_fn(|i| fields[i].parse().unwrap());
-                finals.insert(pos, fields[3].to_owned());
+                finals.blocks.insert(pos, fields[3].to_owned());
+            } else if let Some(value) = line.strip_prefix("next random ")
+                && let Some(trial) = current
+                    .as_ref()
+                    .and_then(|name| runs.get_mut(name)?.back_mut())
+            {
+                trial.next_random = Some(value.parse().unwrap());
             }
         }
         for line in std::fs::read_to_string(input).unwrap().lines() {
@@ -293,7 +314,7 @@ fn places_match_vanilla() {
             let placed = Placed::parse(&json, &registries);
             for seed in seeds[0]..=*seeds.last().unwrap() {
                 let name = format!("{} seed {seed}", fields[4]);
-                let theirs = runs
+                let trial = runs
                     .get_mut(&name)
                     .and_then(VecDeque::pop_front)
                     .unwrap_or_else(|| panic!("{} has no run {name}", dump.display()));
@@ -311,6 +332,11 @@ fn places_match_vanilla() {
                 placed.place(&mut level, &mut random, [at[0], at[1], at[2]], &|_, _| {
                     listed
                 });
+                let next_mismatch = trial.next_random.and_then(|expected| {
+                    let actual = random.next_i64();
+                    (actual != expected).then_some((actual, expected))
+                });
+                let theirs = trial.blocks;
                 let ours: BTreeMap<[i32; 3], String> = level
                     .changed
                     .iter()
@@ -318,7 +344,7 @@ fn places_match_vanilla() {
                     .map(|(pos, state)| (*pos, describe(*state)))
                     .collect();
                 checked += 1;
-                if ours != theirs {
+                if ours != theirs || next_mismatch.is_some() {
                     if std::env::var_os("PATINAMC_PROBE_VERBOSE").is_some() {
                         eprintln!("{name}");
                         for (pos, state) in &theirs {
@@ -341,7 +367,7 @@ fn places_match_vanilla() {
                         .filter(|(p, s)| theirs.get(*p) != Some(s))
                         .count();
                     wrong.push(format!(
-                        "{}: {} blocks, {missing} missing, {extra} extra; first theirs {:?} ours {:?}",
+                        "{}: {} blocks, {missing} missing, {extra} extra; first theirs {:?} ours {:?}; next random mismatch (ours, vanilla) {next_mismatch:?}",
                         &name[..name.len().min(150)],
                         theirs.len(),
                         theirs.iter().find(|(p, s)| ours.get(*p) != Some(s)),
@@ -355,5 +381,6 @@ fn places_match_vanilla() {
         eprintln!("{line}");
     }
     eprintln!("{checked} runs, {} differ", wrong.len());
+    assert!(checked > 0, "no placement experiments matched");
     assert!(wrong.is_empty());
 }

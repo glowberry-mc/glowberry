@@ -497,6 +497,7 @@ public final class FeatureProbe {
             case "getUncachedNoiseBiome":
                line("noisebiome " + args[0] + " " + args[1] + " " + args[2]);
                return biomeAt((Integer)args[0] >> 2, (Integer)args[2] >> 2);
+            case "getLevel": return serverLevel();
             case "getChunk":
 <<<<<<< HEAD
                if (args[0] instanceof net.minecraft.core.BlockPos pos) return chunk(pos.getX() >> 4, pos.getZ() >> 4);
@@ -528,6 +529,49 @@ public final class FeatureProbe {
                throw new UnsupportedOperationException(method.toString());
          }
       }
+   }
+
+   static net.minecraft.server.level.ServerLevel serverLevel;
+
+   // The pale oak ground decorator gets its configured feature and generator
+   // from a concrete server level. Give it just those two references. Every
+   // block read and write still goes through the fake world.
+   static net.minecraft.server.level.ServerLevel serverLevel() throws Exception {
+      if (serverLevel == null) {
+         Field allocator = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+         allocator.setAccessible(true);
+         var unsafe = (sun.misc.Unsafe) allocator.get(null);
+         serverLevel = (net.minecraft.server.level.ServerLevel) levelStub(net.minecraft.server.level.ServerLevel.class, unsafe);
+      }
+      return serverLevel;
+   }
+
+   static Object levelStub(Class<?> type, sun.misc.Unsafe unsafe) throws Exception {
+      if (type == net.minecraft.world.level.chunk.status.WorldGenContext.class) {
+         var constructor = type.getDeclaredConstructors()[0];
+         Object[] args = java.util.Arrays.stream(constructor.getParameterTypes())
+            .map(t -> t.isInstance(generator) ? generator : null).toArray();
+         return constructor.newInstance(args);
+      }
+      Object object = unsafe.allocateInstance(type);
+      for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+         for (Field field : c.getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+            Class<?> fieldType = field.getType();
+            Object value = null;
+            if (fieldType == net.minecraft.core.RegistryAccess.class) value = access;
+            else if (fieldType == net.minecraft.server.level.ServerChunkCache.class
+               || fieldType == net.minecraft.server.level.ChunkMap.class
+               || fieldType == net.minecraft.world.level.chunk.status.WorldGenContext.class) {
+               value = levelStub(fieldType, unsafe);
+            }
+            if (value != null) {
+               field.setAccessible(true);
+               field.set(object, value);
+            }
+         }
+      }
+      return object;
    }
 
    static net.minecraft.core.RegistryAccess access;
@@ -609,6 +653,9 @@ public final class FeatureProbe {
       }
       log.append("result ").append(placedAny).append('\n');
       finals(fake, log);
+      if (System.getenv().containsKey("PROBE_NEXT_RANDOM")) {
+         log.append("next random ").append(random.inner.nextLong()).append('\n');
+      }
       System.out.print(log);
    }
 
