@@ -78,3 +78,77 @@ The comparison includes both light channels in chunks saved with lighting on.
 It expands implicit light values and compares positions within the build
 height. The block entity and tick rows count chunks whose saved lists differ.
 Block entities are compared by position. Pending ticks retain list order.
+
+### Measurements with structures disabled
+
+All of these samples use radius 8 and compare 28,409,856 block states each.
+The baseline uses the same vanilla decoration order, replayed on PatinaMC
+before the generation fixes.
+
+| Seed | Centre | Area | Baseline differences | Remaining differences |
+| ---: | --- | --- | ---: | ---: |
+| 42 | 0,0 | Dark forest and lush caves | 195,363 | 19,974 |
+| 4 | 0,-112 | Ice spikes and frozen river | 828 | 3 |
+| 7 | -23,33 | Dappled forest, plains and coast | 3,423 | 44 |
+| 12345 | 0,0 | Ocean, lush caves and deep dark | 92,213 | 28,749 |
+| 12345 | 39,-50 | Cherry grove, ice spikes and dappled forest | 26,067 | 24,208 |
+| -7698004251479945323 | 0,0 | Ocean, beach and lush caves | 9,252 | 1,480 |
+| -7698004251479945323 | -42,6 | Mangrove swamp and lukewarm ocean | 32,614 | 32,383 |
+| -7201781277196754223 | 0,0 | Frozen peaks, grove and deep dark | 56,743 | 56,115 |
+| -7201781277196754223 | -45,177 | Badlands, desert and dripstone caves | 3,018 | 2,339 |
+
+Both servers reproduced all 28,409,856 block states in the seed 42 and
+seed 7 repeats. On seed 42,
+the surface height and top block match across servers in 98.7497% of the
+73,984 columns. The four saved heightmaps differ in 263 to 909
+columns. Biomes match in every cell. Sky light matches at 99.9683% of
+positions and block light at 99.9137%. Of 289 chunks, one differs in
+block entities, 269 in pending block ticks and 137 in pending fluid ticks.
+
+The three remaining seed 4 differences appear during vanilla's generation
+post-processing. Marked water flows into `(52,55,-1782)` and `(76,55,-1747)`
+and makes a source at `(77,55,-1746)`. Each position starts as air and gets
+a five-tick fluid entry. PatinaMC does not run this immediate fluid update
+during generation.
+
+On seed 7, both servers wrote the same logs and canopy at `(-400,64,523)`.
+The poplar kept its coarse dirt. Vanilla then drew its litter heights
+one block above the lowest trunk write, which changed the random draws
+for all subsequent candidates. The fix removes every tree difference
+from the sample. Refreshing blocks marked by disks and lava lakes clears
+the grass differences. The remaining 44 positions are water absent in
+PatinaMC. The vanilla sample has 36 new flowing states and eight new
+sources from generation post-processing. Block entities and block light
+match throughout this sample. Pending block ticks differ in 122 chunks,
+pending fluid ticks in 152, and sky light at 10 positions.
+
+Correcting glow lichen placement also restores the seed 12345 dungeon at
+`(-89,-16,-27)`, including vanilla's generated spawner and chest data.
+In the same sample, both servers start a sculk patch at `(41,-31,-120)`.
+The first 182 writes that change a block agree. PatinaMC then attaches
+vein faces at `(37,-29,-122)` across a solid corner that vanilla skips.
+Rejecting that corner alone leaves differences in the patch and makes
+the sample worse elsewhere. The remaining sculk spread rules are open.
+
+Other differences include moss and clay in lush caves, dripstone in
+badlands caves, and canopies in mangrove swamps and cherry groves. The
+ordered run completes decoration before lighting. A run that interleaves
+lighting is needed to check grass mushrooms near partly lit neighbours.
+
+In the mangrove sample a tree in chunk `(-43,3)` removes unsupported
+vines at `(-671,66,59)` and `(-671,65,59)` after placing its roots and
+canopy. PatinaMC leaves those vines in place. The following tree in
+chunk `(-42,3)` tries to hang a propagule there and the next candidates
+diverge. The cherry sample also has trees with the same trunk origin
+and differing leaves, including `(634,109,-914)`. These traces locate
+the divergences. The full tree shape refresh and the cause of the
+remaining cherry leaf differences are open.
+
+The live generation path uses the same multithreaded ticket pipeline.
+In three alternating 11 by 11 chunk runs with two workers on Linux,
+the median CPU time for seed 4 was 9.93 seconds before and 9.51 seconds
+after. Peak RSS went from 17,940 to 18,896 KiB. For seed 42 the median
+CPU time was 10.02 and 10.11 seconds, and peak RSS was 19,152 and
+19,704 KiB. Median wall time was 10.28 and 7.39 seconds for seed 4,
+and 8.26 and 9.34 seconds for seed 42. Other tasks were running on the
+host, so wall time varied between runs.
