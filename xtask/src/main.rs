@@ -21,6 +21,7 @@ use serde_json::Value;
 
 mod client;
 mod ram;
+mod worlddiff;
 
 /// The Minecraft release PatinaMC targets. Bump this, rerun `cargo xtask datagen`
 /// and fix whatever the generated code breaks.
@@ -35,8 +36,11 @@ fn main() -> ExitCode {
         Some("datagen") => datagen(),
         Some("client") => client::run(env::args().skip(2).collect()),
         Some("ram") => ram::run(env::args().skip(2)),
+        Some("worlddiff") => worlddiff::run(env::args().skip(2)),
         _ => {
-            eprintln!("usage: cargo xtask datagen | client <address> [username] | ram [options]");
+            eprintln!(
+                "usage: cargo xtask datagen | client <address> [username] | ram [options] | worlddiff [options]"
+            );
             return ExitCode::FAILURE;
         }
     };

@@ -1,0 +1,236 @@
+//! Compare saved normal Overworld chunks from vanilla and PatinaMC.
+
+mod compare;
+mod generate;
+mod map;
+mod report;
+
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use crate::{MC_VERSION, Result, workspace_root};
+
+const MIN_Y: i32 = -64;
+const MAX_Y: i32 = 319;
+const MARGIN: i32 = 2;
+const USAGE: &str = "usage: cargo xtask worlddiff [--seed 42,123] [--radius 8] \
+                     [--center 0,0] [--slice -20,0,40] [--twice] [--out /tmp/new-directory]";
+
+#[derive(Clone, Copy)]
+struct Square {
+    x: i32,
+    z: i32,
+    radius: i32,
+}
+
+impl Square {
+    fn bounds(self) -> [i32; 4] {
+        [
+            self.x - self.radius,
+            self.z - self.radius,
+            self.x + self.radius,
+            self.z + self.radius,
+        ]
+    }
+
+    fn positions(self) -> impl Iterator<Item = (i32, i32)> {
+        let [min_x, min_z, max_x, max_z] = self.bounds();
+        (min_z..=max_z).flat_map(move |z| (min_x..=max_x).map(move |x| (x, z)))
+    }
+
+    fn with_margin(self) -> Self {
+        Self {
+            radius: self.radius + MARGIN,
+            ..self
+        }
+    }
+}
+
+struct Options {
+    seeds: Vec<i64>,
+    square: Square,
+    slices: Vec<i32>,
+    twice: bool,
+    out: PathBuf,
+}
+
+impl Options {
+    fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
+        let mut options = Self {
+            seeds: vec![42],
+            square: Square {
+                x: 0,
+                z: 0,
+                radius: 8,
+            },
+            slices: Vec::new(),
+            twice: false,
+            out: temp_path("patinamc-worlddiff"),
+        };
+        while let Some(arg) = args.next() {
+            if arg == "--twice" {
+                options.twice = true;
+                continue;
+            }
+            let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
+            match arg.as_str() {
+                "--seed" => options.seeds = number_list(&value)?,
+                "--radius" => options.square.radius = value.parse()?,
+                "--center" => {
+                    let (x, z) = value
+                        .split_once(',')
+                        .ok_or("--center needs x,z in chunks")?;
+                    options.square.x = x.parse()?;
+                    options.square.z = z.parse()?;
+                }
+                "--slice" => options.slices = number_list(&value)?,
+                "--out" => options.out = value.into(),
+                _ => return Err(format!("unknown argument {arg}\n{USAGE}").into()),
+            }
+        }
+        if !(0..=32).contains(&options.square.radius) {
+            return Err("--radius must be between 0 and 32 chunks".into());
+        }
+        if [options.square.x, options.square.z]
+            .into_iter()
+            .any(|c| !(-1_874_940..=1_874_939).contains(&c))
+        {
+            return Err("--center is too close to the world border".into());
+        }
+        if options.slices.iter().any(|y| !(MIN_Y..=MAX_Y).contains(y)) {
+            return Err(format!("--slice must be between {MIN_Y} and {MAX_Y}").into());
+        }
+        let pixels = (2 * options.square.radius as usize + 1).pow(2) * 256;
+        if pixels * (1 + options.slices.len()) * 9 > 256 * 1024 * 1024 {
+            return Err(
+                "the requested maps exceed 256 MiB; reduce the radius or slice count".into(),
+            );
+        }
+        Ok(options)
+    }
+}
+
+fn number_list<T: std::str::FromStr + Ord>(value: &str) -> Result<Vec<T>>
+where
+    T::Err: std::error::Error + 'static,
+{
+    let mut values = value
+        .split(',')
+        .map(str::parse)
+        .collect::<std::result::Result<Vec<T>, _>>()?;
+    values.sort_unstable();
+    values.dedup();
+    Ok(values)
+}
+
+fn temp_path(prefix: &str) -> PathBuf {
+    Path::new("/tmp").join(format!("{prefix}-{}", uuid::Uuid::new_v4()))
+}
+
+pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
+    let mut args = args.peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let options = Options::parse(args)?;
+    let root = workspace_root();
+    let jar = env::var_os("PATINAMC_SERVER_JAR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
+    let jar = jar.canonicalize().map_err(|error| {
+        format!(
+            "{}: {error}. Run cargo xtask datagen or set PATINAMC_SERVER_JAR",
+            jar.display()
+        )
+    })?;
+    generate::handle_interrupts()?;
+    fs::create_dir(&options.out)?;
+    let out = options.out.canonicalize()?;
+    println!("Writing worlddiff output to {}", out.display());
+    let server = generate::build_server(&root, &out)?;
+    for &seed in &options.seeds {
+        let seed_dir = out.join(format!("seed-{seed}"));
+        fs::create_dir(&seed_dir)?;
+        let work = temp_path("patinamc-worlddiff-worlds");
+        fs::create_dir(&work)?;
+        run_seed(&options, seed, &seed_dir, &work, &jar, &server)
+            .map_err(|e| format!("{e}; temporary worlds and logs are in {}", work.display()))?;
+        fs::remove_dir_all(work)?;
+    }
+    Ok(())
+}
+
+fn run_seed(
+    options: &Options,
+    seed: i64,
+    out: &Path,
+    work: &Path,
+    jar: &Path,
+    server: &Path,
+) -> Result<()> {
+    let started = Instant::now();
+    let mut worlds = Vec::new();
+    let mut generation_seconds = Vec::new();
+    for trial in 0..=usize::from(options.twice) {
+        let vanilla = work.join(format!("vanilla-{}", trial + 1));
+        let patina = work.join(format!("patina-{}", trial + 1));
+        let bounds = options.square.with_margin();
+        println!("Seed {seed}, run {}: generating vanilla", trial + 1);
+        let time = Instant::now();
+        generate::vanilla(&vanilla, jar, seed, bounds, trial > 0)?;
+        let vanilla_seconds = time.elapsed().as_secs_f64();
+        println!("Seed {seed}, run {}: generating PatinaMC", trial + 1);
+        let time = Instant::now();
+        generate::patina(&patina, server, seed, bounds, trial > 0)?;
+        generation_seconds.push([vanilla_seconds, time.elapsed().as_secs_f64()]);
+        worlds.push((vanilla, patina));
+    }
+
+    println!("Seed {seed}: comparing saved chunks");
+    let (vanilla, patina) = &worlds[0];
+    let primary = compare::worlds(
+        vanilla,
+        patina,
+        options.square,
+        Some((out, &options.slices)),
+    )?;
+    let noise = if let Some((vanilla_again, patina_again)) = worlds.get(1) {
+        Some([
+            compare::worlds(vanilla, vanilla_again, options.square, None)?,
+            compare::worlds(patina, patina_again, options.square, None)?,
+        ])
+    } else {
+        None
+    };
+    let elapsed = started.elapsed().as_secs_f64();
+    report::write(
+        out,
+        seed,
+        options.square,
+        elapsed,
+        generation_seconds,
+        &primary,
+        noise.as_ref(),
+    )?;
+
+    println!(
+        "Seed {seed}: {:.4}% block-state match in {:.1}s ({})",
+        primary.blocks.percent(),
+        elapsed,
+        out.join("summary.md").display()
+    );
+    if !primary.complete() || noise.iter().flatten().any(|report| !report.complete()) {
+        return Err(format!(
+            "seed {seed}: some requested chunks were missing or incomplete; see the report"
+        )
+        .into());
+    }
+    Ok(())
+}

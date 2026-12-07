@@ -57,6 +57,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if std::env::args().nth(1).as_deref() == Some("pregen") {
+        return match world::pregen::run(&config, std::env::args().skip(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                error!("{message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if !config.online_mode {
         warn!("Online mode is off: players are not authenticated and anyone can join as anyone");
     }

@@ -1,0 +1,212 @@
+use std::{
+    fmt::Write as _,
+    fs::{self, File},
+    io::{BufWriter, Write},
+    path::Path,
+};
+
+use serde::Serialize;
+
+use super::{
+    MARGIN, Square,
+    compare::{Match, Report},
+};
+use crate::{MC_VERSION, Result};
+
+#[derive(Serialize)]
+struct Summary<'a> {
+    minecraft_version: &'static str,
+    seed: i64,
+    centre: [i32; 2],
+    radius: i32,
+    margin: i32,
+    bounds: [i32; 4],
+    elapsed_seconds: f64,
+    generation_seconds_vanilla_patina: Vec<[f64; 2]>,
+    block_state_match_percent: f64,
+    block_id_match_percent: f64,
+    biome_match_percent: f64,
+    vanilla_vs_patina: &'a Report,
+    vanilla_self_diff: Option<&'a Report>,
+    patina_self_diff: Option<&'a Report>,
+}
+
+pub fn write(
+    out: &Path,
+    seed: i64,
+    square: Square,
+    elapsed: f64,
+    generation_seconds: Vec<[f64; 2]>,
+    primary: &Report,
+    noise: Option<&[Report; 2]>,
+) -> Result<()> {
+    let summary = Summary {
+        minecraft_version: MC_VERSION,
+        seed,
+        centre: [square.x, square.z],
+        radius: square.radius,
+        margin: MARGIN,
+        bounds: square.bounds(),
+        elapsed_seconds: elapsed,
+        generation_seconds_vanilla_patina: generation_seconds,
+        block_state_match_percent: primary.blocks.percent(),
+        block_id_match_percent: primary.block_ids.percent(),
+        biome_match_percent: primary.biomes.percent(),
+        vanilla_vs_patina: primary,
+        vanilla_self_diff: noise.map(|pair| &pair[0]),
+        patina_self_diff: noise.map(|pair| &pair[1]),
+    };
+    let mut json = BufWriter::new(File::create(out.join("report.json"))?);
+    serde_json::to_writer_pretty(&mut json, &summary)?;
+    json.flush()?;
+
+    let [min_x, min_z, max_x, max_z] = summary.bounds;
+    let mut md = format!(
+        "# World comparison for seed {seed}\n\n\
+        Minecraft {MC_VERSION}, chunks ({min_x}, {min_z}) to ({max_x}, {max_z}) inclusive. \
+        Generated with a {MARGIN}-chunk margin. Elapsed {elapsed:.1}s after the server build.\n\n\
+        Compared {} chunks. Skipped {}.\n\n",
+        primary.compared_chunks,
+        primary.skipped_chunks.len()
+    );
+    writeln!(md, "| Run | Vanilla generation | PatinaMC generation |")?;
+    writeln!(md, "| --- | ---: | ---: |")?;
+    for (index, [vanilla, patina]) in summary.generation_seconds_vanilla_patina.iter().enumerate() {
+        writeln!(md, "| {} | {vanilla:.1}s | {patina:.1}s |", index + 1)?;
+    }
+    writeln!(md)?;
+    match_header(&mut md)?;
+    for (name, stat) in [
+        ("Block states", &primary.blocks),
+        ("Block IDs", &primary.block_ids),
+        ("Surface height and top block ID", &primary.surface),
+        ("Biome cells", &primary.biomes),
+    ] {
+        match_row(&mut md, name, stat)?;
+    }
+
+    if let Some([vanilla, patina]) = noise {
+        writeln!(md, "\n## Generation order noise\n")?;
+        writeln!(
+            md,
+            "The second run reverses the ticket order. Vanilla reverses its forceload tiles."
+        )?;
+        writeln!(md, "Each server is compared with its own first run.\n")?;
+        match_header(&mut md)?;
+        for (name, diff) in [("Vanilla", vanilla), ("PatinaMC", patina)] {
+            match_row(&mut md, &format!("{name} block states"), &diff.blocks)?;
+            match_row(&mut md, &format!("{name} block IDs"), &diff.block_ids)?;
+            match_row(&mut md, &format!("{name} surface columns"), &diff.surface)?;
+            match_row(&mut md, &format!("{name} biome cells"), &diff.biomes)?;
+        }
+    }
+
+    writeln!(md, "\n## Blocks by elevation and vanilla material\n")?;
+    match_header(&mut md)?;
+    for (name, stat) in &primary.by_sea_level {
+        match_row(&mut md, name, stat)?;
+    }
+    for (name, stat) in &primary.by_left_class {
+        match_row(&mut md, name, stat)?;
+    }
+    for (y, stat) in &primary.by_y {
+        match_row(&mut md, &format!("Y {y} to {}", y + 15), stat)?;
+    }
+
+    writeln!(md, "\n## Heightmaps\n")?;
+    writeln!(
+        md,
+        "| Heightmap | Different columns | Compared columns | Max height gap | Missing vanilla chunks | Missing PatinaMC chunks |"
+    )?;
+    writeln!(md, "| --- | ---: | ---: | ---: | ---: | ---: |")?;
+    for (name, map) in &primary.heightmaps {
+        writeln!(
+            md,
+            "| {name} | {} | {} | {} | {} | {} |",
+            map.columns.mismatches,
+            map.columns.total,
+            map.max_delta,
+            map.missing_left,
+            map.missing_right
+        )?;
+    }
+
+    writeln!(md, "\n## Top 15 block ID substitutions\n")?;
+    writeln!(md, "| Vanilla | PatinaMC | Blocks |")?;
+    writeln!(md, "| --- | --- | ---: |")?;
+    for row in primary.confusions.iter().take(15) {
+        writeln!(
+            md,
+            "| {} | {} | {} |",
+            short(&row.left),
+            short(&row.right),
+            row.count
+        )?;
+    }
+    writeln!(
+        md,
+        "\n{} positions have the same block ID with different properties. Counts by block ID are in the JSON report.",
+        primary.blocks.mismatches - primary.block_ids.mismatches
+    )?;
+
+    writeln!(md, "\n## Feature block counts\n")?;
+    writeln!(
+        md,
+        "| Block | Vanilla | PatinaMC | PatinaMC minus vanilla |"
+    )?;
+    writeln!(md, "| --- | ---: | ---: | ---: |")?;
+    for row in primary.block_counts.iter().filter(|row| row.feature) {
+        writeln!(
+            md,
+            "| {} | {} | {} | {:+} |",
+            short(&row.block),
+            row.left,
+            row.right,
+            row.right as i64 - row.left as i64
+        )?;
+    }
+
+    writeln!(md, "\n## Worst chunks\n")?;
+    writeln!(md, "| Chunk X | Chunk Z | Different block states |")?;
+    writeln!(md, "| ---: | ---: | ---: |")?;
+    for row in primary.worst_chunks.iter().take(15) {
+        writeln!(md, "| {} | {} | {} |", row.x, row.z, row.blocks)?;
+    }
+    if let Some([vanilla, patina]) = noise {
+        writeln!(
+            md,
+            "\nSkipped chunks in self-comparisons: {} vanilla, {} PatinaMC.",
+            vanilla.skipped_chunks.len(),
+            patina.skipped_chunks.len()
+        )?;
+    }
+    writeln!(
+        md,
+        "\n[JSON report](report.json) · [Vanilla surface](surface-vanilla.png) · \
+        [PatinaMC surface](surface-patina.png) · [Column diff](surface-diff.png)"
+    )?;
+    fs::write(out.join("summary.md"), md)?;
+    Ok(())
+}
+
+fn match_header(md: &mut String) -> std::fmt::Result {
+    writeln!(md, "| Sample | Match | Different | Compared |")?;
+    writeln!(md, "| --- | ---: | ---: | ---: |")
+}
+
+fn match_row(md: &mut String, name: &str, stat: &Match) -> std::fmt::Result {
+    let percent = if stat.total > 0 {
+        format!("{:.4}%", stat.percent())
+    } else {
+        "n/a".to_owned()
+    };
+    writeln!(
+        md,
+        "| {name} | {percent} | {} | {} |",
+        stat.mismatches, stat.total
+    )
+}
+
+fn short(name: &str) -> &str {
+    name.strip_prefix("minecraft:").unwrap_or(name)
+}

@@ -25,6 +25,7 @@ pub mod palette;
 #[cfg(test)]
 mod parity_test;
 mod pipeline;
+pub mod pregen;
 mod spawn;
 mod storage;
 
