@@ -33,7 +33,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          live=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=1" --jq '.[0].sha // empty')
+          # The live site is the newest deployment that succeeded.
+          live=
+          for deployment in $(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=20" --jq '.[] | "\(.id):\(.sha)"'); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/deployments/${deployment%%:*}/statuses?per_page=1" --jq '.[0].state // empty')
+            if [ "$state" = success ]; then live=${deployment#*:}; break; fi
+          done
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ -z "$live" ] \
             || ! git cat-file -e "$live^{commit}" 2>/dev/null \
             || ! git diff --quiet "$live" HEAD -- site docs README.md 'crates/*/README.md' 'tools/*/README.md' .github/workflows/docs.yml; then
