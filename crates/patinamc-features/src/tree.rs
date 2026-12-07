@@ -345,6 +345,7 @@ struct TrunkBase {
     fn set_distances(&mut self) {
         let (low, high) = (self.low, self.high);
         let inside = |p: [i32; 3]| (0..3).all(|i| (low[i]..=high[i]).contains(&p[i]));
+        let mut shape = TreeFootprint::new(low, high);
         for &pos in &self.shaped {
             shape.fill(pos);
         }
@@ -394,6 +395,7 @@ struct TrunkBase {
 
     /// Runs shape updates across the boundary of the placed tree in vanilla's
     /// Z, Y, X axis order so adjacent vines and snowy soil stay consistent.
+    fn update_edges(&mut self, shape: &TreeFootprint) {
         let [lx, ly, lz] = shape.low;
         let [sx, sy, sz] = shape.size;
         let visit = |this: &mut Self, a: [i32; 3], b: [i32; 3], dir: Direction| {
@@ -603,12 +605,14 @@ fn update_vine(
     updated
 }
 
-/// Compact bitset over a tree's bounding box for edge shape updates.
+/// The blocks a tree wrote and the leaves it reached, as bits over its bounding box.
+struct TreeFootprint {
     low: [i32; 3],
     size: [i32; 3],
     bits: Vec<u64>,
 }
 
+impl TreeFootprint {
     fn new(low: [i32; 3], high: [i32; 3]) -> Self {
         let size = [0, 1, 2].map(|i| (high[i] - low[i] + 1).max(0));
         let count = size[0] as usize * size[1] as usize * size[2] as usize;
