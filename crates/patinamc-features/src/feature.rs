@@ -7,12 +7,14 @@ use serde_json::Value;
 use crate::{
     cave::Cave,
     mushroom::HugeMushroom,
+    ocean::{BlockColumn, CoralClaw, CoralTree, UnderwaterMagma},
     ore::Ore,
     placement::{self, Modifier},
     provider::StateProvider,
     random::FeatureRandom,
     surface::Surface,
     tree::{Fallen, Tree},
+    underground::{Geode, MonsterRoom, SculkPatch, SculkVein},
 };
 
 /// Whether a position's biome lists the top placed feature being run.
@@ -102,12 +104,21 @@ pub enum Feature {
     Mushroom(Box<HugeMushroom>),
     Surface(Box<Surface>),
     Cave(Cave),
+    BlockColumn(Box<BlockColumn>),
+    CoralTree(CoralTree),
+    CoralClaw(CoralClaw),
+    UnderwaterMagma(UnderwaterMagma),
+    MonsterRoom,
+    SculkVein(Box<SculkVein>),
+    SculkPatch(SculkPatch),
+    Geode(Box<Geode>),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
 
 impl Feature {
     pub fn parse(json: &Value, registries: &Registries<'_>) -> Self {
+        let id = json.as_str();
         let json = match json {
             Value::String(id) => registries
                 .features
@@ -161,6 +172,14 @@ impl Feature {
             "minecraft:ore" => Self::Ore(Ore::parse(json)),
             "minecraft:tree" => Self::Tree(Box::new(Tree::parse(json, registries))),
             "minecraft:fallen_tree" => Self::Fallen(Box::new(Fallen::parse(json, registries))),
+            "minecraft:block_column" if id == Some("minecraft:kelp") => {
+                Self::BlockColumn(Box::new(BlockColumn::parse(json, registries)))
+            }
+            "minecraft:multiface_growth"
+                if json["block"].as_str() == Some("minecraft:sculk_vein") =>
+            {
+                Self::SculkVein(Box::new(SculkVein::parse(json)))
+            }
             kind @ ("minecraft:block_column"
             | "minecraft:vegetation_patch"
             | "minecraft:waterlogged_vegetation_patch"
@@ -188,6 +207,12 @@ impl Feature {
             | "minecraft:block_blob") => {
                 Self::Surface(Box::new(Surface::parse(kind, json, registries)))
             }
+            "minecraft:coral_tree" => Self::CoralTree(CoralTree::parse(json, registries)),
+            "minecraft:coral_claw" => Self::CoralClaw(CoralClaw::parse(json, registries)),
+            "minecraft:underwater_magma" => Self::UnderwaterMagma(UnderwaterMagma::parse(json)),
+            "minecraft:monster_room" => Self::MonsterRoom,
+            "minecraft:sculk_patch" => Self::SculkPatch(SculkPatch::parse(json)),
+            "minecraft:geode" => Self::Geode(Box::new(Geode::parse(json, registries))),
             other => Self::Unsupported(other.into()),
         }
     }
@@ -236,6 +261,14 @@ impl Feature {
             Self::Mushroom(mushroom) => mushroom.place(level, random, pos),
             Self::Surface(surface) => surface.place(level, random, pos),
             Self::Cave(cave) => cave.place(level, random, pos, in_biome),
+            Self::BlockColumn(column) => column.place(level, random, pos),
+            Self::CoralTree(tree) => tree.place(level, random, pos, in_biome),
+            Self::CoralClaw(claw) => claw.place(level, random, pos, in_biome),
+            Self::UnderwaterMagma(magma) => magma.place(level, random, pos),
+            Self::MonsterRoom => MonsterRoom.place(level, random, pos),
+            Self::SculkVein(vein) => vein.place(level, random, pos),
+            Self::SculkPatch(patch) => patch.place(level, random, pos),
+            Self::Geode(geode) => geode.place(level, random, pos),
             Self::Unsupported(_) => false,
         }
     }

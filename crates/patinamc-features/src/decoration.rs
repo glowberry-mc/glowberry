@@ -82,6 +82,38 @@ impl Heightmap {
     /// Every biome of the chunk at `chunk` and its neighbours, in any order,
     /// possibly repeated.
     fn biomes_near(&self, chunk: (i32, i32)) -> Vec<u16>;
+    /// The world seed, for features whose noise depends on it.
+    fn seed(&self) -> i64 {
+        42
+    }
+}
+
+struct Seeded<'a, L>(&'a mut L, i64);
+
+    fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
+        self.0.block(x, y, z)
+    }
+    fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
+        self.0.set_block(x, y, z, state)
+    }
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+        self.0.height(heightmap, x, z)
+    }
+    fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.0.biome(x, y, z)
+    }
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
+        self.0.is_cold(biome, pos)
+    }
+    fn sea_level(&self) -> i32 {
+        self.0.sea_level()
+    }
+    fn biomes_near(&self, chunk: (i32, i32)) -> Vec<u16> {
+        self.0.biomes_near(chunk)
+    }
+    fn seed(&self) -> i64 {
+        self.1
+    }
 }
 
 /// The overworld's features, ready to decorate chunks of one world.
@@ -183,6 +215,7 @@ impl Features {
     }
 
     /// Decorates the chunk at `chunk`, writing into it and its neighbours.
+        let mut level = Seeded(level, self.seed);
         let origin = [chunk.0 * 16, OVERWORLD.min_y, chunk.1 * 16];
         let mut nearby = level.biomes_near(chunk);
         nearby.sort_unstable();
@@ -197,7 +230,7 @@ impl Features {
                 random.feature_seed(decoration, index, step);
                 let in_biome = |level: &_, [x, y, z]: [i32; 3]| {
                 };
-                self.placed[feature].place(level, &mut random, origin, &in_biome);
+                self.placed[feature].place(&mut level, &mut random, origin, &in_biome);
             }
         }
     }

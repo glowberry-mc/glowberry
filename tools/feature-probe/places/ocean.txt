@@ -1,0 +1,15 @@
+# Ocean features: kelp (block_column), corals, sea_pickle, underwater_magma, blue_ice.
+bedrock,stone*40,gravel,water*22 | 1..10 | 0 -22 0 | minecraft:cold_ocean | {"feature":"minecraft:kelp","placement":[]}
+bedrock,stone*40,gravel,water*4 | 1..6 | 0 -22 0 | minecraft:cold_ocean | {"feature":"minecraft:kelp","placement":[]}
+bedrock,stone*40,gravel,water*2 | 1..3 | 0 -22 0 | minecraft:cold_ocean | {"feature":"minecraft:kelp","placement":[]}
+bedrock,stone*40,gravel,water*22 | 1..5 | 0 -64 0 | minecraft:cold_ocean | minecraft:kelp_cold
+bedrock,stone*40,gravel,water*22 | 1..5 | 80 -64 80 | minecraft:cold_ocean | minecraft:kelp_cold
+bedrock,stone*40,gravel,water*22 | 1..5 | 80 -64 80 | minecraft:lukewarm_ocean | minecraft:kelp_warm
+bedrock,stone*40,sand,water*22 | 1..5 | 0 -22 0 | minecraft:warm_ocean | {"feature":"minecraft:coral/block_decoration","placement":[]}
+bedrock,stone*40,sand,water*22 | 1..20 | 0 -22 0 | minecraft:warm_ocean | {"feature":"minecraft:warm_ocean_vegetation","placement":[]}
+bedrock,stone*40,sand,water*22 | 1..5 | 0 -64 0 | minecraft:warm_ocean | minecraft:sea_pickle
+bedrock,stone*20,water*8,stone*10 | 1..8 | 0 -40 0 | minecraft:ocean | {"feature":"minecraft:underwater_magma","placement":[]}
+bedrock,stone*20,water*8,stone*10 | 1..4 | 0 -36 0 | minecraft:ocean | {"feature":"minecraft:underwater_magma","placement":[]}
+bedrock,stone*20,water*2,air*5,stone*10 | 1..4 | 0 -43 0 | minecraft:ocean | {"feature":"minecraft:underwater_magma","placement":[]}
+bedrock,stone*123,water*2,packed_ice*3 | 1..8 | 0 61 0 | minecraft:frozen_ocean | {"feature":"minecraft:blue_ice","placement":[]}
+bedrock,stone*123,water*2,packed_ice*3 | 1..4 | 0 62 0 | minecraft:frozen_ocean | {"feature":"minecraft:blue_ice","placement":[]}

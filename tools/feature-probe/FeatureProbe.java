@@ -48,10 +48,13 @@ public final class FeatureProbe {
       // Bind the vanilla data pack's tags to the built-in registries, as a server does on start.
       var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(
          net.minecraft.server.packs.PackType.SERVER_DATA, List.of(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource().fullResources()));
-      net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY))
+      var builtin = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
+      net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, builtin)
          .forEach(net.minecraft.core.Registry.PendingTags::apply);
       net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.forEach(net.minecraft.world.level.block.state.BlockBehaviour.BlockStateBase::initCache);
-      registries = VanillaRegistries.createWorldLookup();
+      var world = net.minecraft.resources.RegistryDataLoader.load(
+         resources, builtin.listRegistries().toList(), net.minecraft.resources.RegistryDataLoader.WORLD_REGISTRIES, Runnable::run).join();
+      registries = HolderLookup.Provider.create(java.util.stream.Stream.concat(builtin.listRegistries(), world.listRegistries()));
       Holder<NoiseGeneratorSettings> settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
       MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
          registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)
@@ -499,14 +502,7 @@ public final class FeatureProbe {
                return biomeAt((Integer)args[0] >> 2, (Integer)args[2] >> 2);
             case "getLevel": return serverLevel();
             case "getChunk":
-<<<<<<< HEAD
                if (args[0] instanceof net.minecraft.core.BlockPos pos) return chunk(pos.getX() >> 4, pos.getZ() >> 4);
-||||||| parent of 3f02bd5 (feat(worldgen): generate cave vegetation and dripstone)
-=======
-               if (args[0] instanceof net.minecraft.core.BlockPos pos) {
-                  return chunk(pos.getX() >> 4, pos.getZ() >> 4);
-               }
->>>>>>> 3f02bd5 (feat(worldgen): generate cave vegetation and dripstone)
                return chunk((Integer)args[0], (Integer)args[1]);
             case "hasChunk": return true;
             case "getLevelData": line("leveldata"); return null;
@@ -520,6 +516,8 @@ public final class FeatureProbe {
             case "isClientSide": return false;
             case "getBlockEntity": line("blockentity"); return method.getReturnType() == java.util.Optional.class ? java.util.Optional.empty() : null;
             case "scheduleTick": line("tick " + args[0]); return null;
+            case "playSound":
+            case "levelEvent": return null;
             case "getRandom": line("levelrandom"); return RandomSource.create(0);
             case "toString": return "Fake";
             case "hashCode": return 0;
