@@ -1,0 +1,4 @@
+# A sulphur spike can reject a pool when it intersects the cavity boundary.
+bedrock,deepslate*64,sulfur,air*30 / 1..3 1..3 : bedrock,deepslate*64,sulfur,sulfur_spike | 0..4 | 0 1 0 | minecraft:sulfur_caves | {"feature":"minecraft:sulfur_pool","placement":[]}
+bedrock,deepslate*64,sulfur,air*30 / 1..1 0..0 : bedrock,deepslate*63,sulfur_spike,sulfur | 0..4 | 0 1 0 | minecraft:sulfur_caves | {"feature":"minecraft:sulfur_pool","placement":[]}
+bedrock,deepslate*64,sulfur,air*30 / 0..0 0..0 : bedrock,deepslate*64,sulfur_spike,air*30 | 0..4 | 0 1 0 | minecraft:sulfur_caves | {"feature":"minecraft:sulfur_pool","placement":[]}

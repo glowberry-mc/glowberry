@@ -37,7 +37,7 @@ impl Lake {
         origin: [i32; 3],
     ) -> bool {
         let [x, y, z] = origin;
-        if y <= OVERWORLD.min_y + 4 || !self.can_place.test(level, origin) {
+        if y <= OVERWORLD.min_y + 4 {
             return false;
         }
         let corner = [
@@ -57,7 +57,7 @@ impl Lake {
             } else {
                 !block::is_solid(surrounding) && surrounding != fluid
             };
-            if unsuitable {
+            if unsuitable || !self.can_place.test(level, at) {
                 return false;
             }
         }
