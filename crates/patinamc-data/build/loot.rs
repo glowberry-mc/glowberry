@@ -1,4 +1,4 @@
-//! Turns vanilla's block loot tables into static data: nested enums and
+//! Turns vanilla's block and chest loot tables into static data: nested enums and
 //! slices in rodata, indexed by block id. Anything PatinaMC can't evaluate
 //! yet becomes an `Unsupported` node that drops nothing, and is reported as a
 //! build warning so a data bump that adds new kinds gets noticed.
@@ -16,6 +16,7 @@ struct Ids<'a> {
     blocks: &'a HashMap<String, u32>,
     items: &'a HashMap<String, u32>,
     predicates: HashMap<String, Value>,
+    data_root: &'a Path,
     unsupported: BTreeSet<String>,
 }
 
@@ -46,6 +47,7 @@ pub fn generate(out_dir: &Path, data_root: &Path, registries: &Value) {
         blocks: &blocks,
         items: &items,
         predicates,
+        data_root,
         unsupported: BTreeSet::new(),
     };
 
@@ -79,8 +81,26 @@ pub fn generate(out_dir: &Path, data_root: &Path, registries: &Value) {
         }
     }
     out.push_str("];\n");
+    let chest_dir = data_root.join("loot_table/chests");
+    println!("cargo:rerun-if-changed={}", chest_dir.display());
+    let mut names = Vec::new();
+    super::collect_json_ids(&chest_dir, &chest_dir, &mut names);
+    names.sort_unstable();
+    out.push_str("pub(crate) static CHEST_LOOT: &[(&str, &LootTable)] = &[\n");
+    for name in names {
+        let path = name.strip_prefix("minecraft:").unwrap();
+        let table = super::read_json(&chest_dir.join(format!("{path}.json")));
+        writeln!(
+            out,
+            "({:?}, &{}),",
+            format!("minecraft:chests/{path}"),
+            ids.table(&table)
+        )
+        .unwrap();
+    }
+    out.push_str("];\n");
     for kind in &ids.unsupported {
-        println!("cargo:warning=loot tables: {kind} is not supported yet and drops nothing");
+        println!("cargo:warning=loot tables: {kind} is not supported yet");
     }
     fs::write(out_dir.join("loot.rs"), out).unwrap();
 }
@@ -137,6 +157,16 @@ impl Ids<'_> {
                 let modifiers = self.modifiers(entry.get("modifier"));
                 format!(
                     "LootEntry::Item {{ item: ItemId({item}), weight: {weight}, conditions: {conditions}, modifiers: {modifiers} }}"
+                )
+            }
+            "minecraft:empty" | "minecraft:loot_table" => {
+                let weight = entry.get("weight").and_then(Value::as_u64).unwrap_or(1);
+                let table = entry["value"]
+                    .as_str()
+                    .map_or("None".to_owned(), |name| format!("Some({name:?})"));
+                let modifiers = self.modifiers(entry.get("modifier"));
+                format!(
+                    "LootEntry::Table {{ table: {table}, weight: {weight}, conditions: {conditions}, modifiers: {modifiers} }}"
                 )
             }
             "minecraft:alternatives" => {
@@ -359,6 +389,23 @@ impl Ids<'_> {
         slice(modifiers)
     }
 
+    fn enchantment_names(&self, options: &Value, out: &mut Vec<String>) {
+        if options.is_null() {
+            let dir = self.data_root.join("enchantment");
+            super::collect_json_ids(&dir, &dir, out);
+            out.sort_unstable();
+        }
+        for entry in many(Some(options)).into_iter().filter_map(Value::as_str) {
+            if let Some(tag) = entry.strip_prefix("#minecraft:") {
+                let dir = self.data_root.join("tags/enchantment");
+                let tag = super::read_json(&dir.join(format!("{tag}.json")));
+                self.enchantment_names(&tag["values"], out);
+            } else if !out.iter().any(|name| name == entry) {
+                out.push(entry.to_owned());
+            }
+        }
+    }
+
     fn modifier(&mut self, modifier: &Value) -> String {
         let conditions = self.conditions(modifier.get("condition"));
         let kind = modifier["type"].as_str().unwrap();
@@ -368,6 +415,27 @@ impl Ids<'_> {
                 self.number(&modifier["count"]),
                 modifier["add"].as_bool().unwrap_or(false)
             ),
+            "minecraft:enchant_randomly" => {
+                let mut options = Vec::new();
+                self.enchantment_names(&modifier["options"], &mut options);
+                let options = slice(options.into_iter().map(|name| {
+                    let id = name.strip_prefix("minecraft:").unwrap();
+                    let definition = super::read_json(&self.data_root.join(format!("enchantment/{id}.json")));
+                    let max_level = definition["max_level"].as_u64().unwrap();
+                    let item = &definition["supported_items"];
+                    let supported = match item.as_str().and_then(|name| name.strip_prefix('#')) {
+                        Some(tag) => format!("ItemSet::Tag({tag:?})"),
+                        None => format!("ItemSet::Items({})", slice(
+                            many(Some(item)).into_iter().map(|item| format!("ItemId({})", self.items[item.as_str().unwrap()]))
+                        )),
+                    };
+                    format!("LootEnchantment {{ name: {name:?}, max_level: {max_level}, supported: {supported} }}")
+                }));
+                let only_compatible = modifier["only_compatible"].as_bool().unwrap_or(true);
+                format!(
+                    "LootFunctionKind::EnchantRandomly {{ options: {options}, only_compatible: {only_compatible} }}"
+                )
+            }
             "minecraft:explosion_decay" => "LootFunctionKind::ExplosionDecay".to_owned(),
             "minecraft:limit_count" => {
                 let limit = &modifier["limit"];

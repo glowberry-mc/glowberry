@@ -70,6 +70,30 @@ public final class FeatureProbe {
                + " surface " + net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE.isOpaque().test(stone)
                + " grass " + net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR.isOpaque().test(net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState()));
          }
+         case "loot" -> {
+            net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(registries)
+               .forEach(net.minecraft.core.component.DataComponentInitializers.PendingComponents::apply);
+            prepareLootServer();
+            var lootPath = java.nio.file.Path.of(args[1]);
+            var json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(lootPath));
+            var ops = registries.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+            var table = net.minecraft.world.level.storage.loot.LootTable.DIRECT_CODEC.parse(ops, json).getOrThrow();
+            var params = new net.minecraft.world.level.storage.loot.LootParams.Builder(serverLevel())
+               .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN, net.minecraft.world.phys.Vec3.ZERO)
+               .create(net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.CHEST);
+            for (int i = 2; i < args.length; i++) {
+               var chest = new net.minecraft.world.SimpleContainer(27);
+               table.fill(chest, params, Long.parseLong(args[i]));
+               System.out.println("seed " + args[i]);
+               for (int slot = 0; slot < chest.getContainerSize(); slot++) {
+                  var item = chest.getItem(slot);
+                  if (item.isEmpty()) continue;
+                  var nbt = net.minecraft.world.item.ItemStack.CODEC
+                     .encodeStart(registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), item).getOrThrow();
+                  System.out.println(slot + " " + nbt);
+               }
+            }
+         }
          case "places" -> {
             // One experiment per line: terrain | seeds | x y z | biome | placed feature
             for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(args[1]))) {
@@ -368,6 +392,7 @@ public final class FeatureProbe {
     */
    static final class Fake implements java.lang.reflect.InvocationHandler {
       final Map<ChunkPos, net.minecraft.world.level.chunk.ProtoChunk> chunks = new HashMap<>();
+      final Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.entity.BlockEntity> blockEntities = new HashMap<>();
       final List<net.minecraft.world.level.block.state.BlockState> layers = new ArrayList<>();
       final Holder<net.minecraft.world.level.biome.Biome> biome;
       /** When set, the biome outside this chunk. */
@@ -407,6 +432,20 @@ public final class FeatureProbe {
 
       net.minecraft.world.level.block.state.BlockState get(final net.minecraft.core.BlockPos pos) {
          return chunk(pos.getX() >> 4, pos.getZ() >> 4).getBlockState(pos);
+      }
+
+      void set(final net.minecraft.core.BlockPos pos, final net.minecraft.world.level.block.state.BlockState state) {
+         var old = get(pos);
+         chunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, state, 0);
+         if (!old.is(state.getBlock())) {
+            blockEntities.remove(pos);
+            if (state.hasBlockEntity() && state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block) {
+               var entity = block.newBlockEntity(pos, state);
+               if (entity != null) blockEntities.put(pos, entity);
+            }
+         } else if (blockEntities.containsKey(pos)) {
+            blockEntities.get(pos).setBlockState(state);
+         }
       }
 
       Holder<net.minecraft.world.level.biome.Biome> biomeAt(final int chunkX, final int chunkZ) {
@@ -458,13 +497,13 @@ public final class FeatureProbe {
                net.minecraft.core.BlockPos pos = ((net.minecraft.core.BlockPos)args[0]).immutable();
                net.minecraft.world.level.block.state.BlockState state = (net.minecraft.world.level.block.state.BlockState)args[1];
                line("set " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state) + " " + args[2]);
-               chunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, state, 0);
+               set(pos, state);
                return true;
             }
             case "removeBlock": {
                net.minecraft.core.BlockPos pos = ((net.minecraft.core.BlockPos)args[0]).immutable();
                line("remove " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
-               chunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 0);
+               set(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
                return true;
             }
             case "getHeight": {
@@ -514,7 +553,14 @@ public final class FeatureProbe {
                line("generating " + what);
                return null;
             case "isClientSide": return false;
-            case "getBlockEntity": line("blockentity"); return method.getReturnType() == java.util.Optional.class ? java.util.Optional.empty() : null;
+            case "getBlockEntity": {
+               line("blockentity " + args[0]);
+               var entity = blockEntities.get(args[0]);
+               if (method.getReturnType() == java.util.Optional.class) {
+                  return entity != null && entity.getType() == args[1] ? java.util.Optional.of(entity) : java.util.Optional.empty();
+               }
+               return entity;
+            }
             case "scheduleTick": line("tick " + args[0]); return null;
             case "playSound":
             case "levelEvent": return null;
@@ -542,6 +588,35 @@ public final class FeatureProbe {
          serverLevel = (net.minecraft.server.level.ServerLevel) levelStub(net.minecraft.server.level.ServerLevel.class, unsafe);
       }
       return serverLevel;
+   }
+
+   // A seeded fill only needs the server's loot registry holder.
+   static void prepareLootServer() throws Exception {
+      var allocator = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+      allocator.setAccessible(true);
+      var unsafe = (sun.misc.Unsafe) allocator.get(null);
+      var server = unsafe.allocateInstance(net.minecraft.server.dedicated.DedicatedServer.class);
+      var resources = unsafe.allocateInstance(net.minecraft.server.ReloadableServerResources.class);
+      var holder = new net.minecraft.server.ReloadableServerRegistries.Holder(registries);
+      bindField(net.minecraft.server.ReloadableServerResources.class, resources, holder);
+      var type = Class.forName("net.minecraft.server.MinecraftServer$ReloadableResources");
+      var constructor = type.getDeclaredConstructors()[0];
+      constructor.setAccessible(true);
+      bindField(net.minecraft.server.MinecraftServer.class, server, constructor.newInstance(null, resources));
+      var dataType = net.minecraft.world.level.storage.WorldData.class;
+      var worldData = java.lang.reflect.Proxy.newProxyInstance(dataType.getClassLoader(), new Class<?>[]{dataType}, (proxy, method, args) -> {
+         if (method.getName().equals("enabledFeatures")) return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
+         throw new UnsupportedOperationException(method.toString());
+      });
+      bindField(net.minecraft.server.MinecraftServer.class, server, worldData);
+      bindField(net.minecraft.server.level.ServerLevel.class, serverLevel(), server);
+   }
+
+   static void bindField(final Class<?> owner, final Object target, final Object value) throws Exception {
+      var field = java.util.Arrays.stream(owner.getDeclaredFields())
+         .filter(f -> f.getType().isInstance(value)).findFirst().orElseThrow();
+      field.setAccessible(true);
+      field.set(target, value);
    }
 
    static Object levelStub(Class<?> type, sun.misc.Unsafe unsafe) throws Exception {
@@ -723,6 +798,21 @@ public final class FeatureProbe {
 
    /** Every block that differs from the layers, including writes made straight into chunk sections. */
    static void finals(final Fake fake, final StringBuilder log) {
+      fake.blockEntities.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
+         var at = entry.getKey();
+         var nbt = entry.getValue().saveWithFullMetadata(registries);
+         var bytes = new java.io.ByteArrayOutputStream();
+         try (var output = new java.io.DataOutputStream(bytes)) {
+            net.minecraft.nbt.NbtIo.write(nbt, output);
+         } catch (java.io.IOException error) {
+            throw new java.io.UncheckedIOException(error);
+         }
+         log.append("block entity ").append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ())
+            .append(' ').append(java.util.HexFormat.of().formatHex(bytes.toByteArray())).append('\n');
+         log.append("nbt ").append(nbt).append('\n');
+         var update = entry.getValue().getUpdateTag(registries);
+         if (!update.isEmpty()) log.append("update nbt ").append(update).append('\n');
+      });
       fake.chunks.entrySet().stream().sorted(Comparator.comparing((Map.Entry<ChunkPos, net.minecraft.world.level.chunk.ProtoChunk> e) -> e.getKey().x()).thenComparing(e -> e.getKey().z())).forEach(entry -> {
          var pos = entry.getKey();
          var c = entry.getValue();

@@ -24,7 +24,8 @@ from `PATINAMC_FEATURE_PROBE` and skip when it is unset:
 | `states` | `states.txt` | Each block state's solidity and sturdy faces |
 | `survival` | | Which blocks each plant survives on |
 | `place <placed> <terrain> <seeds> x y z [biome]` | | One placed feature on layered terrain, every draw, read and write traced |
-| `places <experiments>` | `places/<name>.out` | Each experiment's final blocks |
+| `places <experiments>` | `places/<name>.out` | Each experiment's final blocks and block entity NBT |
+| `loot <table JSON> <seed> [seed ...]` | | Items and slot numbers after vanilla fills an empty 27-slot container |
 
 `place` and `places` run on a fake level: the same column of blocks
 everywhere (`bedrock,stone*124,dirt*3,grass_block`, bottom up), one biome,
@@ -42,7 +43,9 @@ done
 Set `PATINAMC_FEATURE_PROBE_CASE` to a filename stem, such as `tree_shapes`,
 to replay a single experiment file with the `places_match_vanilla` test.
 Run the probe with `PROBE_NEXT_RANDOM=1` to also compare the random source's
-next value after each placement.
+next value after each placement. The fake level creates vanilla block entities
+for new blocks and dumps their save NBT. Replay compares the binary tags,
+while the adjacent SNBT lines show their contents in the trace.
 
 Never commit the dumps: they are Mojang's output.
 

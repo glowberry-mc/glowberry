@@ -776,14 +776,28 @@ impl Game {
             (primary, secondary)
         };
 
-        // Ensure block entities exist for both halves before opening.
+        // Each half has its own loot table and seed.
         for p in std::iter::once(primary).chain(secondary) {
-            if self
-                .world
-                .block_entity(p)
-                .and_then(|be| be.as_storage())
-                .is_none()
-            {
+            if let Some(storage) = self.world.block_entity(p).and_then(|be| be.as_storage()) {
+                let rolled = storage.roll_loot(
+                    &crate::loot::Breaking {
+                        state: self.world.block(p),
+                        pos: p,
+                        tool: &ItemStack::EMPTY,
+                        breaker: true,
+                        block_at: &|at| self.world.block(at),
+                    },
+                    &mut self.rng,
+                );
+                if let Some(items) = rolled
+                    && let Some(storage) = self
+                        .world
+                        .block_entity_mut(p)
+                        .and_then(|be| be.as_storage_mut())
+                {
+                    storage.store_rolled_loot(items);
+                }
+            } else {
                 self.world
                     .set_block_entity(p, BlockEntityData::Storage(StorageBlockEntity::new(kind)));
             }

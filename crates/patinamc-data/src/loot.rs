@@ -1,4 +1,4 @@
-//! Vanilla's block loot tables as static data. The build script compiles
+//! Vanilla's block and chest loot tables as static data. The build script compiles
 //! each JSON table into these types, so a table is a tree of slices in
 //! rodata and evaluating it allocates nothing but the drops. The server
 //! evaluates them; this crate only describes them.
@@ -12,6 +12,21 @@ impl BlockId {
     pub fn loot_table(self) -> Option<&'static LootTable> {
         BLOCK_LOOT.get(usize::from(self.0)).copied().flatten()
     }
+}
+
+/// Loot tables used by chests and barrels.
+pub fn chest_table(id: &str) -> Option<&'static LootTable> {
+    let namespaced;
+    let id = if id.contains(':') {
+        id
+    } else {
+        namespaced = format!("minecraft:{id}");
+        &namespaced
+    };
+    CHEST_LOOT
+        .binary_search_by_key(&id, |(name, _)| *name)
+        .ok()
+        .map(|index| CHEST_LOOT[index].1)
 }
 
 #[derive(Debug)]
@@ -33,6 +48,13 @@ pub struct LootPool {
 pub enum LootEntry {
     Item {
         item: ItemId,
+        weight: u32,
+        conditions: &'static [LootCondition],
+        modifiers: &'static [LootFunction],
+    },
+    /// An empty result or another named table, picked like an item entry.
+    Table {
+        table: Option<&'static str>,
         weight: u32,
         conditions: &'static [LootCondition],
         modifiers: &'static [LootFunction],
@@ -117,6 +139,10 @@ pub struct LootFunction {
 
 #[derive(Debug)]
 pub enum LootFunctionKind {
+    EnchantRandomly {
+        options: &'static [LootEnchantment],
+        only_compatible: bool,
+    },
     SetCount {
         count: LootNumber,
         add: bool,
@@ -140,6 +166,13 @@ pub enum LootFunctionKind {
     /// Copies data from the block entity, which PatinaMC doesn't keep yet.
     CopyBlockEntityComponents,
     Unsupported,
+}
+
+#[derive(Debug)]
+pub struct LootEnchantment {
+    pub name: &'static str,
+    pub max_level: u8,
+    pub supported: ItemSet,
 }
 
 #[derive(Clone, Copy, Debug)]

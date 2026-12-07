@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 
 use patinamc_data::{BlockId, BlockState, FluidId, SyncedRegistry};
+use patinamc_nbt::Compound;
 use serde_json::Value;
 
 use crate::{
@@ -71,6 +72,8 @@ impl Heightmap {
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState;
     /// Sets a block, doing nothing outside the region and the world.
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState);
+    /// Attaches save data to a block already placed at this position.
+    fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound);
     /// Schedules a tick to run when the chunk begins ticking.
     fn schedule_block_tick(&mut self, _x: i32, _y: i32, _z: i32, _id: BlockId) {}
     fn schedule_fluid_tick(&mut self, _x: i32, _y: i32, _z: i32, _id: FluidId) {}
@@ -98,6 +101,9 @@ struct Seeded<'a, L>(&'a mut L, i64);
     }
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
         self.0.set_block(x, y, z, state)
+    }
+    fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound) {
+        self.0.set_block_entity(pos, id, data);
     }
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         self.0.height(heightmap, x, z)

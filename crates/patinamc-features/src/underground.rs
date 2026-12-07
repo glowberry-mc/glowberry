@@ -13,6 +13,7 @@ use patinamc_data::{
         SCULK_SHRIEKER, SCULK_VEIN, SPAWNER, WATER,
     },
 };
+use patinamc_nbt::{Compound, Tag};
 use serde_json::Value;
 
 use crate::{
@@ -52,8 +53,6 @@ fn cannot_replace_tag() -> &'static Blocks {
 // ---------------------------------------------------------------- MonsterRoom
 
 /// A cobblestone dungeon chamber with a mob spawner and up to two chests.
-///
-/// Places the spawner and chest blocks without block entity loot/mob payloads.
 #[derive(Debug)]
 pub struct MonsterRoom;
 
@@ -145,6 +144,13 @@ impl MonsterRoom {
                         .expect("chest has facing");
                     if !cannot_replace.contains(level.block(cx, oy, cz)) {
                         level.set_block(cx, oy, cz, chest);
+                        let seed = random.next_i64();
+                        let mut data =
+                            Compound::new().with("LootTable", "minecraft:chests/simple_dungeon");
+                        if seed != 0 {
+                            data.insert("LootTableSeed", seed);
+                        }
+                        level.set_block_entity([cx, oy, cz], "minecraft:chest", data);
                     }
                     break;
                 }
@@ -153,6 +159,29 @@ impl MonsterRoom {
 
         if !cannot_replace.contains(level.block(ox, oy, oz)) {
             level.set_block(ox, oy, oz, SPAWNER);
+            let mob = [
+                "minecraft:skeleton",
+                "minecraft:zombie",
+                "minecraft:zombie",
+                "minecraft:spider",
+            ][random.below(4) as usize];
+            level.set_block_entity(
+                [ox, oy, oz],
+                "minecraft:mob_spawner",
+                Compound::new()
+                    .with("Delay", 20i16)
+                    .with("MinSpawnDelay", 200i16)
+                    .with("MaxSpawnDelay", 800i16)
+                    .with("SpawnCount", 4i16)
+                    .with("MaxNearbyEntities", 6i16)
+                    .with("RequiredPlayerRange", 16i16)
+                    .with("SpawnRange", 4i16)
+                    .with("SpawnPotentials", Tag::list(Vec::new()))
+                    .with(
+                        "SpawnData",
+                        Compound::new().with("entity", Compound::new().with("id", mob)),
+                    ),
+            );
         }
         true
     }

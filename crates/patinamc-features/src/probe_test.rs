@@ -6,9 +6,11 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use patinamc_data::{BlockState, SyncedRegistry};
+use patinamc_nbt::{Compound, Limits, read_disk_compound};
 use serde_json::Value;
 
 use crate::{
+    block_entity::{default_data, with_metadata},
     data,
     feature::{Feature, Placed, Registries},
     provider::StateProvider,
@@ -19,6 +21,7 @@ use crate::{
 struct Layered {
     layers: Vec<BlockState>,
     changed: HashMap<[i32; 3], BlockState>,
+    entities: BTreeMap<[i32; 3], Compound>,
     biome: u16,
 }
 
@@ -37,6 +40,7 @@ impl Layered {
         Self {
             layers,
             changed: HashMap::new(),
+            entities: BTreeMap::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
         }
     }
@@ -58,8 +62,19 @@ impl Layered {
 
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
         if (-64..320).contains(&y) {
+            if self.block(x, y, z).block() != state.block() {
+                if let Some((id, data)) = default_data(state) {
+                    self.set_block_entity([x, y, z], id, data);
+                } else {
+                    self.entities.remove(&[x, y, z]);
+                }
+            }
             self.changed.insert([x, y, z], state);
         }
+    }
+
+    fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound) {
+        self.entities.insert(pos, with_metadata(pos, id, data));
     }
 
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
@@ -235,6 +250,7 @@ fn trees_place_trunks_on_clear_ground() {
 struct Trial {
     blocks: BTreeMap<[i32; 3], String>,
     next_random: Option<i64>,
+    entities: BTreeMap<[i32; 3], Compound>,
 }
 
 /// Runs every experiment of every dump and lists those whose blocks differ.
@@ -291,6 +307,24 @@ fn places_match_vanilla() {
                 let fields: Vec<&str> = rest.splitn(4, ' ').collect();
                 let pos = std::array::from_fn(|i| fields[i].parse().unwrap());
                 finals.blocks.insert(pos, fields[3].to_owned());
+            } else if let Some(rest) = line.strip_prefix("block entity ")
+                && let Some(trial) = current
+                    .as_ref()
+                    .and_then(|name| runs.get_mut(name)?.back_mut())
+            {
+                let fields: Vec<_> = rest.splitn(4, ' ').collect();
+                let pos = std::array::from_fn(|i| fields[i].parse().unwrap());
+                let bytes = fields[3]
+                    .as_bytes()
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                    .collect::<Vec<_>>();
+                trial.entities.insert(
+                    pos,
+                    read_disk_compound(bytes.as_slice(), Limits::unlimited()).unwrap(),
+                );
             } else if let Some(value) = line.strip_prefix("next random ")
                 && let Some(trial) = current
                     .as_ref()
@@ -344,7 +378,14 @@ fn places_match_vanilla() {
                     .map(|(pos, state)| (*pos, describe(*state)))
                     .collect();
                 checked += 1;
-                if ours != theirs || next_mismatch.is_some() {
+                let entities_differ = level.entities != trial.entities;
+                if ours != theirs || next_mismatch.is_some() || entities_differ {
+                    if entities_differ {
+                        eprintln!(
+                            "{name}: block entities differ\nPatinaMC: {:?}\nVanilla: {:?}",
+                            level.entities, trial.entities
+                        );
+                    }
                     if std::env::var_os("PATINAMC_PROBE_VERBOSE").is_some() {
                         eprintln!("{name}");
                         for (pos, state) in &theirs {

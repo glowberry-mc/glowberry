@@ -28,6 +28,7 @@ use roots::MangroveRoots;
 use shapes::{ExtraFoliage, ExtraTrunk};
 
 use patinamc_data::BlockState;
+use patinamc_nbt::{Compound, Tag};
 use serde_json::Value;
 
 use crate::{
@@ -1060,6 +1061,24 @@ impl Decorator {
                                     "properties": {"facing": "south", "honey_level": "0"}
                                 }))
                             }),
+                        );
+                        let bees: Vec<_> = (0..2 + random.below(2))
+                            .map(|_| {
+                                Tag::compound(
+                                    Compound::new()
+                                        .with(
+                                            "entity_data",
+                                            Compound::new().with("id", "minecraft:bee"),
+                                        )
+                                        .with("min_ticks_in_hive", 600)
+                                        .with("ticks_in_hive", random.below(599)),
+                                )
+                            })
+                            .collect();
+                        growth.level.set_block_entity(
+                            nest,
+                            "minecraft:beehive",
+                            Compound::new().with("bees", Tag::list(bees)),
                         );
                         return;
                     }

@@ -105,6 +105,32 @@ impl StorageBlockEntity {
         }
     }
 
+    /// Rolls pending loot so callers can read the world before mutating the container.
+    pub fn roll_loot(
+        &self,
+        context: &crate::loot::Breaking<'_>,
+        rng: &mut crate::rng::Rng,
+    ) -> Option<[ItemStack; STORAGE_SLOTS]> {
+        let extra = self.extra.as_deref()?;
+        let table = extra.str("LootTable")?;
+        let seed = extra.long("LootTableSeed").unwrap_or_default();
+        let mut items = (*self.items).clone();
+        crate::loot::fill_container(table, seed, context, rng, &mut items);
+        Some(items)
+    }
+
+    /// Commits the items and clears the saved table so it can only roll once.
+    pub fn store_rolled_loot(&mut self, items: [ItemStack; STORAGE_SLOTS]) {
+        *self.items = items;
+        if let Some(extra) = &mut self.extra {
+            extra.remove("LootTable");
+            extra.remove("LootTableSeed");
+            if extra.is_empty() {
+                self.extra = None;
+            }
+        }
+    }
+
     /// Takes every non-empty stack out of the container, for dropping when broken.
     pub fn take_all(&mut self) -> Vec<ItemStack> {
         let mut out = Vec::new();
@@ -124,6 +150,19 @@ pub enum BlockEntityData {
     Furnace(Box<Furnace>),
     /// Any block entity type PatinaMC doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
+}
+
+impl BlockEntityData {
+    pub fn from_nbt(nbt: Box<Compound>) -> Self {
+        let id = nbt.str("id").unwrap_or_default();
+        if let Some(kind) = StorageKind::from_id(id) {
+            Self::Storage(parse_storage(kind, *nbt))
+        } else if let Some(kind) = FurnaceKind::from_id(id) {
+            Self::Furnace(Box::new(Furnace::from_nbt(kind, *nbt)))
+        } else {
+            Self::Unmodelled(nbt)
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -176,25 +215,25 @@ pub fn load_from_extra(extra: &mut Compound, out: &mut Vec<BlockEntity>) {
         let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z)) else {
             continue;
         };
-        let id = nbt.str("id").unwrap_or_default();
-        let data = if let Some(kind) = StorageKind::from_id(id) {
-            BlockEntityData::Storage(parse_storage(kind, *nbt))
-        } else if let Some(kind) = FurnaceKind::from_id(id) {
-            BlockEntityData::Furnace(Box::new(Furnace::from_nbt(kind, *nbt)))
-        } else {
-            BlockEntityData::Unmodelled(nbt)
-        };
-        insert_sorted(out, BlockEntity { pos, data });
+        insert_sorted(
+            out,
+            BlockEntity {
+                pos,
+                data: BlockEntityData::from_nbt(nbt),
+            },
+        );
     }
 }
 
 fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
     let mut storage = StorageBlockEntity::new(kind);
     let mut extra = Compound::new();
+    let unrolled = nbt.str("LootTable").is_some();
     for (key, tag) in nbt {
         match &*key {
-            "id" | "x" | "y" | "z" | "keepPacked" => {}
-            "Items" => load_items(Some(tag), storage.items.as_mut()),
+            "id" | "x" | "y" | "z" => {}
+            "Items" if !unrolled => load_items(Some(tag), storage.items.as_mut()),
+            "Items" => {}
             _ => {
                 extra.insert(key, tag);
             }
@@ -294,16 +333,38 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             }),
         };
         if let Some(type_id) = type_id {
-            entries.push((be.pos, type_id));
+            entries.push((be, type_id));
         }
     }
     out.put_varint(entries.len() as i32);
-    for (pos, type_id) in entries {
+    for (be, type_id) in entries {
+        let pos = be.pos;
         let packed_xz = ((pos.x() as u8) << 4) | (pos.z() as u8);
         out.put_u8(packed_xz);
         out.put_i16(pos.y() as i16);
         out.put_varint(type_id);
-        out.put_u8(0);
+        if let BlockEntityData::Unmodelled(nbt) = &be.data
+            && nbt.str("id") == Some("minecraft:mob_spawner")
+        {
+            let mut update = Compound::new();
+            for key in [
+                "Delay",
+                "MaxNearbyEntities",
+                "MaxSpawnDelay",
+                "MinSpawnDelay",
+                "RequiredPlayerRange",
+                "SpawnCount",
+                "SpawnData",
+                "SpawnRange",
+            ] {
+                if let Some(value) = nbt.get(key) {
+                    update.insert(key, value.clone());
+                }
+            }
+            Tag::compound(update).write_network(out);
+        } else {
+            out.put_u8(0);
+        }
     }
 }
 
@@ -393,6 +454,114 @@ mod tests {
         let mut rng = crate::rng::Rng::seeded(7);
         assert_eq!(furnace.take_experience(&mut rng), vec![3]);
         assert!(furnace.take_experience(&mut rng).is_empty());
+    }
+
+    #[test]
+    fn spawner_sends_its_mob_and_keeps_disk_data() {
+        use patinamc_protocol::Reader;
+
+        let spawn = Compound::new().with("entity", Compound::new().with("id", "minecraft:spider"));
+        let update = Compound::new()
+            .with("SpawnData", spawn)
+            .with("Delay", 20i16);
+        let nbt = update
+            .clone()
+            .with("id", "minecraft:mob_spawner")
+            .with("x", 1)
+            .with("y", -5)
+            .with("z", 2)
+            .with("SpawnPotentials", Tag::list(Vec::new()))
+            .with("components", Compound::new());
+        let disk = Tag::list(vec![Tag::compound(nbt)]);
+        let mut extra = Compound::new().with("block_entities", disk.clone());
+        let mut block_entities = Vec::new();
+        load_from_extra(&mut extra, &mut block_entities);
+        save_into_extra(ChunkPos { x: 0, z: 0 }, &block_entities, &mut extra);
+        assert_eq!(extra.get("block_entities"), Some(&disk));
+
+        let mut bytes = BytesMut::new();
+        write_chunk_block_entities(&block_entities, &mut bytes);
+        let mut packet = Reader::new(&bytes);
+        assert_eq!(packet.varint().unwrap(), 1);
+        assert_eq!(packet.u8().unwrap(), 0x12);
+        assert_eq!(packet.u16().unwrap() as i16, -5);
+        let registry = StaticRegistry::get("minecraft:block_entity_type").unwrap();
+        assert_eq!(
+            packet.varint().unwrap() as u32,
+            registry.id_of("minecraft:mob_spawner").unwrap()
+        );
+        let mut tail = packet.bytes(packet.remaining()).unwrap();
+        let nbt =
+            patinamc_nbt::read_network_slice(&mut tail, patinamc_nbt::Limits::unlimited()).unwrap();
+        assert_eq!(nbt.as_compound(), Some(&update));
+        assert!(tail.is_empty());
+    }
+
+    #[test]
+    fn dungeon_chest_unpacks_once_with_vanilla_slots() {
+        let pos = BlockPos::new(-1, 0, -2);
+        let mut storage = parse_storage(
+            StorageKind::Chest,
+            Compound::new()
+                .with("LootTable", "minecraft:chests/simple_dungeon")
+                .with("LootTableSeed", -1188166040713153105i64)
+                .with("CustomName", "Dungeon"),
+        );
+        let context = crate::loot::Breaking {
+            state: patinamc_data::block::CHEST,
+            pos,
+            tool: &ItemStack::EMPTY,
+            breaker: true,
+            block_at: &|_| patinamc_data::block::AIR,
+        };
+        let mut fallback = crate::rng::Rng::seeded(1);
+        let rolled = storage.roll_loot(&context, &mut fallback).unwrap();
+        storage.store_rolled_loot(rolled);
+
+        // From feature-probe loot, using the seed found in the first dungeon.
+        let items: Vec<_> = storage
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| !item.is_empty())
+            .map(|(slot, item)| (slot, item.item().name(), item.count()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (1, "minecraft:bone", 1),
+                (3, "minecraft:pumpkin_seeds", 1),
+                (4, "minecraft:bone", 2),
+                (5, "minecraft:pumpkin_seeds", 1),
+                (7, "minecraft:bread", 1),
+                (8, "minecraft:pumpkin_seeds", 1),
+                (9, "minecraft:bone", 1),
+                (12, "minecraft:pumpkin_seeds", 1),
+                (14, "minecraft:diamond_horse_armor", 1),
+                (15, "minecraft:bone", 1),
+                (16, "minecraft:string", 1),
+                (17, "minecraft:enchanted_book", 1),
+                (22, "minecraft:beetroot_seeds", 1),
+                (23, "minecraft:bone", 1),
+                (24, "minecraft:beetroot_seeds", 1),
+                (25, "minecraft:copper_horse_armor", 1),
+                (26, "minecraft:pumpkin_seeds", 1),
+            ]
+        );
+        let book = storage.items[17].to_nbt(|_| unreachable!()).unwrap();
+        assert_eq!(
+            book.compound("components")
+                .unwrap()
+                .compound("minecraft:stored_enchantments")
+                .unwrap()
+                .int("minecraft:lure"),
+            Some(1)
+        );
+        assert_eq!(
+            storage.extra.as_deref().unwrap().str("CustomName"),
+            Some("Dungeon")
+        );
+        assert!(storage.roll_loot(&context, &mut fallback).is_none());
     }
 
     #[test]

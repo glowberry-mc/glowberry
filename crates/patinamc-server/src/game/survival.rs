@@ -382,6 +382,19 @@ impl Game {
         let removed = broke.is_some_and(|(_, removed)| removed);
         match block_entity {
             Some(crate::block_entity::BlockEntityData::Storage(mut storage)) if removed => {
+                let (state, _) = broke.expect("removed block has a state");
+                if let Some(items) = storage.roll_loot(
+                    &Breaking {
+                        state,
+                        pos,
+                        tool: &ItemStack::EMPTY,
+                        breaker: false,
+                        block_at: &|at| self.world.block(at),
+                    },
+                    &mut self.rng,
+                ) {
+                    storage.store_rolled_loot(items);
+                }
                 for stack in storage.take_all() {
                 }
             }

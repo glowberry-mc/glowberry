@@ -51,8 +51,8 @@ struct Slot {
     /// `None` while a worker has it.
     chunk: Option<Box<Chunk>>,
     stage: Stage,
-    /// Whether decoration advanced its stage or changed its blocks since
-    /// it was generated or read from storage.
+    /// Whether decoration advanced its stage or wrote to it since it was
+    /// generated or read from storage. Writes include block entities and ticks.
     written: bool,
 }
 

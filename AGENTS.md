@@ -29,6 +29,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - One game thread owns the world and runs the 20 TPS tick in vanilla's order. Tokio tasks only do networking. The game thread hands each connection encoded packet bodies as `Bytes`; the connection's writer task frames and compresses them.
 - Encode a broadcast once and clone the `Bytes`.
 - Block storage keeps vanilla's palette widths and bit packing, so encoding a chunk is a copy. Uniform sections and light layers cost no heap.
+- Feature block entities travel with the chunk through decoration, including writes across chunk boundaries. Dungeon chests save their loot table and seed until opened or broken. Spawners save their mob and send it in the chunk packet. Bee nests save their occupants.
 - Pending block and fluid ticks belong to their chunks. The game thread runs block ticks before fluid ticks, then proceeds to entities. Chunk NBT stores both queues as relative delays. New springs queue a fluid tick during decoration.
 - No ECS: it would reorder updates that vanilla players can observe.
 

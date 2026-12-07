@@ -27,14 +27,19 @@ use std::{
 
 use patinamc_data::{BlockId, BlockState, FluidId};
 use patinamc_features::{
+    block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
     value::OVERWORLD,
 };
+use patinamc_nbt::Compound;
 use patinamc_protocol::packets::block::BlockPos;
 use patinamc_terrain::{Carving, Generator, Scratch};
 use tracing::error;
 
-use crate::{block_entity::LocalPos, memory};
+use crate::{
+    block_entity::{BlockEntityData, LocalPos},
+    memory,
+};
 
 use super::{
     chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y, Section},
@@ -427,10 +432,30 @@ impl Region<'_> {
         if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
             return;
         }
-        if let Some((slot, x, z)) = self.locate(x, z)
+        if let Some((slot, local_x, local_z)) = self.locate(x, z)
             && let Some(chunk) = &mut self.chunks[slot]
         {
-            chunk.set_block(x, y, z, state);
+            let old = chunk.set_block(local_x, y, local_z, state);
+            self.written[slot] = true;
+            if old.block() != state.block() {
+                let pos = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
+                if let Some((id, data)) = default_data(state) {
+                    let nbt = with_metadata([x, y, z], id, data).with("keepPacked", 0i8);
+                    chunk.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+                } else if !chunk.block_entities.is_empty() {
+                    chunk.remove_block_entity(pos);
+                }
+            }
+        }
+    }
+
+    fn set_block_entity(&mut self, [x, y, z]: [i32; 3], id: &str, data: Compound) {
+        if let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z))
+            && let Some((slot, _, _)) = self.locate(x, z)
+            && let Some(chunk) = &mut self.chunks[slot]
+        {
+            let nbt = with_metadata([x, y, z], id, data).with("keepPacked", 0i8);
+            chunk.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
             self.written[slot] = true;
         }
     }
