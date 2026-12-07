@@ -14,6 +14,7 @@ use crate::{
     placement::{self, Modifier},
     provider::StateProvider,
     random::FeatureRandom,
+    spike::Spike,
     surface::Surface,
     tree::{Fallen, Tree},
     underground::{Geode, MonsterRoom, SculkPatch, SculkVein},
@@ -117,6 +118,7 @@ pub enum Feature {
     Geode(Box<Geode>),
     Fossil(Box<Fossil>),
     Iceberg(Iceberg),
+    Spike(Box<Spike>),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -220,6 +222,7 @@ impl Feature {
             "minecraft:geode" => Self::Geode(Box::new(Geode::parse(json, registries))),
             "minecraft:fossil" => Self::Fossil(Box::new(Fossil::parse(json, registries))),
             "minecraft:iceberg" => Self::Iceberg(Iceberg::parse(json)),
+            "minecraft:spike" => Self::Spike(Box::new(Spike::parse(json))),
             other => Self::Unsupported(other.into()),
         }
     }
@@ -278,6 +281,7 @@ impl Feature {
             Self::Geode(geode) => geode.place(level, random, pos),
             Self::Fossil(fossil) => fossil.place(level, random, pos),
             Self::Iceberg(iceberg) => iceberg.place(level, random, pos),
+            Self::Spike(spike) => spike.place(level, random, pos),
             Self::Unsupported(_) => false,
         }
     }

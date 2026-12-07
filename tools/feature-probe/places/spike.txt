@@ -1,0 +1,35 @@
+# Ice spikes: a tapering spire on snow, with a pillar under it through whatever it may replace.
+bedrock,stone*124,dirt*3,snow_block | 1..400 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block | 1..60 | 0 -64 0 | minecraft:ice_spikes | minecraft:ice_spike
+bedrock,stone*124,dirt*3,snow_block | 1..60 | 16 -64 -32 | minecraft:ice_spikes | minecraft:ice_patch
+# From up in the air it comes down to the ground first; over nothing, or on anything but snow, it gives up.
+bedrock,stone*124,dirt*3,snow_block | 1..20 | 5 120 -9 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block | 1..5 | 0 60 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..5 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block,snow | 1..5 | 0 66 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block,water | 1..5 | 0 66 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+air | 1..3 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,snow_block | 1..10 | 0 30 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,snow_block*2 | 1..10 | 0 30 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,snow_block*3 | 1..10 | 0 30 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+# How deep the pillar goes through ground it may replace, from high and low ground and over a drop.
+bedrock,dirt*127,snow_block | 1..60 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,dirt*187,snow_block | 1..40 | 0 125 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,dirt*110,snow_block | 1..40 | 0 48 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,dirt*117,snow_block | 1..40 | 0 55 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block / -40..-1 -40..40 : bedrock,stone*20 | 1..60 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block / -40..40 -40..40 : bedrock,stone*20 / 0..0 0..0 : bedrock,stone*124,dirt*3,snow_block | 1..40 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+# Ice already in the pillar's way, and its own block.
+bedrock,stone*110,packed_ice*4,stone*2,ice*4,packed_ice*2,blue_ice,packed_ice,dirt*3,snow_block | 1..60 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+# Partly blocked: a wall, a pool, a sheet of ice and a hill of other ground beside it.
+bedrock,stone*124,dirt*3,snow_block / 1..3 -40..40 : bedrock,stone*124,dirt*3,snow_block,stone*12 | 1..60 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block / -40..-1 -40..40 : bedrock,stone*122,gravel,water*5 / 1..40 1..40 : bedrock,stone*124,ice*4 / 1..40 -40..-1 : bedrock,stone*124,dirt*3,grass_block,oak_leaves*3,snow | 1..80 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block / -1..-1 -40..40 : bedrock,stone*124,dirt*3,snow_block,air*2,oak_planks*3 / -40..40 1..2 : bedrock,stone*122,sand*3,mud*2,moss_block,short_grass,air*2,glass | 1..80 | 0 65 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+bedrock,stone*124,dirt*3,snow_block / 2..40 -40..40 : bedrock,stone*124,dirt*3,grass_block / -40..-3 -40..40 : bedrock,stone*122,gravel,water*5 / -40..40 5..40 : bedrock,stone*124,dirt*3,snow_block,stone*9 | 1..40 | 0 -64 0 | minecraft:ice_spikes | minecraft:ice_spike
+bedrock,stone*124,dirt*3,snow_block / 2..40 -40..40 : bedrock,stone*124,dirt*3,grass_block / -40..-3 -40..40 : bedrock,stone*122,gravel,water*5 / -40..40 5..40 : bedrock,stone*124,dirt*2,ice*3 | 1..40 | 0 -64 0 | minecraft:ice_spikes | minecraft:ice_patch
+# Near the top of the world.
+bedrock,stone*370,snow_block | 1..40 | 0 308 0 | minecraft:ice_spikes | {"feature":"minecraft:ice_spike","placement":[]}
+# The same feature with other blocks.
+bedrock,stone*120,dirt*4,stone*3,snow_block | 1..60 | 0 65 0 | minecraft:ice_spikes | {"feature":{"type":"minecraft:spike","can_place_on":{"type":"minecraft:matching_blocks","blocks":["minecraft:snow_block","minecraft:stone"]},"can_replace":{"type":"minecraft:matching_blocks","blocks":"minecraft:stone"},"state":"minecraft:blue_ice"},"placement":[]}
+bedrock,stone*120,blue_ice*4,stone*3,snow_block | 1..20 | 0 65 0 | minecraft:ice_spikes | {"feature":{"type":"minecraft:spike","can_place_on":{"type":"minecraft:matching_blocks","blocks":["minecraft:snow_block","minecraft:stone"]},"can_replace":{"type":"minecraft:matching_blocks","blocks":"minecraft:stone"},"state":"minecraft:blue_ice"},"placement":[]}
+bedrock,stone*124,dirt*3,snow_block | 1..20 | 0 65 0 | minecraft:ice_spikes | {"feature":{"type":"minecraft:spike","can_place_on":{"type":"minecraft:true"},"can_replace":{"type":"minecraft:not","predicate":{"type":"minecraft:true"}},"state":{"id":"minecraft:oak_log","properties":{"axis":"x"}}},"placement":[]}

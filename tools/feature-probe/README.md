@@ -134,3 +134,19 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   - Tidying removes blocks with air beneath, with the block above, and then
     blocks with ice on at most one side. It treats a snow layer like the
     iceberg for the first rule only.
+- **Ice spikes.** `minecraft:spike` is data-driven in 26.3: a block, what it
+  may stand on and what it may replace. Written from `place` traces; the first
+  version replayed all 1,373 `places/spike.txt` experiments.
+  - It comes down through air to the ground first, no lower than two above
+    the world's floor, and draws nothing if that block doesn't suit it.
+  - Four draws settle it: a lift of up to three, a height of 7 to 10, a girth
+    of a quarter of that or one more, and for a girth above one, a 1 in 60
+    chance of a further lift of 10 to 39.
+  - Each layer is a disc narrowing with height. A block on the edge of the
+    layer's square is dropped one time in four, and layers wider than one
+    are mirrored below the foot.
+  - The pillar under it is one column, or three by three for a girth above
+    one. It replaces air, what the feature may replace and its own block,
+    and stops at the first block that is none of those or at y 50. A middle
+    column runs unbroken; a corner goes down in runs of up to four blocks
+    with gaps of one to five between them.

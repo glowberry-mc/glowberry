@@ -21,6 +21,7 @@ mod predicate;
 mod probe_test;
 mod provider;
 pub mod random;
+mod spike;
 mod surface;
 mod template;
 mod tree;

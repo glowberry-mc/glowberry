@@ -420,6 +420,40 @@ fn icebergs_float_at_sea_level() {
     }
 }
 
+/// The probe's ice spikes on the same snow and seeds: a thin one, a wide
+/// one and one lifted into a tall spire, each on a pillar down to the stone.
+#[test]
+fn ice_spikes_stand_on_pillars() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    let feature = Feature::parse(&serde_json::json!("minecraft:ice_spike"), &registries);
+    for (seed, ice, bounds) in [
+        (257, 14, [[0, 61, -1], [1, 70, 1]]),
+        (1, 197, [[-3, 61, -3], [3, 74, 3]]),
+        (109, 485, [[-3, 61, -3], [3, 113, 3]]),
+    ] {
+        let mut level = Layered::new(
+            "bedrock,stone*124,dirt*3,snow_block",
+            "minecraft:ice_spikes",
+        );
+        let mut random = FeatureRandom::new(seed);
+        assert!(feature.place(&mut level, &mut random, [0, 65, 0], &|_, _| false));
+        let expected = BTreeMap::from([("minecraft:packed_ice".to_owned(), ice)]);
+        assert_eq!(census(&level), (expected, bounds), "seed {seed}");
+    }
+    // Nothing on grass, and no draws spent finding that out.
+    let mut level = Layered::new("bedrock,stone*124,dirt*3,grass_block", "minecraft:plains");
+    let mut random = FeatureRandom::new(1);
+    assert!(!feature.place(&mut level, &mut random, [0, 65, 0], &|_, _| false));
+    assert!(level.changed.is_empty());
+    assert_eq!(random.next_i64(), FeatureRandom::new(1).next_i64());
+}
+
 #[derive(Default)]
 struct Trial {
     blocks: BTreeMap<[i32; 3], String>,
