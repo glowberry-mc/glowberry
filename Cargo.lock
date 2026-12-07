@@ -1794,6 +1794,7 @@ dependencies = [
  "ctrlc",
  "md-5",
  "patinamc-anvil",
+ "patinamc-nbt",
  "png",
  "serde",
  "serde_json",

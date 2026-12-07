@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::{
     MARGIN, Options,
     compare::{Match, Report},
+    structures,
 };
 use crate::{MC_VERSION, Result};
 
@@ -30,6 +31,15 @@ struct Summary<'a> {
     vanilla_vs_patina: &'a Report,
     vanilla_self_diff: Option<&'a Report>,
     patina_self_diff: Option<&'a Report>,
+    structures: Option<&'a structures::Report>,
+}
+
+/// What a seed's comparisons found.
+pub struct Results<'a> {
+    pub primary: &'a Report,
+    /// Each server against its own second run.
+    pub noise: Option<&'a [Report; 2]>,
+    pub structures: Option<&'a structures::Report>,
 }
 
 pub fn write(
@@ -38,10 +48,14 @@ pub fn write(
     options: &Options,
     elapsed: f64,
     generation_seconds: Vec<[f64; 2]>,
-    primary: &Report,
-    noise: Option<&[Report; 2]>,
+    results: Results<'_>,
 ) -> Result<()> {
     let square = options.square;
+    let Results {
+        primary,
+        noise,
+        structures,
+    } = results;
     let summary = Summary {
         minecraft_version: MC_VERSION,
         seed,
@@ -58,6 +72,7 @@ pub fn write(
         vanilla_vs_patina: primary,
         vanilla_self_diff: noise.map(|pair| &pair[0]),
         patina_self_diff: noise.map(|pair| &pair[1]),
+        structures,
     };
     let mut json = BufWriter::new(File::create(out.join("report.json"))?);
     serde_json::to_writer_pretty(&mut json, &summary)?;
@@ -128,6 +143,10 @@ pub fn write(
             match_row(&mut md, &format!("{name} surface columns"), &diff.surface)?;
             match_row(&mut md, &format!("{name} biome cells"), &diff.biomes)?;
         }
+    }
+
+    if let Some(structures) = structures {
+        structure_section(&mut md, structures)?;
     }
 
     writeln!(md, "\n## Blocks by elevation and vanilla material\n")?;
@@ -215,6 +234,69 @@ pub fn write(
         [PatinaMC surface](surface-patina.png) · [Column diff](surface-diff.png)"
     )?;
     fs::write(out.join("summary.md"), md)?;
+    Ok(())
+}
+
+fn structure_section(md: &mut String, report: &structures::Report) -> std::fmt::Result {
+    writeln!(md, "\n## Structures\n")?;
+    writeln!(
+        md,
+        "Starts both worlds saved, with what lies inside their pieces' boxes in the compared chunks.\n"
+    )?;
+    writeln!(
+        md,
+        "| Structure | Start chunk | Same record | Different blocks | Blocks | Different block entities | Block entities | Different entities | Entities |"
+    )?;
+    writeln!(
+        md,
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"
+    )?;
+    for start in &report.shared {
+        writeln!(
+            md,
+            "| {} | {}, {} | {} | {} | {} | {} | {} | {} | {} |",
+            short(&start.id),
+            start.chunk[0],
+            start.chunk[1],
+            if start.same_record { "yes" } else { "no" },
+            start.blocks.mismatches,
+            start.blocks.total,
+            start.block_entities.mismatches,
+            start.block_entities.total,
+            start.entities.mismatches,
+            start.entities.total,
+        )?;
+    }
+    for start in report.shared.iter().filter(|s| !s.examples.is_empty()) {
+        writeln!(
+            md,
+            "\n{} at {}, {} (vanilla / PatinaMC):\n",
+            short(&start.id),
+            start.chunk[0],
+            start.chunk[1]
+        )?;
+        for example in &start.examples {
+            writeln!(md, "- {example}")?;
+        }
+    }
+    for (side, only) in [
+        ("vanilla", &report.left_only),
+        ("PatinaMC", &report.right_only),
+    ] {
+        writeln!(md, "\nStarts only {side} has:\n")?;
+        for (id, chunks) in only {
+            let chunks: Vec<_> = chunks.iter().map(|[x, z]| format!("({x}, {z})")).collect();
+            writeln!(md, "- {}: {}", short(id), chunks.join(" "))?;
+        }
+        if only.is_empty() {
+            writeln!(md, "- none")?;
+        }
+    }
+    writeln!(md, "\nChunks whose references to a structure agree:\n")?;
+    match_header(md)?;
+    for (id, stat) in &report.references {
+        match_row(md, short(id), stat)?;
+    }
     Ok(())
 }
 

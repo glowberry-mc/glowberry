@@ -21,9 +21,10 @@ The tool builds PatinaMC in release mode and runs its offline pregenerator
 through the normal generation pipeline. Vanilla runs from the datagen server
 jar or `PATINAMC_SERVER_JAR`, on loopback using a free port from 25771 to 25779.
 Running the tool accepts Mojang's EULA for these temporary servers. Vanilla
-uses a peaceful normal world with structures disabled and ticks frozen while
-generating. Vanilla still runs generation post-processing, so naturally
-generated bubble columns appear in the saved sample while ticks are frozen.
+uses a peaceful normal world with ticks frozen while generating, and no
+structures unless `--structures` is given. Vanilla still runs generation
+post-processing, so naturally generated bubble columns appear in the saved
+sample while ticks are frozen.
 Both sides generate a two-chunk margin. Only full chunks inside the
 requested square enter the comparison.
 
@@ -43,6 +44,30 @@ for higher counts of differing block states, with brightness increasing each
 time the count doubles. Each slice compares a single block per pixel. Grey in
 a diff map marks a missing or unfinished chunk. The tool caps the combined
 image buffers at 256 MiB.
+
+## Structures
+
+With `--structures`, both worlds generate with structures and the report
+gains a section on them:
+
+```sh
+cargo xtask worlddiff --structures --seed 12345 --center 107,2 --radius 2
+```
+
+- Each start both worlds saved in the same chunk, whether the saved NBT is
+  the same, and how many blocks, block entities and entities differ inside
+  its pieces' boxes. Block entities are compared by id, loot table and loot
+  seed; entities by id and position. The first few differences are listed.
+- The starts only one world has, by structure. Vanilla has many PatinaMC
+  doesn't build yet, and their blocks show up in the block totals above.
+- By structure, how many chunks agree on their references to it.
+
+To find something to look at, `tools/structure-probe starts` lists every
+start of a seed with its chunk. The servers run on peaceful, so vanilla
+leaves out a swamp hut's witch and an igloo's zombie villager, which
+PatinaMC saves whatever the difficulty.
+
+## Generation order
 
 With `--twice`, both servers regenerate from scratch with reversed request
 order. Vanilla reverses the order of its forceload tiles. Compare each

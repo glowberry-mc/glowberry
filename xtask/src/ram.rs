@@ -356,6 +356,8 @@ impl Benchmark {
                         },
                     )
                     .env("PATINAMC_SEED", self.seed.to_string())
+                    // Vanilla runs without structures too.
+                    .env("PATINAMC_GENERATE_STRUCTURES", "false")
                     .env("RUST_LOG", "info")
                     .env("NO_COLOR", "1");
                 "listening on 127.0.0.1:25731"

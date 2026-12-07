@@ -50,6 +50,7 @@ pub fn patina(
     server: &Path,
     seed: i64,
     square: Square,
+    structures: bool,
     reverse: bool,
     order: Option<&Path>,
 ) -> Result<()> {
@@ -64,6 +65,7 @@ pub fn patina(
         .env("PATINAMC_WORLD", "world")
         .env("PATINAMC_LEVEL_TYPE", "normal")
         .env("PATINAMC_SEED", seed.to_string())
+        .env("PATINAMC_GENERATE_STRUCTURES", structures.to_string())
         .env("PATINAMC_ONLINE_MODE", "false")
         .env("PATINAMC_WORLDGEN_THREADS", "2");
     if let Some(order) = order {
@@ -99,7 +101,14 @@ pub fn vanilla_ordered(dir: &Path, seed: i64, square: Square) -> Result<PathBuf>
     Ok(dir.join("decoration-order.txt"))
 }
 
-pub fn vanilla(dir: &Path, jar: &Path, seed: i64, square: Square, reverse: bool) -> Result<()> {
+pub fn vanilla(
+    dir: &Path,
+    jar: &Path,
+    seed: i64,
+    square: Square,
+    structures: bool,
+    reverse: bool,
+) -> Result<()> {
     let port = (25771..=25779)
         .find(|&port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok())
         .ok_or("no free loopback port in 25771 to 25779")?;
@@ -111,7 +120,7 @@ pub fn vanilla(dir: &Path, jar: &Path, seed: i64, square: Square, reverse: bool)
         format!(
             "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\n\
              level-type=minecraft:normal\nlevel-seed={seed}\nview-distance=2\n\
-             simulation-distance=2\ngenerate-structures=false\ndifficulty=peaceful\n\
+             simulation-distance=2\ngenerate-structures={structures}\ndifficulty=peaceful\n\
              pause-when-empty-seconds=-1\nmax-tick-time=-1\nsync-chunk-writes=false\n"
         ),
     )?;

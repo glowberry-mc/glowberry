@@ -4,6 +4,7 @@ mod compare;
 mod generate;
 mod map;
 mod report;
+mod structures;
 
 use std::{
     env, fs,
@@ -17,7 +18,7 @@ const MIN_Y: i32 = -64;
 const MAX_Y: i32 = 319;
 const MARGIN: i32 = 2;
 const USAGE: &str = "usage: cargo xtask worlddiff [--seed 42,123] [--radius 8] \
-                     [--center 0,0] [--slice -20,0,40] [--exact-order] [--twice] \
+                     [--center 0,0] [--slice -20,0,40] [--exact-order] [--twice] [--structures] \
                      [--out /tmp/new-directory]";
 
 #[derive(Clone, Copy)]
@@ -56,6 +57,8 @@ struct Options {
     slices: Vec<i32>,
     exact_order: bool,
     twice: bool,
+    /// Generate both worlds with structures and compare their records.
+    structures: bool,
     out: PathBuf,
 }
 
@@ -71,6 +74,7 @@ impl Options {
             slices: Vec::new(),
             exact_order: false,
             twice: false,
+            structures: false,
             out: temp_path("patinamc-worlddiff"),
         };
         while let Some(arg) = args.next() {
@@ -80,6 +84,10 @@ impl Options {
             }
             if arg == "--exact-order" {
                 options.exact_order = true;
+                continue;
+            }
+            if arg == "--structures" {
+                options.structures = true;
                 continue;
             }
             let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -97,6 +105,10 @@ impl Options {
                 "--out" => options.out = value.into(),
                 _ => return Err(format!("unknown argument {arg}\n{USAGE}").into()),
             }
+        }
+        if options.exact_order && options.structures {
+            // The ordered vanilla probe always generates without structures.
+            return Err("--exact-order and --structures can't be combined yet".into());
         }
         if !(0..=32).contains(&options.square.radius) {
             return Err("--radius must be between 0 and 32 chunks".into());
@@ -202,13 +214,21 @@ fn run_seed(
             }
             Some(order)
         } else {
-            generate::vanilla(&vanilla, jar, seed, bounds, trial > 0)?;
+            generate::vanilla(&vanilla, jar, seed, bounds, options.structures, trial > 0)?;
             None
         };
         let vanilla_seconds = time.elapsed().as_secs_f64();
         println!("Seed {seed}, run {}: generating PatinaMC", trial + 1);
         let time = Instant::now();
-        generate::patina(&patina, server, seed, bounds, trial > 0, order.as_deref())?;
+        generate::patina(
+            &patina,
+            server,
+            seed,
+            bounds,
+            options.structures,
+            trial > 0,
+            order.as_deref(),
+        )?;
         generation_seconds.push([vanilla_seconds, time.elapsed().as_secs_f64()]);
         worlds.push((vanilla, patina));
     }
@@ -229,6 +249,10 @@ fn run_seed(
     } else {
         None
     };
+    let structures = options
+        .structures
+        .then(|| structures::worlds(vanilla, patina, options.square))
+        .transpose()?;
     let elapsed = started.elapsed().as_secs_f64();
     report::write(
         out,
@@ -236,8 +260,11 @@ fn run_seed(
         options,
         elapsed,
         generation_seconds,
-        &primary,
-        noise.as_ref(),
+        report::Results {
+            primary: &primary,
+            noise: noise.as_ref(),
+            structures: structures.as_ref(),
+        },
     )?;
 
     println!(

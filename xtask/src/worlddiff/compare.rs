@@ -41,7 +41,7 @@ impl Match {
         100.0 * (self.total - self.mismatches) as f64 / self.total as f64
     }
 
-    fn record(&mut self, differs: bool) {
+    pub fn record(&mut self, differs: bool) {
         self.total += 1;
         self.mismatches += u64::from(differs);
     }
@@ -327,7 +327,7 @@ fn unpack<T, V: Copy>(palette: &Paletted<T>, kind: Kind, ids: &[V], out: &mut [V
     Ok(())
 }
 
-fn unpack_value(words: &[i64], bits: usize, index: usize) -> u16 {
+pub fn unpack_value(words: &[i64], bits: usize, index: usize) -> u16 {
     let per_word = 64 / bits;
     let word = words[index / per_word] as u64;
     ((word >> ((index % per_word) * bits)) & ((1 << bits) - 1)) as u16
