@@ -140,18 +140,21 @@ impl ChunkLight {
     }
 
     /// The level at a light section and section index.
+    #[inline]
     pub(crate) fn get(&self, channel: Channel, index: usize, local: usize) -> u8 {
         let layers = &self.layers[channel as usize];
-        // Implied layers take the bottom row of the nearest concrete layer above.
-        let column = local & 0xFF;
-        let mut local = local;
-        for layer in &layers[index..] {
-            if let Some(level) = layer.get(local) {
-                return level;
-            }
-            local = column;
-        }
-        15
+        // Compaction can look one section above the light range.
+        let Some(layer) = layers.get(index) else {
+            return 15;
+        };
+        layer.get(local).unwrap_or_else(|| {
+            // Implied layers take the bottom row of the nearest concrete layer above.
+            let column = local & 0xFF;
+            layers[index + 1..]
+                .iter()
+                .find_map(|layer| layer.get(column))
+                .unwrap_or(15)
+        })
     }
 
     /// Sets a level, returning whether it changed.

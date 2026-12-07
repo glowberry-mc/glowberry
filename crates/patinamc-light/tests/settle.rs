@@ -101,3 +101,51 @@ fn edits_settle_to_fresh_light() {
         }
     }
 }
+
+#[test]
+fn arrivals_settle_to_the_same_light_in_separate_passes() {
+    const POSITIONS: [(i32, i32); 3] = [(0, 0), (1, 0), (1, 1)];
+
+    fn add(world: &mut World, (cx, cz): (i32, i32)) {
+        world.chunk(cx, cz);
+        let (x, z) = (cx * 16, cz * 16);
+        world.fill([x, 0, z], [x + 15, 0, z + 15], state("stone"));
+        if cx == 0 {
+            world.set_raw(15, 10, 15, state("glowstone"));
+            world.fill([x, 2, z], [x + 15, 4, z + 15], state("water"));
+        } else {
+            world.fill([x, 20, z], [x + 15, 20, z + 15], state("stone"));
+        }
+        world.engine.chunk_loaded(cx, cz);
+    }
+
+    let mut together = World::new(0, 32);
+    for pos in POSITIONS {
+        add(&mut together, pos);
+    }
+    together.run();
+    // Both kinds of light reach the chunk around the corner.
+    let (block, sky) = together.level(16, 10, 16);
+    assert!(block > 0 && sky > 0);
+
+    for order in [POSITIONS, [(1, 1), (1, 0), (0, 0)]] {
+        let mut staggered = World::new(0, 32);
+        for pos in order {
+            add(&mut staggered, pos);
+            staggered.run();
+        }
+        for (cx, cz) in POSITIONS {
+            for y in -16..48 {
+                for z in cz * 16..cz * 16 + 16 {
+                    for x in cx * 16..cx * 16 + 16 {
+                        assert_eq!(
+                            staggered.level(x, y, z),
+                            together.level(x, y, z),
+                            "(block, sky) at {x} {y} {z} after loading {order:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

@@ -28,6 +28,7 @@
     }
 
     /// The level at a section index. Implied layers need their chunk to resolve.
+    #[inline]
     pub(crate) fn get(&self, index: usize) -> Option<u8> {
         match self {
         }

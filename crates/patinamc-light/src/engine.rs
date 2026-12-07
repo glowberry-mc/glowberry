@@ -61,6 +61,18 @@ impl Direction {
         Direction::East,
     ];
 
+    const HORIZONTAL: [Direction; 4] = [
+        Direction::West,
+        Direction::East,
+        Direction::North,
+        Direction::South,
+    ];
+    const ALL_BITS: u8 = (1 << Self::ALL.len()) - 1;
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
     /// 0 for x, 1 for y, 2 for z.
     pub(crate) fn axis(self) -> usize {
         match self {
@@ -104,15 +116,21 @@ struct Entry {
     z: i32,
     y: i16,
     level: u8,
+    directions: u8,
 }
 
 impl Entry {
-    fn new([x, y, z]: [i32; 3], level: u8) -> Self {
+    fn new(pos: [i32; 3], level: u8) -> Self {
+        Self::towards(pos, level, Direction::ALL_BITS)
+    }
+
+    fn towards([x, y, z]: [i32; 3], level: u8, directions: u8) -> Self {
         Self {
             x,
             z,
             y: y as i16,
             level,
+            directions,
         }
     }
 
@@ -188,8 +206,8 @@ impl Entry {
         loads.dedup();
         let edits = std::mem::take(&mut self.edits);
 
-        let arrived = self.install(world, &loads);
-        for &[x, z] in &arrived {
+        self.install(world, &mut loads);
+        for &[x, z] in &loads {
             self.add_area(world, x, z);
         }
         for &[x, _, z] in &edits {
@@ -201,7 +219,7 @@ impl Entry {
             }
         }
 
-        self.seed_loads(world, &arrived);
+        self.seed_loads(world, &loads);
         for &pos in &edits {
             self.seed_edit(world, pos);
         }
@@ -236,14 +254,13 @@ impl Entry {
     }
 
     /// Reads what arriving chunks hold and settles their own stored
-    /// sections, before anything is made concrete. Returns the chunks that
-    /// are still loaded.
-    fn install<W: LightWorld>(&mut self, world: &mut W, loads: &[[i32; 2]]) -> Vec<[i32; 2]> {
+    /// sections, before anything is made concrete. Drops requests for chunks
+    /// that have since unloaded.
+    fn install<W: LightWorld>(&mut self, world: &mut W, loads: &mut Vec<[i32; 2]>) {
         let height = self.height;
-        let mut arrived = Vec::new();
-        for &[x, z] in loads {
+        loads.retain(|&[x, z]| {
             let Some(chunk) = world.chunk_mut(x, z) else {
-                continue;
+                return false;
             };
             let non_empty = non_empty_sections(chunk, height);
             let tops = column_tops(chunk, height);
@@ -256,10 +273,10 @@ impl Entry {
             for (i, &top) in tops.iter().enumerate() {
                 light.set_top(i & 15, i >> 4, top);
             }
-            arrived.push([x, z]);
-        }
+            true
+        });
 
-        for &[x, z] in &arrived {
+        for &[x, z] in loads.iter() {
             // Saved light that no neighbour needs any more is kept: dropping
             // it would lose light that came from there.
             let required = required_sections(world, x, z, height);
@@ -276,7 +293,6 @@ impl Entry {
                 }
             }
         }
-        arrived
     }
 
     /// Reports arriving chunks' blocks, stores what their neighbours now
@@ -286,9 +302,7 @@ impl Entry {
             let Some(chunk) = world.chunk(x, z) else {
                 continue;
             };
-            for index in bits(chunk.light().non_empty) {
-                self.report_status(world, x, z, index);
-            }
+            self.report_status(world, x, z, chunk.light().non_empty);
             for (nx, nz) in neighbours(x, z) {
                 self.store_required(world, nx, nz);
             }
@@ -336,17 +350,42 @@ impl Entry {
         for (column, &top) in tops.iter().enumerate() {
             let (cx, cz) = (column & 15, column >> 4);
             let (wx, wz) = (x * 16 + cx as i32, z * 16 + cz as i32);
-            let mut highest_neighbour = top + 1;
-            for (nx, nz) in [(wx - 1, wz), (wx + 1, wz), (wx, wz - 1), (wx, wz + 1)] {
-                if let Some(neighbour) = world.chunk(nx >> 4, nz >> 4) {
-                    let neighbour_top = neighbour
-                        .light()
-                        .top((nx & 15) as usize, (nz & 15) as usize);
-                    highest_neighbour = highest_neighbour.max(neighbour_top);
+            let mut lit_edges = 0;
+            let neighbour_tops = Direction::HORIZONTAL.map(|direction| {
+                let [nx, _, nz] = direction.step([wx, top, wz]);
+                let (lx, lz) = ((nx & 15) as usize, (nz & 15) as usize);
+                if nx >> 4 == x && nz >> 4 == z {
+                    tops[lz * 16 + lx]
+                } else if let Some(neighbour) = world.chunk(nx >> 4, nz >> 4) {
+                    let light = neighbour.light();
+                    if light.is_lit() {
+                        // Saved light can differ from what its column top implies.
+                        lit_edges |= direction.bit();
+                    }
+                    light.top(lx, lz)
+                } else {
+                    top
                 }
-            }
-            for y in top..highest_neighbour.min(height.max_y() + 16) {
-                self.spreads[Channel::Sky as usize][15].push(Entry::new([wx, y, wz], 15));
+            });
+            let highest_neighbour = neighbour_tops.into_iter().max().unwrap_or(top);
+            for y in top..(top + 1).max(highest_neighbour).min(height.max_y() + 16) {
+                // The next voxel up and any open neighbouring columns are already at 15.
+                let mut directions = lit_edges;
+                if y == top {
+                    directions |= Direction::Down.bit();
+                }
+                for (direction, neighbour_top) in
+                    Direction::HORIZONTAL.into_iter().zip(neighbour_tops)
+                {
+                    if y < neighbour_top {
+                        directions |= direction.bit();
+                    }
+                }
+                self.spreads[Channel::Sky as usize][15].push(Entry::towards(
+                    [wx, y, wz],
+                    15,
+                    directions,
+                ));
             }
         }
 
@@ -374,8 +413,9 @@ impl Entry {
         }
 
         // Light already in lit neighbours, at the faces they share with this chunk.
-        for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-            let Some(neighbour) = world.chunk(x + dx, z + dz) else {
+        for direction in Direction::HORIZONTAL {
+            let [nx, _, nz] = direction.step([x, 0, z]);
+            let Some(neighbour) = world.chunk(nx, nz) else {
                 continue;
             };
             let light = neighbour.light();
@@ -389,24 +429,28 @@ impl Entry {
                         continue;
                     }
                     let bottom = min_light_y + index as i32 * 16;
+                    if channel == Channel::Sky && bottom >= highest {
+                        break;
+                    }
                     for along in 0..16 {
                         // The neighbour's column at the face, and ours beside it.
-                        let (nx, nz, ox, oz) = match (dx, dz) {
-                            (-1, _) => (15, along, 0, along),
-                            (1, _) => (0, along, 15, along),
-                            (_, -1) => (along, 15, along, 0),
-                            _ => (along, 0, along, 15),
+                        let (lx, lz, ox, oz) = match direction {
+                            Direction::West => (15, along, 0, along),
+                            Direction::East => (0, along, 15, along),
+                            Direction::North => (along, 15, along, 0),
+                            Direction::South => (along, 0, along, 15),
+                            _ => unreachable!(),
                         };
                         let our_top = tops[oz * 16 + ox];
                         for y in bottom..bottom + 16 {
                             if channel == Channel::Sky && y >= our_top {
                                 break;
                             }
-                            let level = light.get(channel, index, local_index(nx, y, nz));
+                            let level = light.get(channel, index, local_index(lx, y, lz));
                             if level >= 2 {
-                                let pos = [(x + dx) * 16 + nx as i32, y, (z + dz) * 16 + nz as i32];
+                                let pos = [nx * 16 + lx as i32, y, nz * 16 + lz as i32];
                                 self.spreads[channel as usize][usize::from(level)]
-                                    .push(Entry::new(pos, level));
+                                    .push(Entry::towards(pos, level, direction.opposite().bit()));
                             }
                         }
                     }
@@ -441,7 +485,7 @@ impl Entry {
                     }
                 }
             } else {
-                self.report_status(world, cx, cz, index);
+                self.report_status(world, cx, cz, 1 << index);
                 for dz in -1..=1 {
                     for dx in -1..=1 {
                         self.store_required(world, cx + dx, cz + dz);
@@ -515,9 +559,10 @@ impl Entry {
         removed: u8,
         pos: [i32; 3],
     ) {
-        let Some(level) = level_in(chunk, self.height, channel, pos) else {
+        let Some(index) = self.height.light_index(pos[1]) else {
             return;
         };
+        let level = chunk.light().get(channel, index, local_at(pos));
         if level == 0 {
             return;
         }
@@ -527,7 +572,7 @@ impl Entry {
             self.spreads[channel as usize][usize::from(level)].push(Entry::new(pos, level));
             return;
         }
-        self.set_in(chunk, channel, pos, base);
+        self.set_in(chunk, channel, pos, index, base);
         self.removals[channel as usize].push(Entry::new(pos, level));
         if base > 0 {
             self.spreads[channel as usize][usize::from(base)].push(Entry::new(pos, base));
@@ -542,25 +587,26 @@ impl Entry {
                 let Some(chunk) = world.chunk_mut(entry.x >> 4, entry.z >> 4) else {
                     continue;
                 };
-                let Some(source) = probe_in(chunk, self.height, channel, from) else {
-                    continue;
-                };
                 // Superseded: removed since, or queued again brighter.
-                if source.level != level {
+                if level_in(chunk, self.height, channel, from) != Some(level) {
                     continue;
                 }
+                let source = block_in(chunk, self.height, from);
                 let mut across = [None; 6];
                 for (i, direction) in Direction::ALL.into_iter().enumerate() {
+                    if entry.directions & direction.bit() == 0 {
+                        continue;
+                    }
                     let pos = direction.step(from);
                     if same_chunk(from, pos) {
-                        self.spread_to(chunk, channel, source.state, level, direction, pos);
+                        self.spread_to(chunk, channel, source, level, direction, pos);
                     } else {
                         across[i] = Some((direction, pos));
                     }
                 }
                 for (direction, pos) in across.into_iter().flatten() {
                     if let Some(chunk) = world.chunk_mut(pos[0] >> 4, pos[2] >> 4) {
-                        self.spread_to(chunk, channel, source.state, level, direction, pos);
+                        self.spread_to(chunk, channel, source, level, direction, pos);
                     }
                 }
             }
@@ -578,21 +624,22 @@ impl Entry {
         direction: Direction,
         pos: [i32; 3],
     ) {
-        let Some(current) = level_in(chunk, self.height, channel, pos) else {
+        let Some(index) = self.height.light_index(pos[1]) else {
             return;
         };
+        let current = chunk.light().get(channel, index, local_at(pos));
         // Most neighbours are already as bright as this could make them.
         if current >= level - 1 {
             return;
         }
         let state = block_in(chunk, self.height, pos);
-            return;
-        }
         let lit = level.saturating_sub(state.data().light_block.max(1));
-        if lit > current {
-            self.set_in(chunk, channel, pos, lit);
+            self.set_in(chunk, channel, pos, index, lit);
             if lit >= 2 {
-                self.spreads[channel as usize][usize::from(lit)].push(Entry::new(pos, lit));
+                // The voxel behind this one has already settled at a brighter level.
+                let directions = Direction::ALL_BITS & !direction.opposite().bit();
+                self.spreads[channel as usize][usize::from(lit)]
+                    .push(Entry::towards(pos, lit, directions));
             }
         }
     }
@@ -618,9 +665,7 @@ impl Entry {
 
         for &[x, z] in &self.fresh {
             if let Some(chunk) = world.chunk_mut(x, z) {
-                let light = chunk.light_mut();
-                light.changed = [0; 2];
-                light.set_lit();
+                chunk.light_mut().set_lit();
             }
         }
         self.fresh.clear();
@@ -659,8 +704,12 @@ impl Entry {
 
     /// A section gained blocks: vanilla reports every section within two of
     /// it, in both channels.
-    fn report_status<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32, index: usize) {
-        let mask = mask_range(index.saturating_sub(2), index + 3) & self.height.light_mask();
+    fn report_status<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32, sections: u64) {
+        if sections == 0 {
+            return;
+        }
+        let mask = (sections | sections << 1 | sections << 2 | sections >> 1 | sections >> 2)
+            & self.height.light_mask();
         for dz in -2..=2 {
             for dx in -2..=2 {
                 if let Some(chunk) = world.chunk_mut(x + dx, z + dz) {
@@ -686,31 +735,32 @@ impl Entry {
         pos: [i32; 3],
         level: u8,
     ) -> u8 {
-        match world.chunk_mut(pos[0] >> 4, pos[2] >> 4) {
-            Some(chunk) => self.set_in(chunk, channel, pos, level),
-            None => 0,
-        }
+        let Some(index) = self.height.light_index(pos[1]) else {
+            return 0;
+        };
+        let Some(chunk) = world.chunk_mut(pos[0] >> 4, pos[2] >> 4) else {
+            return 0;
+        };
+        let old = chunk.light().get(channel, index, local_at(pos));
+        self.set_in(chunk, channel, pos, index, level);
+        old
     }
 
-    /// Sets a level in the chunk holding `pos` and returns the old one. A
-    /// change in a stored section is reported for every section the voxel
+    /// Sets a level in the chunk holding `pos`. A change in a stored
+    /// section is reported for every section the voxel
     /// and its neighbours touch, as vanilla reports it.
         &mut self,
         chunk: &mut C,
         channel: Channel,
         [x, y, z]: [i32; 3],
+        index: usize,
         level: u8,
-    ) -> u8 {
-        let height = self.height;
-        let Some(index) = height.light_index(y) else {
-            return 0;
-        };
+    ) {
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
         let light = chunk.light_mut();
         let local = local_index(lx, y, lz);
-        let old = light.get(channel, index, local);
         if !light.set(channel, index, local, level) || light.stored >> index & 1 == 0 {
-            return old;
+            return;
         }
         let ly = y & 15;
         let sections = mask_range(
@@ -720,7 +770,7 @@ impl Entry {
                 index
             },
             if ly == 15 { index + 2 } else { index + 1 },
-        ) & height.light_mask();
+        ) & self.height.light_mask();
         let (cx, cz) = (x >> 4, z >> 4);
         mark_changed(&mut self.changed, light, [cx, cz], channel, sections);
         if lx == 0 || lx == 15 || lz == 0 || lz == 15 {
@@ -734,7 +784,6 @@ impl Entry {
                 }
             }
         }
-        old
     }
 }
 
@@ -745,7 +794,7 @@ fn mark_changed(
     channel: Channel,
     mask: u64,
 ) {
-    if mask == 0 {
+    if mask == 0 || !light.is_lit() {
         return;
     }
     if light.changed == [0; 2] {
@@ -756,7 +805,6 @@ fn mark_changed(
 
 /// What the passes need to know about one voxel.
 struct Voxel {
-    state: BlockState,
     level: u8,
     /// The level it has on its own: its emission, or 15 under open sky.
     base: u8,
@@ -768,19 +816,9 @@ fn probe<W: LightWorld>(
     channel: Channel,
     pos: [i32; 3],
 ) -> Option<Voxel> {
-    probe_in(world.chunk(pos[0] >> 4, pos[2] >> 4)?, height, channel, pos)
-}
-
-/// Looks at a voxel in the chunk that holds it.
-    chunk: &C,
-    height: Height,
-    channel: Channel,
-    pos: [i32; 3],
-) -> Option<Voxel> {
-    let level = level_in(chunk, height, channel, pos)?;
+    let chunk = world.chunk(pos[0] >> 4, pos[2] >> 4)?;
     Some(Voxel {
-        state: block_in(chunk, height, pos),
-        level,
+        level: level_in(chunk, height, channel, pos)?,
         base: base_in(chunk, height, channel, pos),
     })
 }
@@ -788,11 +826,14 @@ fn probe<W: LightWorld>(
     chunk: &C,
     height: Height,
     channel: Channel,
-    [x, y, z]: [i32; 3],
+    pos: [i32; 3],
 ) -> Option<u8> {
-    let index = height.light_index(y)?;
-    let local = local_index((x & 15) as usize, y, (z & 15) as usize);
-    Some(chunk.light().get(channel, index, local))
+    let index = height.light_index(pos[1])?;
+    Some(chunk.light().get(channel, index, local_at(pos)))
+}
+
+fn local_at([x, y, z]: [i32; 3]) -> usize {
+    local_index((x & 15) as usize, y, (z & 15) as usize)
 }
 
     if (height.min_y..height.max_y()).contains(&y) {

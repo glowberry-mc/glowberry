@@ -59,6 +59,7 @@ impl Height {
     }
 
     /// The light section holding `y`, if light covers it.
+    #[inline]
     pub fn light_index(self, y: i32) -> Option<usize> {
         let index = (y - self.min_light_y()) >> 4;
         (0..self.light_sections() as i32)
