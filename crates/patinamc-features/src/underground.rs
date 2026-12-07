@@ -127,21 +127,26 @@ impl MonsterRoom {
                 if !level.block(cx, oy, cz).data().is_air() {
                     continue;
                 }
-                let mut wall_dir = None;
+                let mut wall = None;
                 let mut walls = 0;
                 for dir in Direction::HORIZONTAL {
                     let [nx, _, nz] = dir.offset();
-                    if block::is_solid(level.block(cx + nx, oy, cz + nz)) {
+                    let neighbour = level.block(cx + nx, oy, cz + nz);
+                    if block::is_solid(neighbour) {
                         walls += 1;
-                        wall_dir = Some(dir);
+                        wall = Some((dir, neighbour));
                     }
                 }
                 if walls == 1
-                    && let Some(dir) = wall_dir
+                    && let Some((dir, neighbour)) = wall
                 {
-                    let chest = CHEST
-                        .with_str("facing", dir.opposite().name())
-                        .expect("chest has facing");
+                    let chest = if neighbour.block() == CHEST.block() {
+                        CHEST
+                    } else {
+                        CHEST
+                            .with_str("facing", dir.opposite().name())
+                            .expect("chest has facing")
+                    };
                     if !cannot_replace.contains(level.block(cx, oy, cz)) {
                         level.set_block(cx, oy, cz, chest);
                         let seed = random.next_i64();
