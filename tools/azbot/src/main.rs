@@ -543,9 +543,25 @@ async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
                 let moved = pig.position()?;
                 eyre::ensure!(initial.distance_to(moved) > 0.2, "pig never moved after being hit");
                 bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", moved.x, moved.y, moved.z));
-                bot.wait_ticks(4).await;
+                // The pig can still be in the air from the first hit.
+                let arrived = || {
+                    let at = bot.position()?;
+                    Ok::<_, eyre::Report>((at.x - moved.x).hypot(at.z - moved.z) < 0.1)
+                };
+                for _ in 0..40 {
+                    if arrived()? {
+                        break;
+                    }
+                    bot.wait_ticks(1).await;
+                }
+                eyre::ensure!(arrived()?, "did not teleport to the pig");
                 pig.attack();
-                bot.wait_ticks(5).await;
+                for _ in 0..15 {
+                    if pig.health()? == 0.0 {
+                        break;
+                    }
+                    bot.wait_ticks(1).await;
+                }
                 eyre::ensure!(pig.health()? == 0.0, "second sword hit did not kill the pig");
                 // Observe the drop before it can be collected at the bot's feet.
                 let item = bot.nearest_entity_by::<(), With<Item>>(|_| true)?
@@ -691,6 +707,21 @@ async fn path(bot: Client, event: Event) -> eyre::Result<()> {
             let result = async {
                 let player = Vec3::new(8.5, -60.0, 0.5);
                 bot.write_command_packet("tp @s 8.5 -60 0.5");
+                let world = bot.world()?;
+                let mut loaded = false;
+                for _ in 0..80 {
+                    loaded = {
+                        let world = world.read();
+                        [-2, 2]
+                            .into_iter()
+                            .all(|z| world.get_block_state(BlockPos::new(4, -61, z)).is_some())
+                    };
+                    if loaded {
+                        break;
+                    }
+                    bot.wait_ticks(1).await;
+                }
+                eyre::ensure!(loaded, "both chunks for the wall must be loaded");
                 bot.write_command_packet("fill 4 -60 -2 4 -59 2 stone");
                 bot.write_command_packet("give @s wheat 1");
                 let mut ready = false;
