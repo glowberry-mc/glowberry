@@ -78,7 +78,7 @@ impl World {
             let state = self.block(pos);
             let fluid = state.data().fluid;
             if !fluid.is_empty() {
-                let mut level = BlockWorld::new(self, &rules, &mut changes);
+                let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
                 super::fluid::tick(&mut level, pos, fluid.kind().0, water_sources);
                 let effects = level.effects;
                 self.schedule_generation_effects(effects);
@@ -120,7 +120,7 @@ impl World {
                 }
                 continue;
             }
-            let level = BlockWorld::new(self, &rules, &mut changes);
+            let level = BlockWorld::for_generation(self, &rules, &mut changes);
             let mut state = before;
             if before == block::SEAGRASS
                 && !supports_seagrass(level.block(relative(pos, Direction::Down)))
@@ -145,7 +145,7 @@ impl World {
             } else {
                 for direction in NEIGHBOUR_ORDER {
                     let neighbour = level.block(relative(pos, direction));
-                    state = (rules.behaviour(state).reshape)(
+                    state = (level.behaviour(state).reshape)(
                         &level,
                         NeighbourChange {
                             pos,
@@ -169,8 +169,8 @@ impl World {
                 }
                 if state == block::WATER {
                     // Water exposed by a shape update starts its bubble column on a later tick.
-                    let mut level = BlockWorld::new(self, &rules, &mut changes);
-                    (crate::block::bubble::COLUMN_WATER.on_write)(&mut level, pos, state);
+                    let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
+                    (crate::block::bubble::COLUMN_WATER.on_write)(&mut level, pos, state, before);
                     let effects = level.effects;
                     self.schedule_generation_effects(effects);
                 }
@@ -181,7 +181,7 @@ impl World {
             if self.block(pos) != block::WATER {
                 continue;
             }
-            let mut level = BlockWorld::new(self, &rules, &mut changes);
+            let mut level = BlockWorld::for_generation(self, &rules, &mut changes);
             (crate::block::bubble::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
             let effects = level.effects;
             self.schedule_generation_effects(effects);
@@ -201,10 +201,10 @@ impl World {
                 .contains_key(&ChunkPos::of_block(other))
                 .then(|| (direction, self.block(other)))
         });
-        let mut level = BlockWorld::new(self, rules, changes);
+        let level = BlockWorld::for_generation(self, rules, changes);
         for (direction, neighbour) in neighbours.into_iter().flatten() {
-            state = (rules.behaviour(state).reshape)(
-                &mut level,
+            state = (level.behaviour(state).reshape)(
+                &level,
                 NeighbourChange {
                     pos,
                     state,

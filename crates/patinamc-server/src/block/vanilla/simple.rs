@@ -366,9 +366,12 @@ fn drop_unless_firm(level: &BlockWorld<'_>, update: NeighbourChange) -> BlockSta
     unless(firm_below(level, update.pos), update.state)
 }
 
+pub(super) static GENERATION_FIRM: Behaviour = Behaviour {
+    reshape: drop_unless_firm,
+    ..Behaviour::DEFAULT
+};
+
 /// Repeaters and comparators face away from the player, on a firm top.
-/// Vanilla drops them through a neighbour update rather than a shape
-/// update; the outcome is the same.
 pub static DIODE: Behaviour = Behaviour {
     placement: |context, block| {
         Some(set(
@@ -378,22 +381,11 @@ pub static DIODE: Behaviour = Behaviour {
         ))
     },
     supported: |level, pos, _| firm_below(level, pos),
-    reshape: drop_unless_firm,
-    ..Behaviour::DEFAULT
-};
-
-/// Rails start straight along the player's view, on a firm top. They don't
-/// curve or slope to meet other rails yet.
-pub static RAIL: Behaviour = Behaviour {
-    placement: |context, block| {
-        let along = match context.look_horizontal().axis() {
-            Axis::X => "east_west",
-            _ => "north_south",
-        };
-        let rail = block.default_state().with_str("shape", along);
-        Some(waterlog(context, rail.unwrap_or(block.default_state())))
+    neighbour_changed: |level, pos, _| {
+        if !firm_below(level, pos) {
+            level.remove_unsupported(pos);
+        }
     },
-    supported: |level, pos, _| firm_below(level, pos),
-    reshape: drop_unless_firm,
+    generation: Some(&GENERATION_FIRM),
     ..Behaviour::DEFAULT
 };

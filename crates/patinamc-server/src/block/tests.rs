@@ -787,3 +787,209 @@ fn levers_flip_buttons_spring_back_and_chests_take_the_click() {
     assert_eq!(result, UseResult::Placed);
     assert_eq!(store.block(at(4, 1, 0)), state("stone"));
 }
+
+/// The columns in the vanilla probe lose exactly one segment per block
+/// tick. The drop is rolled from the segment that actually broke.
+#[test]
+fn plant_columns_break_one_segment_per_tick() {
+    use crate::{
+        loot::{Breaking, block_drops},
+        rng::Rng,
+    };
+
+    let rules = Rules::vanilla();
+    let mut random = Rng::seeded(1);
+    for (bottom, middle, tip, base, drop, fluid) in [
+        (
+            "sugar_cane",
+            "sugar_cane",
+            "sugar_cane",
+            "sand",
+            "minecraft:sugar_cane",
+            block::AIR,
+        ),
+        (
+            "cactus",
+            "cactus",
+            "cactus",
+            "sand",
+            "minecraft:cactus",
+            block::AIR,
+        ),
+        (
+            "kelp_plant",
+            "kelp_plant",
+            "kelp",
+            "stone",
+            "minecraft:kelp",
+            block::WATER,
+        ),
+        (
+            "bamboo",
+            "bamboo",
+            "bamboo",
+            "dirt",
+            "minecraft:bamboo",
+            block::AIR,
+        ),
+    ] {
+        let base_at = at(0, 0, 0);
+        let column = [at(0, 1, 0), at(0, 2, 0), at(0, 3, 0)];
+        let expected = [state(bottom), state(middle), state(tip)];
+        let mut store = world(&[
+            (base_at, base),
+            (at(0, 0, 1), "water"),
+            (column[0], bottom),
+            (column[1], middle),
+            (column[2], tip),
+        ]);
+        let mut changes = Changes::default();
+        let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+        level.set_block(base_at, block::AIR, super::flags::DEFAULT);
+        assert_eq!(column.map(|pos| level.block(pos)), expected);
+        for (i, pos) in column.into_iter().enumerate() {
+            let ticks: Vec<_> = std::mem::take(&mut level.effects)
+                .into_iter()
+                .filter_map(|effect| match effect {
+                    Effect::ScheduleTick { pos, block, delay } => Some((pos, block, delay)),
+                    Effect::Drops { .. } => panic!("plant dropped before its tick"),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ticks, [(pos, expected[i].block(), 1)]);
+            (rules.behaviour(expected[i]).scheduled_tick)(&mut level, pos, expected[i]);
+            let drops: Vec<_> = level
+                .effects
+                .iter()
+                .filter_map(|effect| {
+                    if let Effect::Drops { pos, state } = *effect {
+                        Some((pos, state))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(drops, [(pos, expected[i])]);
+            level
+                .effects
+                .retain(|effect| !matches!(effect, Effect::Drops { .. }));
+            let loot = block_drops(
+                &Breaking {
+                    pos,
+                    state: expected[i],
+                    tool: &ItemStack::EMPTY,
+                    breaker: false,
+                    explosion_radius: None,
+                    block_at: &|at| level.block(at),
+                },
+                &mut random,
+            );
+            assert_eq!(loot.len(), 1);
+            assert_eq!(loot[0].item().name(), drop);
+            assert_eq!(loot[0].count(), 1);
+            assert_eq!(level.block(pos), fluid);
+            assert_eq!(
+                column[i + 1..]
+                    .iter()
+                    .map(|&pos| level.block(pos))
+                    .collect::<Vec<_>>(),
+                expected[i + 1..],
+            );
+        }
+    }
+}
+
+#[test]
+fn vine_loses_only_the_unsupported_face_then_breaks_its_column() {
+    let stem = at(0, 2, 0);
+    let lower = at(0, 1, 0);
+    let north = at(0, 2, -1);
+    let west = at(-1, 2, 0);
+    let mut store = world(&[
+        (stem, "vine[north=true,west=true]"),
+        (lower, "vine[north=true]"),
+        (north, "stone"),
+        (west, "stone"),
+    ]);
+    let rules = Rules::vanilla();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    level.set_block(west, block::AIR, super::flags::DEFAULT);
+    assert_eq!(level.block(stem), state("vine[north=true]"));
+    assert_eq!(level.block(lower), state("vine[north=true]"));
+    level.set_block(north, block::AIR, super::flags::DEFAULT);
+    assert_eq!(level.block(stem), block::AIR);
+    assert_eq!(level.block(lower), block::AIR);
+    assert!(
+        !level
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::ScheduleTick { .. }))
+    );
+}
+
+#[test]
+fn waterlogged_roots_and_last_lichen_face_leave_a_source() {
+    let roots = at(0, 1, 0);
+    let lichen = at(2, 1, 0);
+    let ceiling = at(0, 2, 0);
+    let east = at(3, 1, 0);
+    let mut store = world(&[
+        (roots, "hanging_roots[waterlogged=true]"),
+        (lichen, "glow_lichen[east=true,waterlogged=true]"),
+        (ceiling, "stone"),
+        (east, "stone"),
+    ]);
+    let rules = Rules::vanilla();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    level.set_block(ceiling, block::AIR, super::flags::DEFAULT);
+    level.set_block(east, block::AIR, super::flags::DEFAULT);
+    assert_eq!(level.block(roots), block::WATER);
+    assert_eq!(level.block(lichen), block::WATER);
+}
+
+#[test]
+fn plant_placement_checks_soil_and_water() {
+    let bare = at(0, 0, 0);
+    let crop = at(1, 0, 0);
+    let sand = at(2, 0, 0);
+    let mut store = world(&[(bare, "stone"), (crop, "farmland"), (sand, "sand")]);
+    for (item, pos, want) in [
+        ("wheat_seeds", bare, UseResult::Refused),
+        ("wheat_seeds", crop, UseResult::Placed),
+        ("sugar_cane", sand, UseResult::Refused),
+        ("kelp", bare, UseResult::Refused),
+    ] {
+        assert_eq!(
+            LOOKING_SOUTH.click(&mut store, item, pos, Direction::Up, TOP),
+            want
+        );
+    }
+    store.set_block(at(2, 0, 1), block::WATER);
+    assert_eq!(
+        LOOKING_SOUTH.click(&mut store, "sugar_cane", sand, Direction::Up, TOP),
+        UseResult::Placed
+    );
+    store.set_block(at(0, 1, 0), block::WATER);
+    assert_eq!(
+        LOOKING_SOUTH.click(&mut store, "kelp", bare, Direction::Up, TOP),
+        UseResult::Placed
+    );
+}
+
+#[test]
+fn decoration_fluid_writes_keep_the_existing_support_rules() {
+    let ground = at(0, 0, 0);
+    let kelp = at(0, 1, 0);
+    let mut store = world(&[(ground, "sand"), (kelp, "kelp")]);
+    let rules = Rules::vanilla();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::for_generation(&mut store, &rules, &mut changes);
+    level.set_block(ground, block::WATER, super::flags::SEND);
+    assert_eq!(level.block(kelp).block(), block::KELP.block());
+    assert!(!level.effects.iter().any(|effect| match effect {
+        Effect::ScheduleTick { pos, .. } | Effect::ScheduleFluid { pos, .. } => *pos == kelp,
+        _ => false,
+    }));
+}

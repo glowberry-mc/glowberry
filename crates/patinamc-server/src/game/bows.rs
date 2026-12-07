@@ -99,7 +99,7 @@ impl Game {
         let slot = hand_slot(player, packet.hand);
         let bow = player.inventory.slot(slot);
         if bow.item().name() != "minecraft:bow" {
-            self.use_bucket(index, packet);
+            self.use_raycast_item(index, packet);
             return;
         }
         self.acknowledge(index, packet.sequence);

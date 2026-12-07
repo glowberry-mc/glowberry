@@ -641,6 +641,19 @@ impl World {
             })
     }
 
+    pub fn brightness(&self, pos: BlockPos) -> u8 {
+        self.chunks
+            .get(&ChunkPos::of_block(pos))
+            .map_or(15, |chunk| {
+                let x = (pos.x & 15) as usize;
+                let z = (pos.z & 15) as usize;
+                let light = chunk.light();
+                light
+                    .level(Channel::Sky, x, pos.y, z)
+                    .max(light.level(Channel::Block, x, pos.y, z))
+            })
+    }
+
     /// Sets a block and queues its light, which settles on the next tick.
     /// Returns the block that was there, or `None` if the chunk isn't loaded
     /// or the position is outside the world.

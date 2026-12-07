@@ -22,7 +22,7 @@ use crate::world::chunk::{HEIGHT, MIN_Y};
 }
 
 /// Room for an upper half: below the build limit, with a replaceable block above.
-fn room_above(context: &Placing<'_, '_>) -> bool {
+pub(super) fn room_above(context: &Placing<'_, '_>) -> bool {
     let pos = context.pos();
     let above = context.block(relative(pos, Direction::Up));
     pos.y < MIN_Y + HEIGHT - 1 && (context.level.rules.behaviour(above).replaceable)(context, above)

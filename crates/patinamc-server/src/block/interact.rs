@@ -98,7 +98,44 @@ pub fn use_item_on(
         // names any yet.
         return UseResult::Ignored;
     }
-    place(level, actor, item, hit, obstacles)
+    place(
+        level,
+        actor,
+        item,
+        hit,
+        obstacles,
+        level.rules.item(item.item()),
+    )
+}
+
+pub fn place_on_water(
+    level: &mut BlockWorld<'_>,
+    actor: &Actor<'_>,
+    item: &ItemStack,
+    hit: BlockPos,
+    obstacles: &[Aabb],
+) -> UseResult {
+    let ItemPlacement::OnWater(block) = level.rules.item(item.item()) else {
+        return UseResult::Ignored;
+    };
+    let hit = BlockHit {
+        pos: relative(hit, Direction::Up),
+        face: Direction::Up,
+        cursor: [0.5, 0.0, 0.5],
+        inside: false,
+        world_border: false,
+    };
+    if !Placing::new(level, actor, item, hit).into_clicked {
+        return UseResult::Refused;
+    }
+    place(
+        level,
+        actor,
+        item,
+        hit,
+        obstacles,
+        ItemPlacement::Block(block),
+    )
 }
 
 /// Puts a block item's block in the world, if it fits and can stay there.
@@ -108,11 +145,11 @@ fn place(
     item: &ItemStack,
     hit: BlockHit,
     obstacles: &[Aabb],
+    placement: ItemPlacement,
 ) -> UseResult {
-    let placement = level.rules.item(item.item());
     let Some((pos, state)) = choose_state(level, actor, item, hit, placement, obstacles) else {
         return match placement {
-            ItemPlacement::None => UseResult::Ignored,
+            ItemPlacement::None | ItemPlacement::OnWater(_) => UseResult::Ignored,
             _ => UseResult::Refused,
         };
     };
@@ -155,7 +192,7 @@ fn choose_state(
     let pos = context.pos();
     let stays = |state: BlockState| (level.rules.behaviour(state).supported)(level, pos, state);
     let state = match placement {
-        ItemPlacement::None => None,
+        ItemPlacement::None | ItemPlacement::OnWater(_) => None,
         // PatinaMC has no operators yet, so nobody may place these.
         ItemPlacement::OperatorOnly(_) => None,
         ItemPlacement::UprightOrWall {

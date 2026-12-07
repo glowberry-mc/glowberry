@@ -1,0 +1,60 @@
+# Each support is removed before the first tick. The rows below are the
+# construction order, including the final edit at tick 0.
+case cane 120 3 -1 2 false
+0 5 -1 5 sand
+0 5 -1 6 water
+0 5 0 5 sugar_cane
+0 5 1 5 sugar_cane
+0 5 2 5 sugar_cane
+0 5 -1 5 air
+case cactus 130 3 -1 2 false
+0 5 -1 5 sand
+0 5 0 5 cactus
+0 5 1 5 cactus
+0 5 2 5 cactus
+0 5 -1 5 air
+case kelp 140 3 -1 2 false
+0 5 -1 5 stone
+0 5 0 5 water
+0 5 1 5 water
+0 5 2 5 water
+0 5 0 5 kelp_plant
+0 5 1 5 kelp_plant
+0 5 2 5 kelp
+0 5 -1 5 air
+case bamboo 150 3 -1 2 false
+0 5 -1 5 dirt
+0 5 0 5 bamboo
+0 5 1 5 bamboo
+0 5 2 5 bamboo
+0 5 -1 5 air
+case bamboo_sapling 160 1 -1 0 false
+0 5 -1 5 dirt
+0 5 0 5 bamboo_sapling
+0 5 -1 5 air
+case vine 170 1 -2 0 false
+0 5 0 4 stone
+0 5 0 5 vine[north=true]
+0 5 -1 5 vine[north=true]
+0 5 -2 5 vine[north=true]
+0 5 0 4 air
+case hanging_roots 180 1 0 1 false
+0 5 1 5 stone
+0 5 0 5 hanging_roots[waterlogged=true]
+0 5 1 5 air
+case pressure_plate 190 1 -1 0 false
+0 5 -1 5 oak_fence
+0 5 0 5 stone_pressure_plate
+0 5 -1 5 air
+case rails 200 1 -1 0 false
+0 5 -1 5 stone
+0 5 0 5 rail[waterlogged=true]
+0 5 -1 5 air
+case dust 210 1 -1 0 false
+0 5 -1 5 hopper
+0 5 0 5 redstone_wire
+0 5 -1 5 air
+case ascending_spike 220 2 -1 1 false
+0 5 -1 5 stone
+0 5 0 5 pointed_dripstone[vertical_direction=up,waterlogged=true]
+0 5 -1 5 air

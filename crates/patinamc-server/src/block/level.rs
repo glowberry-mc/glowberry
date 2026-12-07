@@ -4,7 +4,7 @@ use patinamc_data::{BlockId, FluidId, SoundEventId};
 use patinamc_data::{BlockState, block, property::LEVEL};
 use patinamc_protocol::packets::block::{BlockPos, LevelEvent, Sound};
 
-use super::{DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
+use super::{Behaviour, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
 use crate::{
     block_entity::{
         BlockEntityData,
@@ -82,6 +82,10 @@ pub enum Effect {
 pub trait Blocks {
     /// The block at `pos`: void air outside the world or loaded chunks.
     fn block(&self, pos: BlockPos) -> BlockState;
+    /// Light before any daylight or weather adjustment.
+    fn brightness(&self, _pos: BlockPos) -> u8 {
+        15
+    }
     /// Sets a block and returns the old one, or `None` where blocks can't be set.
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState>;
 }
@@ -89,6 +93,10 @@ pub trait Blocks {
 impl Blocks for World {
     fn block(&self, pos: BlockPos) -> BlockState {
         World::block(self, pos)
+    }
+
+    fn brightness(&self, pos: BlockPos) -> u8 {
+        World::brightness(self, pos)
     }
 
     fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
@@ -109,6 +117,7 @@ pub struct BlockWorld<'a> {
     world: &'a mut dyn Blocks,
     pub rules: &'a Rules,
     changes: &'a mut Changes,
+    generating: bool,
     pub effects: Vec<Effect>,
 }
 
@@ -118,12 +127,36 @@ impl<'a> BlockWorld<'a> {
             world,
             rules,
             changes,
+            generating: false,
             effects: Vec::new(),
+        }
+    }
+
+    pub fn for_generation(
+        world: &'a mut dyn Blocks,
+        rules: &'a Rules,
+        changes: &'a mut Changes,
+    ) -> Self {
+        let mut level = Self::new(world, rules, changes);
+        level.generating = true;
+        level
+    }
+
+    pub fn behaviour(&self, state: BlockState) -> &'static Behaviour {
+        let behaviour = self.rules.behaviour(state);
+        if self.generating {
+            behaviour.generation.unwrap_or(behaviour)
+        } else {
+            behaviour
         }
     }
 
     pub fn block(&self, pos: BlockPos) -> BlockState {
         self.world.block(pos)
+    }
+
+    pub fn brightness(&self, pos: BlockPos) -> u8 {
+        self.world.brightness(pos)
     }
 
     /// Whether `pos` holds still water, the only water placement fills from.
@@ -146,13 +179,9 @@ impl<'a> BlockWorld<'a> {
     }
 
     fn write(&mut self, pos: BlockPos, state: BlockState, flags: u32, budget: u32) -> bool {
-        if self
-            .world
-            .set_block(pos, state)
-            .is_none_or(|old| old == state)
-        {
+        let Some(old) = self.world.set_block(pos, state).filter(|&old| old != state) else {
             return false;
-        }
+        };
         self.changes.record(pos, flags & flags::SEND != 0);
         if self.quench_lava(pos, state, budget) {
             return true;
@@ -163,7 +192,8 @@ impl<'a> BlockWorld<'a> {
                 self.quench_lava(at, self.block(at), budget - 1);
             }
         }
-        (self.rules.behaviour(state).on_write)(self, pos, state);
+        (self.behaviour(state).on_write)(self, pos, state, old);
+        let state = self.block(pos);
         if flags & flags::NOTIFY != 0 {
             for direction in fluid::NOTIFY_ORDER {
                 let at = relative(pos, direction);
@@ -172,7 +202,7 @@ impl<'a> BlockWorld<'a> {
                 if budget > 0 && self.quench_lava(at, neighbour, budget - 1) {
                     continue;
                 }
-                (self.rules.behaviour(neighbour).neighbour_changed)(self, at, neighbour);
+                (self.behaviour(neighbour).neighbour_changed)(self, at, neighbour);
             }
         }
         if budget > 0 && (flags & flags::NO_RESHAPE == 0 || flags & flags::NOTIFY != 0) {
@@ -208,7 +238,7 @@ impl<'a> BlockWorld<'a> {
                 direction: direction.opposite(),
                 neighbour: state,
             };
-            let behaviour = self.rules.behaviour(before);
+            let behaviour = self.behaviour(before);
             (behaviour.schedule_neighbour_ticks)(self, change);
             if flags & flags::NO_RESHAPE != 0 {
                 continue;
@@ -227,6 +257,18 @@ impl<'a> BlockWorld<'a> {
 
     /// Breaks a block that lost its support: everyone sees it break, it
     /// drops its loot, and any water it held stays.
+    pub fn break_unsupported(&mut self, pos: BlockPos) {
+        self.break_at(pos, RIPPLE_BUDGET);
+    }
+
+    /// Direct neighbour notifications can drop a block without a break event.
+    pub fn remove_unsupported(&mut self, pos: BlockPos) {
+        let state = self.block(pos);
+        self.effects.push(Effect::Drops { pos, state });
+        let remains = self.fluid_left_behind(state);
+        self.set_block(pos, remains, flags::SEND);
+    }
+
     fn break_at(&mut self, pos: BlockPos, budget: u32) -> bool {
         let state = self.block(pos);
         if state.data().is_air() {

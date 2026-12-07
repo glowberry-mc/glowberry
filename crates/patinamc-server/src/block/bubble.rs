@@ -12,7 +12,7 @@ const START_DELAY: u32 = 20;
 const RECHECK_DELAY: u32 = 5;
 
 pub static COLUMN_WATER: Behaviour = Behaviour {
-    on_write: schedule_start,
+    on_write: |level, pos, state, _| schedule_start(level, pos, state),
     neighbour_changed: schedule_start,
     schedule_neighbour_ticks: |level, change| {
         if change.direction == Direction::Down {

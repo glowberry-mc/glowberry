@@ -1,4 +1,4 @@
-//! Bucket item use, including the eye ray used by water and lava buckets.
+//! Items that use an eye ray, including buckets and water surface plants.
 
 use patinamc_data::{BlockState, ItemId, SoundEventId, block as blocks, property::WATERLOGGED};
 use patinamc_protocol::packets::{
@@ -88,7 +88,7 @@ impl Game {
         admin.has_operators() && !admin.is_operator(self.players[index].uuid)
     }
 
-    pub(super) fn use_bucket(&mut self, index: usize, packet: UseItem) {
+    pub(super) fn use_raycast_item(&mut self, index: usize, packet: UseItem) {
         self.acknowledge(index, packet.sequence);
         if packet.sequence < 0 {
             return;
@@ -100,9 +100,14 @@ impl Game {
         } else {
             player.inventory.main_hand()
         };
-        let Some(bucket) = Bucket::from_item(held.item()) else {
+        let bucket = Bucket::from_item(held.item());
+        let surface_plant = matches!(
+            self.rules.item(held.item()),
+            block::ItemPlacement::OnWater(_)
+        );
+        if bucket.is_none() && !surface_plant {
             return;
-        };
+        }
         if !player.game_mode.may_build()
             || player.vitals.is_dead()
             || player.awaiting_teleport.is_some()
@@ -116,7 +121,9 @@ impl Game {
         player.pitch = packet.pitch.clamp(-90.0, 90.0);
         let actor = player.actor();
         let ray = ray::Ray::from_actor(&actor);
-        let Some((hit, face)) = ray.target(&self.world, bucket == Bucket::Empty) else {
+        let Some((hit, face)) =
+            ray.target(&self.world, surface_plant || bucket == Some(Bucket::Empty))
+        else {
             return;
         };
         if self.spawn_protects(index, hit) {
@@ -129,6 +136,22 @@ impl Game {
 
         let player = &self.players[index];
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let Some(bucket) = bucket else {
+            let obstacles: Vec<Aabb> = self.players.iter().map(Player::hitbox).collect();
+            let actor = player.actor();
+            let item = if hand == Hand::Off {
+                actor.off_hand
+            } else {
+                actor.main_hand
+            };
+            let result = block::place_on_water(&mut level, &actor, item, hit, &obstacles);
+            let effects = level.effects;
+            if result == UseResult::Placed {
+                self.players[index].inventory.consume(hand == Hand::Off, 1);
+            }
+            self.apply_effects(effects);
+            return;
+        };
         let result = if bucket == Bucket::Empty {
             pick_up(&mut level, hit).map(|(item, sound)| {
                 bucket_sound(

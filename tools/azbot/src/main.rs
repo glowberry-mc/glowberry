@@ -31,6 +31,7 @@ use std::{
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
 mod buckets;
+mod plants;
 mod creeper;
 mod recipe;
 mod skeleton;
@@ -62,6 +63,7 @@ async fn main() -> AppExit {
             "--craft" => state.craft = true,
             "--smelt" => state.smelt = true,
             "--bucket" => state.bucket = true,
+            "--plants" => state.plants = true,
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
             "--path" => state.path = true,
@@ -97,6 +99,7 @@ pub struct State {
     craft: bool,
     smelt: bool,
     bucket: bool,
+    plants: bool,
     mob: bool,
     breed: bool,
     path: bool,
@@ -176,6 +179,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.mob {
         return mob(bot, event).await;
+    }
+    if state.plants {
+        return plants::handle(bot, event).await;
     }
     if state.bucket {
         return buckets::handle(bot, event).await;

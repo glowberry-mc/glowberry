@@ -5,7 +5,11 @@
 //! checks the result against vanilla's own classes.
 
 mod attached;
+mod attachments;
 mod connecting;
+mod fire;
+mod plants;
+mod rails;
 mod simple;
 mod tall;
 mod usable;
@@ -27,6 +31,9 @@ use super::{
 pub use super::bubble::{BUBBLE_COLUMN, COLUMN_WATER};
 pub use attached::*;
 pub use connecting::*;
+#[cfg(test)]
+pub(super) use plants::FLOWER_BED;
+pub use rails::RAIL;
 pub use simple::*;
 pub use tall::*;
 pub use usable::{BUTTON, LEVER};
@@ -153,12 +160,18 @@ impl Rules {
 
 /// The vanilla family a block belongs to, from its name and properties.
 pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
+    if let Some(behaviour) = plants::family(name).or_else(|| attachments::family(name)) {
+        return Some(behaviour);
+    }
     let state = block.default_state();
     let ends = |suffix: &str| name.ends_with(suffix);
     Some(match name {
-        "piston_head" | "jack_o_lantern" | "sea_lantern" | "pale_moss_carpet" | "moving_piston"
-        | "nether_portal" | "bamboo_sapling" => return None,
+        "jack_o_lantern" | "sea_lantern" | "moving_piston" => {
+            return None;
+        }
         _ if name.starts_with("potted_") => return None,
+        "fire" => &fire::FIRE,
+        "soul_fire" => &fire::SOUL_FIRE,
         "torch" | "soul_torch" | "copper_torch" | "redstone_torch" => &TORCH,
         "bubble_column" => &BUBBLE_COLUMN,
         "water" => &COLUMN_WATER,
@@ -372,11 +385,11 @@ fn is_small_plant(name: &str) -> bool {
             | "open_eyeblossom"
             | "closed_eyeblossom"
             | "short_grass"
-            | "wildflowers"
             | "fern"
             | "bush"
             | "firefly_bush"
             | "red_shrub"
+            | "sweet_berry_bush"
     ) || name.ends_with("_sapling") && name != "mangrove_propagule"
 }
 
@@ -502,13 +515,13 @@ fn item_placement(item: ItemId, block_count: usize) -> ItemPlacement {
             return ItemPlacement::OperatorOnly(block);
         }
         // These place on water when used in the air, never against a block.
-        "lily_pad" | "frogspawn" => return ItemPlacement::None,
+        "lily_pad" | "frogspawn" => return ItemPlacement::OnWater(block),
         _ => {}
     }
     // A second block that drops this item is the wall form of a standing block.
     let wall = (0..block_count as u16)
         .map(BlockId)
-        .find(|&other| other != block && other.as_item() == item);
+        .find(|&other| other != block && other.name().contains("wall_") && other.as_item() == item);
     if let Some(wall) = wall {
         let attachment = if name.ends_with("_hanging_sign") {
             Direction::Up

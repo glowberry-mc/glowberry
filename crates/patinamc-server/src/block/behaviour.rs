@@ -15,6 +15,9 @@ pub struct Behaviour {
     pub supported: fn(&BlockWorld<'_>, BlockPos, BlockState) -> bool,
     /// The state after a neighbour changed. Air breaks the block.
     pub reshape: fn(&BlockWorld<'_>, NeighbourChange) -> BlockState,
+    /// Decoration can keep its existing rules, including when marked fluids
+    /// run before the normal shape pass.
+    pub generation: Option<&'static Behaviour>,
     /// Runs once a player has placed the block, for the other half of doors,
     /// beds and tall plants.
     pub after_place: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
@@ -24,7 +27,7 @@ pub struct Behaviour {
     /// Runs when a player breaks the block, before its break effect.
     pub before_break: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>),
     /// A block state was written by the world, including non-player edits.
-    pub on_write: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
+    pub on_write: fn(&mut BlockWorld<'_>, BlockPos, BlockState, BlockState),
     /// A direct neighbour notification, before the shape updates.
     pub neighbour_changed: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
     /// Asks for ticks in response to a neighbour shape update.
@@ -78,10 +81,11 @@ impl Behaviour {
         replaceable: default_replaceable,
         supported: |_, _, _| true,
         reshape: |_, update| update.state,
+        generation: None,
         after_place: |_, _, _| {},
         interact: |_, _, _, _| false,
         before_break: |_, _, _, _| {},
-        on_write: |_, _, _| {},
+        on_write: |_, _, _, _| {},
         neighbour_changed: |_, _, _| {},
         schedule_neighbour_ticks: |_, _| {},
         scheduled_tick: |_, _, _| {},
@@ -101,8 +105,10 @@ pub fn default_replaceable(context: &Placing<'_, '_>, state: BlockState) -> bool
 /// How an item puts a block in the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemPlacement {
-    /// Not a block item, or one that only places on water.
+    /// Not a block item.
     None,
+    /// Lily pads and frogspawn use the eye ray to find the water surface.
+    OnWater(BlockId),
     /// Places its block.
     Block(BlockId),
     /// Torches, signs, banners, heads and coral fans: upright on the floor

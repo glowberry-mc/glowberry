@@ -387,7 +387,19 @@ fn schedule(world: &mut World, effects: Vec<Effect>) {
 
 #[test]
 fn matches_vanilla_fluid_traces() {
-    let Some(reference) = std::env::var_os("PATINAMC_FLUID_TRACE") else {
+    compare_trace("PATINAMC_FLUID_TRACE", LAYOUTS);
+}
+
+#[test]
+fn matches_vanilla_block_support_trace() {
+    compare_trace(
+        "PATINAMC_BLOCK_SUPPORT_TRACE",
+        include_str!("../../../../tools/block-support-probe/layouts.txt"),
+    );
+}
+
+fn compare_trace(variable: &str, layouts: &str) {
+    let Some(reference) = std::env::var_os(variable) else {
         return;
     };
     let reference = fs::read_to_string(reference).unwrap();
@@ -395,8 +407,11 @@ fn matches_vanilla_fluid_traces() {
     let rules = Rules::vanilla();
     scratch_world("fluid-traces", |world| {
         let mut changes = Changes::default();
-        for case in LAYOUTS.split("case ").skip(1) {
-            let mut lines = case.lines().filter(|line| !line.trim().is_empty());
+        for case in layouts.split("case ").skip(1) {
+            let mut lines = case.lines().filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && !line.starts_with('#')
+            });
             let header: Vec<_> = lines.next().unwrap().split_whitespace().collect();
             let name = header[0];
             let y: i32 = header[1].parse().unwrap();

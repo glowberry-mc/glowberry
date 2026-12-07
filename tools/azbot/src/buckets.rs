@@ -133,7 +133,7 @@ async fn try_buckets(bot: &Client) -> eyre::Result<()> {
     Ok(())
 }
 
-async fn select(bot: &Client, item: &str) -> eyre::Result<usize> {
+pub(super) async fn select(bot: &Client, item: &str) -> eyre::Result<usize> {
     let mut slot = None;
     wait_for(bot, &format!("Missing {item} in hotbar"), || {
         let slots = bot.menu()?.slots();
@@ -147,7 +147,7 @@ async fn select(bot: &Client, item: &str) -> eyre::Result<usize> {
     Ok(slot)
 }
 
-async fn wait_for(
+pub(super) async fn wait_for(
     bot: &Client,
     message: &str,
     mut ready: impl FnMut() -> eyre::Result<bool>,
