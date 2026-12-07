@@ -2,9 +2,9 @@
 //!
 //! `datagen` downloads Mojang's server jar for the version PatinaMC targets, runs
 //! the vanilla data generator and the block and item extractor, copies the
-//! fossil structure templates out of the jar, and leaves it all in
-//! `data/generated`. The `patinamc-data` and `patinamc-features` build scripts
-//! turn that output into Rust. None of it is ever committed: it is Mojang's
+//! structure templates PatinaMC places out of the jar, and leaves it all in
+//! `data/generated`. The `patinamc-data`, `patinamc-features` and
+//! `patinamc-structures` build scripts turn that output into Rust. None of it is ever committed: it is Mojang's
 //! data, covered by their EULA, not our MIT licence.
 //!
 //! `client <address> [username]` downloads the vanilla client into
@@ -141,30 +141,50 @@ fn bundled_jars(archive: &mut zip::ZipArchive<fs::File>, work_dir: &Path) -> Res
     Ok(jars)
 }
 
-/// The structure templates features place. The data generator doesn't export
-/// templates, so they come straight from the server's jar, laid out as in a
-/// data pack.
-const TEMPLATES: &str = "data/minecraft/structure/fossil/";
+/// The structure templates features and structures place, by folder: fossils
+/// for `patinamc-features`, the rest for `patinamc-structures`. The data
+/// generator doesn't export templates, so they come straight from the
+/// server's jar, laid out as in a data pack.
+const TEMPLATES: &str = "data/minecraft/structure/";
+const TEMPLATE_FOLDERS: [&str; 5] = [
+    "fossil",
+    "igloo",
+    "ruined_portal",
+    "shipwreck",
+    "underwater_ruin",
+];
 
 fn extract_templates(server_jar: &Path, generated: &Path) -> Result<()> {
-    println!("extracting the fossil structure templates");
+    println!("extracting the structure templates");
     let mut server = zip::ZipArchive::new(fs::File::open(server_jar)?)?;
-    let mut count = 0;
+    let mut counts = [0; TEMPLATE_FOLDERS.len()];
     for index in 0..server.len() {
         let mut entry = server.by_index(index)?;
         let Some(path) = entry.enclosed_name() else {
             continue;
         };
-        if !entry.is_file() || !path.starts_with(TEMPLATES) {
+        let Some(folder) = path.strip_prefix(TEMPLATES).ok().and_then(|inner| {
+            TEMPLATE_FOLDERS
+                .iter()
+                .position(|folder| inner.starts_with(folder))
+        }) else {
+            continue;
+        };
+        if !entry.is_file() {
             continue;
         }
         let out = generated.join(path);
         fs::create_dir_all(out.parent().expect("a template is in a directory"))?;
         io::copy(&mut entry, &mut fs::File::create(out)?)?;
-        count += 1;
+        counts[folder] += 1;
     }
-    if count == 0 {
-        return Err(format!("no templates under {TEMPLATES} in {}", server_jar.display()).into());
+    if let Some(missing) = counts.iter().position(|&count| count == 0) {
+        let folder = TEMPLATE_FOLDERS[missing];
+        return Err(format!(
+            "no templates under {TEMPLATES}{folder} in {}",
+            server_jar.display()
+        )
+        .into());
     }
     Ok(())
 }
