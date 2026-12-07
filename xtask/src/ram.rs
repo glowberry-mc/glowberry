@@ -79,7 +79,6 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     }
 
     if structures && !patinamc_only {
-        // Vanilla would build structures PatinaMC doesn't have yet.
         return Err("--structures needs --patinamc-only".into());
     }
 

@@ -60,8 +60,8 @@ cargo xtask worlddiff --structures --seed 12345 --center 107,2 --radius 2
   its pieces' boxes. Block entities are compared by id, loot table and loot
   seed; entities by id and position. The first few differences are listed,
   those between the saved records by piece and key.
-- The starts only one world has, by structure. Vanilla has many PatinaMC
-  doesn't build yet, and their blocks show up in the block totals above.
+- The starts only one world has, by structure. Their blocks also count
+  towards the totals above.
 - By structure, how many chunks agree on their references to it.
 
 To find something to look at, `tools/structure-probe starts` lists every
@@ -90,6 +90,16 @@ pieces, its start, 30 reference chunks, nine block entities and 17 mobs.
 The mansion at `(-214, -155)` matches its start, block entities and mobs,
 and 100,436 of 100,449 blocks. The remaining positions are leaves, leaf
 litter and four wall states beside the trees.
+
+The seed 42 ancient city at `(51, -47)` matches its start and 240 reference
+chunks. Inside its pieces, 383,004 of 395,664 block states match. Sculk
+spreading across the city accounts for most of the block and block entity
+differences.
+
+The abandoned bamboo jungle camp at `(-56, -125)` on seed 7 and the forest
+camp at `(-103, 16)` on seed 42 match all 1,012 and 812 blocks inside their
+pieces, respectively. Both match their starts, 12 reference chunks each,
+loot seeds and cushions.
 
 ## Generation order
 
