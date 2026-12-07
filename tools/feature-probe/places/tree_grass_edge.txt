@@ -1,0 +1,2 @@
+# Leaves brush against short grass or ferns left on sand by an earlier disk.
+bedrock,stone*123,dirt*2,grass_block / -3..-3 -1..1 : bedrock,stone*123,dirt*2,sand,short_grass / 3..3 -1..1 : bedrock,stone*123,dirt*2,sand,fern | 1..4 | 0 63 0 | minecraft:jungle | {"feature":"minecraft:jungle_bush","placement":[]}

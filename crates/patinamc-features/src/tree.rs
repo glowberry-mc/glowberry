@@ -394,7 +394,7 @@ struct TrunkBase {
     }
 
     /// Runs shape updates across the boundary of the placed tree in vanilla's
-    /// Z, Y, X axis order so adjacent vines and snowy soil stay consistent.
+    /// Z, Y, X axis order so adjacent plants and snowy soil stay consistent.
     fn update_edges(&mut self, shape: &TreeFootprint) {
         let [lx, ly, lz] = shape.low;
         let [sx, sy, sz] = shape.size;
@@ -454,14 +454,17 @@ struct TrunkBase {
 
     fn refresh_edge(&mut self, pos: [i32; 3], from: Direction) {
         use patinamc_data::block::{
-            AIR, BROWN_MUSHROOM, COCOA, MANGROVE_LEAVES, MANGROVE_PROPAGULE, PALE_HANGING_MOSS,
-            RED_MUSHROOM, TALL_SEAGRASS, VINE, WATER,
+            AIR, BROWN_MUSHROOM, COCOA, FERN, MANGROVE_LEAVES, MANGROVE_PROPAGULE,
+            PALE_HANGING_MOSS, RED_MUSHROOM, SHORT_GRASS, TALL_SEAGRASS, VINE, WATER,
         };
         let state = self.get(pos);
         let block = state.block();
         let updated = if block == VINE.block() {
             update_vine(self.level, pos, state, from)
-        } else if block == RED_MUSHROOM.block() || block == BROWN_MUSHROOM.block() {
+        } else if [SHORT_GRASS, FERN, RED_MUSHROOM, BROWN_MUSHROOM]
+            .iter()
+            .any(|plant| block == plant.block())
+        {
             if crate::predicate::survives(state, self.level, pos) {
                 state
             } else {
