@@ -17,6 +17,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Ruined portals, all six overworld kinds | yes | yes, with the ageing of each block, the chest's loot table and seed, the netherrack spread round them and their vines and leaves |
 | Villages | yes | yes, including abandoned variants, terrain blending, streets and decorations |
 | Pillager outposts | yes, including the village exclusion | yes, with the watchtower's overgrowth, loot chest, side buildings and caged mobs |
+| Trail ruins | yes | yes, including buried terrain blending, the weathered brick and gravel, and archaeology loot |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -76,7 +77,10 @@ all the same, for checking them against vanilla.
   each piece. Rigid pieces and junctions adjust nearby terrain density
   before surface rules and carvers. Streets follow the terrain's worldgen
   heightmap, and some connectors place a feature such as a tree. An outpost's
-  tower has a second template that places the surviving overgrowth.
+  tower has a second template that places the surviving overgrowth. A trail
+  ruin weathers its brick and gravel before choosing which blocks become
+  suspicious. Its common and rare loot choose from the same shuffled order,
+  without replacing gravel already made suspicious.
 
 ## Clean room
 

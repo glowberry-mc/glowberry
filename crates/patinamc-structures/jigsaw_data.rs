@@ -24,13 +24,19 @@ impl Element {
         let read = |key: &str| json[key].as_str().unwrap_or_default().to_owned();
         let kind = read("element_type");
         let asset = match kind.as_str() {
-            "minecraft:legacy_single_pool_element" => read("location"),
+            "minecraft:legacy_single_pool_element" | "minecraft:single_pool_element" => {
+                read("location")
+            }
             "minecraft:feature_pool_element" => read("feature"),
             "minecraft:empty_pool_element" | "minecraft:list_pool_element" => String::new(),
             _ => panic!("unknown jigsaw pool element {kind}"),
         };
         let processors = read("processors");
-        if kind == "minecraft:legacy_single_pool_element" && processors.is_empty() {
+        if matches!(
+            kind.as_str(),
+            "minecraft:legacy_single_pool_element" | "minecraft:single_pool_element"
+        ) && processors.is_empty()
+        {
             assert_eq!(json["processors"]["processors"], serde_json::json!([]));
         }
         Self {
@@ -63,7 +69,7 @@ impl Element {
 pub fn pools(worldgen: &Path, blocks: &Value) -> String {
     let root = worldgen.join("template_pool");
     let mut pools = BTreeMap::new();
-    for name in ["village", "pillager_outpost"] {
+    for name in ["village", "pillager_outpost", "trail_ruins"] {
         let dir = root.join(name);
         println!("cargo:rerun-if-changed={}", dir.display());
         collect(&dir, &format!("{name}/"), &mut pools);
@@ -112,36 +118,59 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
         .map(|element| element.processors.as_str())
         .filter(|name| !name.is_empty())
         .collect();
-    output.push_str("static PROCESSORS: &[(&str, Processor)] = &[\n");
+    output.push_str("static PROCESSORS: &[(&str, &[Processor])] = &[\n");
     for name in names {
         let stem = name.strip_prefix("minecraft:").unwrap();
         let path = worldgen.join("processor_list").join(format!("{stem}.json"));
         println!("cargo:rerun-if-changed={}", path.display());
         let data: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        let [processor] = data["processors"].as_array().unwrap().as_slice() else {
-            panic!("expected one processor in {name}");
-        };
-        if processor["processor_type"] == "minecraft:block_rot" {
-            let integrity = processor["integrity"].as_f64().unwrap() as f32;
-            writeln!(output, "    ({name:?}, Processor::Loss({integrity:?})),").unwrap();
-            continue;
+        writeln!(output, "    ({name:?}, &[").unwrap();
+        for processor in data["processors"].as_array().unwrap() {
+            match processor["processor_type"].as_str().unwrap() {
+                "minecraft:block_rot" => {
+                    let integrity = processor["integrity"].as_f64().unwrap() as f32;
+                    writeln!(output, "        Processor::Loss({integrity:?}),").unwrap();
+                }
+                "minecraft:rule" => {
+                    output.push_str("        Processor::Rules(&[\n");
+                    for entry in processor["rules"].as_array().unwrap() {
+                        writeln!(output, "            {},", rule(blocks, entry)).unwrap();
+                    }
+                    output.push_str("        ]),\n");
+                }
+                "minecraft:capped" => {
+                    let delegate = &processor["delegate"];
+                    let [entry] = delegate["rules"].as_array().unwrap().as_slice() else {
+                        panic!("expected one capped rule in {name}");
+                    };
+                    assert_eq!(delegate["processor_type"], "minecraft:rule");
+                    let modifier = &entry["block_entity_modifier"];
+                    assert_eq!(modifier["type"], "minecraft:append_loot");
+                    writeln!(
+                        output,
+                        "        Processor::Capped {{ rule: {}, limit: {}, loot: {} }},",
+                        rule(blocks, entry),
+                        processor["limit"],
+                        modifier["loot_table"]
+                    )
+                    .unwrap();
+                }
+                other => panic!("unknown jigsaw processor {other} in {name}"),
+            }
         }
-        assert_eq!(processor["processor_type"], "minecraft:rule");
-        writeln!(output, "    ({name:?}, Processor::Rules(&[").unwrap();
-        for rule in processor["rules"].as_array().unwrap() {
-            writeln!(
-                output,
-                "        Rule {{ input: {}, location: {}, output: BlockState({}) }},",
-                pattern(blocks, &rule["input_predicate"]),
-                pattern(blocks, &rule["location_predicate"]),
-                processor_state(blocks, &rule["output_state"])
-            )
-            .unwrap();
-        }
-        output.push_str("    ])),\n");
+        output.push_str("    ]),\n");
     }
     output.push_str("];\n");
     output
+}
+
+fn rule(blocks: &Value, value: &Value) -> String {
+    format!(
+        "Rule {{ input: {}, location: {}, output: BlockState({}) }}",
+        pattern(blocks, &value["input_predicate"]),
+        pattern(blocks, &value["location_predicate"]),
+        processor_state(blocks, &value["output_state"])
+    )
 }
 
 fn processor_state(blocks: &Value, value: &Value) -> u64 {

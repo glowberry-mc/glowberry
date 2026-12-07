@@ -269,4 +269,9 @@ for seed in 1 2 3 4; do
     place "outpost_$seed" minecraft:pillager_outpost "$seed" \
         "$flat / 50..80 40..140 : bedrock,stone*128,dirt*2,grass_block" minecraft:plains
 done
+place trail_ruins_flat minecraft:trail_ruins 1 "$flat" minecraft:taiga
+for seed in 2 3 4; do
+    place "trail_ruins_stepped_$seed" minecraft:trail_ruins "$seed" \
+        "$flat / 40..80 60..100 : bedrock,stone*128,dirt*2,grass_block" minecraft:old_growth_birch_forest
+done
 wait

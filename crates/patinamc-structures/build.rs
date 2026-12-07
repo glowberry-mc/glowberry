@@ -30,11 +30,12 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 6] = [
+const TEMPLATE_DIRS: [(&str, Baked); 7] = [
     ("igloo", Baked::Whole),
     ("pillager_outpost", Baked::Solid),
     ("ruined_portal", Baked::Whole),
     ("shipwreck", Baked::Whole),
+    ("trail_ruins", Baked::Whole),
     ("underwater_ruin", Baked::Solid),
     ("village", Baked::Solid),
 ];
@@ -173,11 +174,22 @@ fn kind(id: &str, json: &Value) -> String {
             float("cluster_probability")
         ),
         "minecraft:jigsaw"
-            if id.starts_with("minecraft:village_") || id == "minecraft:pillager_outpost" =>
+            if id.starts_with("minecraft:village_")
+                || matches!(id, "minecraft:pillager_outpost" | "minecraft:trail_ruins") =>
         {
+            let adjustment = match json["terrain_adaptation"].as_str().unwrap() {
+                "beard_thin" => "Thin",
+                "bury" => "Bury",
+                other => panic!("unexpected jigsaw terrain adjustment {other}"),
+            };
+            assert_eq!(json["project_start_to_heightmap"], "WORLD_SURFACE_WG");
             format!(
-                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, adjustment: patinamc_terrain::Adjustment::Thin }})",
-                json["start_pool"], json["size"], json["max_distance_from_center"]
+                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, height: {}, reserve: {}, adjustment: patinamc_terrain::Adjustment::{adjustment} }})",
+                json["start_pool"],
+                json["size"],
+                json["max_distance_from_center"],
+                json["start_height"]["absolute"],
+                json["use_expansion_hack"],
             )
         }
         // Keep the Nether portal's weight in the set. Its pieces aren't built here.

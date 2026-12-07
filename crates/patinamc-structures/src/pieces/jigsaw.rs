@@ -29,6 +29,7 @@ use crate::{
 const EMPTY: &str = "minecraft:empty_pool_element";
 const FEATURE: &str = "minecraft:feature_pool_element";
 const LIST: &str = "minecraft:list_pool_element";
+const LEGACY: &str = "minecraft:legacy_single_pool_element";
 const RIGID: &str = "rigid";
 const MATCH_TERRAIN: &str = "terrain_matching";
 
@@ -37,6 +38,8 @@ pub struct Settings {
     pub pool: &'static str,
     pub depth: u8,
     pub distance: i32,
+    pub height: i32,
+    pub reserve: bool,
     pub adjustment: Adjustment,
 }
 
@@ -274,9 +277,129 @@ struct Rule {
     output: BlockState,
 }
 
+impl Rule {
+    fn matches(&self, state: BlockState, before: BlockState, random: &mut Legacy) -> bool {
+        self.input.matches(state, random) && self.location.matches(before, random)
+    }
+}
+
 enum Processor {
     Rules(&'static [Rule]),
     Loss(f32),
+    Capped {
+        rule: Rule,
+        limit: usize,
+        loot: &'static str,
+    },
+}
+
+fn processed_state(
+    world: &impl World,
+    [x, y, z]: [i32; 3],
+    mut state: BlockState,
+    nbt: Option<&[u8]>,
+    processors: &[Processor],
+    legacy: bool,
+) -> Option<BlockState> {
+    if state.block() == block::JIGSAW.block() {
+        state = nbt
+            .and_then(template::connector_state)
+            .unwrap_or(block::AIR);
+    }
+    if state.block() == block::STRUCTURE_VOID.block() {
+        return None;
+    }
+    for processor in processors {
+        match processor {
+            Processor::Rules(rules) => {
+                let before = world.block(x, y, z);
+                let mut random = Legacy::new(hash::block_seed(x, y, z));
+                if let Some(rule) = rules
+                    .iter()
+                    .find(|rule| rule.matches(state, before, &mut random))
+                {
+                    state = rule.output;
+                }
+            }
+            Processor::Loss(integrity) => {
+                if Legacy::new(hash::block_seed(x, y, z)).next_float() > *integrity {
+                    return None;
+                }
+            }
+            Processor::Capped { .. } => {}
+        }
+    }
+    (!legacy || state != block::AIR).then_some(state)
+}
+
+struct CappedBlock {
+    position: [i32; 3],
+    state: BlockState,
+    loot: &'static str,
+}
+
+/// A cap chooses from the already processed blocks of the whole template.
+/// Each cap tries the same order, seeded at the piece's origin. Changes
+/// from a preceding cap are visible to the next one.
+fn capped_blocks(
+    template: &Template,
+    laying: &Laying<'_>,
+    world: &impl World,
+    processors: &[Processor],
+) -> Vec<CappedBlock> {
+    if !processors
+        .iter()
+        .any(|processor| matches!(processor, Processor::Capped { .. }))
+    {
+        return Vec::new();
+    }
+    let [x, y, z] = laying.origin;
+    let palette = template.palette(laying.origin);
+    let mut data = template.data.iter().peekable();
+    let mut order: Vec<_> = template
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &(pos, state))| {
+            let nbt = data
+                .next_if(|(at, _)| usize::from(*at) == index)
+                .map(|&(_, nbt)| nbt);
+            let state = palette[usize::from(state)];
+            if state.block() == block::STRUCTURE_BLOCK.block() {
+                return None;
+            }
+            let pos = laying.block(pos.map(i32::from));
+            processed_state(world, pos, state, nbt, processors, false).map(|state| (pos, state))
+        })
+        .collect();
+    for last in (1..order.len()).rev() {
+        order.swap(last, random.next_int_below(last as i32 + 1) as usize);
+    }
+    let mut changed = Vec::new();
+    for processor in processors {
+        let Processor::Capped { rule, limit, loot } = processor else {
+            continue;
+        };
+        let mut count = 0;
+        for &mut (position @ [x, y, z], ref mut state) in &mut order {
+            if count == *limit {
+                break;
+            }
+            let mut random = Legacy::new(hash::block_seed(x, y, z));
+            if rule.matches(*state, world.block(x, y, z), &mut random) {
+                *state = rule.output;
+                if laying.clip.contains(position) {
+                    changed.push(CappedBlock {
+                        position,
+                        state: *state,
+                        loot,
+                    });
+                }
+                count += 1;
+            }
+        }
+    }
+    changed
 }
 
 pub(super) fn place(
@@ -332,47 +455,23 @@ fn place_element(
         clip,
         known_shape: true,
     };
-    let processor = PROCESSORS
+    let processors = PROCESSORS
         .binary_search_by_key(&element.processors, |&(id, _)| id)
-        .ok()
-        .map(|index| &PROCESSORS[index].1);
+        .map_or(&[][..], |index| PROCESSORS[index].1);
+    let capped = capped_blocks(template, &laying, world, processors);
     template.place_processed(
         world,
         random,
         &laying,
         None,
-        |world, mut pos, mut state, nbt| {
-            if state.block() == block::JIGSAW.block() {
-                state = nbt
-                    .and_then(template::connector_state)
-                    .unwrap_or(block::AIR);
-            }
-            if state.block() == block::STRUCTURE_VOID.block() {
-                return None;
-            }
-            let [x, y, z] = pos;
-            if let Some(processor) = processor {
-                let mut random = Legacy::new(hash::block_seed(x, y, z));
-                match *processor {
-                    Processor::Rules(rules) => {
-                        let before = world.block(x, y, z);
-                        if let Some(rule) = rules.iter().find(|rule| {
-                            rule.input.matches(state, &mut random)
-                                && rule.location.matches(before, &mut random)
-                        }) {
-                            state = rule.output;
-                        }
-                    }
-                    Processor::Loss(integrity) => {
-                        if random.next_float() > integrity {
-                            return None;
-                        }
-                    }
+        |world, mut pos, state, nbt| {
+            let state = match capped.iter().find(|block| block.position == pos) {
+                Some(block) => block.state,
+                None => {
+                    processed_state(world, pos, state, nbt, processors, element.kind == LEGACY)?
                 }
-            }
-            if state == block::AIR {
-                return None;
-            }
+            };
+            let [x, y, z] = pos;
             if terrain_matching {
                 pos[1] = world.height(Heightmap::WorldSurfaceWg, x, z) + y - piece.origin[1] - 1;
             }
@@ -380,6 +479,14 @@ fn place_element(
         },
         |_, _, _, _| {},
     );
+    for block in capped {
+        let [x, y, z] = block.position;
+        let seed = Legacy::new(hash::block_seed(x, y, z)).next_long();
+        let data = Compound::new()
+            .with("LootTable", block.loot)
+            .with("LootTableSeed", seed);
+        world.set_block_entity(block.position, "minecraft:brushable_block", data);
+    }
 }
 
 /// Where one piece meets another. Saved junctions also describe the ground
@@ -626,7 +733,11 @@ impl Layout {
             for rotation in rotations {
                 let links = candidate.shuffled(&mut self.children, rotation, random);
                 let local = candidate.bounds([0; 3], rotation);
-                let extra = candidate.reserved_height(&local, links);
+                let extra = if self.settings.reserve {
+                    candidate.reserved_height(&local, links)
+                } else {
+                    0
+                };
                 for &link in links {
                     if !join.accepts(link) {
                         continue;
@@ -751,7 +862,7 @@ pub(super) fn begin(
     let box_at_zero = first.bounds([x, 0, z], rotation);
     let [middle_x, _, middle_z] =
         std::array::from_fn(|axis| (box_at_zero.min[axis] + box_at_zero.max[axis]) / 2);
-    let top = terrain.height(Heightmap::WorldSurfaceWg, middle_x, middle_z);
+    let top = terrain.height(Heightmap::WorldSurfaceWg, middle_x, middle_z) + settings.height;
     let reference = [middle_x, top, middle_z];
     if !allows(reference) {
         return None;

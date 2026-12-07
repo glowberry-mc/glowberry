@@ -15,7 +15,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 
 ## Layout
 
-- `xtask`: `cargo xtask datagen` downloads the server jar and runs Mojang's data generator into `data/generated`. The generator leaves out structure templates, so the task also copies the templates PatinaMC places (fossils, igloos, shipwrecks, ocean ruins, ruined portals, villages and pillager outposts) from the jar to `data/generated/data/minecraft/structure/`. Run it once after cloning, after bumping `MC_VERSION` and whenever a build script asks for it.
+- `xtask`: `cargo xtask datagen` downloads the server jar and runs Mojang's data generator into `data/generated`. The generator leaves out structure templates, so the task also copies the templates PatinaMC places (fossils, igloos, shipwrecks, ocean ruins, ruined portals, villages, pillager outposts and trail ruins) from the jar to `data/generated/data/minecraft/structure/`. Run it once after cloning, after bumping `MC_VERSION` and whenever a build script asks for it.
 - `crates/patinamc-data`: its build script turns the generated data into static Rust (block states, registries, tags, packet ids). Static data lives in rodata, not on the heap.
 - `crates/patinamc-protocol`: wire format. Framing and compression, primitives, network NBT, text components, packets. Clientbound packets implement `Clientbound`; serverbound packets decode into one enum per phase.
 - `crates/patinamc-anvil`: region files, chunk compression, the 26.3 block and entity chunk NBT models and player files (`players/data/<uuid>.dat`), with no server dependencies. Unmodelled NBT is kept so saving is lossless.

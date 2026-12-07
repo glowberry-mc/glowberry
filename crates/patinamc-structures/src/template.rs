@@ -361,7 +361,7 @@ fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
 
 impl Template {
     /// The palette a template laid with its first block at `origin` uses.
-    fn palette(&self, [x, y, z]: [i32; 3]) -> &'static [BlockState] {
+    pub(crate) fn palette(&self, [x, y, z]: [i32; 3]) -> &'static [BlockState] {
         match self.palettes {
             [only] => only,
             several => {
@@ -609,7 +609,8 @@ mod tests {
                     + entities
                     + size_of_val(template.connectors);
                 let jigsaw = name.starts_with("minecraft:village/")
-                    || name.starts_with("minecraft:pillager_outpost/");
+                    || name.starts_with("minecraft:pillager_outpost/")
+                    || name.starts_with("minecraft:trail_ruins/");
                 (jigsaw, bytes)
             })
             .fold((0, 0), |(base, jigsaw), (pooled, size)| {
