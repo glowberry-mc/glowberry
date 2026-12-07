@@ -108,19 +108,20 @@ Block entities are compared by position. Pending ticks retain list order.
 
 All of these samples use radius 8 and compare 28,409,856 block states each.
 The baseline uses the same vanilla decoration order, replayed on PatinaMC
-before the generation fixes.
+before the generation fixes. The second comparison uses `860fc3d`, the
+starting point for the underground work.
 
-| Seed | Centre | Area | Baseline differences | Remaining differences |
-| ---: | --- | --- | ---: | ---: |
-| 42 | 0,0 | Dark forest and lush caves | 195,363 | 10,751 |
-| 4 | 0,-112 | Ice spikes and frozen river | 828 | 0 |
-| 7 | -23,33 | Dappled forest, plains and coast | 3,423 | 0 |
-| 12345 | 0,0 | Ocean, lush caves and deep dark | 92,213 | 13,632 |
-| 12345 | 39,-50 | Cherry grove, ice spikes and dappled forest | 26,067 | 139 |
-| -7698004251479945323 | 0,0 | Ocean, beach and lush caves | 9,252 | 4 |
-| -7698004251479945323 | -42,6 | Mangrove swamp and lukewarm ocean | 32,614 | 11 |
-| -7201781277196754223 | 0,0 | Frozen peaks, grove and deep dark | 56,743 | 27,486 |
-| -7201781277196754223 | -45,177 | Badlands, desert and dripstone caves | 3,018 | 391 |
+| Seed | Centre | Area | Baseline differences | Differences at `860fc3d` | Current differences |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 42 | 0,0 | Dark forest and lush caves | 195,363 | 10,751 | 0 |
+| 4 | 0,-112 | Ice spikes and frozen river | 828 | 0 | 0 |
+| 7 | -23,33 | Dappled forest, plains and coast | 3,423 | 0 | 0 |
+| 12345 | 0,0 | Ocean, lush caves and deep dark | 92,213 | 13,632 | 0 |
+| 12345 | 39,-50 | Cherry grove, ice spikes and dappled forest | 26,067 | 139 | 0 |
+| -7698004251479945323 | 0,0 | Ocean, beach and lush caves | 9,252 | 4 | 0 |
+| -7698004251479945323 | -42,6 | Mangrove swamp and lukewarm ocean | 32,614 | 11 | 0 |
+| -7201781277196754223 | 0,0 | Frozen peaks, grove and deep dark | 56,743 | 27,486 | 0 |
+| -7201781277196754223 | -45,177 | Badlands, desert and dripstone caves | 3,018 | 391 | 0 |
 
 Both servers reproduced all 28,409,856 block states in the seed 42 and
 seed 7 repeats before the cave fixes.
@@ -159,36 +160,70 @@ whose support cannot be converted. A cursor crossing a diagonal now
 checks the face of each intervening block. A sensor's base can block a
 path that its side allows. With that change, the isolated patch at
 `(-119,-12,-116)` in the frozen peaks sample matched all 325 positions
-it touched, every cursor move and the next random draw. Sculk remains
-the largest difference in that sample.
+it touched, every cursor move and the next random draw. A later patch at
+`(-66,-22,-85)` exposed a cursor that reread its own vein after conversion
+had added a face. Discharging the state it had picked aligns all 1,099 writes
+from that patch. The frozen peaks sample now matches every block state and
+block entity.
 
-Overlapping moss and clay patches keep their existing surface and do not
-deepen it. Moss and clay are still among the largest differences on
-seeds 42 and 12345. Dripstone clusters use the distance between the floor
-and ceiling when sampling their height and then fit the two spikes into
-the gap. When the feature seed changes, an unused Gaussian draw stays
-available to the next feature in that chunk. Other dripstone and sulphur
-spike placements still differ in the badlands. The ordered run completes
-decoration before lighting. A run that interleaves lighting is needed to
-check grass mushrooms near partly lit neighbours.
+Vegetation patches apply the same Java hash-set iteration order to the columns
+they select. This restores the random sequence for the moss and clay plants.
+Tall plants can replace upper blocks such as dry glow lichen. Glow lichen
+also stops its initial search on a supported face it already owns, and
+spreads only to new faces. Dungeons clear unsupported floors before placing
+chests and spawners. Underwater magma requires full, occluding neighbours,
+so cave vines can prevent magma and its bubble column from forming.
+Tree litter also needs full, occluding ground, which rules out ordinary ice.
 
-After a tree is placed, the blocks along the boundary of what it wrote,
-and of the leaves its distance walk reached, get a single shape update
-each, axis by axis. That removes unsupported vines and refreshes hanging
-propagules, pale hanging moss, cocoa, two-block plants, fallen log
-mushrooms and snowy soil, as the mangrove sample at chunk `(-43,3)`
-showed. With that, the cherry branch fix, huge mushroom caps that replace
-`#minecraft:replaceable_by_mushrooms` and cactus survival checks, the
-remaining differences are underground, apart from one dandelion in the
-cherry sample at `(512,63,-759)`. It stays on sand after a sand disk
-replaced the grass under it; generation post-processing doesn't yet
-remove unsupported flowers.
+Dripstone and sulphur clusters measure the gap between the first non-air,
+non-water blocks they reach. That gap can end at a plant even when the plant
+cannot anchor a spike. Large dripstone checks the cave floor and ceiling
+before looking for a foundation wide enough for its cone. The badlands
+sample now matches every block state.
 
-The live generation path uses the same multithreaded ticket pipeline.
-In three alternating 11 by 11 chunk runs with two workers on Linux
-before and after the cave fixes, seed 4's median CPU time went from
-8.86 to 8.73 seconds and median peak RSS from 18,340 to 18,912 KiB.
-Seed 42 went from 9.86 to 9.96 seconds and 19,204 to 20,092 KiB.
-Median wall time went from 8.97 to 11.36 seconds for seed 4 and from
-9.05 to 10.36 seconds for seed 42. Other tasks were running on the host,
-so wall time varied between runs.
+Generation post-processing applies the registered shape rules to the blocks
+disks and lakes mark for refresh. This removes the dandelion at
+`(512,63,-759)` after a sand disk replaces its support. Falling water can
+displace sufficiently deep lava, and the aquifer checks how close together
+its centres are before scheduling water directly above the lava floor.
+Solidifying lava notifies adjacent blocks, so the reaction can continue
+along a water and lava seam. The fluid spread search looks past dry
+dripstone for a drop. This restores the last missing flowing water block
+at `(699,16,-707)` in the cherry grove.
+
+Biomes, all four heightmaps and block entities match in all nine samples.
+Light counts are positions and tick counts are chunks.
+
+| Area | Sky light | Block light | Block tick queues | Fluid tick queues |
+| --- | ---: | ---: | ---: | ---: |
+| Dark forest | 0 | 0 | 269 | 62 |
+| Ice spikes | 0 | 0 | 50 | 18 |
+| Dappled coast | 0 | 0 | 122 | 32 |
+| Ocean | 0 | 0 | 145 | 44 |
+| Cherry grove | 0 | 0 | 141 | 25 |
+| Beach | 0 | 0 | 169 | 67 |
+| Mangrove | 0 | 0 | 183 | 62 |
+| Frozen peaks | 0 | 1,025 | 234 | 15 |
+| Badlands | 17 | 0 | 91 | 20 |
+
+A focused frozen peaks run let vanilla's lighting queue finish after
+post-processing. All 1,025 differences were in two chunks and vanished
+after that wait. At `(56,-30,-100)`, the queue removed light from lava
+that had become cobblestone. Two focused badlands runs likewise cleared
+all 17 sky light differences by draining the queue. The table uses the
+unmodified ordered probe's saved data.
+
+Block queues omit leaf updates, falling sand and gravel updates, and
+bubble column checks. Fluid queues still differ in contents or order.
+The fluid tests cover solidification across two loaded chunks during
+post-processing. Generation at a live advancing chunk boundary still
+needs comparison against vanilla.
+
+workers and the default structure settings. The benchmark alternated
+`860fc3d` and the current build. The figures are medians, and other jobs
+shared the machine.
+
+| Seed | CPU ms per chunk before | CPU ms per chunk after | Peak RSS before (MiB) | Peak RSS after (MiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 42 | 62.45 | 62.38 | 19.5 | 19.5 |
+| -7201781277196754223 | 78.27 | 82.00 | 20.1 | 20.1 |
