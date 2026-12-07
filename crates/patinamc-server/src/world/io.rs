@@ -24,6 +24,7 @@ use patinamc_anvil::{ChunkData, Compression, LevelData, PlayerData, RegionStorag
 use tracing::{debug, error, info};
 
 use super::{
+    View,
     chunk::{Chunk, ChunkPos},
     flat::FlatGenerator,
     generation::{Done, Pool, Terrain},
@@ -36,6 +37,7 @@ const MAX_OPEN_REGIONS: usize = 32;
 
 pub enum Request {
     Load(ChunkPos),
+    Views(Vec<View>),
     Save {
         pos: ChunkPos,
         chunk: Box<Chunk>,
@@ -64,6 +66,8 @@ pub enum Loaded {
     Chunk(ChunkPos, Box<Chunk>),
     /// The chunk is on disk but can't be used. It must not be overwritten.
     Failed(ChunkPos),
+    /// Allows the game to ask again if the chunk comes back into view.
+    Cancelled(ChunkPos),
     Player(PlayerRead),
 }
 
@@ -227,6 +231,13 @@ impl Worker {
                     let _ = self.loaded.send(loaded);
                 }
             }
+            Request::Views(views) => {
+                if let Generation::Staged(pipeline) = &mut self.generation {
+                    pipeline.set_views(views, |pos| {
+                        let _ = self.loaded.send(Loaded::Cancelled(pos));
+                    });
+                }
+            }
             Request::Save { pos, chunk, time } => self.queue_write(pos, chunk, time, None),
             Request::Level(level) => {
                 if let Err(e) = level.write(&self.world) {
@@ -302,6 +313,12 @@ impl Worker {
 
     /// The chunk from disk, or `None` if it is being generated.
     fn load(&mut self, pos: ChunkPos) -> Option<Loaded> {
+        if let Generation::Staged(pipeline) = &mut self.generation
+            && pipeline.has_partial(pos)
+        {
+            pipeline.want(pos, Stored::Absent);
+            return None;
+        }
         let result = read(&mut self.storage, &self.pending, pos);
         if let Generation::Staged(pipeline) = &mut self.generation {
             let stored = match result {
@@ -348,6 +365,7 @@ impl Worker {
             .pending
             .remove(&pos)
             .expect("queued writes are pending");
+        debug!(partial = stage.is_some(), "chunk write");
         let data = match stage {
             None => storage::save(pos, &chunk, time),
             Some(stage) => storage::save_generating(pos, &chunk, stage, time),

@@ -18,7 +18,8 @@
 //! job drops its scratch and trims the heap.
 
 use std::{
-    collections::VecDeque,
+    cmp::{Ordering, Reverse},
+    collections::BinaryHeap,
     sync::{Arc, Condvar, Mutex, mpsc::Sender},
     thread::JoinHandle,
     time::Duration,
@@ -122,30 +123,90 @@ struct JobQueue {
     ready: Condvar,
 }
 
+impl Job {
+    /// The job position and the radius of finished chunks that depend on it.
+    pub fn target(&self) -> (ChunkPos, i32) {
+        match self {
+            Self::Terrain(pos, _) => (*pos, 2),
+            Self::Decorate(pos, _) => (*pos, 1),
+        }
+    }
+}
+
+struct Queued {
+    distance: u32,
+    serial: u64,
+    job: Job,
+}
+
+impl Queued {
+    fn key(&self) -> Reverse<(u32, bool, u64)> {
+        Reverse((
+            self.distance,
+            matches!(self.job, Job::Terrain(..)),
+            self.serial,
+        ))
+    }
+}
+
+impl PartialEq for Queued {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Queued {}
+
+impl PartialOrd for Queued {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Queued {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
 #[derive(Default)]
 struct PendingJobs {
-    terrain: VecDeque<Job>,
-    decoration: VecDeque<Job>,
+    heap: BinaryHeap<Queued>,
+    serial: u64,
 }
 
 impl PendingJobs {
-    fn push(&mut self, job: Job) {
-        match job {
-            Job::Terrain(..) => self.terrain.push_back(job),
-            Job::Decorate(..) => self.decoration.push_back(job),
-        }
+    fn push(&mut self, job: Job, distance: u32) {
+        self.heap.push(Queued {
+            distance,
+            serial: self.serial,
+            job,
+        });
+        self.serial += 1;
     }
 
     fn pop(&mut self) -> Option<Job> {
-        // Ready decoration can finish a chunk the player is waiting for.
-        // Terrain queued for the rest of the view must not hold it up.
-        self.decoration
-            .pop_front()
-            .or_else(|| self.terrain.pop_front())
+        self.heap.pop().map(|queued| queued.job)
     }
 
     fn is_empty(&self) -> bool {
-        self.terrain.is_empty() && self.decoration.is_empty()
+        self.heap.is_empty()
+    }
+
+    fn reprioritise(&mut self, mut priority: impl FnMut(&Job) -> Option<u32>) -> Vec<Job> {
+        let mut kept = std::mem::take(&mut self.heap).into_vec();
+        let mut cancelled = Vec::new();
+        let mut index = 0;
+        while index < kept.len() {
+            if let Some(distance) = priority(&kept[index].job) {
+                kept[index].distance = distance;
+                index += 1;
+            } else {
+                cancelled.push(kept.swap_remove(index).job);
+            }
+        }
+        self.heap = BinaryHeap::from(kept);
+        cancelled
     }
 }
 
@@ -178,7 +239,7 @@ impl JobQueue {
     }
 }
 
-/// Worker threads that finish ready decoration before starting more terrain.
+/// Worker threads that take the nearest job, favouring ready decoration at equal distance.
 pub struct Pool {
     jobs: Arc<JobQueue>,
     threads: Vec<JoinHandle<()>>,
@@ -202,15 +263,26 @@ impl Pool {
         Self { jobs, threads }
     }
 
-    pub fn submit(&self, job: Job) {
+    pub fn submit(&self, job: Job, distance: u32) {
         self.jobs
             .pending
             .lock()
             .expect("worldgen job queue")
             .as_mut()
             .expect("the worldgen pool is open")
-            .push(job);
+            .push(job, distance);
         self.jobs.ready.notify_one();
+    }
+
+    /// Updates pending jobs under the same lock workers use to claim them.
+    pub fn reprioritise(&self, priority: impl FnMut(&Job) -> Option<u32>) -> Vec<Job> {
+        self.jobs
+            .pending
+            .lock()
+            .expect("worldgen job queue")
+            .as_mut()
+            .expect("the worldgen pool is open")
+            .reprioritise(priority)
     }
 }
 
@@ -407,17 +479,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ready_decoration_runs_before_the_terrain_backlog() {
+    fn ready_decoration_runs_before_terrain_at_the_same_distance() {
         let mut jobs = PendingJobs::default();
         let first = ChunkPos { x: 0, z: 0 };
         let second = ChunkPos { x: 3, z: 0 };
         let distant = ChunkPos { x: 10, z: 0 };
-        jobs.push(Job::Terrain(distant, None));
-        jobs.push(Job::Decorate(first, Box::default()));
-        jobs.push(Job::Decorate(second, Box::default()));
+        jobs.push(Job::Terrain(distant, None), 2);
+        jobs.push(Job::Decorate(first, Box::default()), 2);
+        jobs.push(Job::Decorate(second, Box::default()), 2);
         assert!(matches!(jobs.pop(), Some(Job::Decorate(pos, _)) if pos == first));
         assert!(matches!(jobs.pop(), Some(Job::Decorate(pos, _)) if pos == second));
         assert!(matches!(jobs.pop(), Some(Job::Terrain(pos, _)) if pos == distant));
         assert!(jobs.is_empty());
+    }
+
+    #[test]
+    fn queued_jobs_follow_distance_then_stage_then_submission_order() {
+        let pos = |x| ChunkPos { x, z: 0 };
+        let mut pending = PendingJobs::default();
+        pending.push(Job::Terrain(pos(1), None), 25);
+        pending.push(Job::Decorate(pos(2), Box::default()), 9);
+        pending.push(Job::Terrain(pos(3), None), 4);
+        pending.push(Job::Terrain(pos(4), None), 4);
+        pending.push(Job::Decorate(pos(5), Box::default()), 4);
+
+        let cancelled = pending.reprioritise(|job| match job.target().0.x {
+            1 => Some(1),
+            4 => None,
+            2 => Some(9),
+            _ => Some(4),
+        });
+
+        assert!(matches!(cancelled.as_slice(), [Job::Terrain(p, None)] if *p == pos(4)));
+        pending.push(Job::Terrain(pos(6), None), 4);
+        let order: Vec<_> = std::iter::from_fn(|| pending.pop())
+            .map(|job| job.target().0.x)
+            .collect();
+        assert_eq!(order, [1, 5, 3, 6, 2]);
     }
 }

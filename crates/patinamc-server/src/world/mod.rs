@@ -28,6 +28,9 @@ mod pipeline;
 pub mod pregen;
 mod spawn;
 mod storage;
+mod view;
+
+pub use view::View;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -398,6 +401,10 @@ impl World {
                         self.chunks.insert(pos, Chunk::empty());
                         pos
                     }
+                    io::Loaded::Cancelled(pos) => {
+                        self.loading.remove(&pos);
+                        continue;
+                    }
                     io::Loaded::Player(read) => {
                         self.players_read.push(read);
                         continue;
@@ -544,6 +551,11 @@ impl World {
             }
         }
         updates
+    }
+
+    /// Updates generation priorities before requesting chunks for the new views.
+    pub fn set_views(&self, views: Vec<View>) {
+        self.io.send(Request::Views(views));
     }
 
     /// The chunk if it is loaded. If not, starts loading it.

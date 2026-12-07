@@ -48,7 +48,7 @@ use crate::{
     rng::Rng,
     vitals::Vitals,
     world::{
-        World,
+        View, World,
         chunk::{ChunkPacket, ChunkPos, HEIGHT, MIN_Y},
     },
 };
@@ -126,6 +126,7 @@ struct Game {
     shared: Arc<Shared>,
     world: World,
     players: Vec<Player>,
+    views_changed: bool,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -307,34 +308,6 @@ impl Player {
     }
 }
 
-/// The chunks a player can see: vanilla's rounded square around a centre.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct View {
-    center: ChunkPos,
-    radius: i32,
-}
-
-impl View {
-    fn contains(&self, pos: ChunkPos) -> bool {
-        // Distances are measured from the edge of the centre's neighbours.
-        let dx = i64::from(((pos.x - self.center.x).abs() - 1).max(0));
-        let dz = i64::from(((pos.z - self.center.z).abs() - 1).max(0));
-        dx * dx + dz * dz < i64::from(self.radius) * i64::from(self.radius)
-    }
-
-    fn chunks(self) -> impl Iterator<Item = ChunkPos> {
-        let r = self.radius + 1;
-        (-r..=r)
-            .flat_map(move |dx| {
-                (-r..=r).map(move |dz| ChunkPos {
-                    x: self.center.x + dx,
-                    z: self.center.z + dz,
-                })
-            })
-            .filter(move |&pos| self.contains(pos))
-    }
-}
-
 /// Paces chunk sending the way vanilla's chunk batches do: the client says
 /// how many chunks per tick it can take, and acknowledges each batch.
 struct ChunkSender {
@@ -423,6 +396,7 @@ impl Game {
             shared,
             world,
             players: Vec::new(),
+            views_changed: false,
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
@@ -731,6 +705,7 @@ impl Game {
         )
         .color("yellow");
         self.players.push(player);
+        self.views_changed = true;
         self.shared
             .online
             .store(self.players.len(), Ordering::Relaxed);
@@ -971,6 +946,7 @@ impl Game {
         self.players[index].inventory.close();
         self.throw_from_inventory(index);
         let mut player = self.players.remove(index);
+        self.views_changed = true;
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&Text::plain(reason.to_owned())));
         }
@@ -1544,6 +1520,7 @@ impl Game {
             return;
         }
         player.view = view;
+        self.views_changed = true;
         for pos in player.chunks.update(view) {
             player.send(&play::ForgetLevelChunk { x: pos.x, z: pos.z });
         }
@@ -1637,6 +1614,10 @@ impl Game {
             player.sync_vitals();
         }
 
+        if std::mem::take(&mut self.views_changed) {
+            self.world
+                .set_views(self.players.iter().map(|player| player.view).collect());
+        }
         for i in 0..self.players.len() {
             self.send_chunks(i);
         }

@@ -6,24 +6,22 @@
 //! once its neighbours are decorated too: after that nothing writes into it
 //! again. `tools/feature-probe pyramid` shows those dependencies.
 //!
-//! The pipeline works towards the chunks the game asked for, in the order
-//! asked. Terrain and decoration run as jobs on the worldgen pool; a
-//! decoration job borrows all nine chunks it may touch, so two jobs never
-//! share a chunk. A finished chunk goes to the game and leaves the pipeline.
+//! Terrain and decoration run on the worldgen pool. A decoration job
+//! borrows all nine chunks it may touch, so two jobs never share a chunk.
+//! A finished chunk goes to the game and leaves the pipeline.
 //!
-//! Partial chunks are kept only while some wanted chunk still needs them.
-//! Then one that nothing has written into since its terrain was made is
-//! dropped, since terrain is cheap to make again and comes out the same.
-//! The others are saved as vanilla saves them, at status `terrain` or
-//! `features`, and read back if they are needed again, so vanilla can also
-//! carry on generating them.
+//! A small cache keeps recent partial chunks near player views. When a
+//! partial leaves the cache, any feature writes or stage changes are
+//! saved as vanilla saves them, at status `terrain` or `features`.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
 use super::{
+    View,
     chunk::{Chunk, ChunkPos},
     generation::{Done, Job, Pool},
 };
@@ -69,34 +67,53 @@ impl Slot {
     }
 }
 
-/// How often partial chunks nothing needs any more are let go during a
-/// burst. When the burst ends they all go at once.
+/// Sweep periodically while busy, and immediately when a burst ends or
+/// the views change.
 const SWEEP: Duration = Duration::from_secs(1);
+/// Global limit on partials retained solely for future requests.
+const PARTIAL_CACHE: usize = 64;
 
 pub struct Pipeline {
     pool: Pool,
     slots: HashMap<ChunkPos, Slot>,
-    /// Chunks whose terrain is being generated.
+    /// Chunks whose terrain is queued or running.
     queued: HashSet<ChunkPos>,
     /// Finished chunks met as neighbours.
     finished: HashSet<ChunkPos>,
     /// Handed to the game, with a full save still to land on disk.
     handed_off: HashSet<ChunkPos>,
-    /// What the game asked for and hasn't had yet, oldest first.
-    wanted: VecDeque<ChunkPos>,
-    /// Decoration centres visited during the current pump.
-    checked_centres: HashSet<ChunkPos>,
+    wanted: HashSet<ChunkPos>,
+    views: Vec<View>,
+    /// Work to revisit when a request arrives or a job releases its chunks.
+    check_centres: Vec<(u32, ChunkPos)>,
+    check_finished: Vec<ChunkPos>,
     jobs: usize,
     last_sweep: Instant,
+    sweep_now: bool,
+    was_busy: bool,
 }
 
-fn around(pos: ChunkPos, radius: i32) -> impl Iterator<Item = ChunkPos> {
+fn around(pos: ChunkPos, radius: i32) -> impl DoubleEndedIterator<Item = ChunkPos> {
     (-radius..=radius).flat_map(move |dz| {
         (-radius..=radius).map(move |dx| ChunkPos {
             x: pos.x + dx,
             z: pos.z + dz,
         })
     })
+}
+
+fn needed(wanted: &HashSet<ChunkPos>, pos: ChunkPos, margin: i32) -> bool {
+    around(pos, margin).any(|target| wanted.contains(&target))
+}
+
+fn priority(views: &[View], pos: ChunkPos, margin: i32) -> u32 {
+    // Dependencies inherit the priority of the closest target they can unblock.
+    // Pregeneration has no player distances, so ties follow submission order.
+    views
+        .iter()
+        .filter_map(|view| view.distance(pos, margin as u32))
+        .min()
+        .unwrap_or(0)
 }
 
 impl Pipeline {
@@ -107,17 +124,48 @@ impl Pipeline {
             queued: HashSet::new(),
             finished: HashSet::new(),
             handed_off: HashSet::new(),
-            wanted: VecDeque::new(),
-            checked_centres: HashSet::new(),
+            wanted: HashSet::new(),
+            views: Vec::new(),
+            check_centres: Vec::new(),
+            check_finished: Vec::new(),
             jobs: 0,
             last_sweep: Instant::now(),
+            sweep_now: false,
+            was_busy: false,
         }
     }
 
-    /// Forgets what the game asked for, so the pipeline goes idle once the
-    /// jobs under way are back.
+    /// Drops queued work for views that have moved or gone away. Workers
+    /// finish any jobs they have already claimed.
+    pub fn set_views(&mut self, views: Vec<View>, mut cancelled: impl FnMut(ChunkPos)) {
+        self.views = views;
+        self.wanted.retain(|&pos| {
+            let keep = self.views.iter().any(|view| view.contains(pos));
+            if !keep {
+                cancelled(pos);
+            }
+            keep
+        });
+        for job in self.pool.reprioritise(|job| {
+            let (pos, margin) = job.target();
+            self.needed(pos, margin)
+                .then(|| priority(&self.views, pos, margin))
+        }) {
+            self.jobs -= 1;
+            match job {
+                Job::Terrain(pos, _) => {
+                    self.queued.remove(&pos);
+                }
+                Job::Decorate(centre, region) => {
+                    self.return_region(centre, *region, None);
+                }
+            }
+        }
+        self.sweep_now = true;
+    }
+
     pub fn abandon(&mut self) {
-        self.wanted.clear();
+        self.set_views(Vec::new(), |_| {});
     }
 
     /// Whether the pipeline has work under way.
@@ -125,14 +173,32 @@ impl Pipeline {
         !self.wanted.is_empty() || self.jobs > 0
     }
 
+    pub fn has_partial(&self, pos: ChunkPos) -> bool {
+        self.slots.contains_key(&pos) || self.queued.contains(&pos)
+    }
+
     /// Asks for the finished chunk at `pos`, maybe already partly made.
     pub fn want(&mut self, pos: ChunkPos, stored: Stored) {
-        if !self.slots.contains_key(&pos) && !self.queued.contains(&pos) {
-            self.accept_stored(pos, stored);
+        if self.wanted.insert(pos) {
+            if !self.has_partial(pos) {
+                self.accept_stored(pos, stored);
+            }
+            self.check_centres_around(pos, 1);
+            self.check_finished.push(pos);
         }
-        if !self.wanted.contains(&pos) {
-            self.wanted.push_back(pos);
-        }
+    }
+
+    fn needed(&self, pos: ChunkPos, margin: i32) -> bool {
+        needed(&self.wanted, pos, margin)
+    }
+
+    fn check_centres_around(&mut self, pos: ChunkPos, radius: i32) {
+        let views = &self.views;
+        self.check_centres.extend(
+            around(pos, radius)
+                .rev()
+                .map(|centre| (priority(views, centre, 1), centre)),
+        );
     }
 
     pub fn handed_off(&self, pos: ChunkPos) -> bool {
@@ -159,83 +225,117 @@ impl Pipeline {
                     written: false,
                 };
                 self.slots.insert(pos, slot);
+                self.check_centres_around(pos, 1);
             }
             Done::Decorated {
                 centre,
                 region,
                 written,
             } => {
-                for ((pos, chunk), written) in around(centre, 1).zip(*region).zip(written) {
-                    let Some(chunk) = chunk else { continue };
-                    let slot = self
-                        .slots
-                        .get_mut(&pos)
-                        .expect("a lent chunk keeps its slot");
-                    slot.chunk = Some(chunk);
-                    slot.written |= written || pos == centre;
-                    if pos == centre {
-                        slot.stage = Stage::Decorated;
-                    }
-                }
+                self.return_region(centre, *region, Some(written));
             }
         }
     }
 
-    /// Starts whatever work the wanted chunks are waiting for, and returns
-    /// the ones that are finished. `stored` says what the world holds for
-    /// a chunk.
+    /// Restores a loan, including an untouched region from a cancelled job.
+    fn return_region(
+        &mut self,
+        centre: ChunkPos,
+        region: [Option<Box<Chunk>>; 9],
+        written: Option<[bool; 9]>,
+    ) {
+        for (index, (pos, chunk)) in around(centre, 1).zip(region).enumerate() {
+            let Some(chunk) = chunk else { continue };
+            let slot = self
+                .slots
+                .get_mut(&pos)
+                .expect("a lent chunk keeps its slot");
+            slot.chunk = Some(chunk);
+            if let Some(written) = written {
+                slot.written |= written[index] || pos == centre;
+                if pos == centre {
+                    slot.stage = Stage::Decorated;
+                }
+            }
+        }
+        self.check_centres_around(centre, 2);
+        self.check_finished.extend(around(centre, 1).rev());
+    }
+
+    /// Starts work unblocked by the latest request or completion.
     pub fn pump(
         &mut self,
         stored: &mut impl FnMut(ChunkPos) -> Stored,
     ) -> Vec<(ChunkPos, Box<Chunk>)> {
-        let mut finished = Vec::new();
-        self.checked_centres.clear();
-        let mut index = 0;
-        while index < self.wanted.len() {
-            let pos = self.wanted[index];
-            if let Some(chunk) = self.take_if_finished(pos) {
-                self.handed_off.insert(pos);
-                finished.push((pos, chunk));
-                self.wanted.remove(index);
-                continue;
+        let mut out = Vec::new();
+        self.finish_ready(&mut out);
+        // Neighbouring candidates compete for loans in the same region.
+        self.check_centres
+            .sort_by_key(|&(distance, _)| Reverse(distance));
+        while let Some((distance, centre)) = self.check_centres.pop() {
+            if self.needed(centre, 1) {
+                self.try_decorate(centre, distance, stored);
             }
-            for neighbour in around(pos, 1) {
-                // Adjacent wanted chunks share most of their dependencies.
-                // Completions are handled between pumps, so each centre
-                // only needs one visit.
-                if self.checked_centres.insert(neighbour) {
-                    self.try_decorate(neighbour, stored);
-                }
-            }
-            index += 1;
         }
-        finished
+        // Reading a saved neighbour can satisfy the last dependency.
+        self.finish_ready(&mut out);
+        out
     }
 
-    /// The partial chunks to let go of, and whether each must be saved.
-    /// Frees everything once the pipeline is idle, and otherwise, at most
-    /// once a [`SWEEP`], whatever no wanted chunk is near.
+    fn finish_ready(&mut self, out: &mut Vec<(ChunkPos, Box<Chunk>)>) {
+        while let Some(pos) = self.check_finished.pop() {
+            if self.wanted.contains(&pos)
+                && let Some(chunk) = self.take_if_finished(pos)
+            {
+                self.handed_off.insert(pos);
+                self.wanted.remove(&pos);
+                out.push((pos, chunk));
+            }
+        }
+    }
+
+    /// Keeps active dependencies and a bounded set of other partials near
+    /// player views. Saves evicted partials whose terrain cannot be rebuilt.
     pub fn sweep(&mut self) -> Vec<(ChunkPos, Box<Chunk>, Stage)> {
-        let idle = !self.is_busy();
-        if !idle && self.last_sweep.elapsed() < SWEEP {
+        let busy = self.is_busy();
+        let became_idle = std::mem::replace(&mut self.was_busy, busy) && !busy;
+        if !std::mem::take(&mut self.sweep_now) && !became_idle && self.last_sweep.elapsed() < SWEEP
+        {
             return Vec::new();
         }
         self.last_sweep = Instant::now();
-        let needed: HashSet<ChunkPos> =
-            self.wanted.iter().flat_map(|&pos| around(pos, 2)).collect();
+        let mut keep = Vec::new();
+        let mut discard = Vec::new();
+        for (&pos, slot) in &self.slots {
+            if slot.chunk.is_none() || self.needed(pos, 2) {
+                continue;
+            }
+            if let Some(distance) = self
+                .views
+                .iter()
+                .filter_map(|view| view.distance(pos, 2))
+                .min()
+            {
+                keep.push((distance, !slot.written, pos.x, pos.z));
+            } else {
+                discard.push(pos);
+            }
+        }
+        if keep.len() > PARTIAL_CACHE {
+            keep.select_nth_unstable(PARTIAL_CACHE);
+            discard.extend(
+                keep[PARTIAL_CACHE..]
+                    .iter()
+                    .map(|&(_, _, x, z)| ChunkPos { x, z }),
+            );
+        }
+        self.finished.retain(|&pos| needed(&self.wanted, pos, 2));
         let mut out = Vec::new();
-        self.slots.retain(|pos, slot| {
-            if slot.chunk.is_none() || needed.contains(pos) {
-                return true;
-            }
+        for pos in discard {
+            let slot = self.slots.remove(&pos).expect("listed above");
             if slot.written {
-                out.push((*pos, slot.chunk.take().expect("checked above"), slot.stage));
+                out.push((pos, slot.chunk.expect("listed above"), slot.stage));
             }
-            false
-        });
-        if idle {
-            self.finished.clear();
-            self.checked_centres = HashSet::new();
         }
         out
     }
@@ -257,7 +357,12 @@ impl Pipeline {
 
     /// Decorates `pos` if it needs it and its neighbours are ready, asking
     /// for their terrain if they aren't.
-    fn try_decorate(&mut self, pos: ChunkPos, stored: &mut impl FnMut(ChunkPos) -> Stored) {
+    fn try_decorate(
+        &mut self,
+        pos: ChunkPos,
+        distance: u32,
+        stored: &mut impl FnMut(ChunkPos) -> Stored,
+    ) {
         let mut ready = self.ensure_terrain(pos, stored);
         if self.is_finished(pos)
             || self
@@ -281,7 +386,7 @@ impl Pipeline {
                 .and_then(|slot| slot.chunk.take());
         }
         self.jobs += 1;
-        self.pool.submit(Job::Decorate(pos, region));
+        self.pool.submit(Job::Decorate(pos, region), distance);
     }
 
     /// Whether the chunk at `pos` has its terrain and is free to lend, or
@@ -309,10 +414,14 @@ impl Pipeline {
             Stored::Early(chunk) => self.queue_terrain(pos, Some(chunk)),
             Stored::Full => {
                 self.finished.insert(pos);
+                self.check_finished.extend(around(pos, 1).rev());
                 true
             }
             Stored::Partial(chunk, stage) => {
                 self.slots.insert(pos, Slot::stored(chunk, stage));
+                if stage == Stage::Decorated {
+                    self.check_finished.extend(around(pos, 1).rev());
+                }
                 true
             }
         }
@@ -320,7 +429,175 @@ impl Pipeline {
     fn queue_terrain(&mut self, pos: ChunkPos, saved: Option<Box<Chunk>>) -> bool {
         self.queued.insert(pos);
         self.jobs += 1;
-        self.pool.submit(Job::Terrain(pos, saved));
+        self.pool
+            .submit(Job::Terrain(pos, saved), priority(&self.views, pos, 2));
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, mpsc::channel};
+
+    use super::*;
+    use crate::world::{generation::Overworld, io::Request};
+
+    const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
+    const FAR: ChunkPos = ChunkPos { x: 1250, z: 1250 };
+
+    fn stopped_pool() -> Pipeline {
+        let (done, _) = channel();
+        // Leave every submission in the queue so the cancellation is deterministic.
+        Pipeline::new(Pool::start(Arc::new(Overworld::new(42)), 0, done))
+    }
+
+    #[test]
+    fn moving_one_player_drops_only_jobs_outside_the_remaining_demand() {
+        let mut pipeline = stopped_pool();
+        let east = ChunkPos { x: 2, z: 0 };
+        let views = |centre| {
+            vec![
+                View {
+                    center: centre,
+                    radius: 2,
+                },
+                View {
+                    center: east,
+                    radius: 2,
+                },
+            ]
+        };
+        pipeline.set_views(views(ORIGIN), |_| unreachable!());
+        let west = ChunkPos { x: -2, z: 0 };
+        pipeline.want(west, Stored::Absent);
+        pipeline.want(east, Stored::Absent);
+        pipeline.pump(&mut |_| Stored::Absent);
+        assert!(pipeline.queued.contains(&west));
+
+        let mut cancelled = Vec::new();
+        pipeline.set_views(views(FAR), |pos| cancelled.push(pos));
+        assert_eq!(cancelled, [west]);
+        assert_eq!(pipeline.wanted, HashSet::from([east]));
+        assert_eq!(pipeline.queued, around(east, 2).collect());
+        assert_eq!(pipeline.jobs, 25);
+        pipeline.abandon();
+        assert!(!pipeline.is_busy());
+        assert!(pipeline.queued.is_empty());
+    }
+
+    #[test]
+    fn cancelling_queued_decoration_restores_loans_and_saves_existing_writes() {
+        let mut pipeline = stopped_pool();
+        pipeline.set_views(
+            vec![View {
+                center: ORIGIN,
+                radius: 2,
+            }],
+            |_| unreachable!(),
+        );
+        let neighbour = ChunkPos { x: 1, z: 0 };
+        for pos in around(ORIGIN, 1) {
+            let stage = if pos == ORIGIN {
+                Stage::Terrain
+            } else {
+                Stage::Decorated
+            };
+            pipeline.slots.insert(
+                pos,
+                Slot {
+                    chunk: Some(Box::new(Chunk::empty())),
+                    stage,
+                    written: pos == neighbour,
+                },
+            );
+        }
+        pipeline.want(ORIGIN, Stored::Absent);
+        pipeline.pump(&mut |_| Stored::Full);
+        assert_eq!(pipeline.jobs, 1);
+        assert!(pipeline.slots.values().all(|slot| slot.chunk.is_none()));
+
+        pipeline.abandon();
+        assert!(!pipeline.is_busy());
+        assert_eq!(pipeline.slots[&ORIGIN].stage, Stage::Terrain);
+        assert!(pipeline.slots.values().all(|slot| slot.chunk.is_some()));
+        let saved = pipeline.sweep();
+        assert!(matches!(saved.as_slice(), [(pos, _, Stage::Decorated)] if *pos == neighbour));
+    }
+
+    #[test]
+    fn abandoning_keeps_writes_from_a_claimed_decoration() {
+        let (sender, results) = channel();
+        let pool = Pool::start(Arc::new(Overworld::new(42)), 1, sender);
+        let mut pipeline = Pipeline::new(pool);
+        for pos in around(ORIGIN, 1) {
+            pipeline.slots.insert(
+                pos,
+                Slot::stored(
+                    Box::new(Chunk::empty()),
+                    if pos == ORIGIN {
+                        Stage::Terrain
+                    } else {
+                        Stage::Decorated
+                    },
+                ),
+            );
+        }
+        pipeline.want(ORIGIN, Stored::Absent);
+        pipeline.pump(&mut |_| Stored::Full);
+        let Request::Generated(done) = results.recv_timeout(Duration::from_secs(30)).unwrap()
+        else {
+            panic!("worker should return its decoration");
+        };
+        pipeline.abandon();
+        assert!(pipeline.is_busy(), "the claimed job still owns its region");
+        pipeline.done(done);
+        assert!(!pipeline.is_busy());
+        assert!(
+            pipeline
+                .sweep()
+                .iter()
+                .any(|(pos, _, stage)| *pos == ORIGIN && *stage == Stage::Decorated)
+        );
+    }
+
+    #[test]
+    fn partial_cache_holds_at_most_its_limit_and_releases_chunks_when_the_view_moves() {
+        let mut pipeline = stopped_pool();
+        for pos in around(ORIGIN, 6) {
+            pipeline.slots.insert(
+                pos,
+                Slot {
+                    chunk: Some(Box::new(Chunk::empty())),
+                    stage: Stage::Terrain,
+                    written: true,
+                },
+            );
+        }
+        pipeline.set_views(
+            vec![View {
+                center: ORIGIN,
+                radius: 2,
+            }],
+            |_| unreachable!(),
+        );
+        let saved = pipeline.sweep();
+        assert_eq!(saved.len() + pipeline.slots.len(), 13 * 13);
+        assert_eq!(pipeline.slots.len(), PARTIAL_CACHE);
+        assert!(
+            pipeline
+                .slots
+                .keys()
+                .all(|&pos| pipeline.views[0].distance(pos, 2).is_some())
+        );
+
+        pipeline.set_views(
+            vec![View {
+                center: FAR,
+                radius: 2,
+            }],
+            |_| unreachable!(),
+        );
+        assert_eq!(pipeline.sweep().len(), PARTIAL_CACHE);
+        assert!(pipeline.slots.is_empty());
     }
 }
