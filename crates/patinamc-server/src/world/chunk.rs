@@ -196,13 +196,15 @@ impl Chunk {
         let [x, z] = [pos.x(), pos.z()];
         let y = pos.y();
         let state = self.block(x, y, z);
-        let below = self.block(x, y - 1, z);
         let unsupported = match state.block() {
-            kind if kind == block::SNOW.block() => !crate::block::snow_rests_on(rules, below),
+            kind if kind == block::SNOW.block() => {
+                !crate::block::snow_rests_on(rules, self.block(x, y - 1, z))
+            }
             kind if kind == block::SHORT_GRASS.block() => {
-                !crate::block::has(rules.vanilla.supports_vegetation, below)
+                !crate::block::has(rules.vanilla.supports_vegetation, self.block(x, y - 1, z))
             }
             kind if kind == block::TALL_GRASS.block() => {
+                let below = self.block(x, y - 1, z);
                     below.block() != kind
                 } else {
                     let above = self.block(x, y + 1, z);
