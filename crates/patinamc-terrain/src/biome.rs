@@ -17,6 +17,7 @@ const QUARTS_Y: i32 = 96;
 /// the high side.
 const RING: i32 = SIDE + 2;
 const UNKNOWN: u16 = u16::MAX;
+const MIXED: u16 = u16::MAX - 1;
 
 /// The entries chosen for a chunk's cells and its ring of neighbours.
 pub struct ChunkBiomes {
@@ -24,6 +25,8 @@ pub struct ChunkBiomes {
     origin: [i32; 2],
     /// Parameter list entries, indexed `(qy * RING + z) * RING + x`.
     entries: Vec<u16>,
+    /// The biome shared by all eight corners of each zoom cell, when known.
+    shared: Box<[u16]>,
     /// Climate values per column, for one-block sampling.
     memo: Memo,
 }
@@ -34,6 +37,8 @@ impl ChunkBiomes {
         let mut this = Self {
             origin: [chunk_x * SIDE - 1, chunk_z * SIDE - 1],
             entries: vec![UNKNOWN; (RING * RING * QUARTS_Y) as usize],
+            shared: vec![UNKNOWN; ((QUARTS_Y + 1) * (RING - 1) * (RING - 1)) as usize]
+                .into_boxed_slice(),
             memo: Memo::new(generator.graph()),
         };
         let mut last = None;
@@ -120,56 +125,84 @@ impl ChunkBiomes {
         last.expect("a cell was looked up")
     }
 
-    /// The biome, as an index into [`crate::climate::NAMES`], of each block
-    /// in the column at `x`, `z` from `bottom` up, one per slot of `out`.
-    /// The same as [`Self::at_block`] for each, but each cell's jitter is
-    /// worked out once rather than for every block near it.
-    pub fn column(&mut self, generator: &Generator, [x, bottom, z]: [i32; 3], out: &mut [usize]) {
+    /// A common biome lets every block in this zoom cell skip the jitter.
+    fn shared_biome(&mut self, [bx, by, bz]: [i32; 3]) -> Option<usize> {
+        let x = bx - self.origin[0];
+        let z = bz - self.origin[1];
+        let y = by - MIN_QY + 1;
+        let index = ((y * (RING - 1) + z) * (RING - 1) + x) as usize;
+        if self.shared[index] == UNKNOWN {
+            let mut biome = None;
+            for corner in 0..8 {
+                let qx = bx + (corner >> 2);
+                let qyi = (by + (corner >> 1 & 1) - MIN_QY).clamp(0, QUARTS_Y - 1);
+                let qz = bz + (corner & 1);
+                let entry = self.entries[self.index([qx, qyi, qz])];
+                if entry == UNKNOWN {
+                    // Looking up a neighbour just to skip the jitter can
+                    // cost more than choosing a corner first.
+                    return None;
+                }
+                let found = BiomeSearch::biome_of(entry) as u16;
+                if *biome.get_or_insert(found) != found {
+                    self.shared[index] = MIXED;
+                    return None;
+                }
+            }
+            self.shared[index] = biome.expect("at least one corner");
+        }
+        (self.shared[index] != MIXED).then(|| usize::from(self.shared[index]))
+    }
+
+    /// The biome at each height in one section of the block column.
+    /// A zoom cell's corner jitters are reused by the blocks inside it.
+    pub fn column(
+        &mut self,
+        generator: &Generator,
+        [x, bottom, z]: [i32; 3],
+        out: &mut [usize; 16],
+    ) {
         let seed = generator.zoom_seed;
         let (bx, bz) = ((x - 2) >> 2, (z - 2) >> 2);
         let (wx, wz) = ((x - 2) & 3, (z - 2) & 3);
-        let lowest = (bottom - 2) >> 2;
-        // Jitters by cell y from `lowest`, for the four corner columns.
-        let mut jitters: Vec<[[f64; 3]; 4]> = Vec::with_capacity(out.len() / 4 + 2);
-        // The biome all eight cells around share, per cell y.
-        let mut shared = (i32::MIN, None);
-        for (i, biome) in out.iter_mut().enumerate() {
-            let y = bottom + i as i32 - 2;
+        let mut y = bottom - 2;
+        let lowest = y >> 2;
+        // A section can reach six quart layers after the zoom's offset.
+        let mut jitters = [None; 6];
+        let mut remaining = &mut out[..];
+        while !remaining.is_empty() {
             let by = y >> 2;
-            if shared.0 != by {
-                let mut agreed = None;
-                let mut all = true;
-                for c in 0..8 {
-                    let q = [bx + (c >> 2), by + (c >> 1 & 1), bz + (c & 1)];
-                    let qyi = (q[1] - MIN_QY).clamp(0, QUARTS_Y - 1);
-                    let entry = self.entries[self.index([q[0], qyi, q[2]])];
-                    // Only cells already worked out: a neighbour's cell can
-                    // cost more than finding the nearest.
-                    if entry == UNKNOWN {
-                        all = false;
-                        break;
-                    }
-                    let b = BiomeSearch::biome_of(entry);
-                    all &= *agreed.get_or_insert(b) == b;
+            let within_y = y & 3;
+            let take = ((4 - within_y) as usize).min(remaining.len());
+            let (blocks, rest) = remaining.split_at_mut(take);
+            if let Some(biome) = self.shared_biome([bx, by, bz]) {
+                blocks.fill(biome);
+            } else {
+                let offset = (by - lowest) as usize;
+                let make_layer = |cy| {
+                    std::array::from_fn::<_, 4, _>(|c| {
+                        jitter(seed, [bx + (c >> 1) as i32, cy, bz + (c & 1) as i32])
+                    })
+                };
+                let [low, high] = &mut jitters[offset..offset + 2] else {
+                    unreachable!()
+                };
+                let layers = [
+                    low.get_or_insert_with(|| make_layer(by)),
+                    high.get_or_insert_with(|| make_layer(by + 1)),
+                ];
+                for (i, biome) in blocks.iter_mut().enumerate() {
+                    let [qx, qy, qz] = nearest(
+                        [bx, by, bz],
+                        [wx, within_y + i as i32, wz],
+                        |[cx, cy, cz]| layers[cy as usize][(cx * 2 + cz) as usize],
+                    );
+                    let qyi = (qy - MIN_QY).clamp(0, QUARTS_Y - 1);
+                    *biome = BiomeSearch::biome_of(self.entry(generator, [qx, qyi, qz]));
                 }
-                shared = (by, agreed.filter(|_| all));
             }
-            // Where they agree, which one is nearest doesn't matter.
-            if let Some(b) = shared.1 {
-                *biome = b;
-                continue;
-            }
-            while jitters.len() <= (by + 1 - lowest) as usize {
-                let cy = lowest + jitters.len() as i32;
-                jitters.push(std::array::from_fn(|c| {
-                    jitter(seed, [bx + (c >> 1) as i32, cy, bz + (c & 1) as i32])
-                }));
-            }
-            let [qx, qy, qz] = nearest([bx, by, bz], [wx, y & 3, wz], |[cx, cy, cz]| {
-                jitters[(by + cy - lowest) as usize][(cx * 2 + cz) as usize]
-            });
-            let qyi = (qy - MIN_QY).clamp(0, QUARTS_Y - 1);
-            *biome = BiomeSearch::biome_of(self.entry(generator, [qx, qyi, qz]));
+            y += take as i32;
+            remaining = rest;
         }
     }
 

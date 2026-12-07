@@ -231,7 +231,11 @@ impl BiomeSearch {
             }
             None => (i64::MAX, 0),
         };
-        self.search(0, &target, &mut best);
+        // The previous entry wins ties, and zero is already the closest
+        // possible distance.
+        if best.0 != 0 {
+            self.search(0, &target, &mut best);
+        }
         *last = Some(best.1);
         usize::from(best.1)
     }
@@ -246,6 +250,9 @@ impl BiomeSearch {
                     *best = (d, c.first);
                 } else {
                     self.search(child, target, best);
+                }
+                if best.0 == 0 {
+                    return;
                 }
             }
         }
@@ -288,6 +295,9 @@ impl BiomeSearch {
                 };
             } else {
                 best.tied = true;
+            }
+            if best.tied && best.distance == 0 {
+                return;
             }
         }
     }

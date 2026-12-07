@@ -1,11 +1,5 @@
-//! Sampling a density function down a whole column at once.
-//!
-//! The volume path of vanilla works block by block, but nothing it does at
-//! one height depends on another, so a column can be worked out node by node
-//! instead: each node runs over all 384 heights in a tight loop the compiler
-//! can vectorise, rather than the whole tree being walked once per block.
-//! Every element goes through the same operations in the same order as
-//! [`Graph::sample`] would apply, so the values are identical.
+//! Density functions evaluated one column at a time, so a pass pays for
+//! a node once across many heights and skips branches the column never takes.
 
 use crate::{
     density::{AXIS_Y, Binary, Graph, Lattices, Memo, Mode, Node, NodeId},
@@ -16,13 +10,6 @@ pub const LEN: usize = HEIGHT as usize;
 
 /// One value per block of a column, from the bottom up.
 pub type Values = [f32; LEN];
-
-/// Which blocks of a column a value is wanted for. Elsewhere a pass may
-/// leave anything.
-pub type Mask = [bool; LEN];
-
-/// Every block.
-pub const ALL: Mask = [true; LEN];
 
 /// Spare buffers, so evaluating a tree allocates only as deep as it goes,
 /// and only the first time.
@@ -43,8 +30,7 @@ impl Buffers {
     }
 }
 
-/// What a column pass needs: the chunk's lattices, focused on the column,
-/// and a memo for the volume path.
+/// What a column pass needs: the chunk's lattices and a memo for the volume path.
 pub struct Column<'a> {
     pub graph: &'a Graph,
     pub lattices: &'a Lattices,
@@ -54,78 +40,96 @@ pub struct Column<'a> {
 }
 
 impl Column<'_> {
-    fn mode(&self) -> Mode<'_> {
-        Mode::Chunk(self.lattices)
-    }
-
     fn point(&self, id: NodeId, y: i32) -> f32 {
-        self.graph
-            .sample_with(id, [self.x, y, self.z], self.mode(), self.memo)
+        self.graph.sample_with(
+            id,
+            [self.x, y, self.z],
+            Mode::Chunk(self.lattices),
+            self.memo,
+        )
     }
 
-    /// Fills `out` with node `id`'s value at each height `mask` wants.
-    pub fn eval(&self, id: NodeId, out: &mut Values, mask: &Mask, buffers: &mut Buffers) {
+    pub fn eval(&self, id: NodeId, out: &mut Values, buffers: &mut Buffers) {
+        self.eval_span(id, 0, out, &[true; LEN], buffers);
+    }
+
+    /// Fills the slice starting `start` blocks above the world's bottom.
+    /// A branch visits only the span from its first wanted block to its last.
+    fn eval_span(
+        &self,
+        id: NodeId,
+        start: usize,
+        out: &mut [f32],
+        mask: &[bool],
+        buffers: &mut Buffers,
+    ) {
         let graph = self.graph;
         if graph.axes[id as usize] & AXIS_Y == 0 {
             out.fill(self.point(id, MIN_Y));
             return;
         }
+        let bottom = MIN_Y + start as i32;
         match &graph.nodes[id as usize] {
             Node::Gradient(g) => {
                 for (i, v) in out.iter_mut().enumerate() {
-                    *v = g.at(MIN_Y + i as i32);
+                    *v = g.at(bottom + i as i32);
                 }
             }
-            Node::Interpolated { .. } if self.lattices.copy_column(id, out) => {}
+            Node::Interpolated { .. }
+                if self.lattices.fill_column(id, [self.x, self.z], start, out) => {}
             Node::Binary(op, a, b) => {
-                self.eval(*a, out, mask, buffers);
+                self.eval_span(*a, start, out, mask, buffers);
                 let mut right = buffers.take();
-                // A product with nothing on the left never looks right.
-                let right_mask: Mask = if matches!(op, Binary::Mul) {
-                    std::array::from_fn(|i| mask[i] && out[i] != 0.0)
-                } else {
-                    *mask
-                };
-                self.eval(*b, &mut right, &right_mask, buffers);
-                match op {
-                    Binary::Mul => {
-                        for (v, r) in out.iter_mut().zip(right.iter()) {
-                            *v = if *v == 0.0 { 0.0 } else { *v * r };
-                        }
+                if matches!(op, Binary::Mul) {
+                    let mut wanted = [false; LEN];
+                    let wanted = &mut wanted[..out.len()];
+                    for ((wanted, &v), &requested) in wanted.iter_mut().zip(out.iter()).zip(mask) {
+                        *wanted = requested && v != 0.0;
                     }
-                    op => {
-                        for (v, r) in out.iter_mut().zip(right.iter()) {
-                            *v = op.apply(*v, *r);
-                        }
+                    self.eval_span(*b, start, &mut right[..out.len()], wanted, buffers);
+                    combine(out, &right[..], |a, b| if a == 0.0 { 0.0 } else { a * b });
+                } else {
+                    self.eval_span(*b, start, &mut right[..out.len()], mask, buffers);
+                    match op {
+                        Binary::Add => combine(out, &right[..], |a, b| a + b),
+                        Binary::Sub => combine(out, &right[..], |a, b| a - b),
+                        Binary::Div => combine(out, &right[..], |a, b| a / b),
+                        Binary::Min => combine(out, &right[..], f32::min),
+                        Binary::Max => combine(out, &right[..], f32::max),
+                        Binary::Mul => unreachable!(),
                     }
                 }
                 buffers.give(right);
             }
             Node::MulConst(a, c) => {
-                self.eval(*a, out, mask, buffers);
+                self.eval_span(*a, start, out, mask, buffers);
                 out.iter_mut().for_each(|v| *v *= c);
             }
             Node::Unary(op, a) => {
-                self.eval(*a, out, mask, buffers);
+                self.eval_span(*a, start, out, mask, buffers);
                 out.iter_mut().for_each(|v| *v = op.apply(*v));
             }
             Node::Clamp(a, min, max) => {
-                self.eval(*a, out, mask, buffers);
+                self.eval_span(*a, start, out, mask, buffers);
                 out.iter_mut().for_each(|v| *v = v.clamp(*min, *max));
             }
-            Node::Cache(a) => self.eval(*a, out, mask, buffers),
+            Node::Cache(a) => self.eval_span(*a, start, out, mask, buffers),
             Node::Lerp {
                 alpha,
                 first,
                 second,
             } => {
-                self.eval(*alpha, out, mask, buffers);
+                self.eval_span(*alpha, start, out, mask, buffers);
                 let mut a = buffers.take();
                 let mut b = buffers.take();
                 // All the way along never looks at the start.
-                let first_mask: Mask = std::array::from_fn(|i| mask[i] && out[i] != 1.0);
-                self.eval(*first, &mut a, &first_mask, buffers);
-                self.eval(*second, &mut b, mask, buffers);
+                let mut wanted = [false; LEN];
+                let wanted = &mut wanted[..out.len()];
+                for ((wanted, &t), &requested) in wanted.iter_mut().zip(out.iter()).zip(mask) {
+                    *wanted = requested && t != 1.0;
+                }
+                self.eval_span(*first, start, &mut a[..out.len()], wanted, buffers);
+                self.eval_span(*second, start, &mut b[..out.len()], mask, buffers);
                 for ((t, a), b) in out.iter_mut().zip(a.iter()).zip(b.iter()) {
                     *t = if *t == 1.0 { *b } else { a + *t * (b - a) };
                 }
@@ -139,60 +143,83 @@ impl Column<'_> {
                 inside,
                 outside,
             } => {
-                self.eval(*input, out, mask, buffers);
-                let choices = [*inside, *outside];
+                self.eval_span(*input, start, out, mask, buffers);
                 let pick = |v: f32| usize::from(!(v >= *min && v < *max));
-                self.choose(out, mask, &choices, pick, buffers);
+                self.choose(start, out, mask, &[*inside, *outside], pick, buffers);
             }
             Node::IntervalSelect {
                 input,
                 thresholds,
                 functions,
             } => {
-                self.eval(*input, out, mask, buffers);
+                self.eval_span(*input, start, out, mask, buffers);
                 let pick = |v: f32| thresholds.iter().take_while(|&&t| v >= t).count();
-                self.choose(out, mask, functions, pick, buffers);
+                self.choose(start, out, mask, functions, pick, buffers);
             }
             _ => {
-                for (i, v) in out.iter_mut().enumerate() {
-                    if mask[i] {
-                        *v = self.point(id, MIN_Y + i as i32);
+                for (i, (v, &wanted)) in out.iter_mut().zip(mask).enumerate() {
+                    if wanted {
+                        *v = self.point(id, bottom + i as i32);
                     }
                 }
             }
         }
     }
 
-    /// Replaces each input in `out` by the value of the choice `pick` makes
-    /// for it. Each choice is worked out over the column only if some
-    /// height picks it.
+    /// Replaces each wanted input with the value of the choice it makes.
     fn choose(
         &self,
-        out: &mut Values,
-        mask: &Mask,
+        start: usize,
+        out: &mut [f32],
+        mask: &[bool],
         choices: &[NodeId],
         pick: impl Fn(f32) -> usize,
         buffers: &mut Buffers,
     ) {
         let mut picks = [u8::MAX; LEN];
-        for ((p, v), wanted) in picks.iter_mut().zip(out.iter()).zip(mask) {
-            if *wanted {
-                *p = pick(*v) as u8;
+        let picks = &mut picks[..out.len()];
+        for ((p, &v), &wanted) in picks.iter_mut().zip(out.iter()).zip(mask) {
+            if wanted {
+                *p = pick(v) as u8;
             }
         }
-        let mut values = buffers.take();
-        for (c, &id) in choices.iter().enumerate() {
-            let chosen: Mask = std::array::from_fn(|i| usize::from(picks[i]) == c);
-            if !chosen.contains(&true) {
+        let mut values = None;
+        let mut chosen = [false; LEN];
+        for (choice, &id) in choices.iter().enumerate() {
+            let choice = choice as u8;
+            if let Node::Constant(value) = self.graph.nodes[id as usize] {
+                for (v, &picked) in out.iter_mut().zip(picks.iter()) {
+                    if picked == choice {
+                        *v = value;
+                    }
+                }
                 continue;
             }
-            self.eval(id, &mut values, &chosen, buffers);
-            for ((v, wanted), value) in out.iter_mut().zip(&chosen).zip(values.iter()) {
+            let Some(first) = picks.iter().position(|&p| p == choice) else {
+                continue;
+            };
+            let end = picks.iter().rposition(|&p| p == choice).unwrap() + 1;
+            let chosen = &mut chosen[first..end];
+            for (wanted, &picked) in chosen.iter_mut().zip(&picks[first..end]) {
+                *wanted = picked == choice;
+            }
+            let values = values.get_or_insert_with(|| buffers.take());
+            let values = &mut values[..chosen.len()];
+            self.eval_span(id, start + first, values, chosen, buffers);
+            for ((v, wanted), &value) in out[first..end].iter_mut().zip(chosen).zip(values.iter()) {
                 if *wanted {
-                    *v = *value;
+                    *v = value;
                 }
             }
         }
-        buffers.give(values);
+        if let Some(values) = values {
+            buffers.give(values);
+        }
+    }
+}
+
+fn combine(out: &mut [f32], right: &[f32], op: impl Fn(f32, f32) -> f32) {
+    for (a, &b) in out.iter_mut().zip(right) {
+        *a = op(*a, b);
     }
 }

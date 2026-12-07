@@ -71,15 +71,15 @@ What keeps it quick without changing a single value:
 - Values that only depend on x and z are remembered per column, and 3D
   `cache` nodes remember their last block, as a choice and its branch often
   ask for the same one.
-- The density tree is evaluated a whole column at a time, node by node, with
-  masks so branches only run where they are taken.
-- The interpolated lattice is filled per chunk and interpolated per column
-  only for the roots that need it.
-- An aquifer whose twelve surrounding cells agree on a fluid skips the
-  pressure maths.
-- Biomes on the surface are worked out a section at a time as the rules ask
-  for them, and neighbouring chunks' tied cells start their search from a
-  nearby known answer.
+- The density tree evaluates one column at a time. A choice passes only the
+  height span that takes each branch. Interpolation reads the lattice for
+  that span as it goes and keeps the original sequence of additions.
+- The fill pass reuses each aquifer lookup across the heights that share
+  its twelve centres. Centres with the same fluid skip the distance and
+  pressure calculations.
+- Surface rules look up biomes a section at a time. Columns in the same
+  quart cell share the answer when its eight corners agree. Neighbouring
+  chunks' tied cells start their search from a nearby known answer.
 
 ## The clean-room method
 

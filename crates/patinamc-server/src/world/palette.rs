@@ -46,11 +46,14 @@ fn disk_bits(len: usize, min_bits: u8) -> u8 {
 }
 
 /// Packs `values` at `bits` each, never spanning a long.
-fn pack(values: impl ExactSizeIterator<Item = u16>, bits: u8) -> Box<[u64]> {
-    let per_word = 64 / bits as usize;
+fn pack(mut values: impl ExactSizeIterator<Item = u16>, bits: u8) -> Box<[u64]> {
+    let per_word = 64 / usize::from(bits);
     let mut words = vec![0u64; values.len().div_ceil(per_word)].into_boxed_slice();
-    for (i, value) in values.enumerate() {
-        words[i / per_word] |= u64::from(value) << ((i % per_word) as u32 * u32::from(bits));
+    let shifts = (0..per_word * usize::from(bits)).step_by(usize::from(bits));
+    for word in &mut words {
+        for (shift, value) in shifts.clone().zip(&mut values) {
+            *word |= u64::from(value) << shift;
+        }
     }
     words
 }
@@ -149,6 +152,21 @@ impl Packed {
     fn raw(&self, index: usize) -> u64 {
         let (word, shift) = self.slot(index);
         (self.words[word] >> shift) & ((1 << self.bits) - 1)
+    }
+
+    /// Reads in storage order, taking the entries from one word at a time.
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        let bits = usize::from(self.bits);
+        let mask = (1 << bits) - 1;
+        let used_bits = 64 / bits * bits;
+        self.words
+            .iter()
+            .flat_map(move |&word| {
+                (0..used_bits)
+                    .step_by(bits)
+                    .map(move |shift| ((word >> shift) & mask) as usize)
+            })
+            .take(ENTRIES)
     }
 
     fn set_raw(&mut self, index: usize, value: u64) {
@@ -250,7 +268,7 @@ impl Blocks {
             }
             Blocks::Packed(packed) => {
                 let mut counts = vec![0u16; packed.palette.len()];
-                (0..ENTRIES).for_each(|i| counts[packed.raw(i) as usize] += 1);
+                packed.indices().for_each(|i| counts[i] += 1);
                 for (state, count) in packed.palette.iter().zip(counts) {
                     if count > 0 {
                         f(*state, count);
@@ -263,11 +281,11 @@ impl Blocks {
     /// Packs a whole section of state ids, indexed as [`section_index`], at
     /// the width vanilla would hold them in.
     pub fn from_states(states: &[u16; ENTRIES]) -> Self {
+        if states[1..].iter().all(|&id| id == states[0]) {
+            return Blocks::Uniform(BlockState(states[0]));
+        }
         let (palette, indices) = compact(states.iter().map(|&id| BlockState(id)));
         let bits = bits_for(palette.len());
-        if bits == 0 {
-            return Blocks::Uniform(palette[0]);
-        }
         let packed = if bits == GLOBAL_BITS {
             Packed {
                 bits,
@@ -323,7 +341,31 @@ impl Blocks {
             }
             Blocks::Packed(packed) => packed,
         };
-        let (palette, indices) = compact((0..ENTRIES).map(|i| packed.get(i)));
+        let (palette, indices) = if packed.is_global() {
+            compact(packed.indices().map(|i| BlockState(i as u16)))
+        } else {
+            // Local words already contain indices. Each index needs looking
+            // up only on its first appearance in the compacted palette.
+            let mut palette = Vec::with_capacity(packed.palette.len());
+            let mut remap = [u16::MAX; 256];
+            let mut indices = Vec::with_capacity(ENTRIES);
+            for index in packed.indices() {
+                let new_index = &mut remap[index];
+                if *new_index == u16::MAX {
+                    let state = packed.palette[index];
+                    let compacted = palette
+                        .iter()
+                        .position(|&entry| entry == state)
+                        .unwrap_or_else(|| {
+                            palette.push(state);
+                            palette.len() - 1
+                        });
+                    *new_index = compacted as u16;
+                }
+                indices.push(*new_index);
+            }
+            (palette, indices)
+        };
         let bits = disk_bits(palette.len(), 4);
         let data = if bits == 0 {
             None

@@ -4,7 +4,6 @@
 import argparse
 import os
 from pathlib import Path
-import resource
 from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
@@ -35,12 +34,12 @@ def measure(server, seed, workers, radius):
             child.returncode = os.waitstatus_to_exitcode(status)
             if child.returncode:
                 log.seek(0)
-                raise SystemExit(log.read())
+                raise SystemExit(f"{server} exited with {child.returncode}\n{log.read()}")
         # Linux wait4 sums scheduled user and system CPU time from all
         # server threads, including workers that shut down before the main one.
         wall = monotonic() - start
         chunks = (2 * radius + 1) ** 2
-        return (cpu.ru_utime + cpu.ru_stime) * 1000 / chunks, chunks / wall
+        return (cpu.ru_utime + cpu.ru_stime) * 1000 / chunks, chunks / wall, cpu.ru_maxrss / 1024
 
 
 def main():
@@ -61,18 +60,20 @@ def main():
             for trial in range(args.runs):
                 order = servers if trial % 2 == 0 else reversed(servers)
                 for server in order:
-                    cpu, throughput = measure(server, seed, workers, args.radius)
-                    readings[server].append((cpu, throughput))
+                    cpu, throughput, peak = measure(server, seed, workers, args.radius)
+                    readings[server].append((cpu, throughput, peak))
                     print(
                         f"{server} seed {seed} workers {workers} run {trial + 1}"
-                        f"   {cpu:.2f} CPU ms/chunk   {throughput:.2f} chunks/s",
+                        f"   {cpu:.2f} CPU ms/chunk   {throughput:.2f} chunks/s"
+                        f"   {peak:.1f} MiB peak RSS",
                         flush=True,
                     )
             for server, samples in readings.items():
-                cpu, throughput = (median(values) for values in zip(*samples))
+                cpu, throughput, peak = (median(values) for values in zip(*samples))
                 print(
                     f"{server} seed {seed} workers {workers} median"
-                    f"   {cpu:.2f} CPU ms/chunk   {throughput:.2f} chunks/s",
+                    f"   {cpu:.2f} CPU ms/chunk   {throughput:.2f} chunks/s"
+                    f"   {peak:.1f} MiB peak RSS",
                     flush=True,
                 )
 

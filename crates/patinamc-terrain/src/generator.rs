@@ -385,12 +385,11 @@ impl Generator {
     pub fn base_column(&self, x: i32, z: i32) -> Box<[Estimate]> {
         let (chunk_x, chunk_z) = (x >> 4, z >> 4);
         let roots = [self.router.final_density];
-        let mut lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
+        let lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
         let memos = Memos {
             point: Memo::new(&self.graph),
             chunk: Memo::new(&self.graph),
         };
-        lattices.focus(x, z, lattices.reach(0..1));
         let pass = column::Column {
             graph: &self.graph,
             lattices: &lattices,
@@ -402,7 +401,6 @@ impl Generator {
         pass.eval(
             self.router.final_density,
             &mut densities,
-            &column::ALL,
             &mut column::Buffers::default(),
         );
             &self.graph,
@@ -471,7 +469,7 @@ impl Generator {
         }
         let mut roots = vec![self.router.final_density];
         self.material.for_each_function(&mut |f| roots.push(f));
-        let mut lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
+        let lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
         let memos = Memos {
             point: Memo::new(&self.graph),
             chunk: Memo::new(&self.graph),
@@ -487,7 +485,7 @@ impl Generator {
         let fluid_updates = self.fill(
             &mut sections,
             [chunk_x, chunk_z],
-            &mut lattices,
+            &lattices,
             &memos,
             &mut aquifer,
         );
@@ -498,12 +496,12 @@ impl Generator {
             &mut sections,
             &mut biomes,
             [chunk_x, chunk_z],
-            &mut lattices,
+            &lattices,
             &memos,
         );
         let mut chunk = Chunk::new(sections, fluid_updates);
         let mut carving = Carving {
-            surface: Surface::new(self, &mut biomes, &mut lattices, &memos.chunk),
+            surface: Surface::new(self, &mut biomes, &lattices, &memos.chunk),
             point: &memos.point,
             aquifer,
         };
@@ -517,7 +515,7 @@ impl Generator {
         &self,
         sections: &mut [Section],
         [chunk_x, chunk_z]: [i32; 2],
-        lattices: &mut Lattices,
+        lattices: &Lattices,
         memos: &Memos,
     ) -> Vec<u32> {
         // Visit columns in storage order, then downwards. Marked fluids
@@ -525,12 +523,9 @@ impl Generator {
         let mut densities = [0.0; column::LEN];
         let mut buffers = column::Buffers::default();
         let mut fluid_updates = Vec::new();
-        // The final density is the first root.
-        let density_slots = lattices.reach(0..1);
         for column in 0..256 {
             let (lx, lz) = (column & 15, column >> 4);
             let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
-            lattices.focus(x, z, density_slots);
             let pass = column::Column {
                 graph: &self.graph,
                 lattices,
@@ -538,16 +533,11 @@ impl Generator {
                 x,
                 z,
             };
-            pass.eval(
-                self.router.final_density,
-                &mut densities,
-                &column::ALL,
-                &mut buffers,
-            );
+            pass.eval(self.router.final_density, &mut densities, &mut buffers);
             let mut blocks = SectionColumn::new(sections, lx, lz, 0);
+            let mut lookup = aquifer.column(x, z);
             for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {
-                let p = [x, y, z];
-                let (substance, update) = aquifer.substance(p, density);
+                let (substance, update) = lookup(y, density);
                 let state = match substance {
                     Substance::Solid => self.blocks.default_block,
                     Substance::Air => 0,
@@ -571,7 +561,7 @@ impl Generator {
         sections: &mut [Section],
         biomes: &mut ChunkBiomes,
         [chunk_x, chunk_z]: [i32; 2],
-        lattices: &mut Lattices,
+        lattices: &Lattices,
         memos: &Memos,
     ) {
         let mut world = Surface::new(self, biomes, lattices, &memos.chunk);
@@ -606,7 +596,7 @@ impl Generator {
                 }
                 let steep = steep(&heights, lx as i32, lz as i32);
                 let info = self.column_info(x, z, steep, &memos.point);
-                self.apply_rules(&mut world, &mut column, &info);
+                self.apply_rules(&mut world, &mut column, &info, heights[index]);
                 if self.frozen_oceans.contains(&biome) {
                     let height = heights[index];
                     let melts =
@@ -653,12 +643,18 @@ impl Generator {
     }
 
     /// Runs the material rules down one column, top to bottom.
-    fn apply_rules(&self, world: &mut Surface<'_>, column: &mut SectionColumn, info: &Column) {
+    fn apply_rules(
+        &self,
+        world: &mut Surface<'_>,
+        column: &mut SectionColumn,
+        info: &Column,
+        top: i32,
+    ) {
         let fluid = |b: u16| b == self.blocks.default_fluid || b == self.blocks.lava;
         let mut stone_above = 0;
         let mut water = None;
         let mut stone_below = None;
-        for y in (MIN_Y..MIN_Y + HEIGHT).rev() {
+        for y in (MIN_Y..top.min(MIN_Y + HEIGHT)).rev() {
             let block = column.get(y);
             if block == 0 {
                 stone_above = 0;
@@ -801,7 +797,7 @@ struct Memos {
 struct Surface<'a> {
     generator: &'a Generator,
     biomes: &'a mut ChunkBiomes,
-    lattices: &'a mut Lattices,
+    lattices: &'a Lattices,
     memo: &'a Memo,
     /// The column the rules are working down, and what has been worked out
     /// for it so far.
@@ -821,7 +817,7 @@ impl<'a> Surface<'a> {
     fn new(
         generator: &'a Generator,
         biomes: &'a mut ChunkBiomes,
-        lattices: &'a mut Lattices,
+        lattices: &'a Lattices,
         memo: &'a Memo,
     ) -> Self {
         Self {
@@ -840,9 +836,6 @@ impl<'a> Surface<'a> {
 
     /// Moves on to the column at `x`, `z`.
     fn start_column(&mut self, x: i32, z: i32) {
-        // The material rules' functions are the roots after the first.
-        let slots = self.lattices.reach(1..usize::MAX);
-        self.lattices.focus(x, z, slots);
         self.column = [x, z];
         self.noises.clear();
         self.biomes_ready = 0;
@@ -858,7 +851,7 @@ impl World for Surface<'_> {
     }
 
     fn mode(&self) -> Mode<'_> {
-        Mode::Chunk(&*self.lattices)
+        Mode::Chunk(self.lattices)
     }
 
     fn memo(&self) -> &Memo {
@@ -912,7 +905,7 @@ impl World for Surface<'_> {
             x: self.column[0],
             z: self.column[1],
         };
-        pass.eval(id, &mut values, &column::ALL, &mut self.buffers);
+        pass.eval(id, &mut values, &mut self.buffers);
         let v = values[i];
         self.values.push((id, values));
         v

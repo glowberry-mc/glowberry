@@ -143,39 +143,84 @@ pub struct AquiferFunctions {
 
     /// What the block holds, and whether it needs a fluid update after generation.
     pub fn substance(&mut self, p: [i32; 3], density: f32) -> (Substance, bool) {
-        if density > 0.0 {
-            return (Substance::Solid, false);
-        }
         let [x, y, z] = p;
-        if y < LAVA_LEVEL.min(self.sea_level) {
+        if let Some(substance) = self.without_centres(y, density) {
+            return (substance, false);
         }
         let base = [
             (x - SHIFT_XZ).div_euclid(CELL_XZ),
             (y + SHIFT_Y).div_euclid(CELL_Y) - 1,
             (z - SHIFT_XZ).div_euclid(CELL_XZ),
         ];
-        // Where all twelve centres hold the same fluid, every wall between
-        // them has no pressure, so the nearest's fluid is the answer
-        // without measuring which is nearest.
-        if let Some(fluid) = self.uniform(base) {
-            return (fluid.at(y), false);
+        let origin = self.index(base);
+        match self.uniform(base, origin) {
+            Some(fluid) => (fluid.at(y), false),
+            None => self.between_centres(p, density, origin),
         }
+    }
+
+    /// As [`Self::substance`] for one column. The fill pass's aquifer cells
+    /// change only once per vertical slab, so look them up once per slab.
+    pub fn column(&mut self, x: i32, z: i32) -> impl FnMut(i32, f32) -> (Substance, bool) + '_ {
+        let gx = (x - SHIFT_XZ).div_euclid(CELL_XZ);
+        let gz = (z - SHIFT_XZ).div_euclid(CELL_XZ);
+        let mut slab = MIN_Y..MIN_Y;
+        let mut origin = 0;
+        let mut uniform = None;
+        move |y, density| {
+            if let Some(substance) = self.without_centres(y, density) {
+                return (substance, false);
+            }
+            if !slab.contains(&y) {
+                let gy = (y + SHIFT_Y).div_euclid(CELL_Y);
+                let bottom = gy * CELL_Y - SHIFT_Y;
+                slab = bottom..bottom + CELL_Y;
+                let base = [gx, gy - 1, gz];
+                origin = self.index(base);
+                uniform = self.uniform(base, origin);
+            }
+            match uniform {
+                Some(fluid) => (fluid.at(y), false),
+                None => self.between_centres([x, y, z], density, origin),
+            }
+        }
+    }
+
+    #[inline]
+    fn without_centres(&self, y: i32, density: f32) -> Option<Substance> {
+        if density > 0.0 {
+            Some(Substance::Solid)
+        } else if y < LAVA_LEVEL.min(self.sea_level) {
+        } else {
+            None
+        }
+    }
+
+    fn between_centres(&mut self, p: [i32; 3], density: f32, origin: usize) -> (Substance, bool) {
+        let [x, y, z] = p;
         // The four nearest of the twelve centres around the block. On a
         // tie the later cell, in x then y then z order, counts as nearer.
-        let mut nearest = [(i64::MAX, 0usize); 4];
-        for gx in base[0]..base[0] + 2 {
-            for gy in base[1]..base[1] + 3 {
-                for gz in base[2]..base[2] + 2 {
-                    let index = self.index([gx, gy, gz]);
-                    let c = self.centre(index, [gx, gy, gz]);
-                    let d = [c[0] - x, c[1] - y, c[2] - z]
-                        .map(|v| i64::from(v) * i64::from(v))
-                        .iter()
-                        .sum::<i64>();
-                    let at = nearest.iter().position(|&(n, _)| d <= n);
-                    if let Some(at) = at {
-                        nearest.copy_within(at..3, at + 1);
-                        nearest[at] = (d, index);
+        let stride_z = self.size[0];
+        let stride_y = stride_z * self.size[1];
+        let mut nearest = [(i32::MAX, 0); 4];
+        for dx in 0..2 {
+            for dy in 0..3 {
+                for dz in 0..2 {
+                    let index = origin + dx + dy * stride_y + dz * stride_z;
+                    // The uniform check has already found these centres.
+                    let ([cx, cy, cz], _) = self.cells[index].unwrap();
+                    let (dx, dy, dz) = (cx - x, cy - y, cz - z);
+                    let distance = dx * dx + dy * dy + dz * dz;
+                    let candidate = (distance, index);
+                    let [n0, n1, n2, _] = nearest;
+                    if distance <= n0.0 {
+                        nearest = [candidate, n0, n1, n2];
+                    } else if distance <= n1.0 {
+                        nearest = [n0, candidate, n1, n2];
+                    } else if distance <= n2.0 {
+                        nearest = [n0, n1, candidate, n2];
+                    } else if distance <= nearest[3].0 {
+                        nearest[3] = candidate;
                     }
                 }
             }
@@ -185,41 +230,39 @@ pub struct AquiferFunctions {
         let similar12 = similarity(d1, d2);
         // An open block near the edge between two different aquifers
         // needs a fluid update once the surrounding terrain is ready.
-        const UPDATE_DISTANCE: i64 = 44;
+        const UPDATE_DISTANCE: i32 = 44;
         if similar12 <= 0.0 {
             let update = d2 - d1 <= UPDATE_DISTANCE && first != self.fluid(c2);
             return (first.at(y), update);
         }
-        let update = {
-            let mut barrier = None;
-            let density = f64::from(density);
-            let second = self.fluid(c2);
-            let mut walled = |this: &mut Self, a: Fluid, b: Fluid, weight: f64| {
-                let pressure = this.pressure(p, &mut barrier, a, b);
-                density + weight * pressure > 0.0
-            };
-            if walled(self, first, second, similar12) {
-                return (Substance::Solid, false);
-            }
-            let third = self.fluid(c3);
-            let similar13 = similarity(d1, d3);
-            if similar13 > 0.0 && walled(self, first, third, similar12 * similar13) {
-                return (Substance::Solid, false);
-            }
-            let similar23 = similarity(d2, d3);
-            if similar23 > 0.0 && walled(self, second, third, similar12 * similar23) {
-                return (Substance::Solid, false);
-            }
-            first != second
-                || (d3 - d2 <= UPDATE_DISTANCE && second != third)
-                || (d4 - d1 <= UPDATE_DISTANCE && first != self.fluid(c4))
+        let mut barrier = None;
+        let density = f64::from(density);
+        let second = self.fluid(c2);
+        let mut walled = |this: &mut Self, a: Fluid, b: Fluid, weight: f64| {
+            let pressure = this.pressure(p, &mut barrier, a, b);
+            density + weight * pressure > 0.0
         };
+        if walled(self, first, second, similar12) {
+            return (Substance::Solid, false);
+        }
+        let third = self.fluid(c3);
+        let similar13 = similarity(d1, d3);
+        if similar13 > 0.0 && walled(self, first, third, similar12 * similar13) {
+            return (Substance::Solid, false);
+        }
+        let similar23 = similarity(d2, d3);
+        if similar23 > 0.0 && walled(self, second, third, similar12 * similar23) {
+            return (Substance::Solid, false);
+        }
+        let update = first != second
+            || (d3 - d2 <= UPDATE_DISTANCE && second != third)
+            || (d4 - d1 <= UPDATE_DISTANCE && first != self.fluid(c4));
         (first.at(y), update)
     }
 
-    /// The fluid all twelve cells from `base` hold, if they agree.
-    fn uniform(&mut self, base: [i32; 3]) -> Option<Fluid> {
-        let index = self.index(base);
+    /// The fluid all twelve cells from `base` hold, if they agree. With no
+    /// wall pressure, there is then no need to find the nearest centre.
+    fn uniform(&mut self, base: [i32; 3], index: usize) -> Option<Fluid> {
         if let Some(known) = self.uniform[index] {
             return known;
         }
@@ -390,7 +433,7 @@ pub struct AquiferFunctions {
 
 /// How close to equidistant two squared distances are: 1 when equal, 0 or
 /// below once they differ by 25 or more.
-fn similarity(nearer: i64, further: i64) -> f64 {
+fn similarity(nearer: i32, further: i32) -> f64 {
     1.0 - (further - nearer) as f64 / 25.0
 }
 
