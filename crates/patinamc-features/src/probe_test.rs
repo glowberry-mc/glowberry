@@ -321,6 +321,143 @@ fn small_mushrooms_check_brightness_unless_the_ground_overrides_it() {
     }
 }
 
+/// The blocks named `block` that a registered feature leaves on `terrain`,
+/// placed at `origin` with the probe's seeding, in order of position.
+fn placed_blocks(
+    terrain: &str,
+    feature: &str,
+    seed: i64,
+    origin: [i32; 3],
+    block: &str,
+) -> Vec<([i32; 3], BlockState)> {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    let feature = Feature::parse(&serde_json::json!(feature), &registries);
+    let mut level = Layered::new(terrain, "minecraft:forest");
+    let mut random = FeatureRandom::new(seed);
+    feature.place(&mut level, &mut random, origin, &|_, _| false);
+    let mut found: Vec<_> = level
+        .changed
+        .iter()
+        .filter(|(_, state)| state.block().name() == block)
+        .map(|(pos, state)| (*pos, *state))
+        .collect();
+    found.sort_by_key(|(pos, _)| *pos);
+    found
+}
+
+const FOREST_FLOOR: &str = "bedrock,stone*124,dirt*3,grass_block";
+
+/// Vanilla's fallen poplar for seed 2 lies along x from 90 to 93. Its logs
+/// try north then south without drawing a starting side, and the log at 92
+/// loses its south side to the mushroom beside it.
+#[test]
+fn fallen_logs_grow_shelf_mushrooms_across_their_axis() {
+    let shelves = placed_blocks(
+        FOREST_FLOOR,
+        "minecraft:fallen_poplar_tree",
+        2,
+        [88, 65, 4001],
+        "minecraft:shelf_mushroom",
+    );
+    let vanilla = [
+        ([90, 65, 4000], "0", "north"),
+        ([91, 65, 4002], "0", "south"),
+        ([93, 65, 4000], "1", "north"),
+    ];
+    let shelves: Vec<_> = shelves
+        .iter()
+        .map(|(pos, state)| {
+            (
+                *pos,
+                state.get_str("age").unwrap(),
+                state.get_str("facing").unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(shelves, vanilla);
+}
+
+/// The same tree with water two blocks either side of where it falls:
+/// vanilla places no shelf mushroom, since every spot has water beside it.
+#[test]
+fn shelf_mushrooms_avoid_water() {
+    let pond = format!("{FOREST_FLOOR},water");
+    let terrain = format!(
+        "{FOREST_FLOOR} / 2..12 2..12 : {pond} / -12..-2 2..12 : {pond} \
+         / 2..12 -12..-2 : {pond} / -12..-2 -12..-2 : {pond}"
+    );
+    for seed in 1..=6 {
+        let shelves = placed_blocks(
+            &terrain,
+            "minecraft:fallen_poplar_tree",
+            seed,
+            [0, 65, 0],
+            "minecraft:shelf_mushroom",
+        );
+        assert!(shelves.is_empty(), "seed {seed}: {shelves:?}");
+    }
+    let dry = placed_blocks(
+        FOREST_FLOOR,
+        "minecraft:fallen_poplar_tree",
+        2,
+        [0, 65, 0],
+        "minecraft:shelf_mushroom",
+    );
+    assert_eq!(dry.len(), 3);
+}
+
+/// Stone ores replace one another, so the ore placed last owns the overlap.
+/// Vanilla does the same, which is why andesite, diorite and granite swap
+/// with the order neighbouring chunks are decorated in.
+#[test]
+fn a_later_stone_ore_replaces_an_earlier_one() {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    // Each vein keeps its own seed, so it has the same shape alone and after
+    // the other.
+    let place = |veins: &[(&str, i64)]| {
+        let mut level = Layered::new("bedrock,deepslate*60,stone*140", "minecraft:plains");
+        for &(name, seed) in veins {
+            let ore = Feature::parse(&serde_json::json!(name), &registries);
+            let mut random = FeatureRandom::new(seed);
+            ore.place(&mut level, &mut random, [0, 20, 0], &|_, _| false);
+        }
+        level.changed
+    };
+    let granite = place(&[("minecraft:ore_granite", 1)]);
+    let andesite = place(&[("minecraft:ore_andesite", 2)]);
+    let both = place(&[("minecraft:ore_granite", 1), ("minecraft:ore_andesite", 2)]);
+    assert!(andesite.keys().any(|pos| granite.contains_key(pos)));
+    assert!(granite.keys().any(|pos| !andesite.contains_key(pos)));
+    for (pos, state) in &both {
+        let wanted = if andesite.contains_key(pos) {
+            "minecraft:andesite"
+        } else {
+            "minecraft:granite"
+        };
+        assert_eq!(state.block().name(), wanted, "{pos:?}");
+    }
+    assert_eq!(
+        both.len(),
+        granite.len()
+            + andesite
+                .keys()
+                .filter(|pos| !granite.contains_key(*pos))
+                .count()
+    );
+}
+
 #[test]
 fn trees_place_trunks_on_clear_ground() {
     let data = data::worldgen();

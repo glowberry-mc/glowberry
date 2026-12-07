@@ -1,0 +1,1 @@
+bedrock,stone*124,dirt*3,grass_block / 1..1 1..1 : bedrock,stone*124,dirt*3,grass_block,water / -1..-1 1..1 : bedrock,stone*124,dirt*3,grass_block,water / 1..1 -1..-1 : bedrock,stone*124,dirt*3,grass_block,water / -1..-1 -1..-1 : bedrock,stone*124,dirt*3,grass_block,water | 1..40 | 0 65 0 | minecraft:forest | {"feature":"minecraft:orange_poplar","placement":[]}

@@ -192,9 +192,34 @@ impl ExtraDecorator {
                 if random.next_f32() >= *chance {
                     return;
                 }
-                let first = random.below(4) as usize;
                 let mut logs: Vec<_> = growth.logs.iter().collect();
                 logs.sort_by_key(|pos| pos[1]);
+                if growth.fallen {
+                    // A fallen tree's logs each try the two sides across
+                    // their axis, wherever they lie relative to the stump.
+                    for log in logs {
+                        let sides = match growth.get(log).get_str("axis") {
+                            Some("x") => [Direction::North, Direction::South],
+                            _ => [Direction::East, Direction::West],
+                        };
+                        for side in sides {
+                            if random.next_f32() >= 0.25 {
+                                continue;
+                            }
+                            let at = offset(log, side, 1);
+                            let crowded = [at, log].into_iter().any(|centre| {
+                                Direction::HORIZONTAL
+                                    .into_iter()
+                                    .any(|face| is_shelf(growth, offset(centre, face, 1)))
+                            });
+                            if shelf_has_room(growth, at) && !crowded {
+                                place_shelf(growth, random, at, side);
+                            }
+                        }
+                    }
+                    return;
+                }
+                let first = random.below(4) as usize;
                 for log in logs
                     .into_iter()
                     .filter(|pos| (0..4).contains(&(pos[1] - origin[1])))
@@ -207,29 +232,12 @@ impl ExtraDecorator {
                             continue;
                         }
                         let at = offset(log, side, 1);
-                        let shelf = SHELF_MUSHROOM.block();
-                        if !growth.get(at).data().is_air()
-                            || [
-                                Direction::East,
-                                Direction::West,
-                                Direction::North,
-                                Direction::South,
-                                Direction::Down,
-                            ]
-                            .into_iter()
-                            .any(|face| growth.get(offset(at, face, 1)).block() == shelf)
+                        if !shelf_has_room(growth, at)
+                            || is_shelf(growth, offset(at, Direction::Down, 1))
                         {
                             continue;
                         }
-                        let age = if random.below(2) == 0 { "0" } else { "1" };
-                        growth.set(
-                            at,
-                            SHELF_MUSHROOM
-                                .with_str("age", age)
-                                .unwrap()
-                                .with_str("facing", side.name())
-                                .unwrap(),
-                        );
+                        place_shelf(growth, random, at, side);
                         break;
                     }
                 }
@@ -290,6 +298,34 @@ impl ExtraDecorator {
             }
         }
     }
+}
+
+/// Whether a shelf mushroom may go here: in air, with no water level with
+/// it on any side.
+    growth.get(at).data().is_air()
+        && !Direction::HORIZONTAL
+            .into_iter()
+            .any(|face| is_water(growth.get(offset(at, face, 1))))
+}
+
+    growth.get(at).block() == SHELF_MUSHROOM.block()
+}
+
+/// Puts a shelf mushroom of either age on the `side` of its log.
+fn place_shelf(
+    random: &mut FeatureRandom,
+    at: [i32; 3],
+    side: Direction,
+) {
+    let age = if random.below(2) == 0 { "0" } else { "1" };
+    growth.set(
+        at,
+        SHELF_MUSHROOM
+            .with_str("age", age)
+            .unwrap()
+            .with_str("facing", side.name())
+            .unwrap(),
+    );
 }
 
 fn podzol_circle(

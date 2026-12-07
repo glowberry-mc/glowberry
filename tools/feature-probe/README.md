@@ -32,7 +32,8 @@ everywhere (`bedrock,stone*124,dirt*3,grass_block`, bottom up), one biome,
 and one random seeded per run. Boxes of other columns can follow the terrain,
 each as ` / x1..x2 z1..z2 : layers`, and a later box wins where two overlap:
 `bedrock,stone*61,water*2 / 4..9 -3..3 : bedrock,stone*70` is a sea with a
-block of land in it. A placed feature is an id or inline JSON, so
+block of land in it. Layers are split on commas, so a layer can't be a block
+state with more than one property. A placed feature is an id or inline JSON, so
 a `sequence` can put blocks in the way first. The experiments the tests
 replay are `places/*.txt`, one per line:
 `terrain | first..last seed | x y z | biome | placed feature`.
@@ -123,9 +124,73 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   brightness 12 and fail at 13. Podzol and mycelium pass at 15. In a real
   seed 4 world, a probe replaced the freeze feature with sequences that
   wrote a marker only if a mushroom placed successfully. Grass failed
-  both in the open and under a stone roof, while podzol succeeded. The
-  generator uses full raw brightness during decoration, before the light
-  stage has populated the chunk's sky light.
+  both in the open and under a stone roof, while podzol succeeded. A chunk
+  reads full raw brightness during decoration as long as no chunk near it
+  has been lit, and PatinaMC always decorates that way.
+- **Mushrooms on dark ground.** Vanilla still leaves a few small mushrooms
+  on plain grass, and PatinaMC leaves none: on seed 42, radius 16, vanilla
+  had 11 brown mushrooms on grass and PatinaMC 0. They come from the
+  ordinary `brown_mushroom_normal` and `red_mushroom_normal` patches, not
+  from fallen trees. Vanilla's light engine spreads sky light out of lit
+  chunks into their unlit neighbours, and a chunk that decorates late
+  seems to read those half-filled layers instead of full brightness. A
+  decorated but unlit chunk saved beside a lit one holds sky light falling
+  from 13 to 0 across its width. With nearly every column tried (a data
+  pack with the red patch's rarity filter removed and 1,536 tries a chunk
+  on `OCEAN_FLOOR`), on seed 42 with chunks 0,-8 to 7,-1 forceloaded:
+  - The 64 forceloaded chunks kept 67 mushrooms and the ring around them
+    63. Nearly all are within three blocks of a chunk's east or south edge
+    and sit where the finished world's sky light is 12 or less.
+  - The 44 chunks of the next ring out kept 3,012, from none to all 256
+    columns of a chunk, mostly under open sky.
+
+  Which chunks decorate late depends on the order tickets are served, so
+  two vanilla runs of one seed disagree (3 mushrooms and 1, in different
+  places, on seed 42 with reversed forceload tiles). Matching this would
+  take vanilla's light engine state for unlit chunks and its chunk
+  scheduling, so it is left alone.
+- **Mushrooms on fallen logs.** `attached_to_logs` puts its block on a log
+  whatever the brightness, and vanilla keeps it: in a real seed 42 world
+  with fallen oaks made common and their mushroom chance set to 1, 81 of
+  121 logs kept one, 49 red and 32 brown. Where vanilla and PatinaMC grow
+  the same fallen tree its mushrooms match in colour and place, far from
+  the origin too (`places/fallen_far.txt`). In dark forests the count
+  still differs, because decoration order changes which fallen trees
+  grow. On seed 42 vanilla grew a fallen oak with two red mushrooms at
+  -117 70 5 in both runs of one forceload layout and in none of four
+  other layouts, and PatinaMC's own runs disagree with each other in the
+  same way.
+- **Shelf mushrooms.** On a fallen tree the decorator works differently
+  from a standing trunk (`places/shelf_x.txt`, `places/shelf_y.txt`):
+  - It draws no starting side. Each log tries the two sides across its
+    axis, north then south for a log along x, east then west otherwise
+    (the upright stump included), one float each, and a success doesn't
+    end the log's turn.
+  - Logs at any height take part, not only the four above the origin.
+  - A spot is refused when a shelf mushroom is beside it or beside its log
+    on any of the four sides. A standing trunk only looks under the spot.
+  - Both kinds refuse a spot with water beside it
+    (`places/shelf_w.txt` for a standing trunk). Lava, leaves, snow,
+    glass, cobwebs and short grass don't matter.
+- **Stone swaps.** Andesite, diorite and granite swapped against vanilla
+  are decoration order, not ore placement. Each of these ores replaces
+  the other two, so where blobs from two chunks overlap the chunk
+  decorated last wins. Three checks on seed 4, chunks -4,-116 to 3,-109,
+  with data packs from `datapack.py` and PatinaMC built against the same
+  data through `PATINAMC_DATA_DIR`:
+  - With only `ore_andesite_upper` and `ore_andesite_lower`, vanilla and
+    PatinaMC match on every block.
+  - With all six stone ores, every difference is one of the three stones
+    for another, never stone for a variant: 657 blocks between the two
+    servers, 242 between two identical vanilla runs, and 6,626 between
+    PatinaMC and itself in reverse order.
+  - With the blobs kept inside their chunks (size 24, a fixed offset of 8
+    in place of `in_square`, 30 per ore between y 20 and 30), the two
+    servers match on all 40,963 stone blocks, and PatinaMC matches itself
+    in reverse order.
+
+  `places/stone.txt` replays the overlap on the fake level: three or four
+  stone ores in a `sequence`, each a few blocks from the last.
 - **Fossils.** One draw turns the fossil, one picks it. Its box is
   centred on the origin and sits 15 to 24 blocks under the lowest
   `OCEAN_FLOOR_WG` height of its footprint, no lower than ten above the

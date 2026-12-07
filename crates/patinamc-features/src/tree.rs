@@ -191,6 +191,9 @@ struct Growth<'a, L> {
     lowest_leaf: Option<i32>,
     /// Whether the trunk is two by two, which widens what decorators cover.
     wide: bool,
+    /// Whether these are a fallen tree's logs, which shelf mushrooms treat
+    /// differently from a standing trunk.
+    fallen: bool,
     /// The box around everything placed, which the distance pass stays in.
     low: [i32; 3],
     high: [i32; 3],
@@ -205,6 +208,7 @@ struct Growth<'a, L> {
             track_leaves: false,
             lowest_leaf: None,
             wide: false,
+            fallen: false,
             low: origin,
             high: origin,
         }
@@ -1218,6 +1222,7 @@ impl Fallen {
         let [x, y, z] = origin;
         level.set_block(x, y, z, stump);
         let mut growth = Growth::new(level, origin);
+        growth.fallen = true;
         growth.logs.insert(origin);
         for decorator in &self.stump {
             decorator.place(&mut growth, random, origin);
@@ -1240,6 +1245,7 @@ impl Fallen {
         }
         let axis = if dx != 0 { "x" } else { "z" };
         let mut growth = Growth::new(level, origin);
+        growth.fallen = true;
         for i in 0..count {
             let pos = along(i, y);
             if let Some(state) = self.trunk.pick(growth.level, random, pos) {
