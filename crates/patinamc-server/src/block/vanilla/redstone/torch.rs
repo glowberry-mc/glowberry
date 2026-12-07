@@ -24,9 +24,9 @@ const RECOVERY: u32 = 160;
 pub static REDSTONE_TORCH: Behaviour = Behaviour {
     neighbour_changed,
     scheduled_tick: tick,
-    on_write: |level, pos, _, _| notify_around(level, pos),
+    on_write: |level, pos, state, _| notify_around(level, pos, state),
         if !moved {
-            notify_around(level, pos);
+            notify_around(level, pos, state);
         }
     },
     power: |_, _, state, towards| {
@@ -62,9 +62,9 @@ fn holder(state: BlockState) -> Direction {
 
 /// Everything a torch powers hears when it changes, including the
 /// neighbours of the block above, which it powers strongly.
-fn notify_around(level: &mut BlockWorld<'_>, pos: BlockPos) {
+fn notify_around(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     for direction in POWER_ORDER {
-        level.notify_neighbours(relative(pos, direction));
+        level.notify_neighbours(relative(pos, direction), state.block());
     }
 }
 

@@ -109,8 +109,8 @@ pub fn switch_strong_power(state: BlockState, towards: patinamc_data::property::
 /// A switch that changed tells its own neighbours and those of the block it
 /// is mounted on, which it powers strongly.
 pub fn notify_switch(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
-    level.notify_neighbours(pos);
-    level.notify_neighbours(relative(pos, holder_direction(state)));
+    level.notify_neighbours(pos, state.block());
+    level.notify_neighbours(relative(pos, holder_direction(state)), state.block());
 }
 
 pub fn switch_removed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, moved: bool) {

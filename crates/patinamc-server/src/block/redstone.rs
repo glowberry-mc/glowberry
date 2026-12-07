@@ -221,14 +221,15 @@ impl BlockWorld<'_> {
 /// Tells comparators reading the block at `pos` that what it holds changed:
 /// those beside it, and those one conductor away.
 pub fn notify_comparators(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    let source = level.block(pos).block();
     for side in SIDES {
         let at = relative(pos, side);
         let state = level.block(at);
         if state.block() == block::COMPARATOR.block() {
-            level.notify(at);
+            level.notify(at, source);
             let beyond = relative(at, side);
             if level.block(beyond).block() == block::COMPARATOR.block() {
-                level.notify(beyond);
+                level.notify(beyond, source);
             }
         }
     }

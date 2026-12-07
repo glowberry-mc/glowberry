@@ -20,7 +20,10 @@ impl super::Game {
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         moving.retain(|&pos| {
             // A second entry for a block that already moved this tick is stale.
-            if level.moving_block(pos).is_none_or(|block| block.ticked == now) {
+            if level
+                .moving_block(pos)
+                .is_none_or(|block| block.ticked == now)
+            {
                 return false;
             }
             advance_moving_block(&mut level, pos);
@@ -84,7 +87,8 @@ impl super::Game {
             .into_iter()
             .filter_map(|slot| self.entities.snapshot(slot))
             .filter_map(|entity| {
-                let place = |pos: [f64; 3]| format!("{} {} {}", pos[0], pos[1] - f64::from(base), pos[2]);
+                let place =
+                    |pos: [f64; 3]| format!("{} {} {}", pos[0], pos[1] - f64::from(base), pos[2]);
                 Some(match entity {
                     StoredEntity::Item(item) => format!(
                         "n item {} {}x{}",

@@ -69,7 +69,6 @@ mod entity_chunks;
 mod explosion;
 mod falling_blocks;
 mod food;
-mod tnt;
 mod furnaces;
 mod items;
 pub(crate) mod mobs;
@@ -83,6 +82,7 @@ mod recipes;
 mod redstone;
 mod stats;
 mod survival;
+mod tnt;
 
 pub type ConnId = u64;
 

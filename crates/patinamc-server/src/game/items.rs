@@ -157,7 +157,9 @@ impl Game {
                                 .into_iter()
                                 .collect()
                         }
-                        TNT => super::tnt::pairing(entities.tnt(slot)).into_iter().collect(),
+                        TNT => super::tnt::pairing(entities.tnt(slot))
+                            .into_iter()
+                            .collect(),
                         _ => super::mobs::pairing(entities.mob(slot)),
                     });
                     for packet in packets {

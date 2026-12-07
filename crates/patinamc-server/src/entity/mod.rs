@@ -8,13 +8,13 @@
 
 pub mod arrow;
 pub mod falling_block;
-pub mod tnt;
 pub mod item;
 pub mod mob;
 pub mod orb;
 pub mod physics;
 pub mod projectile;
 pub mod saved;
+pub mod tnt;
 
 use std::collections::HashMap;
 
@@ -24,12 +24,12 @@ use patinamc_protocol::item::ItemStack;
 use crate::{rng::Rng, world::chunk::ChunkPos};
 use arrow::Arrow;
 use falling_block::FallingBlock;
-use tnt::PrimedTnt;
 use item::DroppedItem;
 use mob::{Mob, MobRegistry};
 use orb::Orb;
 use physics::{BubbleSurfaces, Terrain};
 use saved::StoredEntity;
+use tnt::PrimedTnt;
 
 /// A 16 block cube of the world, packed for use as a key.
 type SectionKey = u64;

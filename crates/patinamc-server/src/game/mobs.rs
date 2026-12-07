@@ -24,11 +24,12 @@ use uuid::Uuid;
 use super::{Game, Player, items::position_sync, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, Entities, FALLING_BLOCKS, ITEMS, ORBS, Slot, TNT, falling_block, tnt,
+        ARROWS, Entities, FALLING_BLOCKS, ITEMS, ORBS, Slot, TNT, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target},
         physics, projectile,
         saved::{self, StoredEntity},
+        tnt,
     },
     loot,
     world::chunk::ChunkPos,
@@ -55,8 +56,7 @@ impl Game {
         (matches!(
             name,
             saved::ITEM | saved::ORB | falling_block::NAME | tnt::NAME
-        )
-            || projectile::TYPES.iter().any(|ty| ty.name == name)
+        ) || projectile::TYPES.iter().any(|ty| ty.name == name)
             || self.world.mob_registry().get(id).is_some())
         .then_some(name)
     }

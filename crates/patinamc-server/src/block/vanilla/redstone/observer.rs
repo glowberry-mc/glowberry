@@ -66,6 +66,6 @@ fn output(_: &BlockWorld<'_>, _: BlockPos, state: BlockState, towards: Direction
 fn notify_behind(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let facing = facing(state);
     let behind = relative(pos, facing.opposite());
-    level.notify(behind);
-    level.notify_neighbours_except(behind, facing);
+    level.notify(behind, state.block());
+    level.notify_neighbours_except(behind, facing, state.block());
 }

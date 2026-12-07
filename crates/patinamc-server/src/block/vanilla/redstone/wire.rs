@@ -32,7 +32,7 @@ pub static WIRE: Behaviour = Behaviour {
         }
         update_power(level, pos, state);
         for direction in [Direction::Down, Direction::Up] {
-            level.notify_neighbours(relative(pos, direction));
+            level.notify_neighbours(relative(pos, direction), state.block());
         }
         notify_neighbouring_wires(level, pos);
     },
@@ -40,7 +40,7 @@ pub static WIRE: Behaviour = Behaviour {
             return;
         }
         for direction in POWER_ORDER {
-            level.notify_neighbours(relative(pos, direction));
+            level.notify_neighbours(relative(pos, direction), state.block());
         }
         update_power(level, pos, state);
         notify_neighbouring_wires(level, pos);
@@ -111,7 +111,7 @@ fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
         level.set_block(pos, powered, flags::SEND);
     }
     for at in notify_order(pos) {
-        level.notify_neighbours(at);
+        level.notify_neighbours(at, state.block());
     }
 }
 
@@ -135,9 +135,10 @@ fn notify_around_wire(level: &mut BlockWorld<'_>, pos: BlockPos) {
     if !is_wire(level.block(pos)) {
         return;
     }
-    level.notify_neighbours(pos);
+    let wire = block::REDSTONE_WIRE.block();
+    level.notify_neighbours(pos, wire);
     for direction in POWER_ORDER {
-        level.notify_neighbours(relative(pos, direction));
+        level.notify_neighbours(relative(pos, direction), wire);
     }
 }
 

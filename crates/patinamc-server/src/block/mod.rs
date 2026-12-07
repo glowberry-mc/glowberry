@@ -20,10 +20,10 @@ pub(crate) use vanilla::gravity;
 pub use behaviour::{Behaviour, Interact, ItemPlacement, NeighbourChange, Rules};
 pub use interact::{Actor, UseResult, bounding_box, place_on_water, player_break, use_item_on};
 pub use level::{BlockWorld, Blocks, Changes, Effect, flags};
-pub(crate) use vanilla::redstone::advance_moving_block;
 pub use place::Placing;
 pub use shape::Support;
 pub(crate) use shape::{is_full_block, seals_face};
+pub(crate) use vanilla::redstone::advance_moving_block;
 
 use patinamc_data::property::{Axis, Direction};
 use patinamc_protocol::packets::block::BlockPos;

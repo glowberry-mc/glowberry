@@ -363,7 +363,9 @@ fn run(layouts: &str) -> String {
 fn entity_summary(line: &str) -> String {
     let fields: Vec<&str> = line.split(' ').collect();
     if fields[0] == "item" {
-        let name = fields[4].rsplit_once('x').map_or(fields[4], |(name, _)| name);
+        let name = fields[4]
+            .rsplit_once('x')
+            .map_or(fields[4], |(name, _)| name);
         return format!("item {name}");
     }
     if fields[0] == "tnt" {

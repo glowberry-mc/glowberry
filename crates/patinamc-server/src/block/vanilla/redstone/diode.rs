@@ -149,7 +149,7 @@ fn stays(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
     level.effects.push(Effect::Drops { pos, state });
     level.set_block(pos, block::AIR, flags::DEFAULT);
     for direction in POWER_ORDER {
-        level.notify_neighbours(relative(pos, direction));
+        level.notify_neighbours(relative(pos, direction), state.block());
     }
     false
 }
@@ -158,8 +158,8 @@ fn stays(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
 fn notify_front(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let back = facing(state);
     let front = relative(pos, back.opposite());
-    level.notify(front);
-    level.notify_neighbours_except(front, back);
+    level.notify(front, state.block());
+    level.notify_neighbours_except(front, back, state.block());
 }
 
 /// Power reaching the back of the diode. Wire counts even where it

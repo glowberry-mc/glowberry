@@ -49,11 +49,7 @@ impl Game {
         let mut entity = PrimedTnt::new(Uuid::new_v4().as_u128(), position, fuse);
         // A small hop in a random direction.
         let angle = self.rng.next_f64() * std::f64::consts::TAU;
-        entity.velocity = [
-            -angle.sin() * 0.02,
-            f64::from(0.2_f32),
-            -angle.cos() * 0.02,
-        ];
+        entity.velocity = [-angle.sin() * 0.02, f64::from(0.2_f32), -angle.cos() * 0.02];
         entity.id = self.next_entity_id;
         self.next_entity_id += 1;
         self.entities.add_tnt(entity);
@@ -131,10 +127,7 @@ pub(super) fn pairing(entity: &PrimedTnt) -> [Bytes; 2] {
     });
     let metadata = encode(&play::SetEntityData {
         entity_id: entity.id,
-        values: &[(
-            play::TNT_FUSE,
-            EntityData::VarInt(i32::from(entity.fuse)),
-        )],
+        values: &[(play::TNT_FUSE, EntityData::VarInt(i32::from(entity.fuse)))],
     });
     [add, metadata]
 }

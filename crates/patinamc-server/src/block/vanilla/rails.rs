@@ -2,7 +2,7 @@
 
 use patinamc_data::{
     BlockState, block,
-    property::{Axis, Direction},
+    property::{Axis, Direction, POWERED},
 };
 use patinamc_protocol::packets::block::BlockPos;
 
@@ -91,6 +91,7 @@ fn rail_shape(
     pos: BlockPos,
     state: BlockState,
     neighbours: [bool; 4],
+    powered: bool,
 ) -> BlockState {
     let [south, west, north, east] = neighbours;
     let mut shape = match (north || south, east || west) {
@@ -98,8 +99,19 @@ fn rail_shape(
         (false, true) => "east_west",
         _ => state.get_str("shape").unwrap(),
     };
-    // The last matching corner wins on an unpowered junction.
-    if state.block() == block::RAIL.block() {
+    // Power turns a junction the other way: the corners are tried in the
+    // opposite order.
+    if state.block() == block::RAIL.block() && powered {
+        if north && west {
+            shape = "north_west";
+        } else if north && east {
+            shape = "north_east";
+        } else if south && west {
+            shape = "south_west";
+        } else if south && east {
+            shape = "south_east";
+        }
+    } else if state.block() == block::RAIL.block() {
         if south && east {
             shape = "south_east";
         } else if south && west {
@@ -125,12 +137,27 @@ fn on_place(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, old: B
     if state.block() == old.block() {
         return;
     }
+    let shape = join(level, pos, state, false, flags::SEND);
+    if shape.block() != block::RAIL.block() {
+        // A straight rail then looks at its power.
+        level.notify(pos, shape.block());
+    }
+}
+
+/// Points the rail at its neighbours and them at it. Returns its new state.
+fn join(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+    powered: bool,
+    flags: u32,
+) -> BlockState {
     let candidates = HORIZONTAL.map(|face| {
         nearby_rail(level, relative(pos, face))
             .is_some_and(|(at, other)| accepts(level, at, other, face.opposite()))
     });
-    let shape = rail_shape(level, pos, state, candidates);
-    level.set_block(pos, shape, flags::SEND);
+    let shape = rail_shape(level, pos, state, candidates, powered);
+    level.set_block(pos, shape, flags);
     for end in ends(shape) {
         let Some((at, other)) = end_rail(level, pos, shape, end) else {
             continue;
@@ -139,8 +166,95 @@ fn on_place(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, old: B
         if accepts(level, at, other, face) {
             let mut links = links(level, at, other);
             links[face_index(face)] = true;
-            let new = rail_shape(level, at, other, links);
+            let new = rail_shape(level, at, other, links, false);
             level.set_block(at, new, flags::DEFAULT);
+        }
+    }
+    shape
+}
+
+fn carries_power(state: BlockState) -> bool {
+    state.block() == block::POWERED_RAIL.block() || state.block() == block::ACTIVATOR_RAIL.block()
+}
+
+/// Whether a lit rail of the same kind passes power to this one from
+/// further along the track, `forward` or back. Power runs through eight
+/// rails from the one that is powered directly.
+fn fed_along(
+    level: &BlockWorld<'_>,
+    mut pos: BlockPos,
+    mut state: BlockState,
+    forward: bool,
+) -> bool {
+    use Direction::{East, North, South, West};
+    let kind = state.block();
+    for _ in 0..8 {
+        let along_x = ends(state) == [East, West];
+        let step = match (along_x, forward) {
+            (false, true) => South,
+            (false, false) => North,
+            (true, true) => West,
+            (true, false) => East,
+        };
+        // Stepping up a slope finds the next rail one block higher.
+        let climbs = rise(state) == Some(step);
+        let mut next = relative(pos, step);
+        if climbs {
+            next = relative(next, Direction::Up);
+        }
+        let lit = |at: BlockPos| {
+            let found = level.block(at);
+            (found.block() == kind
+                && (ends(found) == [East, West]) == along_x
+                && found.get(POWERED) == Some(true))
+            .then_some((at, found))
+        };
+        let Some((at, found)) = lit(next).or_else(|| {
+            (!climbs)
+                .then(|| lit(relative(next, Direction::Down)))
+                .flatten()
+        }) else {
+            return false;
+        };
+        if level.is_powered(at) {
+            return true;
+        }
+        (pos, state) = (at, found);
+    }
+    false
+}
+
+/// Powered and activator rails light when powered or fed along the track.
+fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    let powered = level.is_powered(pos)
+        || fed_along(level, pos, state, true)
+        || fed_along(level, pos, state, false);
+    if state.get(POWERED) == Some(powered) {
+        return;
+    }
+    let Some(lit) = state.with(POWERED, powered) else {
+        return;
+    };
+    level.set_block(pos, lit, flags::DEFAULT);
+    level.notify_neighbours(relative(pos, Direction::Down), state.block());
+    if rise(state).is_some() {
+        level.notify_neighbours(relative(pos, Direction::Up), state.block());
+    }
+}
+
+/// A plain rail where three tracks meet turns with power.
+fn switch(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+    let rails = HORIZONTAL
+        .into_iter()
+        .filter(|&face| nearby_rail(level, relative(pos, face)).is_some())
+        .count();
+        let powered = level.is_powered(pos);
+        let candidates = HORIZONTAL.map(|face| {
+            nearby_rail(level, relative(pos, face))
+                .is_some_and(|(at, other)| accepts(level, at, other, face.opposite()))
+        });
+        if rail_shape(level, pos, state, candidates, powered) != state {
+            join(level, pos, state, powered, flags::DEFAULT);
         }
     }
 }
@@ -170,6 +284,10 @@ pub static RAIL: Behaviour = Behaviour {
             })
         {
             level.remove_unsupported(pos);
+        } else if carries_power(state) {
+            update_power(level, pos, state);
+        } else if state.block() == block::RAIL.block() {
+            switch(level, pos, state);
         }
     },
     schedule_neighbour_ticks: super::plants::schedule_water,

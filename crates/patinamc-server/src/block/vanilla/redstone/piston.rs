@@ -57,7 +57,7 @@ pub static PISTON_HEAD: Behaviour = Behaviour {
     // The base is the part that reads power.
     neighbour_changed: |level, pos, state| {
         if head_has_base(level, pos, state) {
-            level.notify(relative(pos, facing(state).opposite()));
+            level.notify(relative(pos, facing(state).opposite()), level.source());
         }
     },
         let base = relative(pos, facing(state).opposite());
@@ -218,7 +218,7 @@ fn block_event(
             ticked: 0,
         },
     );
-    level.notify_neighbours(pos);
+    level.notify_neighbours(pos, carrier.block());
     level.reshape_around(pos, carrier, flags::SEND);
     let mut pulls = false;
     if sticky {
@@ -490,8 +490,8 @@ impl Structure {
         // vanilla's hash map.
         self.vacated.clear();
         for (&pos, &state) in self.push.iter().zip(&self.states) {
-            let filled = (extending && pos == head)
-                || self.push.contains(&relative(pos, motion.opposite()));
+            let filled =
+                (extending && pos == head) || self.push.contains(&relative(pos, motion.opposite()));
             if !filled {
                 self.vacated.push((pos, state));
             }
@@ -551,13 +551,13 @@ impl Structure {
         }
         for (&pos, &state) in self.destroy.iter().rev().zip(&self.broken) {
             (level.behaviour(state).reshape_diagonals)(level, pos, state, flags::SEND, 511);
-            level.notify_neighbours(pos);
+            level.notify_neighbours(pos, state.block());
         }
-        for &pos in self.push.iter().rev() {
-            level.notify_neighbours(pos);
+        for (&pos, &state) in self.push.iter().zip(&self.states).rev() {
+            level.notify_neighbours(pos, state.block());
         }
         if extending {
-            level.notify_neighbours(head);
+            level.notify_neighbours(head, block::PISTON_HEAD.block());
         }
     }
 }
@@ -634,7 +634,7 @@ pub fn advance(level: &mut BlockWorld<'_>, pos: BlockPos) {
             _ => settled,
         };
         level.set_block(pos, settled, flags::DEFAULT | flags::MOVED);
-        level.notify(pos);
+        level.notify(pos, settled.block());
     }
 }
 
@@ -656,5 +656,5 @@ fn arrive_now(level: &mut BlockWorld<'_>, pos: BlockPos) {
         settle(level, pos, moving.state)
     };
     level.set_block(pos, state, flags::DEFAULT);
-    level.notify(pos);
+    level.notify(pos, state.block());
 }

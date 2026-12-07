@@ -10,11 +10,11 @@ use patinamc_protocol::item::ItemStack;
 use super::{
     arrow::{self, Arrow, Pickup},
     falling_block::{self, FallingBlock},
-    tnt::{self, PrimedTnt},
     item::{DroppedItem, SyncState},
     mob::{Mob, MobRegistry, RegisteredMob},
     orb::Orb,
     projectile,
+    tnt::{self, PrimedTnt},
 };
 
 pub(crate) const ITEM: &str = "minecraft:item";

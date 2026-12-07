@@ -57,9 +57,10 @@ enum Update {
         pos: BlockPos,
         skip: Option<Direction>,
         next: u8,
+        source: BlockId,
     },
     /// `pos` alone hears that a neighbour changed.
-    Neighbour { pos: BlockPos },
+    Neighbour { pos: BlockPos, source: BlockId },
     /// `pos` hears that its neighbour towards `direction` became `neighbour`.
     Shape {
         pos: BlockPos,
@@ -209,6 +210,7 @@ pub struct BlockWorld<'a> {
     pub rules: &'a Rules,
     changes: &'a mut Changes,
     generating: bool,
+    source: BlockId,
     pub effects: Vec<Effect>,
 }
 
@@ -219,6 +221,7 @@ impl<'a> BlockWorld<'a> {
             rules,
             changes,
             generating: false,
+            source: BlockId(0),
             effects: Vec::new(),
         }
     }
@@ -310,7 +313,7 @@ impl<'a> BlockWorld<'a> {
             return true;
         }
         if flags & flags::NOTIFY != 0 {
-            self.notify_neighbours(pos);
+            self.notify_neighbours(pos, old.block());
             if state.block().data().has_analog_output() {
                 redstone::notify_comparators(self, pos);
             }
@@ -338,29 +341,39 @@ impl<'a> BlockWorld<'a> {
         true
     }
 
-    /// Tells the six neighbours of `pos` that it changed, in vanilla's order.
-    pub fn notify_neighbours(&mut self, pos: BlockPos) {
+    /// Tells the six neighbours of `pos` that it changed, in vanilla's
+    /// order. `source` is the block that says so: the one that was there,
+    /// or the one whose power changed.
+    pub fn notify_neighbours(&mut self, pos: BlockPos, source: BlockId) {
         self.queue(Update::Neighbours {
             pos,
             skip: None,
             next: 0,
+            source,
         });
+    }
+
+    /// The block behind the neighbour update being handled. Rails and doors
+    /// only answer to some.
+    pub fn source(&self) -> BlockId {
+        self.source
     }
 
     /// Tells the neighbours of `pos` that it changed, all but the one
     /// towards `skip`.
-    pub fn notify_neighbours_except(&mut self, pos: BlockPos, skip: Direction) {
+    pub fn notify_neighbours_except(&mut self, pos: BlockPos, skip: Direction, source: BlockId) {
         let first = u8::from(fluid::NOTIFY_ORDER[0] == skip);
         self.queue(Update::Neighbours {
             pos,
             skip: Some(skip),
             next: first,
+            source,
         });
     }
 
     /// Tells the block at `pos` alone that a neighbour changed.
-    pub fn notify(&mut self, pos: BlockPos) {
-        self.queue(Update::Neighbour { pos });
+    pub fn notify(&mut self, pos: BlockPos, source: BlockId) {
+        self.queue(Update::Neighbour { pos, source });
     }
 
     /// Tells `pos` that its neighbour towards `direction` is now `neighbour`,
@@ -463,7 +476,12 @@ impl<'a> BlockWorld<'a> {
     fn step(&mut self) -> bool {
         let top = self.changes.updates.stack.len() - 1;
         match self.changes.updates.stack[top] {
-            Update::Neighbours { pos, skip, next } => {
+            Update::Neighbours {
+                pos,
+                skip,
+                next,
+                source,
+            } => {
                 let mut following = next + 1;
                 if fluid::NOTIFY_ORDER.get(usize::from(following)).copied() == skip
                     && skip.is_some()
@@ -476,16 +494,20 @@ impl<'a> BlockWorld<'a> {
                         pos,
                         skip,
                         next: following,
+                        source,
                     };
                 } else {
                     self.changes.updates.stack.pop();
                 }
-                self.neighbour_changed(relative(pos, fluid::NOTIFY_ORDER[usize::from(next)]));
+                self.neighbour_changed(
+                    relative(pos, fluid::NOTIFY_ORDER[usize::from(next)]),
+                    source,
+                );
                 more
             }
-            Update::Neighbour { pos } => {
+            Update::Neighbour { pos, source } => {
                 self.changes.updates.stack.pop();
-                self.neighbour_changed(pos);
+                self.neighbour_changed(pos, source);
                 false
             }
             Update::Shape {
@@ -502,7 +524,8 @@ impl<'a> BlockWorld<'a> {
         }
     }
 
-    fn neighbour_changed(&mut self, at: BlockPos) {
+    fn neighbour_changed(&mut self, at: BlockPos, source: BlockId) {
+        self.source = source;
         let state = self.block(at);
         // A solidifying block notifies lava further along the seam.
         if self.quench_lava(at, state, RIPPLE_BUDGET - 1) {
