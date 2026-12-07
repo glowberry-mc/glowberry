@@ -142,15 +142,16 @@ fn bundled_jars(archive: &mut zip::ZipArchive<fs::File>, work_dir: &Path) -> Res
 }
 
 /// The structure templates features and structures place, by folder: fossils
-/// for `patinamc-features`, the rest for `patinamc-structures`. The data
+/// and springs for `patinamc-features`, the rest for `patinamc-structures`. The data
 /// generator doesn't export templates, so they come straight from the
 /// server's jar, laid out as in a data pack.
 const TEMPLATES: &str = "data/minecraft/structure/";
-const TEMPLATE_FOLDERS: [&str; 5] = [
+const TEMPLATE_FOLDERS: [&str; 6] = [
     "fossil",
     "igloo",
     "ruined_portal",
     "shipwreck",
+    "spring",
     "underwater_ruin",
 ];
 

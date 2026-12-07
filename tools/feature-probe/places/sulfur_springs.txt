@@ -1,0 +1,6 @@
+# A non-square template rotates around the middle of its footprint.
+bedrock,stone*124,dirt*3,grass_block | 1..8 | -53 58 -76 | minecraft:sulfur_caves | {"feature":{"type":"minecraft:template","templates":[{"data":{"id":"minecraft:spring/sulfur_spring_small_1"},"weight":1}]},"placement":[]}
+bedrock,stone*115,water*19 | 1 | -53 58 -76 | minecraft:sulfur_caves | {"feature":{"type":"minecraft:template","templates":[{"data":{"id":"minecraft:spring/sulfur_spring_small_1"},"weight":1}]},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block | 1..8 | 12 60 11 | minecraft:sulfur_caves | {"feature":"minecraft:sulfur_spring","placement":[]}
+# A spring can grow above a cave, replacing stone in its root column.
+bedrock,stone*57,air*4,stone*63,dirt*3,grass_block | 1..6 | 0 -3 0 | minecraft:sulfur_caves | {"feature":"minecraft:rooted_sulfur_spring","placement":[]}

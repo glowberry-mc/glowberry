@@ -16,6 +16,7 @@ use crate::{
     random::FeatureRandom,
     spike::Spike,
     surface::Surface,
+    template::TemplateFeature,
     tree::{Fallen, Tree},
     underground::{Geode, MonsterRoom, SculkPatch, SculkVein},
 };
@@ -117,6 +118,7 @@ pub enum Feature {
     SculkPatch(SculkPatch),
     Geode(Box<Geode>),
     Fossil(Box<Fossil>),
+    Template(TemplateFeature),
     Iceberg(Iceberg),
     Spike(Box<Spike>),
     /// Kinds not done yet. They place nothing.
@@ -221,6 +223,10 @@ impl Feature {
             "minecraft:sculk_patch" => Self::SculkPatch(SculkPatch::parse(json)),
             "minecraft:geode" => Self::Geode(Box::new(Geode::parse(json, registries))),
             "minecraft:fossil" => Self::Fossil(Box::new(Fossil::parse(json, registries))),
+            "minecraft:template" => TemplateFeature::parse(json).map_or_else(
+                || Self::Unsupported("minecraft:template".into()),
+                Self::Template,
+            ),
             "minecraft:iceberg" => Self::Iceberg(Iceberg::parse(json)),
             "minecraft:spike" => Self::Spike(Box::new(Spike::parse(json))),
             other => Self::Unsupported(other.into()),
@@ -280,6 +286,7 @@ impl Feature {
             Self::SculkPatch(patch) => patch.place(level, random, pos),
             Self::Geode(geode) => geode.place(level, random, pos),
             Self::Fossil(fossil) => fossil.place(level, random, pos),
+            Self::Template(template) => template.place(level, random, pos),
             Self::Iceberg(iceberg) => iceberg.place(level, random, pos),
             Self::Spike(spike) => spike.place(level, random, pos),
             Self::Unsupported(_) => false,

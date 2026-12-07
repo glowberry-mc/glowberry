@@ -86,23 +86,26 @@ fn main() {
     write_templates(&data_dir, &out_dir.join("templates.rs"));
 }
 
-/// Emits the fossil templates `cargo xtask datagen` took from the server
+/// Emits the fossil and spring templates `cargo xtask datagen` took from the server
 /// jar as static rodata: each one's size, then each block's position and
 /// state id in the file's order. The other templates there belong to
 /// `patinamc-structures`.
 fn write_templates(data_dir: &Path, out_path: &Path) {
-    let dir = data_dir.join("data/minecraft/structure/fossil");
-    println!("cargo:rerun-if-changed={}", dir.display());
-    assert!(
-        dir.is_dir(),
-        "no structure templates at {}. Rerun `cargo xtask datagen`.",
-        dir.display()
-    );
+    let structure = data_dir.join("data/minecraft/structure");
     let blocks: Value =
         serde_json::from_str(&fs::read_to_string(data_dir.join("reports/blocks.json")).unwrap())
             .unwrap();
     let mut files = Vec::new();
-    collect_templates(&dir, "fossil/", &mut files);
+    for folder in ["fossil", "spring"] {
+        let dir = structure.join(folder);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        assert!(
+            dir.is_dir(),
+            "no structure templates at {}. Rerun `cargo xtask datagen`.",
+            dir.display()
+        );
+        collect_templates(&dir, &format!("{folder}/"), &mut files);
+    }
     let mut code = String::from("pub static TEMPLATES: &[(&str, Template)] = &[\n");
     for (id, path) in files {
         let (_, root) = read_gzip_file(&path, Limits::unlimited())

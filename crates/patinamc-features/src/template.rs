@@ -7,12 +7,13 @@
 //! traces: every block is processed in the file's order, then the survivors
 //! are set, then the fluid beside them is woken.
 
-use patinamc_data::{BlockId, BlockState};
+use patinamc_data::{BlockId, BlockState, block::SULFUR_SPIKE};
 use serde_json::Value;
 
 use crate::{
     block::{self, Blocks, Direction},
     random::FeatureRandom,
+    value::OVERWORLD,
 };
 
 /// A template's blocks in the order its file lists them. Space the file
@@ -24,6 +25,99 @@ pub struct Template {
 }
 
 include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+
+/// A weighted choice of prebuilt shapes, as used by sulphur springs.
+#[derive(Debug)]
+pub struct TemplateFeature {
+    choices: Box<[(&'static Template, i32)]>,
+    weight: i32,
+}
+
+impl TemplateFeature {
+    pub fn parse(json: &Value) -> Option<Self> {
+        if json.get("processors").is_some() {
+            return None;
+        }
+        let mut weight = 0;
+        let choices = json["templates"]
+            .as_array()
+            .expect("a list of templates")
+            .iter()
+            .map(|entry| {
+                weight += entry["weight"].as_i64().expect("a template weight") as i32;
+                let id = entry["data"]["id"].as_str().expect("a template id");
+                Some((Template::find(id)?, weight))
+            })
+            .collect::<Option<_>>()?;
+        Some(Self { choices, weight })
+    }
+
+    pub fn place(
+        &self,
+        random: &mut FeatureRandom,
+        [x, y, z]: [i32; 3],
+    ) -> bool {
+        let pick = random.below(self.weight);
+        let template = self.choices[self.choices.partition_point(|&(_, end)| end <= pick)].0;
+        let rotation = Rotation::ALL[random.below(4) as usize];
+        // Rotate about the middle of the footprint, keeping its bottom at y.
+        let [width, _, depth] = template.size.map(i32::from);
+        let [cx, cz] = rotation.turn(template.size, [width / 2, depth / 2]);
+        let position = |[dx, dy, dz]: [u8; 3]| {
+            let [rx, rz] = rotation.turn(template.size, [i32::from(dx), i32::from(dz)]);
+            [x + rx - cx, y + i32::from(dy), z + rz - cz]
+        };
+        random.below(1);
+        for &(local, state) in template.blocks {
+            let [x, y, z] = position(local);
+            if (OVERWORLD.min_y..=OVERWORLD.max_y).contains(&y) {
+                let mut state = rotation.state(state);
+                if state.get_str("waterlogged") == Some("false") {
+                    let old = level.block(x, y, z);
+                    if block::is_water(old) && old.data().fluid.is_source() {
+                        state = state.with_str("waterlogged", "true").unwrap();
+                    }
+                }
+                level.set_block(x, y, z, state);
+            }
+        }
+        for &(local, placed) in template.blocks {
+            let [x, y, z] = position(local);
+            let state = level.block(x, y, z);
+            if placed.block() == SULFUR_SPIKE.block() && state.block() == placed.block() {
+                // The templates use tips for every segment. Resolve the
+                // thickness where two of those tips meet in a column.
+                update_spike(level, [x, y, z], state);
+            }
+            let fluid = level.block(x, y, z).data().fluid;
+            if !fluid.is_empty() {
+                level.schedule_fluid_tick(x, y, z, fluid.kind());
+            }
+        }
+        true
+    }
+}
+
+    let facing = state.get_str("vertical_direction").unwrap();
+    let dy = if facing == "up" { 1 } else { -1 };
+    let ahead = level.block(x, y + dy, z);
+    if ahead.block() != state.block() || ahead.get_str("vertical_direction") != Some(facing) {
+        return;
+    }
+    let ahead = level.block(x, y + 2 * dy, z);
+    let thickness =
+        if ahead.block() == state.block() && ahead.get_str("vertical_direction") == Some(facing) {
+            let base = level.block(x, y - dy, z);
+            if base.block() == state.block() {
+                "middle"
+            } else {
+                "base"
+            }
+        } else {
+            "frustum"
+        };
+    level.set_block(x, y, z, state.with_str("thickness", thickness).unwrap());
+}
 
 /// Turns about the vertical axis, in the order vanilla picks among them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,11 +246,15 @@ impl Processor {
 }
 
 impl Template {
-    pub fn get(id: &str) -> &'static Self {
+    fn find(id: &str) -> Option<&'static Self> {
         TEMPLATES
             .iter()
             .find(|(name, _)| *name == id)
             .map(|(_, template)| template)
+    }
+
+    pub fn get(id: &str) -> &'static Self {
+        Self::find(id)
             .unwrap_or_else(|| panic!("no structure template {id}. Rerun `cargo xtask datagen`."))
     }
 
