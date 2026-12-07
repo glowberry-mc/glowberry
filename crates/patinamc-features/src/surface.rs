@@ -117,26 +117,23 @@ impl Surface {
                             continue;
                         }
                         // A provider can look at the block above the cell it replaces.
-                        let mut column_changed = false;
+                        let mut previous_written = false;
                         for yy in (y - half_height..=y + half_height).rev() {
                             let pos = [x + dx, yy, z + dz];
                             if target.test(level, pos)
                                 && let Some(state) = fill.pick(level, random, pos)
                             {
                                 level.set_block(pos[0], pos[1], pos[2], state);
-                                if !column_changed {
-                                    // Only the highest write can have unsupported blocks above it.
-                                    for above in yy + 1..=yy + 2 {
-                                        if level.block(pos[0], above, pos[2]).data().is_air() {
-                                            break;
-                                        }
-                                        level.mark_post_processing(pos[0], above, pos[2]);
-                                    }
+                                if !previous_written {
+                                    // A gap can leave unsupported blocks above the next run.
+                                    mark_above(level, pos);
                                 }
-                                column_changed = true;
+                                previous_written = true;
+                                placed = true;
+                            } else {
+                                previous_written = false;
                             }
                         }
-                        placed |= column_changed;
                     }
                 }
                 placed
@@ -208,6 +205,14 @@ impl Surface {
                 true
             }
         }
+    }
+}
+
+    for above in y + 1..=y + 2 {
+        if level.block(x, above, z).data().is_air() {
+            break;
+        }
+        level.mark_post_processing(x, above, z);
     }
 }
 

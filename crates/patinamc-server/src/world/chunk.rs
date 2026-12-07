@@ -1,7 +1,10 @@
 //! A 16 block wide column of sections, plus its heightmaps and light.
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::{BlockState, block, packets::play::clientbound};
+use patinamc_data::{
+    BlockState, block,
+    packets::play::clientbound,
+};
 use patinamc_protocol::{
     Clientbound, WriteExt, packets::block::BlockPos, packets::play::LightData,
 };
@@ -196,6 +199,14 @@ impl Chunk {
                     }
                     kind if kind == block::SHORT_GRASS.block() => {
                         !crate::block::has(rules.vanilla.supports_vegetation, below)
+                    }
+                    kind if kind == block::TALL_GRASS.block() => {
+                            below.block() != kind
+                        } else {
+                            let above = self.block(x, y + 1, z);
+                            !crate::block::has(rules.vanilla.supports_vegetation, below)
+                                || above.block() != kind
+                        }
                     }
                     _ => false,
                 };
@@ -459,6 +470,34 @@ mod tests {
         // Both cases occur in vanilla seed 4. Only the ice patch queues a refresh.
         assert_eq!(chunk.block(0, 65, 0), block::AIR);
         assert_eq!(chunk.block(1, 65, 0), block::SNOW);
+    }
+
+    #[test]
+    fn disk_shape_refresh_removes_both_halves_of_grass_above_sand() {
+        let mut chunk = Chunk::empty();
+        chunk.freeze_worldgen_heightmaps();
+        let upper = block::TALL_GRASS
+            .unwrap();
+        for (x, ground) in [(0, block::SAND), (1, block::GRASS_BLOCK)] {
+            chunk.set_block(x, 62, 0, ground);
+            chunk.set_block(x, 63, 0, block::TALL_GRASS);
+            chunk.set_block(x, 64, 0, upper);
+            for y in [63, 64] {
+                let mark = LocalPos::from_block(BlockPos::new(x as i32, y, 0)).unwrap();
+                chunk
+                    .generation
+                    .as_mut()
+                    .unwrap()
+                    .post_processing
+                    .push(mark);
+            }
+        }
+        chunk.finish_generated_shapes(&crate::block::Rules::vanilla());
+        // Both marked halves above sand disappear in vanilla seed 7.
+        assert_eq!(chunk.block(0, 63, 0), block::AIR);
+        assert_eq!(chunk.block(0, 64, 0), block::AIR);
+        assert_eq!(chunk.block(1, 63, 0), block::TALL_GRASS);
+        assert_eq!(chunk.block(1, 64, 0), upper);
     }
 
     #[test]

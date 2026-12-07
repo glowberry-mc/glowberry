@@ -452,6 +452,44 @@ fn ice_patch_marks_only_two_blocks_above_each_columns_highest_write() {
     }
 }
 
+#[test]
+fn lava_lake_marks_blocks_above_the_cavity_and_lining() {
+    let mut level = Layered::new("bedrock,stone*125", "minecraft:plains");
+    assert!(configured_feature("minecraft:lake_lava").place(
+        &mut level,
+        &mut FeatureRandom::new(2),
+        [0, 55, 0],
+        &|_, _| true,
+    ));
+    assert_eq!(level.post_processing.len(), 789);
+    assert_eq!(
+        level
+            .post_processing
+            .iter()
+            .filter(|&&pos| pos == [-6, 57, -5])
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn sand_disk_marks_again_below_a_gap_in_its_writes() {
+    let terrain = "bedrock,stone*122,dirt,stone,dirt,stone*3";
+    let mut level = Layered::new(terrain, "minecraft:river");
+    assert!(configured_feature("minecraft:disk_sand").place(
+        &mut level,
+        &mut FeatureRandom::new(2),
+        [0, 60, 0],
+        &|_, _| true,
+    ));
+    let centre: Vec<_> = level
+        .post_processing
+        .iter()
+        .filter_map(|&[x, y, z]| (x == 0 && z == 0).then_some(y))
+        .collect();
+    assert_eq!(centre, [62, 63, 60, 61]);
+}
+
 /// Vanilla's fallen poplar for seed 2 lies along x from 90 to 93. Its logs
 /// try north then south without drawing a starting side, and the log at 92
 /// loses its south side to the mushroom beside it.

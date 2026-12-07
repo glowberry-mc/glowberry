@@ -1,6 +1,7 @@
 use patinamc_data::{BlockState, block::CAVE_AIR};
 use serde_json::Value;
 
+use super::mark_above;
 use crate::{
     provider::StateProvider, random::FeatureRandom, value::OVERWORLD,
 };
@@ -68,6 +69,7 @@ impl Lake {
                 level.set_block(x, yy, z, state);
                 if y >= FLUID_HEIGHT {
                     level.schedule_block_tick(x, yy, z, state.block());
+                    mark_above(level, at);
                 }
             }
         }
@@ -82,6 +84,7 @@ impl Lake {
                 {
                     let [x, y, z] = at;
                     level.set_block(x, y, z, barrier);
+                    mark_above(level, at);
                 }
             }
         }

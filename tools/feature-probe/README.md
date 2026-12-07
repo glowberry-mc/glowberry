@@ -130,11 +130,13 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   shuffles all six directions in enum order instead. On a synthetic
   corner with several suitable walls, seed 2 attaches to the south wall
   first, then adds the west face at the same position.
-- **Disk shape updates.** The first write in each column queues the two
-  positions above it, stopping at air. Lower writes in the column leave
-  that queue alone. Ice patches remove snow layers they leave unsupported
-  when the chunk finishes. Ice spikes leave no marks, and vanilla can
-  save snow and grass above their packed ice.
+- **Disk and lake shape updates.** A disk queues up to two non-air
+  positions above each uninterrupted run of writes in a column. Ice
+  patches remove snow layers they leave unsupported when the chunk
+  finishes. Ice spikes leave no marks, and vanilla can save snow and
+  grass above their packed ice. Sand and gravel disks can remove both
+  halves of a marked tall grass plant. Lava lakes queue the same two
+  positions above each cavity-air and lining write.
 - **Sugar cane.** A stalk can grow on another stalk or on a substrate in
   `supports_sugar_cane` with water or frosted ice beside that substrate.
   The placed patch has a separate fluid filter, so frosted ice alone is
