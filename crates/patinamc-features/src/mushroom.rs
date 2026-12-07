@@ -8,11 +8,22 @@
 //! next to it is outside the cap's outline, and on top where nothing of
 //! the cap is above it.
 
+use std::sync::OnceLock;
+
+use patinamc_data::BlockState;
 use serde_json::Value;
 
 use crate::{
-    random::FeatureRandom, tree::air_or_leaves as free,
+    provider::StateProvider, random::FeatureRandom, tree::air_or_leaves as free,
 };
+
+fn cap_replaceable(state: BlockState) -> bool {
+    static TAG: OnceLock<Blocks> = OnceLock::new();
+    state.data().is_air()
+        || TAG
+            .get_or_init(|| Blocks::tag("minecraft:replaceable_by_mushrooms"))
+            .contains(state)
+}
 
 #[derive(Debug)]
 pub struct HugeMushroom {
@@ -99,7 +110,7 @@ impl HugeMushroom {
                         continue;
                     }
                     let pos = [x + dx, y + i, z + dz];
-                    if !free(level.block(pos[0], pos[1], pos[2])) {
+                    if !cap_replaceable(level.block(pos[0], pos[1], pos[2])) {
                         continue;
                     }
                     let Some(state) = self.cap.pick(level, random, pos) else {
