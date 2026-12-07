@@ -95,6 +95,87 @@ pub struct Changes {
     updates: Updates,
     /// A piston's working lists, kept for the same reason.
     structure: Structure,
+    /// Which wires hold the level they should, so the many updates that
+    /// reach a wire nothing has changed for cost almost nothing.
+    wires: SettledWires,
+}
+
+/// A wire's level follows from the blocks around it. One that has just
+/// worked its level out would get the same answer until something it reads
+/// changes: any change at all, or another wire's level changing close enough
+/// to feed it. This remembers which wires are in that position.
+///
+/// It only ever skips a recalculation whose answer is already known, so the
+/// order and content of every update stays as it was.
+struct SettledWires {
+    /// Counts the changes any wire might read: every one that isn't just a
+    /// wire changing level.
+    epoch: u32,
+    /// Counts wire level changes. The last few are kept in `recent`.
+    writes: u32,
+    recent: [BlockPos; RECENT_WRITES],
+    /// The wire, and the two counts when it settled.
+    settled: [(BlockPos, u32, u32); SETTLED_WIRES],
+}
+
+const RECENT_WRITES: usize = 16;
+const SETTLED_WIRES: usize = 256;
+
+impl Default for SettledWires {
+    fn default() -> Self {
+        let nowhere = BlockPos::new(0, 0, 0);
+        Self {
+            epoch: 1,
+            writes: 0,
+            recent: [nowhere; RECENT_WRITES],
+            settled: [(nowhere, 0, 0); SETTLED_WIRES],
+        }
+    }
+}
+
+impl SettledWires {
+    fn slot(pos: BlockPos) -> usize {
+        ((pos.x * 31 + pos.y) * 31 + pos.z) as usize % SETTLED_WIRES
+    }
+
+    fn wire_changed(&mut self, pos: BlockPos) {
+        self.recent[self.writes as usize % RECENT_WRITES] = pos;
+        self.writes = self.writes.wrapping_add(1);
+    }
+
+    fn clock(&self) -> (u32, u32) {
+        (self.epoch, self.writes)
+    }
+
+    /// Settles the wire at `pos` if all that happened since `before` is
+    /// its own level changing, when `changed` says it did.
+    fn settle(&mut self, pos: BlockPos, before: (u32, u32), changed: bool) {
+        let expected = (before.0, before.1.wrapping_add(u32::from(changed)));
+        if self.clock() == expected {
+            self.settled[Self::slot(pos)] = (pos, self.epoch, self.writes);
+        }
+    }
+
+    fn is_settled(&self, pos: BlockPos) -> bool {
+        let (wire, epoch, writes) = self.settled[Self::slot(pos)];
+        let since = self.writes.wrapping_sub(writes);
+        wire == pos
+            && epoch == self.epoch
+            && since as usize <= RECENT_WRITES
+            && (0..since).all(|back| {
+                let write = self.writes.wrapping_sub(back + 1);
+                !Self::feeds(self.recent[write as usize % RECENT_WRITES], pos)
+            })
+    }
+
+    /// Whether the level of a wire at `from` goes into working out the level
+    /// of the wire at `pos`: wire reads the wires beside it and those a step
+    /// up or down from there, and nothing of its own level.
+    fn feeds(from: BlockPos, pos: BlockPos) -> bool {
+        let [dx, dy, dz] = [from.x - pos.x, from.y - pos.y, from.z - pos.z].map(i32::abs);
+        // Its own level changing is no input, but means it has to settle again.
+        from == pos || (dx + dz == 1 && dy <= 1)
+    }
 }
 
 impl Changes {
@@ -230,6 +311,8 @@ pub struct BlockWorld<'a> {
 
 impl<'a> BlockWorld<'a> {
     pub fn new(world: &'a mut dyn Blocks, rules: &'a Rules, changes: &'a mut Changes) -> Self {
+        // Anything may have happened since the last one of these.
+        changes.wires.epoch = changes.wires.epoch.wrapping_add(1);
         Self {
             world,
             rules,
@@ -245,6 +328,31 @@ impl<'a> BlockWorld<'a> {
     pub fn with_entities(mut self, entities: &'a dyn EntityView) -> Self {
         self.entities = Some(entities);
         self
+    }
+
+    /// Notes that something a wire might read has changed, other than
+    /// another wire's level.
+    pub(super) fn touch(&mut self) {
+        self.changes.wires.epoch = self.changes.wires.epoch.wrapping_add(1);
+    }
+
+    /// Whether the wire at `pos` holds the level it should and nothing it
+    /// reads has changed since: an update would find nothing to do.
+    pub fn wire_settled(&self, pos: BlockPos) -> bool {
+        self.changes.wires.is_settled(pos)
+    }
+
+    /// A mark to hand back to [`settle_wire`](Self::settle_wire).
+    pub fn wire_clock(&self) -> (u32, u32) {
+        self.changes.wires.clock()
+    }
+
+    /// Remembers that the wire at `pos` holds the level it should. `before`
+    /// is the mark from before it worked that out and `changed` whether it
+    /// then took a new level; had anything else happened meanwhile, this
+    /// remembers nothing.
+    pub fn settle_wire(&mut self, pos: BlockPos, before: (u32, u32), changed: bool) {
+        self.changes.wires.settle(pos, before, changed);
     }
 
     pub fn entities_in(&self, area: &Aabb, living: bool) -> u32 {
@@ -318,6 +426,11 @@ impl<'a> BlockWorld<'a> {
         let Some(old) = self.world.set_block(pos, state).filter(|&old| old != state) else {
             return false;
         };
+        if redstone::only_wire_level_differs(old, state) {
+            self.changes.wires.wire_changed(pos);
+        } else {
+            self.touch();
+        }
         self.changes.record(pos, flags & flags::SEND != 0);
         if self.quench_lava(pos, state, budget) {
             return true;
@@ -740,6 +853,7 @@ impl<'a> BlockWorld<'a> {
 
     /// Asks for a tick for `block` at `pos`, whatever is there just now.
     pub fn schedule_tick_as(&mut self, pos: BlockPos, block: BlockId, delay: u32, priority: i8) {
+        self.touch();
         match self.world.world_mut() {
             Some(world) => world.schedule_block_tick_at(pos, block, delay, priority),
             None => self

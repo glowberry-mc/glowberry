@@ -118,6 +118,21 @@ pub enum Blocks {
     Packed(Box<Packed>),
 }
 
+/// For each width, how many entries share a word and a multiplier that
+/// divides an entry's index by that count: reading a block is the hottest
+/// thing the server does, and a division costs more than the rest of it.
+/// The multiplier is exact for every index in a section.
+const SLOTS: [(u32, u64); GLOBAL_BITS as usize + 1] = {
+    let mut slots = [(0, 0); GLOBAL_BITS as usize + 1];
+    let mut bits = 1;
+    while bits < slots.len() {
+        let per_word = 64 / bits as u32;
+        slots[bits] = (per_word, (1 << 24) / per_word as u64 + 1);
+        bits += 1;
+    }
+    slots
+};
+
 #[derive(Clone)]
 pub struct Packed {
     bits: u8,
@@ -142,11 +157,10 @@ impl Packed {
     }
 
     fn slot(&self, index: usize) -> (usize, u32) {
-        let per_word = 64 / self.bits as usize;
-        (
-            index / per_word,
-            (index % per_word) as u32 * u32::from(self.bits),
-        )
+        let (per_word, reciprocal) = SLOTS[usize::from(self.bits)];
+        let word = (index as u64 * reciprocal) >> 24;
+        let within = index as u32 - word as u32 * per_word;
+        (word as usize, within * u32::from(self.bits))
     }
 
     fn raw(&self, index: usize) -> u64 {

@@ -152,6 +152,21 @@ fn to_sixteenth(coord: f64) -> Option<usize> {
 }
 
 
+/// True when putting `new` where `old` was can't change any light: both give
+/// off and stop the same light, by level and by shape, and an empty section
+/// stays empty.
+#[inline]
+pub fn lights_alike(old: BlockState, new: BlockState) -> bool {
+    let (was, now) = (old.data(), new.data());
+    was.light_emission == now.light_emission
+        && was.light_block == now.light_block
+        && was.is_air() == now.is_air()
+            (true, true) => true,
+            (false, false) => was.occlusion == now.occlusion,
+            _ => false,
+        }
+}
+
 
 #[inline]
 fn face_code(tbl: &OcclusionTable, shape: ShapeId, dir: Direction) -> u8 {

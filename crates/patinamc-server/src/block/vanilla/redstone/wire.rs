@@ -19,8 +19,14 @@ use crate::block::{
 
 pub static WIRE: Behaviour = Behaviour {
     neighbour_changed: |level, pos, state| {
+        // Most updates reach a wire that nothing has changed for.
+        if level.wire_settled(pos) {
+            return;
+        }
         if wire_base(level, pos) {
-            update_power(level, pos, state);
+            let before = level.wire_clock();
+            let changed = update_power(level, pos, state);
+            level.settle_wire(pos, before, changed);
         } else {
             level.effects.push(Effect::Drops { pos, state });
             level.set_block(pos, block::AIR, flags::DEFAULT);
@@ -65,17 +71,21 @@ fn wire_power(state: BlockState) -> u8 {
 
 /// The level the wire at `pos` should hold.
 fn target_power(level: &BlockWorld<'_>, pos: BlockPos) -> u8 {
-    let from_blocks = level.best_power(pos, Wires::Ignore);
-    if from_blocks >= 15 {
-        return from_blocks;
+    let mut around = [block::AIR; 6];
+    let mut from_blocks = 0;
+    for (state, direction) in around.iter_mut().zip(POWER_ORDER) {
+        let at = relative(pos, direction);
+        *state = level.block(at);
+        let power = level.power_given(at, *state, direction.opposite(), Wires::Ignore);
+        from_blocks = from_blocks.max(power);
+        if from_blocks >= 15 {
+            return from_blocks;
+        }
     }
-    let covered = level
-        .block(relative(pos, Direction::Up))
-        .data()
+    let [_, above, sides @ ..] = around;
     let mut from_wires = 0;
-    for side in SIDES {
-        let at = relative(pos, side);
-        let state = level.block(at);
+    for (state, side) in sides.into_iter().zip(&POWER_ORDER[2..]) {
+        let at = relative(pos, *side);
         from_wires = from_wires.max(wire_power(state));
         // Wire climbs a step unless something solid sits on this wire, and
         // drops down one unless the block beside is in the way.
@@ -100,10 +110,11 @@ fn notify_order(pos: BlockPos) -> [BlockPos; 7] {
     order
 }
 
-fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
+/// Brings the wire to the level it should hold and says whether that is new.
+fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
     let target = target_power(level, pos);
     if state.get(POWER) == Some(target) {
-        return;
+        return false;
     }
     if level.block(pos) == state
         && let Some(powered) = state.with(POWER, target)
@@ -113,6 +124,7 @@ fn update_power(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     for at in notify_order(pos) {
         level.notify_neighbours(at, state.block());
     }
+    true
 }
 
 /// A wire that came or went changes which way its neighbours point, and so

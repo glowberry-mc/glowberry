@@ -24,6 +24,13 @@ type Rect = [f64; 4];
 
 /// Whether `boxes` (a block's support shape) can support something on `face`.
 pub fn face_supports(boxes: &[Aabb], face: Direction, support: Support) -> bool {
+    // Nothing holds nothing up and a whole cube holds anything: most checks
+    // end here, without slicing the shape.
+    match boxes {
+        [] => return false,
+        [cube] if cube.min == [0.0; 3] && cube.max == [1.0; 3] => return true,
+        _ => {}
+    }
     let axis = match face.axis() {
         Axis::X => 0,
         Axis::Y => 1,

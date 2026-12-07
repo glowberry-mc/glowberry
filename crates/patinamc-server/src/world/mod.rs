@@ -724,7 +724,10 @@ impl World {
             trace.push(Traced::Set(pos, state));
         }
         if old != state {
-            self.light.block_changed(pos.x, pos.y, pos.z);
+            // Most changes, a wire's level say, leave the light as it was.
+            if !patinamc_light::lights_alike(old, state) {
+                self.light.block_changed(pos.x, pos.y, pos.z);
+            }
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
         }
         if old.block() != state.block()

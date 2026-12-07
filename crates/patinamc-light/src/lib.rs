@@ -12,6 +12,7 @@ mod layer;
 mod occlusion;
 
 pub use chunk::{ChunkLight, PacketLight};
+pub use occlusion::lights_alike;
 
 /// Light's two channels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

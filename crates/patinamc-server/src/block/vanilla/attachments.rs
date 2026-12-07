@@ -136,10 +136,11 @@ fn wire_side(level: &BlockWorld<'_>, pos: BlockPos, face: Direction) -> &'static
     let side = relative(pos, face);
     let neighbour = level.block(side);
     let wire = |at| level.block(at).block() == block::REDSTONE_WIRE.block();
-    if !full_conductor(level.block(relative(pos, Direction::Up)))
+    // The cheapest question first: there is seldom a wire up there.
+    if wire(relative(side, Direction::Up))
+        && !full_conductor(level.block(relative(pos, Direction::Up)))
         && (wire_base(level, relative(side, Direction::Up))
             || neighbour.block().name().ends_with("_trapdoor"))
-        && wire(relative(side, Direction::Up))
     {
         if holds(level, pos, face, Support::Full) {
             "up"
@@ -183,7 +184,10 @@ pub(super) fn wire_shape(
         }
     }
     for (face, side) in HORIZONTAL.into_iter().zip(sides) {
-        state = state.with_str(face_name(face), side).unwrap();
+        let name = face_name(face);
+        if state.get_str(name) != Some(side) {
+            state = state.with_str(name, side).unwrap();
+        }
     }
     state
 }

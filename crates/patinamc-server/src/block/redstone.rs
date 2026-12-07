@@ -5,7 +5,10 @@
 //! each neighbour some power, 0 to 15. A conductor (most full, opaque blocks)
 //! also passes on the strong part of what its own neighbours give it.
 
-use patinamc_data::{BlockId, BlockState, block, property::Direction};
+use patinamc_data::{
+    BlockId, BlockState, block,
+    property::{Direction, POWER},
+};
 use patinamc_protocol::packets::block::BlockPos;
 
 use super::{BlockWorld, DirectionExt, Effect, relative};
@@ -78,6 +81,8 @@ impl BlockWorld<'_> {
     }
 
     pub fn world_mut(&mut self) -> Option<&mut World> {
+        // Whoever asks may change what other blocks read.
+        self.touch();
         self.blocks_mut().world_mut()
     }
 
@@ -123,7 +128,18 @@ impl BlockWorld<'_> {
     /// The power arriving from `pos` at the neighbour on its `towards` side:
     /// its own, and through a conductor what its neighbours push into it.
     pub fn power_from(&self, pos: BlockPos, towards: Direction, wires: Wires) -> u8 {
-        let state = self.block(pos);
+        self.power_given(pos, self.block(pos), towards, wires)
+    }
+
+    /// [`power_from`](Self::power_from) for a caller that has already read
+    /// the block at `pos`.
+    pub fn power_given(
+        &self,
+        pos: BlockPos,
+        state: BlockState,
+        towards: Direction,
+        wires: Wires,
+    ) -> u8 {
         let own = self.emitted(pos, state, towards, wires);
             own.max(self.strong_power_into(pos, wires))
         } else {
@@ -154,18 +170,6 @@ impl BlockWorld<'_> {
         POWER_ORDER.into_iter().any(|direction| {
             self.power_from(relative(pos, direction), direction.opposite(), Wires::Count) > 0
         })
-    }
-
-    /// The strongest power any neighbour gives `pos`.
-    pub fn best_power(&self, pos: BlockPos, wires: Wires) -> u8 {
-        let mut best = 0;
-        for direction in POWER_ORDER {
-            best = best.max(self.power_from(relative(pos, direction), direction.opposite(), wires));
-            if best >= 15 {
-                break;
-            }
-        }
-        best
     }
 
     /// The strong power the block at `pos` offers the neighbour on its
@@ -216,6 +220,13 @@ impl BlockWorld<'_> {
             world.finish_block_events();
         }
     }
+}
+
+/// Whether `old` and `new` are the same wire at two levels of power.
+pub fn only_wire_level_differs(old: BlockState, new: BlockState) -> bool {
+    old.block() == block::REDSTONE_WIRE.block()
+        && new.block() == old.block()
+        && old.with(POWER, 0) == new.with(POWER, 0)
 }
 
 /// Tells comparators reading the block at `pos` that what it holds changed:
