@@ -154,13 +154,13 @@ impl<'a> BlockWorld<'a> {
             return false;
         }
         self.changes.record(pos, flags & flags::SEND != 0);
-        if fluid::quench(self, pos, state) {
+        if self.quench_lava(pos, state, budget) {
             return true;
         }
-        if !state.data().fluid.is_empty() {
+        if budget > 0 && !state.data().fluid.is_empty() && flags & flags::NOTIFY == 0 {
             for direction in fluid::NOTIFY_ORDER {
                 let at = relative(pos, direction);
-                fluid::quench(self, at, self.block(at));
+                self.quench_lava(at, self.block(at), budget - 1);
             }
         }
         (self.rules.behaviour(state).on_write)(self, pos, state);
@@ -168,6 +168,10 @@ impl<'a> BlockWorld<'a> {
             for direction in fluid::NOTIFY_ORDER {
                 let at = relative(pos, direction);
                 let neighbour = self.block(at);
+                // A solidifying block notifies lava further along the seam.
+                if budget > 0 && self.quench_lava(at, neighbour, budget - 1) {
+                    continue;
+                }
                 (self.rules.behaviour(neighbour).neighbour_changed)(self, at, neighbour);
             }
         }
@@ -180,6 +184,15 @@ impl<'a> BlockWorld<'a> {
                 budget - 1,
             );
         }
+        true
+    }
+
+    fn quench_lava(&mut self, pos: BlockPos, state: BlockState, budget: u32) -> bool {
+        let Some(solid) = fluid::quenched(self, pos, state) else {
+            return false;
+        };
+        self.write(pos, solid, flags::DEFAULT, budget);
+        self.level_event(None, fluid::LAVA_EXTINGUISH, pos, 0);
         true
     }
 

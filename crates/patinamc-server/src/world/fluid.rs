@@ -22,7 +22,7 @@ pub(crate) const NOTIFY_ORDER: [Direction; 6] = [
     Direction::South,
 ];
 
-const LAVA_EXTINGUISH: i32 = 1501;
+pub(crate) const LAVA_EXTINGUISH: i32 = 1501;
 
 const SIDES: [Direction; 4] = [
     Direction::North,
@@ -123,9 +123,13 @@ impl World {
 
 /// Lava solidifies on contact with water beside or above it. When the lava
 /// instead reaches water underneath, the spreading tick makes stone there.
-pub(crate) fn quench(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+pub(crate) fn quenched(
+    level: &BlockWorld<'_>,
+    pos: BlockPos,
+    state: BlockState,
+) -> Option<BlockState> {
     if state.block() != block::LAVA.block() {
-        return false;
+        return None;
     }
 
     if [
@@ -138,15 +142,14 @@ pub(crate) fn quench(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockStat
     .into_iter()
     .any(|side| Liquid::of(level.block(relative(pos, side))) == Some(Liquid::Water))
     {
-        let solid = if state.data().fluid.is_source() {
+        Some(if state.data().fluid.is_source() {
             block::OBSIDIAN
         } else {
             block::COBBLESTONE
-        };
-        solidify(level, pos, solid);
-        return true;
+        })
+    } else {
+        None
     }
-    false
 }
 
 fn solidify(level: &mut BlockWorld<'_>, pos: BlockPos, solid: BlockState) {
@@ -159,7 +162,8 @@ pub fn tick(level: &mut BlockWorld<'_>, pos: BlockPos, kind: u16, water_sources:
     let Some(liquid) = Liquid::of(state).filter(|_| state.data().fluid.kind().0 == kind) else {
         return;
     };
-    if quench(level, pos, state) {
+    if let Some(solid) = quenched(level, pos, state) {
+        solidify(level, pos, solid);
         return;
     }
     let convert = water_sources && liquid == Liquid::Water;

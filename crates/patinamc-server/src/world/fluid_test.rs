@@ -151,6 +151,43 @@ fn generated_water_falls_into_deep_lava() {
     });
 }
 
+#[test]
+fn generated_water_solidifies_lava_across_a_chunk_edge() {
+    scratch_world("generation-lava-edge", |world| {
+        let west = super::ChunkPos { x: 0, z: 0 };
+        let east = super::ChunkPos { x: 1, z: 0 };
+        for (at, columns, mark) in [(west, 15..=15, 15), (east, 0..=1, 1)] {
+            let chunk = world.chunks.entry(at).or_insert_with(super::Chunk::empty);
+            chunk.freeze_worldgen_heightmaps();
+            for x in columns {
+                chunk.set_block(x, -54, 8, block::WATER);
+                chunk.set_block(x, -55, 8, block::LAVA);
+                chunk.set_block(x, -56, 8, block::STONE);
+            }
+            let pos = BlockPos::new(at.x * 16 + mark, -54, 8);
+            let local = crate::block_entity::LocalPos::from_block(pos).unwrap();
+            chunk
+                .generation
+                .as_mut()
+                .unwrap()
+                .post_processing
+                .push(local);
+        }
+
+        // In the mangrove sample the first fall notifies the next lava block.
+        // Its conversion then notifies lava further along the seam.
+        world.finish_generated_shapes(west);
+        world.finish_generated_shapes(east);
+        assert_eq!(
+            world.block(BlockPos::new(15, -55, 8)),
+            block::WATER.with(LEVEL, 8).unwrap()
+        );
+        for x in 16..=17 {
+            assert_eq!(world.block(BlockPos::new(x, -55, 8)), block::OBSIDIAN);
+        }
+    });
+}
+
 fn state(text: &str) -> BlockState {
     let (name, properties) = text.split_once('[').unwrap_or((text, ""));
     let mut state = BlockId::from_name(name).unwrap().default_state();
