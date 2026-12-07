@@ -1,0 +1,2 @@
+# A gravel vein passes close to the centre of the block at (3101, 99, 2309).
+bedrock,stone*185 | -4920048007703018885 | 3088 -64 2304 | minecraft:forest | minecraft:ore_gravel
