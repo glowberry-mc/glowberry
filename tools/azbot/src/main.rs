@@ -473,11 +473,15 @@ async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
                 pig.attack();
                 bot.wait_ticks(5).await;
                 eyre::ensure!(pig.health()? == 0.0, "second sword hit did not kill the pig");
-                bot.wait_ticks(15).await;
+                // Observe the drop before it can be collected at the bot's feet.
                 let item = bot.nearest_entity_by::<(), With<Item>>(|_| true)?
                     .ok_or_else(|| eyre::eyre!("pig dropped no item"))?;
-                let resting = item.position()?;
-                bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", resting.x, resting.y, resting.z));
+                let item_id = item.minecraft_id()?;
+                bot.wait_ticks(15).await;
+                if let Some(item) = bot.entity_by_minecraft_id(item_id)? {
+                    let resting = item.position()?;
+                    bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", resting.x, resting.y, resting.z));
+                }
                 bot.wait_ticks(20).await;
                 eyre::ensure!(bot.entity_by_minecraft_id(id)?.is_none(), "dead pig is still tracked");
                 let pork = bot.menu()?.slots().into_iter()
