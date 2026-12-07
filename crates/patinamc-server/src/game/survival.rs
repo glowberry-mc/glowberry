@@ -178,6 +178,15 @@ impl Game {
     }
 
     fn start_digging(&mut self, index: usize, pos: BlockPos, direction: Direction) {
+        // Vanilla checks this first, creative included, and only says so: the
+        // sequence acknowledgement undoes whatever the client predicted.
+        if self.spawn_protects(index, pos) {
+            self.players[index].send(&play::SystemChat {
+                text: &super::spawn_protection_message(pos),
+                overlay: true,
+            });
+            return;
+        }
         let mode = self.players[index].game_mode;
         if mode == GameMode::Creative {
             if !self.destroy_block(index, pos) {
