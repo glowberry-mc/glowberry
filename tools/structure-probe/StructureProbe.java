@@ -98,9 +98,9 @@ public final class StructureProbe {
    }
 
    /**
-    * The structure starts vanilla gives each chunk of a box for a seed: one `start` line each, with its box, and
-    * with `pieces` a `tag` line holding the NBT vanilla would save. `only` keeps structures whose id contains
-    * one of its entries.
+    * The structure starts vanilla gives each chunk of a box for a seed: an `area` line saying what was asked,
+    * then one `start` line each, with its box, and with `pieces` a `tag` line and an `nbt` line holding the NBT
+    * vanilla would save. `only` keeps structures whose id contains one of its entries.
     */
    static void starts(final long seed, final int x1, final int z1, final int x2, final int z2, final List<String> only, final boolean pieces) {
       RandomState random = RandomState.create(access.lookupOrThrow(Registries.NOISE), seed, generator.generatorSettings().value());
@@ -116,6 +116,7 @@ public final class StructureProbe {
          net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), null,
          net.minecraft.world.level.chunk.Strategy.createForBiomes(biomes), plains, null);
       var context = new StructurePieceSerializationContext(resources, access, templates);
+      System.out.println("area " + x1 + " " + z1 + " " + x2 + " " + z2 + (only.isEmpty() ? "" : " " + String.join(",", only)));
       for (int cz = z1; cz <= z2; cz++) {
          for (int cx = x1; cx <= x2; cx++) {
             ChunkPos pos = new ChunkPos(cx, cz);
@@ -245,7 +246,9 @@ public final class StructureProbe {
     */
    static void place(final String name, final long seed, final int cx, final int cz, final String terrain, final String chunks, final boolean decorate) throws Exception {
       StringBuilder log = new StringBuilder();
-      Fake fake = new Fake(terrain, System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains"), log);
+      String biomeName = System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains");
+      Fake fake = new Fake(terrain, biomeName, log);
+      System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain + " | " + biomeName);
       fake.seed = seed;
       fake.quiet = !System.getenv().containsKey("PROBE_TRACE");
       var flat = flat(fake);
@@ -448,9 +451,12 @@ public final class StructureProbe {
          return outside != null && (chunkX != inside.x() || chunkZ != inside.z()) ? outside : biome;
       }
 
+      /** A column's height. The worldgen heightmaps stop at the terrain, as a real chunk's do once decoration begins. */
       int height(final net.minecraft.world.level.levelgen.Heightmap.Types type, final int x, final int z) {
+         boolean frozen = type == net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG
+            || type == net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG;
          for (int y = 319; y >= -64; y--) {
-            if (type.isOpaque().test(get(new net.minecraft.core.BlockPos(x, y, z)))) return y + 1;
+            if (type.isOpaque().test(frozen ? layer(x, y, z) : get(new net.minecraft.core.BlockPos(x, y, z)))) return y + 1;
          }
          return -64;
       }

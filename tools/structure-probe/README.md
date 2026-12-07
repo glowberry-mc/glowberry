@@ -1,0 +1,54 @@
+# Structure probe
+
+
+```sh
+tools/structure-probe/run.sh <command> [arguments...] > out.txt
+PATINAMC_STRUCTURE_PROBE=/tmp/probe cargo test --release -p patinamc-structures
+```
+
+Server log prefixes go to stdout too; strip them with
+`sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //'`. The tests read these files
+from `PATINAMC_STRUCTURE_PROBE` and skip when it is unset. Keep the dumps
+under `/tmp`: they never go in the repository.
+
+| Command | File | What it shows |
+| --- | --- | --- |
+| `order` | | Every structure with its decoration step and its place in that step |
+| `starts <seed> x1 z1 x2 z2 [ids] [pieces]` | `starts/<seed>.txt` | Every start in a box of chunks, with its box and, with `pieces`, the NBT vanilla would save. `ids` is a comma list of parts of structure ids, or `all` |
+| `heights <seed> <count> <spread>` | | The generator's estimate of the ground at scattered columns, for both worldgen heightmaps |
+| `columns <seed> x z [x z ...]` | | The estimate of whole columns |
+| `biomes <seed> <count> <spread>` | | The biome source's biome at scattered cells |
+| `rotations` | `rotations.txt` | Every block state under each rotation and mirror |
+| `place <structure> <seed> cx cz <terrain> <chunks>` | `place/<name>.txt` | A structure started in a chunk of a flat world and placed on a fake level, chunk by chunk |
+| `decorate <structure> <seed> cx cz <terrain> <chunks>` | | The same through vanilla's own decoration of each chunk, which finds the box and seeds the random itself |
+
+`starts` runs vanilla's own start search over the real overworld generator,
+so it needs no world: 512 by 512 chunks take a couple of minutes.
+
+`place` and `decorate` run on a fake level: the same column of blocks
+everywhere (`bedrock,stone*126,dirt*2,grass_block`, bottom up from y -64),
+one biome (`PROBE_BIOME`, plains by default), and a flat generator over that
+column for the start's own questions. Boxes of other columns can follow the
+terrain, each as ` / x1..x2 z1..z2 : layers`, and a later box wins where two
+overlap. `chunks` is `all` for every chunk the structure's box touches, or a
+list such as `3:5,4:5` to choose the order. With `PROBE_TRACE=1` the dump has
+every random draw, block read, block write and height read in order. Without
+it, it has what the replay test needs: the start's NBT before and after each
+chunk, the blocks that differ from the terrain at the end, block entities
+and entities.
+
+`places.sh <directory>` writes the dumps the replay test reads into
+`<directory>/place`.
+
+## What the fake level leaves out
+
+- Vanilla joins fences, panes and the like to their neighbours when a chunk
+  is finished. The probe stops before that, so built pieces show their
+  fences unjoined. A real world shows them joined.
+- Block entities are created by vanilla but some lose data the fake level
+  has no registry for: the igloo's brewing stand comes out without its
+  potion.
+- Entities are logged as they are added, with a fresh identity each.
+
+`cargo xtask worlddiff --structures` covers those against a real vanilla
+world ([World generation comparisons](../../docs/worlddiff.md)).
