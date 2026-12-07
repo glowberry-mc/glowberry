@@ -5,6 +5,7 @@ mod admin;
 mod arguments;
 mod feedback;
 mod recipe;
+mod rtp;
 mod summon;
 mod vanilla;
 mod world;
