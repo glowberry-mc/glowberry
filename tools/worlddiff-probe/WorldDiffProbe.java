@@ -4,7 +4,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Optional;
 import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordingFile;
@@ -73,6 +72,7 @@ public final class WorldDiffProbe {
                   requested.add(new ChunkPos(x, z));
                }
             }
+            System.out.println("Finished " + requested.size() + " ordered decoration steps");
             for (int z = minZ; z <= maxZ; z++) {
                for (int x = minX; x <= maxX; x++) {
                   chunks.getChunk(x, z, ChunkStatus.FULL, true);
@@ -91,12 +91,26 @@ public final class WorldDiffProbe {
          recording.dump(trace);
       }
 
-      var actual = RecordingFile.readAllEvents(trace).stream()
+      var events = RecordingFile.readAllEvents(trace).stream()
          .filter(event -> event.getEventType().getName().equals(ChunkGenerationEvent.EVENT_NAME))
-         .filter(event -> event.getString("status").equals(ChunkStatus.FEATURES.getName()))
-         .sorted(Comparator.comparing(event -> event.getStartTime()))
-         .map(event -> new ChunkPos(event.getInt("chunkPosX"), event.getInt("chunkPosZ")))
          .toList();
+      var firstLight = events.stream()
+         .filter(event -> event.getString("status").equals(ChunkStatus.INITIALIZE_LIGHT.getName()))
+         .map(event -> event.getStartTime()).min(java.time.Instant::compareTo).orElseThrow();
+      var actual = new ArrayList<ChunkPos>();
+      for (var event : events.stream()
+            .filter(event -> event.getString("status").equals(ChunkStatus.FEATURES.getName()))
+            .sorted(java.util.Comparator.comparing(event -> event.getStartTime())).toList()) {
+         var pos = new ChunkPos(event.getInt("chunkPosX"), event.getInt("chunkPosZ"));
+         boolean canWriteIntoSample = pos.x() >= minX - 1 && pos.x() <= maxX + 1
+            && pos.z() >= minZ - 1 && pos.z() <= maxZ + 1;
+         if (canWriteIntoSample || event.getStartTime().isBefore(firstLight)) {
+            if (event.getEndTime().isAfter(firstLight)) {
+               throw new IllegalStateException("Lighting started before decoration finished; see " + trace);
+            }
+            actual.add(pos);
+         }
+      }
       if (!requested.equals(actual)) {
          throw new IllegalStateException("Expected " + requested.size() + " decoration steps, observed "
             + actual.size() + "; see " + trace);

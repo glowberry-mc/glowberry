@@ -61,9 +61,12 @@ listener or a tick loop. It waits for each chunk to reach the features stage,
 in rows from north to south and west to east. Once decoration has finished,
 the probe requests full chunks and runs their generation post-processing.
 Flight Recorder records the features stages vanilla actually ran. The probe
-fails if their order differs from its requests and saves the verified order
-in `decoration-order.txt`. PatinaMC replays those rows using its terrain,
-carver, feature and lighting code through its offline pregenerator.
+checks that every chunk able to write into the full sample finished in
+the requested order before lighting began. Finishing the sample can prompt
+vanilla to decorate more distant chunks whose writes cannot reach it.
+The probe saves the verified order in `decoration-order.txt`. PatinaMC
+replays those rows using its terrain, carver, feature and lighting code
+through its offline pregenerator.
 
 In this mode, `--twice` runs the same sequence a second time on both sides.
 Worlddiff writes both self-comparisons and fails if either changes a block
