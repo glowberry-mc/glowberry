@@ -1,4 +1,4 @@
-# PatinaMC
+# ![PatinaMC](docs/banner.svg)
 
 A Minecraft Java Edition server written in Rust, built to use far less memory than vanilla and to be ready for ported mods.
 
