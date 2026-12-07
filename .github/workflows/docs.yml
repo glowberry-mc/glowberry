@@ -1,18 +1,15 @@
 name: Publish documentation
 
+# Once a day rather than on every merge: each publish adds a github-pages
+# deployment to the repository, and most merges touch a README.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'site/**'
-      - 'docs/**'
-      - 'README*'
-      - '**/README*'
-      - '.github/workflows/docs.yml'
+  schedule:
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
+  deployments: read
   pages: write
   id-token: write
 
@@ -21,8 +18,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  changes:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # A manual run always publishes. A scheduled one skips when nothing the
+      # site renders has changed since the live deployment.
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          live=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=1" --jq '.[0].sha // empty')
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ -z "$live" ] \
+            || ! git cat-file -e "$live^{commit}" 2>/dev/null \
+            || ! git diff --quiet "$live" HEAD -- site docs README.md 'crates/*/README.md' 'tools/*/README.md' .github/workflows/docs.yml; then
+            echo publish=true >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing has changed since $live."
+            echo publish=false >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: changes
+    if: needs.changes.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
