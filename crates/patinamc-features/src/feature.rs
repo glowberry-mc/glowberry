@@ -10,6 +10,7 @@ use crate::{
     placement::{self, Modifier},
     provider::StateProvider,
     random::FeatureRandom,
+    surface::Surface,
     tree::{Fallen, Tree},
 };
 
@@ -98,6 +99,7 @@ pub enum Feature {
     Tree(Box<Tree>),
     Fallen(Box<Fallen>),
     Mushroom(Box<HugeMushroom>),
+    Surface(Box<Surface>),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -164,6 +166,18 @@ impl Feature {
                     kind.ends_with("red_mushroom"),
                 )))
             }
+            kind @ ("minecraft:disk"
+            | "minecraft:freeze_top_layer"
+            | "minecraft:vines"
+            | "minecraft:block_pile"
+            | "minecraft:bamboo"
+            | "minecraft:lake"
+            | "minecraft:spring_feature"
+            | "minecraft:blue_ice"
+            | "minecraft:random_neighbor_spread"
+            | "minecraft:block_blob") => {
+                Self::Surface(Box::new(Surface::parse(kind, json, registries)))
+            }
             other => Self::Unsupported(other.into()),
         }
     }
@@ -210,6 +224,7 @@ impl Feature {
             Self::Tree(tree) => tree.place(level, random, pos),
             Self::Fallen(fallen) => fallen.place(level, random, pos),
             Self::Mushroom(mushroom) => mushroom.place(level, random, pos),
+            Self::Surface(surface) => surface.place(level, random, pos),
             Self::Unsupported(_) => false,
         }
     }

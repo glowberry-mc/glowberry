@@ -76,6 +76,9 @@ impl Heightmap {
     /// The biome at a block, after vanilla's zoom from 4 by 4 by 4 cells, as
     /// a network id of the biome registry.
     fn biome(&self, x: i32, y: i32, z: i32) -> u16;
+    /// Whether water can freeze at this position before lighting.
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool;
+    fn sea_level(&self) -> i32;
     /// Every biome of the chunk at `chunk` and its neighbours, in any order,
     /// possibly repeated.
     fn biomes_near(&self, chunk: (i32, i32)) -> Vec<u16>;

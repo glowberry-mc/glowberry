@@ -82,6 +82,19 @@ impl Layered {
         self.biome
     }
 
+    fn is_cold(&self, biome: u16, _: [i32; 3]) -> bool {
+        // The freezing experiments use these cold biomes below the altitude correction.
+        let registry = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+        matches!(
+            registry.entries[usize::from(biome)],
+            "minecraft:snowy_plains" | "minecraft:frozen_river"
+        )
+    }
+
+    fn sea_level(&self) -> i32 {
+        63
+    }
+
     fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
         vec![self.biome]
     }

@@ -481,6 +481,7 @@ public final class FeatureProbe {
             }
             case "getMinY": return -64;
             case "getSeaLevel": return 63;
+            case "getBrightness":
             case "getRawBrightness": return 0; // Decoration runs before lighting.
             case "getSeed": return 42L;
             case "getBiome": {
@@ -493,6 +494,7 @@ public final class FeatureProbe {
                line("noisebiome " + args[0] + " " + args[1] + " " + args[2]);
                return biomeAt((Integer)args[0] >> 2, (Integer)args[2] >> 2);
             case "getChunk":
+               if (args[0] instanceof net.minecraft.core.BlockPos pos) return chunk(pos.getX() >> 4, pos.getZ() >> 4);
                return chunk((Integer)args[0], (Integer)args[1]);
             case "hasChunk": return true;
             case "getLevelData": line("leveldata"); return null;

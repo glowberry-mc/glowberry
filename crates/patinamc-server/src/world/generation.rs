@@ -380,6 +380,14 @@ impl Region<'_> {
             .unwrap_or(0)
     }
 
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
+        self.generator.is_cold(biome, pos)
+    }
+
+    fn sea_level(&self) -> i32 {
+        self.generator.sea_level()
+    }
+
     fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
         let mut biomes = Vec::new();
         for chunk in self.chunks.iter().flatten() {

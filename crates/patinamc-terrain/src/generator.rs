@@ -311,6 +311,15 @@ impl Generator {
         &self.graph
     }
 
+    /// Whether this biome is cold enough to freeze water at the given position.
+    pub fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
+        Temperature::cold(self.temperature_of(biome, pos))
+    }
+
+    pub fn sea_level(&self) -> i32 {
+        self.sea_level
+    }
+
     /// A biome's temperature at a block, by registry id.
     fn temperature_of(&self, biome: u16, p: [i32; 3]) -> f32 {
         let (base, frozen) = self.climates[usize::from(biome)];
@@ -814,7 +823,7 @@ impl World for Surface<'_> {
 
     fn cold(&mut self, x: i32, y: i32, z: i32) -> bool {
         let biome = self.biome(x, y, z);
-        Temperature::cold(self.generator.temperature_of(biome, [x, y, z]))
+        self.generator.is_cold(biome, [x, y, z])
     }
 
     fn band(&mut self, x: i32, y: i32, z: i32) -> State {

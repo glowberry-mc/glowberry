@@ -16,6 +16,7 @@ mod predicate;
 mod probe_test;
 mod provider;
 pub mod random;
+mod surface;
 mod tree;
 mod trig;
 pub mod value;
