@@ -165,6 +165,14 @@ register their variant metadata and sound selection. Sheep register wool
 metadata and shearing. Chickens also register egg laying and their descent
 settings.
 
+Set `MobType::breeding` and give the mob a food tag to enable feeding,
+courtship and following adults of its own type. The definition supplies
+baby dimensions, following speed and an offspring hook that receives both
+parents. Pigs, cows and chickens use the hook to inherit an appearance.
+Sheep look up the parents' dye combination in the crafting recipes.
+The common simulation handles timers, growth and experience, and the entity
+codec saves `Age`, `AgeLocked`, `ForcedAge`, `InLove` and `LoveCause`.
+
 Registration gives the type a pool and makes it available to `/summon` and
 the entity chunk codec. New normal chunks select original animals from the
 biome's baked creature groups. The registry controls which of the selected

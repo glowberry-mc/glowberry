@@ -336,6 +336,9 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     mob.silent = nbt.bool("Silent").unwrap_or(false);
     mob.age_locked = nbt.bool("AgeLocked").unwrap_or(false);
     mob.age = nbt.int("Age").unwrap_or(0);
+    if mob.ty.breeding.is_some() {
+        mob.in_love = nbt.int("InLove").unwrap_or(0);
+    }
     let defaults = mob_defaults();
     let mut extra = Compound::new();
     for (key, value) in nbt.iter() {
@@ -343,6 +346,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
             "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
             | "DeathTime" | "Air" | "fall_distance" | "Fire" | "Invulnerable" | "NoGravity"
             | "NoAI" | "Silent" | "Age" | "AgeLocked" => true,
+            "InLove" if mob.ty.breeding.is_some() => true,
             "variant" | "sound_variant" => {
                 let sound = key == "sound_variant";
                 value
@@ -358,8 +362,8 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
                     })
             }
             "attributes" => {
-                mob.follow_bonus = follow_bonus(value);
-                mob.follow_bonus.is_some() || defaults.get(key) == Some(value)
+                mob.follow_bonus = follow_bonus(value).unwrap_or(f64::NAN);
+                !mob.follow_bonus.is_nan() || defaults.get(key) == Some(value)
             }
             _ => {
                 mob.ty
@@ -403,6 +407,9 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("DeathTime", i16::from(mob.death_ticks));
     nbt.insert("Age", mob.age);
     nbt.insert("AgeLocked", mob.age_locked);
+    if mob.ty.breeding.is_some() {
+        nbt.insert("InLove", mob.in_love);
+    }
     for (key, value) in [
         ("NoAI", mob.no_ai),
         ("NoGravity", mob.no_gravity),
@@ -415,8 +422,8 @@ fn write_mob(mob: Mob) -> Compound {
     if let Some(write) = mob.ty.hooks.write_fields {
         write(&mob, &mut nbt);
     }
-    if let Some(bonus) = mob.follow_bonus {
-        nbt.insert("attributes", follow_attribute(bonus));
+    if !mob.follow_bonus.is_nan() {
+        nbt.insert("attributes", follow_attribute(mob.follow_bonus));
     }
     if let Some(variant) = mob.ty.variant_name(mob.variant, false) {
         nbt.insert("variant", variant);
@@ -430,6 +437,25 @@ fn write_mob(mob: Mob) -> Compound {
         }
     }
     nbt
+}
+
+// Keep rarely changed breeding data in the same sparse allocation as other NBT.
+pub(super) fn add_forced_age(mob: &mut Mob, ticks: i32) -> i32 {
+    let old = mob
+        .extra
+        .as_ref()
+        .and_then(|nbt| nbt.int("ForcedAge"))
+        .unwrap_or(0);
+    let age = old.saturating_add(ticks);
+    if ticks != 0 {
+        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("ForcedAge", age);
+    }
+    age
+}
+
+pub fn record_love_cause(mob: &mut Mob, player: uuid::Uuid) {
+    Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+        .insert("LoveCause", uuid_words(player.as_u128()));
 }
 
 fn mob_defaults() -> &'static Compound {

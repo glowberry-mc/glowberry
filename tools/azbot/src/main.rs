@@ -12,6 +12,7 @@
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
 //! With `--mob` it summons a pig, attacks it twice and picks up its drops.
+//! With `--breed` it breeds two cows and checks the calf and experience.
 use std::{
     collections::HashSet,
     sync::{
@@ -51,6 +52,7 @@ async fn main() -> AppExit {
             "--smelt" => state.smelt = true,
             "--bucket" => state.bucket = true,
             "--mob" => state.mob = true,
+            "--breed" => state.breed = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -75,6 +77,7 @@ pub struct State {
     smelt: bool,
     bucket: bool,
     mob: bool,
+    breed: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -127,6 +130,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.survival {
         return survival(bot, event).await;
+    }
+    if state.breed {
+        return breed(bot, event).await;
     }
     if state.mob {
         return mob(bot, event).await;
@@ -500,6 +506,103 @@ async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
         Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
             eprintln!("[{}] mob test failed: {event:?}", bot.username());
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn breed(bot: Client, event: Event) -> eyre::Result<()> {
+    use azalea::{
+        EntityRef, Vec3,
+        ecs::query::With,
+        entity::metadata::{AbstractAgeableBaby, Cow},
+        protocol::packets::game::s_interact::{InteractionHand, ServerboundInteract},
+        registry::builtin::ItemKind,
+    };
+
+    match event {
+        Event::Spawn => {
+            let result = async {
+                let starting_xp = bot.experience()?.total;
+                let wheat_count = || -> eyre::Result<i32> {
+                    Ok(bot.menu()?.slots().iter().filter(|stack| stack.kind() == ItemKind::Wheat)
+                        .map(|stack| stack.count()).sum())
+                };
+                let wait_for_wheat = |expected| {
+                    let bot = &bot;
+                    async move {
+                        for _ in 0..60 {
+                            if wheat_count()? <= expected {
+                                break;
+                            }
+                            bot.wait_ticks(1).await;
+                        }
+                        let actual = wheat_count()?;
+                        eyre::ensure!(actual == expected, "expected {expected} wheat after feeding, got {actual}");
+                        Ok::<(), eyre::Report>(())
+                    }
+                };
+                // Azalea's convenience method sends two interactions. One
+                // successful vanilla click sends one, which matters for calves.
+                let feed = |cow: &EntityRef| -> eyre::Result<()> {
+                    bot.write_packet(ServerboundInteract {
+                        entity_id: cow.minecraft_id()?,
+                        hand: InteractionHand::MainHand,
+                        location: Vec3::new(0.0, 0.25, 0.0).into(),
+                        using_secondary_action: false,
+                    });
+                    Ok(())
+                };
+                bot.write_command_packet("give @s wheat 4");
+                bot.write_command_packet("summon cow ~-2.5 ~ ~1.5");
+                bot.write_command_packet("summon cow ~2.5 ~ ~1.5");
+                let mut adults = Box::default();
+                for _ in 0..60 {
+                    adults = bot.nearest_entities_by::<&AbstractAgeableBaby, With<Cow>>(|baby: &AbstractAgeableBaby| !baby.0)?;
+                    if adults.len() >= 2 && wheat_count()? == 4 {
+                        break;
+                    }
+                    bot.wait_ticks(1).await;
+                }
+                eyre::ensure!(adults.len() == 2 && wheat_count()? == 4, "expected two adult cows and four wheat");
+                feed(&adults[0])?;
+                wait_for_wheat(3).await?;
+                feed(&adults[0])?;
+                bot.wait_ticks(5).await;
+                eyre::ensure!(wheat_count()? == 3, "feeding a cow already in love used wheat");
+                feed(&adults[1])?;
+                wait_for_wheat(2).await?;
+                let mut calf = None;
+                for _ in 0..160 {
+                    calf = bot.nearest_entity_by::<&AbstractAgeableBaby, With<Cow>>(|baby: &AbstractAgeableBaby| baby.0)?;
+                    if calf.is_some() && bot.experience()?.total > starting_xp {
+                        break;
+                    }
+                    bot.wait_ticks(1).await;
+                }
+                let calf = calf.ok_or_else(|| eyre::eyre!("baby cow was never tracked"))?;
+                let xp = bot.experience()?.total - starting_xp;
+                eyre::ensure!((1..=7).contains(&xp), "expected 1 to 7 XP from breeding, got {xp}");
+                eyre::ensure!(wheat_count()? == 2, "two parents should use two wheat");
+                feed(&adults[0])?;
+                bot.wait_ticks(5).await;
+                eyre::ensure!(wheat_count()? == 2, "feeding a cow on cooldown used wheat");
+                feed(&calf)?;
+                wait_for_wheat(1).await?;
+                println!("[{}] bred two cows, gained {xp} XP, fed the calf and checked both feeding cooldowns", bot.username());
+                Ok::<(), eyre::Report>(())
+            }.await;
+            if let Err(error) = result {
+                eprintln!("[{}] breed test failed: {error:#}", bot.username());
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
+        Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
+            eprintln!("[{}] breed test failed: {event:?}", bot.username());
             std::process::exit(1);
         }
         _ => {}

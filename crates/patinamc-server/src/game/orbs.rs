@@ -162,41 +162,44 @@ impl Game {
                     orb.age = 0;
                     continue;
                 }
-                let id = self.next_entity_id;
-                self.next_entity_id += 1;
-                let uuid = (u128::from(self.rng.next_u64()) << 64
-                    | u128::from(self.rng.next_u64()))
-                    & !(0xF000 << 64 | 0xC000 << 48)
-                    | (0x4000 << 64 | 0x8000 << 48);
-                let velocity = [
-                    self.rng.between_f64(-0.2, 0.2),
-                    self.rng.between_f64(0.0, 0.4),
-                    self.rng.between_f64(-0.2, 0.2),
-                ];
-                let orb = Orb {
-                    id,
-                    uuid,
-                    pos,
-                    velocity,
-                    rotation: [0.0; 2],
-                    points,
-                    count: 1,
-                    age: 0,
-                    ticks: 0,
-                    target: None,
-                    on_ground: false,
-                    saved: Default::default(),
-                };
-                let mut pairing = None;
-                for player in self.players.iter_mut().filter(|p| orb.visible(p)) {
-                    for packet in pairing.get_or_insert_with(|| orb.pairing(self.orb_entity_type)) {
-                        player.send_bytes(packet.clone());
-                    }
-                    player.tracking.insert(orb.id);
-                }
-                self.entities.add_orb(orb);
+                self.add_experience_orb(pos, points);
             }
         }
+    }
+
+    pub(super) fn add_experience_orb(&mut self, pos: [f64; 3], points: i32) {
+        let id = self.next_entity_id;
+        self.next_entity_id += 1;
+        let uuid = (u128::from(self.rng.next_u64()) << 64 | u128::from(self.rng.next_u64()))
+            & !(0xF000 << 64 | 0xC000 << 48)
+            | (0x4000 << 64 | 0x8000 << 48);
+        let velocity = [
+            self.rng.between_f64(-0.2, 0.2),
+            self.rng.between_f64(0.0, 0.4),
+            self.rng.between_f64(-0.2, 0.2),
+        ];
+        let orb = Orb {
+            id,
+            uuid,
+            pos,
+            velocity,
+            rotation: [0.0; 2],
+            points,
+            count: 1,
+            age: 0,
+            ticks: 0,
+            target: None,
+            on_ground: false,
+            saved: Default::default(),
+        };
+        let mut pairing = None;
+        for player in self.players.iter_mut().filter(|p| orb.visible(p)) {
+            for packet in pairing.get_or_insert_with(|| orb.pairing(self.orb_entity_type)) {
+                player.send_bytes(packet.clone());
+            }
+            player.tracking.insert(orb.id);
+        }
+        self.entities.add_orb(orb);
     }
 
     pub(super) fn tick_orb(&mut self, slot: Slot) {

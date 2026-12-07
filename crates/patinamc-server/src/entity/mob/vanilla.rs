@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::loot::{farm_stack, sheep_wool};
+use patinamc_data::recipes::find_crafting_recipe;
 
 pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:pig", &PIG);
@@ -30,6 +31,14 @@ static PIG: MobType = MobType {
     speed: 0.25,
     panic_speed: 1.25,
     tempt_speed: 1.2,
+    breeding: Some(Breeding {
+        baby_width: 0.45_f32 as f64,
+        baby_height: 0.45_f32 as f64,
+        baby_eye_height: 0.40625,
+        follow_speed: 1.1,
+        offspring: inherit_appearance,
+        eating_sound: Some(pig_eating_sound),
+    }),
     food: Some("minecraft:pig_food"),
     tempt_item: Some("minecraft:carrot_on_a_stick"),
     tracking_range: 160.0,
@@ -73,6 +82,14 @@ static COW: MobType = MobType {
     speed: 0.2,
     panic_speed: 2.0,
     tempt_speed: 1.25,
+    breeding: Some(Breeding {
+        baby_width: 0.45_f32 as f64,
+        baby_height: 0.7_f32 as f64,
+        baby_eye_height: 0.69_f32 as f64,
+        follow_speed: 1.25,
+        offspring: inherit_appearance,
+        eating_sound: None,
+    }),
     food: Some("minecraft:cow_food"),
     tempt_item: None,
     tracking_range: 160.0,
@@ -116,6 +133,14 @@ static SHEEP: MobType = MobType {
     speed: 0.23,
     panic_speed: 1.25,
     tempt_speed: 1.1,
+    breeding: Some(Breeding {
+        baby_width: 0.45_f32 as f64,
+        baby_height: 0.65_f32 as f64,
+        baby_eye_height: 0.65625,
+        follow_speed: 1.1,
+        offspring: inherit_wool,
+        eating_sound: None,
+    }),
     food: Some("minecraft:sheep_food"),
     tempt_item: None,
     tracking_range: 160.0,
@@ -154,6 +179,14 @@ static CHICKEN: MobType = MobType {
     speed: 0.25,
     panic_speed: 1.4,
     tempt_speed: 1.0,
+    breeding: Some(Breeding {
+        baby_width: 0.3_f32 as f64,
+        baby_height: 0.4_f32 as f64,
+        baby_eye_height: 0.28125,
+        follow_speed: 1.1,
+        offspring: new_chick,
+        eating_sound: None,
+    }),
     food: Some("minecraft:chicken_food"),
     tempt_item: None,
     tracking_range: 160.0,
@@ -211,6 +244,18 @@ fn pig_sound(mob: &Mob, sound: MobSound) -> &'static str {
     sounds.get(sound)
 }
 
+fn pig_eating_sound(mob: &Mob) -> &'static str {
+    if mob.age < 0 {
+        "minecraft:entity.baby_pig.eat"
+    } else {
+        match mob.ty.variant_name(mob.voice, true) {
+            Some("minecraft:big") => "minecraft:entity.pig_big.eat",
+            Some("minecraft:mini") => "minecraft:entity.pig_mini.eat",
+            _ => "minecraft:entity.pig.eat",
+        }
+    }
+}
+
 fn cow_sound(mob: &Mob, sound: MobSound) -> &'static str {
     if mob.ty.variant_name(mob.voice, true) == Some("minecraft:moody") {
         sounds!("cow_moody").get(sound)
@@ -234,6 +279,46 @@ fn chicken_sound(mob: &Mob, sound: MobSound) -> &'static str {
 
 const SHEARED: u8 = 16;
 const COLOUR: u8 = 15;
+
+fn inherit_appearance(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+    // Appearance is inherited. The sound variant keeps its registry default.
+    child.variant = if rng.below(2) == 0 {
+        first.variant
+    } else {
+        second.variant
+    };
+}
+
+fn new_chick(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+    inherit_appearance(child, first, second, rng);
+    set_egg_timer(child, 6000 + rng.below(6000) as i32);
+}
+
+fn inherit_wool(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+    const DYES: [&str; 16] = [
+        "minecraft:white_dye",
+        "minecraft:orange_dye",
+        "minecraft:magenta_dye",
+        "minecraft:light_blue_dye",
+        "minecraft:yellow_dye",
+        "minecraft:lime_dye",
+        "minecraft:pink_dye",
+        "minecraft:gray_dye",
+        "minecraft:light_gray_dye",
+        "minecraft:cyan_dye",
+        "minecraft:purple_dye",
+        "minecraft:blue_dye",
+        "minecraft:brown_dye",
+        "minecraft:green_dye",
+        "minecraft:red_dye",
+        "minecraft:black_dye",
+    ];
+    let colours = [first.state[0] & COLOUR, second.state[0] & COLOUR];
+    let ingredients = colours.map(|colour| ItemId::from_name(DYES[usize::from(colour)]));
+    let mixed = find_crafting_recipe(2, 1, &ingredients)
+        .and_then(|recipe| DYES.iter().position(|&dye| dye == recipe.result.name()));
+    child.state[0] = mixed.map_or_else(|| colours[rng.below(2) as usize], |colour| colour as u8);
+}
 
 fn sheared(mob: &Mob) -> bool {
     mob.state[0] & SHEARED != 0
@@ -352,5 +437,21 @@ fn chicken_egg(mob: &Mob) -> MobDrop {
     MobDrop {
         stack: farm_stack(item, 1),
         sound: "minecraft:entity.chicken.egg",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn red_and_white_sheep_have_a_pink_unsheared_lamb() {
+        let kind = test_type("sheep");
+        let mut red = Mob::new(kind, 1, [0.0; 3]);
+        red.state[0] = SHEARED | 14;
+        let white = Mob::new(kind, 2, [0.0; 3]);
+        let mut lamb = Mob::new(kind, 3, [0.0; 3]);
+        inherit_wool(&mut lamb, &red, &white, &mut Rng::seeded(42));
+        assert_eq!(lamb.state[0], 6);
     }
 }

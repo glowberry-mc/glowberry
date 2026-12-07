@@ -1,5 +1,7 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
+mod breeding;
+
 use bytes::Bytes;
 use patinamc_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry};
 use patinamc_nbt::Compound;
@@ -19,7 +21,7 @@ use crate::{
     entity::{
         ITEMS, ORBS, Slot,
         item::BLOCK_DROP_DELAY,
-        mob::{Hazard, Metadata, Mob, MobSound, Target},
+        mob::{Hazard, Metadata, Mob, MobSound, Pursuit, Target},
         physics,
         saved::{self, StoredEntity},
     },
@@ -27,6 +29,7 @@ use crate::{
     world::chunk::ChunkPos,
 };
 
+#[derive(Debug)]
 pub(crate) enum SummonError {
     InvalidData,
     DuplicateUuid,
@@ -131,10 +134,17 @@ impl Game {
         let target = (!mob.no_ai && mob.health > 0.0)
             .then(|| find_target(mob, &self.players))
             .flatten();
-        let result = self
-            .entities
-            .mob_mut(slot)
-            .tick(&self.world, target, &mut self.rng);
+        let target = if (mob.age < 0 || mob.in_love > 0 || mob.animal_target != 0)
+            && mob.ty.breeding.is_some()
+        {
+            self.animal_goal(slot, target).or(target)
+        } else {
+            target
+        };
+        let mut result =
+            self.entities
+                .mob_mut(slot)
+                .tick(&self.world, target.as_ref(), &mut self.rng);
         self.entities.refile(slot, before);
         if let Some((kind, amount)) = result.damage {
             let source = match kind {
@@ -144,6 +154,12 @@ impl Game {
                 Hazard::Void => "minecraft:out_of_world",
             };
             self.damage_mob(slot, amount, source, None, 0, matches!(kind, Hazard::Void));
+            self.entities
+                .mob_mut(slot)
+                .advance_life(&mut self.rng, &mut result);
+        }
+        if result.growth_particle {
+            self.send_growth_particle(slot);
         }
         if let Some(drop) = result.drop {
             let mob = self.entities.mob(slot);
@@ -371,6 +387,9 @@ impl Game {
             .interact
             .and_then(|interact| interact(mob, tool.item(), &mut self.rng))
         else {
+            if !tool.is_empty() {
+                self.feed_mob(index, slot, hand == Hand::Off, tool.item());
+            }
             return;
         };
         let (pos, silent) = (mob.pos, mob.silent);
@@ -629,14 +648,22 @@ fn find_target(mob: &Mob, players: &[Player]) -> Option<Target> {
                 (
                     Target {
                         feet: p.position,
-                        eyes: p.actor().eye_position()[1],
-                        tempted,
+                        eyes: Some(p.actor().eye_position()[1]),
+                        pursuit: tempted.then_some(Pursuit {
+                            speed: mob.ty.tempt_speed,
+                            stop_distance: 2.5,
+                        }),
                     },
                     distance,
                 )
             })
         })
-        .min_by(|(a, da), (b, db)| b.tempted.cmp(&a.tempted).then_with(|| da.total_cmp(db)))
+        .min_by(|(a, da), (b, db)| {
+            b.pursuit
+                .is_some()
+                .cmp(&a.pursuit.is_some())
+                .then_with(|| da.total_cmp(db))
+        })
         .map(|(target, _)| target)
 }
 
@@ -742,5 +769,14 @@ mod tests {
                 0x1e, 0xff,
             ]
         );
+    }
+
+    #[test]
+    fn calf_metadata_toggles_the_vanilla_baby_flag() {
+        let mut calf = Mob::new(test_type("cow"), 1, [0.0; 3]);
+        for (age, baby) in [(-24_000, 1), (0, 0)] {
+            calf.set_age(age);
+            assert!(metadata(&calf, false).ends_with(&[16, 8, baby, 0xff]));
+        }
     }
 }

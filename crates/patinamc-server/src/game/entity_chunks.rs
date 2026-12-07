@@ -234,6 +234,7 @@ mod tests {
             speed: 0.2,
             panic_speed: 1.0,
             tempt_speed: 1.0,
+            breeding: None,
             food: None,
             tempt_item: None,
             tracking_range: 80.0,
@@ -326,6 +327,54 @@ mod tests {
         let mob = game.entities.mob(slot);
         assert_eq!(mob.type_id, EntityTypeId::from_name(TYPE).unwrap());
         assert_eq!((mob.uuid, mob.pos, mob.state), expected);
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn cows_breed_after_three_seconds_and_spawn_one_experience_orb() {
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("patinamc-breed-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        let love = Compound::new().with("InLove", 600_i32);
+        let pos = [0.5, -60.0, 0.5];
+        game.summon(
+            "minecraft:cow",
+            pos,
+            love.clone().with("variant", "minecraft:warm"),
+        )
+        .unwrap();
+        game.summon(
+            "minecraft:cow",
+            pos,
+            love.clone()
+                .with("variant", "minecraft:warm")
+                .with("NoAI", true),
+        )
+        .unwrap();
+        game.summon("minecraft:sheep", pos, love.with("NoAI", true))
+            .unwrap();
+
+        for _ in 0..58 {
+            game.tick_entities();
+        }
+        assert_eq!(game.entities.len(), 3);
+        game.tick_entities();
+        assert_eq!(game.entities.len(), 5);
+        for index in 0..2 {
+            let parent = game.entities.mob(game.entities.at(index));
+            assert_eq!((parent.age, parent.in_love), (5999, 0));
+        }
+        assert_eq!(game.entities.mob(game.entities.at(2)).in_love, 541);
+        let calf = game.entities.mob(game.entities.at(4));
+        assert_eq!(calf.age, -24_000);
+        assert_eq!(
+            calf.ty.variant_name(calf.variant, false),
+            Some("minecraft:warm")
+        );
+        let orb = game.entities.orb(game.entities.at(3));
+        assert_eq!(orb.count, 1);
+        assert!((1..=7).contains(&orb.points));
         game.world.shutdown();
     }
 

@@ -25,6 +25,9 @@ use crate::{
     world::chunk::{ChunkPos, MIN_Y},
 };
 
+pub const BABY_AGE: i32 = -24_000;
+pub const BREEDING_COOLDOWN: i32 = 6000;
+
 /// The static definitions are shared by the game and chunk IO threads.
 /// Pools are numbered in registration order, independently of wire ids.
 pub struct MobRegistry {
@@ -99,6 +102,7 @@ pub struct MobType {
     pub speed: f64,
     pub panic_speed: f64,
     pub tempt_speed: f64,
+    pub breeding: Option<Breeding>,
     pub food: Option<&'static str>,
     pub tempt_item: Option<&'static str>,
     pub tracking_range: f64,
@@ -110,6 +114,15 @@ pub struct MobType {
     pub loot: Option<&'static MobLoot>,
     pub sounds: &'static MobSounds,
     pub hooks: MobHooks,
+}
+
+pub struct Breeding {
+    pub baby_width: f64,
+    pub baby_height: f64,
+    pub baby_eye_height: f64,
+    pub follow_speed: f64,
+    pub offspring: fn(&mut Mob, &Mob, &Mob, &mut Rng),
+    pub eating_sound: Option<fn(&Mob) -> &'static str>,
 }
 
 pub struct Variant {
@@ -206,11 +219,13 @@ impl MobType {
     }
 
     pub fn tempts(&self, item: ItemId) -> bool {
-        self.tempt_item.is_some_and(|name| item.name() == name)
-            || self
-                .food
-                .and_then(|food| tag("minecraft:item", food))
-                .is_some_and(|ids| ids.binary_search(&u32::from(item.0)).is_ok())
+        self.tempt_item.is_some_and(|name| item.name() == name) || self.is_food(item)
+    }
+
+    pub fn is_food(&self, item: ItemId) -> bool {
+        self.food
+            .and_then(|food| tag("minecraft:item", food))
+            .is_some_and(|ids| ids.binary_search(&u32::from(item.0)).is_ok())
     }
 }
 
@@ -251,19 +266,25 @@ pub struct Mob {
     pub fire: i16,
     pub age: i32,
     pub age_locked: bool,
+    pub in_love: i32,
+    /// Runtime network id. Zero means there is no mate or adult to follow.
+    pub animal_target: i32,
+    pub courtship_ticks: u8,
+    growth_particles: u8,
     /// Inline bytes owned by the registered type.
     pub state: [u8; 5],
     pub variant: u8,
     pub voice: u8,
-    pub follow_bonus: Option<f64>,
+    /// NaN means the spawn bonus was absent from the saved attributes.
+    pub follow_bonus: f64,
     pub extra: Option<Arc<Compound>>,
     pub sync: MobSync,
     pub ticks: u32,
     pub player_damage_ticks: u8,
     travel: [f32; 2],
-    travel_ticks: u16,
+    travel_ticks: u8,
     panic_ticks: u8,
-    sound_ticks: u16,
+    sound_ticks: u8,
     step_distance: f32,
 }
 
@@ -280,8 +301,14 @@ pub struct MobSync {
 #[derive(Clone, Copy)]
 pub struct Target {
     pub feet: [f64; 3],
-    pub eyes: f64,
-    pub tempted: bool,
+    pub eyes: Option<f64>,
+    pub pursuit: Option<Pursuit>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Pursuit {
+    pub speed: f64,
+    pub stop_distance: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -298,6 +325,7 @@ pub struct MobTick {
     pub drop: Option<PendingDrop>,
     pub ambient: bool,
     pub step: bool,
+    pub growth_particle: bool,
 }
 
 pub struct Hurt {
@@ -333,6 +361,10 @@ impl Mob {
             fire: 0,
             age: 0,
             age_locked: false,
+            in_love: 0,
+            animal_target: 0,
+            courtship_ticks: 0,
+            growth_particles: 0,
             state: ty.definition.initial_state,
             variant: ty
                 .definition
@@ -346,7 +378,7 @@ impl Mob {
                 .as_ref()
                 .and_then(|variant| variant.id_of(variant.default))
                 .unwrap_or(0),
-            follow_bonus: None,
+            follow_bonus: f64::NAN,
             extra: None,
             sync: MobSync {
                 base: pos,
@@ -382,9 +414,9 @@ impl Mob {
             self.voice = random.below(registry.entries.len() as i32) as u8;
         }
         if group_index > 0 && random.next_f32() <= 0.05 {
-            self.age = -24_000;
+            self.set_age(BABY_AGE);
         }
-        self.follow_bonus = Some(random.next_gaussian() * 0.05);
+        self.follow_bonus = random.next_gaussian() * 0.05;
         if let Some(initialise) = self.ty.hooks.generated {
             initialise(self, biome, random);
         }
@@ -393,14 +425,53 @@ impl Mob {
     }
 
     pub fn bbox(&self) -> Aabb {
-        let ty = self.ty;
-        let scale = if self.age < 0 { 0.5 } else { 1.0 };
-        let half = ty.width * scale * 0.5;
+        let [width, height, _] = self.dimensions();
+        let half = width * 0.5;
         let [x, y, z] = self.pos;
         Aabb {
             min: [x - half, y, z - half],
-            max: [x + half, y + ty.height * scale, z + half],
+            max: [x + half, y + height, z + half],
         }
+    }
+
+    pub fn dimensions(&self) -> [f64; 3] {
+        let ty = self.ty;
+        if self.age >= 0 {
+            [ty.width, ty.height, ty.eye_height]
+        } else if let Some(breeding) = &ty.breeding {
+            [
+                breeding.baby_width,
+                breeding.baby_height,
+                breeding.baby_eye_height,
+            ]
+        } else {
+            [ty.width * 0.5, ty.height * 0.5, ty.eye_height * 0.5]
+        }
+    }
+
+    pub fn set_age(&mut self, age: i32) {
+        self.sync.dirty |= (self.age < 0) != (age < 0);
+        self.age = age;
+    }
+
+    pub fn can_grow(&self) -> bool {
+        self.age < 0 && !self.age_locked
+    }
+
+    pub fn feed_baby(&mut self) {
+        // Vanilla rounds the remaining time to whole seconds before taking 10%.
+        let seconds = (self.age.unsigned_abs() / 20) as f32;
+        let gained = (seconds * 0.1) as i32 * 20;
+        let forced = saved::add_forced_age(self, gained);
+        let age = self.age + gained;
+        self.set_age(if age == 0 { forced } else { age });
+        if self.growth_particles == 0 {
+            self.growth_particles = 40;
+        }
+    }
+
+    pub fn panicking(&self) -> bool {
+        self.panic_ticks > 0
     }
 
     pub fn visible_from(&self, [x, _, z]: [f64; 3], range: f64) -> bool {
@@ -425,6 +496,7 @@ impl Mob {
             damage - self.last_damage
         };
         self.last_damage = damage;
+        self.in_love = 0;
         self.health = (self.health - taken).max(0.0);
         self.sync.dirty = true;
         Some(Hurt {
@@ -456,7 +528,7 @@ impl Mob {
     pub fn tick(
         &mut self,
         terrain: &dyn Terrain,
-        target: Option<Target>,
+        target: Option<&Target>,
         rng: &mut Rng,
     ) -> MobTick {
         self.ticks = self.ticks.wrapping_add(1);
@@ -465,22 +537,14 @@ impl Mob {
         self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
         let mut result = MobTick::default();
         if self.health > 0.0 {
-            if !self.age_locked && !self.no_ai {
-                let baby = self.age < 0;
-                self.age -= self.age.signum();
-                self.sync.dirty |= baby && self.age == 0;
-            }
-            if let Some(tick) = self.ty.hooks.tick {
-                result.drop = tick(self, rng);
-            }
             // Start the ambient clock at a random offset so a batch of mobs
             // arriving on the same tick does not all vocalise together.
             if self.ticks == 1 {
-                self.sound_ticks = 40 + rng.below(160) as u16;
+                self.sound_ticks = 40 + rng.below(160) as u8;
             }
             self.sound_ticks = self.sound_ticks.saturating_sub(1);
             if self.sound_ticks == 0 {
-                self.sound_ticks = 80 + rng.below(160) as u16;
+                self.sound_ticks = 80 + rng.below(160) as u8;
                 result.ambient = true;
             }
         } else {
@@ -488,7 +552,7 @@ impl Mob {
         }
 
         let [x, y, z] = self.pos;
-        let eye_height = self.ty.eye_height * if self.age < 0 { 0.5 } else { 1.0 };
+        let eye_height = self.dimensions()[2];
         let wet = physics::in_water(terrain, [x, y + 0.05, z]);
         if self.fire > 0 {
             if wet {
@@ -529,7 +593,7 @@ impl Mob {
                 moved = step;
             } else if (self.travel_ticks > 0
                 || self.panic_ticks > 0
-                || target.is_some_and(|t| t.tempted))
+                || target.is_some_and(|t| t.pursuit.is_some()))
                 && self.ticks.is_multiple_of(8)
             {
                 self.vel[1] = 0.42;
@@ -585,13 +649,37 @@ impl Mob {
         {
             self.vel[1] *= scale;
         }
+        if result.damage.is_none() {
+            self.advance_life(rng, &mut result);
+        }
         result
+    }
+
+    /// Age and type-specific effects advance after movement and its damage.
+    pub fn advance_life(&mut self, rng: &mut Rng, result: &mut MobTick) {
+        if self.health > 0.0 {
+            if self.can_grow() || self.age > 0 {
+                self.set_age(self.age - self.age.signum());
+            }
+            if self.age != 0 {
+                self.in_love = 0;
+            } else if self.in_love > 0 {
+                self.in_love -= 1;
+            }
+            if self.growth_particles != 0 {
+                result.growth_particle = self.growth_particles.is_multiple_of(4);
+                self.growth_particles -= 1;
+            }
+            if let Some(tick) = self.ty.hooks.tick {
+                result.drop = tick(self, rng);
+            }
+        }
     }
 
     fn steer(
         &mut self,
         terrain: &dyn Terrain,
-        target: Option<Target>,
+        target: Option<&Target>,
         eye: f64,
         wet: bool,
         rng: &mut Rng,
@@ -599,28 +687,30 @@ impl Mob {
         let ty = self.ty;
         let mut speed = ty.speed;
         let mut direction = self.travel.map(f64::from);
-        let panicking = self.panic_ticks > 0;
+        let panicking = self.panicking();
         self.panic_ticks = self.panic_ticks.saturating_sub(1);
         if wet && rng.below(5) != 0 {
             self.vel[1] = (self.vel[1] + 0.04).min(0.3);
         }
         if panicking {
             speed *= ty.panic_speed;
-        } else if let Some(target) = target.filter(|target| target.tempted) {
+        } else if let Some((target, pursuit)) =
+            target.and_then(|target| target.pursuit.map(|pursuit| (target, pursuit)))
+        {
             let dx = target.feet[0] - self.pos[0];
             let dz = target.feet[2] - self.pos[2];
-            direction = if dx.hypot(dz) > 2.5 {
+            direction = if dx.hypot(dz) > pursuit.stop_distance {
                 [dx, dz]
             } else {
                 [0.0; 2]
             };
-            speed *= ty.tempt_speed;
+            speed *= pursuit.speed;
         } else {
             self.travel_ticks = self.travel_ticks.saturating_sub(1);
             if self.travel_ticks == 0 && rng.below(120) == 0 {
                 let angle = rng.between_f64(0.0, std::f64::consts::TAU);
                 self.travel = [angle.cos() as f32, angle.sin() as f32];
-                self.travel_ticks = 20 + rng.below(50) as u16;
+                self.travel_ticks = 20 + rng.below(50) as u8;
                 direction = self.travel.map(f64::from);
             } else if self.travel_ticks == 0 {
                 direction = [0.0; 2];
@@ -645,12 +735,13 @@ impl Mob {
                 self.travel_ticks = 0;
             }
         }
-        if let Some(target) = target.filter(|_| !panicking) {
+        if let Some((target, eyes)) = target
+            .filter(|_| !panicking)
+            .and_then(|target| target.eyes.map(|y| (target, y)))
+        {
             let [dx, dz] = [target.feet[0] - self.pos[0], target.feet[2] - self.pos[2]];
             self.head_yaw = approach_angle(self.head_yaw, heading(dx, dz), 10.0);
-            let pitch = -(target.eyes - self.pos[1] - eye)
-                .atan2(dx.hypot(dz))
-                .to_degrees() as f32;
+            let pitch = -(eyes - self.pos[1] - eye).atan2(dx.hypot(dz)).to_degrees() as f32;
             self.pitch += (pitch - self.pitch).clamp(-10.0, 10.0);
         } else {
             self.head_yaw = approach_angle(self.head_yaw, self.yaw, 10.0);
@@ -696,6 +787,33 @@ mod tests {
 
     use super::*;
     use crate::entity::physics::tests::Grid;
+
+    #[test]
+    fn feeding_rounds_before_accelerating_growth_and_natural_growth_clears_baby_metadata() {
+        let mut calf = Mob::new(test_type("cow"), 0, [0.0; 3]);
+        calf.age = -23_999;
+        calf.no_ai = true;
+        calf.feed_baby();
+        assert_eq!(calf.age, -21_619);
+        let nbt = saved::StoredEntity::Mob(calf.clone()).into_nbt().unwrap();
+        assert_eq!(nbt.int("ForcedAge"), Some(2380));
+
+        calf.age = -1;
+        let mut update = MobTick::default();
+        calf.advance_life(&mut Rng::seeded(1), &mut update);
+        assert_eq!(calf.age, 0);
+        assert!(calf.sync.dirty && update.growth_particle);
+    }
+
+    #[test]
+    fn chick_uses_vanilla_baby_dimensions() {
+        let mut chick = Mob::new(test_type("chicken"), 0, [0.0; 3]);
+        chick.age = BABY_AGE;
+        assert_eq!(
+            chick.dimensions(),
+            [0.3_f32 as f64, 0.4_f32 as f64, 0.28125],
+        );
+    }
 
     #[test]
     fn pig_hurt_cooldown_and_grounded_knockback_match_vanilla() {
