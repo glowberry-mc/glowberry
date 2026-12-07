@@ -19,6 +19,9 @@
 
 pub mod chunk;
 pub mod flat;
+pub(crate) mod fluid;
+#[cfg(test)]
+mod fluid_test;
 mod generation;
 mod io;
 pub mod palette;
@@ -26,6 +29,7 @@ pub mod palette;
 mod parity_test;
 mod pipeline;
 pub mod pregen;
+pub(crate) mod scheduled;
 mod spawn;
 mod storage;
 mod view;
@@ -131,6 +135,8 @@ pub struct World {
     level: LevelData,
     /// Game time in ticks, as `level.dat` stores it.
     time: i64,
+    next_tick_order: i64,
+    ticking: HashSet<ChunkPos>,
     seed: i64,
     spawn: Spawn,
     flat: bool,
@@ -213,6 +219,8 @@ impl World {
             failed: HashSet::new(),
             io: Io::start(dir.to_owned(), terrain, config.worldgen_threads),
             time: level.time(),
+            next_tick_order: 0,
+            ticking: HashSet::new(),
             seed,
             level,
             spawn,
@@ -397,7 +405,11 @@ impl World {
             let mut count = 0;
             for loaded in replies.by_ref() {
                 let pos = match loaded {
-                    io::Loaded::Chunk(pos, chunk) => {
+                    io::Loaded::Chunk(pos, mut chunk) => {
+                        if let Some(ticks) = &mut chunk.ticks {
+                            ticks.activate(self.time);
+                            self.ticking.insert(pos);
+                        }
                         self.furnace_tickers.extend(
                             chunk
                                 .block_entities
@@ -496,6 +508,9 @@ impl World {
             && let Some(local) = crate::block_entity::LocalPos::from_block(pos)
         {
             chunk.remove_block_entity(local);
+        }
+        if old != state {
+            self.fluid_block_changed(pos, old, state);
         }
         Some(old)
     }
@@ -625,6 +640,7 @@ impl World {
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
         let unload: Vec<_> = self.chunks.keys().copied().filter(|&p| !keep(p)).collect();
         for pos in unload {
+            self.ticking.remove(&pos);
             let mut chunk = self.chunks.remove(&pos).expect("listed above");
             if !self.failed.remove(&pos) && chunk.needs_saving() {
                 self.io.send(Request::Save {
@@ -823,6 +839,24 @@ mod tests {
     use patinamc_light::Channel;
 
     use super::*;
+
+    pub(super) fn scratch_world(name: &str, run: impl FnOnce(&mut World)) {
+        let dir = std::env::temp_dir().join(format!("patinamc-{name}-{}", std::process::id()));
+        let config = Config {
+            world: dir.clone(),
+            level_type: LevelType::Flat,
+            ..Config::default()
+        };
+        let mut world = World::open(&config).unwrap();
+        for z in -1..=1 {
+            for x in -1..=1 {
+                world.chunks.insert(ChunkPos { x, z }, Chunk::empty());
+            }
+        }
+        run(&mut world);
+        drop(world);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     /// A new world lights its chunks before they can be sent, a placed torch
     /// lights up on the next tick, and the change becomes a light update.

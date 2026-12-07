@@ -41,7 +41,7 @@ Each event is one optional export. Exporting it is the subscription; there is no
 
 Players are named by entity id, which is never reused, so a stale id fails softly. Handlers return 0 to continue or 1 to cancel.
 
-Block events fire for the player's own action only. Neighbour updates, ripples and (later) pistons and fluids fire nothing: a per-update event is the most expensive thing a plugin API can offer and the easiest way to reorder vanilla.
+Block events fire for the player's own action only. Neighbour updates, ripples and fluid flow fire nothing: a per-update event is the most expensive thing a plugin API can offer and the easiest way to reorder vanilla.
 
 ### Ordering and cancellation
 

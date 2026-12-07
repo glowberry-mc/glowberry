@@ -66,6 +66,9 @@ impl Lake {
                 let [x, yy, z] = at;
                 let state = if y < FLUID_HEIGHT { fluid } else { CAVE_AIR };
                 level.set_block(x, yy, z, state);
+                if y >= FLUID_HEIGHT {
+                    level.schedule_block_tick(x, yy, z, state.block());
+                }
             }
         }
 

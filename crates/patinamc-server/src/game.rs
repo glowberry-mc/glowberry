@@ -155,8 +155,6 @@ struct Game {
     item_entity_type: i32,
     orb_entity_type: i32,
     orbs: Vec<orbs::Orb>,
-    /// Block ticks waiting for their tick to come, as (tick, position).
-    scheduled: Vec<(u64, BlockPos)>,
     /// Number of players currently viewing each open chest or barrel.
     open_counts: HashMap<BlockPos, u32>,
 }
@@ -426,7 +424,6 @@ impl Game {
             item_entity_type,
             orb_entity_type,
             orbs: Vec::new(),
-            scheduled: Vec::new(),
             open_counts: HashMap::new(),
         }
     }

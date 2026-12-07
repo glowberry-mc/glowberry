@@ -1,0 +1,148 @@
+use std::{fmt::Write as _, fs, path::Path};
+
+use patinamc_data::{BlockId, BlockState, block, property::LEVEL};
+
+use crate::block::{BlockWorld, Changes, Rules, flags};
+
+use super::{World, fluid, scheduled::Kind};
+
+use super::BlockPos;
+use super::tests::scratch_world;
+
+const LAYOUTS: &str = include_str!("../../../../tools/fluid-probe/layouts.txt");
+
+fn state(text: &str) -> BlockState {
+    let (name, properties) = text.split_once('[').unwrap_or((text, ""));
+    let mut state = BlockId::from_name(name).unwrap().default_state();
+    for property in properties
+        .trim_end_matches(']')
+        .split(',')
+        .filter(|s| !s.is_empty())
+    {
+        let (name, value) = property.split_once('=').unwrap();
+        state = state.with_str(name, value).unwrap();
+    }
+    state
+}
+
+fn advance(world: &mut World, rules: &Rules, changes: &mut Changes, sources: bool) {
+    world.time += 1;
+    let due = world.due_ticks(Kind::Fluid);
+    let mut level = BlockWorld::new(world, rules, changes);
+    for (pos, id) in due {
+        fluid::tick(&mut level, pos, id, sources);
+    }
+}
+
+#[test]
+fn matches_vanilla_fluid_traces() {
+    let Some(reference) = std::env::var_os("PATINAMC_FLUID_TRACE") else {
+        return;
+    };
+    let reference = fs::read_to_string(reference).unwrap();
+    let mut actual = String::new();
+    let rules = Rules::vanilla();
+    scratch_world("fluid-traces", |world| {
+        let mut changes = Changes::default();
+        for case in LAYOUTS.split("case ").skip(1) {
+            let mut lines = case.lines().filter(|line| !line.trim().is_empty());
+            let header: Vec<_> = lines.next().unwrap().split_whitespace().collect();
+            let name = header[0];
+            let y: i32 = header[1].parse().unwrap();
+            let ticks: i32 = header[2].parse().unwrap();
+            let bottom: i32 = header[3].parse().unwrap();
+            let top: i32 = header[4].parse().unwrap();
+            let sources = header[5].parse().unwrap();
+            let edits: Vec<_> = lines
+                .map(|row| {
+                    let fields: Vec<_> = row.split_whitespace().collect();
+                    let coords: Vec<i32> = fields[..fields.len() - 1]
+                        .iter()
+                        .map(|field| field.parse().unwrap())
+                        .collect();
+                    (coords, state(fields.last().unwrap()))
+                })
+                .collect();
+
+            let mut previous = vec![0; 256 * (top - bottom + 1) as usize];
+            for tick in 0..=ticks {
+                for (edit, block) in &edits {
+                    if edit[0] != tick {
+                        continue;
+                    }
+                    let mut level = BlockWorld::new(world, &rules, &mut changes);
+                    let from = &edit[1..4];
+                    let to = if edit.len() == 7 { &edit[4..] } else { from };
+                    for z in from[2]..=to[2] {
+                        for dy in from[1]..=to[1] {
+                            for x in from[0]..=to[0] {
+                                level.set_block(
+                                    BlockPos::new(x, y + dy, z),
+                                    *block,
+                                    flags::DEFAULT,
+                                );
+                            }
+                        }
+                    }
+                }
+                if tick != 0 {
+                    advance(world, &rules, &mut changes, sources);
+                }
+                write!(actual, "{name} {tick}").unwrap();
+                let mut previous = previous.iter_mut();
+                for dy in bottom..=top {
+                    for z in 0..16 {
+                        for x in 0..16 {
+                            let id = world.block(BlockPos::new(x, y + dy, z)).id();
+                            let last = previous.next().unwrap();
+                            if id != *last {
+                                write!(actual, " {x},{dy},{z}={id}").unwrap();
+                                *last = id;
+                            }
+                        }
+                    }
+                }
+                actual.push('\n');
+            }
+        }
+    });
+    if let Some(path) = std::env::var_os("PATINAMC_FLUID_ACTUAL") {
+        fs::write(Path::new(&path), &actual).unwrap();
+    }
+    for (expected, actual) in reference.lines().zip(actual.lines()) {
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(actual.lines().count(), reference.lines().count());
+}
+
+#[test]
+fn water_turns_down_a_hole_at_the_vanilla_tick() {
+    scratch_world("fluid-hole", |world| {
+        let mut changes = Changes::default();
+        let rules = Rules::vanilla();
+        for x in 0..16 {
+            for z in 0..16 {
+                world
+                    .chunks
+                    .get_mut(&super::ChunkPos { x: 0, z: 0 })
+                    .unwrap()
+                    .set_block(x, 0, z, block::STONE);
+            }
+        }
+        let source = BlockPos::new(7, 1, 7);
+        let hole = BlockPos::new(10, 0, 7);
+        world.set_block(hole, block::AIR);
+        world.set_block(source, block::WATER);
+        for _ in 0..19 {
+            advance(world, &rules, &mut changes, true);
+        }
+        assert_eq!(world.block(hole), block::AIR);
+        assert_eq!(
+            world.block(BlockPos::new(10, 1, 7)),
+            block::WATER.with(LEVEL, 3).unwrap()
+        );
+        assert_eq!(world.block(BlockPos::new(7, 1, 8)), block::AIR);
+        advance(world, &rules, &mut changes, true);
+        assert_eq!(world.block(hole), block::WATER.with(LEVEL, 8).unwrap());
+    });
+}

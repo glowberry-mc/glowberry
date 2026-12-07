@@ -1,0 +1,96 @@
+# name base_y ticks min_relative_y max_relative_y water_source_conversion
+# tick x y z [max_x max_y max_z] block_state
+case floor 16 65 -1 0 true
+0 0 -1 0 15 -1 15 stone
+0 7 0 7 water
+46 7 0 7 air
+
+case stairs 36 40 -2 1 true
+0 0 -2 0 15 -2 15 stone
+0 0 -1 0 7 -1 15 stone
+0 7 0 6 stone_stairs[facing=east]
+0 7 0 8 stone_stairs[facing=west]
+0 7 0 7 water
+
+case holes 56 40 -4 0 true
+0 0 -4 0 15 -4 15 stone
+0 0 -1 0 15 -1 15 stone
+0 10 -1 7 air
+0 7 -1 11 air
+0 7 0 7 water
+
+case sources 76 30 -1 0 true
+0 0 -1 0 15 -1 15 stone
+0 6 0 7 water
+0 8 0 7 water
+
+case no_sources 96 30 -1 0 false
+0 0 -1 0 15 -1 15 stone
+0 6 0 7 water
+0 8 0 7 water
+
+case lava_side 116 64 -1 0 true
+0 0 -1 0 15 -1 15 stone
+0 7 0 7 lava
+0 9 0 7 water
+0 3 0 7 lava
+0 3 0 9 water
+
+case lava_down 136 62 -1 2 true
+0 0 -1 0 15 -1 15 stone
+0 7 0 7 water
+0 7 1 7 lava
+
+case water_down 156 45 -1 2 true
+0 0 -1 0 15 -1 15 stone
+0 7 0 7 lava
+0 7 2 7 water
+
+case wet_slabs 176 45 -2 1 true
+0 0 -2 0 15 -2 15 stone
+0 5 -1 6 stone_slab[type=top]
+0 6 0 6 stone_slab[type=bottom]
+0 7 0 6 stone_slab[type=top]
+0 7 0 5 stone_slab[type=bottom,waterlogged=true]
+0 5 0 6 water
+0 9 1 6 stone_slab[type=top,waterlogged=true]
+
+case falling 196 50 -1 4 true
+0 0 -1 0 15 -1 15 stone
+0 7 4 7 water
+31 7 4 7 air
+
+case flowing_lava 216 70 -1 0 true
+0 0 -1 0 15 -1 15 stone
+0 6 0 6 lava
+33 8 0 6 water
+
+case neighbour 236 30 -1 0 true
+0 0 -1 0 15 -1 15 stone
+0 7 0 6 stone
+0 6 0 7 8 0 7 stone
+0 7 0 8 stone
+0 7 0 7 water
+13 7 0 6 air
+
+case fill_slabs 256 20 -1 0 true
+0 0 -1 0 15 -1 15 stone
+0 4 0 5 10 0 5 stone
+0 4 0 7 10 0 7 stone
+0 4 0 6 stone
+0 10 0 6 stone
+0 6 0 6 stone_slab[type=bottom]
+0 7 0 6 stone_slab[type=top]
+0 5 0 6 water
+
+case fill_slabs_down 276 20 -1 1 true
+0 0 -1 0 15 -1 15 stone
+0 5 0 6 stone_slab[type=bottom]
+0 9 0 6 stone_slab[type=top]
+0 5 1 6 water
+0 9 1 6 water
+
+case lava_stair 296 95 -2 1 true
+0 0 -2 0 15 -2 15 stone
+0 0 -1 0 8 -1 15 stone
+0 6 0 7 lava

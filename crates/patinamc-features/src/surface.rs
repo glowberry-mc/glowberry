@@ -193,6 +193,7 @@ impl Surface {
                     return false;
                 }
                 level.set_block(x, y, z, *state);
+                level.schedule_fluid_tick(x, y, z, state.data().fluid.kind());
                 true
             }
         }

@@ -10,7 +10,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Azalea (MIT) is fine to read and adapt. Keep its copyright notice on anything substantial you adapt.
 - Mojang's code is under the Minecraft EULA. Read the decompiled server to understand behaviour, then write our own code. Never paste or line-by-line translate Mojang code.
   - In practice: don't carry over Mojang's class, method or local variable names, or its statement-by-statement structure. Registry ids, NBT keys, translation keys and protocol field names are fine. Design the code our own way and check parity on outcomes (wire bytes, block states, light values, generated chunks), not by mirroring the source.
-  - Where vanilla's behaviour is intricate (lighting, worldgen), work clean room: the implementer doesn't read that part of the decompiled server and checks against a harness that runs vanilla as a black box.
+  - Where vanilla's behaviour is intricate (lighting, worldgen, fluids), work clean room: the implementer doesn't read that part of the decompiled server and checks against a harness that runs vanilla as a black box.
 - Never commit Mojang's jar, data generator output or assets. `data/` is gitignored for this reason.
 
 ## Layout
@@ -22,13 +22,14 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - `crates/patinamc-server`: the `patinamc` binary. `net.rs` runs each connection up to play, `game.rs` is the game thread, `world/` holds chunks, `world/io.rs` is the chunk IO thread, `world/pipeline.rs` steps new chunks through terrain and features, and `world/generation.rs` runs those jobs on its worldgen threads.
 - `docs/memory.md`: the memory layout design. Read it before changing world storage.
 - `tools/azbot`: an Azalea bot used as a strict test client. Not a workspace member: Azalea needs nightly.
-- `tools/*-harness`, `tools/spawn-probe`, `tools/feature-probe`: our own Java that runs Mojang's classes as a black box to dump reference values. Each has a README. Their output never goes in the repository.
+- `tools/*-harness`, `tools/spawn-probe`, `tools/feature-probe`, `tools/fluid-probe`: our own Java that runs Mojang's classes as a black box to dump reference values. Each has a README. Their output never goes in the repository.
 
 ## Design rules
 
 - One game thread owns the world and runs the 20 TPS tick in vanilla's order. Tokio tasks only do networking. The game thread hands each connection encoded packet bodies as `Bytes`; the connection's writer task frames and compresses them.
 - Encode a broadcast once and clone the `Bytes`.
 - Block storage keeps vanilla's palette widths and bit packing, so encoding a chunk is a copy. Uniform sections and light layers cost no heap.
+- Pending block and fluid ticks belong to their chunks. The game thread runs block ticks before fluid ticks, then proceeds to entities. Chunk NBT stores both queues as relative delays. New springs queue a fluid tick during decoration.
 - No ECS: it would reorder updates that vanilla players can observe.
 
 ## Working here
@@ -43,6 +44,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Run `cargo xtask worlddiff --seed 42 --radius 8` for a headless vanilla comparison. See [World generation comparisons](docs/worlddiff.md) for slices and generation order checks.
 - A player file that fails to load is logged, the player starts afresh, and the file is never saved over that session, as with broken chunks. Saved item components PatinaMC has no protocol value for are kept as NBT and written back unchanged; clients don't see them.
 - When bumping `MC_VERSION`, recheck the README's "Other servers" section against each project's README and update its date.
+- Run `tools/fluid-probe/run.sh` in a fresh temporary directory to capture vanilla water and lava block states per tick. Set `PATINAMC_FLUID_TRACE` to the resulting `vanilla.txt` to compare the trace with PatinaMC. See [Fluid probe](tools/fluid-probe/README.md).
 - No test may call Mojang's servers. Anything live is `#[ignore]`d.
 - To read vanilla: decompile `data/server-<version>.jar` (the inner jar under `META-INF/versions/`) with Vineflower into a directory outside the repo.
 

@@ -21,7 +21,11 @@ use crate::{
     entity::{item::BLOCK_DROP_DELAY, physics},
     loot::{self, Breaking, enchantment_level},
     vitals::{self, DamageKind, Vitals},
-    world::chunk::{ChunkPos, MIN_Y},
+    world::{
+        chunk::{ChunkPos, MIN_Y},
+        fluid,
+        scheduled::Kind,
+    },
 };
 
 /// Vanilla's per-player digging state.
@@ -485,8 +489,8 @@ impl Game {
         let mut rest = Vec::new();
         for effect in effects {
             match effect {
-                block::Effect::ScheduleTick { pos, delay } => {
-                    self.scheduled.push((self.ticks + u64::from(delay), pos));
+                block::Effect::ScheduleTick { pos, block, delay } => {
+                    self.world.schedule_block_tick(pos, block, delay);
                 }
                 block::Effect::Drops { pos, state } => {
                     let world = &self.world;
@@ -516,30 +520,25 @@ impl Game {
         send_effects(&self.players, &mut self.rng, rest);
     }
 
-    /// Runs the block ticks that came due, oldest first.
+    /// Vanilla runs scheduled block ticks, then fluid ticks, before entities.
     pub(super) fn run_scheduled_ticks(&mut self) {
-        let now = self.ticks;
-        if !self.scheduled.iter().any(|&(due, _)| due <= now) {
-            return;
-        }
-        let (due, later): (Vec<_>, Vec<_>) =
-            self.scheduled.drain(..).partition(|&(at, _)| at <= now);
-        self.scheduled = later;
-        for (_, pos) in due {
-            if self.world.loaded(ChunkPos::of_block(pos)).is_none() {
-                continue;
+        for (pos, id) in self.world.due_ticks(Kind::Block) {
+            let state = self.world.block(pos);
+            if state.block().0 == id {
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                (self.rules.behaviour(state).scheduled_tick)(&mut level, pos, state);
+                let effects = level.effects;
+                self.apply_effects(effects);
             }
-            let Game {
-                world,
-                rules,
-                changes,
-                ..
-            } = self;
-            let state = world.block(pos);
-            let mut level = BlockWorld::new(world, rules, changes);
-            (rules.behaviour(state).scheduled_tick)(&mut level, pos, state);
-            let effects = std::mem::take(&mut level.effects);
-            drop(level);
+        }
+        let due = self.world.due_ticks(Kind::Fluid);
+        if !due.is_empty() {
+            let water_sources = self.world.water_source_conversion();
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            for (pos, id) in due {
+                fluid::tick(&mut level, pos, id, water_sources);
+            }
+            let effects = level.effects;
             self.apply_effects(effects);
         }
     }

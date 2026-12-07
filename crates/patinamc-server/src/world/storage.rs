@@ -16,6 +16,7 @@ use super::{
     },
     palette::{Biomes, Blocks, DiskContainer},
     pipeline::Stage,
+    scheduled::ChunkTicks,
 };
 
 const FULL: &str = "minecraft:full";
@@ -36,7 +37,7 @@ pub struct Retained {
     section_extra: Vec<(i8, Compound)>,
     /// Sections outside the world's light range, which vanilla drops.
     outside: Vec<SectionData>,
-    /// Block entities, ticks, structures and anything else at the top level.
+    /// Unmodelled block entities, ticks, structures and anything else at the top level.
     extra: Compound,
 }
 
@@ -335,6 +336,13 @@ pub fn load(data: ChunkData) -> Result<Chunk, String> {
     );
     chunk.inhabited_time = data.inhabited_time;
     crate::block_entity::load_from_extra(&mut retained.extra, &mut chunk.block_entities);
+    chunk.ticks = ChunkTicks::load(
+        ChunkPos {
+            x: data.x,
+            z: data.z,
+        },
+        &mut retained.extra,
+    );
     chunk.retained = Some(Box::new(retained));
     // Vanilla marks every full chunk it loads as unsaved, so each one is
     // written back once it unloads or the world autosaves.
@@ -424,6 +432,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         None => (FULL.into(), new_chunk_extra()),
     };
     crate::block_entity::save_into_extra(pos, &chunk.block_entities, &mut extra);
+    ChunkTicks::save(chunk.ticks.as_deref(), pos, time, &mut extra);
     let settled_faces = chunk.light.settled_faces();
     if chunk.light.is_lit() && settled_faces != 0 {
         extra.insert(SETTLED_LIGHT_FACES, Tag::Byte(settled_faces as i8));

@@ -10,6 +10,7 @@ use crate::block_entity::{self, BlockEntity, BlockEntityData, LocalPos};
 
 use super::{
     palette::{Biomes, Blocks, section_index},
+    scheduled::ChunkTicks,
     storage::Retained,
 };
 
@@ -128,6 +129,7 @@ pub struct Chunk {
     pub(super) inhabited_time: i64,
     /// Block entities in this chunk, sorted by packed chunk-local position.
     pub(super) block_entities: Vec<BlockEntity>,
+    pub(super) ticks: Option<Box<ChunkTicks>>,
     /// What a loaded chunk carries that PatinaMC doesn't model yet.
     pub(super) retained: Option<Box<Retained>>,
     /// Worldgen's surface and ocean floor heightmaps as terrain left them,
@@ -153,6 +155,7 @@ impl Chunk {
             light: ChunkLight::new(LIGHT_HEIGHT),
             inhabited_time: 0,
             block_entities: Vec::new(),
+            ticks: None,
             retained: None,
             worldgen_heightmaps: None,
             dirty: false,

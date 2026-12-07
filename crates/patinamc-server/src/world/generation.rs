@@ -25,21 +25,23 @@ use std::{
     time::Duration,
 };
 
-use patinamc_data::BlockState;
+use patinamc_data::{BlockId, BlockState, FluidId};
 use patinamc_features::{
     carving::{Carvable, Carvers},
     value::OVERWORLD,
 };
+use patinamc_protocol::packets::block::BlockPos;
 use patinamc_terrain::{Carving, Generator, Scratch};
 use tracing::error;
 
-use crate::memory;
+use crate::{block_entity::LocalPos, memory};
 
 use super::{
     chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y, Section},
     flat::FlatGenerator,
     io::Request,
     palette::{Biomes, Blocks},
+    scheduled::{ChunkTicks, Kind},
 };
 
 /// Vanilla's overworld for one seed: terrain, carvers and features.
@@ -401,6 +403,15 @@ impl Region<'_> {
             )
         })
     }
+    fn schedule(&mut self, x: i32, y: i32, z: i32, kind: Kind, id: u16) {
+        if let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z))
+            && let Some((slot, _, _)) = self.locate(x, z)
+            && let Some(chunk) = &mut self.chunks[slot]
+        {
+            ChunkTicks::generated(&mut chunk.ticks, kind, pos, id);
+            self.written[slot] = true;
+        }
+    }
 }
 
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
@@ -422,6 +433,14 @@ impl Region<'_> {
             chunk.set_block(x, y, z, state);
             self.written[slot] = true;
         }
+    }
+
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
+        self.schedule(x, y, z, Kind::Block, id.0);
+    }
+
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, id: FluidId) {
+        self.schedule(x, y, z, Kind::Fluid, id.0);
     }
 
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {

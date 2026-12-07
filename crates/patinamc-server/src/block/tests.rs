@@ -768,7 +768,7 @@ fn levers_flip_buttons_spring_back_and_chests_take_the_click() {
     assert_eq!(pressed, state("stone_button[face=floor,powered=true]"));
     assert!(level.effects.iter().any(|e| matches!(
         e,
-        Effect::ScheduleTick { pos, delay: 20 } if *pos == at(2, 1, 0)
+        Effect::ScheduleTick { pos, delay: 20, .. } if *pos == at(2, 1, 0)
     )));
     (rules.behaviour(pressed).scheduled_tick)(&mut level, at(2, 1, 0), pressed);
     assert_eq!(level.block(at(2, 1, 0)), state("stone_button[face=floor]"));

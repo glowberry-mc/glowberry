@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use patinamc_data::SoundEventId;
+use patinamc_data::{BlockId, SoundEventId};
 use patinamc_data::{BlockState, block, property::LEVEL};
 use patinamc_protocol::packets::block::{BlockPos, LevelEvent, Sound};
 
@@ -10,13 +10,13 @@ use crate::{
         BlockEntityData,
         furnace::{Furnace, FurnaceKind},
     },
-    world::{World, chunk::ChunkPos},
+    world::{World, chunk::ChunkPos, fluid},
 };
 
 /// What a block write does besides changing the block. Values match
 /// vanilla's, which decide what reaches neighbours.
 pub mod flags {
-    /// Tell neighbours their surroundings changed. Nothing listens yet: that is redstone.
+    /// Vanilla's direct neighbour notification flag. Shape updates have their own flag.
     pub const NOTIFY: u32 = 1;
     /// Send the change to clients.
     pub const SEND: u32 = 2;
@@ -60,7 +60,11 @@ pub enum Effect {
     /// A sound for everyone in earshot except `except`.
     Sound { except: Option<i32>, sound: Sound },
     /// The block at `pos` wants its scheduled tick in `delay` ticks.
-    ScheduleTick { pos: BlockPos, delay: u32 },
+    ScheduleTick {
+        pos: BlockPos,
+        block: BlockId,
+        delay: u32,
+    },
     /// A block broke on its own, as a torch does when its wall goes, and
     /// drops its loot with no tool.
     Drops { pos: BlockPos, state: BlockState },
@@ -144,6 +148,15 @@ impl<'a> BlockWorld<'a> {
             return false;
         }
         self.changes.record(pos, flags & flags::SEND != 0);
+        if fluid::quench(self, pos, state) {
+            return true;
+        }
+        if !state.data().fluid.is_empty() {
+            for direction in fluid::NOTIFY_ORDER {
+                let at = relative(pos, direction);
+                fluid::quench(self, at, self.block(at));
+            }
+        }
         if flags & flags::NO_RESHAPE == 0 && budget > 0 {
             // Neighbours always send their changes and drop their items.
             self.ripple(
@@ -253,7 +266,11 @@ impl<'a> BlockWorld<'a> {
 
     /// Asks for the block's scheduled tick after `delay` ticks.
     pub fn schedule_tick(&mut self, pos: BlockPos, delay: u32) {
-        self.effects.push(Effect::ScheduleTick { pos, delay });
+        self.effects.push(Effect::ScheduleTick {
+            pos,
+            block: self.block(pos).block(),
+            delay,
+        });
     }
 
     pub fn open_menu(&mut self, entity_id: i32, pos: BlockPos) {

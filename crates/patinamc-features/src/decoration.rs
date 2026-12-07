@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use patinamc_data::{BlockState, SyncedRegistry};
+use patinamc_data::{BlockId, BlockState, FluidId, SyncedRegistry};
 use serde_json::Value;
 
 use crate::{
@@ -71,6 +71,9 @@ impl Heightmap {
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState;
     /// Sets a block, doing nothing outside the region and the world.
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState);
+    /// Schedules a tick to run when the chunk begins ticking.
+    fn schedule_block_tick(&mut self, _x: i32, _y: i32, _z: i32, _id: BlockId) {}
+    fn schedule_fluid_tick(&mut self, _x: i32, _y: i32, _z: i32, _id: FluidId) {}
     /// One above the highest block of the column that counts for `heightmap`.
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32;
     /// The biome at a block, after vanilla's zoom from 4 by 4 by 4 cells, as

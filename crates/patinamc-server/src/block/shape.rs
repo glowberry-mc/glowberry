@@ -72,6 +72,46 @@ pub fn face_supports(boxes: &[Aabb], face: Direction, support: Support) -> bool 
     }
 }
 
+/// Whether two collision faces leave no opening for fluid between the blocks.
+pub(crate) fn seals_face(from: BlockState, to: BlockState, direction: Direction) -> bool {
+    let axis = match direction.axis() {
+        Axis::X => 0,
+        Axis::Y => 1,
+        Axis::Z => 2,
+    };
+    let (u, v) = match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    let near = 1.0e-7;
+    let far = 1.0 - near;
+    let samples = if direction.step()[axis] > 0 {
+        [far, near]
+    } else {
+        [near, far]
+    };
+    let touched = [from, to]
+        .into_iter()
+        .zip(samples)
+        .flat_map(|(state, sample)| {
+            state
+                .data()
+                .collision
+                .boxes()
+                .iter()
+                .filter(move |b| b.min[axis] <= sample && sample < b.max[axis])
+        });
+    let mut partial = Vec::new();
+    for b in touched {
+        if b.min[u] <= near && b.min[v] <= near && b.max[u] >= far && b.max[v] >= far {
+            return true;
+        }
+        partial.push([b.min[u], b.min[v], b.max[u], b.max[v]]);
+    }
+    partial.len() > 1 && covers(&partial, &[[0.0, 0.0, 1.0, 1.0]])
+}
+
 /// Whether the union of `shape` covers every rectangle in `test`.
 pub fn covers(shape: &[Rect], test: &[Rect]) -> bool {
     test.iter().all(|t| {

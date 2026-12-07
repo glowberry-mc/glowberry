@@ -1,0 +1,38 @@
+# Fluid probe
+
+This tests water and lava against vanilla 26.3 as a black box. The Java
+driver starts vanilla's game-test overworld with a forced chunk, disables
+random ticks, places the blocks in `layouts.txt` and advances the world one
+game tick at a time. It samples block state IDs after each tick, including
+states that change to air, and records a line even when nothing changes.
+It opens no network socket. PatinaMC's implementation was written without
+reading the decompiled fluid classes.
+
+Run both sides from the repository root with Java 25 and the server jar from
+`cargo xtask datagen`.
+
+```sh
+work="$(mktemp -d /tmp/patinamc-fluid-probe.XXXXXX)"
+tools/fluid-probe/run.sh "$work"
+PATINAMC_FLUID_TRACE="$work/vanilla.txt" \
+  cargo test -p patinamc-server world::fluid_test::matches_vanilla_fluid_traces
+```
+
+The Rust test uses the same edits and compares every changed state in the
+sampled chunk. Set `PATINAMC_FLUID_ACTUAL` to a scratch file to save PatinaMC's
+trace for a full diff. Set `PATINAMC_PROBE_TICK_ORDER` to a layout name when
+running the Java side to inspect vanilla's queued fluid ticks for that layout.
+Keep trace output and both games' test worlds outside the repository.
+
+Each case in `layouts.txt` names a base Y, tick count, inclusive range of
+relative Y values to sample, and the value of `water_source_conversion`.
+Edit coordinates are relative to that base Y. Tick 0 shows the setup.
+Subsequent edits happen immediately before that numbered tick. Each case
+uses a different height so earlier layouts can finish draining in the same
+world. The layouts cover flat spread and decay, stairs and drop selection,
+source conversion, both directions of water and lava contact, waterlogged
+slabs, falling columns and a blocked source whose neighbour is removed.
+
+All 15 layouts matched, covering 721 sampled frames. The decoration probe
+also recorded a delay-zero fluid tick from a spring and delay-zero cave-air
+block ticks from a lake's carved space.

@@ -397,8 +397,11 @@ fn read(
     pending: &HashMap<ChunkPos, Pending>,
     pos: ChunkPos,
 ) -> Result<Option<Box<Chunk>>, ()> {
-    if let Some((chunk, _, stage)) = pending.get(&pos) {
+    if let Some((chunk, time, stage)) = pending.get(&pos) {
         let mut chunk = chunk.clone();
+        if let Some(ticks) = &mut chunk.ticks {
+            ticks.freeze_at(*time);
+        }
         // As if read back from disk once the write lands.
         chunk.dirty = stage.is_none() && chunk.retained.as_ref().is_none_or(|r| r.is_full());
         if let Some(stage) = stage {

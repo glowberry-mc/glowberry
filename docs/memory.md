@@ -168,16 +168,17 @@ Ticking block entities are listed in one level-wide `Vec` in insertion order, be
 
 ### Scheduled ticks
 
-```rust
-    trigger: u64,
-    sub_order: u64,
-    pos: u32,                            // packed chunk-local
-    kind: u16,                           // block or fluid id
-    priority: i8,
-}
-```
+A chunk with pending ticks allocates one `ChunkTicks` holding a sorted vector
+for each tick type. Each entry holds an absolute trigger time, sub-tick order,
+packed chunk-local position, registry id and priority in 24 bytes. Empty chunks
+use one inline optional pointer and no heap. A chunk drops the vectors when
+both queues drain. Small queues check for duplicates by scanning their entries.
 
-Allocated only when a chunk has ticks pending. Ordering is vanilla's: trigger tick, then priority, then the level-wide sub-tick counter.
+The game thread indexes only chunks with pending work. Within a chunk the
+trigger time, priority and sub-tick order determine its next entry. Once the
+head is due, priority and sub-tick order decide which chunk runs next.
+Block ticks run before fluid ticks. On disk each entry stores a delay relative
+to the save time, so time spent unloaded does not spend the delay.
 
 ### Entities
 
