@@ -253,6 +253,8 @@ impl ChunkLight {
                     level == self.get(Channel::Sky, index + 1, column)
                 });
             if implied {
+                // The layer now inherits light and has no array to save.
+                self.written[Channel::Sky as usize] &= !(1 << index);
             }
         }
     }
@@ -365,6 +367,24 @@ mod tests {
         assert_eq!(light.level(Channel::Sky, 0, 40, 0), 15);
         light.make_all_concrete();
         assert_eq!(light.level(Channel::Sky, 3, 7, 4), 9);
+    }
+
+    #[test]
+    fn a_trimmed_sky_layer_keeps_its_light_without_a_saved_array() {
+        let mut light = ChunkLight::new(Height::new(0, 2));
+        let column = local_index(3, 0, 4);
+        light.stored = 1 << 2;
+        light.set(Channel::Sky, 2, column, 9);
+        for y in 0..16 {
+            light.set(Channel::Sky, 1, column + y * 256, 9);
+        }
+        assert!(light.saved_layer(Channel::Sky, 1).is_some());
+
+        light.compact();
+
+        assert_eq!(light.level(Channel::Sky, 3, 12, 4), 9);
+        assert!(light.saved_layer(Channel::Sky, 1).is_none());
+        assert!(light.saved_layer(Channel::Sky, 2).is_some());
     }
 
     #[test]

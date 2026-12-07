@@ -6,7 +6,7 @@
 //! `location_check` on a block, `entity_properties` asking only for a
 //! breaker, and `match_tool` on items, item tags and enchantment levels;
 //! functions `set_count`, `limit_count`, `apply_bonus` (all three formulas),
-//! `copy_state` and `explosion_decay` (a no-op without explosions).
+//! `copy_state` and `explosion_decay`.
 //! `copy_components` is still ignored. Chest tables also support empty and
 //! nested entries and random enchantments. Unsupported entries and conditions
 //! report a build warning, as do modifiers the evaluator skips.
@@ -78,6 +78,8 @@ pub struct Breaking<'a> {
     pub tool: &'a ItemStack,
     /// Whether something broke the block, as a player does.
     pub breaker: bool,
+    /// Set only for explosions whose game rule decays drops.
+    pub explosion_radius: Option<f32>,
     /// Reads nearby blocks for `location_check`.
     pub block_at: &'a dyn Fn(BlockPos) -> BlockState,
 }
@@ -85,12 +87,15 @@ pub struct Breaking<'a> {
 /// What breaking the block drops, split into stacks no bigger than the item
 /// allows, as vanilla splits them.
 pub fn block_drops(context: &Breaking<'_>, rng: &mut Rng) -> Vec<ItemStack> {
-    let Some(table) = context.state.block().loot_table() else {
-        return Vec::new();
-    };
     let mut drops = Vec::new();
-    roll_table(table, context, rng, &mut |stack| split(stack, &mut drops));
+    for_block_drop(context, rng, |stack| drops.push(stack));
     drops
+}
+
+pub fn for_block_drop(context: &Breaking<'_>, rng: &mut Rng, mut drop: impl FnMut(ItemStack)) {
+    if let Some(table) = context.state.block().loot_table() {
+        roll_table(table, context, rng, &mut |stack| split(stack, &mut drop));
+    }
 }
 
 /// Fills the free slots using the loot seed and vanilla's stack splitting and slot order.
@@ -125,7 +130,9 @@ fn fill(
     items: &mut [ItemStack],
 ) {
     let mut rolled = Vec::new();
-    roll_table(table, context, rng, &mut |drop| split(drop, &mut rolled));
+    roll_table(table, context, rng, &mut |drop| {
+        split(drop, &mut |stack| rolled.push(stack))
+    });
 
     let mut free: Vec<_> = items
         .iter()
@@ -164,7 +171,7 @@ struct Drop {
     enchantment: Option<Enchantment>,
 }
 
-fn split(drop: Drop, drops: &mut Vec<ItemStack>) {
+fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
     let state = drop.block_state.map(|properties| {
         let kind = ComponentType::from_name("minecraft:block_state").unwrap();
         (kind, Some(Component::BlockState(properties.into())))
@@ -190,7 +197,7 @@ fn split(drop: Drop, drops: &mut Vec<ItemStack>) {
         let count = left.min(max);
         let stack = ItemStack::new(drop.item, count as i32, patch.as_ref().map(Arc::clone));
         if !stack.is_empty() {
-            drops.push(stack);
+            out(stack);
         }
         left -= count;
     }
@@ -222,7 +229,7 @@ fn roll_pool<R: LootRandom>(
     }
     let rolls = int(pool.rolls, rng);
     for _ in 0..rolls {
-        let mut candidates: Vec<&LootEntry> = Vec::new();
+        let mut candidates = SmallVec::<[&LootEntry; 8]>::new();
         for entry in pool.entries {
             expand(entry, context, rng, &mut candidates);
         }
@@ -292,7 +299,7 @@ fn expand<'t, R: LootRandom>(
     entry: &'t LootEntry,
     context: &Breaking<'_>,
     rng: &mut R,
-    candidates: &mut Vec<&'t LootEntry>,
+    candidates: &mut SmallVec<[&'t LootEntry; 8]>,
 ) -> bool {
     match entry {
         LootEntry::Item { conditions, .. }
@@ -323,7 +330,9 @@ fn all<R: LootRandom>(conditions: &[LootCondition], context: &Breaking<'_>, rng:
 
 fn test<R: LootRandom>(condition: &LootCondition, context: &Breaking<'_>, rng: &mut R) -> bool {
     match condition {
-        LootCondition::SurvivesExplosion => true,
+        LootCondition::SurvivesExplosion => context
+            .explosion_radius
+            .is_none_or(|radius| rng.next_f32() <= radius.recip()),
         LootCondition::AnyOf(terms) => terms.iter().any(|c| test(c, context, rng)),
         LootCondition::AllOf(terms) => all(terms, context, rng),
         LootCondition::Inverted(term) => !test(term, context, rng),
@@ -459,9 +468,14 @@ fn modify<R: LootRandom>(
                     drop.block_state.get_or_insert_with(Vec::new).extend(copied);
                 }
             }
-            LootFunctionKind::ExplosionDecay
-            | LootFunctionKind::CopyBlockEntityComponents
-            | LootFunctionKind::Unsupported => {}
+            LootFunctionKind::ExplosionDecay => {
+                if let Some(radius) = context.explosion_radius {
+                    let chance = radius.recip();
+                    drop.count =
+                        (0..drop.count).filter(|_| rng.next_f32() <= chance).count() as i64;
+                }
+            }
+            LootFunctionKind::CopyBlockEntityComponents | LootFunctionKind::Unsupported => {}
         }
     }
 }
@@ -715,6 +729,7 @@ mod tests {
             pos: BlockPos::new(0, 64, 0),
             tool,
             breaker: true,
+            explosion_radius: None,
             block_at: &air,
         };
         block_drops(&context, rng)

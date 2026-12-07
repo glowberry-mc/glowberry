@@ -47,6 +47,10 @@ impl Slot {
         (self.0 >> 24) as usize
     }
 
+    pub fn is_mob(self) -> bool {
+        self.pool() >= FIRST_MOB
+    }
+
     fn index(self) -> usize {
         (self.0 & 0xff_ffff) as usize
     }

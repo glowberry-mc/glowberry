@@ -1,7 +1,7 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
 mod breeding;
-mod hostile;
+pub(super) mod hostile;
 
 use bytes::Bytes;
 use patinamc_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry};
@@ -22,7 +22,7 @@ use crate::{
     entity::{
         ITEMS, ORBS, Slot,
         item::BLOCK_DROP_DELAY,
-        mob::{Hazard, Metadata, Mob, MobSound, Pursuit, Target},
+        mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target},
         physics,
         saved::{self, StoredEntity},
     },
@@ -138,6 +138,35 @@ impl Game {
         let target = if let Some(hostile) = &mob.ty.hostile {
             if self.hostile_despawn(slot, &hostile.despawn) {
                 return;
+            }
+            let mob = self.entities.mob(slot);
+            if mob.health > 0.0
+                && let Some(before_tick) = mob.ty.hooks.before_tick
+            {
+                let mob = self.entities.mob_mut(slot);
+                let action = before_tick(mob);
+                if matches!(
+                    action,
+                    Some(
+                        MobAction::PrimeFuse
+                            | MobAction::Explode {
+                                just_primed: true,
+                                ..
+                            }
+                    )
+                ) && !mob.flags.silent()
+                {
+                    let pos = mob.pos;
+                    self.entity_sound_from("minecraft:entity.creeper.primed", pos, 1.0, 0.5, 5);
+                }
+                if let Some(MobAction::Explode { power, .. }) = action {
+                    let mob = self.entities.mob_mut(slot);
+                    let explosion = super::explosion::Explosion::mob(mob, power);
+                    // Keep the source addressable for death messages until the entity sweep.
+                    mob.death_ticks = 20;
+                    self.explode(explosion);
+                    return;
+                }
             }
             self.tick_hostile_fire(slot, hostile);
             let mob = self.entities.mob(slot);
@@ -309,7 +338,7 @@ impl Game {
         }
     }
 
-    fn damage_mob(
+    pub(super) fn damage_mob(
         &mut self,
         slot: Slot,
         amount: f32,
@@ -319,19 +348,35 @@ impl Game {
         bypass: bool,
     ) -> bool {
         let mob = self.entities.mob_mut(slot);
-        let amount = if let Some(hostile) = &mob.ty.hostile
-            && source == "minecraft:player_attack"
+        let explosion = matches!(source, "minecraft:explosion" | "minecraft:player_explosion");
+        let amount = if explosion
+            || (mob.ty.hostile.is_some() && source == "minecraft:player_attack")
         {
-            let mut points = mob.attribute("minecraft:armor", f64::from(hostile.armour)) as f32;
+            let base = mob
+                .ty
+                .hostile
+                .as_ref()
+                .map_or(0.0, |hostile| hostile.armour);
+            let mut points = mob.attribute("minecraft:armor", f64::from(base)) as f32;
             let mut toughness = mob.attribute("minecraft:armor_toughness", 0.0) as f32;
+            let mut protection = 0;
             for (slot, _, equipment) in mob.equipped() {
                 if (2..=5).contains(&slot) {
                     let [p, t] = armour(&equipment, i32::from(slot) + 2);
                     points += p;
                     toughness += t;
+                    if explosion {
+                        protection +=
+                            u16::from(loot::enchantment_level(&equipment, "minecraft:protection"))
+                                + 2 * u16::from(loot::enchantment_level(
+                                    &equipment,
+                                    "minecraft:blast_protection",
+                                ));
+                    }
                 }
             }
             crate::vitals::after_armour(amount, points, toughness)
+                * (1.0 - f32::from(protection.min(20)) / 25.0)
         } else {
             amount
         };
@@ -339,7 +384,9 @@ impl Game {
             return false;
         };
         let (id, pos) = (mob.id, mob.pos);
-        if let Some((_, at)) = attacker {
+        if source == "minecraft:player_attack"
+            && let Some((_, at)) = attacker
+        {
             mob.player_damage_ticks = 100;
             let mut away = [pos[0] - at[0], pos[2] - at[2]];
             if away[0].hypot(away[1]) < 0.001 {
@@ -431,13 +478,20 @@ impl Game {
             return;
         };
         let (pos, silent) = (mob.pos, mob.flags.silent());
-        for _ in 0..interaction.rolls {
-            self.mob_drop(pos, interaction.drop.stack.clone());
+        let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        if let Some((stack, rolls)) = interaction.drops {
+            for _ in 0..rolls {
+                self.mob_drop(pos, stack.clone());
+            }
         }
         if !silent {
-            self.entity_sound(interaction.drop.sound, pos, 1.0, 1.0);
+            self.entity_sound_from(interaction.sound, pos, 1.0, interaction.pitch, source);
         }
-        self.damage_held_item(index, hand == Hand::Off, interaction.tool_damage);
+        let off_hand = hand == Hand::Off;
+        if interaction.consume && self.players[index].game_mode != GameMode::Creative {
+            self.players[index].inventory.consume(off_hand, 1);
+        }
+        self.damage_held_item(index, off_hand, interaction.tool_damage);
     }
 
     fn mob_drop(&mut self, pos: [f64; 3], stack: ItemStack) {

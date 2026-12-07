@@ -155,10 +155,11 @@ fn main() {
 
 `Registrar` hands out what vanilla itself registers through: block behaviours and item placement (`Rules`), commands, event handlers, and as they come to exist, entity types and their pools, block entity types, recipe and loot function types, worldgen feature and density function types, tier B client views and tier C payload channels. Vanilla is the first `Mod` in the list.
 
-Farm animals and zombies use this registration pattern inside the server. At
-startup, [the vanilla mob module](../crates/patinamc-server/src/entity/mob/vanilla.rs)
-calls `MobRegistry::register` for pig, cow, sheep, chicken and zombie. To register a
-mob, give it a baked `minecraft:entity_type` id and a static `MobType`. The
+Farm animals, zombies and creepers use this registration pattern inside the
+server. At startup, [the vanilla mob module](../crates/patinamc-server/src/entity/mob/vanilla.rs)
+calls `MobRegistry::register` for pig, cow, sheep, chicken, zombie and creeper.
+To register a mob, give it a baked `minecraft:entity_type` id and a static
+`MobType`. The
 definition configures the shared living simulation and supplies any extra
 metadata, NBT, spawn, tick, interaction and sound hooks. Pig, cow and chicken
 register their variant metadata and sound selection. Sheep register wool
@@ -187,6 +188,13 @@ checks despawning before goals, target selection before melee, and melee
 before ground navigation moves the mob. A hostile type can supply its own
 metadata and NBT hooks. The zombie uses them for the baby flag and preserves
 its door-breaking and conversion state in the entity codec.
+
+Creepers use a hostile pursuit hook to stop navigation while swelling, and
+a pre-tick hook to advance their fuse before movement. The explosion entry
+point takes a centre, power, optional source, fire flag and block interaction.
+Block, mob and TNT interactions select their own drop decay rules. The mob
+interaction also respects `mob_griefing`. Sources can use the same entry
+point without a mob definition.
 
 Registration gives the type a pool and makes it available to `/summon` and
 the entity chunk codec. New normal chunks select original animals from the

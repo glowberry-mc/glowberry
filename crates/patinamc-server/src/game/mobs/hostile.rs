@@ -187,6 +187,33 @@ impl Game {
             state.attack_cooldown = 0;
             mob.reset_navigation();
         }
+        if let Some(pursue) = mob.ty.hooks.hostile_pursuit {
+            let distance =
+                target.map(|index| distance_squared(mob.pos, self.players[index].position));
+            let visible = |mob: &Mob| {
+                sight.unwrap_or_else(|| {
+                    target.is_some_and(|index| can_see(mob, &self.players[index]))
+                })
+            };
+            let moving = pursue(mob, update, distance, &visible);
+            mob.goals.set_hostile(state);
+            return target
+                .map(|index| {
+                    let player = &self.players[index];
+                    Target {
+                        feet: player.position,
+                        eyes: Some(player.actor().eye_position()[1]),
+                        pursuit: moving.then_some(Pursuit::Melee),
+                    }
+                })
+                .or_else(|| {
+                    (!moving).then_some(Target {
+                        feet: mob.pos,
+                        eyes: None,
+                        pursuit: None,
+                    })
+                });
+        }
         let Some(index) = target else {
             mob.goals.set_hostile(state);
             mob.set_aggressive(false);
@@ -256,7 +283,7 @@ fn melee_reach(mob: Aabb, player: Aabb, reach: f64) -> bool {
     })
 }
 
-fn mob_damage(damage: f32, difficulty: Difficulty) -> f32 {
+pub(in crate::game) fn mob_damage(damage: f32, difficulty: Difficulty) -> f32 {
     match difficulty {
         Difficulty::Peaceful => 0.0,
         Difficulty::Easy => damage.min(damage * 0.5 + 1.0),

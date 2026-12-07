@@ -33,6 +33,22 @@ impl Default for SavedFields {
     }
 }
 
+impl SavedFields {
+    /// Items and orbs truncate their remaining health to an integer after a hit.
+    pub fn hurt(&mut self, amount: f32) -> bool {
+        if self
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.bool("Invulnerable"))
+            == Some(true)
+        {
+            return false;
+        }
+        self.health = (f32::from(self.health) - amount) as i16;
+        self.health <= 0
+    }
+}
+
 pub enum StoredEntity {
     Item(DroppedItem),
     Orb(Orb),

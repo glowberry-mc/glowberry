@@ -19,6 +19,8 @@ pub enum DamageKind {
     OutOfWorld,
     Starve,
     MobAttack,
+    Explosion,
+    SourcedExplosion,
     /// `/kill`.
     GenericKill,
 }
@@ -31,8 +33,18 @@ impl DamageKind {
             DamageKind::OutOfWorld => "minecraft:out_of_world",
             DamageKind::Starve => "minecraft:starve",
             DamageKind::MobAttack => "minecraft:mob_attack",
+            DamageKind::Explosion => "minecraft:explosion",
+            DamageKind::SourcedExplosion => "minecraft:player_explosion",
             DamageKind::GenericKill => "minecraft:generic_kill",
         }
+    }
+
+    pub fn is_explosion(self) -> bool {
+        matches!(self, Self::Explosion | Self::SourcedExplosion)
+    }
+
+    pub fn uses_armour(self) -> bool {
+        self == Self::MobAttack || self.is_explosion()
     }
 
     /// Hurts even creative and spectator players.
@@ -167,6 +179,8 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::OutOfWorld => "death.attack.outOfWorld",
         DamageKind::Starve => "death.attack.starve",
         DamageKind::MobAttack => "death.attack.mob",
+        DamageKind::Explosion => "death.attack.explosion",
+        DamageKind::SourcedExplosion => "death.attack.explosion.player",
         DamageKind::GenericKill => "death.attack.genericKill",
     }
 }

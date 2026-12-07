@@ -398,6 +398,7 @@ impl Game {
                         pos,
                         tool: &ItemStack::EMPTY,
                         breaker: false,
+                        explosion_radius: None,
                         block_at: &|at| self.world.block(at),
                     },
                     &mut self.rng,
@@ -435,6 +436,7 @@ impl Game {
                     pos,
                     tool: &tool,
                     breaker: true,
+                    explosion_radius: None,
                     block_at: &|at| world.block(at),
                 },
                 &mut self.rng,
@@ -525,8 +527,8 @@ impl Game {
 
     /// Runs a block's effects: events and sounds to players, scheduled
     /// ticks, and loot from blocks that broke on their own.
-    pub(super) fn apply_effects(&mut self, effects: Vec<block::Effect>) {
-        let mut rest = Vec::new();
+    pub(super) fn apply_effects(&mut self, effects: impl IntoIterator<Item = block::Effect>) {
+        let mut rest = smallvec::SmallVec::<[block::Effect; 4]>::new();
         for effect in effects {
             match effect {
                 block::Effect::ScheduleTick { pos, block, delay } => {
@@ -544,6 +546,7 @@ impl Game {
                             pos,
                             tool: &empty,
                             breaker: false,
+                            explosion_radius: None,
                             block_at: &|at| world.block(at),
                         },
                         &mut self.rng,
@@ -656,13 +659,17 @@ impl Game {
         let animate = player.vitals.invulnerable_ticks <= 10;
         let mut defence = [0.0; 2];
         let mut protection = 0;
-        if kind == DamageKind::MobAttack {
+        if kind.uses_armour() {
             for slot in crate::inventory::ARMOUR {
                 let stack = player.inventory.slot(slot);
                 let [points, toughness] = super::mobs::armour(stack, 12 - slot as i32);
                 defence[0] += points;
                 defence[1] += toughness;
                 protection += u16::from(enchantment_level(stack, "minecraft:protection"));
+                if kind.is_explosion() {
+                    protection +=
+                        2 * u16::from(enchantment_level(stack, "minecraft:blast_protection"));
+                }
             }
         }
         let Some(taken) = player.vitals.hurt(kind, amount, |hit| {
@@ -671,7 +678,7 @@ impl Game {
         }) else {
             return;
         };
-        if attacker.is_some() {
+        if attacker.is_some() || kind.is_explosion() {
             player.add_exhaustion(0.1);
         }
         if animate {
@@ -685,7 +692,9 @@ impl Game {
                 source_direct_id: attacker.map(|(id, _)| id),
                 source_position: None,
             });
-            if let Some((_, pos)) = attacker {
+            if kind == DamageKind::MobAttack
+                && let Some((_, pos)) = attacker
+            {
                 let mut dx = player.position[0] - pos[0];
                 let mut dz = player.position[2] - pos[2];
                 while dx * dx + dz * dz < 1.0e-5 {
@@ -708,7 +717,7 @@ impl Game {
             }
             self.players.iter().for_each(|p| p.send_bytes(body.clone()));
         }
-        if kind == DamageKind::MobAttack {
+        if kind.uses_armour() {
             let wear = (taken / 4.0).max(1.0) as u16;
             for (slot, event) in crate::inventory::ARMOUR.zip([49, 50, 51, 52]) {
                 self.wear_equipment(index, slot, wear, event);
@@ -733,6 +742,7 @@ impl Game {
         let name = super::commands::display_name(player);
         let mob = attacker
             .and_then(|id| self.entities.by_id(id))
+            .filter(|slot| slot.is_mob())
             .map(|slot| self.entities.mob(slot));
         let message = if let Some(mob) = mob {
             Text::translate(

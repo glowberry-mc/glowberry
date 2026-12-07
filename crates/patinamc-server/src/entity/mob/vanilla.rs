@@ -10,6 +10,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:sheep", &SHEEP);
     registry.register("minecraft:chicken", &CHICKEN);
     registry.register("minecraft:zombie", &zombie::ZOMBIE);
+    registry.register("minecraft:creeper", &creeper::CREEPER);
 }
 
 macro_rules! sounds {
@@ -23,6 +24,7 @@ macro_rules! sounds {
     };
 }
 
+mod creeper;
 mod zombie;
 
 static PIG: MobType = MobType {
@@ -389,12 +391,11 @@ fn shear(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> {
     mob.state[0] |= SHEARED;
     mob.sync.dirty = true;
     Some(MobInteraction {
-        drop: MobDrop {
-            stack: sheep_wool(mob.state[0], 1),
-            sound: "minecraft:entity.sheep.shear",
-        },
-        rolls: 1 + rng.below(3) as u8,
+        drops: Some((sheep_wool(mob.state[0], 1), 1 + rng.below(3) as u8)),
+        sound: "minecraft:entity.sheep.shear",
+        pitch: 1.0,
         tool_damage: 1,
+        consume: false,
     })
 }
 

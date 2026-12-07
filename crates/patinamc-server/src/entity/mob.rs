@@ -170,6 +170,7 @@ pub type Metadata<'a> = SmallVec<[(u8, EntityData<'a>); 16]>;
 type MetadataHook = fn(&Mob, &mut Metadata<'_>);
 type InteractHook = fn(&mut Mob, ItemId, &mut Rng) -> Option<MobInteraction>;
 type PendingDrop = fn(&Mob) -> MobDrop;
+type HostilePursuitHook = fn(&mut Mob, bool, Option<f64>, &dyn Fn(&Mob) -> bool) -> bool;
 type TickHook = fn(&mut Mob, &mut Rng) -> Option<PendingDrop>;
 
 pub struct MobHooks {
@@ -182,6 +183,11 @@ pub struct MobHooks {
     pub generated: Option<fn(&mut Mob, u16, &mut FeatureRandom)>,
     /// Runs after age advances. Any drop is applied after movement and damage.
     pub tick: Option<TickHook>,
+    /// Runs before targeting and movement, even for a living mob with NoAI.
+    pub before_tick: Option<fn(&mut Mob) -> Option<MobAction>>,
+    /// Chooses whether to pursue the target after its distance and sight are known.
+    pub hostile_pursuit: Option<HostilePursuitHook>,
+    pub landed: Option<fn(&mut Mob, f64)>,
     pub interact: Option<InteractHook>,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
 }
@@ -195,6 +201,9 @@ impl MobHooks {
         summoned: None,
         generated: None,
         tick: None,
+        before_tick: None,
+        hostile_pursuit: None,
+        landed: None,
         interact: None,
         sound: None,
     };
@@ -237,9 +246,16 @@ pub struct MobDrop {
 }
 
 pub struct MobInteraction {
-    pub drop: MobDrop,
-    pub rolls: u8,
+    pub drops: Option<(ItemStack, u8)>,
+    pub sound: &'static str,
+    pub pitch: f32,
     pub tool_damage: u16,
+    pub consume: bool,
+}
+
+pub enum MobAction {
+    PrimeFuse,
+    Explode { power: f32, just_primed: bool },
 }
 
 #[derive(Clone)]
@@ -709,7 +725,14 @@ impl Mob {
             }
         }
         if self.on_ground {
-            let damage = (self.fall + (-moved.delta[1]).max(0.0) + 1.0e-6 - 3.0).floor() as f32;
+            let distance = self.fall + (-moved.delta[1]).max(0.0);
+            if distance > 0.0
+                && self.health > 0.0
+                && let Some(landed) = self.ty.hooks.landed
+            {
+                landed(self, distance);
+            }
+            let damage = (distance + 1.0e-6 - 3.0).floor() as f32;
             self.fall = 0.0;
             if self.ty.fall_damage && damage > 0.0 {
                 result.damage = Some((Hazard::Fall, damage));

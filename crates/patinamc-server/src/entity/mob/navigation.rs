@@ -363,8 +363,7 @@ impl Mob {
                         .unwrap()
                         .melee
                         .as_ref()
-                        .unwrap()
-                        .speed,
+                        .map_or(1.0, |melee| melee.speed),
                 ),
                 Pursuit::Breed => (Intent::Breed, 1.0),
                 Pursuit::Parent => (
@@ -375,8 +374,8 @@ impl Mob {
             (goal, speed, Some(block_at(feet)))
         } else {
             if let Some(hostile) = &self.ty.hostile
-                && self.goal_target != 0
-                && hostile.melee.is_some()
+                && target.is_some()
+                && (hostile.melee.is_some() || self.ty.hooks.hostile_pursuit.is_some())
             {
                 if self
                     .path

@@ -59,6 +59,7 @@ mod buckets;
 #[path = "commands/mod.rs"]
 mod commands;
 mod entity_chunks;
+mod explosion;
 mod furnaces;
 mod items;
 pub(crate) mod mobs;
@@ -158,6 +159,7 @@ struct Game {
     /// Everything in the world that isn't a player or a block.
     entities: Entities,
     pathfinder: crate::entity::mob::navigation::SearchScratch,
+    explosion: explosion::Scratch,
     rng: Rng,
     item_entity_type: i32,
     orb_entity_type: i32,
@@ -432,6 +434,7 @@ impl Game {
             autosave: true,
             entities,
             pathfinder: Default::default(),
+            explosion: Default::default(),
             rng: Rng::new(),
             item_entity_type,
             orb_entity_type,
@@ -798,6 +801,7 @@ impl Game {
                         pos: p,
                         tool: &ItemStack::EMPTY,
                         breaker: true,
+                        explosion_radius: None,
                         block_at: &|at| self.world.block(at),
                     },
                     &mut self.rng,
@@ -1803,7 +1807,7 @@ impl Game {
 /// Sends `level_event`s to players within 64 blocks, and sounds to those
 /// in earshot (16 blocks, further for loud ones), except any left out.
 /// Block ticks and drops are the caller's: see `Game::apply_effects`.
-fn send_effects(players: &[Player], rng: &mut Rng, effects: Vec<Effect>) {
+fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<Item = Effect>) {
     for effect in effects {
         let (except, body, at, range) = match effect {
             Effect::Event { except, event } => {

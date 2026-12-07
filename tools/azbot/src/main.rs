@@ -15,6 +15,7 @@
 //! With `--breed` it breeds two cows and checks the calf and experience.
 //! With `--path` it leads a cow around a wall with wheat.
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
+//! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 use std::{
     collections::HashSet,
     sync::{
@@ -26,6 +27,7 @@ use std::{
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
 mod buckets;
+mod creeper;
 mod zombie;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -58,6 +60,7 @@ async fn main() -> AppExit {
             "--breed" => state.breed = true,
             "--path" => state.path = true,
             "--zombie" => state.zombie = true,
+            "--creeper" => state.creeper = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -85,6 +88,7 @@ pub struct State {
     breed: bool,
     path: bool,
     zombie: bool,
+    creeper: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -143,6 +147,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.path {
         return path(bot, event).await;
+    }
+    if state.creeper {
+        return creeper::handle(bot, event).await;
     }
     if state.zombie {
         return zombie::handle(bot, event).await;

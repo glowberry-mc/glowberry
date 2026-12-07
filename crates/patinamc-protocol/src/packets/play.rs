@@ -1,5 +1,8 @@
 use bytes::{BufMut, BytesMut};
-use patinamc_data::packets::play::{clientbound, serverbound};
+use patinamc_data::{
+    SoundEventId,
+    packets::play::{clientbound, serverbound},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -924,6 +927,45 @@ impl Clientbound for LevelParticles {
     }
 }
 
+/// A 26.3 explosion visual and its optional impulse for this player.
+pub struct Explode {
+    pub position: [f64; 3],
+    pub power: f32,
+    pub block_count: i32,
+    pub knockback: Option<[f64; 3]>,
+    pub particle_id: i32,
+    pub sound: SoundEventId,
+    pub block_particles: [(i32, f32); 2],
+    pub play_sound: bool,
+}
+
+impl Clientbound for Explode {
+    const ID: i32 = clientbound::EXPLODE;
+    fn write(&self, out: &mut BytesMut) {
+        for coordinate in self.position {
+            out.put_f64(coordinate);
+        }
+        out.put_f32(self.power);
+        out.put_i32(self.block_count);
+        out.put_bool(self.knockback.is_some());
+        if let Some(velocity) = self.knockback {
+            for component in velocity {
+                out.put_f64(component);
+            }
+        }
+        out.put_varint(self.particle_id);
+        out.put_varint(i32::from(self.sound.0) + 1);
+        out.put_varint(self.block_particles.len() as i32);
+        for (particle, scaling) in self.block_particles {
+            out.put_varint(particle);
+            out.put_f32(scaling);
+            out.put_f32(1.0); // Particle speed.
+            out.put_varint(1); // Weight.
+        }
+        out.put_bool(self.play_sound);
+    }
+}
+
 /// A player's chat message, as vanilla relays it from a player without a
 /// chat session: unsigned, unfiltered and without decoration.
 pub struct PlayerChat<'a> {
@@ -987,6 +1029,9 @@ pub const EXPERIENCE_ORB_VALUE: u8 = 8;
 pub const LIVING_HAND_STATES: u8 = 8;
 pub const LIVING_HEALTH: u8 = 9;
 pub const MOB_FLAGS: u8 = 15;
+pub const CREEPER_SWELL: u8 = 16;
+pub const CREEPER_POWERED: u8 = 17;
+pub const CREEPER_IGNITED: u8 = 18;
 pub const MOB_BABY: u8 = 16;
 pub const MOB_AGE_LOCKED: u8 = 17;
 pub const SHEEP_WOOL: u8 = 18;
@@ -1153,6 +1198,33 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn explosion_packet_matches_vanilla_26_3() {
+        let particles = patinamc_data::StaticRegistry::get("minecraft:particle_type").unwrap();
+        let particle = |name| particles.id_of(name).unwrap() as i32;
+        let packet = Explode {
+            position: [8.5, 80.0, 8.5],
+            power: 3.0,
+            block_count: 321,
+            knockback: Some([-0.25, 0.5, 0.0]),
+            particle_id: particle("minecraft:explosion_emitter"),
+            sound: SoundEventId::from_name("minecraft:entity.generic.explode").unwrap(),
+            block_particles: [
+                (particle("minecraft:poof"), 0.5),
+                (particle("minecraft:smoke"), 1.0),
+            ],
+            play_sound: true,
+        };
+        assert_eq!(
+            body(&packet),
+            hex(concat!(
+                "402100000000000040540000000000004021000000000000404000000000014101",
+                "bfd00000000000003fe000000000000000000000000000001dc00502453f000000",
+                "3f80000001483f8000003f8000000101"
+            ))
+        );
     }
 
     // The expected bytes below come from vanilla 26.3's own stream codecs.

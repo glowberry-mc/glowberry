@@ -192,9 +192,9 @@ list. New entities begin ticking on the next pass. Per-section lists preserve
 arrival order for area queries.
 
 At world startup, the vanilla registration function adds pigs, cows,
-sheep, chickens and zombies through `MobRegistry::register`. A small table indexed by the
-baked `minecraft:entity_type` id resolves each definition and its dense pool
-number. The game and IO threads share that table. Dimensions, health,
+sheep, chickens, zombies and creepers through `MobRegistry::register`. A small
+table indexed by the baked `minecraft:entity_type` id resolves each definition
+and its dense pool number. The game and IO threads share that table. Dimensions, health,
 movement settings, loot pools, sounds and function pointers live in static
 definitions. Each mob holds a reference to its definition and keeps movement
 intent, timers and two variant ids inline. Five more inline bytes hold
@@ -202,7 +202,14 @@ type-specific state, such as sheep wool flags or a chicken's egg timer and
 jockey flag. Common vanilla save fields are reconstructed on save. Unmodelled
 NBT allocates a shared compound only where a mob has extra data, such as
 equipment or active zombie conversion counters. Breeding and hostile goals
-share five inline bytes for timers, so `Mob` is still 232 B.
+share five inline bytes for timers, so `Mob` is still 232 B. Creepers keep the
+fuse length, current swell and blast radius in their five type bytes and
+use the otherwise idle appearance byte for flags.
+
+Explosions reuse game-thread buffers for the cells reached by rays,
+shuffled block positions, affected entities, loot and player impulses.
+Those buffers allocate on demand. Block writes, drops and light updates
+use the same storage as other edits.
 
 The IO thread reads entity regions alongside block chunks. The game thread
 installs live entities into their pools in file order. A sparse map keeps
@@ -289,6 +296,35 @@ The same session interleaved three runs of the farm benchmark with
 went from 364.3 to 364.5 B wandering. Median mean tick time went from
 0.320 to 0.327 ms idle and from 0.676 to 0.677 ms wandering. All six runs
 ended with 213 live routes.
+
+### Explosion cost
+
+The release benchmark restores the terrain between 100 timed blasts after
+20 warm-up blasts per case. Open ground uses the flat world's grass and
+dirt layers. The stone blasts start inside a solid mass. The measurements
+include ray tracing, block writes and drops. Lighting is settled outside
+the timed interval. There are no clients or targets in these fixtures.
+
+| Terrain | Power 3 median (ms) | Power 6 median (ms) |
+| --- | ---: | ---: |
+| Open ground | 0.872 | 1.744 |
+| Stone | 0.182 | 0.292 |
+
+clock to avoid counting time spent waiting for a core. After the open
+ground power 6 blasts, the ray set held capacity for 1,792 positions and
+the shuffled positions held capacity for about 3,400 entries in the
+reused buffers.
+
+Compared with `ea5a5ae`, the 1,000-mob benchmarks still gave 966 wandering
+pigs, 213 live pig routes and 958 chasing zombie routes. Heap per mob
+varied by about 1 B or less. Pig idle and wandering mean CPU times were
+0.669 and 1.379 ms before, and 0.650 and 1.400 ms after. In four paired
+single-core zombie runs, the median chase mean went from 4.619 to 5.472 ms
+while p99 went from 28.087 to 27.954 ms. Individual chase means overlapped
+on the busy host, so the mean tick regression needs a quieter comparison.
+
+Run the wall-clock benchmark with
+`CARGO_BUILD_JOBS=2 cargo test --release -p patinamc-server explosion_benchmark -- --ignored --nocapture`.
 
 ### Players
 

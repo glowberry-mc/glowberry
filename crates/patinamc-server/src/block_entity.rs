@@ -131,6 +131,10 @@ impl StorageBlockEntity {
         }
     }
 
+    pub fn into_items(self) -> impl Iterator<Item = ItemStack> {
+        (*self.items).into_iter().filter(|stack| !stack.is_empty())
+    }
+
     /// Takes every non-empty stack out of the container, for dropping when broken.
     pub fn take_all(&mut self) -> Vec<ItemStack> {
         let mut out = Vec::new();
@@ -512,6 +516,7 @@ mod tests {
             pos,
             tool: &ItemStack::EMPTY,
             breaker: true,
+            explosion_radius: None,
             block_at: &|_| patinamc_data::block::AIR,
         };
         let mut fallback = crate::rng::Rng::seeded(1);

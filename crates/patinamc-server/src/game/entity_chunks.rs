@@ -152,7 +152,7 @@ impl Game {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -180,7 +180,7 @@ mod tests {
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
     const EAST: ChunkPos = ChunkPos { x: 1, z: 0 };
 
-    struct TestWorld(PathBuf);
+    pub(in crate::game) struct TestWorld(pub PathBuf);
 
     impl Drop for TestWorld {
         fn drop(&mut self) {
@@ -188,7 +188,7 @@ mod tests {
         }
     }
 
-    fn open_game(dir: &Path) -> Game {
+    pub(in crate::game) fn open_game(dir: &Path) -> Game {
         open_game_with_mobs(dir, MobRegistry::vanilla())
     }
 
@@ -212,7 +212,7 @@ mod tests {
         Game::new(shared, world)
     }
 
-    fn load(game: &mut Game, pos: ChunkPos) {
+    pub(in crate::game) fn load(game: &mut Game, pos: ChunkPos) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while game.world.chunk(pos).is_none() {
             assert!(Instant::now() < deadline, "waiting for {pos:?}");

@@ -84,7 +84,7 @@ pub enum LootNumber {
 
 #[derive(Debug)]
 pub enum LootCondition {
-    /// Always true without an explosion; PatinaMC has no explosions yet.
+    /// An item survives blast decay with probability 1 / radius.
     SurvivesExplosion,
     AnyOf(&'static [LootCondition]),
     AllOf(&'static [LootCondition]),
