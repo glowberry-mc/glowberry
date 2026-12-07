@@ -21,6 +21,7 @@ pub use level::{BlockWorld, Blocks, Changes, Effect, flags};
 pub use place::Placing;
 pub use shape::Support;
 pub(crate) use shape::{is_full_block, seals_face};
+pub(crate) use vanilla::{has, snow_rests_on};
 
 use patinamc_data::property::{Axis, Direction};
 use patinamc_protocol::packets::block::BlockPos;

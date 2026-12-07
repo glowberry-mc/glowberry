@@ -117,15 +117,26 @@ impl Surface {
                             continue;
                         }
                         // A provider can look at the block above the cell it replaces.
+                        let mut column_changed = false;
                         for yy in (y - half_height..=y + half_height).rev() {
                             let pos = [x + dx, yy, z + dz];
                             if target.test(level, pos)
                                 && let Some(state) = fill.pick(level, random, pos)
                             {
                                 level.set_block(pos[0], pos[1], pos[2], state);
-                                placed = true;
+                                if !column_changed {
+                                    // Only the highest write can have unsupported blocks above it.
+                                    for above in yy + 1..=yy + 2 {
+                                        if level.block(pos[0], above, pos[2]).data().is_air() {
+                                            break;
+                                        }
+                                        level.mark_post_processing(pos[0], above, pos[2]);
+                                    }
+                                }
+                                column_changed = true;
                             }
                         }
+                        placed |= column_changed;
                     }
                 }
                 placed

@@ -448,7 +448,7 @@ impl World {
                         promote,
                     } => {
                         if promote {
-                            chunk.finish_bubble_columns(&self.block_rules);
+                            chunk.finish_generated_shapes(&self.block_rules);
                         }
                         if promote || !matches!(entities, Ok(None)) {
                             entity_chunks.push((pos, entities, promote));

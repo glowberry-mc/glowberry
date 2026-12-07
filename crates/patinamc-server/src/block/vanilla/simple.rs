@@ -10,7 +10,8 @@ use patinamc_protocol::packets::block::BlockPos;
 use super::{Behaviour, has, set, toggle_open, unless, waterlog};
 use crate::block::behaviour::default_replaceable;
 use crate::block::{
-    BlockWorld, DirectionExt, NeighbourChange, Placing, Support, relative, shape::face_supports,
+    BlockWorld, DirectionExt, NeighbourChange, Placing, Rules, Support, relative,
+    shape::face_supports,
 };
 
 /// Blocks that only fill with water: lanterns' and chains' plainer cousins.
@@ -240,8 +241,8 @@ pub static AMETHYST: Behaviour = Behaviour {
 };
 /// Whether snow can lie on top of `below`: on full tops and full snow, never
 /// on ice, always on honey, mud and soul sand.
-fn snow_rests_on(level: &BlockWorld<'_>, below: BlockState) -> bool {
-    let vanilla = &level.rules.vanilla;
+pub(crate) fn snow_rests_on(rules: &Rules, below: BlockState) -> bool {
+    let vanilla = &rules.vanilla;
     if has(vanilla.cannot_support_snow, below) {
         return false;
     }
@@ -268,14 +269,16 @@ pub static SNOW_LAYER: Behaviour = Behaviour {
             true => !context.into_clicked || context.face() == Direction::Up,
         }
     },
-    supported: |level, pos, _| snow_rests_on(level, level.block(relative(pos, Direction::Down))),
+    supported: |level, pos, _| {
+        snow_rests_on(level.rules, level.block(relative(pos, Direction::Down)))
+    },
     reshape: |level, update| {
         let below = level.block(relative(update.pos, Direction::Down));
         let below = match update.direction {
             Direction::Down => update.neighbour,
             _ => below,
         };
-        unless(snow_rests_on(level, below), update.state)
+        unless(snow_rests_on(level.rules, below), update.state)
     },
     ..Behaviour::DEFAULT
 };

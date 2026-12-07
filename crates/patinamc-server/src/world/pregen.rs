@@ -135,7 +135,7 @@ fn generate_in_order(
         let mut chunk = terrain
             .remove(&pos)
             .expect("the decoration order covers the sample");
-        chunk.finish_bubble_columns(&world.block_rules);
+        chunk.finish_generated_shapes(&world.block_rules);
         world.chunks.insert(pos, *chunk);
         world.light.chunk_loaded(pos.x, pos.z);
     }

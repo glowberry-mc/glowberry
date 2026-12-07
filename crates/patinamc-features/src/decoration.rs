@@ -78,6 +78,8 @@ impl Heightmap {
     /// default, so a level wrapping another can't drop them unnoticed.
     fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, id: BlockId);
     fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, id: FluidId);
+    /// Refresh the block's shape after all neighbouring features have run.
+    fn mark_post_processing(&mut self, x: i32, y: i32, z: i32);
     /// One above the highest block of the column that counts for `heightmap`.
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32;
     /// The light level a block sees while the feature runs, sky or block
@@ -114,6 +116,9 @@ struct Seeded<'a, L>(&'a mut L, i64);
     }
     fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, id: FluidId) {
         self.0.schedule_fluid_tick(x, y, z, id);
+    }
+    fn mark_post_processing(&mut self, x: i32, y: i32, z: i32) {
+        self.0.mark_post_processing(x, y, z);
     }
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         self.0.height(heightmap, x, z)

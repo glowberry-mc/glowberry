@@ -718,12 +718,22 @@ mod tests {
     }
 
     #[test]
-    fn queued_partial_has_the_same_frozen_heights_as_its_disk_copy() {
+    fn queued_partial_keeps_frozen_heights_and_shape_updates_on_disk() {
         let world = TestWorld::new();
         let (mut worker, _, _) = world.worker();
         let mut chunk = FlatGenerator::classic().generate();
         chunk.freeze_worldgen_heightmaps();
         chunk.set_block(0, 75, 15, block::STONE);
+        let marked = crate::block_entity::LocalPos::from_block(
+            patinamc_protocol::packets::block::BlockPos::new(3, 68, 15),
+        )
+        .unwrap();
+        chunk
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(marked);
         worker.queue_write(ORIGIN, Box::new(chunk), 0, Some(Stage::Terrain));
 
         let load = |worker: &mut Worker| {
@@ -739,7 +749,11 @@ mod tests {
         let saved = load(&mut worker);
         assert_eq!(pending.height(0, 0, 15), 76);
         assert_eq!(saved.worldgen_height(0, 0, 15), -60);
-        assert_eq!(pending.worldgen_heightmaps, saved.worldgen_heightmaps);
+        assert_eq!(
+            pending.generation.as_ref().unwrap().heightmaps,
+            saved.generation.as_ref().unwrap().heightmaps,
+        );
+        assert_eq!(saved.generation.as_ref().unwrap().post_processing, [marked]);
     }
 
     #[test]

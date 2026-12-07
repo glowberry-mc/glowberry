@@ -870,6 +870,14 @@ public final class FeatureProbe {
       fake.chunks.entrySet().stream().sorted(Comparator.comparing((Map.Entry<ChunkPos, net.minecraft.world.level.chunk.ProtoChunk> e) -> e.getKey().x()).thenComparing(e -> e.getKey().z())).forEach(entry -> {
          var pos = entry.getKey();
          var c = entry.getValue();
+         var updates = c.getPostProcessing();
+         for (int i = 0; i < updates.length; i++) {
+            if (updates[i] == null) continue;
+            for (short offset : updates[i]) {
+               var at = net.minecraft.world.level.chunk.ProtoChunk.unpackOffsetCoordinates(offset, c.getSectionYFromSectionIndex(i), pos);
+               log.append("postprocess ").append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ()).append('\n');
+            }
+         }
          for (int y = -64; y < 320; y++) for (int i = 0; i < 256; i++) {
             var at = new net.minecraft.core.BlockPos(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
             var state = c.getBlockState(at);

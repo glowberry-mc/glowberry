@@ -1,7 +1,7 @@
 //! A 16 block wide column of sections, plus its heightmaps and light.
 
 use bytes::{BufMut, BytesMut};
-use patinamc_data::{BlockState, packets::play::clientbound};
+use patinamc_data::{BlockState, block, packets::play::clientbound};
 use patinamc_protocol::{
     Clientbound, WriteExt, packets::block::BlockPos, packets::play::LightData,
 };
@@ -121,6 +121,13 @@ impl Heightmap {
 }
 
 #[derive(Clone)]
+pub(super) struct GenerationData {
+    /// The surface and ocean floor heightmaps as terrain left them.
+    pub heightmaps: [Heightmap; 2],
+    pub post_processing: Vec<LocalPos>,
+}
+
+#[derive(Clone)]
 pub struct Chunk {
     pub(super) sections: Box<[Section]>,
     pub(super) heightmaps: [Heightmap; 4],
@@ -132,11 +139,8 @@ pub struct Chunk {
     pub(super) ticks: Option<Box<ChunkTicks>>,
     /// What a loaded chunk carries that PatinaMC doesn't model yet.
     pub(super) retained: Option<Box<Retained>>,
-    /// Worldgen's surface and ocean floor heightmaps as terrain left them,
-    /// named as in [`WORLDGEN_HEIGHTMAPS`]. Decoration reads these rather
-    /// than the live ones, so features don't see each other's blocks, as
-    /// in vanilla. Only chunks still generating have them.
-    pub(super) worldgen_heightmaps: Option<Box<[Heightmap; 2]>>,
+    /// Only chunks still generating keep frozen heightmaps and shape updates.
+    pub(super) generation: Option<Box<GenerationData>>,
     /// Changed since it was last saved.
     pub(super) dirty: bool,
 }
@@ -157,7 +161,7 @@ impl Chunk {
             block_entities: Vec::new(),
             ticks: None,
             retained: None,
-            worldgen_heightmaps: None,
+            generation: None,
             dirty: false,
         }
     }
@@ -175,8 +179,35 @@ impl Chunk {
             .for_each(|s| s.biomes = Biomes::Uniform(biome));
     }
 
-    /// Apply water's column update before a newly generated chunk can be sent.
-    pub(super) fn finish_bubble_columns(&mut self, rules: &crate::block::Rules) {
+    /// Refresh marked blocks after all neighbouring features have run.
+    pub(super) fn finish_generated_shapes(&mut self, rules: &crate::block::Rules) {
+        if let Some(proto) = &mut self.generation {
+            let mut positions = std::mem::take(&mut proto.post_processing);
+            // Vanilla visits sections from the bottom, preserving each list's order.
+            positions.sort_by_key(|pos| pos.y().div_euclid(16));
+            for pos in positions {
+                let [x, z] = [pos.x(), pos.z()];
+                let y = pos.y();
+                let state = self.block(x, y, z);
+                let below = self.block(x, y - 1, z);
+                let unsupported = match state.block() {
+                    kind if kind == block::SNOW.block() => {
+                        !crate::block::snow_rests_on(rules, below)
+                    }
+                    kind if kind == block::SHORT_GRASS.block() => {
+                        !crate::block::has(rules.vanilla.supports_vegetation, below)
+                    }
+                    _ => false,
+                };
+                if unsupported {
+                    self.set_block(x, y, z, block::AIR);
+                }
+            }
+        }
+        self.finish_bubble_columns(rules);
+    }
+
+    fn finish_bubble_columns(&mut self, rules: &crate::block::Rules) {
         for section in 0..self.sections.len() {
             if !self.sections[section]
                 .blocks
@@ -254,14 +285,17 @@ impl Chunk {
     /// decoration to read.
     pub fn freeze_worldgen_heightmaps(&mut self) {
         let [surface, floor, ..] = &self.heightmaps;
-        self.worldgen_heightmaps = Some(Box::new([surface.clone(), floor.clone()]));
+        self.generation = Some(Box::new(GenerationData {
+            heightmaps: [surface.clone(), floor.clone()],
+            post_processing: Vec::new(),
+        }));
     }
 
     /// As [`Self::height`] for the surface (0) or ocean floor (1), from the
     /// frozen worldgen heightmaps where the chunk has them.
     pub fn worldgen_height(&self, kind: usize, x: usize, z: usize) -> i32 {
-        match &self.worldgen_heightmaps {
-            Some(maps) => MIN_Y + i32::from(maps[kind].get(x, z)),
+        match &self.generation {
+            Some(proto) => MIN_Y + i32::from(proto.heightmaps[kind].get(x, z)),
             None => self.height(kind, x, z),
         }
     }
@@ -405,6 +439,27 @@ mod tests {
     use patinamc_data::block;
 
     use super::*;
+
+    #[test]
+    fn disk_shape_refresh_removes_only_marked_snow_above_packed_ice() {
+        let mut chunk = Chunk::empty();
+        chunk.freeze_worldgen_heightmaps();
+        for x in [0, 1] {
+            chunk.set_block(x, 64, 0, block::PACKED_ICE);
+            chunk.set_block(x, 65, 0, block::SNOW);
+        }
+        let marked = LocalPos::from_block(BlockPos::new(0, 65, 0)).unwrap();
+        chunk
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(marked);
+        chunk.finish_generated_shapes(&crate::block::Rules::vanilla());
+        // Both cases occur in vanilla seed 4. Only the ice patch queues a refresh.
+        assert_eq!(chunk.block(0, 65, 0), block::AIR);
+        assert_eq!(chunk.block(1, 65, 0), block::SNOW);
+    }
 
     #[test]
     fn heightmap_packing_matches_vanilla_width() {

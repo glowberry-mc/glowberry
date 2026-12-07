@@ -8,6 +8,9 @@
 use patinamc_anvil::{BlockStateEntry, ChunkData, Paletted, SectionData};
 use patinamc_data::{BlockId, BlockState, SyncedRegistry, VERSION_NAME, WORLD_VERSION};
 use patinamc_nbt::{Compound, Tag};
+use patinamc_protocol::packets::block::BlockPos;
+
+use crate::block_entity::LocalPos;
 
 use super::{
     chunk::{
@@ -127,11 +130,30 @@ pub fn take_up(chunk: &mut Chunk) {
         retained.drop_known_heightmaps();
     }
     chunk.prime_heightmaps([true; 4]);
-    if chunk.worldgen_heightmaps.is_none() {
+    if chunk.generation.is_none() {
         chunk.freeze_worldgen_heightmaps();
-        for (map, saved) in chunk.worldgen_heightmaps.iter_mut().flatten().zip(frozen) {
+        let proto = chunk.generation.as_mut().unwrap();
+        for (map, saved) in proto.heightmaps.iter_mut().zip(frozen) {
             if let Some(saved) = saved {
                 *map = saved;
+            }
+        }
+        if let Some(sections) = chunk
+            .retained
+            .as_ref()
+            .and_then(|r| r.extra.list("PostProcessing"))
+        {
+            for (index, section) in sections.iter().take(SECTIONS).enumerate() {
+                for tag in section.as_list().unwrap_or_default() {
+                    let Tag::Short(packed @ 0..=4095) = *tag else {
+                        continue;
+                    };
+                    let [x, y, z] = [packed & 15, (packed >> 4) & 15, packed >> 8].map(i32::from);
+                    let y = MIN_Y + index as i32 * 16 + y;
+                    proto
+                        .post_processing
+                        .push(LocalPos::from_block(BlockPos::new(x, y, z)).unwrap());
+                }
             }
         }
     }
@@ -177,7 +199,7 @@ pub fn finish_generating(chunk: &mut Chunk) {
         retained.status = FULL.into();
         retained.drop_known_heightmaps();
     }
-    chunk.worldgen_heightmaps = None;
+    chunk.generation = None;
     chunk.dirty = true;
 }
 
@@ -193,12 +215,24 @@ pub fn save_generating(pos: ChunkPos, chunk: &Chunk, stage: Stage, time: i64) ->
         data.heightmaps
             .push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
     }
-    if let Some(maps) = &chunk.worldgen_heightmaps {
+    if let Some(proto) = &chunk.generation {
         data.heightmaps
             .retain(|(name, _)| !WORLDGEN_HEIGHTMAPS.contains(&&**name));
-        for (name, map) in WORLDGEN_HEIGHTMAPS.iter().zip(maps.iter()) {
+        for (name, map) in WORLDGEN_HEIGHTMAPS.iter().zip(&proto.heightmaps) {
             data.heightmaps
                 .push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
+        }
+        if !proto.post_processing.is_empty() {
+            let mut sections: [Vec<Tag>; SECTIONS] = std::array::from_fn(|_| Vec::new());
+            for pos in &proto.post_processing {
+                let y = pos.y() - MIN_Y;
+                let packed = (pos.z() << 8) | ((y as usize & 15) << 4) | pos.x();
+                sections[y as usize >> 4].push(Tag::Short(packed as i16));
+            }
+            data.extra.insert(
+                "PostProcessing",
+                Tag::list(sections.map(Tag::list).to_vec()),
+            );
         }
     }
     data

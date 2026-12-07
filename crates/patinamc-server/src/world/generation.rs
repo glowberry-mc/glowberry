@@ -468,6 +468,17 @@ impl Region<'_> {
         self.schedule(x, y, z, Kind::Fluid, id.0);
     }
 
+    fn mark_post_processing(&mut self, x: i32, y: i32, z: i32) {
+        if let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z))
+            && let Some((slot, _, _)) = self.locate(x, z)
+            && let Some(chunk) = &mut self.chunks[slot]
+            && let Some(proto) = &mut chunk.generation
+        {
+            proto.post_processing.push(pos);
+            self.written[slot] = true;
+        }
+    }
+
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         let Some((slot, x, z)) = self.locate(x, z) else {
             return MIN_Y;

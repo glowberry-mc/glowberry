@@ -27,6 +27,7 @@ struct Layered {
     entities: BTreeMap<[i32; 3], Compound>,
     /// Where a fluid tick was scheduled.
     fluid_ticks: BTreeSet<[i32; 3]>,
+    post_processing: Vec<[i32; 3]>,
     biome: u16,
     brightness: u8,
 }
@@ -64,6 +65,7 @@ impl Layered {
             changed: HashMap::new(),
             entities: BTreeMap::new(),
             fluid_ticks: BTreeSet::new(),
+            post_processing: Vec::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
             brightness: 0,
         }
@@ -111,6 +113,10 @@ impl Layered {
 
     fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, _: FluidId) {
         self.fluid_ticks.insert([x, y, z]);
+    }
+
+    fn mark_post_processing(&mut self, x: i32, y: i32, z: i32) {
+        self.post_processing.push([x, y, z]);
     }
 
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
@@ -321,6 +327,17 @@ fn small_mushrooms_check_brightness_unless_the_ground_overrides_it() {
     }
 }
 
+fn configured_feature(feature: &str) -> Feature {
+    let data = data::worldgen();
+    let registries = Registries {
+        features: &data["feature"],
+        placed: &data["placed_feature"],
+        providers: &data["block_state_provider"],
+        processors: &data["processor_list"],
+    };
+    Feature::parse(&serde_json::json!(feature), &registries)
+}
+
 /// The blocks named `block` that a registered feature leaves on `terrain`,
 /// placed at `origin` with the probe's seeding, in order of position.
 fn placed_blocks(
@@ -330,14 +347,7 @@ fn placed_blocks(
     origin: [i32; 3],
     block: &str,
 ) -> Vec<([i32; 3], BlockState)> {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
-    let feature = Feature::parse(&serde_json::json!(feature), &registries);
+    let feature = configured_feature(feature);
     let mut level = Layered::new(terrain, "minecraft:forest");
     let mut random = FeatureRandom::new(seed);
     feature.place(&mut level, &mut random, origin, &|_, _| false);
@@ -374,6 +384,29 @@ fn glow_lichen_shuffles_wall_attachments_clockwise() {
                 .unwrap()
         )]
     );
+}
+
+#[test]
+fn ice_patch_marks_only_two_blocks_above_each_columns_highest_write() {
+    let feature = configured_feature("minecraft:ice_patch");
+    for (upper, marked) in [("short_grass", 2), ("air", 1)] {
+        let terrain = format!("bedrock,stone*124,dirt*3,snow_block,snow,{upper},gravel");
+        let mut level = Layered::new(&terrain, "minecraft:ice_spikes");
+        feature.place(
+            &mut level,
+            &mut FeatureRandom::new(0),
+            [0, 64, 0],
+            &|_, _| false,
+        );
+        assert_eq!(level.post_processing.len(), 13 * marked);
+        let centre: Vec<_> = level
+            .post_processing
+            .iter()
+            .filter(|p| p[0] == 0 && p[2] == 0)
+            .copied()
+            .collect();
+        assert_eq!(centre, [[0, 65, 0], [0, 66, 0]][..marked]);
+    }
 }
 
 /// Vanilla's fallen poplar for seed 2 lies along x from 90 to 93. Its logs
