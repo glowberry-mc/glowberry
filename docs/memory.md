@@ -379,18 +379,20 @@ no second model of it in memory.
 
 A start is a pure function of the world seed and the terrain's estimate of
 the ground, so generation never keeps a map of them. `Structures` holds a
-cache of at most 2,048 starts (and the squares found empty), cleared when it
-fills: a few hundred kilobytes at the very most, a few tens in practice. A
-piece is its box and under 40 bytes of what it is: a template number,
-rotation and origin, or a facing and a size.
+cache of at most 2,048 candidates, including empty ones. It also clears at
+4,096 pieces so villages cannot fill it with large starts. A piece holds
+its box, a template number with rotation and origin, or the direction
+and size of a built piece. A jigsaw piece also keeps its junctions.
 
 Templates are baked into rodata by the crate's build script: positions as
 three bytes, a palette index, and the save data of the few blocks and
 entities that carry any, as binary NBT. The three igloo templates, the 20
 shipwrecks with their eight palettes of wood each, the 48 ocean ruins
 without their air and the 13 ruined portals with theirs, which a buried
-portal carves out of the rock, come to 276 KB. Blocks of a template
-PatinaMC doesn't place are not baked.
+portal carves out of the rock, come to about 276 KB. The 483 village
+templates also keep their connectors and omit empty air. The pool entries
+and their processors live in rodata. Only the layout under construction
+and its nearby density adjustments need temporary space.
 
 ### Players
 

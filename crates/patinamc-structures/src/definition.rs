@@ -40,6 +40,7 @@ pub enum Kind {
         /// The ways it may stand, one of which a start draws by weight.
         setups: &'static [PortalSetup],
     },
+    Jigsaw(crate::pieces::jigsaw::Settings),
     Unsupported,
 }
 
@@ -106,6 +107,7 @@ impl Kind {
                 | Kind::Shipwreck { .. }
                 | Kind::OceanRuin { .. }
                 | Kind::RuinedPortal { .. }
+                | Kind::Jigsaw(_)
         )
     }
 }

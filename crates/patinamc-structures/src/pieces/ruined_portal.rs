@@ -405,6 +405,7 @@ pub fn place(
         rotation: placed.rotation,
         pivot: [size[0] / 2, size[2] / 2],
         clip: bounds,
+        known_shape: false,
     };
     let sunk = ground == PortalGround::OceanFloor;
     template.place_with(

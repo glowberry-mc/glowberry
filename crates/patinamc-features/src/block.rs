@@ -219,6 +219,45 @@ pub(crate) fn is_full_occluder(state: BlockState) -> bool {
     covers_face(state.data().collision.boxes(), direction)
 }
 
+/// Refreshes one side of a fence after a neighbouring block changes.
+pub fn fence_side(
+    state: BlockState,
+    side: Direction,
+    neighbour: impl FnOnce() -> BlockState,
+) -> Option<BlockState> {
+    if matches!(side, Direction::Up | Direction::Down) {
+        return None;
+    }
+    static TAGS: OnceLock<[Blocks; 4]> = OnceLock::new();
+    let [fences, wooden, gates, shulkers] = TAGS.get_or_init(|| {
+        [
+            "minecraft:fences",
+            "minecraft:wooden_fences",
+            "minecraft:fence_gates",
+            "minecraft:shulker_boxes",
+        ]
+        .map(Blocks::tag)
+    });
+    if !fences.contains(state) {
+        return None;
+    }
+    let neighbour = neighbour();
+    let joined = if fences.contains(neighbour) {
+        wooden.contains(state) == wooden.contains(neighbour)
+    } else if gates.contains(neighbour) {
+        let along_z = matches!(neighbour.get_str("facing"), Some("north" | "south"));
+        along_z == matches!(side, Direction::East | Direction::West)
+    } else {
+        use patinamc_data::block::{BARRIER, CARVED_PUMPKIN, JACK_O_LANTERN, MELON, PUMPKIN};
+        let refused = [BARRIER, CARVED_PUMPKIN, JACK_O_LANTERN, MELON, PUMPKIN];
+        !refused
+            .iter()
+            .any(|state| state.block() == neighbour.block())
+            && !shulkers.contains(neighbour)
+    };
+    state.with_str(side.name(), if joined { "true" } else { "false" })
+}
+
 /// Whether `boxes` cover the whole of one face of the block.
 pub fn covers_face(boxes: &[Aabb], direction: Direction) -> bool {
     let (axis, at_max) = match direction {

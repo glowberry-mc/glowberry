@@ -356,12 +356,24 @@ impl Generator {
     /// `carve` along with what carvers need to know of it.
     pub fn generate_carved(
         &self,
-        _scratch: &mut Scratch,
+        scratch: &mut Scratch,
         chunk_x: i32,
         chunk_z: i32,
         carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
     ) -> Chunk {
-        self.build(chunk_x, chunk_z, Stage::Surface, carve)
+        self.generate_carved_with_density(scratch, chunk_x, chunk_z, None, carve)
+    }
+
+    /// Adds nearby structure density before aquifers, surface rules and carvers.
+    pub fn generate_carved_with_density(
+        &self,
+        _scratch: &mut Scratch,
+        chunk_x: i32,
+        chunk_z: i32,
+        density: Option<&crate::StructureDensity>,
+        carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
+    ) -> Chunk {
+        self.build(chunk_x, chunk_z, Stage::Surface, density, carve)
     }
 
     /// The quart cell whose biome the block at `x`, `y`, `z` takes, with
@@ -438,7 +450,7 @@ impl Generator {
 
     #[cfg(test)]
     fn generate_until(&self, chunk_x: i32, chunk_z: i32, stage: Stage) -> Chunk {
-        self.build(chunk_x, chunk_z, stage, |_, _| {})
+        self.build(chunk_x, chunk_z, stage, None, |_, _| {})
     }
 
     fn build(
@@ -446,6 +458,7 @@ impl Generator {
         chunk_x: i32,
         chunk_z: i32,
         stage: Stage,
+        density: Option<&crate::StructureDensity>,
         carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
     ) -> Chunk {
         let mut biomes = ChunkBiomes::new(self, chunk_x, chunk_z);
@@ -488,6 +501,7 @@ impl Generator {
             &lattices,
             &memos,
             &mut aquifer,
+            density.filter(|density| !density.is_empty()),
         );
         if stage != Stage::Surface {
             return Chunk::new(sections, fluid_updates);
@@ -517,6 +531,7 @@ impl Generator {
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
         memos: &Memos,
+        density: Option<&crate::StructureDensity>,
     ) -> Vec<u32> {
         // Visit columns in storage order, then downwards. Marked fluids
         // replay in the order vanilla visited them.
@@ -534,6 +549,9 @@ impl Generator {
                 z,
             };
             pass.eval(self.router.final_density, &mut densities, &mut buffers);
+            if let Some(density) = density {
+                density.add_column(x, z, MIN_Y, &mut densities);
+            }
             let mut blocks = SectionColumn::new(sections, lx, lz, 0);
             let mut lookup = aquifer.column(x, z);
             for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {

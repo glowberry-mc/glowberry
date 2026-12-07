@@ -17,6 +17,7 @@ use crate::{
 
 pub mod built;
 pub mod igloo;
+pub mod jigsaw;
 pub mod ocean_ruin;
 pub mod pyramid;
 pub mod ruined_portal;
@@ -85,6 +86,7 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
             let turned = (&*placed, *mirror);
             ruined_portal::place(world, random, clip, &piece.bounds, turned, *ground, look);
         }
+        PieceKind::Jigsaw(layout) => jigsaw::place(layout, world, random, clip),
     }
 }
 
@@ -101,9 +103,10 @@ pub fn begin(
     terrain: &impl Terrain,
     random: &mut CarverRandom,
     chunk: (i32, i32),
+    allows: impl FnOnce([i32; 3]) -> bool,
 ) -> Option<Begun> {
     let corner = [chunk.0 * 16, LAYOUT_Y, chunk.1 * 16];
-    Some(match *kind {
+    let begun = match *kind {
         Kind::Igloo => Begun {
             reference: middle(terrain, chunk, Heightmap::WorldSurfaceWg),
             pieces: igloo::pieces(random, corner),
@@ -187,8 +190,10 @@ pub fn begin(
             }
         }
         Kind::RuinedPortal { setups } => ruined_portal::begin(terrain, random, corner, setups),
+        Kind::Jigsaw(settings) => return jigsaw::begin(terrain, random, corner, settings, allows),
         Kind::Unsupported => return None,
-    })
+    };
+    allows(begun.reference).then_some(begun)
 }
 
 /// Pyramids and temples only start where the terrain's estimate is above

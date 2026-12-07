@@ -153,6 +153,7 @@ const TEMPLATE_FOLDERS: [&str; 6] = [
     "shipwreck",
     "spring",
     "underwater_ruin",
+    "village",
 ];
 
 fn extract_templates(server_jar: &Path, generated: &Path) -> Result<()> {

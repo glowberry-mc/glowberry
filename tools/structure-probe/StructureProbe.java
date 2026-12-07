@@ -79,6 +79,7 @@ public final class StructureProbe {
          case "columns" -> columns(Long.parseLong(args[1]), args);
          case "biomes" -> biomes(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
          case "rotations" -> rotations();
+         case "density" -> density();
          case "shuffle" -> shuffle(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]));
          case "place" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], false);
          case "draws" -> {
@@ -91,6 +92,28 @@ public final class StructureProbe {
          case "spawn" -> spawn(args[1], Integer.parseInt(args[2]));
          case "decorate" -> place(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), args[5], args[6], true);
          default -> throw new IllegalArgumentException(args[0]);
+      }
+   }
+
+   /** Density around a fixed rectangular piece or one point where two pieces meet. */
+   static void density() {
+      var region = new BoundingBox(-64, -64, -64, 64, 64, 64);
+      var footprint = new BoundingBox(0, 0, 0, 3, 5, 4);
+      for (String name : List.of("BEARD_THIN", "BEARD_BOX", "BURY", "ENCAPSULATE", "junction")) {
+         net.minecraft.world.level.levelgen.Beardifier density;
+         if (name.equals("junction")) {
+            var junction = new net.minecraft.world.level.levelgen.structure.pools.JigsawJunction(
+               0, 2, 0, 1, net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool.Projection.RIGID);
+            density = new net.minecraft.world.level.levelgen.Beardifier(List.of(), List.of(junction), region);
+         } else {
+            var mode = net.minecraft.world.level.levelgen.structure.TerrainAdjustment.valueOf(name);
+            var piece = new net.minecraft.world.level.levelgen.Beardifier.Rigid(footprint, mode, 2);
+            density = new net.minecraft.world.level.levelgen.Beardifier(List.of(piece), List.of(), region);
+         }
+         var context = net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED;
+         for (int x = -15; x <= 16; x++) for (int y = -15; y <= 18; y++) for (int z : new int[] {-7, -1, 0, 2, 5, 12}) {
+            System.out.println(name + " " + x + " " + y + " " + z + " " + density.sampleValue(context, x, y, z));
+         }
       }
    }
 
@@ -406,9 +429,10 @@ public final class StructureProbe {
     * then the pieces they led to as `piece` lines of NBT.
     */
    static void draws(final String name, final long seed, final int cx, final int cz, final String terrain) throws Exception {
-      Fake fake = new Fake(terrain, System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains"), new StringBuilder());
+      boolean normal = terrain.equals("normal");
+      Fake fake = new Fake(normal ? "bedrock" : terrain, System.getenv().getOrDefault("PROBE_BIOME", "minecraft:plains"), new StringBuilder());
       fake.quiet = true;
-      var flat = flat(fake);
+      var source = normal ? generator : flat(fake);
       RandomState randomState = RandomState.create(access.lookupOrThrow(Registries.NOISE), seed, generator.generatorSettings().value());
       var registry = access.lookupOrThrow(Registries.STRUCTURE);
       Structure structure = registry.getOrThrow(ResourceKey.create(Registries.STRUCTURE, Identifier.parse(name))).value();
@@ -427,8 +451,9 @@ public final class StructureProbe {
       random.setLargeFeatureSeed(seed, cx, cz);
       drawLog = new StringBuilder();
       var sampler = randomState.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED);
-      var context = new Structure.GenerationContext(access, flat, flat.getBiomeSource(), sampler,
-         (x, y, z) -> fake.biomeAt(x >> 2, z >> 2), randomState, templates, random, seed, origin, HEIGHT, biome -> true);
+      var resolver = source.getBiomeSource().createUncachedResolver(randomState);
+      var context = new Structure.GenerationContext(access, source, source.getBiomeSource(), sampler,
+         resolver, randomState, templates, random, seed, origin, HEIGHT, biome -> true);
       var stub = structure.findValidGenerationPoint(context);
       System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain);
       if (stub.isEmpty()) {
@@ -437,6 +462,7 @@ public final class StructureProbe {
          return;
       }
       var pieces = stub.get().getPiecesBuilder().build();
+      System.out.println("reference " + stub.get().position());
       System.out.print(drawLog);
       var saving = new StructurePieceSerializationContext(resources, access, templates);
       for (var piece : pieces.pieces()) System.out.println("piece " + piece.createTag(saving));

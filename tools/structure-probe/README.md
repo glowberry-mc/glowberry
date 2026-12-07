@@ -19,6 +19,7 @@ under `/tmp`: they never go in the repository.
 | `columns <seed> x z [x z ...]` | | The estimate of whole columns |
 | `biomes <seed> <count> <spread>` | | The biome source's biome at scattered cells |
 | `rotations` | `rotations.txt` | Every block state under each rotation and mirror |
+| `density` | `density.txt` | How a fixed box or junction changes terrain density for each adjustment |
 | `place <structure> <seed> cx cz <terrain> <chunks>` | `place/<name>.txt` | A structure started in a chunk of a flat world and placed on a fake level, chunk by chunk |
 | `decorate <structure> <seed> cx cz <terrain> <chunks>` | | The same through vanilla's own decoration of each chunk, which finds the box and seeds the random itself |
 | `shuffle <seed> x y z <count>` | | The first draws of the random a world seed and a block make, and the numbers below `count` as vanilla shuffles them with it |

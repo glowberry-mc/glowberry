@@ -13,6 +13,8 @@ use std::{
 use patinamc_nbt::{Compound, Limits, Tag, read_gzip_file, to_disk_bytes};
 use serde_json::Value;
 
+mod jigsaw_data;
+
 /// How much of a folder's templates the binary carries.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Baked {
@@ -28,11 +30,12 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 4] = [
+const TEMPLATE_DIRS: [(&str, Baked); 5] = [
     ("igloo", Baked::Whole),
     ("ruined_portal", Baked::Whole),
     ("shipwreck", Baked::Whole),
     ("underwater_ruin", Baked::Solid),
+    ("village", Baked::Solid),
 ];
 
 /// Vanilla's decoration steps, in order.
@@ -66,8 +69,20 @@ fn main() {
     let worldgen = data_dir.join("data/minecraft/worldgen");
     let structures = collect(&worldgen.join("structure"));
     let sets = collect(&worldgen.join("structure_set"));
+    let blocks =
+        serde_json::from_str(&fs::read_to_string(data_dir.join("reports/blocks.json")).unwrap())
+            .unwrap();
     fs::write(out_dir.join("sets.rs"), write_sets(&structures, &sets)).unwrap();
-    fs::write(out_dir.join("templates.rs"), write_templates(&data_dir)).unwrap();
+    fs::write(
+        out_dir.join("templates.rs"),
+        write_templates(&data_dir, &blocks),
+    )
+    .unwrap();
+    fs::write(
+        out_dir.join("jigsaw.rs"),
+        jigsaw_data::pools(&worldgen, &blocks),
+    )
+    .unwrap();
 }
 
 /// Every JSON file directly under `dir` by namespaced id, in id order: the
@@ -156,6 +171,10 @@ fn kind(id: &str, json: &Value) -> String {
             float("large_probability"),
             float("cluster_probability")
         ),
+        "minecraft:jigsaw" if id.starts_with("minecraft:village_") => format!(
+            "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, adjustment: patinamc_terrain::Adjustment::Thin }})",
+            json["start_pool"], json["size"], json["max_distance_from_center"]
+        ),
         // Keep the Nether portal's weight in the set. Its pieces aren't built here.
         "minecraft:ruined_portal" if id != "minecraft:ruined_portal_nether" => {
             let setups: Vec<String> = json["setups"]
@@ -226,11 +245,8 @@ fn spread(json: &Value) -> String {
 
 /// Emits each template as static tables: its palettes, its blocks in the
 /// file's order, and the save data and entities it carries as binary NBT.
-fn write_templates(data_dir: &Path) -> String {
+fn write_templates(data_dir: &Path, blocks: &Value) -> String {
     let root = data_dir.join("data/minecraft/structure");
-    let blocks: Value =
-        serde_json::from_str(&fs::read_to_string(data_dir.join("reports/blocks.json")).unwrap())
-            .unwrap();
     let mut code = String::from("pub static TEMPLATES: &[(&str, Template)] = &[\n");
     let mut files = Vec::new();
     let mut placed_flags = Vec::new();
@@ -253,7 +269,7 @@ fn write_templates(data_dir: &Path) -> String {
         let (_, root) = read_gzip_file(&path, Limits::unlimited())
             .unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
         let root = root.into_compound().expect("a template is a compound");
-        write_template(&mut code, &id, &root, &blocks, placed);
+        write_template(&mut code, &id, &root, blocks, placed);
     }
     code.push_str("];\n");
     code
@@ -270,7 +286,7 @@ fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, 
     if baked == Baked::Sizes {
         writeln!(
             code,
-            "    ({id:?}, Template {{ size: {:?}, palettes: &[], blocks: &[], data: &[], entities: &[] }}),",
+            "    ({id:?}, Template {{ size: {:?}, palettes: &[], blocks: &[], data: &[], entities: &[], connectors: &[] }}),",
             bytes(root, "size"),
         )
         .unwrap();
@@ -306,6 +322,7 @@ fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, 
             entry.str("Name").or_else(|| entry.str("id")) == Some("minecraft:air")
         })
     };
+    let connectors = jigsaw_data::connectors(root, &palettes[0]);
     let palettes: Vec<String> = palettes
         .iter()
         .map(|entries| palette(&mut entries.iter().copied()))
@@ -339,7 +356,7 @@ fn write_template(code: &mut String, id: &str, root: &Compound, blocks: &Value, 
         let nbt = entity.compound("nbt").expect("an entity's data");
         writeln!(code, "        ({pos:?}, {block:?}, {}),", literal(nbt)).unwrap();
     }
-    code.push_str("    ] }),\n");
+    writeln!(code, "    ], connectors: &[{connectors}] }}),").unwrap();
 }
 
 /// A compound as a byte string literal of unnamed binary NBT.

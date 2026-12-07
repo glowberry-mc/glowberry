@@ -36,6 +36,14 @@ pub fn default_data(state: BlockState) -> Option<(&'static str, Compound)> {
         ))
     } else if kind == block::CREAKING_HEART.block() {
         Some(("minecraft:creaking_heart", Compound::new()))
+    } else if kind == block::CAMPFIRE.block() || kind == block::SOUL_CAMPFIRE.block() {
+        Some((
+            "minecraft:campfire",
+            Compound::new()
+                .with("Items", Tag::list(Vec::new()))
+                .with("CookingTimes", Tag::int_array(vec![0; 4]))
+                .with("CookingTotalTimes", Tag::int_array(vec![0; 4])),
+        ))
     } else {
         None
     }

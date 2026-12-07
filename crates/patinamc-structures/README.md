@@ -15,6 +15,7 @@ with, and the blocks, block entities and entities those pieces place.
 | Shipwreck, beached shipwreck | yes | yes, with its chests' loot tables and seeds, the water its blocks hold and the ticks they ask for |
 | Ocean ruins, cold and warm | yes, with the small ruins round a large one | yes, with what each layer loses, its suspicious gravel or sand, its chests and its drowned, down to what they hold and ride |
 | Ruined portals, all six overworld kinds | yes | yes, with the ageing of each block, the chest's loot table and seed, the netherrack spread round them and their vines and leaves |
+| Villages | yes | yes, including abandoned variants, terrain blending, streets and decorations |
 | Everything else | no | no |
 
 A structure whose blocks aren't placed never starts in a world
@@ -68,9 +69,12 @@ all the same, for checking them against vanilla.
   middle of its box, then places all of it and spreads netherrack, vines
   and leaves round it from the decoration's random, reaching into the
   chunks beside it (`pieces/ruined_portal.rs`).
-- **A jigsaw structure would be more pieces of the same kind**: a `Placed`
-  template with a pool and processors beside it. Nothing here assumes a
-  structure's pieces are known before its start is worked out.
+- **A village grows by connecting pieces.** The start shuffles each
+  connector's weighted pool and its fallback, tries rotations and fits
+  pieces into the available space. The start's junctions are saved with
+  each piece. Rigid pieces and junctions adjust nearby terrain density
+  before surface rules and carvers. Streets follow the terrain's worldgen
+  heightmap, and some connectors place a feature such as a tree.
 
 ## Clean room
 
@@ -124,7 +128,7 @@ second.
   beside a template keep their states.
 - The witch, the cat, the villager, the zombie villager and the drowned
   are saved as vanilla saves them and stay encoded until PatinaMC has
-  those mobs.
+  those mobs. Unsupported village mobs are kept in the same way.
 - A spawned mob's attribute bonuses come partly from a random no seed
   reaches, so none is saved: vanilla loads the mob without them. A
   drowned is made up as Normal difficulty would in a chunk nobody has

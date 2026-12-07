@@ -212,14 +212,7 @@ pub fn updated(
             return state.with_str("shape", shape).expect("stairs have a shape");
         }
     } else if reacting.fences.contains(state) {
-        if sideways {
-            let value = if joins(neighbour, side.opposite()) {
-                "true"
-            } else {
-                "false"
-            };
-            return state.with_str(side.name(), value).expect("a fence's side");
-        }
+        return fence_side(state, side, || neighbour).unwrap_or(state);
     } else if is_pane(state) {
         if sideways {
             let face = side.opposite();
@@ -269,20 +262,6 @@ pub fn updated(
         }
     }
     state
-}
-
-/// Whether a wooden fence joins `other`, which shows it the face `face`.
-fn joins(other: BlockState, face: Direction) -> bool {
-    static TAGS: OnceLock<[Blocks; 2]> = OnceLock::new();
-    let [fences, shulker_boxes] = TAGS
-        .get_or_init(|| ["minecraft:wooden_fences", "minecraft:shulker_boxes"].map(Blocks::tag));
-    if fences.contains(other) {
-        return true;
-    }
-    match gate_ends(other, face) {
-        Some(end) => end,
-        None => !shulker_boxes.contains(other) && holds(other, face),
-    }
 }
 
 /// For a fence gate, whether `face` is one of its ends: a gate joins the
@@ -415,12 +394,7 @@ pub fn join_fence(world: &mut impl World, [x, y, z]: [i32; 3]) {
     let joined = SIDES.iter().fold(fence, |state, &side| {
         let [dx, _, dz] = side.offset();
         let other = world.block(x + dx, y, z + dz);
-        let value = if joins(other, side.opposite()) {
-            "true"
-        } else {
-            "false"
-        };
-        state.with_str(side.name(), value).unwrap_or(state)
+        fence_side(state, side, || other).unwrap_or(state)
     });
     if joined != fence {
         world.set_block(x, y, z, joined);

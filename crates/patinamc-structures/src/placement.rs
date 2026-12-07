@@ -21,7 +21,7 @@ use std::{
 };
 
 use patinamc_features::{decoration::Heightmap, random::CarverRandom};
-use patinamc_terrain::Estimate;
+use patinamc_terrain::{Estimate, StructureDensity};
 
 use crate::{
     definition::{Biomes, Kind, Reduction, SETS, STRUCTURES, Set, Spread},
@@ -47,11 +47,17 @@ pub trait Terrain {
 /// How many cached starts to keep before starting again: a few hundred
 /// kilobytes at most.
 const CACHE: usize = 2048;
+/// Large pool structures need a separate limit from empty candidates.
+const CACHED_PIECES: usize = 4096;
 
 /// Vanilla keeps a structure's pieces within this many chunks of its start.
 const REACH: i32 = 8;
 
-type Cache = HashMap<(u16, i32, i32), Option<Arc<Start>>>;
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<(u16, i32, i32), Option<Arc<Start>>>,
+    pieces: usize,
+}
 
 /// The overworld's structures for one world seed.
 pub struct Structures {
@@ -60,6 +66,7 @@ pub struct Structures {
     biomes: Vec<Vec<u16>>,
     /// Indices into [`SETS`] of the sets with something this crate builds.
     sets: Vec<u16>,
+    has_adapted: bool,
     /// Whether structures start whose pieces place nothing yet.
     unbuilt: bool,
     cache: Mutex<Cache>,
@@ -102,11 +109,21 @@ impl Structures {
                     })
             })
             .map(|index| index as u16)
-            .collect();
+            .collect::<Vec<_>>();
+        let has_adapted = sets.iter().any(|&index| {
+            SETS[usize::from(index)]
+                .structures
+                .iter()
+                .any(|&(structure, _)| {
+                    let kind = STRUCTURES[usize::from(structure)].kind;
+                    kind.is_placed() && matches!(kind, Kind::Jigsaw(_))
+                })
+        });
         Self {
             seed,
             biomes,
             sets,
+            has_adapted,
             unbuilt,
             cache: Mutex::default(),
         }
@@ -183,7 +200,13 @@ impl Structures {
             return None;
         }
         let key = (set_index, chunk.0, chunk.1);
-        if let Some(known) = self.cache.lock().expect("no panics hold it").get(&key) {
+        if let Some(known) = self
+            .cache
+            .lock()
+            .expect("no panics hold it")
+            .entries
+            .get(&key)
+        {
             return known.clone();
         }
         // An unbuilt structure still takes its square, as it does in
@@ -195,10 +218,16 @@ impl Structures {
             })
             .map(Arc::new);
         let mut cache = self.cache.lock().expect("no panics hold it");
-        if cache.len() >= CACHE {
-            cache.clear();
+        if let Some(known) = cache.entries.get(&key) {
+            return known.clone();
         }
-        cache.insert(key, start.clone());
+        let pieces = start.as_ref().map_or(0, |start| start.pieces.len());
+        if cache.entries.len() >= CACHE || cache.pieces + pieces > CACHED_PIECES {
+            cache.entries.clear();
+            cache.pieces = 0;
+        }
+        cache.pieces += pieces;
+        cache.entries.insert(key, start.clone());
         start
     }
 
@@ -234,11 +263,12 @@ impl Structures {
         let definition = &STRUCTURES[usize::from(structure)];
         let mut random = CarverRandom::default();
         random.chunk_seed(self.seed, chunk.0, chunk.1);
-        let begun = pieces::begin(&definition.kind, terrain, &mut random, chunk)?;
-        let cell = begun.reference.map(|block| block >> 2);
-        self.biomes[usize::from(structure)]
-            .binary_search(&terrain.biome(cell))
-            .ok()?;
+        let begun = pieces::begin(&definition.kind, terrain, &mut random, chunk, |reference| {
+            let cell = reference.map(|block| block >> 2);
+            self.biomes[usize::from(structure)]
+                .binary_search(&terrain.biome(cell))
+                .is_ok()
+        })?;
         Some(Start {
             structure,
             chunk,
@@ -293,6 +323,19 @@ impl Structures {
         }
         starts.sort_by_key(|start| (start.step(), start.structure));
         starts
+    }
+
+    /// The pieces and junctions that change the terrain before decoration.
+    pub fn density(&self, terrain: &impl Terrain, chunk: (i32, i32)) -> Option<StructureDensity> {
+        if !self.has_adapted {
+            return None;
+        }
+        let column = Bounds::of_chunk(chunk);
+        let mut density = StructureDensity::default();
+        for start in self.touching(terrain, chunk) {
+            start.add_density(column, &mut density);
+        }
+        Some(density)
     }
 }
 

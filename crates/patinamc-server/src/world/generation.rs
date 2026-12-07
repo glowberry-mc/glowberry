@@ -262,13 +262,21 @@ impl Overworld {
 
     /// The chunk at `pos` with its terrain carved, ready to decorate.
     pub fn terrain(&self, scratch: &mut Scratch, pos: ChunkPos) -> Chunk {
-        let generated = self
-            .generator
-            .generate_carved(scratch, pos.x, pos.z, |chunk, carving| {
+        let density = self
+            .structures
+            .as_ref()
+            .and_then(|structures| structures.density(&Estimated(&self.generator), (pos.x, pos.z)));
+        let generated = self.generator.generate_carved_with_density(
+            scratch,
+            pos.x,
+            pos.z,
+            density.as_ref(),
+            |chunk, carving| {
                 let terrain = &mut CarvedTerrain { chunk, carving };
                 self.carvers
                     .carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain);
-            });
+            },
+        );
         let mut chunk = convert(&generated);
         chunk.freeze_worldgen_heightmaps();
         chunk.generation.as_mut().unwrap().post_processing = generated

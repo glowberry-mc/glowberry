@@ -454,12 +454,33 @@ struct TrunkBase {
 
     fn refresh_edge(&mut self, pos: [i32; 3], from: Direction) {
         use patinamc_data::block::{
-            AIR, BROWN_MUSHROOM, COCOA, FERN, MANGROVE_LEAVES, MANGROVE_PROPAGULE,
-            PALE_HANGING_MOSS, RED_MUSHROOM, SHORT_GRASS, TALL_SEAGRASS, VINE, WATER,
+            AIR, BROWN_MUSHROOM, COCOA, FERN, LAVA, MANGROVE_LEAVES, MANGROVE_PROPAGULE,
+            MELON_STEM, PALE_HANGING_MOSS, PUMPKIN_STEM, RED_MUSHROOM, SHORT_GRASS,
+            SWEET_BERRY_BUSH, TALL_SEAGRASS, VINE, WATER,
         };
         let state = self.get(pos);
         let block = state.block();
-        let updated = if block == VINE.block() {
+        let [x, y, z] = pos;
+        let [dx, dy, dz] = from.offset();
+        let neighbour = || self.get([x + dx, y + dy, z + dz]);
+        let updated = if is_leaves(state) {
+            if !is_log(neighbour()) || state.get_str("distance") != Some("1") {
+                self.level.schedule_block_tick(x, y, z, block);
+            }
+            if state.get_str("waterlogged") == Some("true") {
+                self.level
+                    .schedule_fluid_tick(x, y, z, state.data().fluid.kind());
+            }
+            state
+        } else if block == WATER.block() || block == LAVA.block() {
+            let fluid = state.data().fluid;
+            if fluid.is_source() || neighbour().data().fluid.is_source() {
+                self.level.schedule_fluid_tick(x, y, z, fluid.kind());
+            }
+            state
+        } else if let Some(fence) = crate::block::fence_side(state, from, neighbour) {
+            fence
+        } else if block == VINE.block() {
             update_vine(self.level, pos, state, from)
         } else if [SHORT_GRASS, FERN, RED_MUSHROOM, BROWN_MUSHROOM]
             .iter()
@@ -519,6 +540,23 @@ struct TrunkBase {
             } else {
                 state
             }
+        } else if is_crop(state) && state.get_str("half").is_none() {
+            static SOIL: OnceLock<Blocks> = OnceLock::new();
+            let supported = SOIL
+                .get_or_init(|| Blocks::tag("minecraft:supports_crops"))
+                .contains(self.get([x, y - 1, z]));
+            let keeps_in_dark = block == MELON_STEM.block() || block == PUMPKIN_STEM.block();
+            if supported && (keeps_in_dark || self.level.light_level(pos) >= 8) {
+                state
+            } else {
+                AIR
+            }
+        } else if [SHORT_GRASS.block(), FERN.block(), SWEET_BERRY_BUSH.block()].contains(&block) {
+            if crate::predicate::survives(state, self.level, pos) {
+                state
+            } else {
+                AIR
+            }
         } else if let Some(half) = state.get_str("half") {
             let empty = if block == TALL_SEAGRASS.block() {
                 WATER
@@ -565,6 +603,13 @@ struct TrunkBase {
             self.level.set_block(pos[0], pos[1], pos[2], updated);
         }
     }
+}
+
+fn is_crop(state: BlockState) -> bool {
+    static CROPS: OnceLock<Blocks> = OnceLock::new();
+    CROPS
+        .get_or_init(|| Blocks::tag("minecraft:crops"))
+        .contains(state)
 }
 
 fn vine_supports(state: BlockState, face: Direction) -> bool {

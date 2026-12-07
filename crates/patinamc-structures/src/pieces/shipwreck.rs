@@ -124,6 +124,7 @@ pub fn place(
         rotation: placed.rotation,
         pivot: PIVOT,
         clip,
+        known_shape: false,
     };
     template.place(
         world,

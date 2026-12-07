@@ -12,8 +12,8 @@ use patinamc_nbt::{Compound, Tag};
 
 use crate::{
     World,
-    definition::{PortalGround, STRUCTURES},
-    pieces,
+    definition::{Kind, PortalGround, STRUCTURES},
+    pieces::{self, jigsaw::JigsawPiece},
     template::{self, TemplateId},
     transform::{Mirror, Rotation},
 };
@@ -72,6 +72,13 @@ impl Bounds {
 
     pub fn size(&self) -> [i32; 3] {
         std::array::from_fn(|i| self.max[i] - self.min[i] + 1)
+    }
+
+    pub(crate) fn expanded(self, distance: i32) -> Self {
+        Self {
+            min: self.min.map(|edge| edge - distance),
+            max: self.max.map(|edge| edge + distance),
+        }
     }
 
     fn nbt(&self) -> Tag {
@@ -176,6 +183,7 @@ pub enum PieceKind {
         ground: PortalGround,
         look: PortalLook,
     },
+    Jigsaw(JigsawPiece),
 }
 
 /// How a ruined portal has aged, as its start decided.
@@ -250,6 +258,7 @@ impl Piece {
             .with("BB", self.bounds.nbt())
             .with("GD", 0i32);
         match &self.kind {
+            PieceKind::Jigsaw(piece) => piece.nbt(tag),
             PieceKind::Igloo(placed) => placed.write(tag).with("id", "minecraft:iglu"),
             PieceKind::Shipwreck {
                 placed,
@@ -329,6 +338,7 @@ impl Piece {
         let bounds = Bounds::from_nbt(tag)?;
         let flag = |key: &str| tag.bool(key);
         let kind = match tag.str("id")? {
+            "minecraft:jigsaw" => PieceKind::Jigsaw(JigsawPiece::read(tag)?),
             "minecraft:iglu" => PieceKind::Igloo(Placed::read(tag)?),
             "minecraft:shipwreck" => PieceKind::Shipwreck {
                 placed: Placed::read(tag)?,
@@ -421,11 +431,35 @@ impl Start {
 
     /// The box around every piece. A start always has a piece.
     pub fn bounds(&self) -> Bounds {
-        self.pieces
+        let bounds = self
+            .pieces
             .iter()
             .map(|piece| piece.bounds)
             .reduce(Bounds::joined)
-            .expect("a start has pieces")
+            .expect("a start has pieces");
+        if matches!(
+            STRUCTURES[usize::from(self.structure)].kind,
+            Kind::Jigsaw(_)
+        ) {
+            bounds.expanded(12)
+        } else {
+            bounds
+        }
+    }
+
+    pub(crate) fn add_density(
+        &self,
+        chunk: Bounds,
+        density: &mut patinamc_terrain::StructureDensity,
+    ) {
+        let Kind::Jigsaw(settings) = STRUCTURES[usize::from(self.structure)].kind else {
+            return;
+        };
+        for piece in &self.pieces {
+            if let PieceKind::Jigsaw(layout) = &piece.kind {
+                layout.add_density(piece.bounds, chunk, settings.adjustment, density);
+            }
+        }
     }
 
     /// Places every piece that reaches into `clip`, the chunk being

@@ -256,4 +256,12 @@ walls corner 56 80 sand 57 81 sand \
     53 88 'air,oak_fence_gate[facing=east],air,oak_fence_gate'
 walls fork 56 80 sand 56 82 sand 57 81 sand 56 81 'air,stone_brick_stairs[facing=south]' \
     52 81 air,sand 53 81 air,air,sand
+place village_plains_flat minecraft:village_plains 1 "$flat" minecraft:plains
+place village_plains_stepped minecraft:village_plains 2 \
+    "$flat / 40..45 70..90 : bedrock,stone*134,dirt*2,grass_block / 60..70 50..100 : bedrock,stone*122,dirt*2,grass_block" minecraft:plains
+place village_plains_zombie minecraft:village_plains 15 "$flat" minecraft:plains
+place village_desert_flat minecraft:village_desert 1 "$desert" minecraft:desert
+place village_savanna_flat minecraft:village_savanna 1 "$flat" minecraft:savanna
+place village_snowy_flat minecraft:village_snowy 1 "$flat" minecraft:snowy_plains
+place village_taiga_flat minecraft:village_taiga 1 "$flat" minecraft:taiga
 wait

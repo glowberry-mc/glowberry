@@ -22,12 +22,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use patinamc_data::{BlockId, BlockState, FluidId, SyncedRegistry, block};
 use patinamc_features::{
-    block_entity::with_metadata,
-    random::FeatureRandom,
+    block_entity::{default_data, with_metadata},
+    random::{CarverRandom, FeatureRandom},
 };
 use patinamc_nbt::{Compound, Limits, read_disk_compound_slice};
-use patinamc_structures::{Bounds, LevelRandoms, Start, World, definition::STRUCTURES, spawn};
-use patinamc_terrain::random::Xoroshiro;
+use patinamc_structures::{
+    Bounds, LevelRandoms, Start, Terrain, World,
+    definition::{Kind, STRUCTURES},
+    pieces, spawn,
+};
+use patinamc_terrain::{Estimate, random::Xoroshiro};
 
 /// The probe's fake level: layers of blocks from the bottom of the world,
 /// the same in every column but for boxes of columns with layers of their
@@ -111,6 +115,9 @@ impl Layered {
         if (-64..320).contains(&y) {
             if self.block(x, y, z).block() != state.block() {
                 self.block_entities.remove(&[x, y, z]);
+                if let Some((id, data)) = default_data(state) {
+                    self.set_block_entity([x, y, z], id, data);
+                }
             }
             self.changed.insert([x, y, z], state);
         }
@@ -161,7 +168,7 @@ impl Layered {
     }
 
     fn light_level(&self, _: [i32; 3]) -> u8 {
-        15
+        0
     }
 
     fn biome(&self, _: i32, _: i32, _: i32) -> u16 {
@@ -196,6 +203,38 @@ impl World for Layered {
 
     fn peaceful(&self) -> bool {
         false
+    }
+}
+
+impl Terrain for Layered {
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+    }
+
+    fn biome(&self, _: [i32; 3]) -> u16 {
+        self.biome
+    }
+
+    fn sea_level(&self) -> i32 {
+    }
+
+    fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        (-64..320)
+            .map(|y| {
+                let state = self.layer([x, y, z]);
+                if state.data().is_air() {
+                    Estimate::Air
+                } else if state.block() == block::LAVA.block() {
+                    Estimate::Lava
+                } else if state.block() == block::WATER.block() {
+                    Estimate::Water
+                } else {
+                    Estimate::Solid
+                }
+            })
+            .collect()
+    }
+
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
     }
 }
 
@@ -323,6 +362,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     let mut world = Layered::new(terrain, biome, seed);
     let level_randoms = LevelRandoms::new(seed);
     let mut start: Option<Start> = None;
+    let mut wrong = Vec::new();
     let mut last_tag = None;
     let mut blocks: BTreeMap<[i32; 3], String> = BTreeMap::new();
     let mut block_entities: BTreeMap<[i32; 3], String> = BTreeMap::new();
@@ -335,7 +375,27 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         match fields[0] {
             "nbt" if start.is_none() && fields.len() == 2 => {
                 let tag = unhex(fields[1]);
-                start = Some(Start::from_nbt(&tag).expect("a start this crate builds"));
+                let vanilla = Start::from_nbt(&tag).expect("a start this crate builds");
+                let kind = STRUCTURES[structure].kind;
+                if matches!(kind, Kind::Jigsaw(_)) {
+                    let mut random = CarverRandom::default();
+                    random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);
+                    let ours = pieces::begin(&kind, &world, &mut random, vanilla.chunk, |_| true)
+                        .expect("a village start");
+                    if ours.pieces != vanilla.pieces {
+                        let first = ours
+                            .pieces
+                            .iter()
+                            .zip(&vanilla.pieces)
+                            .position(|(a, b)| a != b);
+                        wrong.push(format!(
+                            "start has {} pieces, vanilla has {}, first differing piece: {first:?}",
+                            ours.pieces.len(),
+                            vanilla.pieces.len()
+                        ));
+                    }
+                }
+                start = Some(vanilla);
             }
             "chunk" => {
                 let chunk: (i32, i32) = (fields[1].parse().unwrap(), fields[2].parse().unwrap());
@@ -370,7 +430,6 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         }
     }
 
-    let mut wrong = Vec::new();
     let ours: BTreeMap<[i32; 3], String> = world
         .changed
         .iter()

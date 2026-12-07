@@ -201,6 +201,7 @@ pub fn place(
         rotation: placed.rotation,
         pivot: PIVOT,
         clip,
+        known_shape: false,
     };
     let decay = if warm {
         Decay {

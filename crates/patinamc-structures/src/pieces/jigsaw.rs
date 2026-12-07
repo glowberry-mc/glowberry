@@ -1,0 +1,719 @@
+//! Assembles a village from the weighted pools and connectors in its templates.
+//! The order and bounds are checked against `tools/structure-probe draws` and
+//! saved starts on flat, stepped and natural ground.
+
+use std::{cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
+
+use patinamc_data::{BlockState, block};
+use patinamc_features::{
+    block::Direction,
+    decoration::Heightmap,
+    feature::Placed,
+    random::{CarverRandom, FeatureRandom},
+};
+use patinamc_nbt::{Compound, Tag};
+use patinamc_terrain::{
+    Adjustment, StructureDensity,
+    random::{Legacy, Rng, hash},
+};
+
+use super::Begun;
+use crate::{
+    World,
+    placement::Terrain,
+    start::{Bounds, Piece, PieceKind},
+    template::{self, Laying, Template},
+    transform::{Mirror, Rotation},
+};
+
+const EMPTY: &str = "minecraft:empty_pool_element";
+const FEATURE: &str = "minecraft:feature_pool_element";
+const RIGID: &str = "rigid";
+const MATCH_TERRAIN: &str = "terrain_matching";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub pool: &'static str,
+    pub depth: u8,
+    pub distance: i32,
+    pub adjustment: Adjustment,
+}
+
+/// One socket in a template, stored in its file's order before shuffling.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Connector {
+    pub position: [i32; 3],
+    pub front: Direction,
+    pub up: Direction,
+    pub name: &'static str,
+    pub target: &'static str,
+    pub pool: &'static str,
+    pub rollable: bool,
+    pub selection: i32,
+    pub placement: i32,
+}
+
+const FEATURE_CONNECTOR: Connector = Connector {
+    position: [0; 3],
+    front: Direction::Down,
+    up: Direction::North,
+    name: "minecraft:bottom",
+    target: "minecraft:empty",
+    pool: "minecraft:empty",
+    rollable: true,
+    selection: 0,
+    placement: 0,
+};
+
+struct Pool {
+    fallback: &'static str,
+    entries: &'static [(u16, u16)],
+}
+
+impl Pool {
+    fn find(name: &str) -> Option<&'static Self> {
+        let index = POOLS.binary_search_by_key(&name, |&(id, _)| id).ok()?;
+        Some(&POOLS[index].1)
+    }
+
+    fn append_shuffled(&self, output: &mut Vec<u16>, random: &mut CarverRandom) {
+        let from = output.len();
+        output.extend(
+            self.entries
+                .iter()
+                .flat_map(|&(index, weight)| std::iter::repeat_n(index, usize::from(weight))),
+        );
+        shuffle(&mut output[from..], random);
+    }
+
+    fn greatest_height(&self) -> i32 {
+        self.entries
+            .iter()
+            .filter_map(|&(index, _)| ELEMENTS[usize::from(index)].template())
+            .map(|template| i32::from(template.size[1]))
+            .max()
+            .unwrap_or_default()
+    }
+
+    fn first(&self, random: &mut CarverRandom) -> Option<u16> {
+        let total: i32 = self
+            .entries
+            .iter()
+            .map(|&(_, weight)| i32::from(weight))
+            .sum();
+        let mut roll = random.below(total);
+        self.entries.iter().find_map(|&(index, weight)| {
+            roll -= i32::from(weight);
+            (roll < 0).then_some(index)
+        })
+    }
+}
+
+struct Element {
+    asset: &'static str,
+    processors: &'static str,
+    projection: &'static str,
+    kind: &'static str,
+}
+
+impl Element {
+    fn template(&self) -> Option<&'static Template> {
+        (self.kind != EMPTY && self.kind != FEATURE).then(|| template::known(self.asset).get())
+    }
+
+    fn bounds(&self, pos: [i32; 3], turn: Rotation) -> Bounds {
+        self.template().map_or_else(
+            || Bounds::spanning(pos, pos),
+            |template| template.bounds(pos, turn, [0; 2]),
+        )
+    }
+
+    fn connectors(&self) -> &[Connector] {
+        if self.kind == FEATURE {
+            return std::slice::from_ref(&FEATURE_CONNECTOR);
+        }
+        self.template().map_or(&[], |template| template.connectors)
+    }
+
+    fn shuffled<'a>(
+        &self,
+        output: &'a mut Vec<Connector>,
+        turn: Rotation,
+        random: &mut CarverRandom,
+    ) -> &'a [Connector] {
+        output.clear();
+        output.extend_from_slice(self.connectors());
+        shuffle(output, random);
+        output.sort_by_key(|connector| Reverse(connector.selection));
+        for connector in output.iter_mut() {
+            connector.position = turned(connector.position, turn);
+            connector.front = turned_direction(connector.front, turn);
+            connector.up = turned_direction(connector.up, turn);
+        }
+        output
+    }
+
+    fn reserved_height(&self, bounds: &Bounds, connectors: &[Connector]) -> i32 {
+        if bounds.max[1] - bounds.min[1] >= 16 {
+            return 0;
+        }
+        connectors
+            .iter()
+            .filter(|connector| bounds.contains(plus(connector.position, connector.front.offset())))
+            .filter_map(|connector| Pool::find(connector.pool))
+            .map(|pool| {
+                let fallback = Pool::find(pool.fallback).expect("baked fallback pool");
+                pool.greatest_height().max(fallback.greatest_height())
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    fn nbt(&self) -> Compound {
+        let base = Compound::new()
+            .with("element_type", self.kind)
+            .with("projection", self.projection);
+        if self.kind == FEATURE {
+            base.with("feature", self.asset)
+        } else {
+            let processors = if self.processors.is_empty() {
+                Tag::compound(Compound::new().with("processors", Tag::list(Vec::new())))
+            } else {
+                Tag::from(self.processors)
+            };
+            base.with("location", self.asset)
+                .with("processors", processors)
+        }
+    }
+
+    fn key(&self) -> (&str, &str, &str, &str) {
+        (self.asset, self.processors, self.projection, self.kind)
+    }
+}
+
+include!(concat!(env!("OUT_DIR"), "/jigsaw.rs"));
+
+enum Pattern {
+    Any,
+    Block(BlockState),
+    State(BlockState),
+    Tag(&'static str),
+    Chance(BlockState, f32),
+}
+
+impl Pattern {
+    fn matches(&self, state: BlockState, random: &mut Legacy) -> bool {
+        match *self {
+            Self::Any => true,
+            Self::Block(wanted) => state.block() == wanted.block(),
+            Self::State(wanted) => state == wanted,
+            Self::Tag(tag) => patinamc_data::tag("minecraft:block", tag)
+                .is_some_and(|blocks| blocks.contains(&u32::from(state.block().0))),
+            Self::Chance(wanted, chance) => {
+                state.block() == wanted.block() && random.next_float() < chance
+            }
+        }
+    }
+}
+
+struct Rule {
+    input: Pattern,
+    location: Pattern,
+    output: BlockState,
+}
+
+pub(super) fn place(
+    piece: &JigsawPiece,
+    world: &mut impl World,
+    random: &mut FeatureRandom,
+    clip: &Bounds,
+) {
+    let element = &ELEMENTS[usize::from(piece.element)];
+    if element.kind == FEATURE {
+        static FEATURES: OnceLock<Vec<(&str, Placed)>> = OnceLock::new();
+        let features = FEATURES.get_or_init(|| {
+            Placed::for_structures(
+                ELEMENTS
+                    .iter()
+                    .filter(|element| element.kind == FEATURE)
+                    .map(|element| element.asset),
+            )
+        });
+        if let Some((_, feature)) = features.iter().find(|(id, _)| *id == element.asset) {
+            feature.place(world, random, piece.origin, &|_, _| true);
+        }
+        return;
+    }
+    let template = element.template().expect("a village piece has a template");
+    let terrain_matching = element.projection == MATCH_TERRAIN;
+    let laying = Laying {
+        origin: piece.origin,
+        rotation: piece.rotation,
+        mirror: Mirror::None,
+        pivot: [0; 2],
+        clip,
+        known_shape: true,
+    };
+    let rules = PROCESSORS
+        .binary_search_by_key(&element.processors, |&(id, _)| id)
+        .map_or(&[][..], |index| PROCESSORS[index].1);
+    template.place_processed(
+        world,
+        random,
+        &laying,
+        None,
+        |world, mut pos, mut state, nbt| {
+            if state.block() == block::JIGSAW.block() {
+                state = nbt
+                    .and_then(template::connector_state)
+                    .unwrap_or(block::AIR);
+            }
+            if state.block() == block::STRUCTURE_VOID.block() {
+                return None;
+            }
+            let [x, y, z] = pos;
+            if !rules.is_empty() {
+                let before = world.block(x, y, z);
+                let mut random = Legacy::new(hash::block_seed(x, y, z));
+                if let Some(rule) = rules.iter().find(|rule| {
+                    rule.input.matches(state, &mut random)
+                        && rule.location.matches(before, &mut random)
+                }) {
+                    state = rule.output;
+                }
+            }
+            if terrain_matching {
+                pos[1] = world.height(Heightmap::WorldSurfaceWg, x, z) + y - piece.origin[1] - 1;
+            }
+            Some((pos, state))
+        },
+        |_, _, _, _| {},
+    );
+}
+
+/// Where one piece meets another. Saved junctions also describe the ground
+/// blend joining the two sides of a street or the entrance to a building.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Junction {
+    position: [i32; 3],
+    step: i32,
+    rigid: bool,
+}
+
+impl Junction {
+    fn nbt(&self) -> Compound {
+        Compound::new()
+            .with("source_x", self.position[0])
+            .with("source_ground_y", self.position[1])
+            .with("source_z", self.position[2])
+            .with("delta_y", self.step)
+            .with("dest_proj", if self.rigid { RIGID } else { MATCH_TERRAIN })
+    }
+
+    fn read(tag: &Compound) -> Option<Self> {
+        Some(Self {
+            position: [
+                tag.int("source_x")?,
+                tag.int("source_ground_y")?,
+                tag.int("source_z")?,
+            ],
+            step: tag.int("delta_y")?,
+            rigid: tag.str("dest_proj")? == RIGID,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JigsawPiece {
+    element: u16,
+    origin: [i32; 3],
+    rotation: Rotation,
+    ground: i32,
+    junctions: Vec<Junction>,
+}
+
+impl JigsawPiece {
+    pub(crate) fn add_density(
+        &self,
+        bounds: Bounds,
+        chunk: Bounds,
+        adjustment: Adjustment,
+        density: &mut StructureDensity,
+    ) {
+        if !bounds.expanded(12).touches(&chunk) {
+            return;
+        }
+        if ELEMENTS[usize::from(self.element)].projection == RIGID {
+            density.add_piece(
+                bounds.min,
+                bounds.max,
+                bounds.min[1] + self.ground,
+                adjustment,
+            );
+        }
+        for link in &self.junctions {
+            let [x, _, z] = link.position;
+            if x > chunk.min[0] - 12
+                && x < chunk.max[0] + 12
+                && z > chunk.min[2] - 12
+                && z < chunk.max[2] + 12
+            {
+                density.add_junction(link.position);
+            }
+        }
+    }
+    pub(crate) fn nbt(&self, tag: Compound) -> Compound {
+        tag.with("id", "minecraft:jigsaw")
+            .with("O", -1i32)
+            .with("PosX", self.origin[0])
+            .with("PosY", self.origin[1])
+            .with("PosZ", self.origin[2])
+            .with("rotation", self.rotation.name())
+            .with("ground_level_delta", self.ground)
+            .with("pool_element", ELEMENTS[usize::from(self.element)].nbt())
+            .with(
+                "junctions",
+                Tag::list(
+                    self.junctions
+                        .iter()
+                        .map(|link| Tag::compound(link.nbt()))
+                        .collect::<Vec<_>>(),
+                ),
+            )
+    }
+
+    pub(crate) fn read(tag: &Compound) -> Option<Self> {
+        let data = tag.compound("pool_element")?;
+        let kind = data.str("element_type")?;
+        let asset = data.str(if kind == FEATURE {
+            "feature"
+        } else {
+            "location"
+        })?;
+        let key = (
+            asset,
+            data.str("processors").unwrap_or_default(),
+            data.str("projection")?,
+            kind,
+        );
+        let element = ELEMENTS.binary_search_by_key(&key, Element::key).ok()?;
+        let junctions = tag
+            .compound_list("junctions")?
+            .map(Junction::read)
+            .collect::<Option<_>>()?;
+        Some(Self {
+            element: u16::try_from(element).ok()?,
+            origin: [tag.int("PosX")?, tag.int("PosY")?, tag.int("PosZ")?],
+            rotation: Rotation::from_name(tag.str("rotation")?)?,
+            ground: tag.int("ground_level_delta")?,
+            junctions,
+        })
+    }
+}
+
+fn shuffle<T>(items: &mut [T], random: &mut CarverRandom) {
+    for last in (1..items.len()).rev() {
+        items.swap(last, random.below(last as i32 + 1) as usize);
+    }
+}
+
+fn plus(left: [i32; 3], right: [i32; 3]) -> [i32; 3] {
+    std::array::from_fn(|axis| left[axis] + right[axis])
+}
+
+fn minus(left: [i32; 3], right: [i32; 3]) -> [i32; 3] {
+    std::array::from_fn(|axis| left[axis] - right[axis])
+}
+
+fn turned([x, y, z]: [i32; 3], rotation: Rotation) -> [i32; 3] {
+    let [x, z] = rotation.turn([x, z], [0; 2]);
+    [x, y, z]
+}
+
+fn turned_direction(side: Direction, rotation: Rotation) -> Direction {
+    match turned(side.offset(), rotation) {
+        [0, 0, -1] => Direction::North,
+        [1, 0, 0] => Direction::East,
+        [0, 0, 1] => Direction::South,
+        [-1, 0, 0] => Direction::West,
+        _ => side,
+    }
+}
+
+/// An open area that children share. The root's surroundings are separate
+/// from the space set aside for connectors facing into an existing piece.
+struct Space {
+    limit: Bounds,
+    used: Vec<Bounds>,
+}
+
+impl Space {
+    fn fits(&self, bounds: &Bounds) -> bool {
+        self.limit.contains(bounds.min)
+            && self.limit.contains(bounds.max)
+            && !self.used.iter().any(|other| other.touches(bounds))
+    }
+}
+
+struct Part {
+    layout: JigsawPiece,
+    bounds: Bounds,
+    depth: u8,
+    space: usize,
+}
+
+impl Part {
+    fn element(&self) -> &'static Element {
+        &ELEMENTS[usize::from(self.layout.element)]
+    }
+}
+
+struct Layout {
+    settings: Settings,
+    parts: Vec<Part>,
+    spaces: Vec<Space>,
+    /// Higher connector priorities go first. Equal ones retain insertion order.
+    pending: BinaryHeap<(i32, Reverse<usize>)>,
+    parents: Vec<Connector>,
+    children: Vec<Connector>,
+    choices: Vec<u16>,
+}
+
+impl Layout {
+    fn spread(&mut self, terrain: &impl Terrain, random: &mut CarverRandom, index: usize) {
+        let part = &self.parts[index];
+        let parent_origin = part.layout.origin;
+        let parent_bounds = part.bounds;
+        let parent_space = part.space;
+        let depth = part.depth;
+        let mut parents = std::mem::take(&mut self.parents);
+        let mut choices = std::mem::take(&mut self.choices);
+        part.element()
+            .shuffled(&mut parents, part.layout.rotation, random);
+        let mut inside = None;
+        for socket in parents.iter().copied() {
+            let Some(pool) = Pool::find(socket.pool) else {
+                continue;
+            };
+            choices.clear();
+            if depth < self.settings.depth {
+                pool.append_shuffled(&mut choices, random);
+            }
+            Pool::find(pool.fallback)
+                .expect("baked fallback pool")
+                .append_shuffled(&mut choices, random);
+            let neighbour = plus(plus(parent_origin, socket.position), socket.front.offset());
+            let space = if parent_bounds.contains(neighbour) {
+                *inside.get_or_insert_with(|| {
+                    let next = self.spaces.len();
+                    self.spaces.push(Space {
+                        limit: parent_bounds,
+                        used: Vec::new(),
+                    });
+                    next
+                })
+            } else {
+                parent_space
+            };
+            let mut join = Join::new(terrain, &self.parts[index], socket, neighbour);
+            let placed = self.attach(random, &choices, &mut join, space);
+            if let Some((child, links)) = placed {
+                self.spaces[space].used.push(child.bounds);
+                self.parts[index].layout.junctions.push(links);
+                if child.depth <= self.settings.depth {
+                    self.pending
+                        .push((socket.placement, Reverse(self.parts.len())));
+                }
+                self.parts.push(child);
+            }
+        }
+        self.parents = parents;
+        self.choices = choices;
+    }
+
+    fn attach(
+        &mut self,
+        random: &mut CarverRandom,
+        choices: &[u16],
+        join: &mut Join<'_, impl Terrain>,
+        space: usize,
+    ) -> Option<(Part, Junction)> {
+        for &element in choices {
+            let candidate = &ELEMENTS[usize::from(element)];
+            if candidate.kind == EMPTY {
+                break;
+            }
+            let mut rotations = Rotation::ALL;
+            shuffle(&mut rotations, random);
+            for rotation in rotations {
+                let links = candidate.shuffled(&mut self.children, rotation, random);
+                let local = candidate.bounds([0; 3], rotation);
+                let extra = candidate.reserved_height(&local, links);
+                for &link in links {
+                    if !join.accepts(link) {
+                        continue;
+                    }
+                    let (origin, ground, into_child, into_parent) = join.position(candidate, link);
+                    let mut bounds = local.moved(origin);
+                    if extra > 0 {
+                        bounds.max[1] = bounds.max[1].max(bounds.min[1] + extra + 1);
+                    }
+                    if self.spaces[space].fits(&bounds) {
+                        let layout = JigsawPiece {
+                            element,
+                            origin,
+                            rotation,
+                            ground,
+                            junctions: vec![into_parent],
+                        };
+                        return Some((
+                            Part {
+                                layout,
+                                bounds,
+                                depth: join.depth + 1,
+                                space,
+                            },
+                            into_child,
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+struct Join<'a, T> {
+    terrain: &'a T,
+    socket: Connector,
+    source: [i32; 3],
+    neighbour: [i32; 3],
+    parent_ground: i32,
+    parent_rigid: bool,
+    depth: u8,
+    surface: Option<i32>,
+}
+
+impl<'a, T: Terrain> Join<'a, T> {
+    fn new(terrain: &'a T, parent: &Part, socket: Connector, neighbour: [i32; 3]) -> Self {
+        Self {
+            terrain,
+            socket,
+            source: plus(parent.layout.origin, socket.position),
+            neighbour,
+            parent_ground: parent.layout.ground,
+            parent_rigid: parent.element().projection == RIGID,
+            depth: parent.depth,
+            surface: None,
+        }
+    }
+
+    fn accepts(&self, link: Connector) -> bool {
+        self.socket.front == link.front.opposite()
+            && self.socket.target == link.name
+            && (self.socket.rollable || self.socket.up == link.up)
+    }
+
+    fn position(&mut self, next: &Element, link: Connector) -> ([i32; 3], i32, Junction, Junction) {
+        let rigid = next.projection == RIGID;
+        let mut origin = minus(self.neighbour, link.position);
+        let depth_change =
+            self.socket.position[1] + self.socket.front.offset()[1] - link.position[1];
+        let surface = || {
+            self.terrain
+                .height(Heightmap::WorldSurfaceWg, self.source[0], self.source[2])
+        };
+        if !self.parent_rigid || !rigid {
+            origin[1] = *self.surface.get_or_insert_with(surface) - link.position[1];
+        }
+        let ground = if rigid {
+            self.parent_ground - depth_change
+        } else {
+            1
+        };
+        let contact_y = if self.parent_rigid {
+            self.source[1]
+        } else if rigid {
+            origin[1] + link.position[1]
+        } else {
+            *self.surface.get_or_insert_with(surface) + depth_change / 2
+        };
+        let into_child = Junction {
+            position: [
+                self.neighbour[0],
+                contact_y - self.socket.position[1] + self.parent_ground,
+                self.neighbour[2],
+            ],
+            step: depth_change,
+            rigid,
+        };
+        let into_parent = Junction {
+            position: [
+                self.source[0],
+                contact_y - link.position[1] + ground,
+                self.source[2],
+            ],
+            step: -depth_change,
+            rigid: self.parent_rigid,
+        };
+        (origin, ground, into_child, into_parent)
+    }
+}
+
+pub(super) fn begin(
+    terrain: &impl Terrain,
+    random: &mut CarverRandom,
+    [x, _, z]: [i32; 3],
+    settings: Settings,
+    allows: impl FnOnce([i32; 3]) -> bool,
+) -> Option<Begun> {
+    let rotation = Rotation::ALL[random.below(4) as usize];
+    let element = Pool::find(settings.pool)?.first(random)?;
+    let first = &ELEMENTS[usize::from(element)];
+    let box_at_zero = first.bounds([x, 0, z], rotation);
+    let [middle_x, _, middle_z] =
+        std::array::from_fn(|axis| (box_at_zero.min[axis] + box_at_zero.max[axis]) / 2);
+    let top = terrain.height(Heightmap::WorldSurfaceWg, middle_x, middle_z);
+    let reference = [middle_x, top, middle_z];
+    if !allows(reference) {
+        return None;
+    }
+    let bounds = box_at_zero.raised(top - 1);
+    let root = Part {
+        layout: JigsawPiece {
+            element,
+            origin: [x, top - 1, z],
+            rotation,
+            ground: 1,
+            junctions: Vec::new(),
+        },
+        bounds,
+        depth: 0,
+        space: 0,
+    };
+    let reach = [settings.distance; 3];
+    let mut layout = Layout {
+        settings,
+        parts: vec![root],
+        spaces: vec![Space {
+            limit: Bounds::spanning(minus(reference, reach), plus(reference, reach)),
+            used: vec![bounds],
+        }],
+        pending: BinaryHeap::from([(0, Reverse(0))]),
+        parents: Vec::new(),
+        children: Vec::new(),
+        choices: Vec::new(),
+    };
+    while let Some((_, Reverse(i))) = layout.pending.pop() {
+        layout.spread(terrain, random, i);
+    }
+    let pieces = layout
+        .parts
+        .into_iter()
+        .map(|part| Piece {
+            bounds: part.bounds,
+            kind: PieceKind::Jigsaw(part.layout),
+        })
+        .collect();
+    Some(Begun { reference, pieces })
+}

@@ -54,6 +54,7 @@ use patinamc_terrain::random::{Legacy, Rng, hash};
 
 use crate::{
     World,
+    pieces::jigsaw::Connector,
     shape::{AROUND, updated},
     spawn,
     start::Bounds,
@@ -75,6 +76,7 @@ pub struct Template {
     /// Entities: where they stand, the block they are in, and their save
     /// data as unnamed binary NBT.
     pub entities: &'static [([f64; 3], [i32; 3], &'static [u8])],
+    pub(crate) connectors: &'static [Connector],
 }
 
 include!(concat!(env!("OUT_DIR"), "/templates.rs"));
@@ -160,6 +162,7 @@ pub struct Laying<'a> {
     pub rotation: Rotation,
     pub pivot: [i32; 2],
     pub clip: &'a Bounds,
+    pub known_shape: bool,
 }
 
 impl Laying<'_> {
@@ -212,6 +215,10 @@ fn parse_state(text: &str) -> Option<BlockState> {
         state = state.with_str(key, value)?;
     }
     Some(state)
+}
+
+pub(crate) fn connector_state(nbt: &[u8]) -> Option<BlockState> {
+    parse_state(decode(nbt).str("final_state")?)
 }
 
 /// Whether a block's save data can name a loot table: vanilla draws a seed
@@ -424,6 +431,31 @@ impl Template {
         laying: &Laying<'_>,
         decay: Option<&Decay>,
         mut process: impl FnMut(&W, [i32; 3], BlockState) -> Option<BlockState>,
+        marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
+    ) {
+        self.place_processed(
+            world,
+            random,
+            laying,
+            decay,
+            |world, pos, state, _| process(world, pos, state).map(|state| (pos, state)),
+            marker,
+        );
+    }
+
+    /// Applies processors that can also change height or read template NBT.
+    pub(crate) fn place_processed<W: World>(
+        &self,
+        world: &mut W,
+        random: &mut FeatureRandom,
+        laying: &Laying<'_>,
+        decay: Option<&Decay>,
+        mut process: impl FnMut(
+            &W,
+            [i32; 3],
+            BlockState,
+            Option<&[u8]>,
+        ) -> Option<([i32; 3], BlockState)>,
         mut marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
     ) {
         let palette = self.palette(laying.origin);
@@ -455,7 +487,8 @@ impl Template {
                 (Fate::Suspicious, Some(decay)) => decay.suspicious,
                 _ => state,
             };
-            let Some(processed) = process(world, pos, state) else {
+            let Some((pos, processed)) = process(world, pos, state, nbt.map(|&(_, nbt)| nbt))
+            else {
                 continue;
             };
             // Save data belongs to the block the file holds: it goes with
@@ -469,7 +502,7 @@ impl Template {
             if state.block() == block::JIGSAW.block() {
                 // A jigsaw block stands until the template has settled,
                 // then turns into what its save data names.
-                let last = nbt.and_then(|(_, nbt)| parse_state(decode(nbt).str("final_state")?));
+                let last = nbt.and_then(|(_, nbt)| connector_state(nbt));
                 joints.push((pos, last.unwrap_or(block::AIR)));
             } else if let Some((_, nbt)) = nbt {
                 let mut nbt = decode(nbt);
@@ -496,7 +529,9 @@ impl Template {
             placed.push(pos);
         }
         soak(world, &placed);
-        settle(world, &placed);
+        if !laying.known_shape {
+            settle(world, &placed);
+        }
         for ([x, y, z], last) in joints {
             world.set_block(x, y, z, last);
         }
@@ -510,11 +545,15 @@ impl Template {
             }
             let point = laying.point(point);
             nbt.insert("Pos", Tag::list(point.map(Tag::from).to_vec()));
-            if let Some([Tag::Float(yaw), pitch]) = nbt.list("Rotation") {
-                let turned = *yaw + 90.0 * laying.rotation as u8 as f32;
-                let rotation = vec![Tag::from(turned), pitch.clone()];
-                nbt.insert("Rotation", Tag::list(rotation));
-            }
+            let (yaw, pitch) = match nbt.list("Rotation") {
+                Some([Tag::Float(yaw), Tag::Float(pitch)]) => (*yaw, *pitch),
+                _ => (0.0, 0.0),
+            };
+            let turned = yaw + 90.0 * laying.rotation as u8 as f32;
+            nbt.insert(
+                "Rotation",
+                Tag::list(vec![Tag::Float(turned), Tag::Float(pitch)]),
+            );
             world.add_entity(nbt);
         }
         for (name, pos) in markers {
@@ -538,7 +577,7 @@ mod tests {
     #[test]
     fn baked_templates_stay_small() {
         let slice = |len: usize, item: usize| len * item;
-        let bytes: usize = TEMPLATES
+        let (base, villages) = TEMPLATES
             .iter()
             .map(|(name, template)| {
                 let palettes: usize = template
@@ -556,15 +595,23 @@ mod tests {
                     .iter()
                     .map(|entry| size_of_val(entry) + entry.2.len())
                     .sum();
-                size_of::<(&str, Template)>()
+                let bytes = size_of::<(&str, Template)>()
                     + name.len()
                     + palettes
                     + slice(template.blocks.len(), size_of::<([u8; 3], u16)>())
                     + data
                     + entities
+                    + size_of_val(template.connectors);
+                (name.starts_with("minecraft:village/"), bytes)
             })
-            .sum();
-        eprintln!("{} templates, {bytes} bytes baked", TEMPLATES.len());
-        assert!(bytes < 320 * 1024, "{bytes} bytes of templates");
+            .fold((0, 0), |(base, villages), (village, size)| {
+                if village {
+                    (base, villages + size)
+                } else {
+                    (base + size, villages)
+                }
+            });
+        eprintln!("{base} bytes baked for the original structures, {villages} for villages");
+        assert!(base < 320 * 1024, "{base} bytes of templates");
     }
 }

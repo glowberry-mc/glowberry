@@ -46,6 +46,20 @@ pub struct Placed {
 }
 
 impl Placed {
+    /// Loads named placed features used by structure pools.
+    pub fn for_structures<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, Self)> {
+        let data = crate::data::worldgen();
+        let registries = Registries {
+            features: &data["feature"],
+            placed: &data["placed_feature"],
+            providers: &data["block_state_provider"],
+            processors: &data["processor_list"],
+        };
+        ids.into_iter()
+            .map(|id| (id, Self::parse(&Value::String(id.to_owned()), &registries)))
+            .collect()
+    }
+
     /// A placed feature by id, or inline.
     pub fn parse(json: &Value, registries: &Registries<'_>) -> Self {
         let json = match json {
