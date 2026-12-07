@@ -266,20 +266,22 @@ impl SculkVein {
         dirs: &[Direction],
     ) -> bool {
         let cur = level.block(pos[0], pos[1], pos[2]);
-        if !is_air_or_source_water(cur) {
+        if !can_host_vein(cur) {
             return false;
         }
         for &dir in dirs {
             let support_pos = add(pos, dir.offset());
             let support = level.block(support_pos[0], support_pos[1], support_pos[2]);
-            if !self.can_be_placed_on.contains(support)
-            {
+            if !self.can_be_placed_on.contains(support) {
                 continue;
             }
             let Some(vein) = sculk_vein_with_face(cur, dir) else {
-                continue;
+                return false;
             };
+                return false;
+            }
             level.set_block(pos[0], pos[1], pos[2], vein);
+            level.mark_post_processing(pos[0], pos[1], pos[2]);
             if random.next_f32() < self.chance_of_spreading {
                 spread_sculk_vein_once(level, random, pos, dir);
             }
@@ -327,6 +329,7 @@ fn sculk_vein_with_face(existing: BlockState, face: Direction) -> Option<BlockSt
         return false;
     };
     level.set_block(pos[0], pos[1], pos[2], next);
+    level.mark_post_processing(pos[0], pos[1], pos[2]);
     true
 }
 

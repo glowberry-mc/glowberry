@@ -1,0 +1,1 @@
+bedrock,deepslate*19,air*10,deepslate*10 / 1..1 0..0 : bedrock,deepslate*20,sculk_vein[down=true],air*8,deepslate*10 / 1..1 1..1 : bedrock,deepslate*21 | 0..8 | 0 -43 0 | minecraft:deep_dark | {"feature":"minecraft:sculk_vein","placement":[]}

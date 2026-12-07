@@ -1,0 +1,5 @@
+# Patches can begin on sculk left by an earlier patch.
+bedrock,deepslate*63,sculk | 0..7 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","amount_per_charge":32,"charge_count":1,"growth_rounds":0,"spread_attempts":3,"spread_rounds":1},"placement":[]}
+air / 0..0 0..0 : air*64,sculk | 0..7 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","amount_per_charge":32,"charge_count":1,"growth_rounds":0,"spread_attempts":5,"spread_rounds":1},"placement":[]}
+# Veins can carry charge across a surface that the patch cannot convert.
+bedrock,amethyst_block*64 | 0..7 | 0 1 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","amount_per_charge":32,"charge_count":2,"growth_rounds":0,"spread_attempts":9,"spread_rounds":1},"placement":[]}
