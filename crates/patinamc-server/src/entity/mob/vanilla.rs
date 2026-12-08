@@ -28,6 +28,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
         &wither_skeleton::WITHER_SKELETON,
     );
     registry.register(spider::SPIDER_NAME, &spider::SPIDER);
+    registry.register(spider::CAVE_SPIDER_NAME, &spider::CAVE_SPIDER);
 }
 
 macro_rules! sounds {

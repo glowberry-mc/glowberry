@@ -237,9 +237,8 @@ exact locations are compared only with a scripted placement stream.
 Regional equipment rolls, chicken jockeys and collisions with dormant
 mobs remain outside this cycle.
 
-- Unsupported monsters include bogged, cave spider, drowned, enderman,
-  husk, parched, slime, sulphur cube, witch, zombie horse and zombie
-  villager.
+- Unsupported monsters include bogged, drowned, enderman, husk, parched,
+  slime, sulphur cube, witch, zombie horse and zombie villager.
 - Unsupported creatures include armadillo, camel, donkey, fox, frog, goat,
   horse, llama, mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle
   and wolf.

@@ -4,8 +4,12 @@ use azalea::{
     EntityRef,
     core::entity_id::MinecraftEntityId,
     ecs::query::With,
-    entity::metadata::{Climbing, ExperienceOrb, Spider},
+    entity::{
+        ActiveEffects,
+        metadata::{CaveSpider, Climbing, ExperienceOrb, Spider},
+    },
     prelude::*,
+    registry::builtin::MobEffect,
 };
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
@@ -35,7 +39,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     // Newly joined players have brief damage protection.
     bot.wait_ticks(65).await;
     daylight(bot).await?;
-    climbing(bot).await
+    climbing(bot).await?;
+    cave_spider(bot).await
 }
 
 /// The newest entity id `summoned` has handed out. The server numbers
@@ -205,6 +210,28 @@ async fn climbing(bot: &Client) -> eyre::Result<()> {
         bot.wait_ticks(1).await;
     }
     eyre::bail!("killed the spider but collected neither string nor experience")
+}
+
+/// On Normal a cave spider's bite poisons the player.
+async fn cave_spider(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("effect clear @s");
+    bot.write_command_packet("effect give @s instant_health 1 3");
+    let spider = summoned::<CaveSpider>(bot, "summon cave_spider ~ ~ ~2").await?;
+    for _ in 0..200 {
+        if bot
+            .component::<ActiveEffects>()?
+            .get(MobEffect::Poison)
+            .is_some()
+        {
+            println!(
+                "[{}] a cave spider's bite poisoned the player",
+                bot.username()
+            );
+            return kill(bot, &spider).await;
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::bail!("a cave spider never poisoned the player")
 }
 
 fn string_count(bot: &Client) -> i32 {

@@ -62,7 +62,7 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
         generated: Some(|mob, _, _| arm(mob)),
         fire_immune: true,
         drops: Some(drops),
-        hit_effect: Some((WITHER, 200)),
+        hit_effect: Some(|_| Some((WITHER, 200))),
         immune_effects: &[WITHER],
         ..MobHooks::DEFAULT
     },

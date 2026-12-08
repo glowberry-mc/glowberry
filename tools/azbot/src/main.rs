@@ -34,7 +34,7 @@
 //! With `--fortress` it fights a blaze, a wither skeleton and a magma cube, and
 //! checks a monster spawner.
 //! With `--spider` it checks a spider's calm in daylight, its climb into a pen
-//! at night, its bite and drops.
+//! at night, its bite and drops, and a cave spider's poison.
 use std::{
     collections::HashSet,
     sync::{

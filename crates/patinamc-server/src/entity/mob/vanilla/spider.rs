@@ -3,6 +3,7 @@ use crate::loot::farm_stack;
 use hostile::{Despawn, Hostile, Loot, Melee, PlayerTargeting};
 
 pub const SPIDER_NAME: &str = "minecraft:spider";
+pub const CAVE_SPIDER_NAME: &str = "minecraft:cave_spider";
 
 /// The first state byte holds whether it is in the air from a leap.
 pub const LEAPING: u8 = 1;
@@ -83,4 +84,25 @@ pub(super) const SPIDER: MobType = MobType {
         stroll_speed: Some(0.8),
         ..HOOKS
     },
+};
+
+/// Smaller and weaker, with a poisonous bite from Normal up. Spawning sets
+/// up nothing at all, not even the follow range bonus other mobs roll.
+pub(super) const CAVE_SPIDER: MobType = MobType {
+    translation: "entity.minecraft.cave_spider",
+    max_health: 12.0,
+    width: 0.7_f32 as f64,
+    height: 0.5_f32 as f64,
+    eye_height: 0.45_f32 as f64,
+    hooks: MobHooks {
+        stroll_speed: Some(0.8),
+        hit_effect: Some(|difficulty| match difficulty {
+            patinamc_anvil::Difficulty::Normal => Some((POISON, 7 * 20)),
+            patinamc_anvil::Difficulty::Hard => Some((POISON, 15 * 20)),
+            _ => None,
+        }),
+        generated: Some(|mob, _, _| mob.follow_bonus = f64::NAN),
+        ..HOOKS
+    },
+    ..SPIDER
 };

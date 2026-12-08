@@ -403,6 +403,60 @@ mod tests {
         assert_eq!(potentials.len(), 1);
     }
 
+    /// Mineshafts and dungeons name cave spiders, which spawn in the dark as
+    /// zombies do.
+    #[test]
+    fn a_mineshaft_spawner_spawns_cave_spiders() {
+        use crate::{
+            block_entity::BlockEntityData,
+            game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        };
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-spawner-{}", uuid::Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+        game.world
+            .set_difficulty(patinamc_anvil::Difficulty::Normal);
+        game.world.set_day_time(18000);
+        let pos = BlockPos::new(8, -55, 8);
+        game.world.set_block(pos, block::SPAWNER);
+        game.world.set_block_entity(
+            pos,
+            BlockEntityData::from_nbt(Box::new(
+                Compound::new().with("id", "minecraft:mob_spawner").with(
+                    "SpawnData",
+                    Compound::new().with(
+                        "entity",
+                        Compound::new().with("id", "minecraft:cave_spider"),
+                    ),
+                ),
+            )),
+        );
+        join_probe(&mut game, [8.5, -60.0, 14.5]);
+        let spawned = |game: &Game| {
+            game.entities
+                .mob_slots()
+                .any(|slot| game.entities.mob(slot).type_id.name() == "minecraft:cave_spider")
+        };
+        for _ in 0..50 {
+            game.world
+                .spawner_nbt_mut(pos)
+                .unwrap()
+                .insert("Delay", 0_i16);
+            game.tick_spawners();
+            if spawned(&game) {
+                break;
+            }
+        }
+        assert!(spawned(&game));
+        game.world.shutdown();
+    }
+
     #[test]
     fn settings_read_any_integer_width() {
         let nbt = Compound::new()

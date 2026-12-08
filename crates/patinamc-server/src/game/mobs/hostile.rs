@@ -355,11 +355,16 @@ impl Game {
         );
         let source = (mob.id, mob.pos);
         let damage = (damage + mob.effects.attack_modifier()).max(0.0);
-        let hit_effect = mob.ty.hooks.hit_effect;
+        let difficulty = self.world.difficulty();
+        let hit_effect = mob
+            .ty
+            .hooks
+            .hit_effect
+            .and_then(|effect| effect(difficulty));
         let hurt = self.hurt_from(
             index,
             DamageKind::MobAttack,
-            mob_damage(damage, self.world.difficulty()),
+            mob_damage(damage, difficulty),
             Some(source),
         );
         if hurt
