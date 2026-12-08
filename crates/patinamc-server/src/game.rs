@@ -80,6 +80,7 @@ mod random_ticks;
 mod ray;
 mod recipes;
 mod redstone;
+mod spawning;
 mod stats;
 mod survival;
 mod tnt;
@@ -184,6 +185,7 @@ struct Game {
     entities: Entities,
     pathfinder: crate::entity::mob::navigation::SearchScratch,
     explosion: explosion::Scratch,
+    spawning: spawning::Cycle,
     rng: Rng,
     item_entity_type: i32,
     orb_entity_type: i32,
@@ -463,6 +465,7 @@ impl ChunkSender {
 
 impl Game {
     fn new(shared: Arc<Shared>, world: World) -> Self {
+        let spawning = spawning::Cycle::new(world.mob_registry().natural_categories());
         let [x, y, z] = world.spawn().pos;
         let spawn = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
         let dimension_type = SyncedRegistry::get("minecraft:dimension_type")
@@ -514,6 +517,7 @@ impl Game {
             pathfinder: Default::default(),
             explosion: Default::default(),
             rng: Rng::new(),
+            spawning,
             item_entity_type,
             orb_entity_type,
             entity_chunks: HashMap::new(),
@@ -1981,6 +1985,7 @@ impl Game {
         self.finish_joins();
         self.send_light_updates();
         self.run_scheduled_ticks();
+        self.spawn_natural_mobs();
         self.run_random_ticks();
         self.run_block_events();
         self.tick_entities();

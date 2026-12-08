@@ -19,6 +19,7 @@ pub(super) static CREEPER: MobType = MobType {
     panic_speed: 0.0,
     tempt_speed: 0.0,
     breeding: None,
+    natural_spawn: Some(NaturalSpawn::MONSTER),
     hostile: Some(Hostile {
         targeting: PlayerTargeting {
             search_interval: 5,

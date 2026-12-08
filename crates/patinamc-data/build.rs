@@ -61,7 +61,12 @@ fn main() {
     let data_root = data_dir.join("data/minecraft");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     ids.extend(gen_synced_registries(&mut out, &data_root, &out_dir));
-    spawns::generate(&mut out, &data_root, &ids);
+    spawns::generate(
+        &mut out,
+        &data_root,
+        &data_dir.join("patinamc/entity_categories.json"),
+        &ids,
+    );
     let (block_tags, item_tags) = gen_tags(&mut out, &data_root.join("tags"), &ids);
     block_data::generate(
         &data_dir.join("patinamc/block_data.json"),

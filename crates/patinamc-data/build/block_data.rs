@@ -63,6 +63,9 @@ struct State {
     analog_output: bool,
     push_reaction: u8,
     instrument: u8,
+    spawn_ground: bool,
+    spawn_space: bool,
+    spawn_column_blocked: bool,
 }
 
 #[derive(Deserialize)]
@@ -212,10 +215,16 @@ pub fn generate(
     let mut shapes = Shapes::default();
     // Facts every state of a block shares go in the block's row instead.
     let mut block_redstone: Vec<Option<(u8, u8)>> = vec![None; data.blocks.len()];
+    let mut spawn_space = vec![0_u64; data.states.len().div_ceil(64)];
+    let mut spawn_column_blocked = spawn_space.clone();
+    let mut spawn_ground = spawn_space.clone();
     for (id, state) in data.states.into_iter().enumerate() {
         assert_eq!(usize::from(state.id), id);
         assert!(usize::from(state.fluid) < fluid_types.len());
         assert!(state.light_emission <= 15 && state.light_block <= 15);
+        spawn_space[id / 64] |= u64::from(state.spawn_space) << (id % 64);
+        spawn_column_blocked[id / 64] |= u64::from(state.spawn_column_blocked) << (id % 64);
+        spawn_ground[id / 64] |= u64::from(state.spawn_ground) << (id % 64);
         let flags = [
             (state.air, "AIR"),
             (state.can_occlude, "OCCLUDES"),
@@ -262,7 +271,15 @@ pub fn generate(
             state.block, state.light_emission, state.light_block, state.fluid, state.fluid_amount, state.fluid_falling, state.fluid_source,
         ).unwrap();
     }
-    out.push_str("];\nstatic SOUND_GROUPS: &[SoundGroup] = &[\n");
+    out.push_str("];\n");
+    writeln!(out, "static SPAWN_SPACE: &[u64] = &{spawn_space:?};").unwrap();
+    writeln!(out, "static SPAWN_GROUND: &[u64] = &{spawn_ground:?};").unwrap();
+    writeln!(
+        out,
+        "static SPAWN_COLUMN_BLOCKED: &[u64] = &{spawn_column_blocked:?};"
+    )
+    .unwrap();
+    out.push_str("static SOUND_GROUPS: &[SoundGroup] = &[\n");
     for group in &data.sound_groups {
         writeln!(
             out,

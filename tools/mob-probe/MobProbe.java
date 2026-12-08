@@ -6,6 +6,35 @@ import java.io.PrintWriter;
 import java.io.DataOutputStream;
 import java.util.List;
 import java.util.Optional;
+import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import com.mojang.authlib.GameProfile;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.util.profiling.Profiler;
+import net.minecraft.util.profiling.ProfilerFiller;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LocalMobCapCalculator;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.storage.LevelData.RespawnData;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.FlatLevelSource;
+import net.minecraft.network.chat.Component;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -42,16 +71,24 @@ import net.minecraft.world.attribute.SpatialAttributeInterpolator;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.storage.SerializableChunkData;
 import net.minecraft.world.level.levelgen.WorldGenSettings;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
@@ -59,7 +96,7 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
 
-/** Runs vanilla population without ticking or starting a network listener. */
+/** Observes vanilla population and natural spawning without opening a network listener. */
 public final class MobProbe {
     static PrintWriter dump;
 
@@ -69,8 +106,9 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean real = args[0].equals("normal") || args[0].equals("survey");
-            var server = real ? normalServer(storage, packs, Long.parseLong(args[1]))
+            boolean live = args[0].equals("natural");
+            boolean real = live || args[0].equals("normal") || args[0].equals("survey");
+            var server = real ? probeServer(storage, packs, live ? 42 : Long.parseLong(args[1]), live)
                 : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
             var initialise = real ? MinecraftServer.class.getDeclaredMethod("createLevels")
                 : GameTestServer.class.getDeclaredMethod("initServer");
@@ -83,6 +121,7 @@ public final class MobProbe {
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
                     case "placements" -> placements(args);
+                    case "natural" -> natural(server.overworld(), args);
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -94,11 +133,24 @@ public final class MobProbe {
         System.exit(0);
     }
 
-    static GameTestServer normalServer(LevelStorageSource.LevelStorageAccess storage, PackRepository packs, long seed) throws Exception {
+    static GameTestServer probeServer(LevelStorageSource.LevelStorageAccess storage, PackRepository packs, long seed, boolean flat) throws Exception {
         var packConfig = new WorldLoader.PackConfig(packs, WorldDataConfiguration.DEFAULT, false, true);
         var config = new WorldLoader.InitConfig(packConfig, Commands.CommandSelection.DEDICATED, PermissionSet.ALL_PERMISSIONS);
         var stem = Util.blockUntilDone(executor -> WorldLoader.load(config, context -> {
-            var dimensions = WorldPresets.createNormalWorldDimensions(context.datapackWorldRegistries());
+            var dimensions = flat
+                ? context.datapackWorldRegistries().lookupOrThrow(Registries.WORLD_PRESET)
+                    .getOrThrow(WorldPresets.FLAT).value().createWorldDimensions()
+                : WorldPresets.createNormalWorldDimensions(context.datapackWorldRegistries());
+            var biome = System.getenv("MOB_PROBE_BIOME");
+            if (flat && biome != null) {
+                var registries = context.datapackWorldRegistries();
+                var holder = registries.lookupOrThrow(Registries.BIOME)
+                    .getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome)));
+                var settings = ((FlatLevelSource) dimensions.overworld()).settings();
+                var generator = new FlatLevelSource(settings.withBiomeAndLayers(
+                    settings.getLayersInfo(), Optional.empty(), holder));
+                dimensions = dimensions.replaceOverworldGenerator(registries, generator);
+            }
             var baked = dimensions.bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
             var difficulty = new LevelSettings.DifficultySettings(Difficulty.NORMAL, false, false);
             var settings = new LevelSettings("Mob Probe", GameType.SURVIVAL, difficulty, false, context.dataConfiguration());
@@ -116,6 +168,508 @@ public final class MobProbe {
         server.setPlayerList(new PlayerList(server, server.registries(),
             new PlayerDataStorage(storage, DataFixers.getDataFixer()), server.notificationManager()) {});
         return server;
+    }
+
+    static ServerPlayer anchor(ServerLevel world, int index, double x, double y, double z, boolean spectator) {
+        var profile = new GameProfile(new UUID(0, index + 1), "Anchor" + index);
+        var server = world.getServer();
+        var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault()) {
+            @Override public void tick() {}
+            @Override public void doTick() {}
+        };
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+        };
+        player.setPos(x, y, z);
+        player.setGameMode(spectator ? GameType.SPECTATOR : GameType.CREATIVE);
+        world.addNewPlayer(player);
+        return player;
+    }
+
+    static void natural(ServerLevel world, String[] args) throws Exception {
+        int anchors = Integer.parseInt(args[1]), spacing = Integer.parseInt(args[2]);
+        int ticks = Integer.parseInt(args[3]), simulation = Integer.parseInt(args[4]);
+        String scenario = args.length > 5 ? args[5] : "night";
+        boolean sample = scenario.startsWith("sample-");
+        boolean day = scenario.endsWith("day");
+        var server = world.getServer();
+        var rules = world.getGameRules();
+        var chunks = world.getChunkSource();
+        chunks.setViewDistance(10);
+        chunks.setSimulationDistance(simulation);
+        world.setRespawnData(RespawnData.of(Level.OVERWORLD, new BlockPos(-1024, 64, -1024), 0, 0));
+        rules.set(GameRules.SPAWN_MOBS, false, server);
+        rules.set(GameRules.SPAWN_PHANTOMS, false, server);
+        rules.set(GameRules.SPAWN_PATROLS, false, server);
+        rules.set(GameRules.SPAWN_WANDERING_TRADERS, false, server);
+        rules.set(GameRules.ADVANCE_WEATHER, false, server);
+        rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        server.setDifficulty(scenario.equals("peaceful") ? Difficulty.PEACEFUL : Difficulty.NORMAL, true);
+        world.setSpawnSettings(!scenario.equals("peaceful"));
+        world.getRandom().setSeed(42);
+        double anchorX = Double.parseDouble(System.getenv().getOrDefault("MOB_PROBE_ANCHOR_X", "8"));
+        double anchorZ = Double.parseDouble(System.getenv().getOrDefault("MOB_PROBE_ANCHOR_Z", "8"));
+        var origin = world.getChunk((int) anchorX >> 4, (int) anchorZ >> 4);
+        int y = origin.getHeight(Heightmap.Types.WORLD_SURFACE, (int) anchorX, (int) anchorZ) + 1;
+        var first = anchor(world, 0, anchorX, y, anchorZ, scenario.equals("spectator"));
+        for (int i = 1; i < anchors; ++i) anchor(world, i, anchorX + spacing * i, y, anchorZ, false);
+        // Load the inner chunks before observing the spawning cycle.
+        for (var player : world.players()) {
+            var centre = player.chunkPosition();
+            for (int z = centre.z() - simulation; z <= centre.z() + simulation; ++z)
+                for (int x = centre.x() - simulation; x <= centre.x() + simulation; ++x)
+                    world.getChunk(x, z);
+        }
+        for (int t = 0; t < 40; ++t) world.tick(() -> true);
+        if (!scenario.equals("disabled")) rules.set(GameRules.SPAWN_MOBS, true, server);
+        if (scenario.equals("no-monsters")) rules.set(GameRules.SPAWN_MONSTERS, false, server);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "time set " + (day ? "noon" : "midnight"));
+        rules.set(GameRules.ADVANCE_TIME, false, server);
+        dump.printf("anchor %s, scenario %s, surface %d, simulation %d%n", first.position(), scenario, y, simulation);
+        dump.printf("ranges %d %d %d%n", NaturalSpawner.SPAWN_DISTANCE_CHUNK,
+            NaturalSpawner.SPAWN_DISTANCE_BLOCK, NaturalSpawner.INSCRIBED_SQUARE_SPAWN_DISTANCE_CHUNK);
+        for (var category : MobCategory.values()) {
+            dump.printf("category %s %d %s %s %d %d%n", category, category.getMaxInstancesPerChunk(),
+                category.isFriendly(), category.isPersistent(), category.getNoDespawnDistance(), category.getDespawnDistance());
+        }
+        var eligible = new ArrayList<LevelChunk>();
+        chunks.chunkMap.collectSpawningChunks(eligible);
+        dump.printf("eligible %d %s%n", eligible.size(), eligible.stream().map(c -> c.getPos().toString()).sorted().toList());
+        if (scenario.equals("despawn")) {
+            rules.set(GameRules.SPAWN_MOBS, false, server);
+            world.updateSkyBrightness();
+            despawn(world, first);
+            return;
+        }
+        world.updateSkyBrightness();
+        dark(world, new BlockPos((int) anchorX, y, (int) anchorZ));
+        if (scenario.equals("powder")) {
+            powder(world, new BlockPos(70, y, 7));
+            return;
+        }
+        if (scenario.equals("placement")) {
+            placementTrace(world, first);
+            return;
+        }
+        var known = new HashSet<Integer>();
+        for (int t = 0; t < ticks; ++t) {
+            if (sample && day) server.getWorldData().overworldData().setGameTime(399L + 400L * t);
+            if (t == 0) {
+                var stack = new ArrayDeque<String>();
+                var seen = new HashSet<String>();
+                var profile = (ProfilerFiller) Proxy.newProxyInstance(ProfilerFiller.class.getClassLoader(),
+                    new Class<?>[] {ProfilerFiller.class}, (self, method, values) -> {
+                        String name = method.getName();
+                        if (name.equals("pop") || name.equals("popPush")) stack.removeLast();
+                        if (name.equals("push") || name.equals("popPush")) {
+                            var part = values[0];
+                            stack.addLast(part instanceof Supplier<?> supplier ? supplier.get().toString() : part.toString());
+                            String path = String.join("/", stack);
+                            if (seen.add(path)) dump.println("phase " + path);
+                        }
+                        return null;
+                    });
+                try (var scope = Profiler.use(profile)) { world.tick(() -> true); }
+            } else world.tick(() -> true);
+            var state = chunks.getLastSpawnState();
+            if (state != null && (t < 5 || t % 20 == 0))
+                dump.printf("caps %d %d %s%n", world.getGameTime(), state.getSpawnableChunkCount(), state.getMobCategoryCounts());
+            var spawned = new ArrayList<Mob>();
+            for (Entity entity : world.getAllEntities()) {
+                if (entity instanceof Mob mob && (sample || known.add(mob.getId()))) {
+                    dump.printf("spawn %d %s %s %.2f %s %d %d%n", world.getGameTime(), mob.getType(),
+                        mob.position(), first.distanceTo(mob), mob.isPersistenceRequired(), mob.tickCount,
+                        world.getMaxLocalRawBrightness(mob.blockPosition()));
+                    if (sample) spawned.add(mob);
+                }
+            }
+            if (sample) {
+                dump.printf("sample %d %d%n", world.getGameTime(), spawned.size());
+                for (Mob mob : spawned) {
+                    var held = BuiltInRegistries.ITEM.getKey(mob.getMainHandItem().getItem());
+                    dump.printf("gear %s %s %s%n", mob.getType(), mob.isBaby(), held);
+                    mob.discard();
+                }
+            }
+        }
+    }
+
+    static void powder(ServerLevel world, BlockPos point) {
+        var light = world.getChunkSource().getLightEngine();
+        for (var cover : List.of(Blocks.AIR, Blocks.STONE, Blocks.POWDER_SNOW)) {
+            var pos = cover == Blocks.STONE ? point.above(2) : point.above();
+            world.setBlockAndUpdate(pos, cover.defaultBlockState());
+            var ready = light.waitForPendingTasks(pos.getX() >> 4, pos.getZ() >> 4);
+            for (int attempt = 0; attempt < 2000 && !ready.isDone(); ++attempt) {
+                light.tryScheduleUpdate();
+                world.getChunkSource().pollTask();
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+            }
+            if (!ready.isDone()) throw new IllegalStateException("Powder snow light did not settle");
+            int accepted = 0;
+            var random = new LegacyRandomSource(1);
+            for (int i = 0; i < 1_000; ++i) {
+                if (SpawnPlacements.isSpawnPositionOk(EntityTypes.STRAY, world, point)
+                    && SpawnPlacements.checkSpawnRules(EntityTypes.STRAY, world, EntitySpawnReason.NATURAL, point, random)) ++accepted;
+            }
+            dump.printf("powder-actual %s %s %d %d %s %s %d%n", cover, ready.isDone(),
+                world.getBrightness(LightLayer.SKY, point), world.getBrightness(LightLayer.SKY, point.above()),
+                world.canSeeSky(point), world.canSeeSky(point.above()), accepted);
+            world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+        }
+    }
+
+    static void placementTrace(ServerLevel world, ServerPlayer player) throws Exception {
+        var local = new LocalMobCapCalculator(world.getChunkSource().chunkMap);
+        var chunk = world.getChunk(4, 0);
+        NaturalSpawner.ChunkGetter loaded = (pos, consume) -> {
+            if (pos == chunk.getPos().pack()) consume.accept(chunk);
+        };
+        for (var type : BuiltInRegistries.ENTITY_TYPE) {
+            var category = type.getCategory();
+            if (category != MobCategory.MISC) {
+                var mob = type.create(world, EntitySpawnReason.COMMAND);
+                dump.printf("type %s %s %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                    category.getSerializedName(), mob instanceof Mob m ? m.getMaxSpawnClusterSize() : "-",
+                    type.canSpawnFarFromPlayer());
+            }
+        }
+        var point = new BlockPos(70, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, 70, 7) + 1, 7);
+        dump.printf("ground %s %s %s%n", point, world.getBlockState(point.below()), world.getBiome(point).getRegisteredName());
+        for (String kind : new String[] {"plain", "named", "persistent", "leashed", "riding"}) {
+            var mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+            mob.setPos(Vec3.atBottomCenterOf(point));
+            if (kind.equals("named")) mob.setCustomName(Component.literal("Probe"));
+            if (kind.equals("persistent")) mob.setPersistenceRequired();
+            if (kind.equals("leashed")) mob.setLeashedTo(player, false);
+            world.addFreshEntity(mob);
+            Mob mount = null;
+            if (kind.equals("riding")) {
+                mount = EntityTypes.CHICKEN.create(world, EntitySpawnReason.COMMAND);
+                mount.setPos(mob.position());
+                world.addFreshEntity(mount);
+                if (!mob.startRiding(mount, true, false)) throw new IllegalStateException("Could not mount chicken");
+            }
+            var state = NaturalSpawner.createState(289, world, loaded, local);
+            dump.printf("counted %s %s %s%n", kind, mob.isPersistenceRequired(), state.getMobCategoryCounts());
+            mob.discard();
+            if (mount != null) mount.discard();
+        }
+        var mob = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        mob.setPos(Vec3.atBottomCenterOf(point));
+        world.addFreshEntity(mob);
+        for (int n : new int[] {0, 1, 4, 5, 288, 289, 290}) {
+            var state = NaturalSpawner.createState(n, world, loaded, local);
+            dump.printf("filter %d %s %s%n", n, NaturalSpawner.getFilteredSpawningCategories(state, true, true),
+                NaturalSpawner.getFilteredSpawningCategories(state, true, false));
+        }
+        mob.discard();
+        var localOnly = new LocalMobCapCalculator(world.getChunkSource().chunkMap);
+        for (int i = 0; i < 70; ++i) localOnly.addMob(chunk.getPos(), MobCategory.MONSTER);
+        dump.printf("local-cap %s %s%n", chunk.getPos(), localOnly.canSpawn(MobCategory.MONSTER, chunk.getPos()));
+
+        var field = Level.class.getDeclaredField("random");
+        field.setAccessible(true);
+        var rng = new LegacyRandomSource(16);
+        var trace = (RandomSource) Proxy.newProxyInstance(RandomSource.class.getClassLoader(),
+            new Class<?>[] {RandomSource.class}, (self, method, values) -> {
+                if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(self, method, values);
+                var result = method.invoke(rng, values);
+                dump.println("draw " + method.getName() + " " + java.util.Arrays.toString(values) + " -> " + result);
+                return result;
+            });
+        field.set(world, trace);
+        for (int seed = 15; seed < 21; ++seed) {
+            rng.setSeed(seed);
+            dump.printf("attempt %d %s%n", seed, point);
+            NaturalSpawner.spawnCategoryForPosition(MobCategory.MONSTER, world, chunk, point,
+                (type, level, pos, origin) -> {
+                    dump.printf("candidate %s %s%n", type, pos);
+                    return true;
+                }, (placed, origin) -> dump.printf("placed %s %s%n", placed.getType(), placed.position()));
+        }
+        for (int seed : new int[] {1, 2, 3, 4, 5, 385}) {
+            rng.setSeed(seed);
+            dump.printf("column %d%n", seed);
+            NaturalSpawner.spawnCategoryForChunk(MobCategory.MONSTER, world, chunk,
+                (type, level, pos, original) -> {
+                    dump.printf("column-candidate %s %s%n", type, pos);
+                    return false;
+                }, (placed, original) -> {});
+
+        }
+        int[] floats = {0};
+        var scripted = (RandomSource) Proxy.newProxyInstance(RandomSource.class.getClassLoader(),
+            new Class<?>[] {RandomSource.class}, (self, method, values) -> {
+                if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(self, method, values);
+                if (method.getName().equals("nextFloat")) {
+                    ++floats[0];
+                    return 0.5f;
+                }
+                if (method.getName().equals("nextInt")) return switch ((int) values[0]) {
+                    case 515 -> 100;
+                    case 32 -> 31;
+                    case 8 -> 7;
+                    default -> 0;
+                };
+                return method.invoke(rng, values);
+            });
+        field.set(world, scripted);
+        for (var start : List.of(Blocks.AIR, Blocks.STONE, Blocks.GLASS, Blocks.POWDER_SNOW)) {
+            world.setBlockAndUpdate(point, start.defaultBlockState());
+            floats[0] = 0;
+            NaturalSpawner.spawnCategoryForPosition(MobCategory.MONSTER, world, chunk, point,
+                (type, level, pos, original) -> false, (placed, original) -> {});
+            dump.printf("column-start %s %d%n", start, floats[0]);
+        }
+        world.setBlockAndUpdate(point, Blocks.AIR.defaultBlockState());
+        var savedPosition = player.position();
+        for (double distance : new double[] {23.5, 24, 24.5, 127.5, 128, 128.5}) {
+            player.setPos(Vec3.atBottomCenterOf(point).add(-distance, 0, 0));
+            int[] hits = {0};
+            NaturalSpawner.spawnCategoryForPosition(MobCategory.MONSTER, world, chunk, point,
+                (type, level, pos, original) -> { ++hits[0]; return false; }, (placed, original) -> {});
+            dump.printf("distance %.1f %d%n", distance, hits[0]);
+        }
+        player.setPos(savedPosition);
+        var respawn = world.getRespawnData();
+        for (int dx : new int[] {23, 24, 25}) {
+            world.setRespawnData(RespawnData.of(Level.OVERWORLD, point.offset(-dx, 0, 0), 0, 0));
+            int[] hits = {0};
+            NaturalSpawner.spawnCategoryForPosition(MobCategory.MONSTER, world, chunk, point,
+                (type, level, pos, original) -> { ++hits[0]; return false; }, (placed, original) -> {});
+            dump.printf("world-spawn-distance %d %d%n", dx, hits[0]);
+        }
+        world.setRespawnData(respawn);
+        structureSpawns(world, chunk, point);
+        var top = point.atY(world.getMaxY() + 1);
+        world.setBlockAndUpdate(top.below(), Blocks.STONE.defaultBlockState());
+        player.setPos(Vec3.atBottomCenterOf(top).add(-60, 0, 0));
+        int[] hits = {0};
+        NaturalSpawner.spawnCategoryForPosition(MobCategory.MONSTER, world, chunk, top,
+            (type, level, pos, original) -> { ++hits[0]; return false; }, (placed, original) -> {});
+        dump.printf("above-build-height %d %d%n", top.getY(), hits[0]);
+        player.setPos(savedPosition);
+        field.set(world, rng);
+        var source = world.getServer().createCommandSourceStack().withSuppressedOutput();
+        for (int time : new int[] {6000, 11910, 12000, 12500, 13000, 13500, 18000, 22500, 23000}) {
+            world.getServer().getCommands().performPrefixedCommand(source, "time set " + time);
+            world.updateSkyBrightness();
+            dump.printf("shade %d %d%n", time, world.getSkyDarken());
+        }
+        var gameRules = world.getGameRules();
+        gameRules.set(GameRules.SPAWN_MOBS, false, world.getServer());
+        gameRules.set(GameRules.ADVANCE_WEATHER, true, world.getServer());
+        for (String weather : new String[] {"clear", "rain", "thunder"}) {
+            world.getServer().getCommands().performPrefixedCommand(source, "weather " + weather);
+            for (int i = 0; i < 120; ++i) world.tick(() -> true);
+            for (int time : new int[] {6000, 12500, 18000}) {
+                world.getServer().getCommands().performPrefixedCommand(source, "time set " + time);
+                world.updateSkyBrightness();
+                dump.printf("weather %s %d %.2f %.2f %d %s%n", weather, time,
+                    world.getRainLevel(1), world.getThunderLevel(1), world.getSkyDarken(), world.isThundering());
+                dark(world, point);
+            }
+        }
+        var supported = List.of(EntityTypes.PIG, EntityTypes.COW, EntityTypes.SHEEP, EntityTypes.CHICKEN,
+            EntityTypes.ZOMBIE, EntityTypes.CREEPER, EntityTypes.SKELETON, EntityTypes.STRAY);
+        int checked = 0, differing = 0;
+        for (var state : Block.BLOCK_STATE_REGISTRY) {
+            var empty = EmptyBlockGetter.INSTANCE;
+            var fluid = state.getFluidState();
+            boolean ground = state.isValidSpawn(empty, BlockPos.ZERO, EntityTypes.ZOMBIE);
+            boolean space = NaturalSpawner.isValidEmptySpawnBlock(empty, BlockPos.ZERO, state, fluid, EntityTypes.ZOMBIE);
+            for (var type : supported) {
+                ++checked;
+                boolean sameGround = ground == state.isValidSpawn(empty, BlockPos.ZERO, type);
+                boolean sameSpace = space == NaturalSpawner.isValidEmptySpawnBlock(empty, BlockPos.ZERO, state, fluid, type);
+                if (!sameGround || !sameSpace) {
+                    ++differing;
+                    dump.printf("block-state-exception %s %s %s %s%n", type, state, sameGround, sameSpace);
+                }
+            }
+        }
+        dump.printf("block-state-agreement %d %d%n", checked, differing);
+        for (var ground : List.of(Blocks.GRASS_BLOCK, Blocks.STONE, Blocks.GLASS, Blocks.OAK_LEAVES,
+            Blocks.BEDROCK, Blocks.SLIME_BLOCK, Blocks.STONE_SLAB, Blocks.ICE)) {
+            for (int light : new int[] {0, 7, 8, 9, 15}) {
+                var probe = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                    new Class<?>[] {ServerLevelAccessor.class}, (self, method, values) -> {
+                        var name = method.getName();
+                        if (name.equals("getBlockState")) return point.below().equals(values[0])
+                            ? ground.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                        if (name.equals("getBrightness")) return values[0] == LightLayer.SKY ? light : 0;
+                        if (name.equals("getSkyDarken")) return 11;
+                        if (name.equals("getMaxLocalRawBrightness") || name.equals("getEffectiveSkyBrightness")) {
+                            dump.printf("query %s %s%n", name, java.util.Arrays.toString(values));
+                            return light;
+                        }
+                        if (method.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(self, method, values);
+                        return method.invoke(world, values);
+                    });
+                dump.printf("ground-light %s %d pig %s %s zombie %s%n", ground, light,
+                    SpawnPlacements.isSpawnPositionOk(EntityTypes.PIG, probe, point),
+                    SpawnPlacements.checkSpawnRules(EntityTypes.PIG, probe, EntitySpawnReason.NATURAL, point, rng),
+                    SpawnPlacements.isSpawnPositionOk(EntityTypes.ZOMBIE, probe, point));
+                if (light == 0) {
+                    for (var type : supported)
+                        dump.printf("ground-type %s %s %s%n", ground, BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                            SpawnPlacements.isSpawnPositionOk(type, probe, point));
+                }
+            }
+        }
+        for (boolean sky : new boolean[] {false, true}) {
+            for (int powder : new int[] {0, 1, 2}) {
+                var probe = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                    new Class<?>[] {ServerLevelAccessor.class}, (self, method, values) -> {
+                        return switch (method.getName()) {
+                            case "getBlockState" -> {
+                                int dy = ((BlockPos) values[0]).getY() - point.getY();
+                                yield (dy < 0 ? Blocks.GRASS_BLOCK : dy < powder ? Blocks.POWDER_SNOW : Blocks.AIR)
+                                    .defaultBlockState();
+                            }
+                            case "canSeeSky" -> {
+                                dump.printf("sky-query %d%n", ((BlockPos) values[0]).getY() - point.getY());
+                                yield sky;
+                            }
+                            case "getBrightness", "getMaxLocalRawBrightness", "getEffectiveSkyBrightness" -> 0;
+                            default -> method.isDefault()
+                                ? java.lang.reflect.InvocationHandler.invokeDefault(self, method, values)
+                                : method.invoke(world, values);
+                        };
+                    });
+                dump.printf("stray-cover %s %d %s %s%n", sky, powder,
+                    SpawnPlacements.isSpawnPositionOk(EntityTypes.STRAY, probe, point),
+                    SpawnPlacements.checkSpawnRules(EntityTypes.STRAY, probe, EntitySpawnReason.NATURAL, point, rng));
+            }
+        }
+        var oldMobs = new ArrayList<Mob>();
+        for (var entity : world.getAllEntities()) if (entity instanceof Mob oldMob) oldMobs.add(oldMob);
+        oldMobs.forEach(Mob::discard);
+        var existing = EntityTypes.COW.create(world, EntitySpawnReason.COMMAND);
+        existing.setPos(Vec3.atBottomCenterOf(point));
+        var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.NATURAL);
+        zombie.setPos(existing.position());
+        boolean empty = zombie.checkSpawnObstruction(world);
+        world.addFreshEntity(existing);
+        dump.printf("entity-obstruction %s %s%n", empty, zombie.checkSpawnObstruction(world));
+        existing.discard();
+
+        var second = anchor(world, 1, 264, player.getY(), player.getZ(), false);
+        var origin = world.getChunk(7, 0);
+        var landing = world.getChunk(9, 0);
+        for (int i = 0; i < 40; ++i) world.tick(() -> true);
+        var twoCaps = new LocalMobCapCalculator(world.getChunkSource().chunkMap);
+        for (int i = 0; i < 69; ++i) {
+            twoCaps.addMob(origin.getPos(), MobCategory.MONSTER);
+            twoCaps.addMob(landing.getPos(), MobCategory.MONSTER);
+        }
+        var twoPlayerState = NaturalSpawner.createState(578, world, loaded, twoCaps);
+        var recordSpawn = twoPlayerState.getClass().getDeclaredMethod("afterSpawn", Mob.class,
+            net.minecraft.world.level.chunk.ChunkAccess.class);
+        recordSpawn.setAccessible(true);
+        zombie.setPos(145.5, player.getY(), player.getZ());
+        dump.printf("before-cross-chunk-cap %s %s%n", twoCaps.canSpawn(MobCategory.MONSTER, origin.getPos()),
+            twoCaps.canSpawn(MobCategory.MONSTER, landing.getPos()));
+        recordSpawn.invoke(twoPlayerState, zombie, origin);
+        dump.printf("cross-chunk-cap %s %s%n", twoCaps.canSpawn(MobCategory.MONSTER, origin.getPos()),
+            twoCaps.canSpawn(MobCategory.MONSTER, landing.getPos()));
+        second.discard();
+    }
+
+    static void structureSpawns(ServerLevel world, LevelChunk chunk, BlockPos point) {
+        var registry = world.registryAccess().lookupOrThrow(Registries.STRUCTURE);
+        for (var name : List.of("minecraft:trial_chambers", "minecraft:swamp_hut", "minecraft:pillager_outpost")) {
+            var structure = registry.getOrThrow(ResourceKey.create(Registries.STRUCTURE, Identifier.parse(name))).value();
+            var box = new BoundingBox(point.getX() - 1, point.getY() - 1, point.getZ() - 1,
+                point.getX() + 1, point.getY() + 1, point.getZ() + 1);
+            var piece = new StructurePiece(StructurePieceType.JIGSAW, 0, box) {
+                @Override protected void addAdditionalSaveData(StructurePieceSerializationContext context, CompoundTag tag) {}
+                @Override public void postProcess(net.minecraft.world.level.WorldGenLevel level,
+                    net.minecraft.world.level.StructureManager manager, net.minecraft.world.level.chunk.ChunkGenerator generator,
+                    RandomSource random, BoundingBox area, ChunkPos chunk, BlockPos pivot) {}
+            };
+            chunk.setStartForStructure(structure, new StructureStart(structure, chunk.getPos(), 0, new PiecesContainer(List.of(piece))));
+            chunk.addReferenceForStructure(structure, chunk.getPos().pack());
+            for (int dx : new int[] {0, 3}) {
+                var types = new java.util.TreeSet<String>();
+                NaturalSpawner.spawnCategoryForPosition(MobCategory.MONSTER, world, chunk, point.offset(dx, 0, 0),
+                    (type, level, position, original) -> {
+                        types.add(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString());
+                        return false;
+                    }, (placed, original) -> {});
+                dump.printf("structure-spawns %s %d %s%n", name, dx, types);
+            }
+            chunk.setAllReferences(new java.util.HashMap<>());
+            chunk.setStartForStructure(structure, StructureStart.INVALID_START);
+        }
+    }
+
+    static void dark(ServerLevel world, BlockPos pos) {
+        int sky = world.getBrightness(LightLayer.SKY, pos);
+        int block = world.getBrightness(LightLayer.BLOCK, pos);
+        int raw = world.getMaxLocalRawBrightness(pos);
+        var rng = new LegacyRandomSource(1);
+        int allowed = 0;
+        for (int i = 0; i < 1000; ++i) if (Monster.isDarkEnoughToSpawn(world, pos, rng)) ++allowed;
+        dump.printf("light %d %d %d %d/1000%n", sky, block, raw, allowed);
+    }
+
+    static void despawn(ServerLevel world, ServerPlayer player) {
+        for (var type : List.of(EntityTypes.PIG, EntityTypes.COW, EntityTypes.SHEEP, EntityTypes.CHICKEN,
+            EntityTypes.ZOMBIE, EntityTypes.CREEPER, EntityTypes.SKELETON, EntityTypes.STRAY)) {
+            for (int distance : new int[] {32, 129}) {
+                var mob = type.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(player.position().add(distance, 0, 0));
+                world.addFreshEntity(mob);
+                mob.checkDespawn();
+                dump.printf("despawn-type %s %d %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                    distance, mob.isRemoved());
+                mob.discard();
+            }
+        }
+        for (int distance : new int[] {31, 32, 33, 127, 128, 129}) {
+            for (String kind : new String[] {"plain", "named", "persistent"}) {
+                var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+                var pos = player.position().add(distance, 0, 0);
+                zombie.setPos(pos);
+                if (kind.equals("named")) zombie.setCustomName(Component.literal("Probe"));
+                if (kind.equals("persistent")) zombie.setPersistenceRequired();
+                world.addFreshEntity(zombie);
+                for (int t = 0; t <= 6000; ++t) {
+                    zombie.checkDespawn();
+                    if (zombie.isRemoved() || t == 6000) {
+                        dump.printf("despawn %d %s %d %s %d%n", distance, kind, t, zombie.isRemoved(), zombie.getNoActionTime());
+                        break;
+                    }
+                    world.tickNonPassenger(zombie);
+                    zombie.setPos(pos);
+                    zombie.setDeltaMovement(Vec3.ZERO);
+                }
+                zombie.discard();
+            }
+        }
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        for (int time : new int[] {6000, 12500, 18000}) {
+            server.getCommands().performPrefixedCommand(source, "time set " + time);
+            world.updateSkyBrightness();
+            for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.CREEPER, EntityTypes.SKELETON, EntityTypes.STRAY)) {
+                for (boolean noAi : new boolean[] {false, true}) {
+                    var mob = type.create(world, EntitySpawnReason.COMMAND);
+                    mob.setNoAi(noAi);
+                    mob.setPos(player.position().add(40, 0, 0));
+                    world.addFreshEntity(mob);
+                    int light = world.getMaxLocalRawBrightness(mob.blockPosition());
+                    float brightness = mob.getLightLevelDependentMagicValue();
+                    for (int tick = 0; tick < 4; ++tick) world.tickNonPassenger(mob);
+                    dump.printf("idle-time %d %s %s %d %.4f %d%n", time, type, noAi, light, brightness, mob.getNoActionTime());
+                    mob.discard();
+                }
+            }
+        }
     }
 
     static void survey(ServerLevel world, String[] args) {

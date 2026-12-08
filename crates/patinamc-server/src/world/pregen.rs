@@ -162,7 +162,7 @@ fn generate_in_order(
     world.light.drain(&mut Loaded(&mut world.chunks));
     for pos in finished {
         let chunk = world.chunks.get_mut(&pos).unwrap();
-        let mut entries = storage::proto_entities(chunk, &world.mobs);
+        let (mut entries, _) = storage::proto_entities(chunk, &world.mobs);
         entries.extend(world.generated_mobs(pos));
         if !entries.is_empty() {
             save_entities(world, pos, entries, None);

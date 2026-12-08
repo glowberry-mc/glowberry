@@ -140,6 +140,12 @@ impl Game {
         for player in &mut self.players {
             player.update_attack_item(self.ticks);
         }
+        let rain = self.world.rain_level();
+        let shade = super::spawning::sky_darken(
+            self.world.day_time(),
+            rain,
+            self.world.thunder_level() * rain,
+        );
         // Drops appended during this pass get their first tick next time.
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
@@ -152,12 +158,12 @@ impl Game {
                 ARROWS => self.tick_arrow(slot),
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
-                _ => self.tick_mob(slot),
+                _ => self.tick_mob(slot, shade),
             }
         }
     }
 
-    fn tick_mob(&mut self, slot: Slot) {
+    fn tick_mob(&mut self, slot: Slot, shade: u8) {
         let mob = self.entities.mob(slot);
         let before = mob.pos;
         if !self
@@ -166,13 +172,14 @@ impl Game {
         {
             return;
         }
+        if let Some(hostile) = &mob.ty.hostile
+            && self.hostile_despawn(slot, &hostile.despawn, shade)
+        {
+            return;
+        }
         self.tick_mob_effects(slot);
         let mob = self.entities.mob(slot);
         let target = if let Some(hostile) = &mob.ty.hostile {
-            if self.hostile_despawn(slot, &hostile.despawn) {
-                return;
-            }
-            let mob = self.entities.mob(slot);
             if mob.health > 0.0
                 && let Some(before_tick) = mob.ty.hooks.before_tick
             {

@@ -3,7 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use patinamc_anvil::{Compression, EntityChunk, RegionStorage, entities::overworld_folder};
-use patinamc_data::{VERSION_NAME, WORLD_VERSION};
+use patinamc_data::{VERSION_NAME, WORLD_VERSION, spawns::Counts};
 use patinamc_nbt::Compound;
 use tracing::error;
 
@@ -13,6 +13,7 @@ use crate::entity::{mob::MobRegistry, saved::StoredEntity};
 pub struct EntityRead {
     pub entries: Vec<StoredEntity>,
     pub extra: Option<Arc<Compound>>,
+    pub raw_counts: Option<Box<Counts>>,
 }
 
 pub struct EntityWrite {
@@ -63,14 +64,16 @@ impl EntityStorage {
             if chunk.entities.is_empty() && chunk.extra.is_empty() {
                 return Ok(None);
             }
+            let mut raw_counts = Counts::default();
             let entries = chunk
                 .entities
                 .into_iter()
-                .map(|nbt| StoredEntity::read(nbt, &self.mobs))
+                .map(|nbt| StoredEntity::read_counting(nbt, &self.mobs, &mut raw_counts))
                 .collect::<patinamc_anvil::Result<_>>()
                 .map_err(|e| e.to_string())?;
             Ok(Some(Box::new(EntityRead {
                 entries,
+                raw_counts: (raw_counts != Counts::default()).then(|| Box::new(raw_counts)),
                 extra: (!chunk.extra.is_empty()).then(|| Arc::new(chunk.extra)),
             })))
         });

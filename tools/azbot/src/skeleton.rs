@@ -30,6 +30,7 @@ pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 }
 
 async fn check(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("difficulty normal");
     bot.write_command_packet("time set midnight");
     bot.wait_ticks(65).await;

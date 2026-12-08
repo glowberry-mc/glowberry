@@ -42,6 +42,9 @@ static PIG: MobType = MobType {
     panic_speed: 1.25,
     tempt_speed: 1.2,
     hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: "minecraft:animals_spawnable_on",
+    }),
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
         baby_height: 0.45_f32 as f64,
@@ -96,6 +99,9 @@ static COW: MobType = MobType {
     panic_speed: 2.0,
     tempt_speed: 1.25,
     hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: "minecraft:animals_spawnable_on",
+    }),
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
         baby_height: 0.7_f32 as f64,
@@ -150,6 +156,9 @@ static SHEEP: MobType = MobType {
     panic_speed: 1.25,
     tempt_speed: 1.1,
     hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: "minecraft:animals_spawnable_on",
+    }),
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
         baby_height: 0.65_f32 as f64,
@@ -199,6 +208,9 @@ static CHICKEN: MobType = MobType {
     panic_speed: 1.4,
     tempt_speed: 1.0,
     hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: "minecraft:animals_spawnable_on",
+    }),
     breeding: Some(Breeding {
         baby_width: 0.3_f32 as f64,
         baby_height: 0.4_f32 as f64,

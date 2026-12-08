@@ -144,6 +144,15 @@ pub fn structure_start<'a>(chunk: &'a Chunk, id: &str) -> Option<&'a Compound> {
         .compound(id)
 }
 
+pub fn structure_references(chunk: &Chunk) -> Option<&Compound> {
+    chunk
+        .retained
+        .as_ref()?
+        .extra
+        .compound("structures")?
+        .compound("References")
+}
+
 /// Whether the chunk was saved with any structure starts or references of
 /// its own, as a chunk vanilla began has.
 pub fn has_structures(chunk: &Chunk) -> bool {
@@ -390,25 +399,36 @@ pub fn has_spawned(chunk: &Chunk) -> bool {
 pub fn proto_entities(
     chunk: &mut Chunk,
     mobs: &crate::entity::mob::MobRegistry,
-) -> Vec<crate::entity::saved::StoredEntity> {
+) -> (
+    Vec<crate::entity::saved::StoredEntity>,
+    patinamc_data::spawns::Counts,
+) {
+    let mut counts = patinamc_data::spawns::Counts::default();
     let Some(retained) = &mut chunk.retained else {
-        return Vec::new();
+        return (Vec::new(), counts);
     };
     let Some(tags) = retained.extra.list("entities") else {
-        return Vec::new();
+        return (Vec::new(), counts);
     };
     let decoded = tags
         .iter()
-        .map(|tag| crate::entity::saved::StoredEntity::read(tag.as_compound()?.clone(), mobs).ok())
+        .map(|tag| {
+            crate::entity::saved::StoredEntity::read_counting(
+                tag.as_compound()?.clone(),
+                mobs,
+                &mut counts,
+            )
+            .ok()
+        })
         .collect::<Option<Vec<_>>>();
     if let Some(decoded) = decoded {
         retained.extra.remove("entities");
-        decoded
+        (decoded, counts)
     } else {
         tracing::warn!(
             "could not transfer the protochunk's entities; leaving their NBT in the block region"
         );
-        Vec::new()
+        (Vec::new(), patinamc_data::spawns::Counts::default())
     }
 }
 

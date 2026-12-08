@@ -24,6 +24,7 @@
 //! With `--recipe` it unlocks, places and crafts recipes from the recipe
 //! book; `--recipe-dump <file> <recipe folder>` writes the whole book for
 //! diffing.
+//! With `--spawning` it checks natural zombies at night and their absence on peaceful.
 use std::{
     collections::HashSet,
     sync::{
@@ -42,6 +43,7 @@ mod plants;
 mod recipe;
 mod redstone;
 mod skeleton;
+mod spawning;
 mod zombie;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -89,6 +91,7 @@ async fn main() -> AppExit {
                     .zip(args.next())
                     .map(|(file, folder)| format!("{file}\n{folder}"));
             }
+            "--spawning" => state.spawning = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -126,6 +129,7 @@ pub struct State {
     recipe: bool,
     recipe_dump: Option<String>,
     book: recipe::Book,
+    spawning: bool,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -190,6 +194,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.skeleton {
         return skeleton::handle(bot, event).await;
+    }
+    if state.spawning {
+        return spawning::handle(bot, event).await;
     }
     if state.zombie {
         return zombie::handle(bot, event).await;
@@ -529,6 +536,7 @@ async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
         Event::Spawn => {
             let result = async {
+                bot.write_command_packet("gamerule spawn_mobs false");
                 bot.write_command_packet("give @s iron_sword 1");
                 bot.write_command_packet("summon pig ~ ~ ~1.5");
                 let mut pig = None;

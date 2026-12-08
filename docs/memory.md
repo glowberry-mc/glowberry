@@ -230,6 +230,20 @@ normal chunk. The chunk's animal placements flow through the same install
 path as entity region reads. Worldgen workers hold no animal pools or spawn
 buffers, and the live mob layout is unchanged.
 
+Natural spawning keeps the biome packs, category lookup, light settings and
+block-state bitsets in rodata. Ground placement uses the last bit in the
+existing block state flags. The game thread reuses buffers for player
+positions and counts, the union of their cap chunks and the shuffled chunk
+candidates. It rebuilds the union when a player changes chunks. Only saved
+entity chunks with a dormant mob that counts towards a cap allocate a
+seven-counter array. Placement checks allocate no scratch storage, and each
+successful spawn joins the existing entity pool and section index.
+
+workload loaded 385 flat chunks before and after adding natural spawning.
+The main baseline (`8426e06`) measured 17.5 MiB RSS, 17.5 MiB settled and
+17.7 MiB peak. With spawning it measured 17.1 MiB RSS, 17.1 MiB settled and
+17.1 MiB peak. These are medians on a shared machine.
+
 Autosave and unload group live entities by their current chunk coordinates.
 An entity crossing out of loaded terrain stops ticking. The IO thread can
 append it to the destination without replacing entities already saved there.

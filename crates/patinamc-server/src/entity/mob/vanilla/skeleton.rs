@@ -65,6 +65,7 @@ pub(super) const SKELETON: MobType = MobType {
     tempt_speed: 0.0,
     breeding: None,
     hostile: Some(HOSTILE),
+    natural_spawn: Some(NaturalSpawn::MONSTER),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,
@@ -77,12 +78,17 @@ pub(super) const SKELETON: MobType = MobType {
     sounds: &sounds!("skeleton"),
     hooks: MobHooks {
         summoned: Some(equip_bow),
+        generated: Some(|mob, _, _| equip_default_bow(mob)),
         ..MobHooks::DEFAULT
     },
 };
 
 pub(super) static STRAY: MobType = MobType {
     translation: "entity.minecraft.stray",
+    natural_spawn: Some(NaturalSpawn::Monster {
+        baby_chance: 0.0,
+        sky_above_powder_snow: true,
+    }),
     hostile: Some(Hostile {
         ranged: Some(Ranged {
             ammunition: || arrow::slowness_arrow(false, 1),
@@ -105,9 +111,12 @@ pub(super) static STRAY: MobType = MobType {
 };
 
 fn equip_bow(mob: &mut Mob, nbt: &Compound, _: &mut Rng) {
-    if nbt.contains("equipment") {
-        return;
+    if !nbt.contains("equipment") {
+        equip_default_bow(mob);
     }
+}
+
+fn equip_default_bow(mob: &mut Mob) {
     static DEFAULT: OnceLock<Arc<Compound>> = OnceLock::new();
     let default = DEFAULT.get_or_init(|| {
         Arc::new(

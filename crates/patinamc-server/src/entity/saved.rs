@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use patinamc_data::EntityTypeId;
+use patinamc_data::{EntityTypeId, spawns::Counts};
 use patinamc_nbt::{Compound, Limits, Tag};
 use patinamc_protocol::item::ItemStack;
 
@@ -64,10 +64,15 @@ pub enum StoredEntity {
 }
 
 impl StoredEntity {
-    pub fn read(nbt: Compound, mobs: &MobRegistry) -> patinamc_anvil::Result<Self> {
+    pub fn read_counting(
+        nbt: Compound,
+        mobs: &MobRegistry,
+        counts: &mut Counts,
+    ) -> patinamc_anvil::Result<Self> {
         if let Some(entity) = Self::read_live(&nbt, mobs) {
             return Ok(entity);
         }
+        count_dormant(&nbt, counts);
         let encoded = patinamc_nbt::to_disk_bytes("", &Tag::compound(nbt))?;
         Ok(Self::Raw(encoded.into()))
     }
@@ -111,6 +116,22 @@ impl StoredEntity {
                 Limits::unlimited(),
             )?),
         }
+    }
+}
+
+pub(super) fn excluded_from_spawn_caps(nbt: &Compound) -> bool {
+    nbt.bool("PersistenceRequired") == Some(true) || nbt.contains("leash")
+}
+
+// Mounted mobs have custom persistence and do not count.
+fn count_dormant(nbt: &Compound, counts: &mut Counts) {
+    if !excluded_from_spawn_caps(nbt)
+        && let Some(category) = nbt
+            .str("id")
+            .and_then(EntityTypeId::from_name)
+            .and_then(patinamc_data::spawns::category)
+    {
+        counts[category as usize] += 1;
     }
 }
 
@@ -615,6 +636,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
                 true
             }
             "InLove" if mob.ty.breeding.is_some() => true,
+            "ForcedAge" | "InLove" if mob.ty.hostile.is_none() => *value == Tag::Int(0),
             "variant" | "sound_variant" => {
                 let sound = key == "sound_variant";
                 value
@@ -630,7 +652,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
                     })
             }
             "attributes" => {
-                mob.follow_bonus = follow_bonus(value).unwrap_or(f64::NAN);
+                mob.follow_bonus = follow_bonus(value, mob.ty.follow_range).unwrap_or(f64::NAN);
                 !mob.follow_bonus.is_nan() || defaults.get(key) == Some(value)
             }
             _ => {
@@ -677,8 +699,7 @@ fn write_mob(mob: Mob) -> Compound {
     if mob.ty.hostile.is_none() {
         nbt.insert("Age", mob.age);
         nbt.insert("AgeLocked", mob.age_locked);
-    }
-    if mob.ty.breeding.is_some() {
+        nbt.insert("ForcedAge", 0_i32);
         nbt.insert("InLove", mob.goals.in_love());
     }
     for (key, value) in [
@@ -694,7 +715,10 @@ fn write_mob(mob: Mob) -> Compound {
         write(&mob, &mut nbt);
     }
     if !mob.follow_bonus.is_nan() {
-        nbt.insert("attributes", follow_attribute(mob.follow_bonus));
+        nbt.insert(
+            "attributes",
+            follow_attribute(mob.ty.follow_range, mob.follow_bonus),
+        );
     }
     if let Some(variant) = mob.ty.variant_name(mob.variant, false) {
         nbt.insert("variant", variant);
@@ -735,8 +759,6 @@ fn mob_defaults() -> &'static Compound {
             .with("Brain", Compound::new().with("memories", Compound::new()))
             .with("attributes", Vec::<Tag>::new())
             .with("FallFlying", false)
-            .with("ForcedAge", 0_i32)
-            .with("InLove", 0_i32)
             .with("AbsorptionAmount", 0.0_f32)
             .with("current_impulse_context_reset_grace_time", 0_i32)
             .with("PersistenceRequired", false)
@@ -749,7 +771,7 @@ fn mob_defaults() -> &'static Compound {
 
 /// The usual vanilla spawn bonus fits in the mob. Other attribute layouts
 /// stay in the saved extras, including modded attributes we don't simulate.
-fn follow_bonus(value: &Tag) -> Option<f64> {
+fn follow_bonus(value: &Tag, base: f64) -> Option<f64> {
     let [attribute] = value.as_list()? else {
         return None;
     };
@@ -757,14 +779,14 @@ fn follow_bonus(value: &Tag) -> Option<f64> {
         return None;
     };
     let amount = modifier.as_compound()?.double("amount")?;
-    (*value == follow_attribute(amount)).then_some(amount)
+    (*value == follow_attribute(base, amount)).then_some(amount)
 }
 
-fn follow_attribute(amount: f64) -> Tag {
+fn follow_attribute(base: f64, amount: f64) -> Tag {
     Tag::list(vec![Tag::compound(
         Compound::new()
             .with("id", "minecraft:follow_range")
-            .with("base", 16.0_f64)
+            .with("base", base)
             .with(
                 "modifiers",
                 vec![Tag::compound(
@@ -806,6 +828,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dormant_mobs_count_as_in_the_vanilla_spawn_probe() {
+        use patinamc_data::spawns::Category;
+        let mobs = MobRegistry::vanilla();
+        let mut counts = Counts::default();
+        let spider = |uuid| {
+            Compound::new()
+                .with("id", "minecraft:spider")
+                .with("UUID", uuid_words(uuid))
+                .with(
+                    "Pos",
+                    vec![Tag::Double(70.5), Tag::Double(-60.0), Tag::Double(7.5)],
+                )
+        };
+        for nbt in [
+            spider(1),
+            spider(2).with("CustomName", "Probe"),
+            spider(3).with("PersistenceRequired", true),
+            spider(4).with("leash", uuid_words(5)),
+        ] {
+            let stored = StoredEntity::read_counting(nbt.clone(), &mobs, &mut counts).unwrap();
+            assert!(matches!(stored, StoredEntity::Raw(_)));
+            assert_eq!(stored.into_nbt().unwrap(), nbt);
+        }
+        let mount = Compound::new()
+            .with("id", "minecraft:chicken")
+            .with("UUID", uuid_words(5))
+            .with(
+                "Pos",
+                vec![Tag::Double(70.5), Tag::Double(-60.0), Tag::Double(7.5)],
+            )
+            .with("Passengers", vec![Tag::compound(spider(6))]);
+        StoredEntity::read_counting(mount, &mobs, &mut counts).unwrap();
+        assert_eq!(counts[Category::Monster as usize], 2);
+        assert_eq!(counts[Category::Creature as usize], 1);
+    }
+
+    #[test]
     fn vanilla_entity_nbt_survives_the_server_codec() {
         let Some(world) = std::env::var_os("PATINAMC_VANILLA_WORLD") else {
             eprintln!("PATINAMC_VANILLA_WORLD is not set, skipping");
@@ -836,7 +895,9 @@ mod tests {
                     continue;
                 };
                 for nbt in EntityChunk::from_bytes(&bytes).unwrap().entities {
-                    let entry = StoredEntity::read(nbt.clone(), &registry).unwrap();
+                    let entry =
+                        StoredEntity::read_counting(nbt.clone(), &registry, &mut Counts::default())
+                            .unwrap();
                     if matches!(
                         nbt.str("id"),
                         Some(

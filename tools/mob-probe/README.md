@@ -35,6 +35,11 @@ or more normal or legacy flat dumps separated by colons to replay them in Rust.
 The test compares type, position, rotation and biome appearance. The other
 fields are available in the dump for repeat runs and distribution checks.
 
+In the seed 42 snapshot comparison over chunks `-5,-5` through `5,5`,
+PatinaMC matched all 13 vanilla animals and placed eight extra animals in
+three dark forest chunks. The same three differences reproduced on
+`8426e06` before natural spawning. All four striped flat fixtures matched.
+
 ```sh
 PATINAMC_MOB_TRACE=/tmp/example/mobs.txt cargo test --release -p patinamc-server population_matches_vanilla_probe -- --nocapture
 ```
@@ -63,3 +68,146 @@ PATINAMC_MOB_TRACE=/tmp/example/mobs.txt cargo test --release -p patinamc-server
   Ages observed at the start were 0 and -24000. The first member of each
   farm-animal group was an adult. Samples from plains, snowy taiga and
   savanna most often had white, black and brown wool respectively.
+
+## Natural spawning
+
+The `natural` mode runs vanilla's normal server tick in a Classic Flat plains
+world with the spawn point moved away, structures disabled and no network
+listener. In-process creative players stay in place. The arguments after
+`natural` are player count, spacing in blocks, tick count, simulation distance
+and scenario. The dump records cap counts, eligible chunks, positions of new
+entities and the profiler phases on the first observed tick.
+
+```sh
+tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 830 10 night
+tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 830 10 day
+tools/mob-probe/run.sh "$(mktemp -d)" natural 2 80 80 10 night
+tools/mob-probe/run.sh "$(mktemp -d)" natural 2 320 80 10 night
+tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 1 10 placement
+tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 1 10 despawn
+```
+
+The other scenarios are `peaceful`, `no-monsters`, `disabled` and
+`spectator`. `placement` calls vanilla's placement and counting entry
+points with fixed positions and records random draws. `despawn` holds
+each supported mob at set distances and samples zombie despawning over time.
+`powder` checks stray placement using actual skylight after block changes.
+
+Use `sample-night` or `sample-day` to clear the population after each
+sample. The day sample advances game time to the next 400-tick boundary
+before each pass. `MOB_PROBE_BIOME=minecraft:snowy_plains` sets the
+biome for a stray sample without changing the grass surface. The Rust
+sample uses the same flat terrain and prints the population before its
+first entity tick. Set `MOB_PROBE_DAY=1` for the day sample, or pass the
+same `MOB_PROBE_BIOME` for the snow sample.
+
+```sh
+tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-night
+tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-day
+MOB_PROBE_BIOME=minecraft:snowy_plains tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-night
+cargo test -p patinamc-server natural_distribution_sample -- --ignored --nocapture
+```
+
+### Observations from 26.3
+
+- The spawn phase follows scheduled block and fluid ticks and precedes
+  random block ticks and entity despawning. New mobs can take their first
+  entity tick in the same pass. The flat-world creature spawns clustered
+  on game tick 400 at noon and at midnight. Changing the day clock did
+  not change the 400-tick schedule.
+- The cap area was 289 chunks for a single anchor, 374 with two anchors
+  80 blocks apart and 578 with two 320 blocks apart. The single anchor
+  had 193 eligible chunks at simulation distance 10, with their centres
+  strictly inside the 128-block horizontal radius. A lone spectator
+  still yielded 289 in vanilla's cap counter but produced no eligible
+  chunks. PatinaMC also includes chunk-loading spectators in the global
+  cap area. They supply neither local cap slots nor spawn attempts.
+- The per-category limits at 289 chunks were 70 monsters, 10 creatures,
+  15 ambient, 5 axolotls, 5 underground water creatures, 5 water creatures
+  and 20 water ambient. Each is scaled by cap area and rounded down.
+  The local check also needs a nearby anchor with room for that category.
+  A last pack can go over the limit. The captured flat night reached
+  73 monsters, including eight zombies, on its first observed tick.
+  One creature pass produced 13 animals. Named zombies created by
+  setting only `CustomName` counted. Explicitly persistent, leashed and
+  mounted zombies were excluded. A spawn that crossed a chunk boundary
+  used the destination chunk for its next local cap count.
+- Vanilla draws a column and Y up to the world surface, then starts up
+  to three groups from that point. Each group walks at fixed Y in steps
+  given by the difference of two draws below six per axis. Its first
+  eligible position supplies the weighted list. A group can span chunks.
+  Seed 385 in chunk (4, 0) selected a zombie at block (78, -60, 13).
+  The scripted zombie checks failed at 24 blocks from an anchor, passed
+  at 24.5 and 128, and failed at 128.5. The world spawn also excluded
+  nearby positions. Ground at Y 319 allowed a mob to spawn at Y 320.
+  Stone at the initial position prevented the walk. Glass and powder snow
+  allowed it. Creatures could spawn farther than 128 in a group that
+  started in an eligible chunk.
+- Grass and stone supported ground placement. Glass, bedrock, leaves
+  and a bottom stone slab were rejected. Farm animals additionally needed
+  the grass tag. Across 285,784 state and species pairs, the only
+  difference from zombie ground and space rules was strays in powder snow.
+  Strays require open sky at their feet or at the top of the powder snow.
+  In the settled skylight probe, a powder snow block overhead reduced
+  sky light to 14 and stopped all 1,000 attempts, as did a stone roof.
+  Under open sky the same tile passed 268 of 1,000 attempts.
+  A clear night had sky light 15 and local brightness 4. Vanilla accepted
+  268 of 1,000 attempts on that tile and zero at clear noon. In thunder,
+  the same tile passed 207 of 1,000 at noon and at midnight. The
+  dimension data sets the block-light limit to zero and the local-light
+  draw to uniform 0 through 7. Only soul sand valley and warped forest
+  list spawn costs. The vanilla overworld biomes have none.
+- At 129 blocks all four non-persistent monsters were removed immediately.
+  All four farm animals stayed. A zombie between 33 and 128 blocks could
+  disappear after becoming idle. At 31 or 32 blocks it stayed through
+  6,000 checks. Explicit persistence prevented distance removal. Setting
+  only a custom name at runtime left the persistence flag unset. Bright
+  daylight added two idle counts per tick, including for mobs with `NoAI`.
+- A trial chamber suppressed monster spawns inside its piece. A swamp hut
+  used the witch list inside its piece. Both returned to the biome list
+  three blocks out in the test fixture. An outpost used its pillager list
+  in the piece and at the same outside point, inside the padded bounds.
+  PatinaMC reads these boxes from loaded structure starts and uses the
+  biome list when a referenced start is unavailable.
+
+### Flat-world samples
+
+Each row compares 120 passes with an empty population. The count considers
+only the simulated farm animals at noon, or the four simulated monsters at
+midnight. The values after `±` give the margin of error for an approximate
+95% confidence interval around each mean.
+The distances are medians in blocks.
+
+| Fixture | Vanilla spawns per pass | PatinaMC spawns per pass | Vanilla distance | PatinaMC distance |
+| --- | ---: | ---: | ---: | ---: |
+| Plains, noon | 10.64 ± 0.45 | 11.99 ± 0.03 | 88.67 | 92.73 |
+| Plains, midnight | 51.82 ± 1.11 | 60.71 ± 1.71 | 88.89 | 88.90 |
+| Snowy plains, midnight | 51.13 ± 1.03 | 61.07 ± 1.67 | 89.51 | 89.47 |
+
+Of supported night spawns in plains, creepers, skeletons and zombies made
+up 34.5%, 34.6% and 30.9% in vanilla and 35.2%, 33.8% and 31.1% in
+PatinaMC. Strays made up 26.9% and 26.7% of the respective snowy samples.
+All 2,974 PatinaMC skeletons and 1,959 strays in the two night samples held
+bows. On both servers, sampled monster spawns were within 24.01 to 127.99
+blocks. The vanilla trace is taken after the first entity tick, which can
+move a jockey's passengers vertically.
+
+### Unsupported overworld entries
+
+PatinaMC keeps the biome weights, draws the group count and consumes the
+walk draws for unregistered entries in the categories it attempts. It
+skips their placement and initialisation draws. Saved dormant mobs can
+occupy cap slots. When missing species leave slots open, supported species
+can occupy them on later attempts. World RNG streams are independent, so
+exact locations are compared only with a scripted placement stream.
+Regional equipment rolls, chicken jockeys and collisions with dormant
+mobs remain outside this cycle.
+
+- Unsupported monsters include bogged, cave spider, drowned, enderman,
+  husk, parched, slime, spider, sulphur cube, witch, zombie horse and zombie
+  villager.
+- Unsupported creatures include armadillo, camel, donkey, fox, frog, goat,
+  horse, llama, mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle
+  and wolf.
+- Bats and aquatic mobs have no registered natural spawner. Their
+  categories have caps and do not run placement passes.

@@ -97,7 +97,8 @@ impl Bounds {
         ])
     }
 
-    fn from_nbt(tag: &Compound) -> Option<Self> {
+    /// Reads a saved piece's bounds without decoding the rest of the piece.
+    pub fn from_nbt(tag: &Compound) -> Option<Self> {
         let &[x1, y1, z1, x2, y2, z2] = tag.get("BB")?.as_int_array()? else {
             return None;
         };

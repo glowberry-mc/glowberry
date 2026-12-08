@@ -191,29 +191,29 @@ impl Moved {
 }
 
 /// Every block collision box touching `area`, in world coordinates.
-fn colliders(terrain: &dyn Terrain, area: &Aabb) -> SmallVec<[Aabb; 8]> {
+fn block_collisions<'a>(
+    terrain: &'a dyn Terrain,
+    area: &'a Aabb,
+) -> impl Iterator<Item = Aabb> + 'a {
     let lo = area.min.map(|v| (v - EPSILON).floor() as i32);
-    // Fences and walls stick up past their block, so look one lower.
     let hi = area.max.map(|v| (v + EPSILON).floor() as i32);
-    let mut boxes = SmallVec::new();
-    for x in lo[0]..=hi[0] {
-        for z in lo[2]..=hi[2] {
-            for y in lo[1] - 1..=hi[1] {
-                let state = terrain.block(BlockPos::new(x, y, z));
-                let origin = [x, y, z].map(f64::from);
-                for b in state.data().collision.boxes() {
-                    let placed = Aabb {
-                        min: std::array::from_fn(|i| b.min[i] + origin[i]),
-                        max: std::array::from_fn(|i| b.max[i] + origin[i]),
-                    };
-                    if (0..3).all(|i| placed.max[i] > area.min[i] && placed.min[i] < area.max[i]) {
-                        boxes.push(placed);
-                    }
-                }
-            }
-        }
-    }
-    boxes
+    (lo[0]..=hi[0])
+        .flat_map(move |x| (lo[2]..=hi[2]).map(move |z| (x, z)))
+        // Fences and walls stick up past their block.
+        .flat_map(move |(x, z)| (lo[1] - 1..=hi[1]).map(move |y| [x, y, z]))
+        .flat_map(move |[x, y, z]| {
+            let state = terrain.block(BlockPos::new(x, y, z));
+            let origin = [x, y, z].map(f64::from);
+            state.data().collision.boxes().iter().map(move |b| Aabb {
+                min: std::array::from_fn(|i| b.min[i] + origin[i]),
+                max: std::array::from_fn(|i| b.max[i] + origin[i]),
+            })
+        })
+        .filter(|placed| (0..3).all(|i| placed.max[i] > area.min[i] && placed.min[i] < area.max[i]))
+}
+
+fn colliders(terrain: &dyn Terrain, area: &Aabb) -> SmallVec<[Aabb; 8]> {
+    block_collisions(terrain, area).collect()
 }
 
 /// How far `moving` can go along `axis` before hitting one of `boxes`.
@@ -300,7 +300,7 @@ pub fn is_stuck(terrain: &dyn Terrain, bbox: &Aabb) -> bool {
         min: bbox.min.map(|v| v + EPSILON),
         max: bbox.max.map(|v| v - EPSILON),
     };
-    !colliders(terrain, &shrunk).is_empty()
+    block_collisions(terrain, &shrunk).next().is_some()
 }
 
 /// Whether the block's collision shape fills it entirely.

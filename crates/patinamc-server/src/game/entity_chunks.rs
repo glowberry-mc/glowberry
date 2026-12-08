@@ -3,6 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use patinamc_data::spawns::Counts;
 use patinamc_nbt::Compound;
 
 use super::{Game, Player};
@@ -14,10 +15,17 @@ use crate::{
 #[derive(Default)]
 pub(super) struct EntityChunkState {
     raw: Vec<(i32, Arc<[u8]>)>,
+    pub(super) raw_counts: Option<Box<Counts>>,
     extra: Option<Arc<Compound>>,
     /// A previous save may still contain live entities that have since left.
     saved_live: bool,
     failed: bool,
+}
+
+impl EntityChunkState {
+    pub(super) fn failed(&self) -> bool {
+        self.failed
+    }
 }
 
 impl Game {
@@ -28,6 +36,7 @@ impl Game {
                 Err(()) => state.failed = true,
                 Ok(read) => {
                     state.extra = read.extra;
+                    state.raw_counts = read.raw_counts;
                     for entry in read.entries {
                         let id = self.next_entity_id;
                         self.next_entity_id += 1;
@@ -254,6 +263,7 @@ pub(super) mod tests {
             tempt_speed: 1.0,
             breeding: None,
             hostile: None,
+            natural_spawn: None,
             food: None,
             tempt_item: None,
             tracking_range: 80.0,
@@ -442,11 +452,11 @@ pub(super) mod tests {
         )
     }
 
-    fn join_probe(game: &mut Game, pos: [f64; 3]) {
+    pub(in crate::game) fn join_probe(game: &mut Game, pos: [f64; 3]) {
         let (out, _) = tokio::sync::mpsc::unbounded_channel();
         game.join(
             super::super::Joining {
-                conn: 1,
+                conn: game.players.len() as u64 + 1,
                 ip: std::net::Ipv4Addr::LOCALHOST.into(),
                 uuid: Uuid::new_v4(),
                 name: "ZombieProbe".into(),
@@ -456,7 +466,7 @@ pub(super) mod tests {
             },
             Ok(None),
         );
-        game.players[0].position = pos;
+        game.players.last_mut().unwrap().position = pos;
     }
 
     #[test]

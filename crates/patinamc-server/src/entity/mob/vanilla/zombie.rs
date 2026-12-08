@@ -45,6 +45,10 @@ pub(super) static ZOMBIE: MobType = MobType {
             cooked: Some(("potato", "baked_potato")),
         }),
     }),
+    natural_spawn: Some(NaturalSpawn::Monster {
+        baby_chance: 0.05,
+        sky_above_powder_snow: false,
+    }),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,

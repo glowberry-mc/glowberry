@@ -41,6 +41,10 @@ pub struct RegisteredMob {
 }
 
 impl RegisteredMob {
+    pub fn natural_spawn(self) -> Option<NaturalSpawn> {
+        self.definition.natural_spawn
+    }
+
     pub fn dimensions(self) -> (f32, f32) {
         (self.definition.width as f32, self.definition.height as f32)
     }
@@ -87,6 +91,16 @@ impl MobRegistry {
         self.types.len()
     }
 
+    pub fn natural_categories(&self) -> u8 {
+        self.types
+            .iter()
+            .filter_map(|ty| {
+                ty.natural_spawn()?;
+                patinamc_data::spawns::category(ty.id)
+            })
+            .fold(0, |mask, category| mask | 1 << category as usize)
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.types.iter().map(|ty| ty.id.name())
     }
@@ -105,6 +119,7 @@ pub struct MobType {
     pub tempt_speed: f64,
     pub breeding: Option<Breeding>,
     pub hostile: Option<hostile::Hostile>,
+    pub natural_spawn: Option<NaturalSpawn>,
     pub food: Option<&'static str>,
     pub tempt_item: Option<&'static str>,
     pub tracking_range: f64,
@@ -116,6 +131,24 @@ pub struct MobType {
     pub loot: Option<&'static MobLoot>,
     pub sounds: &'static MobSounds,
     pub hooks: MobHooks,
+}
+
+#[derive(Clone, Copy)]
+pub enum NaturalSpawn {
+    Animal {
+        ground_tag: &'static str,
+    },
+    Monster {
+        baby_chance: f32,
+        sky_above_powder_snow: bool,
+    },
+}
+
+impl NaturalSpawn {
+    const MONSTER: Self = Self::Monster {
+        baby_chance: 0.0,
+        sky_above_powder_snow: false,
+    };
 }
 
 pub struct Breeding {
@@ -557,6 +590,12 @@ impl Mob {
         }
         self.sync.angles =
             [self.yaw, self.pitch, self.head_yaw].map(patinamc_protocol::packets::play::pack_angle);
+    }
+
+    pub fn excluded_from_spawn_caps(&self) -> bool {
+        self.extra
+            .as_deref()
+            .is_some_and(saved::excluded_from_spawn_caps)
     }
 
     pub fn bbox(&self) -> Aabb {

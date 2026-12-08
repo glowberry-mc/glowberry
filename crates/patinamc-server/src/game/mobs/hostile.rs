@@ -21,15 +21,15 @@ use crate::{
 };
 
 impl Game {
-    pub(super) fn hostile_despawn(&mut self, slot: Slot, rules: &Despawn) -> bool {
+    pub(super) fn hostile_despawn(&mut self, slot: Slot, rules: &Despawn, shade: u8) -> bool {
         let mob = self.entities.mob_mut(slot);
         let peaceful = rules.in_peaceful && self.world.difficulty() == Difficulty::Peaceful;
-        let persistent = mob.extra.as_ref().is_some_and(|extra| {
-            extra.bool("PersistenceRequired") == Some(true) || extra.contains("leash")
-        });
+        let persistent = mob.excluded_from_spawn_caps();
         let mut discard = peaceful;
         let mut state = mob.goals.hostile();
-        if !peaceful && !persistent {
+        if persistent {
+            state.idle_ticks = 0;
+        } else if !peaceful {
             let nearest = self
                 .players
                 .iter()
@@ -50,8 +50,13 @@ impl Game {
         if discard {
             // Sweep in entity order after the pass. Discarding produces no loot or death animation.
             mob.death_ticks = 20;
-        } else if !mob.no_ai {
-            state.idle_ticks = state.idle_ticks.saturating_add(1);
+        } else {
+            // Above the brightness threshold, monsters idle two extra counts per tick.
+            let [x, y, z] = mob.pos;
+            let eye = block_at([x, y + mob.dimensions()[2], z]);
+            let bright = self.world.local_brightness(eye, shade) >= 12;
+            let elapsed = u16::from(!mob.no_ai) + 2 * u16::from(bright);
+            state.idle_ticks = state.idle_ticks.saturating_add(elapsed);
             mob.goals.set_hostile(state);
         }
         discard

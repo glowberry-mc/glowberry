@@ -24,6 +24,7 @@ pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 }
 
 async fn check(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("difficulty normal");
     bot.write_command_packet("time set midnight");
     bot.write_command_packet("give @s iron_sword 1");

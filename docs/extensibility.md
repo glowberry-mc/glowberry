@@ -211,6 +211,15 @@ share those paths and add its own pool dispatch, persistence and client
 metadata. Entity ticks still follow insertion order, including projectiles
 created by goals.
 
+Set `MobType::natural_spawn` for a ground-spawning type. The definition
+chooses a ground tag for animals or the monster light checks and group baby
+chance. Strays additionally require open sky above any powder snow in their
+column. The shared cycle reads weights and group sizes from the baked biome
+lists, and resolves the entry through the same `MobRegistry::register` table
+used by commands, worldgen population and the entity codec. The baked entity
+category supplies the cap. Ground placement and the currently supported
+overworld categories use the same path for every registered type.
+
 Registration gives the type a pool and makes it available to `/summon` and
 the entity chunk codec. New normal chunks select original animals from the
 biome's baked creature groups. The registry controls which of the selected

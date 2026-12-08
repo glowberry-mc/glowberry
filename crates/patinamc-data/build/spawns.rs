@@ -1,47 +1,31 @@
-//! Bakes the ordered creature lists and biome-specific appearance rules.
+//! Bakes ordered biome spawn lists and biome-specific appearance rules.
 
-use std::{fmt::Write as _, path::Path};
+use std::{collections::HashMap, fmt::Write as _, path::Path};
+
+use serde_json::Value;
 
 use super::{IdMaps, read_json};
 
-pub fn generate(out: &mut String, root: &Path, ids: &IdMaps) {
+pub fn generate(out: &mut String, root: &Path, category_report: &Path, ids: &IdMaps) {
     let mut biomes: Vec<_> = ids["minecraft:worldgen/biome"].iter().collect();
     biomes.sort_unstable_by_key(|&(_, id)| *id);
     let entities = &ids["minecraft:entity_type"];
+    let biomes: Vec<_> = biomes
+        .into_iter()
+        .map(|(name, _)| {
+            let file = root.join(format!("worldgen/biome/{}.json", &name[10..]));
+            println!("cargo:rerun-if-changed={}", file.display());
+            read_json(&file)
+        })
+        .collect();
     out.push_str("pub(crate) static CREATURE_SPAWNS: &[crate::spawns::BiomeSpawns] = &[\n");
     let mut max_probability = 0.0_f32;
-    for (name, _) in biomes {
-        let file = root.join(format!("worldgen/biome/{}.json", &name[10..]));
-        println!("cargo:rerun-if-changed={}", file.display());
-        let biome = read_json(&file);
-        let attributes = &biome["attributes"];
-        let chance = attributes["minecraft:gameplay/creature_world_gen_spawn_probability"]
+    for (id, biome) in biomes.iter().enumerate() {
+        let chance = biome["attributes"]["minecraft:gameplay/creature_world_gen_spawn_probability"]
             .as_f64()
             .unwrap_or(0.1) as f32;
         max_probability = max_probability.max(chance);
-        let entries = &attributes["minecraft:gameplay/natural_mob_spawns"]["argument"]["spawns_by_category"]
-            ["creature"];
-        writeln!(
-            out,
-            "crate::spawns::BiomeSpawns {{ probability: {chance:?}, entries: &["
-        )
-        .unwrap();
-        for entry in entries.as_array().into_iter().flatten() {
-            let entity = entities[entry["type"].as_str().unwrap()];
-            let weight = entry["weight"].as_u64().unwrap_or(1);
-            let count = &entry["count"];
-            let (min, max) = if let Some(count) = count.as_u64() {
-                (count, count)
-            } else {
-                assert_eq!(count["type"], "minecraft:uniform");
-                (
-                    count["min_inclusive"].as_u64().unwrap(),
-                    count["max_inclusive"].as_u64().unwrap(),
-                )
-            };
-            writeln!(out, "crate::spawns::SpawnEntry {{ entity: crate::EntityTypeId({entity}), weight: {weight}, min: {min}, max: {max} }},").unwrap();
-        }
-        out.push_str("] },\n");
+        writeln!(out, "crate::spawns::BiomeSpawns {{ probability: {chance:?}, entries: NATURAL_SPAWNS[{id}][1].entries }},").unwrap();
     }
     out.push_str("];\n");
     writeln!(
@@ -49,7 +33,173 @@ pub fn generate(out: &mut String, root: &Path, ids: &IdMaps) {
         "pub(crate) const MAX_CREATURE_PROBABILITY: f32 = {max_probability:?};"
     )
     .unwrap();
+
+    out.push_str("pub(crate) static NATURAL_SPAWNS: &[[crate::spawns::SpawnList; 7]] = &[\n");
+    for biome in &biomes {
+        let natural = &biome["attributes"]["minecraft:gameplay/natural_mob_spawns"];
+        assert!(natural.is_null() || natural["modifier"] == "overlay");
+        let lists = &natural["argument"]["spawns_by_category"];
+        out.push_str("[\n");
+        for (category, _) in CATEGORIES {
+            let list = lists[category].as_array().map_or(&[][..], Vec::as_slice);
+            spawn_list(out, list, entities);
+            out.push_str(",\n");
+        }
+        out.push_str("],\n");
+    }
+    out.push_str("];\n");
+    structure_overrides(out, root, entities);
+    entity_categories(out, category_report, entities);
+    light(out, root);
     variants(out, root, ids);
+}
+
+fn spawn_list(out: &mut String, list: &[Value], entities: &HashMap<String, u32>) {
+    let weight: u64 = list
+        .iter()
+        .map(|entry| entry["weight"].as_u64().unwrap_or(1))
+        .sum();
+    writeln!(
+        out,
+        "crate::spawns::SpawnList {{ weight: {weight}, entries: &["
+    )
+    .unwrap();
+    for entry in list {
+        let entity = entities[entry["type"].as_str().unwrap()];
+        let weight = entry["weight"].as_u64().unwrap_or(1);
+        let count = &entry["count"];
+        let (min, max) = if let Some(count) = count.as_u64() {
+            (count, count)
+        } else {
+            assert_eq!(count["type"], "minecraft:uniform");
+            (
+                count["min_inclusive"].as_u64().unwrap(),
+                count["max_inclusive"].as_u64().unwrap(),
+            )
+        };
+        writeln!(out, "crate::spawns::SpawnEntry {{ entity: crate::EntityTypeId({entity}), weight: {weight}, min: {min}, max: {max} }},").unwrap();
+    }
+    out.push_str("] }");
+}
+
+fn structure_overrides(out: &mut String, root: &Path, entities: &HashMap<String, u32>) {
+    let folder = root.join("worldgen/structure");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .filter(|file| {
+            file.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .collect();
+    files.sort_unstable();
+    let settings: Vec<_> = files
+        .iter()
+        .map(|file| (file.file_stem().unwrap().to_str().unwrap(), read_json(file)))
+        .collect();
+    out.push_str(
+        "pub(crate) static STRUCTURE_SPAWNS: [&[crate::spawns::StructureSpawns]; 7] = [\n",
+    );
+    for (category, _) in CATEGORIES {
+        out.push_str("&[\n");
+        for (name, data) in &settings {
+            let entry = &data["spawn_overrides"][category];
+            let Some(list) = entry["spawns"].as_array() else {
+                continue;
+            };
+            let padding = if data["terrain_adaptation"].as_str().unwrap_or("none") == "none" {
+                0
+            } else {
+                12
+            };
+            let bounds = match entry["bounding_box"].as_str().unwrap() {
+                "piece" => "crate::spawns::SpawnBounds::Piece".to_owned(),
+                "full" => format!("crate::spawns::SpawnBounds::Full {{ padding: {padding} }}"),
+                unknown => panic!("unknown structure spawn bounds {unknown}"),
+            };
+            write!(out, "crate::spawns::StructureSpawns {{ id: \"minecraft:{name}\", bounds: {bounds}, list: ").unwrap();
+            spawn_list(out, list, entities);
+            out.push_str(" },\n");
+        }
+        out.push_str("],\n");
+    }
+    out.push_str("];\n");
+}
+
+const CATEGORIES: [(&str, &str); 7] = [
+    ("monster", "Monster"),
+    ("creature", "Creature"),
+    ("ambient", "Ambient"),
+    ("axolotls", "Axolotls"),
+    ("underground_water_creature", "UndergroundWaterCreature"),
+    ("water_creature", "WaterCreature"),
+    ("water_ambient", "WaterAmbient"),
+];
+
+fn entity_categories(
+    out: &mut String,
+    path: &Path,
+    entities: &std::collections::HashMap<String, u32>,
+) {
+    println!("cargo:rerun-if-changed={}", path.display());
+    assert!(
+        path.is_file(),
+        "Run `cargo xtask datagen` to extract entity categories."
+    );
+    let report = read_json(path);
+    let mut categories = vec!["None".to_owned(); entities.len()];
+    assert_eq!(report.as_object().unwrap().len(), categories.len());
+    for (entity, &id) in entities {
+        let category = report[entity]
+            .as_str()
+            .expect("vanilla entity has a category");
+        if category != "misc" {
+            let (_, variant) = CATEGORIES
+                .iter()
+                .find(|&&(name, _)| name == category)
+                .unwrap();
+            categories[id as usize] = format!("Some(crate::spawns::Category::{variant})");
+        }
+    }
+    writeln!(
+        out,
+        "pub(crate) static ENTITY_SPAWN_CATEGORIES: &[Option<crate::spawns::Category>] = &[{}];",
+        categories.join(", ")
+    )
+    .unwrap();
+}
+
+fn light(out: &mut String, root: &Path) {
+    let dimension = root.join("dimension_type/overworld.json");
+    let timeline = root.join("timeline/day.json");
+    for file in [&dimension, &timeline] {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    let dimension = read_json(&dimension);
+    let block = dimension["monster_spawn_block_light_limit"]
+        .as_u64()
+        .unwrap();
+    let sky = &dimension["monster_spawn_light_level"];
+    assert_eq!(sky["type"], "minecraft:uniform");
+    let min = sky["min_inclusive"].as_u64().unwrap();
+    let max = sky["max_inclusive"].as_u64().unwrap();
+    writeln!(
+        out,
+        "pub(crate) const OVERWORLD_MONSTER_LIGHT: (u8, u8, u8) = ({block}, {min}, {max});"
+    )
+    .unwrap();
+    let timeline = read_json(&timeline);
+    let frames = timeline["tracks"]["minecraft:gameplay/sky_light_level"]["keyframes"]
+        .as_array()
+        .unwrap();
+    out.push_str("pub(crate) const OVERWORLD_SKY_LIGHT: &[(i64, f32)] = &[\n");
+    for frame in frames {
+        let time = frame["ticks"].as_i64().unwrap();
+        let level = frame["value"].as_f64().unwrap() as f32;
+        writeln!(out, "({time}, {level:?}),").unwrap();
+    }
+    out.push_str("];\n");
 }
 
 /// Registry variants that can be selected solely from the spawn biome.

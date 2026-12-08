@@ -32,8 +32,10 @@ import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagLoader;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -60,7 +62,8 @@ public final class Extract {
                  boolean replaceable, boolean randomTicks, boolean correctTool,
                  boolean lightOcclusionShape, boolean landPassable, boolean solid,
                  boolean conductor, boolean signalSource, boolean analogOutput, int pushReaction,
-                 int instrument) {}
+                 int instrument, boolean spawnGround, boolean spawnSpace,
+                 boolean spawnColumnBlocked) {}
 
     // What a note block plays, in the order of the state property's values.
     record Instrument(String name, int sound, boolean tunable, boolean worksAbove) {}
@@ -119,6 +122,14 @@ public final class Extract {
         try (var writer = Files.newBufferedWriter(output)) {
             new Gson().toJson(data, writer);
         }
+        var categories = new LinkedHashMap<String, String>();
+        for (var type : BuiltInRegistries.ENTITY_TYPE) {
+            categories.put(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString(),
+                type.getCategory().getSerializedName());
+        }
+        try (var writer = Files.newBufferedWriter(generated.resolve("patinamc/entity_categories.json"))) {
+            new Gson().toJson(categories, writer);
+        }
         Util.shutdownExecutors();
     }
 
@@ -144,7 +155,13 @@ public final class Extract {
             state.useShapeForLightOcclusion(), state.isPathfindable(PathComputationType.LAND), state.isSolid(),
             state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), state.isSignalSource(),
             state.hasAnalogOutputSignal(), state.getPistonPushReaction().ordinal(),
-            state.instrument().ordinal());
+            state.instrument().ordinal(),
+            state.isValidSpawn(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, EntityTypes.ZOMBIE),
+            NaturalSpawner.isValidEmptySpawnBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO,
+                state, fluid, EntityTypes.ZOMBIE),
+            state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+
+
     }
 
     private static List<double[]> boxes(VoxelShape shape) {

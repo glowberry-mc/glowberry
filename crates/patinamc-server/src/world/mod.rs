@@ -565,17 +565,26 @@ impl World {
                     if let Ok(read) = &mut entities {
                         let chunk = self.chunks.get_mut(&pos).unwrap();
                         let spawned = storage::has_spawned(chunk);
-                        let mut entries = storage::proto_entities(chunk, &self.mobs);
+                        let (mut entries, counts) = storage::proto_entities(chunk, &self.mobs);
                         if !spawned {
                             entries.extend(self.generated_mobs(pos));
                         }
                         if !entries.is_empty() {
+                            let counted = counts.iter().any(|&count| count != 0);
                             if let Some(read) = read {
                                 read.entries.extend(entries);
+                                if counted {
+                                    let total =
+                                        read.raw_counts.get_or_insert_with(Default::default);
+                                    for (total, count) in total.iter_mut().zip(counts) {
+                                        *total += count;
+                                    }
+                                }
                             } else {
                                 *read = Some(Box::new(EntityRead {
                                     entries,
                                     extra: None,
+                                    raw_counts: counted.then(|| Box::new(counts)),
                                 }));
                             }
                         }
@@ -593,32 +602,85 @@ impl World {
     }
 
     fn generated_mobs(&self, pos: ChunkPos) -> Vec<crate::entity::saved::StoredEntity> {
-        let generator = &self.overworld.as_ref().expect("normal terrain").generator;
-        population::populate(
-            self.seed,
-            pos,
-            &self.chunks[&pos],
-            &self.mobs,
-            |[x, y, z]| {
-                let [x, y, z] = generator.biome_cell(x, y, z);
-                let y = y.clamp(MIN_Y >> 2, (MIN_Y + chunk::HEIGHT - 1) >> 2);
-                self.chunks
-                    .get(&ChunkPos {
-                        x: x >> 2,
-                        z: z >> 2,
-                    })
-                    .map_or_else(
-                        || generator.biome_at_quart(x, y, z),
-                        |chunk| {
-                            chunk.biome(
-                                (x & 3) as usize,
-                                (y - (MIN_Y >> 2)) as usize,
-                                (z & 3) as usize,
-                            )
-                        },
+        population::populate(self.seed, pos, &self.chunks[&pos], &self.mobs, |at| {
+            self.biome(at)
+        })
+    }
+
+    pub fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
+        let generator = self
+            .overworld
+            .as_ref()
+            .map(|overworld| &overworld.generator);
+        let [x, y, z] = generator.map_or([x >> 2, y >> 2, z >> 2], |generator| {
+            generator.biome_cell(x, y, z)
+        });
+        let y = y.clamp(MIN_Y >> 2, (MIN_Y + chunk::HEIGHT - 1) >> 2);
+        self.chunks
+            .get(&ChunkPos {
+                x: x >> 2,
+                z: z >> 2,
+            })
+            .map_or_else(
+                || generator.map_or(0, |generator| generator.biome_at_quart(x, y, z)),
+                |chunk| {
+                    chunk.biome(
+                        (x & 3) as usize,
+                        (y - (MIN_Y >> 2)) as usize,
+                        (z & 3) as usize,
                     )
-            },
-        )
+                },
+            )
+    }
+
+    pub fn spawn_override(
+        &self,
+        pos: BlockPos,
+        category: patinamc_data::spawns::Category,
+    ) -> Option<&'static patinamc_data::spawns::SpawnList> {
+        use patinamc_data::spawns::{SpawnBounds, structure_overrides};
+        use patinamc_structures::Bounds;
+
+        let chunk = self.loaded(ChunkPos::of_block(pos))?;
+        let references = storage::structure_references(chunk)?;
+        let point = [pos.x, pos.y, pos.z];
+        for entry in structure_overrides(category) {
+            let Some(roots) = references.long_array(entry.id) else {
+                continue;
+            };
+            for &root in roots {
+                let root = ChunkPos {
+                    x: root as i32,
+                    z: (root >> 32) as i32,
+                };
+                let Some(pieces) = self
+                    .loaded(root)
+                    .and_then(|chunk| storage::structure_start(chunk, entry.id))
+                    .and_then(|start| start.list("Children"))
+                else {
+                    continue;
+                };
+                let mut boxes = pieces
+                    .iter()
+                    .filter_map(|piece| Bounds::from_nbt(piece.as_compound()?));
+                let inside = match entry.bounds {
+                    SpawnBounds::Piece => boxes.any(|bounds| bounds.contains(point)),
+                    SpawnBounds::Full { padding } => {
+                        boxes.reduce(Bounds::joined).is_some_and(|bounds| {
+                            (0..3).all(|axis| {
+                                (bounds.min[axis].saturating_sub(padding)
+                                    ..=bounds.max[axis].saturating_add(padding))
+                                    .contains(&point[axis])
+                            })
+                        })
+                    }
+                };
+                if inside {
+                    return Some(&entry.list);
+                }
+            }
+        }
+        None
     }
 
     /// Asks for a player's file on the IO thread. It arrives through
@@ -733,16 +795,22 @@ impl World {
     }
 
     pub fn brightness(&self, pos: BlockPos) -> u8 {
-        self.chunks
-            .get(&ChunkPos::of_block(pos))
-            .map_or(15, |chunk| {
+        self.local_brightness(pos, 0)
+    }
+
+    pub fn local_brightness(&self, pos: BlockPos, sky_darken: u8) -> u8 {
+        self.chunks.get(&ChunkPos::of_block(pos)).map_or(
+            15_u8.saturating_sub(sky_darken),
+            |chunk| {
                 let x = (pos.x & 15) as usize;
                 let z = (pos.z & 15) as usize;
                 let light = chunk.light();
                 light
                     .level(Channel::Sky, x, pos.y, z)
+                    .saturating_sub(sky_darken)
                     .max(light.level(Channel::Block, x, pos.y, z))
-            })
+            },
+        )
     }
 
     /// Sets a block and queues its light, which settles on the next tick.
@@ -1179,6 +1247,58 @@ mod tests {
         run(&mut world);
         drop(world);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn structure_spawns_use_saved_piece_and_full_bounds() {
+        use patinamc_data::spawns::Category;
+        use patinamc_nbt::{Compound, Tag};
+
+        scratch_world("structure-spawns", |world| {
+            let origin = ChunkPos { x: 0, z: 0 };
+            let destination = ChunkPos { x: 1, z: 0 };
+            let inside = BlockPos::new(17, -60, 4);
+            let outside_piece = BlockPos::new(20, -60, 4);
+            let start = Compound::new().with(
+                "Children",
+                vec![Tag::compound(
+                    Compound::new().with("BB", Tag::int_array(vec![16, -61, 3, 18, -59, 5])),
+                )],
+            );
+            for (id, spawn, padded) in [
+                ("minecraft:trial_chambers", None, false),
+                ("minecraft:swamp_hut", Some("minecraft:witch"), false),
+                (
+                    "minecraft:pillager_outpost",
+                    Some("minecraft:pillager"),
+                    true,
+                ),
+            ] {
+                storage::set_structure_start(
+                    world.chunks.get_mut(&origin).unwrap(),
+                    id,
+                    start.clone(),
+                );
+                storage::set_structure_references(
+                    world.chunks.get_mut(&destination).unwrap(),
+                    id,
+                    &[(0, 0)],
+                );
+                let list = world.spawn_override(inside, Category::Monster).unwrap();
+                assert_eq!(list.entries.first().map(|entry| entry.entity.name()), spawn);
+                assert_eq!(
+                    world
+                        .spawn_override(outside_piece, Category::Monster)
+                        .is_some(),
+                    padded
+                );
+                storage::set_structure_references(
+                    world.chunks.get_mut(&destination).unwrap(),
+                    id,
+                    &[],
+                );
+            }
+        });
     }
 
     /// A new world lights its chunks before they can be sent, a placed torch

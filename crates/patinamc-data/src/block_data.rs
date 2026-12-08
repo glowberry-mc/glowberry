@@ -43,6 +43,24 @@ registry_id!(BlockEntityTypeId, "minecraft:block_entity_type");
 registry_id!(SoundEventId, "minecraft:sound_event");
 
 impl BlockState {
+    /// The usual ground-spawn rule for the feet and head blocks. Types can allow extra states.
+    pub fn allows_spawn_inside(self) -> bool {
+        let id = usize::from(self.0);
+        SPAWN_SPACE[id / 64] & (1 << (id % 64)) != 0
+    }
+
+    /// Whether a mob may stand on this block when it spawns. A bitset rather
+    /// than a state flag, since the flag word is full.
+    pub fn is_spawn_ground(self) -> bool {
+        let id = usize::from(self.0);
+        SPAWN_GROUND[id / 64] & (1 << (id % 64)) != 0
+    }
+
+    pub fn blocks_spawn_column(self) -> bool {
+        let id = usize::from(self.0);
+        SPAWN_COLUMN_BLOCKED[id / 64] & (1 << (id % 64)) != 0
+    }
+
     pub fn data(self) -> &'static BlockStateData {
         &STATES[usize::from(self.0)]
     }
