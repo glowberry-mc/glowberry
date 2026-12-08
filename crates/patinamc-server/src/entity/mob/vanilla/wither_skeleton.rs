@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::*;
 use crate::loot::farm_stack;
@@ -69,52 +69,19 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
 };
 
 /// What a spawning wither skeleton gets: a stone sword and an attack damage
-/// of 4, saved the way vanilla's attribute list is. Its follow range bonus,
-/// if it has one, moves into that list too.
+/// of 4, saved the way vanilla's attribute list is.
 pub fn arm(mob: &mut Mob) {
-    static DEFAULT: OnceLock<Arc<Compound>> = OnceLock::new();
-    let default = DEFAULT.get_or_init(|| {
-        Arc::new(
-            Compound::new()
-                .with(
-                    "equipment",
-                    Compound::new().with(
-                        "mainhand",
-                        Compound::new()
-                            .with("id", "minecraft:stone_sword")
-                            .with("count", 1_i32),
-                    ),
-                )
-                .with(
-                    "attributes",
-                    vec![Tag::compound(
-                        Compound::new()
-                            .with("id", "minecraft:attack_damage")
-                            .with("base", 4.0),
-                    )],
-                ),
-        )
-    });
-    let follow = mob
-        .follow_bonus
-        .is_finite()
-        .then(|| saved::follow_entry(mob.ty.follow_range, mob.follow_bonus));
-    if follow.is_some() {
-        mob.follow_bonus = f64::NAN;
-    }
     let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
-    extra.insert("equipment", default.get("equipment").unwrap().clone());
-    // Keep any attributes that are already saved, replacing only the damage.
-    let mut attributes: Vec<Tag> = extra
-        .list("attributes")
-        .map(<[Tag]>::to_vec)
-        .unwrap_or_default();
-    attributes.retain(|entry| {
-        entry.as_compound().and_then(|entry| entry.str("id")) != Some("minecraft:attack_damage")
-    });
-    attributes.extend(follow);
-    attributes.extend(default.list("attributes").unwrap().iter().cloned());
-    extra.insert("attributes", attributes);
+    extra.insert(
+        "equipment",
+        Compound::new().with(
+            "mainhand",
+            Compound::new()
+                .with("id", "minecraft:stone_sword")
+                .with("count", 1_i32),
+        ),
+    );
+    mob.set_attribute("minecraft:attack_damage", 4.0);
 }
 
 /// Coal (as often nothing as a lump), bones, and rarely its skull when a

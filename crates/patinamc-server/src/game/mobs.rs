@@ -7,6 +7,7 @@ use patinamc_data::enchantments::ValueKind;
 pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
 mod blaze;
+mod cube;
 mod ranged;
 
 use bytes::Bytes;

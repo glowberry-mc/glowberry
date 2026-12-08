@@ -158,7 +158,9 @@ impl Game {
         if update {
             target = target.filter(|&index| {
                 let player = &self.players[index];
-                if distance_squared(mob.pos, player.position) > range * range {
+                if distance_squared(mob.pos, player.position) > range * range
+                    || !within_height(mob, player)
+                {
                     return false;
                 }
                 let visible = can_see(mob, player);
@@ -176,7 +178,7 @@ impl Game {
                     .players
                     .iter()
                     .enumerate()
-                    .filter(|(_, player)| valid(player))
+                    .filter(|(_, player)| valid(player) && within_height(mob, player))
                     .filter_map(|(index, player)| {
                         let mut visible_range = range;
                         if player.effects.level("minecraft:invisibility") > 0 {
@@ -249,9 +251,16 @@ impl Game {
                     })
                 });
         }
-        if mob.ty.hooks.attack == Some(AttackGoal::Fireballs) {
-            mob.goals.set_hostile(state);
-            return self.fireball_goal(slot, target);
+        match mob.ty.hooks.attack {
+            Some(AttackGoal::Fireballs) => {
+                mob.goals.set_hostile(state);
+                return self.fireball_goal(slot, target);
+            }
+            Some(AttackGoal::Hop) => {
+                mob.goals.set_hostile(state);
+                return self.hop_goal(slot, target);
+            }
+            None => {}
         }
         let Some(index) = target else {
             mob.goals.set_hostile(state);
@@ -333,11 +342,16 @@ impl Game {
     }
 }
 
+/// Cubes only go after players within four blocks of their own height.
+fn within_height(mob: &Mob, player: &Player) -> bool {
+    mob.ty.hooks.attack != Some(AttackGoal::Hop) || (player.position[1] - mob.pos[1]).abs() <= 4.0
+}
+
 pub(super) fn attackable(player: &Player) -> bool {
     matches!(player.game_mode, GameMode::Survival | GameMode::Adventure) && !player.vitals.is_dead()
 }
 
-fn melee_reach(mob: Aabb, player: Aabb, reach: f64) -> bool {
+pub(super) fn melee_reach(mob: Aabb, player: Aabb, reach: f64) -> bool {
     (0..3).all(|axis| {
         let expansion = if axis == 1 { 0.0 } else { reach };
         mob.min[axis] - expansion < player.max[axis] && mob.max[axis] + expansion > player.min[axis]

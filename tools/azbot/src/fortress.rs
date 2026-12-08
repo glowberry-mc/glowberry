@@ -2,7 +2,7 @@ use azalea::{
     ecs::query::With,
     entity::{
         ActiveEffects,
-        metadata::{Blaze, SmallFireball, WitherSkeleton},
+        metadata::{AbstractCubeMobSize, Blaze, MagmaCube, SmallFireball, WitherSkeleton},
     },
     prelude::*,
     registry::builtin::MobEffect,
@@ -34,7 +34,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     // Newly joined players have brief damage protection.
     bot.wait_ticks(65).await;
     blaze(bot).await?;
-    wither_skeleton(bot).await
+    wither_skeleton(bot).await?;
+    magma_cube(bot).await
 }
 
 /// A blaze charges, shoots small fireballs that hurt, and drops a rod or XP.
@@ -209,4 +210,86 @@ async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
         bot.wait_ticks(1).await;
     }
     eyre::bail!("killed the wither skeleton but collected no experience")
+}
+
+/// A size 2 magma cube hops about, bites when it touches the player, and
+/// bursts into 2 to 4 size 1 cubes when it dies.
+async fn magma_cube(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("effect clear @s");
+    bot.write_command_packet("effect give @s instant_health 1 3");
+    bot.write_command_packet("summon magma_cube ~ ~ ~5 {Size:1}");
+    let mut cube = None;
+    for _ in 0..60 {
+        cube = bot.nearest_entity_by::<(), With<MagmaCube>>(|_| true)?;
+        if cube.is_some() {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    let cube = cube.ok_or_else(|| eyre::eyre!("summoned magma cube was never tracked"))?;
+    eyre::ensure!(
+        cube.component::<AbstractCubeMobSize>()?.0 == 2,
+        "magma cube with Size:1 isn't size 2"
+    );
+    let id = cube.minecraft_id()?;
+    let health = bot.health()?;
+    let (mut low, mut high) = (f64::MAX, f64::MIN);
+    let mut bitten = false;
+    for _ in 0..400 {
+        let y = cube.position()?.y;
+        (low, high) = (low.min(y), high.max(y));
+        if bot.health()? < health {
+            bitten = true;
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::ensure!(high - low > 0.5, "magma cube never jumped ({low}..{high})");
+    eyre::ensure!(bitten, "magma cube never bit the player");
+    println!(
+        "[{}] magma cube hopped by {:.2} blocks and bit the player, health {health} -> {}",
+        bot.username(),
+        high - low,
+        bot.health()?
+    );
+
+    bot.write_command_packet("effect give @s instant_health 1 3");
+    for _ in 0..40 {
+        let Some(cube) = bot.entity_by_minecraft_id(id)? else {
+            break;
+        };
+        if cube.health().is_ok_and(|health| health <= 0.0) {
+            break;
+        }
+        let at = cube.position()?;
+        bot.write_command_packet(&format!("tp @s {:.2} {:.2} {:.2}", at.x + 1.2, at.y, at.z));
+        bot.wait_ticks(2).await;
+        cube.look_at()?;
+        cube.attack();
+        bot.wait_ticks(12).await;
+    }
+    let mut pieces = 0;
+    for _ in 0..80 {
+        pieces = 0;
+        for piece in bot.nearest_entities_by::<(), With<MagmaCube>>(|_| true)? {
+            if piece.component::<AbstractCubeMobSize>()?.0 == 1
+                && piece.health().is_ok_and(|health| health > 0.0)
+            {
+                pieces += 1;
+            }
+        }
+        if pieces > 0 {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::ensure!(
+        (2..=4).contains(&pieces),
+        "dead magma cube left {pieces} pieces"
+    );
+    println!(
+        "[{}] the dead cube split into {pieces} smaller ones",
+        bot.username()
+    );
+    Ok(())
 }

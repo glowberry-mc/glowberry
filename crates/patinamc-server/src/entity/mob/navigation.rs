@@ -404,6 +404,14 @@ impl Mob {
                     self.path = None;
                     return None;
                 }
+                Pursuit::Hop { yaw, speed } => {
+                    self.reset_navigation();
+                    let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+                    return Some(Step {
+                        point: [self.pos[0] - sin, self.pos[1], self.pos[2] + cos],
+                        speed,
+                    });
+                }
                 Pursuit::Direct => {
                     self.reset_navigation();
                     return Some(Step {

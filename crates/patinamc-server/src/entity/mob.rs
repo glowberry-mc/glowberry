@@ -246,13 +246,27 @@ pub struct MobHooks {
     pub hit_effect: Option<(&'static str, i32)>,
     /// Effects it can't be given.
     pub immune_effects: &'static [&'static str],
+    /// Multiplies its dimensions, as a cube's size does.
+    pub scale: Option<fn(&Mob) -> f32>,
+    /// What it leaves behind when it dies, as smaller mobs of its own type.
+    pub split: Option<Split>,
 }
 
-/// Attack goals that need the game thread: they fire projectiles.
+/// How many mobs a death makes, and how each of them is set up. `child` is
+/// given the parent, the new mob (already at the parent's position) and its
+/// index.
+pub struct Split {
+    pub count: fn(&Mob, &mut Rng) -> u8,
+    pub child: fn(&Mob, &mut Mob, u8, &mut Rng),
+}
+
+/// Attack goals that need the game thread: they fire projectiles or jump.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AttackGoal {
     /// Charge up, then three small fireballs, as a blaze does.
     Fireballs,
+    /// Hop towards the target a jump at a time, as a cube does.
+    Hop,
 }
 
 impl MobHooks {
@@ -281,6 +295,8 @@ impl MobHooks {
         experience: None,
         hit_effect: None,
         immune_effects: &[],
+        scale: None,
+        split: None,
     };
 }
 
@@ -542,6 +558,12 @@ pub enum Pursuit {
     },
     /// Walk straight at the target, with no route search.
     Direct,
+    /// Push along a heading at a speed, as a hopping cube does. No speed
+    /// holds it still while it waits to jump.
+    Hop {
+        yaw: f32,
+        speed: f64,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -702,7 +724,7 @@ impl Mob {
 
     pub fn dimensions(&self) -> [f64; 3] {
         let ty = self.ty;
-        if self.age >= 0 {
+        let base = if self.age >= 0 {
             [ty.width, ty.height, ty.eye_height]
         } else if let Some(baby) = ty.hooks.baby_dimensions {
             baby
@@ -716,6 +738,10 @@ impl Mob {
             baby.dimensions
         } else {
             [ty.width * 0.5, ty.height * 0.5, ty.eye_height * 0.5]
+        };
+        match ty.hooks.scale {
+            Some(scale) => base.map(|axis| f64::from(axis as f32 * scale(self))),
+            None => base,
         }
     }
 
@@ -1156,11 +1182,11 @@ pub(crate) fn block_at([x, y, z]: [f64; 3]) -> BlockPos {
     BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32)
 }
 
-fn heading(x: f64, z: f64) -> f32 {
+pub(crate) fn heading(x: f64, z: f64) -> f32 {
     (-x).atan2(z).to_degrees() as f32
 }
 
-fn approach_angle(from: f32, to: f32, limit: f32) -> f32 {
+pub(crate) fn approach_angle(from: f32, to: f32, limit: f32) -> f32 {
     let delta = (to - from + 180.0).rem_euclid(360.0) - 180.0;
     (from + delta.clamp(-limit, limit) + 180.0).rem_euclid(360.0) - 180.0
 }

@@ -16,6 +16,7 @@ use crate::{
     entity::{
         ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, ORBS, Slot, TNT,
         item::{DroppedItem, SyncState, THROWN_DELAY},
+        mob::Mob,
     },
     world::chunk::ChunkPos,
 };
@@ -193,8 +194,33 @@ impl Game {
     }
 
     pub(super) fn sweep_entities(&mut self) {
+        // A mob that was killed leaves its pieces as its body is removed.
+        let mut pieces = Vec::new();
+        for index in 0..self.entities.len() {
+            let slot = self.entities.at(index);
+            if !Entities::is_mob(slot) {
+                continue;
+            }
+            let mob = self.entities.mob(slot);
+            if mob.health <= 0.0
+                && mob.death_ticks >= 20
+                && let Some(split) = &mob.ty.hooks.split
+                && let Some(ty) = self.world.mob_registry().get(mob.type_id)
+            {
+                for index in 0..(split.count)(mob, &mut self.rng) {
+                    let mut piece = Mob::new(ty, Uuid::new_v4().as_u128(), mob.pos);
+                    (split.child)(mob, &mut piece, index, &mut self.rng);
+                    pieces.push(piece);
+                }
+            }
+        }
         let gone = self.entities.sweep();
         self.untrack_entities(&gone);
+        for mut piece in pieces {
+            piece.id = self.next_entity_id;
+            self.next_entity_id += 1;
+            self.entities.add_mob(piece, self.world.mob_registry());
+        }
     }
 
     pub(super) fn untrack_entities(&mut self, gone: &[i32]) {

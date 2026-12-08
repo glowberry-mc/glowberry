@@ -172,6 +172,41 @@ impl Mob {
     }
 }
 
+impl Mob {
+    /// Saves a new base for an attribute, keeping its modifiers. A follow
+    /// range bonus held in the mob moves into the same list first, because
+    /// a saved list replaces the one written from the bonus.
+    pub fn set_attribute(&mut self, name: &str, base: f64) {
+        use patinamc_nbt::{Compound, Tag};
+        let follow = self
+            .follow_bonus
+            .is_finite()
+            .then(|| crate::entity::saved::follow_entry(self.ty.follow_range, self.follow_bonus));
+        if follow.is_some() {
+            self.follow_bonus = f64::NAN;
+        }
+        let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
+        let mut list: Vec<Tag> = extra
+            .list("attributes")
+            .map(<[Tag]>::to_vec)
+            .unwrap_or_default();
+        list.extend(follow);
+        match list
+            .iter_mut()
+            .filter_map(Tag::as_compound_mut)
+            .find(|entry| entry.str("id") == Some(name))
+        {
+            Some(entry) => {
+                entry.insert("base", base);
+            }
+            None => list.push(Tag::compound(
+                Compound::new().with("id", name).with("base", base),
+            )),
+        }
+        extra.insert("attributes", list);
+    }
+}
+
 const EQUIPMENT: [&str; 8] = [
     "mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle",
 ];

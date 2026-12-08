@@ -20,6 +20,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(nether::BRUTE, &nether::BRUTE_TYPE);
     registry.register(crate::entity::mob::villager::NAME, &villager::VILLAGER);
     registry.register("minecraft:blaze", &blaze::BLAZE);
+    registry.register("minecraft:magma_cube", &magma_cube::MAGMA_CUBE);
     registry.register(
         "minecraft:wither_skeleton",
         &wither_skeleton::WITHER_SKELETON,
@@ -39,10 +40,11 @@ macro_rules! sounds {
 
 pub(crate) mod blaze;
 mod creeper;
+pub(crate) mod magma_cube;
 pub(crate) mod nether;
 mod skeleton;
 mod villager;
-mod wither_skeleton;
+pub(crate) mod wither_skeleton;
 mod zombie;
 
 static PIG: MobType = MobType {
