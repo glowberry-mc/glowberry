@@ -96,7 +96,7 @@ pub(super) fn generate(
     fs::write(out_dir.join("enchantments.rs"), out).unwrap();
 }
 
-fn ordered_tag(dir: &Path, id: &str, out: &mut Vec<String>) {
+pub(super) fn ordered_tag(dir: &Path, id: &str, out: &mut Vec<String>) {
     let json =
         super::read_json(&dir.join(format!("{}.json", id.strip_prefix("minecraft:").unwrap())));
     for value in json["values"].as_array().unwrap() {

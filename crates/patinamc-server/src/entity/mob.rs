@@ -629,6 +629,11 @@ impl Mob {
     }
 
     /// The type's own state, if it keeps a `T`.
+    /// Puts off its next ambient sound, as speaking does in vanilla.
+    pub fn hush(&mut self) {
+        self.sound_ticks = self.sound_ticks.max(80);
+    }
+
     pub fn data<T: Any>(&self) -> Option<&T> {
         let data: &dyn Any = self.data.as_deref()?;
         data.downcast_ref()

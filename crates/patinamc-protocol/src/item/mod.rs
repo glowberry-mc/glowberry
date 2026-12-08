@@ -372,6 +372,17 @@ impl ComponentPatch {
         Self::try_encode(patch, out, codec).expect("validated item component patch");
     }
 
+    /// Writes the added components as an exact match list, the form a
+    /// merchant's item cost takes on the wire.
+    pub fn encode_exact(patch: Option<&Self>, out: &mut impl BufMut) {
+        let added = patch.map_or(&[][..], |patch| &patch.added);
+        out.put_varint(added.len() as i32);
+        for (kind, value) in added {
+            kind.write(out);
+            value.write(out).expect("validated item component patch");
+        }
+    }
+
     fn try_encode(
         patch: Option<&Self>,
         out: &mut impl BufMut,

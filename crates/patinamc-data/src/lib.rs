@@ -10,6 +10,7 @@ pub mod recipes;
 pub mod spawns;
 #[cfg(test)]
 mod tests;
+pub mod villagers;
 
 pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, EntityTypeId, EquipmentSlot,

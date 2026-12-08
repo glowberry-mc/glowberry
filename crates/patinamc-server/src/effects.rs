@@ -24,6 +24,13 @@ impl EffectId {
         Self::registry().entries[usize::from(self.0)]
     }
 
+    pub fn instant(self) -> bool {
+        matches!(
+            self.name(),
+            "minecraft:instant_health" | "minecraft:instant_damage" | "minecraft:saturation"
+        )
+    }
+
     pub fn registry() -> &'static StaticRegistry {
         StaticRegistry::get("minecraft:mob_effect").expect("vanilla effect registry")
     }
@@ -216,10 +223,7 @@ impl Effect {
     }
 
     pub fn instant(&self) -> bool {
-        matches!(
-            self.id.name(),
-            "minecraft:instant_health" | "minecraft:instant_damage" | "minecraft:saturation"
-        )
+        self.id.instant()
     }
 }
 

@@ -190,6 +190,7 @@ impl Game {
         if self.tick_zombification(slot) {
             return;
         }
+        self.tick_villager(slot);
         let mob = self.entities.mob(slot);
         if let Some(hostile) = &mob.ty.hostile {
             if mob.health > 0.0
@@ -699,7 +700,9 @@ impl Game {
         let Some(slot) = self.reachable_mob(index, id, 6.0) else {
             return;
         };
-        if self.offer_piglin_ingot(slot, index, hand) {
+        if self.offer_piglin_ingot(slot, index, hand)
+            || self.use_villager(index, slot, hand == Hand::Main)
+        {
             return;
         }
         let player = &self.players[index];
@@ -1061,7 +1064,7 @@ fn find_target(mob: &Mob, players: &[Player]) -> Option<Target> {
         .map(|(target, _)| target)
 }
 
-fn distance_to_box(point: [f64; 3], bounds: Aabb) -> f64 {
+pub(super) fn distance_to_box(point: [f64; 3], bounds: Aabb) -> f64 {
     (0..3)
         .map(|i| (point[i] - point[i].clamp(bounds.min[i], bounds.max[i])).powi(2))
         .sum()

@@ -49,6 +49,8 @@ pub enum Serverbound {
     },
     ContainerClose(i32),
     RenameItem(String),
+    /// The player picked a trade in a merchant menu.
+    SelectTrade(i32),
     /// The client changed its selected hotbar slot.
     SetCarriedItem(i16),
     PlayerAction(PlayerAction),
@@ -152,6 +154,7 @@ impl Serverbound {
                 button: r.varint()?,
             },
             serverbound::RENAME_ITEM => Self::RenameItem(r.string(32767)?.to_owned()),
+            serverbound::SELECT_TRADE => Self::SelectTrade(r.varint()?),
             serverbound::CONTAINER_CLICK => Self::ContainerClick(ContainerClick::read(&mut r)?),
             serverbound::CONTAINER_CLOSE => Self::ContainerClose(ContainerClose::read(&mut r)?.0),
             serverbound::SET_CARRIED_ITEM => Self::SetCarriedItem(r.u16()? as i16),

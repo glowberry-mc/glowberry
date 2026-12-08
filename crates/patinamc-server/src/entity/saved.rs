@@ -1109,7 +1109,6 @@ mod villager_tests {
             .with("sell", stack("minecraft:emerald", 1))
             .with("uses", 3)
             .with("maxUses", 16)
-            .with("rewardExp", true)
             .with("specialPrice", -2)
             .with("demand", 5)
             .with("priceMultiplier", 0.05_f32)

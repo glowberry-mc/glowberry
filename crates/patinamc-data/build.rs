@@ -28,6 +28,8 @@ mod recipe_book;
 mod recipes;
 #[path = "build/spawns.rs"]
 mod spawns;
+#[path = "build/villagers.rs"]
+mod villagers;
 
 
 fn main() {
@@ -90,6 +92,12 @@ fn main() {
     );
     properties::generate(&out_dir, &blocks, &static_registries);
     loot::generate(&out_dir, &data_root, &static_registries);
+    villagers::generate(
+        &out_dir,
+        &data_root,
+        &static_registries,
+        &ids["minecraft:enchantment"],
+    );
     recipes::generate(
         &out_dir,
         &data_root,

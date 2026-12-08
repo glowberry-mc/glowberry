@@ -30,6 +30,7 @@
 //! book; `--recipe-dump <file> <recipe folder>` writes the whole book for
 //! diffing.
 //! With `--spawning` it checks natural zombies at night and their absence on peaceful.
+//! With `--villager` it trades with a farmer and checks a baby villager refuses.
 use std::{
     collections::HashSet,
     sync::{
@@ -52,6 +53,7 @@ mod redstone;
 mod skeleton;
 mod spawning;
 mod suffocate;
+mod villager;
 mod zombie;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -103,6 +105,7 @@ async fn main() -> AppExit {
                     .map(|(file, folder)| format!("{file}\n{folder}"));
             }
             "--spawning" => state.spawning = true,
+            "--villager" => state.villager = true,
             "--stay" => state.stay = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
@@ -146,6 +149,8 @@ pub struct State {
     recipe_dump: Option<String>,
     book: recipe::Book,
     spawning: bool,
+    villager: bool,
+    villager_wire: villager::Wire,
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -214,6 +219,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.spawning {
         return spawning::handle(bot, event).await;
+    }
+    if state.villager {
+        return villager::handle(bot, event, state.villager_wire).await;
     }
     if state.zombie {
         return zombie::handle(bot, event).await;

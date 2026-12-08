@@ -18,6 +18,23 @@ pub(super) struct Offer {
     pub clue: Option<Enchantment>,
 }
 
+/// The randomness enchantment selection draws on: the table's own seeded
+/// Java random, or the server's for anything not tied to a seed.
+pub(crate) trait EnchantRandom {
+    fn below(&mut self, bound: u32) -> u32;
+    fn fraction(&mut self) -> f32;
+}
+
+impl EnchantRandom for crate::rng::Rng {
+    fn below(&mut self, bound: u32) -> u32 {
+        crate::rng::Rng::below(self, bound)
+    }
+
+    fn fraction(&mut self) -> f32 {
+        self.next_f32()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct JavaRandom(u64);
 
@@ -33,7 +50,9 @@ impl JavaRandom {
         self.0 = (self.0.wrapping_mul(Self::MULTIPLIER) + 11) & Self::MASK;
         (self.0 >> (48 - count)) as u32
     }
+}
 
+impl EnchantRandom for JavaRandom {
     fn below(&mut self, bound: u32) -> u32 {
         if bound.is_power_of_two() {
             return ((u64::from(self.bits(31)) * u64::from(bound)) >> 31) as u32;
@@ -104,7 +123,7 @@ pub(super) fn offers(seed: i32, shelves: u32, stack: &ItemStack) -> [Offer; 3] {
         .filter(|(_, offer)| offer.cost > 0)
     {
         rng = JavaRandom::new(seed.wrapping_add(row as i32));
-        let options = selection(&mut rng, stack, offer.cost);
+        let options = table_selection(&mut rng, stack, offer.cost);
         if !options.is_empty() {
             offer.clue = Some(options[rng.below(options.len() as u32) as usize]);
         }
@@ -114,7 +133,7 @@ pub(super) fn offers(seed: i32, shelves: u32, stack: &ItemStack) -> [Offer; 3] {
 
 pub(super) fn apply(seed: i32, row: usize, cost: i32, stack: &ItemStack) -> Option<ItemStack> {
     let mut rng = JavaRandom::new(seed.wrapping_add(row as i32));
-    let chosen = selection(&mut rng, stack, cost);
+    let chosen = table_selection(&mut rng, stack, cost);
     if chosen.is_empty() {
         return None;
     }
@@ -131,7 +150,53 @@ pub(super) fn apply(seed: i32, row: usize, cost: i32, stack: &ItemStack) -> Opti
     Some(enchantments::with_list(&output, book, &chosen))
 }
 
-fn selection(rng: &mut JavaRandom, stack: &ItemStack, cost: i32) -> SmallVec<[Enchantment; 4]> {
+/// The table's pick, which drops one enchantment at random from a book's.
+fn table_selection(
+    rng: &mut JavaRandom,
+    stack: &ItemStack,
+    cost: i32,
+) -> SmallVec<[Enchantment; 4]> {
+    let mut chosen = selection(rng, stack, cost, TABLE_ORDER);
+    if stack.item().name() == "minecraft:book" && chosen.len() > 1 {
+        let index = rng.below(chosen.len() as u32) as usize;
+        chosen.remove(index);
+    }
+    chosen
+}
+
+/// Enchants `stack` as if at `cost` levels from `options`, turning a book
+/// into an enchanted book. Gives the stack back unchanged when nothing fits.
+pub(crate) fn enchant_with_levels(
+    rng: &mut impl EnchantRandom,
+    stack: &ItemStack,
+    cost: i32,
+    options: &[u32],
+) -> ItemStack {
+    let chosen = selection(rng, stack, cost, options);
+    let book = stack.item().name() == "minecraft:book";
+    let output = if book {
+        ItemStack::new(
+            ItemId::from_name("minecraft:enchanted_book").expect("enchanted book"),
+            stack.count(),
+            stack.patch().cloned(),
+        )
+    } else {
+        stack.clone()
+    };
+    if chosen.is_empty() {
+        return stack.clone();
+    }
+    let stored = output.item().name() == "minecraft:enchanted_book";
+    enchantments::with_list(&output, stored, &chosen)
+}
+
+/// Picks enchantments for `cost` levels from `options`, in their order.
+fn selection(
+    rng: &mut impl EnchantRandom,
+    stack: &ItemStack,
+    cost: i32,
+    options: &[u32],
+) -> SmallVec<[Enchantment; 4]> {
     let mut chosen = SmallVec::new();
     let enchantability = enchantments::enchantability(stack);
     if enchantability <= 0 {
@@ -145,8 +210,10 @@ fn selection(rng: &mut JavaRandom, stack: &ItemStack, cost: i32) -> SmallVec<[En
         .floor()
         .max(1.0) as i32;
     let mut candidates = SmallVec::<[(Enchantment, u16); 32]>::new();
-    for &id in TABLE_ORDER {
-        let entry = definition(id as i32).expect("table enchantment");
+    for &id in options {
+        let Some(entry) = definition(id as i32) else {
+            continue;
+        };
         if !book && !entry.primary.contains_item(stack.item()) {
             continue;
         }
@@ -192,10 +259,6 @@ fn selection(rng: &mut JavaRandom, stack: &ItemStack, cost: i32) -> SmallVec<[En
             .map(|&(_, weight)| u32::from(weight))
             .sum();
         power /= 2;
-    }
-    if book && chosen.len() > 1 {
-        let index = rng.below(chosen.len() as u32) as usize;
-        chosen.remove(index);
     }
     chosen
 }

@@ -11,6 +11,8 @@ use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::Mob;
 
+mod trades;
+
 pub const NAME: &str = "minecraft:villager";
 
 /// Experience needed to reach each level from 2 to 5.
@@ -33,8 +35,6 @@ pub struct Villager {
     pub restocks_today: i32,
     pub last_restock: i64,
     pub last_gossip_decay: i64,
-    /// The last time it gossiped, which vanilla doesn't save.
-    pub last_gossip: i64,
     /// The day the last restock check fell on, which vanilla doesn't save.
     pub last_restock_day: i64,
     /// `None` until a trader first needs them, as in vanilla.
@@ -43,8 +43,11 @@ pub struct Villager {
     pub memories: Memories,
     /// The network id of the player trading with it.
     pub customer: Option<i32>,
-    /// Set when a trade ends, so the next tick can tell the village.
+    /// Set when a trade is made, so the next tick can tell the village.
     pub traded_with: Option<u128>,
+    /// The game tick it last traded or answered, as vanilla keeps it from
+    /// answering again within a second.
+    pub answered: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -382,6 +385,19 @@ impl Villager {
         });
     }
 
+    /// Forgets a day's gossip once a whole day has passed since it last did.
+    pub fn age_gossip(&mut self, game_time: i64) {
+        if self.last_gossip_decay == 0 {
+            self.last_gossip_decay = game_time;
+        } else if game_time >= self.last_gossip_decay + 24_000 {
+            self.decay_gossip();
+            self.last_gossip_decay = game_time;
+        }
+    }
+
+
+
+
     /// Recomputes each offer's special price for `customer` from gossip and
     /// the Hero of the Village level, if any.
     pub fn price_for(&mut self, customer: u128, hero: Option<u8>) {
@@ -559,6 +575,11 @@ fn read_offers(value: &Tag) -> Option<Vec<Offer>> {
                 let stack = ItemStack::from_nbt(cost).ok()?;
                 (cost.int("count").is_some() && !stack.is_empty()).then_some(stack)
             };
+            // Vanilla leaves out fields at their defaults.
+            let int = |key, default| match entry.get(key) {
+                None => Some(default),
+                Some(_) => entry.int(key),
+            };
             let offer = Offer {
                 buy: cost("buy")?,
                 buy_b: match entry.get("buyB") {
@@ -566,13 +587,19 @@ fn read_offers(value: &Tag) -> Option<Vec<Offer>> {
                     None => ItemStack::EMPTY,
                 },
                 sell: ItemStack::from_nbt(entry.compound("sell")?).ok()?,
-                uses: entry.int("uses")?,
-                max_uses: entry.int("maxUses")?,
-                reward_exp: entry.bool("rewardExp")?,
-                special_price: entry.int("specialPrice")?,
-                demand: entry.int("demand")?,
-                price_multiplier: entry.float("priceMultiplier")?,
-                xp: entry.int("xp")?,
+                uses: int("uses", 0)?,
+                max_uses: int("maxUses", 4)?,
+                reward_exp: match entry.get("rewardExp") {
+                    None => true,
+                    Some(_) => entry.bool("rewardExp")?,
+                },
+                special_price: int("specialPrice", 0)?,
+                demand: int("demand", 0)?,
+                price_multiplier: match entry.get("priceMultiplier") {
+                    None => 0.0,
+                    Some(_) => entry.float("priceMultiplier")?,
+                },
+                xp: int("xp", 1)?,
             };
             // Anything else stays with the villager's unread NBT.
             (write_offer(&offer) == *entry).then_some(offer)
@@ -586,14 +613,32 @@ fn write_offer(offer: &Offer) -> Compound {
     if !offer.buy_b.is_empty() {
         nbt.insert("buyB", stack(&offer.buy_b));
     }
-    nbt.with("sell", stack(&offer.sell))
-        .with("uses", offer.uses)
-        .with("maxUses", offer.max_uses)
-        .with("rewardExp", offer.reward_exp)
-        .with("specialPrice", offer.special_price)
-        .with("demand", offer.demand)
-        .with("priceMultiplier", offer.price_multiplier)
-        .with("xp", offer.xp)
+    nbt.insert("sell", stack(&offer.sell));
+    // Vanilla writes a field only when it differs from its default, in
+    // this order.
+    let fields: [(&str, Tag, bool); 7] = [
+        ("uses", Tag::Int(offer.uses), offer.uses != 0),
+        ("maxUses", Tag::Int(offer.max_uses), offer.max_uses != 4),
+        ("rewardExp", Tag::Byte(0), !offer.reward_exp),
+        (
+            "specialPrice",
+            Tag::Int(offer.special_price),
+            offer.special_price != 0,
+        ),
+        ("demand", Tag::Int(offer.demand), offer.demand != 0),
+        (
+            "priceMultiplier",
+            Tag::Float(offer.price_multiplier),
+            offer.price_multiplier != 0.0,
+        ),
+        ("xp", Tag::Int(offer.xp), offer.xp != 1),
+    ];
+    for (key, value, written) in fields {
+        if written {
+            nbt.insert(key, value);
+        }
+    }
+    nbt
 }
 
 /// The villager type vanilla gives a biome, plains where it names none.

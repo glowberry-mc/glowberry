@@ -167,6 +167,66 @@ impl Clientbound for OpenScreen<'_> {
     }
 }
 
+/// One trade in `merchant_offers`. Costs are the base prices: the client
+/// applies demand and the special price itself.
+pub struct MerchantOffer<'a> {
+    pub buy: &'a ItemStack,
+    /// Empty when the trade has no second cost.
+    pub buy_b: &'a ItemStack,
+    pub sell: &'a ItemStack,
+    pub out_of_stock: bool,
+    pub uses: i32,
+    pub max_uses: i32,
+    pub xp: i32,
+    pub special_price: i32,
+    pub price_multiplier: f32,
+    pub demand: i32,
+}
+
+/// `merchant_offers`: the trades shown in an open merchant menu.
+pub struct MerchantOffers<'a> {
+    pub container_id: i32,
+    pub offers: &'a [MerchantOffer<'a>],
+    pub level: i32,
+    pub xp: i32,
+    pub show_progress: bool,
+    pub can_restock: bool,
+}
+
+fn write_cost(stack: &ItemStack, out: &mut BytesMut) {
+    out.put_varint(i32::from(stack.item().0));
+    out.put_varint(stack.count());
+    crate::item::ComponentPatch::encode_exact(stack.patch().map(|patch| &**patch), out);
+}
+
+impl Clientbound for MerchantOffers<'_> {
+    const ID: i32 = clientbound::MERCHANT_OFFERS;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.container_id);
+        out.put_varint(self.offers.len() as i32);
+        for offer in self.offers {
+            write_cost(offer.buy, out);
+            offer.sell.encode_optional(out, StackCodec::Trusted);
+            out.put_u8(u8::from(!offer.buy_b.is_empty()));
+            if !offer.buy_b.is_empty() {
+                write_cost(offer.buy_b, out);
+            }
+            out.put_u8(u8::from(offer.out_of_stock));
+            out.put_i32(offer.uses);
+            out.put_i32(offer.max_uses);
+            out.put_i32(offer.xp);
+            out.put_i32(offer.special_price);
+            out.put_f32(offer.price_multiplier);
+            out.put_i32(offer.demand);
+        }
+        out.put_varint(self.level);
+        out.put_varint(self.xp);
+        out.put_u8(u8::from(self.show_progress));
+        out.put_u8(u8::from(self.can_restock));
+    }
+}
+
 /// `container_set_data`: updates one numeric property of an open container
 /// (such as furnace burn time or enchanting levels).
 #[derive(Clone, Copy, Debug)]

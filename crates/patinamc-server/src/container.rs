@@ -40,11 +40,13 @@ const PLAYER_SLOTS: usize = 36;
 const FURNACE_MAIN: Range<usize> = furnace::SLOTS..30;
 const FURNACE_HOTBAR: Range<usize> = 30..39;
 
-mod enchanting;
+pub(crate) mod enchanting;
 mod furnace_slots;
+mod merchant;
 mod repair;
 mod workstation;
 use furnace_slots::FurnaceView;
+pub use merchant::{Merchant, Progress};
 use workstation::Workstation;
 pub use workstation::{StationKind, Used as WorkstationUse};
 
@@ -93,6 +95,7 @@ impl BlockEntityStore for World {
 /// What kind of container a player currently has open.
 pub enum ContainerKind {
     Workstation(Box<Workstation>),
+    Merchant(Box<Merchant>),
     Furnace {
         pos: BlockPos,
         kind: FurnaceKind,
@@ -277,6 +280,13 @@ impl OpenContainer {
                 self.sync
                     .send_all(&station.view(inventory), &self.carried, send);
             }
+            ContainerKind::Merchant(merchant) => {
+                let view = merchant::ReadView {
+                    merchant,
+                    inventory,
+                };
+                self.sync.send_all(&view, &self.carried, send);
+            }
             ContainerKind::Furnace {
                 pos, properties, ..
             } => {
@@ -333,6 +343,13 @@ impl OpenContainer {
             ContainerKind::Workstation(station) => {
                 self.sync
                     .send_changes(&station.view(inventory), &self.carried, send);
+            }
+            ContainerKind::Merchant(merchant) => {
+                let view = merchant::ReadView {
+                    merchant,
+                    inventory,
+                };
+                self.sync.send_changes(&view, &self.carried, send);
             }
             ContainerKind::Furnace {
                 pos, properties, ..
@@ -395,6 +412,16 @@ impl OpenContainer {
                     None,
                 )
             }
+            ContainerKind::Merchant(merchant) => {
+                let mut view = merchant::View {
+                    merchant,
+                    inventory,
+                };
+                (
+                    self.sync.click(&mut view, &mut self.carried, click, send),
+                    None,
+                )
+            }
             ContainerKind::Furnace { pos, kind, .. } => {
                 let Some(furnace) = store
                     .furnace_mut(*pos)
@@ -448,7 +475,9 @@ impl OpenContainer {
                 FurnaceKind::BlastFurnace => BookMenu::BlastFurnace,
                 FurnaceKind::Smoker => BookMenu::Smoker,
             },
-            ContainerKind::Storage { .. } | ContainerKind::Workstation(_) => BookMenu::None,
+            ContainerKind::Storage { .. }
+            | ContainerKind::Workstation(_)
+            | ContainerKind::Merchant(_) => BookMenu::None,
         }
     }
 
@@ -502,7 +531,9 @@ impl OpenContainer {
                 }
                 placed
             }
-            ContainerKind::Storage { .. } | ContainerKind::Workstation(_) => Placed::Nothing,
+            ContainerKind::Storage { .. }
+            | ContainerKind::Workstation(_)
+            | ContainerKind::Merchant(_) => Placed::Nothing,
         }
     }
 
@@ -522,6 +553,11 @@ impl OpenContainer {
         }
         if let ContainerKind::Workstation(station) = &mut self.kind {
             for item in &mut station.inputs {
+                inventory.add_or_throw(std::mem::take(item));
+            }
+        }
+        if let ContainerKind::Merchant(merchant) = &mut self.kind {
+            for item in &mut merchant.payments {
                 inventory.add_or_throw(std::mem::take(item));
             }
         }
@@ -552,16 +588,26 @@ impl OpenContainer {
                     .filter(|item| !item.is_empty()),
             );
         }
+        if let ContainerKind::Merchant(merchant) = &mut self.kind {
+            taken.extend(
+                std::mem::take(&mut merchant.payments)
+                    .into_iter()
+                    .filter(|item| !item.is_empty()),
+            );
+        }
         taken
     }
 
-    /// Whether the container block(s) are still valid and within reach (8 blocks).
+    /// Whether the container block(s) are still valid and within reach (8
+    /// blocks). A merchant's trader is checked by the game thread, which
+    /// can see entities.
     pub fn still_valid(
         &self,
         player_pos: [f64; 3],
         block_at: impl Fn(BlockPos) -> BlockState,
     ) -> bool {
         match &self.kind {
+            ContainerKind::Merchant(_) => true,
             ContainerKind::Workstation(station) => {
                 within_reach(player_pos, station.pos)
                     && StationKind::at(block_at(station.pos).block().name()) == Some(station.kind)

@@ -86,6 +86,7 @@ mod spawning;
 mod stats;
 mod survival;
 mod tnt;
+mod villagers;
 
 pub type ConnId = u64;
 
@@ -1087,6 +1088,14 @@ impl Game {
     /// Closes player `index`'s open container, returning its cursor and grid
     /// items to their inventory (or queuing them to be thrown).
     pub(super) fn close_open_container(&mut self, index: usize, notify: bool) {
+        let trader = self.players[index]
+            .open_container
+            .as_ref()
+            .and_then(|c| c.merchant())
+            .map(|merchant| merchant.trader);
+        if let Some(trader) = trader {
+            self.stop_trading(trader);
+        }
         let storage_info = {
             let Player {
                 inventory,
@@ -1488,6 +1497,7 @@ impl Game {
             play::Serverbound::RenameItem(name) => {
                 self.rename_item(index, &name);
             }
+            play::Serverbound::SelectTrade(trade) => self.select_trade(index, trade),
             play::Serverbound::ContainerButtonClick {
                 container_id,
                 button,
@@ -1495,6 +1505,8 @@ impl Game {
                 self.enchant_item(index, container_id, button);
             }
             play::Serverbound::ContainerClick(click) => {
+                let trader_ok = self.trader_in_reach(index);
+                let player = &mut self.players[index];
                 let (handled, furnace_output, workstation_use) = if let Some(container) =
                     player.open_container.as_mut()
                     && click.container_id == container.id()
@@ -1502,10 +1514,16 @@ impl Game {
                     if let ContainerKind::Workstation(station) = &mut container.kind {
                         station.available_levels = player.experience.level;
                     }
-                    let eligible = !matches!(container.kind, ContainerKind::Workstation(_))
-                        || !player.vitals.is_dead()
-                            && player.game_mode != GameMode::Spectator
-                            && container.still_valid(player.position, |pos| self.world.block(pos));
+                    let eligible = match container.kind {
+                        ContainerKind::Workstation(_) => {
+                            !player.vitals.is_dead()
+                                && player.game_mode != GameMode::Spectator
+                                && container
+                                    .still_valid(player.position, |pos| self.world.block(pos))
+                        }
+                        ContainerKind::Merchant(_) => trader_ok,
+                        _ => true,
+                    };
                     if eligible {
                         let (handled, furnace) = container.click(
                             &mut player.inventory,
@@ -1552,6 +1570,7 @@ impl Game {
                 if let Some(used) = workstation_use {
                     self.finish_workstation(index, used);
                 }
+                self.finish_trades(index);
                 self.throw_from_inventory(index);
             }
             play::Serverbound::ContainerClose(container_id) => {
@@ -2089,10 +2108,11 @@ impl Game {
         self.send_block_changes();
         // Validate and sync open containers before syncing player inventories.
         for i in 0..self.players.len() {
-            let valid = self.players[i].open_container.as_ref().is_none_or(|c| {
-                let world = &self.world;
-                c.still_valid(self.players[i].position, |pos| world.block(pos))
-            });
+            let valid = self.trader_in_reach(i)
+                && self.players[i].open_container.as_ref().is_none_or(|c| {
+                    let world = &self.world;
+                    c.still_valid(self.players[i].position, |pos| world.block(pos))
+                });
             if !valid {
                 self.close_open_container(i, true);
                 self.throw_from_inventory(i);
