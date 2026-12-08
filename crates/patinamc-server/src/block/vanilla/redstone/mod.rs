@@ -2,6 +2,7 @@
 //! `tools/redstone-probe` records from vanilla, not from its code.
 
 mod analog;
+mod daylight;
 mod diode;
 mod dispenser;
 mod note;
@@ -16,6 +17,7 @@ mod tripwire;
 mod wire;
 
 pub use analog::read as read_analog;
+pub use daylight::{is_detector as is_daylight_detector, measure as measure_daylight};
 pub(in crate::block) use diode::refresh_output;
 pub use dispenser::{Dispense, dispense_slot};
 pub use openable::{
@@ -38,6 +40,7 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "comparator" => &diode::COMPARATOR,
         "redstone_block" => &simple::REDSTONE_BLOCK,
         "redstone_lamp" => &simple::LAMP,
+        "daylight_detector" => &daylight::DETECTOR,
         "tnt" => &simple::TNT,
         "trapped_chest" => &analog::TRAPPED_CHEST,
         "target" => &target::TARGET,

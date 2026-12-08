@@ -57,6 +57,13 @@ that numbered tick runs, and a tick written `n%p` repeats every `p` ticks.
 | `tick summon entity x y z [nbt]` | Summons an entity. |
 | `tick items x y z slot item count` | Fills one slot of a container. |
 | `tick kill` | Removes every entity. |
+| `tick time ticks` | Sets the time of day. |
+| `tick weather clear\|rain\|thunder` | Changes the weather. |
+
+Each case starts on a game time that divides by 20, so a daylight detector
+looks at the sky on ticks 20, 40 and so on. Sky light in the probe's world
+doesn't follow what a layout builds (a detector under a roof reads as one in
+the open), so keep the daylight case on top and its detectors uncovered.
 
 `run.sh bench <work> <layouts>` times each tick of the given layouts instead,
 with the actions made just before it, and writes `vanilla-bench.txt`.

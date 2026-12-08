@@ -3,7 +3,7 @@ use patinamc_protocol::packets::block::BlockPos;
 
 use super::{Game, Player};
 use crate::{
-    block::{BlockWorld, flags},
+    block::{BlockWorld, flags, is_daylight_detector, measure_daylight},
     block_entity::{
         BlockEntity, BlockEntityData,
         furnace::{Furnace, FurnaceKind},
@@ -54,7 +54,29 @@ impl Game {
                 self.apply_effects(effects);
             }
         }
+        if self.world.game_time() % 20 == 0 {
+            self.look_at_the_sky();
+        }
         self.notify_container_changes();
+    }
+
+    /// Daylight detectors read the sky once a second, all on the same tick.
+    fn look_at_the_sky(&mut self) {
+        let mut detectors = self.world.take_daylight_detectors();
+        if !detectors.is_empty() {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            detectors.retain(|&pos| {
+                let state = level.block(pos);
+                let there = is_daylight_detector(state);
+                if there {
+                    measure_daylight(&mut level, pos, state);
+                }
+                there
+            });
+            let effects = std::mem::take(&mut level.effects);
+            self.apply_effects(effects);
+        }
+        self.world.keep_daylight_detectors(detectors);
     }
 
     pub(super) fn award_furnace_output(&mut self, index: usize, pos: BlockPos) {

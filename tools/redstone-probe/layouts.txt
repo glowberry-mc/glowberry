@@ -5,6 +5,8 @@
 # tick items x y z slot item count                 fills a container's slot
 # tick summon entity x y z [nbt]                   summons an entity
 # tick kill                                        removes every entity
+# tick time ticks                                  sets the time of day
+# tick weather clear|rain|thunder                  changes the weather
 #
 # Heights are relative to the case's base. Tick 0 is the setup. Later
 # actions happen just before that tick runs. A tick written `n%p` repeats
@@ -591,3 +593,108 @@ case tripwire 208 80 -1 2
 6 12 0 15 tripwire[attached=true,disarmed=true,east=true,west=true]
 8 12 0 15 air
 30 kill
+
+# The top case: nothing above it may shade its detectors. They only meet
+# weather once it has settled, because vanilla's fade isn't matched yet.
+case daylight 216 2200 -1 2
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 daylight_detector
+0 place 3 0 2 5 0 2 redstone_wire
+0 6 0 2 redstone_lamp
+0 2 0 5 daylight_detector[inverted=true]
+0 weather clear
+0 time 0
+20 time 0
+40 time 750
+60 time 1500
+80 time 2250
+100 time 3000
+120 time 3750
+140 time 4500
+160 time 5250
+180 time 6000
+200 time 6750
+220 time 7500
+240 time 8250
+260 time 9000
+280 time 9750
+300 time 10500
+320 time 11250
+340 time 12000
+360 time 12750
+380 time 13500
+400 time 14250
+420 time 15000
+440 time 15750
+460 time 16500
+480 time 17250
+500 time 18000
+520 time 18750
+540 time 19500
+560 time 20250
+580 time 21000
+600 time 21750
+620 time 22500
+640 time 23250
+660 time 12030
+680 time 12031
+700 time 23900
+720 time 9000
+725 use 2 0 2
+732 use 2 0 2
+760 2 0 2 air
+760 2 0 5 air
+760 weather rain
+885 time 6000
+885 10 0 2 daylight_detector
+885 10 0 5 daylight_detector[inverted=true]
+910 10 0 2 air
+910 10 0 5 air
+920 weather thunder
+1045 time 6000
+1045 10 0 2 daylight_detector
+1045 10 0 5 daylight_detector[inverted=true]
+1070 10 0 2 air
+1070 10 0 5 air
+1080 weather clear
+1205 time 6000
+1205 10 0 2 daylight_detector
+1205 10 0 5 daylight_detector[inverted=true]
+1230 10 0 2 air
+1230 10 0 5 air
+1240 weather rain
+1365 time 12500
+1365 10 0 2 daylight_detector
+1365 10 0 5 daylight_detector[inverted=true]
+1390 10 0 2 air
+1390 10 0 5 air
+1400 weather thunder
+1525 time 12500
+1525 10 0 2 daylight_detector
+1525 10 0 5 daylight_detector[inverted=true]
+1550 10 0 2 air
+1550 10 0 5 air
+1560 weather clear
+1685 time 12500
+1685 10 0 2 daylight_detector
+1685 10 0 5 daylight_detector[inverted=true]
+1710 10 0 2 air
+1710 10 0 5 air
+1720 weather rain
+1845 time 18000
+1845 10 0 2 daylight_detector
+1845 10 0 5 daylight_detector[inverted=true]
+1870 10 0 2 air
+1870 10 0 5 air
+1880 weather thunder
+2005 time 18000
+2005 10 0 2 daylight_detector
+2005 10 0 5 daylight_detector[inverted=true]
+2030 10 0 2 air
+2030 10 0 5 air
+2040 weather clear
+2165 time 18000
+2165 10 0 2 daylight_detector
+2165 10 0 5 daylight_detector[inverted=true]
+2190 10 0 2 air
+2190 10 0 5 air

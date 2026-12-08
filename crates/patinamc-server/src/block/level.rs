@@ -293,6 +293,9 @@ impl Blocks for World {
         {
             self.set_block_entity(pos, BlockEntityData::Furnace(Box::new(Furnace::new(kind))));
         }
+        if old.block() != state.block() && super::vanilla::redstone::is_daylight_detector(state) {
+            self.watch_daylight_detector(pos);
+        }
         Some(old)
     }
 }

@@ -51,6 +51,9 @@ enum Kind<'a> {
     Summon(&'a str, [f64; 3], &'a str),
     Kill,
     Items([i32; 3], usize, &'a str, i32),
+    /// The time of day.
+    Time(i64),
+    Weather(&'a str),
 }
 
 impl Layout<'_> {
@@ -123,6 +126,8 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
                 number(7),
             ),
             "kill" => Kind::Kill,
+            "time" => Kind::Time(fields[2].parse().unwrap()),
+            "weather" => Kind::Weather(fields[2]),
             "summon" => Kind::Summon(
                 fields[2],
                 [3, 4, 5].map(|index| fields[index].parse().unwrap()),
@@ -156,6 +161,7 @@ fn parse(layouts: &str) -> Vec<Layout<'_>> {
 /// One game tick, in the game loop's order, without the player handling.
 fn step(game: &mut Game) {
     game.world.tick();
+    game.world.step_time_and_weather();
     game.run_scheduled_ticks();
     game.run_block_events();
     game.tick_entities();
@@ -248,6 +254,21 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
             game.discard_entities_for_trace();
             return;
         }
+        Kind::Time(ticks) => {
+            game.world.set_day_time(ticks);
+            return;
+        }
+        Kind::Weather(weather) => {
+            // Long enough that the weather cycle doesn't end it mid-layout.
+            let (clear, rain) = if weather == "clear" {
+                (100_000, 0)
+            } else {
+                (0, 100_000)
+            };
+            game.world
+                .set_weather(clear, rain, weather != "clear", weather == "thunder");
+            return;
+        }
     }
     let effects = level.effects;
     game.apply_effects(effects);
@@ -288,6 +309,11 @@ fn run(layouts: &str) -> String {
     for layout in parse(layouts) {
         let [min_x, min_z, max_x, max_z] = layout.bounds;
         let mut previous = BTreeMap::new();
+        // Whatever counts game time starts each layout on the same beat, as
+        // in the probe.
+        while game.world.game_time() % 20 != 0 {
+            step(&mut game);
+        }
         for tick in 0..=layout.ticks {
             let prefix = format!("{} {tick} ", layout.name);
             // Setup is not part of the comparison, as in the probe.

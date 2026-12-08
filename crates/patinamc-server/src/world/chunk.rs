@@ -303,6 +303,23 @@ impl Chunk {
         self.sections[y >> 2].biomes.get((y & 3) << 4 | z << 2 | x)
     }
 
+    /// Adds this chunk's daylight detectors to `found`. Only sections whose
+    /// palette lists one are searched.
+    pub(super) fn daylight_detectors(&self, pos: ChunkPos, found: &mut Vec<BlockPos>) {
+        let detector = |state: BlockState| state.block() == block::DAYLIGHT_DETECTOR.block();
+        for (section, held) in self.sections.iter().enumerate() {
+            if !held.blocks.any_state(detector) {
+                continue;
+            }
+            let bottom = MIN_Y + (section as i32) * 16;
+            found.extend((0..4096).filter_map(|index| {
+                let (x, y, z) = (index & 15, bottom + (index >> 8) as i32, (index >> 4) & 15);
+                detector(self.block(x, y, z))
+                    .then(|| BlockPos::new(pos.x * 16 + x as i32, y, pos.z * 16 + z as i32))
+            }));
+        }
+    }
+
     pub fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
         let local_y = (y - MIN_Y) as usize;
         self.sections[local_y >> 4]

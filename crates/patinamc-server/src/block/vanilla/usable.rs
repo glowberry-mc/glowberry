@@ -150,7 +150,9 @@ fn invert_detector(
     let Some(inverted) = state.get(INVERTED).filter(|_| actor.may_build) else {
         return false;
     };
-    level.set_block(pos, set(state, INVERTED, !inverted), flags::DEFAULT);
+    let turned = set(state, INVERTED, !inverted);
+    level.set_block(pos, turned, flags::SEND);
+    super::redstone::measure_daylight(level, pos, turned);
     true
 }
 

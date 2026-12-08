@@ -33,6 +33,7 @@ mod pipeline;
 mod population;
 pub mod pregen;
 pub(crate) mod scheduled;
+pub(crate) mod sky;
 mod spawn;
 mod storage;
 pub(crate) use storage::{block_entry, block_state};
@@ -186,6 +187,10 @@ pub struct World {
     weather: WeatherData,
     rain_level: f32,
     thunder_level: f32,
+    /// The light levels the sky has lost, fixed as each tick starts.
+    sky_darken: u8,
+    /// Loaded daylight detectors, which look at the sky once a second.
+    daylight_detectors: Vec<BlockPos>,
     /// Player files read since the game thread last asked.
     players_read: Vec<PlayerRead>,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
@@ -266,6 +271,7 @@ impl World {
         };
         let rain_level = if weather.raining { 1.0 } else { 0.0 };
         let thunder_level = if weather.thundering { 1.0 } else { 0.0 };
+        let sky_darken = sky::darken(clocks.overworld_ticks(), rain_level, thunder_level);
         Ok(Self {
             dir: dir.to_owned(),
             furnace_tickers: Vec::new(),
@@ -302,6 +308,8 @@ impl World {
             game_rules,
             clocks,
             weather,
+            sky_darken,
+            daylight_detectors: Vec::new(),
             rain_level,
             thunder_level,
             players_read: Vec::new(),
@@ -397,6 +405,7 @@ impl World {
 
     /// Advances the overworld day/night clock and weather cycle by one tick.
     pub fn step_time_and_weather(&mut self) -> TimeWeatherStep {
+        let hour = self.clocks.overworld_ticks();
         if self.game_rules.advance_time() {
             let next = self.clocks.overworld_ticks().saturating_add(1);
             self.clocks.set_overworld_ticks(next);
@@ -442,6 +451,8 @@ impl World {
         self.thunder_level = (self.thunder_level
             + if self.weather.thundering { 0.01 } else { -0.01 })
         .clamp(0.0, 1.0);
+        // Vanilla settles the sky's light before it moves the clock on.
+        self.sky_darken = sky::darken(hour, self.rain_level, self.thunder_level);
 
         TimeWeatherStep {
             sync_time: self.time % 20 == 0,
@@ -508,6 +519,7 @@ impl World {
                                 .filter(|entry| entry.as_furnace().is_some())
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
+                        chunk.daylight_detectors(pos, &mut self.daylight_detectors);
                         self.moving_blocks.extend(
                             chunk
                                 .block_entities
@@ -654,16 +666,46 @@ impl World {
     }
 
     pub fn sees_sky(&self, pos: BlockPos) -> bool {
+        self.sky_light(pos) == 15
+    }
+
+    /// The sky light at `pos`, before the hour and the weather dim it.
+    pub fn sky_light(&self, pos: BlockPos) -> u8 {
         self.chunks
             .get(&ChunkPos::of_block(pos))
-            .is_some_and(|chunk| {
+            .map_or(0, |chunk| {
                 chunk.light.level(
                     patinamc_light::Channel::Sky,
                     (pos.x & 15) as usize,
                     pos.y,
                     (pos.z & 15) as usize,
-                ) == 15
+                )
             })
+    }
+
+    /// How many light levels the sky has lost to the hour and the weather.
+    pub fn sky_darken(&self) -> u8 {
+        self.sky_darken
+    }
+
+    /// A detector newly set down joins the ones that look at the sky.
+    pub fn watch_daylight_detector(&mut self, pos: BlockPos) {
+        if !self.daylight_detectors.contains(&pos) {
+            self.daylight_detectors.push(pos);
+        }
+    }
+
+    /// Hands over the loaded daylight detectors for their look at the sky.
+    /// The caller gives back the ones still there with
+    /// [`Self::keep_daylight_detectors`].
+    pub fn take_daylight_detectors(&mut self) -> Vec<BlockPos> {
+        std::mem::take(&mut self.daylight_detectors)
+    }
+
+    pub fn keep_daylight_detectors(&mut self, mut detectors: Vec<BlockPos>) {
+        // Any set down meanwhile follow the ones that were there.
+        detectors.append(&mut self.daylight_detectors);
+        self.daylight_detectors = detectors;
     }
 
     pub fn rains_at(&self, pos: BlockPos) -> bool {
@@ -925,6 +967,8 @@ impl World {
             }
         }
         self.furnace_tickers
+            .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
+        self.daylight_detectors
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
         self.moving_blocks
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));

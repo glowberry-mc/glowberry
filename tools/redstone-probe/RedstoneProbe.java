@@ -176,6 +176,9 @@ public final class RedstoneProbe {
                 int width = bounds[2] - bounds[0] + 1;
                 int depth = bounds[3] - bounds[1] + 1;
                 int[] previous = new int[width * depth * (layout.top() - layout.bottom() + 1)];
+                // Whatever counts game time, as a daylight detector does, starts
+                // each layout on the same beat.
+                while (!bench && world.getGameTime() % 20 != 0) world.tick(() -> true);
                 for (int tick = 0; tick <= layout.ticks(); tick++) {
                     Recorder.prefix = layout.name() + " " + tick + " ";
                     // Setup is not part of the comparison: a fill is thousands of changes.
@@ -342,6 +345,10 @@ public final class RedstoneProbe {
                 layout.actions().add(new Action(tick, period, "cmd", null, null, null, command));
             } else if (fields[1].equals("kill")) {
                 layout.actions().add(new Action(tick, period, "cmd", null, null, null, "kill @e[type=!player]"));
+            } else if (fields[1].equals("time")) {
+                layout.actions().add(new Action(tick, period, "cmd", null, null, null, "time set " + fields[2]));
+            } else if (fields[1].equals("weather")) {
+                layout.actions().add(new Action(tick, period, "cmd", null, null, null, "weather " + fields[2]));
             } else if (fields[1].equals("summon")) {
                 // The height is relative, like every other one in a layout.
                 double y = layout.y() + Double.parseDouble(fields[4]);
