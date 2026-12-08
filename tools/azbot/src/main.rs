@@ -21,6 +21,9 @@
 //! With `--enchant` it checks enchanting, anvil repair, effects and mining speed.
 //! With `--redstone` it checks a lever circuit, a repeater clock, a sticky
 //! piston and TNT set off by a button.
+//! With `--nether` it lights a portal, goes to the Nether and comes back.
+//! With `--stay` it never leaves by itself, for measuring a server with a
+//! player in place: `--cmd` can put it there first.
 //! With `--recipe` it unlocks, places and crafts recipes from the recipe
 //! book; `--recipe-dump <file> <recipe folder>` writes the whole book for
 //! diffing.
@@ -39,6 +42,7 @@ mod buckets;
 mod creeper;
 mod enchant;
 mod gravity;
+mod nether;
 mod plants;
 mod recipe;
 mod redstone;
@@ -82,6 +86,7 @@ async fn main() -> AppExit {
             "--creeper" => state.creeper = true,
             "--skeleton" => state.skeleton = true,
             "--enchant" => state.enchant = true,
+            "--nether" => state.nether = true,
             "--recipe" => state.recipe = true,
             "--recipe-dump" => {
                 state.recipe = true;
@@ -92,6 +97,7 @@ async fn main() -> AppExit {
                     .map(|(file, folder)| format!("{file}\n{folder}"));
             }
             "--spawning" => state.spawning = true,
+            "--stay" => state.stay = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
                     eprintln!("usage: azbot <name> <address> --cmd <command>");
@@ -126,6 +132,7 @@ pub struct State {
     skeleton: bool,
     enchant: bool,
     enchant_wire: enchant::Wire,
+    nether: bool,
     recipe: bool,
     recipe_dump: Option<String>,
     book: recipe::Book,
@@ -133,6 +140,7 @@ pub struct State {
     ram_position: Option<(f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
+    stay: bool,
 }
 
 async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
@@ -210,6 +218,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.gravity {
         return gravity::handle(bot, event).await;
     }
+    if state.nether {
+        return nether::handle(bot, event).await;
+    }
     if state.plants {
         return plants::handle(bot, event).await;
     }
@@ -244,6 +255,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         Event::Chat(m) => println!("[{}] chat: {}", bot.username(), m.message()),
         Event::Tick => {
             let t = TICKS.fetch_add(1, Ordering::Relaxed);
+            if state.stay {
+                return Ok(());
+            }
             if !state.commands.is_empty() {
                 if t == 60 {
                     println!("[{}] done", bot.username());

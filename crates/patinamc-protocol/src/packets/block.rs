@@ -315,6 +315,9 @@ impl LevelEvent {
     /// which also plays the hit sound.
     pub const DIG_PARTICLES: i32 = 2019;
     pub const DIG_SOUND: i32 = 2020;
+    /// The sound of arriving through a nether portal, heard by the
+    /// traveller alone.
+    pub const PORTAL_TRAVEL: i32 = 1032;
 }
 
 /// `sound`: a sound from the `minecraft:sound_event` registry at a point.

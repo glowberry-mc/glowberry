@@ -1,0 +1,214 @@
+//! Where a dimension's nether portal blocks are.
+//!
+//! Vanilla finds the portal to come out of through its points of interest,
+//! which PatinaMC doesn't keep. A portal may be 128 blocks from where a
+//! player arrives, far outside the loaded chunks, so each dimension lists
+//! its portal blocks and saves the list in a file of its own. Loaded
+//! chunks keep the list right: every block change passes through
+//! [`Portals::block_changed`], and a chunk coming in replaces its entries,
+//! which also picks up portals lit in vanilla.
+
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    hash::BuildHasherDefault,
+    io::{BufReader, ErrorKind},
+    path::{Path, PathBuf},
+};
+
+use patinamc_data::{BlockState, block};
+use patinamc_nbt::{Compound, Limits, Tag};
+use patinamc_protocol::packets::block::BlockPos;
+
+use super::{
+    ChunkHasher, Dimension,
+    chunk::{Chunk, ChunkPos},
+};
+
+#[derive(Default)]
+pub struct Portals {
+    chunks: HashMap<ChunkPos, Vec<BlockPos>, BuildHasherDefault<ChunkHasher>>,
+    unsaved: bool,
+}
+
+fn is_portal(state: BlockState) -> bool {
+    state.block() == block::NETHER_PORTAL.block()
+}
+
+fn path(world: &Path, dimension: Dimension) -> PathBuf {
+    dimension.folder(world).join("data/patinamc/portals.dat")
+}
+
+impl Portals {
+    /// Reads the dimension's list. A missing or unreadable file gives an
+    /// empty one, which fills in again as chunks load.
+    pub fn read(world: &Path, dimension: Dimension) -> Self {
+        let path = path(world, dimension);
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Self::default(),
+            Err(e) => {
+                tracing::warn!("can't open {}: {e}", path.display());
+                return Self::default();
+            }
+        };
+        let mut portals = Self::default();
+        match patinamc_nbt::read_disk_gzip(BufReader::new(file), Limits::level_data()) {
+            Ok((_, root)) => {
+                let blocks = root.as_compound().and_then(|root| root.int_array("blocks"));
+                for &[x, y, z] in blocks.unwrap_or_default().as_chunks().0 {
+                    portals.insert(BlockPos::new(x, y, z));
+                }
+                portals.unsaved = false;
+            }
+            Err(e) => tracing::warn!("can't read {}: {e}", path.display()),
+        }
+        portals
+    }
+
+    /// Writes the list if it changed since it was read or last written.
+    pub fn save(&mut self, world: &Path, dimension: Dimension) {
+        if !std::mem::take(&mut self.unsaved) {
+            return;
+        }
+        let blocks: Vec<i32> = self
+            .chunks
+            .values()
+            .flatten()
+            .flat_map(|pos| [pos.x, pos.y, pos.z])
+            .collect();
+        let root = Tag::compound(Compound::new().with("blocks", Tag::int_array(blocks)));
+        let path = path(world, dimension);
+        let temp = path.with_extension("dat.tmp");
+        let written = fs::create_dir_all(path.parent().expect("a file in a folder"))
+            .and_then(|()| File::create(&temp))
+            .and_then(|file| {
+                patinamc_nbt::write_disk_gzip(&file, "", &root).map_err(std::io::Error::other)?;
+                file.sync_all()
+            })
+            .and_then(|()| fs::rename(&temp, &path));
+        if let Err(e) = written {
+            tracing::warn!("can't write {}: {e}", path.display());
+        }
+    }
+
+    fn insert(&mut self, pos: BlockPos) {
+        let blocks = self.chunks.entry(ChunkPos::of_block(pos)).or_default();
+        if !blocks.contains(&pos) {
+            blocks.push(pos);
+            self.unsaved = true;
+        }
+    }
+
+    fn remove(&mut self, pos: BlockPos) {
+        let chunk = ChunkPos::of_block(pos);
+        let Some(blocks) = self.chunks.get_mut(&chunk) else {
+            return;
+        };
+        if let Some(index) = blocks.iter().position(|&block| block == pos) {
+            blocks.swap_remove(index);
+            self.unsaved = true;
+            if blocks.is_empty() {
+                self.chunks.remove(&chunk);
+            }
+        }
+    }
+
+    pub fn block_changed(&mut self, pos: BlockPos, old: BlockState, new: BlockState) {
+        match (is_portal(old), is_portal(new)) {
+            (false, true) => self.insert(pos),
+            (true, false) => self.remove(pos),
+            _ => {}
+        }
+    }
+
+    /// A chunk came in: its blocks say which portals it holds.
+    pub fn chunk_loaded(&mut self, pos: ChunkPos, chunk: &Chunk) {
+        let mut found = Vec::new();
+        for (index, section) in chunk.sections.iter().enumerate() {
+            if !section.blocks.any_state(is_portal) {
+                continue;
+            }
+            let bottom = chunk.min_y() + 16 * index as i32;
+            for y in bottom..bottom + 16 {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        if is_portal(chunk.block(x, y, z)) {
+                            found.push(BlockPos::new(
+                                16 * pos.x + x as i32,
+                                y,
+                                16 * pos.z + z as i32,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let known = self.chunks.get(&pos).map_or(&[][..], Vec::as_slice);
+        if known.len() == found.len() && found.iter().all(|block| known.contains(block)) {
+            return;
+        }
+        self.unsaved = true;
+        if found.is_empty() {
+            self.chunks.remove(&pos);
+        } else {
+            self.chunks.insert(pos, found);
+        }
+    }
+
+    /// The portal block a traveller heading for `to` comes out of: the
+    /// nearest within `radius` blocks along both x and z, and the lowest of
+    /// those equally near.
+    pub fn nearest(&self, to: BlockPos, radius: i32) -> Option<BlockPos> {
+        let distance = |pos: &BlockPos| {
+            let [x, y, z] = [pos.x - to.x, pos.y - to.y, pos.z - to.z].map(i64::from);
+            x * x + y * y + z * z
+        };
+        self.chunks
+            .values()
+            .flatten()
+            .filter(|pos| (pos.x - to.x).abs() <= radius && (pos.z - to.z).abs() <= radius)
+            .min_by_key(|pos| (distance(pos), pos.y, pos.x, pos.z))
+            .copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_portal_is_within_a_square_and_lowest_on_a_tie() {
+        let mut portals = Portals::default();
+        let lit = block::NETHER_PORTAL;
+        for pos in [[20, 64, 0], [0, 70, 16], [0, 58, 16], [0, 64, -17]] {
+            portals.block_changed(BlockPos::new(pos[0], pos[1], pos[2]), block::AIR, lit);
+        }
+        let from = BlockPos::new(0, 64, 0);
+        // Both at z 16 are six blocks off in height: the lower one wins.
+        assert_eq!(portals.nearest(from, 16), Some(BlockPos::new(0, 58, 16)));
+        // The one at z -17 is outside the square whatever its distance.
+        portals.block_changed(BlockPos::new(0, 58, 16), lit, block::AIR);
+        portals.block_changed(BlockPos::new(0, 70, 16), lit, block::AIR);
+        assert_eq!(portals.nearest(from, 16), None);
+        assert_eq!(portals.nearest(from, 20), Some(BlockPos::new(0, 64, -17)));
+    }
+
+    #[test]
+    fn the_list_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("patinamc-portals-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut portals = Portals::default();
+        let pos = BlockPos::new(-33, 70, 1000);
+        portals.block_changed(pos, block::AIR, block::NETHER_PORTAL);
+        portals.save(&dir, Dimension::Nether);
+        let read = Portals::read(&dir, Dimension::Nether);
+        assert_eq!(read.nearest(pos, 0), Some(pos));
+        assert!(
+            Portals::read(&dir, Dimension::Overworld)
+                .nearest(pos, 0)
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

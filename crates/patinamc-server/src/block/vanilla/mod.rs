@@ -10,6 +10,7 @@ mod connecting;
 mod fire;
 pub(crate) mod gravity;
 mod plants;
+pub mod portal;
 mod rails;
 pub(in crate::block) mod redstone;
 mod simple;
@@ -35,6 +36,7 @@ pub use attached::*;
 pub use connecting::*;
 #[cfg(test)]
 pub(super) use plants::FLOWER_BED;
+pub use portal::{NETHER_PORTAL, ignite};
 pub use rails::RAIL;
 pub use simple::*;
 pub use tall::*;
@@ -174,6 +176,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "jack_o_lantern" | "sea_lantern" | "moving_piston" => {
             return None;
         }
+        "nether_portal" => &NETHER_PORTAL,
         _ if name.starts_with("potted_") => return None,
         "fire" => &fire::FIRE,
         "soul_fire" => &fire::SOUL_FIRE,

@@ -1,0 +1,255 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use azalea::{
+    BlockPos, Vec3, WalkDirection,
+    core::direction::Direction,
+    prelude::*,
+    protocol::packets::game::{
+        s_interact::InteractionHand,
+        s_use_item_on::{BlockHit, ServerboundUseItemOn},
+    },
+    registry::builtin::BlockKind,
+    world::WorldName,
+};
+
+use super::buckets::{select, wait_for};
+
+/// A change of dimension looks like a second spawn.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
+    match event {
+        Event::Spawn if !STARTED.swap(true, Ordering::Relaxed) => match check_nether(&bot).await {
+            Ok(()) => std::process::exit(0),
+            Err(error) => {
+                eprintln!("[{}] nether test failed: {error}", bot.username());
+                std::process::exit(1)
+            }
+        },
+        Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
+            eprintln!("[{}] nether test failed: {event:?}", bot.username());
+            std::process::exit(1)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn dimension(bot: &Client) -> eyre::Result<String> {
+    Ok(bot.component::<WorldName>()?.to_string())
+}
+
+/// Portal travel waits on the far side's chunks, so this is patient.
+async fn wait_long(
+    bot: &Client,
+    message: &str,
+    mut ready: impl FnMut() -> eyre::Result<bool>,
+) -> eyre::Result<()> {
+    for _ in 0..600 {
+        if ready()? {
+            return Ok(());
+        }
+        bot.wait_ticks(2).await;
+    }
+    eyre::bail!("{message}")
+}
+
+/// The portal blocks within a few blocks of the bot.
+fn portal_near(bot: &Client) -> eyre::Result<Vec<BlockPos>> {
+    let world = bot.world()?;
+    let feet = BlockPos::from(bot.position()?);
+    let mut found = Vec::new();
+    for x in -4..=4 {
+        for y in -4..=4 {
+            for z in -4..=4 {
+                let pos = BlockPos::new(feet.x + x, feet.y + y, feet.z + z);
+                let kind = world.read().get_block_state(pos).map(BlockKind::from);
+                if kind == Some(BlockKind::NetherPortal) {
+                    found.push(pos);
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Walks south, or backs north, as far as `z`, and returns where the bot
+/// came to rest: it slides about a quarter of a block after it stops.
+async fn walk_to(bot: &Client, z: f64, direction: WalkDirection) -> eyre::Result<f64> {
+    bot.set_direction(0.0, 0.0)?;
+    bot.walk(direction);
+    let forward = matches!(direction, WalkDirection::Forward);
+    for _ in 0..100 {
+        let at = bot.position()?.z;
+        if if forward { at >= z } else { at <= z } {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    bot.walk(WalkDirection::None);
+    bot.wait_ticks(10).await;
+    Ok(bot.position()?.z)
+}
+
+/// Whether a bot at `z` touches the portal in block `gate`: a thin pane in
+/// the middle of the block.
+fn in_pane(z: f64, gate: f64) -> bool {
+    (gate + 0.15..gate + 0.85).contains(&z)
+}
+
+async fn check_nether(bot: &Client) -> eyre::Result<()> {
+    bot.wait_ticks(20).await;
+    eyre::ensure!(
+        dimension(bot)? == "minecraft:overworld",
+        "Not in the overworld"
+    );
+    let start = bot.position()?;
+    let feet = BlockPos::from(start);
+    // A frame along x two blocks to the south, on a floor of its own with
+    // the ground cleared around it.
+    let gate = feet.z + 2;
+    let command = |text: String| bot.write_command_packet(&text);
+    // In the middle of the block, clear of the frame's sides.
+    command(format!(
+        "tp @s {} {} {}",
+        f64::from(feet.x) + 0.5,
+        feet.y,
+        f64::from(feet.z) + 0.5
+    ));
+    command(format!(
+        "fill {} {} {} {} {} {} air",
+        feet.x - 1,
+        feet.y,
+        feet.z,
+        feet.x + 2,
+        feet.y + 3,
+        gate + 2
+    ));
+    command(format!(
+        "fill {} {} {} {} {} {} obsidian",
+        feet.x - 1,
+        feet.y - 1,
+        feet.z,
+        feet.x + 2,
+        feet.y - 1,
+        gate + 2
+    ));
+    for (x0, y0, x1, y1) in [(-1, 0, -1, 2), (2, 0, 2, 2), (0, 3, 1, 3)] {
+        command(format!(
+            "fill {} {} {gate} {} {} {gate} obsidian",
+            feet.x + x0,
+            feet.y + y0,
+            feet.x + x1,
+            feet.y + y1
+        ));
+    }
+    command("give @s flint_and_steel 1".into());
+    select(bot, "minecraft:flint_and_steel").await?;
+    let floor = BlockPos::new(feet.x, feet.y - 1, gate);
+    bot.write_packet(ServerboundUseItemOn {
+        hand: InteractionHand::MainHand,
+        block_hit: BlockHit {
+            block_pos: floor,
+            direction: Direction::Up,
+            location: floor.center() + Vec3::new(0.0, 0.5, 0.0),
+            inside: false,
+            world_border: false,
+        },
+        seq: 400,
+    });
+    wait_for(bot, "The frame did not light", || {
+        Ok(portal_near(bot)?.len() == 6)
+    })
+    .await?;
+    println!("[{}] lit a 2x3 portal with flint and steel", bot.username());
+
+    let stopped = walk_to(bot, f64::from(gate) + 0.23, WalkDirection::Forward).await?;
+    eyre::ensure!(
+        in_pane(stopped, f64::from(gate)),
+        "Stopped at z {stopped}, outside the portal"
+    );
+    wait_long(bot, "Standing in the portal led nowhere", || {
+        Ok(dimension(bot)? == "minecraft:the_nether")
+    })
+    .await?;
+    wait_long(bot, "No portal at the Nether end", || {
+        Ok(portal_near(bot)?.len() == 6)
+    })
+    .await?;
+    let arrived = bot.position()?;
+    // One block in the Nether is eight in the overworld, and a new portal
+    // stands within sixteen blocks of where that lands.
+    let off = |here: f64, there: f64| (here - (there / 8.0).floor()).abs();
+    eyre::ensure!(
+        off(arrived.x, start.x) <= 18.0 && off(arrived.z, start.z) <= 18.0,
+        "Came out at {arrived:?}, too far from {start:?} scaled down"
+    );
+    println!(
+        "[{}] arrived in minecraft:the_nether at {:.1} {:.1} {:.1} inside a new portal",
+        bot.username(),
+        arrived.x,
+        arrived.y,
+        arrived.z
+    );
+
+    // Out of the portal for long enough to be let back in, then back.
+    let portal = f64::from(BlockPos::from(arrived).z);
+    let beside = BlockPos::new(
+        arrived.x.floor() as i32,
+        arrived.y.floor() as i32 - 1,
+        portal as i32 + 1,
+    );
+    command(format!(
+        "fill {} {} {} {} {} {} obsidian",
+        beside.x,
+        beside.y,
+        beside.z,
+        beside.x,
+        beside.y,
+        beside.z + 1
+    ));
+    command(format!(
+        "fill {} {} {} {} {} {} air",
+        beside.x,
+        beside.y + 1,
+        beside.z,
+        beside.x,
+        beside.y + 2,
+        beside.z + 1
+    ));
+    bot.wait_ticks(10).await;
+    walk_to(bot, portal + 1.4, WalkDirection::Forward).await?;
+    bot.wait_ticks(20).await;
+    eyre::ensure!(
+        dimension(bot)? == "minecraft:the_nether",
+        "Left the Nether without going back into the portal"
+    );
+    let stopped = walk_to(bot, portal + 0.78, WalkDirection::Backward).await?;
+    eyre::ensure!(
+        in_pane(stopped, portal),
+        "Stopped at z {stopped}, outside the portal"
+    );
+    wait_long(bot, "The portal back led nowhere", || {
+        Ok(dimension(bot)? == "minecraft:overworld")
+    })
+    .await?;
+    wait_long(bot, "No portal at the overworld end", || {
+        Ok(portal_near(bot)?.len() == 6)
+    })
+    .await?;
+    let back = bot.position()?;
+    let home = BlockPos::from(back);
+    eyre::ensure!(
+        home.z == gate && (feet.x..=feet.x + 1).contains(&home.x) && home.y == feet.y,
+        "Came back at {back:?}, not in the portal at {} {} {gate}",
+        feet.x,
+        feet.y
+    );
+    println!(
+        "[{}] walked back through and returned to the first portal at {:.1} {:.1} {:.1}",
+        bot.username(),
+        back.x,
+        back.y,
+        back.z
+    );
+    Ok(())
+}

@@ -76,6 +76,7 @@ pub(crate) mod mobs;
 mod orbs;
 #[cfg(feature = "plugins")]
 mod plugins;
+mod portals;
 mod projectiles;
 mod random_ticks;
 mod ray;
@@ -159,6 +160,8 @@ struct Game {
     parked: Vec<dimensions::Parked>,
     /// Dimensions closed for being empty, until their last writes land.
     closing: Vec<(Dimension, std::thread::JoinHandle<()>)>,
+    /// Players waiting for the far side of a nether portal.
+    travels: Vec<portals::Travel>,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
     next_entity_id: i32,
@@ -224,6 +227,10 @@ struct Player {
     /// Movement is ignored until the client confirms this teleport.
     awaiting_teleport: Option<i32>,
     last_teleport_id: i32,
+    /// Ticks spent standing in a nether portal.
+    portal_time: u32,
+    /// Ticks until a portal takes the player again.
+    portal_cooldown: u32,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
     inventory: Inventory,
@@ -494,6 +501,7 @@ impl Game {
             views_changed: false,
             parked: Vec::new(),
             closing: Vec::new(),
+            travels: Vec::new(),
             joining: Vec::new(),
             next_entity_id: 1,
             ticks: 0,
@@ -544,7 +552,7 @@ impl Game {
             previous_game_mode: player.previous_game_mode,
             is_debug: false,
             is_flat: self.world.is_flat(),
-            portal_cooldown: 0,
+            portal_cooldown: player.portal_cooldown as i32,
             sea_level: self.world.sea_level(),
         }
     }
@@ -703,6 +711,8 @@ impl Game {
             chunks: ChunkSender::new(),
             awaiting_teleport: Some(1),
             last_teleport_id: 1,
+            portal_time: 0,
+            portal_cooldown: 0,
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
             inventory,
@@ -1733,6 +1743,8 @@ impl Game {
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = false;
         let mut pass = false;
+        let flint = item.item().name() == "minecraft:flint_and_steel";
+        let mut ignited = false;
         let too_high = || build_limit_message("build.tooHigh", max_y);
         let mut messages = Vec::new();
         let mut effects_out = Vec::new();
@@ -1752,6 +1764,7 @@ impl Game {
             let result = block::use_item_on(&mut level, &actor, item, hit, &obstacles);
             placed = result == UseResult::Placed;
             pass = result == UseResult::Ignored;
+            ignited = result == UseResult::Ignited;
             if powder_bucket && placed {
                 let at = if level.block(pos) != old {
                     pos
@@ -1787,6 +1800,14 @@ impl Game {
                 pos,
                 state: world.block(pos),
             });
+        }
+        if ignited {
+            let off_hand = packet.hand == Hand::Off;
+            if flint {
+                self.damage_held_item(index, off_hand, 1);
+            } else if self.players[index].game_mode != GameMode::Creative {
+                self.players[index].inventory.consume(off_hand, 1);
+            }
         }
         if placed {
             let off_hand = packet.hand == Hand::Off;
@@ -1987,6 +2008,7 @@ impl Game {
             self.enter(dimension);
             self.finish_dimension_tick();
         }
+        self.run_travels();
         self.enter(Dimension::Overworld);
         self.close_idle_dimensions();
         if self.ticks.is_multiple_of(20 * 60) {
@@ -2024,6 +2046,7 @@ impl Game {
             self.tick_player_use(i);
             self.tick_player_projectiles(i);
             self.tick_player_bubbles(i);
+            self.tick_portal(i);
             self.pick_up_items(i);
             self.pick_up_arrows(i);
         }
@@ -2129,9 +2152,12 @@ impl Game {
 
         if self.ticks.is_multiple_of(20) {
             self.unload_entities();
-            let players = &self.players;
-            self.world
-                .unload_unless(|pos| players.iter().any(|p| p.view.contains(pos)));
+            let (players, travels) = (&self.players, &self.travels);
+            let dimension = self.world.dimension();
+            self.world.unload_unless(|pos| {
+                players.iter().any(|p| p.view.contains(pos))
+                    || travels.iter().any(|travel| travel.holds(dimension, pos))
+            });
         }
         if self.autosave && self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
             self.save_players();

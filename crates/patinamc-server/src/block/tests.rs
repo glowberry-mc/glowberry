@@ -16,11 +16,12 @@ use patinamc_protocol::{
     packets::block::{BlockHit, BlockPos, DIRECTIONS_3D},
 };
 
-use patinamc_data::property::Direction;
+use patinamc_data::property::{AXIS, Axis, Direction};
 
 use super::{
     Actor, Behaviour, BlockWorld, Changes, Effect, NeighbourChange, Rules, Support, UseResult,
-    horizontal_facing, level::Blocks, nearest_directions, player_break, use_item_on, vanilla::*,
+    horizontal_facing, level::Blocks, nearest_directions, player_break, portal, use_item_on,
+    vanilla::*,
 };
 
 fn dump(name: &str) -> String {
@@ -993,4 +994,183 @@ fn decoration_fluid_writes_keep_the_existing_support_rules() {
         Effect::ScheduleTick { pos, .. } | Effect::ScheduleFluid { pos, .. } => *pos == kelp,
         _ => false,
     }));
+}
+
+/// Obsidian around `width` by `height` blocks of air, without corners,
+/// standing along `axis` with the inside's lowest block at 1, 1, 0.
+fn portal_frame(axis: Axis, width: i32, height: i32) -> Scratch {
+    let mut store = Scratch::default();
+    for across in 0..=width + 1 {
+        for y in 0..=height + 1 {
+            let side = across == 0 || across == width + 1;
+            let level = y == 0 || y == height + 1;
+            if side != level {
+                store.set_block(
+                    portal::along(axis, at(1, y, 0), across - 1),
+                    block::OBSIDIAN,
+                );
+            }
+        }
+    }
+    store
+}
+
+/// Strikes flint and steel on the frame's floor and returns how many
+/// portal blocks there are.
+fn light(store: &mut Scratch) -> usize {
+    LOOKING_SOUTH.click(store, "flint_and_steel", at(1, 0, 0), Direction::Up, TOP);
+    store.0.values().filter(|&&s| portal::is_portal(s)).count()
+}
+
+#[test]
+fn frames_light_from_two_by_three_to_twenty_one_a_side() {
+    for (width, height, lights) in [
+        (2, 3, true),
+        (21, 21, true),
+        (1, 3, false),
+        (2, 2, false),
+        (22, 3, false),
+        (2, 22, false),
+    ] {
+        for axis in [Axis::X, Axis::Z] {
+            let mut store = portal_frame(axis, width, height);
+            let lit = if lights { width * height } else { 0 };
+            assert_eq!(light(&mut store), lit as usize, "{width} by {height}");
+            let inside = store.block(at(1, 1, 0));
+            if lights {
+                assert_eq!(inside.get(AXIS), Some(axis));
+            } else {
+                // The fire burns on the obsidian all the same.
+                assert_eq!(inside.block(), block::FIRE.block());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_frame_with_something_in_it_stays_dark() {
+    let mut store = portal_frame(Axis::X, 2, 3);
+    store.set_block(at(2, 3, 0), state("cobweb"));
+    assert_eq!(light(&mut store), 0);
+}
+
+#[test]
+fn a_portal_goes_out_with_its_frame_but_not_with_what_is_in_front() {
+    let mut store = portal_frame(Axis::X, 3, 4);
+    assert_eq!(light(&mut store), 12);
+    let gate = portal::Gate::around(|pos| store.block(pos), at(3, 4, 0));
+    assert_eq!(
+        gate,
+        Some(portal::Gate {
+            axis: Axis::X,
+            corner: at(1, 1, 0),
+            width: 3,
+            height: 4
+        })
+    );
+
+    let rules = Rules::vanilla();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    level.set_block(at(2, 2, 1), block::STONE, super::flags::DEFAULT);
+    level.set_block(at(2, 2, 1), block::AIR, super::flags::DEFAULT);
+    assert!(portal::is_portal(level.block(at(2, 2, 0))));
+    level.set_block(at(0, 3, 0), block::AIR, super::flags::DEFAULT);
+    assert!(store.0.values().all(|&s| s == block::OBSIDIAN));
+}
+
+fn build_portal(store: &mut Scratch, origin: BlockPos, layers: (i32, i32)) -> portal::Gate {
+    let rules = Rules::vanilla();
+    let block_at = |pos| store.block(pos);
+    let site = portal::site(block_at, &rules, origin, Axis::X, layers, |_, _| 64)
+        .expect("room for a portal");
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(store, &rules, &mut changes);
+    portal::raise(&mut level, site, Axis::X)
+}
+
+#[test]
+fn a_new_portal_prefers_ground_with_room_in_front_and_behind() {
+    // A ledge one block wide under the traveller, and a wider one beyond.
+    let mut store = Scratch::default();
+    for x in -8..=8 {
+        for z in [0, 5, 6, 7, 8, 9] {
+            store.set_block(at(x, 63, z), block::STONE);
+        }
+    }
+    let mut ledge_only = Scratch(
+        store
+            .0
+            .iter()
+            .filter(|(pos, _)| pos.z == 0)
+            .map(|(&pos, &state)| (pos, state))
+            .collect(),
+    );
+    let gate = build_portal(&mut ledge_only, at(0, 80, 0), (0, 127));
+    assert_eq!(gate.corner, at(0, 64, 0));
+
+    let gate = build_portal(&mut store, at(0, 80, 0), (0, 127));
+    assert_eq!(gate.corner, at(0, 64, 6));
+    assert_eq!(store.block(at(-1, 66, 6)), block::OBSIDIAN);
+    assert_eq!(store.block(at(1, 66, 6)), state("nether_portal[axis=x]"));
+    assert_eq!(store.block(at(1, 67, 6)), block::OBSIDIAN);
+}
+
+#[test]
+fn a_new_portal_with_nowhere_to_stand_brings_its_own_platform() {
+    // In the open: a platform under it and nothing else.
+    let mut store = Scratch::default();
+    let gate = build_portal(&mut store, at(0, 80, 0), (0, 127));
+    assert_eq!(gate.corner, at(-1, 80, 0));
+    assert_eq!(store.block(at(0, 79, 1)), block::OBSIDIAN);
+    let obsidian = store.0.values().filter(|&&s| s == block::OBSIDIAN).count();
+    // Six for the platform and fourteen for the frame, sharing two.
+    assert_eq!(obsidian, 18);
+    assert_eq!(store.0.len(), 18 + 6);
+
+    // In solid rock below y 70: lifted to 70, with room carved to step out.
+    let mut store = Scratch::default();
+    for x in -20..=20 {
+        for y in 60..=64 {
+            for z in -20..=20 {
+                store.set_block(at(x, y, z), block::STONE);
+            }
+        }
+    }
+    for y in 65..=75 {
+        for (x, z) in [(-1, -1), (-1, 1), (0, -1), (0, 1)] {
+            store.set_block(at(x, y, z), block::STONE);
+        }
+    }
+    let gate = build_portal(&mut store, at(0, 20, 0), (60, 127));
+    assert_eq!(gate.corner, at(-1, 70, 0));
+    assert_eq!(store.block(at(0, 69, 1)), block::OBSIDIAN);
+    assert_eq!(store.block(at(0, 72, 1)), block::AIR);
+    assert_eq!(store.block(at(0, 73, 1)), block::STONE);
+}
+
+#[test]
+fn a_traveller_keeps_their_place_from_one_portal_to_the_next() {
+    let from = portal::Gate {
+        axis: Axis::X,
+        corner: at(0, 64, 0),
+        width: 2,
+        height: 3,
+    };
+    let to = portal::Gate {
+        axis: Axis::Z,
+        corner: at(100, 30, -8),
+        width: 4,
+        height: 5,
+    };
+    let near = |got: [f64; 3], want: [f64; 3]| {
+        assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1e-9), "{got:?}");
+    };
+    // Against the frame, on the floor, a quarter of a block in front.
+    let standing = from.standing([0.3, 64.0, 0.75], 1.8);
+    near(standing, [0.0, 0.0, 0.25]);
+    near(to.position(standing, 1.8), [100.75, 30.0, -7.7]);
+    // In the middle with their head against the top.
+    let standing = from.standing([1.0, 65.2, 0.5], 1.8);
+    near(to.position(standing, 1.8), [100.5, 33.2, -6.0]);
 }

@@ -70,6 +70,8 @@ pub enum UseResult {
     Done,
     /// A block was placed, so a survival player's stack shrinks.
     Placed,
+    /// Flint and steel or a fire charge lit a fire, which costs the item.
+    Ignited,
 }
 
 /// A player right clicks a block. `obstacles` are the hitboxes of everyone a
@@ -97,6 +99,9 @@ pub fn use_item_on(
         // Adventure players can only place on blocks an item names; no item
         // names any yet.
         return UseResult::Ignored;
+    }
+    if let Some(result) = super::vanilla::ignite(level, actor, item, hit) {
+        return result;
     }
     place(
         level,

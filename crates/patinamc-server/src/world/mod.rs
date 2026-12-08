@@ -32,6 +32,7 @@ pub mod palette;
 mod parity_test;
 mod pipeline;
 mod population;
+mod portals;
 pub mod pregen;
 pub(crate) mod scheduled;
 pub(crate) mod sky;
@@ -215,6 +216,7 @@ pub struct World {
     pub(crate) trace: Option<Vec<Traced>>,
     /// Loaded daylight detectors, which look at the sky once a second.
     daylight_detectors: Vec<BlockPos>,
+    portals: portals::Portals,
     /// Only non-empty entity chunks and read errors need a game-thread reply.
     entities_read: Vec<(ChunkPos, Result<Box<EntityRead>, ()>)>,
     /// `None` while the game thread is working in another dimension.
@@ -353,6 +355,7 @@ impl World {
             #[cfg(test)]
             trace: None,
             daylight_detectors: Vec::new(),
+            portals: portals::Portals::read(dir, dimension),
             entities_read: Vec::new(),
             state: Some(Box::new(state)),
         })
@@ -404,6 +407,7 @@ impl World {
             #[cfg(test)]
             trace: None,
             daylight_detectors: Vec::new(),
+            portals: portals::Portals::read(&self.dir, dimension),
             entities_read: Vec::new(),
             state: None,
         }
@@ -672,12 +676,16 @@ impl World {
                                 .filter(|entry| matches!(entry.data, BlockEntityData::Moving(_)))
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
+                        self.portals.chunk_loaded(pos, &chunk);
                         self.chunks.insert(pos, *chunk);
                         pos
                     }
                     io::Loaded::Failed(pos) => {
                         self.failed.insert(pos);
-                        self.chunks.insert(pos, Chunk::empty_in(self.height));
+                        let empty = Chunk::empty_in(self.height);
+                        // Shown empty, so no portal in it can be a way out.
+                        self.portals.chunk_loaded(pos, &empty);
+                        self.chunks.insert(pos, empty);
                         pos
                     }
                     io::Loaded::Cancelled(pos) => {
@@ -1004,15 +1012,22 @@ impl World {
             }
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
         }
-        if old.block() != state.block()
-            && let Some(local) = crate::block_entity::LocalPos::from_block(pos)
-        {
-            chunk.remove_block_entity(local);
+        if old.block() != state.block() {
+            if let Some(local) = crate::block_entity::LocalPos::from_block(pos) {
+                chunk.remove_block_entity(local);
+            }
+            self.portals.block_changed(pos, old, state);
         }
         if old != state {
             self.fluid_block_changed(pos, old, state);
         }
         Some(old)
+    }
+
+    /// The portal block nearest `to` within `radius` blocks along x and z,
+    /// loaded or not.
+    pub fn nearest_portal(&self, to: BlockPos, radius: i32) -> Option<BlockPos> {
+        self.portals.nearest(to, radius)
     }
 
     pub fn block_entity(&self, pos: BlockPos) -> Option<&crate::block_entity::BlockEntity> {
@@ -1221,6 +1236,7 @@ impl World {
                 saved += 1;
             }
         }
+        self.portals.save(&self.dir, self.dimension);
         if self.state.is_some() {
             self.save_level();
             self.save_world_data();
@@ -1273,6 +1289,7 @@ impl World {
                 saved += 1;
             }
         }
+        self.portals.save(&self.dir, self.dimension);
         // The dimension holding the level's state stops last, and saves it.
         if self.state.is_some() {
             self.save_level();

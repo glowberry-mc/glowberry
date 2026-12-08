@@ -53,6 +53,15 @@ impl Dimension {
         }
     }
 
+    /// The dimension type's `logical_height`: portals aren't made above
+    /// it, which keeps them under the Nether's roof.
+    pub const fn logical_height(self) -> i32 {
+        match self {
+            Self::Overworld => 384,
+            Self::Nether => 128,
+        }
+    }
+
     /// Network id of the dimension type.
     pub fn type_id(self) -> i32 {
         SyncedRegistry::get("minecraft:dimension_type")
@@ -82,6 +91,7 @@ mod tests {
             assert_eq!(json["height"], height.sections * 16, "{name}");
             assert_eq!(json["has_skylight"], height.sky, "{name}");
             assert_eq!(json["coordinate_scale"], dimension.coordinate_scale());
+            assert_eq!(json["logical_height"], dimension.logical_height());
         }
     }
 }
