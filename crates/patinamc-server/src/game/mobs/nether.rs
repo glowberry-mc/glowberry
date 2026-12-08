@@ -1,10 +1,40 @@
-use patinamc_data::Aabb;
+use patinamc_data::{Aabb, BlockId, EntityTypeId, ItemId, tag};
+use patinamc_protocol::{
+    encode,
+    item::ItemStack,
+    packets::{
+        block::{BlockPos, Hand},
+        play,
+    },
+};
+use smallvec::SmallVec;
+use uuid::Uuid;
 
-use super::{Game, Mob, Player, Slot, hostile::attackable};
+use super::{
+    Game, Mob, Player, Pursuit, Slot, Target, distance_squared,
+    hostile::{attackable, mob_damage},
+    ranged,
+};
 use crate::{
-    entity::mob::nether::{ZOMBIFIED, anger, clear_anger, renew_anger, set_anger},
+    effects::{Effect, EffectId},
+    entity::{
+        ITEMS, intersects,
+        item::NEVER_PICK_UP,
+        mob::{
+            BABY_AGE, block_at,
+            nether::{
+                ADMIRE_DISABLED, ADMIRES, ANGRY_AT, BRUTE, BRUTE_HOME, HOGLIN, INGOT, PIGLIN,
+                ZOGLIN, ZOMBIFIED, anger, clear_anger, conversion_time, equip_brute, forget,
+                immune_to_conversion, memory, remember, renew_anger, set_anger,
+                set_conversion_time, set_offhand, store_loved_item, tick_memory,
+            },
+        },
+        saved::{read_uuid, uuid_words},
+    },
     game::ray::Ray,
+    loot,
     rng::Rng,
+    vitals::DamageKind,
 };
 
 pub(super) fn may_target(mob: &Mob, player: &Player, now: i64) -> bool {
@@ -136,19 +166,22 @@ impl Game {
             min: [x - radius, y - 10.0, z - radius],
             max: [x + 1.0 + radius, y + 11.0, z + 1.0 + radius],
         };
-        for index in 0..self.entities.len() {
-            let slot = self.entities.at(index);
+        let mut neighbours = SmallVec::<[Slot; 8]>::new();
+        self.entities.visit_sections(&bounds, |slot| {
             if slot != source && slot.is_mob() {
                 let neighbour = self.entities.mob(slot);
                 if neighbour.type_id.name() == ZOMBIFIED
                     && !neighbour.no_ai
                     && neighbour.health > 0.0
                     && neighbour.goal_target == 0
-                    && crate::entity::intersects(&bounds, &neighbour.bbox())
+                    && intersects(&bounds, &neighbour.bbox())
                 {
-                    self.start_zombified_anger(slot, player);
+                    neighbours.push(slot);
                 }
             }
+        });
+        for slot in neighbours {
+            self.start_zombified_anger(slot, player);
         }
     }
 }
@@ -160,36 +193,6 @@ fn anger_expiry(now: i64, rng: &mut Rng) -> i64 {
 fn alert_delay(rng: &mut Rng) -> u8 {
     rng.between(80, 120) as u8
 }
-
-use super::{Pursuit, Target, hostile::mob_damage};
-use crate::{
-    effects::{Effect, EffectId},
-    entity::mob::{
-        BABY_AGE, block_at,
-        nether::{
-            ADMIRE_DISABLED, ADMIRES, ANGRY_AT, BRUTE, HOGLIN, INGOT, PIGLIN, ZOGLIN,
-            conversion_time, forget, immune_to_conversion, memory, remember, set_conversion_time,
-            set_offhand, store_loved_item, tick_memory,
-        },
-    },
-    entity::{
-        ITEMS, intersects,
-        item::NEVER_PICK_UP,
-        saved::{read_uuid, uuid_words},
-    },
-    loot,
-    vitals::DamageKind,
-};
-use patinamc_data::{BlockId, EntityTypeId, ItemId, tag};
-use patinamc_protocol::{
-    encode,
-    item::ItemStack,
-    packets::{
-        block::{BlockPos, Hand},
-        play,
-    },
-};
-use uuid::Uuid;
 
 pub(super) fn is_tusked(mob: &Mob) -> bool {
     matches!(mob.type_id.name(), HOGLIN | ZOGLIN)
@@ -349,15 +352,14 @@ impl Game {
                 event: 4,
             }),
         );
-        if !self.hurt_with_source(
-            index,
-            DamageKind::MobAttack,
-            attack,
-            super::HitSource::melee(Some(source)),
-        ) || !adult
-        {
-            return;
+        let mut hit = super::HitSource::melee(Some(source));
+        if adult {
+            hit.push = self.hoglin_toss(index, source.1, knockback);
         }
+        self.hurt_with_source(index, DamageKind::MobAttack, attack, hit);
+    }
+
+    fn hoglin_toss(&mut self, index: usize, origin: [f64; 3], knockback: f64) -> [f64; 3] {
         let player = &self.players[index];
         let resistance = crate::inventory::ARMOUR
             .map(|slot| {
@@ -369,25 +371,22 @@ impl Game {
                 )
             })
             .sum::<f64>();
-        let power = knockback - resistance;
+        let power = knockback - resistance.clamp(0.0, 1.0);
         if power <= 0.0 {
-            return;
+            return [0.0; 3];
         }
         let [dx, dz] = [
-            player.position[0] - source.1[0],
-            player.position[2] - source.1[2],
+            player.position[0] - origin[0],
+            player.position[2] - origin[2],
         ];
         let angle = self.rng.between(-10, 10) as f64;
         let scale = power * f64::from(self.rng.next_f32() * 0.5 + 0.2) / dx.hypot(dz).max(1.0e-5);
         let (sin, cos) = angle.sin_cos();
-        player.send(&play::SetEntityMotion {
-            entity_id: player.entity_id,
-            velocity: [
-                (dx * cos + dz * sin) * scale,
-                power * f64::from(self.rng.next_f32()) * 0.5,
-                (dz * cos - dx * sin) * scale,
-            ],
-        });
+        [
+            (dx * cos + dz * sin) * scale,
+            power * f64::from(self.rng.next_f32()) * 0.5,
+            (dz * cos - dx * sin) * scale,
+        ]
     }
 }
 
@@ -450,7 +449,7 @@ impl Game {
         };
         let eye = player.actor().eye_position();
         let uuid = player.uuid.as_u128();
-        let mut nearby = smallvec::SmallVec::<[Slot; 8]>::new();
+        let mut nearby = SmallVec::<[Slot; 8]>::new();
         self.entities.visit_sections(&area, |slot| {
             if !slot.is_mob() {
                 return;
@@ -555,7 +554,7 @@ impl Game {
                 return;
             }
             let item = self.entities.item(item_slot);
-            let d = super::distance_squared(mob.pos, item.pos);
+            let d = distance_squared(mob.pos, item.pos);
             if d < best
                 && !item.removed
                 && item.pickup_delay != NEVER_PICK_UP
@@ -614,7 +613,7 @@ impl Game {
         let at = mob.pos;
         mob.goal_target = 0;
         mob.set_aggressive(false);
-        super::ranged::clear(mob);
+        ranged::clear(mob);
         mob.reset_navigation();
         remember(mob, ADMIRES, true, Some(119));
         self.piglin_offhand(slot, &taken);
@@ -655,7 +654,7 @@ impl Game {
                 player.game_mode != play::GameMode::Spectator && !player.vitals.is_dead()
             })
             .filter_map(|player| {
-                let distance = super::distance_squared(at, player.position);
+                let distance = distance_squared(at, player.position);
                 (distance <= 16.0 * 16.0
                     && !Ray::between(origin, player.actor().eye_position())
                         .hits_collision(&self.world))
@@ -714,7 +713,6 @@ impl Game {
 }
 
 pub(super) fn set_brute_home(mob: &mut Mob, dimension: &str) {
-    use crate::entity::mob::nether::BRUTE_HOME;
     if memory(mob, BRUTE_HOME).is_none() {
         let pos = block_at(mob.pos);
         remember(
@@ -733,7 +731,6 @@ pub(super) fn set_brute_home(mob: &mut Mob, dimension: &str) {
 
 impl Game {
     pub(super) fn brute_guard(&self, slot: Slot) -> Option<Target> {
-        use crate::entity::mob::nether::BRUTE_HOME;
         let mob = self.entities.mob(slot);
         if mob.type_id.name() != BRUTE {
             return None;
@@ -743,7 +740,7 @@ impl Game {
             return None;
         };
         let feet = [f64::from(*x) + 0.5, f64::from(*y), f64::from(*z) + 0.5];
-        let distance = super::distance_squared(mob.pos, feet);
+        let distance = distance_squared(mob.pos, feet);
         (home.str("dimension") == Some(self.world.dimension().id()) && distance > 25.0).then_some(
             Target {
                 feet,
@@ -756,15 +753,15 @@ impl Game {
 
 impl Game {
     pub(in crate::game) fn prepare_loaded_bastion_mob(&self, mob: &mut Mob) {
-        use crate::entity::mob::nether::equip_brute;
-
         if mob.type_id.name() != BRUTE {
             return;
         }
         // The bundled bastion templates still carry the legacy equipment
         // list. Older PatinaMC saves retain it with no axe or home memory.
         let template = mob.extra.as_ref().is_some_and(|nbt| {
-            nbt.contains("HandItems") && nbt.bool("PersistenceRequired") == Some(true)
+            nbt.contains("HandItems")
+                && nbt.bool("PersistenceRequired") == Some(true)
+                && memory(mob, BRUTE_HOME).is_none()
         });
         if !template {
             return;
@@ -773,5 +770,49 @@ impl Game {
             equip_brute(mob);
         }
         set_brute_home(mob, self.world.dimension().id());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::entity_chunks::tests::{TestWorld, open_game};
+    use patinamc_nbt::Compound;
+
+    #[test]
+    fn nether_mobs_convert_on_the_same_tick_as_vanilla() {
+        let world =
+            TestWorld(std::env::temp_dir().join(format!("patina-zombify-{}", Uuid::new_v4())));
+        let mut game = open_game(&world.0);
+        for (source, target) in [(HOGLIN, ZOGLIN), (PIGLIN, ZOMBIFIED), (BRUTE, ZOMBIFIED)] {
+            let [x, y, z] = [0.5, -60.0, 0.5];
+            let mut data = Compound::new().with("CustomName", "Conversion");
+            if source == HOGLIN {
+                data.insert("Age", -24_000_i32);
+            } else if source == PIGLIN {
+                data.insert("IsBaby", true);
+            }
+            game.summon(source, [x, y, z], data).unwrap();
+            let slot = game.entities.mob_slots().last().unwrap();
+            let original = game.entities.mob(slot);
+            let baby = original.age < 0;
+            let equipment = original.equipment("mainhand");
+            for tick in 1..=301 {
+                assert_eq!(
+                    game.tick_zombification(slot),
+                    tick == 301,
+                    "{source} tick {tick}"
+                );
+            }
+            let converted = game.entities.mob(game.entities.mob_slots().last().unwrap());
+            assert_eq!(converted.type_id.name(), target);
+            assert_eq!(converted.age < 0, baby);
+            assert_eq!(converted.equipment("mainhand").item(), equipment.item());
+            assert_eq!(
+                converted.extra.as_ref().unwrap().str("CustomName"),
+                Some("Conversion")
+            );
+            assert_eq!(converted.effects.level("minecraft:nausea"), 1);
+        }
     }
 }

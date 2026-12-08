@@ -830,6 +830,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nether_mob_nbt_matches_vanilla_probe() {
+        let Some(dir) = std::env::var_os("PATINAMC_NETHER_MOB_PROBE") else {
+            return;
+        };
+        let bytes = fs::read(Path::new(&dir).join("nether-mobs.nbt")).unwrap();
+        let fixtures =
+            patinamc_nbt::read_disk_compound_slice(&mut &bytes[..], Limits::unlimited()).unwrap();
+        assert_eq!(fixtures.len(), 5);
+        let registry = MobRegistry::vanilla();
+        for (_, saved) in fixtures.iter() {
+            let nbt = saved.as_compound().unwrap();
+            let name = nbt.str("id").unwrap();
+            let entity =
+                StoredEntity::read_counting(nbt.clone(), &registry, &mut Counts::default())
+                    .unwrap();
+            assert!(
+                matches!(&entity, StoredEntity::Mob(_)),
+                "{name} stayed dormant"
+            );
+            let written = entity.into_nbt().unwrap();
+            for key in [
+                "UUID",
+                "Health",
+                "Pos",
+                "equipment",
+                "Inventory",
+                "Brain",
+                "TimeInOverworld",
+                "IsImmuneToZombification",
+                "anger_end_time",
+                "angry_at",
+                "Age",
+                "InLove",
+                "IsBaby",
+            ] {
+                if let Some(value) = nbt.get(key) {
+                    assert_eq!(written.get(key), Some(value), "{name} {key}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn dormant_mobs_count_as_in_the_vanilla_spawn_probe() {
         use patinamc_data::spawns::Category;
         let mobs = MobRegistry::vanilla();

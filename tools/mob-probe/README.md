@@ -229,3 +229,11 @@ PATINAMC_SUFFOCATION_TRACE="$probe/mobs.txt" cargo test -p patinamc-server suffo
 Vanilla takes 1 HP on the first trapped tick and every 10 ticks thereafter.
 With just a head-height block and enough room at its feet, a player takes
 the first hit and then crawls under the block.
+
+## Nether mobs
+
+Run `tools/mob-probe/run.sh /tmp/nether-mob-probe nether-mobs`. The probe hits a
+zombified piglin near three others, records which ones get angry and records
+the remaining timer. It also checks Overworld conversion on ticks 300 and 301,
+and exports five entities as `nether-mobs.nbt`. Set `PATINAMC_NETHER_MOB_PROBE`
+to that directory when running `nether_mob_nbt_matches_vanilla_probe`.

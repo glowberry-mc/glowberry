@@ -19,6 +19,10 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -111,8 +115,9 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = args[0].equals("natural") || args[0].equals("suffocation");
-            boolean real = live || args[0].equals("normal") || args[0].equals("survey");
-            var server = real ? probeServer(storage, packs, live ? 42 : Long.parseLong(args[1]), live)
+            boolean netherMobs = args[0].equals("nether-mobs");
+            boolean real = live || netherMobs || args[0].equals("normal") || args[0].equals("survey");
+            var server = real ? probeServer(storage, packs, live || netherMobs ? 42 : Long.parseLong(args[1]), live || netherMobs)
                 : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
             var initialise = real ? MinecraftServer.class.getDeclaredMethod("createLevels")
                 : GameTestServer.class.getDeclaredMethod("initServer");
@@ -127,6 +132,7 @@ public final class MobProbe {
                     case "placements" -> placements(args);
                     case "natural" -> natural(server.overworld(), args);
                     case "suffocation" -> suffocation(server.overworld());
+                    case "nether-mobs" -> netherMobs(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -190,6 +196,67 @@ public final class MobProbe {
         player.setGameMode(spectator ? GameType.SPECTATOR : GameType.CREATIVE);
         world.addNewPlayer(player);
         return player;
+    }
+
+    static <T extends Mob> T placeMob(ServerLevel world, T mob, double x, double y, double z) {
+        world.getChunk((int) x >> 4, (int) z >> 4);
+        mob.setPos(x, y, z);
+        mob.setNoGravity(true);
+        if (!world.addFreshEntity(mob)) throw new IllegalStateException("Could not add " + mob);
+        return mob;
+    }
+
+    static CompoundTag saveMob(ServerLevel world, Mob mob) {
+        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+        mob.save(output);
+        return output.buildResult();
+    }
+
+    static void netherMobs(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        world.getChunk(0, 0);
+        double y = world.getHeight(Heightmap.Types.WORLD_SURFACE, 8, 8);
+        var player = anchor(world, 0, 10.5, y, 8.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        var source = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 8.5, y, 8.5);
+        source.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.GOLDEN_SWORD));
+        var inside = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 43, y, 8.5);
+        var outside = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 46, y, 8.5);
+        var high = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 12, y + 12, 8.5);
+        var group = List.of(source, inside, outside, high);
+        for (int i = 0; i < 10; i++) for (var mob : group) world.tickNonPassenger(mob);
+        dump.printf("before hit %s%n", source.getTarget() != null);
+        source.hurtServer(world, world.damageSources().playerAttack(player), 1);
+        for (int i = 0; i < 10; i++) for (var mob : group) world.tickNonPassenger(mob);
+        dump.printf("anger source, 34.5 across, 37.5 across, 12 up %s%n",
+            group.stream().map(ZombifiedPiglin::isAngry).toList());
+        dump.printf("remaining anger ticks %d%n", source.getPersistentAngerEndTime() - world.getGameTime());
+
+        var hoglin = placeMob(world, EntityTypes.HOGLIN.create(world, EntitySpawnReason.COMMAND), 72.5, y, 8.5);
+        var piglin = placeMob(world, EntityTypes.PIGLIN.create(world, EntitySpawnReason.COMMAND), 80.5, y, 8.5);
+        piglin.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
+        piglin.getInventory().setItem(0, new ItemStack(Items.GOLD_NUGGET, 4));
+        var brute = placeMob(world, EntityTypes.PIGLIN_BRUTE.create(world, EntitySpawnReason.COMMAND), 88.5, y, 8.5);
+        brute.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.GOLDEN_AXE));
+        var zoglin = placeMob(world, EntityTypes.ZOGLIN.create(world, EntitySpawnReason.COMMAND), 96.5, y, 8.5);
+        var fixtures = new CompoundTag();
+        for (var mob : List.of(source, hoglin, piglin, brute, zoglin)) {
+            var nbt = saveMob(world, mob);
+            fixtures.put(mob.getType().toString(), nbt);
+        }
+        try (var output = new DataOutputStream(Files.newOutputStream(Path.of("nether-mobs.nbt")))) {
+            NbtIo.write(fixtures, output);
+        }
+        for (int tick = 1; tick <= 301; tick++) {
+            for (var mob : List.of(hoglin, piglin, brute)) {
+                if (mob.isAlive()) world.tickNonPassenger(mob);
+            }
+            if (tick >= 300)
+                dump.printf("conversion tick %d removed %s%n", tick,
+                    List.of(hoglin, piglin, brute).stream().map(Mob::isRemoved).toList());
+        }
     }
 
     static void suffocation(ServerLevel world) {
