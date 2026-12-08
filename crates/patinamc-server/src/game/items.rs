@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::Game;
 use crate::{
     entity::{
-        ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, ORBS, Slot, TNT,
+        ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
         item::{DroppedItem, SyncState, THROWN_DELAY},
         mob::Mob,
     },
@@ -161,9 +161,11 @@ impl Game {
                         TNT => super::tnt::pairing(entities.tnt(slot))
                             .into_iter()
                             .collect(),
-                        FIREBALLS => super::fireballs::pairing(entities.fireball(slot))
-                            .into_iter()
-                            .collect(),
+                        FIREBALLS | LARGE_FIREBALLS => {
+                            super::fireballs::pairing(entities.fireball(slot))
+                                .into_iter()
+                                .collect()
+                        }
                         _ => super::mobs::pairing(entities.mob(slot)),
                     });
                     for packet in packets {
@@ -181,7 +183,7 @@ impl Game {
                 ARROWS => self.sync_arrow(slot, has_viewers),
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
                 TNT => self.sync_tnt(slot, has_viewers),
-                FIREBALLS => self.sync_fireball(slot, has_viewers),
+                FIREBALLS | LARGE_FIREBALLS => self.sync_fireball(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
             }
         }
@@ -258,7 +260,9 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
             super::falling_blocks::visible(entities.falling_block(slot), player, range)
         }
         TNT => super::tnt::visible(entities.tnt(slot), player, range),
-        FIREBALLS => super::fireballs::visible(entities.fireball(slot), player, range),
+        FIREBALLS | LARGE_FIREBALLS => {
+            super::fireballs::visible(entities.fireball(slot), player, range)
+        }
         _ => entities.mob(slot).visible_from(player.position, range),
     }
 }

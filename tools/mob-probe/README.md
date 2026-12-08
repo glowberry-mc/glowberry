@@ -262,3 +262,19 @@ zombified piglin near four others and records which ones acquire the attacker
 as their target and how much anger time remains. It also checks Overworld conversion on ticks 300 and 301,
 and exports five entities as `nether-mobs.nbt`. Set `PATINAMC_NETHER_MOB_PROBE`
 to that directory when running `nether_mob_nbt_matches_vanilla_probe`.
+
+
+## Ghasts
+
+`tools/spawn-probe/run.sh placements minecraft:ghast` reports a 4 by 4
+body and ground placement. The `rules nether` fixture accepted 17 of 400
+seeded draws in Normal at every tested light level on stone, netherrack,
+nether wart blocks and magma blocks, and zero on glass, bedrock or in
+Peaceful.
+
+`tools/mob-probe/run.sh <directory> ghast` records a player's return of
+a ghast's fireball. The shot reversed at 1 block per tick, hit in five ticks
+at x=10.35 and reduced the ghast from 10 health to zero.
+Set `PATINAMC_GHAST_PROBE` to the same directory when
+running `ghast_nbt_matches_vanilla_probe` to compare the saved ghast and
+large fireball.

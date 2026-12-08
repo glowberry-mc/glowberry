@@ -369,6 +369,42 @@ fn strays_need_direct_sky_to_spawn() {
 }
 
 #[test]
+fn ghast_ground_and_chance_match_the_vanilla_probe() {
+    use patinamc_data::{EntityTypeId, block};
+
+    let (mut game, _dir) = flat_game();
+    let place = BlockPos::new(8, -60, 8);
+    load(&mut game, ChunkPos::of_block(place));
+    let ty = game
+        .world
+        .mob_registry()
+        .get(EntityTypeId::from_name("minecraft:ghast").unwrap())
+        .unwrap();
+    assert_eq!(ty.dimensions(), (4.0, 4.0));
+    for (ground, expected) in [
+        (block::NETHERRACK, 17),
+        (block::NETHER_WART_BLOCK, 17),
+        (block::MAGMA_BLOCK, 17),
+        (block::BEDROCK, 0),
+        (block::GLASS, 0),
+    ] {
+        game.world.set_block(BlockPos::new(8, -61, 8), ground);
+        let world = SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
+        };
+        let mut random = CarverRandom::new(1);
+        let count = (0..400)
+            .filter(|_| world.ground_allows(place, ty, ty.natural_spawn().unwrap(), 0, &mut random))
+            .count();
+        assert_eq!(count, expected, "ground {ground:?}");
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn nether_piglin_and_hoglin_placements_match_vanilla() {
     use patinamc_data::{EntityTypeId, block};
 

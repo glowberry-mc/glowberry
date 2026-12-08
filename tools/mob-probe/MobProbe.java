@@ -121,7 +121,7 @@ public final class MobProbe {
             boolean live = args[0].equals("natural") || args[0].equals("suffocation");
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
-            boolean fixture = live || netherMobs || args[0].equals("rules");
+            boolean fixture = live || netherMobs || args[0].equals("rules") || args[0].equals("ghast");
             boolean real = fixture || args[0].equals("normal") || args[0].equals("survey");
             var server = real ? probeServer(storage, packs, fixture ? 42 : Long.parseLong(args[1]), fixture)
                 : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
@@ -144,6 +144,7 @@ public final class MobProbe {
                     case "natural" -> natural(server.overworld(), args);
                     case "suffocation" -> suffocation(server.overworld());
                     case "nether-mobs" -> netherMobs(server.overworld());
+                    case "ghast" -> ghast(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -221,6 +222,46 @@ public final class MobProbe {
         var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
         mob.save(output);
         return output.buildResult();
+    }
+
+    static void ghast(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        world.getGameRules().set(GameRules.MOB_GRIEFING, false, server);
+        world.getChunk(0, 0);
+        var ghast = placeMob(world, EntityTypes.GHAST.create(world, EntitySpawnReason.COMMAND), 12.5, 70, 8.5);
+        ghast.setNoAi(true);
+        var manager = ServerLevel.class.getDeclaredField("entityManager");
+        manager.setAccessible(true);
+        ((PersistentEntitySectionManager<?>) manager.get(world)).updateChunkStatus(ghast.chunkPosition(), Visibility.TRACKED);
+        var player = anchor(world, 0, 3.5, 70, 8.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        player.setYRot(-90);
+        var shot = new net.minecraft.world.entity.projectile.hurtingprojectile.LargeFireball(
+            world, ghast, new Vec3(-1, 0, 0), 1);
+        shot.setPos(5.5, 72, 8.5);
+        world.addFreshEntity(shot);
+        var fixtures = new CompoundTag();
+        fixtures.put("ghast", saveMob(world, ghast));
+        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+        shot.save(output);
+        fixtures.put("fireball", output.buildResult());
+        try (var file = new DataOutputStream(Files.newOutputStream(Path.of("ghast.nbt")))) {
+            NbtIo.write(fixtures, file);
+        }
+        dump.printf("ghast %.2f x %.2f, eyes %.2f, health %.0f%n",
+            ghast.getBbWidth(), ghast.getBbHeight(), ghast.getEyeHeight(), ghast.getHealth());
+        player.attack(shot);
+        dump.printf("reflected %s velocity %.2f %.2f %.2f%n",
+            shot.getOwner() == player, shot.getDeltaMovement().x, shot.getDeltaMovement().y,
+            shot.getDeltaMovement().z);
+        int elapsed = 0;
+        while (!shot.isRemoved() && elapsed < 20) {
+            world.tickNonPassenger(shot);
+            elapsed++;
+        }
+        dump.printf("impact after %d ticks at %.2f, ghast health %.0f%n", elapsed, shot.getX(), ghast.getHealth());
     }
 
     static void netherMobs(ServerLevel world) throws Exception {
@@ -918,7 +959,7 @@ public final class MobProbe {
         var point = new BlockPos(8, 70, 8);
         var types = List.of(EntityTypes.ZOMBIE, EntityTypes.SKELETON, EntityTypes.BLAZE,
             EntityTypes.WITHER_SKELETON, EntityTypes.MAGMA_CUBE, EntityTypes.PIGLIN,
-            EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.HOGLIN);
+            EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.HOGLIN, EntityTypes.GHAST);
         var grounds = List.of(Blocks.STONE, Blocks.NETHERRACK, Blocks.GLASS, Blocks.AIR,
             Blocks.NETHER_WART_BLOCK, Blocks.WARPED_WART_BLOCK, Blocks.CRIMSON_NYLIUM,
             Blocks.NETHER_BRICKS, Blocks.MAGMA_BLOCK, Blocks.BEDROCK);

@@ -1,5 +1,4 @@
-//! Small fireballs, the blaze's shot. They keep their own flight state and
-//! hit once: whatever they meet, they are gone afterwards.
+//! Flight state shared by blaze and ghast fireballs.
 
 use std::sync::Arc;
 
@@ -8,7 +7,8 @@ use patinamc_nbt::Compound;
 
 use super::projectile::angles;
 
-pub const NAME: &str = "minecraft:small_fireball";
+pub const SMALL_NAME: &str = "minecraft:small_fireball";
+pub const LARGE_NAME: &str = "minecraft:fireball";
 
 /// Added along the direction of travel each tick before drag.
 pub const DEFAULT_POWER: f64 = 0.1;
@@ -20,6 +20,7 @@ pub const BURN_TICKS: i16 = 100;
 const SIZE: f64 = 0.3125_f32 as f64;
 
 #[derive(Clone)]
+pub struct Fireball {
     pub uuid: u128,
     pub owner: u128,
     pub id: i32,
@@ -31,9 +32,11 @@ const SIZE: f64 = 0.3125_f32 as f64;
     pub left_owner: bool,
     pub has_been_shot: bool,
     pub removed: bool,
+    pub explosion_power: Option<i8>,
     pub extra: Option<Arc<Compound>>,
 }
 
+impl Fireball {
     /// `direction` is any vector pointing the way it flies; its length is ignored.
     pub fn new(uuid: u128, pos: [f64; 3], direction: [f64; 3]) -> Self {
         let mut fireball = Self {
@@ -48,6 +51,7 @@ const SIZE: f64 = 0.3125_f32 as f64;
             left_owner: false,
             has_been_shot: false,
             removed: false,
+            explosion_power: None,
             extra: None,
         };
         fireball.aim(direction);
@@ -65,12 +69,25 @@ const SIZE: f64 = 0.3125_f32 as f64;
         self.rotation = angles(self.velocity);
     }
 
+    pub fn name(&self) -> &'static str {
+        if self.explosion_power.is_some() {
+            LARGE_NAME
+        } else {
+            SMALL_NAME
+        }
+    }
+
     pub fn hitbox(&self) -> Aabb {
         let [x, y, z] = self.pos;
-        let half = SIZE / 2.0;
+        let size = if self.explosion_power.is_some() {
+            1.0
+        } else {
+            SIZE
+        };
+        let half = size / 2.0;
         Aabb {
             min: [x - half, y, z - half],
-            max: [x + half, y + SIZE, z + half],
+            max: [x + half, y + size, z + half],
         }
     }
 
@@ -95,6 +112,8 @@ mod tests {
 
     #[test]
     fn drag_settles_the_flight_speed_where_push_and_drag_balance() {
+        let mut shot = Fireball::new(1, [0.0; 3], [3.0, 0.0, 4.0]);
+        let speed = |shot: &Fireball| shot.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
         assert!((speed(&shot) - DEFAULT_POWER).abs() < 1.0e-12);
         for _ in 0..400 {
             shot.accelerate(false);

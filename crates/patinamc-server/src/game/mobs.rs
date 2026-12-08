@@ -8,6 +8,7 @@ pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
 mod blaze;
 mod cube;
+mod ghast;
 mod ranged;
 
 use bytes::Bytes;
@@ -27,7 +28,8 @@ use uuid::Uuid;
 use super::{Game, Player, items::position_sync, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, ORBS, Slot, TNT, falling_block,
+        ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
+        falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target},
         physics, projectile,
@@ -146,8 +148,13 @@ impl Game {
             }
             StoredEntity::Fireball(mut entity) => {
                 entity.id = id;
+                let name = if entity.explosion_power.is_some() {
+                    "entity.minecraft.fireball"
+                } else {
+                    "entity.minecraft.small_fireball"
+                };
                 self.entities.add_fireball(entity);
-                default_name("entity.minecraft.small_fireball")
+                default_name(name)
             }
             StoredEntity::Raw(_) => unreachable!("raw entity rejected above"),
         })
@@ -175,7 +182,7 @@ impl Game {
                 ARROWS => self.tick_arrow(slot),
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
-                FIREBALLS => self.tick_fireball(slot),
+                FIREBALLS | LARGE_FIREBALLS => self.tick_fireball(slot),
                 _ => self.tick_mob(slot, shade),
             }
         }
@@ -290,13 +297,20 @@ impl Game {
         } else {
             target
         };
+        if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::ghast::NAME {
+            self.fly_ghast(slot);
+        }
         let mob = self.entities.mob_mut(slot);
-        let step = mob.navigate(
-            &self.world,
-            &mut self.pathfinder,
-            target.as_ref(),
-            &mut self.rng,
-        );
+        let step = if mob.ty.hooks.flying {
+            None
+        } else {
+            mob.navigate(
+                &self.world,
+                &mut self.pathfinder,
+                target.as_ref(),
+                &mut self.rng,
+            )
+        };
         let mut result = mob.tick(&self.world, target.as_ref(), step, &mut self.rng);
         self.entities.refile(slot, before);
         if let Some((kind, amount)) = result.damage {
@@ -353,6 +367,9 @@ impl Game {
     }
 
     pub(super) fn attack_mob(&mut self, index: usize, id: i32) {
+        if self.deflect_fireball(index, id) {
+            return;
+        }
         // The server allows the vanilla interaction range plus a 3-block
         // tolerance for the position the attacking client's already seen.
         let Some(slot) = self.reachable_mob(index, id, 6.0) else {
@@ -494,6 +511,14 @@ impl Game {
             .cause
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
         let victim = self.entities.mob(slot).type_id.name();
+        let reflected_ghast_shot = victim == crate::entity::mob::vanilla::ghast::NAME
+            && source == "minecraft:fireball"
+            && attacker.is_some()
+            && attack.direct.is_some_and(|id| {
+                self.entities
+                    .by_id(id)
+                    .is_some_and(|slot| slot.pool() == crate::entity::LARGE_FIREBALLS)
+            });
         let context = if arrow {
             EnchantContext::arrow(victim, attacker.map(|_| "minecraft:player"))
         } else if player_attack {
@@ -524,7 +549,9 @@ impl Game {
             )
         });
         let mob = self.entities.mob_mut(slot);
-        if (mob.ty.hooks.fire_immune && enchanting::damage_tag(source, "minecraft:is_fire"))
+        if (mob.ty.hooks.fire_immune
+            && !reflected_ghast_shot
+            && enchanting::damage_tag(source, "minecraft:is_fire"))
             || (source == "minecraft:on_fire" && mob.effects.level("minecraft:fire_resistance") > 0)
         {
             return false;
@@ -589,7 +616,9 @@ impl Game {
                 * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
                 * resistance
         };
-        let amount = if falling && !mob.equipment("head").is_empty() {
+        let amount = if reflected_ghast_shot {
+            1000.0
+        } else if falling && !mob.equipment("head").is_empty() {
             amount * 0.75
         } else {
             amount
@@ -608,7 +637,7 @@ impl Game {
             }
         }
         let (id, pos) = (mob.id, mob.pos);
-        if player_attack {
+        if player_attack || reflected_ghast_shot {
             mob.player_damage_ticks = 100;
         }
         if mob.ty.hostile.is_none() {
@@ -689,6 +718,9 @@ impl Game {
                 let equipped = loot::mob_equipment_drops(mob, drop_bonus, &mut self.rng);
                 for stack in drops.chain(equipped) {
                     self.mob_drop(pos, stack);
+                }
+                if reflected_ghast_shot {
+                    self.mob_drop(pos, loot::farm_stack("music_disc_tears", 1));
                 }
                 self.drop_piglin_inventory(slot, false);
                 let points = loot::mob_experience(self.entities.mob(slot), &mut self.rng);

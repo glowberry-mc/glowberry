@@ -361,7 +361,9 @@ impl Cycle {
                     NaturalSpawn::Animal { .. } => {
                         mob.set_generated(biome, placed, &mut individual)
                     }
-                    NaturalSpawn::AnyLightMonster => mob.set_generated(biome, 0, &mut individual),
+                    NaturalSpawn::AnyLightMonster | NaturalSpawn::Ghast => {
+                        mob.set_generated(biome, 0, &mut individual)
+                    }
                     NaturalSpawn::Monster { baby_chance, .. }
                     | NaturalSpawn::NetherMonster {
                         baby_group_chance: baby_chance,
@@ -381,7 +383,7 @@ impl Cycle {
                 self.count_local(destination, category as usize, 1);
                 placed += 1;
                 added += 1;
-                if added == 4 {
+                if added == 4 || matches!(kind, NaturalSpawn::Ghast) {
                     return added;
                 }
             }
@@ -429,6 +431,7 @@ impl SpawnWorld<'_> {
         match kind {
             NaturalSpawn::Animal { ground_tag } => in_tag(below, ground_tag),
             NaturalSpawn::AnyLightMonster => true,
+            NaturalSpawn::Ghast => random.below(20) == 0,
             NaturalSpawn::NetherMonster { .. } => below != block::NETHER_WART_BLOCK,
             NaturalSpawn::Monster {
                 sky_above_powder_snow,

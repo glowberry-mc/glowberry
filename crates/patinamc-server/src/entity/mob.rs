@@ -165,6 +165,8 @@ pub enum NaturalSpawn {
     },
     /// A monster that spawns in any light, such as a blaze.
     AnyLightMonster,
+    /// Ghasts attempt one ground spawn per cluster and ignore light.
+    Ghast,
     /// Piglins and hoglins ignore light and avoid spawning on nether wart blocks.
     NetherMonster {
         baby_group_chance: f32,
@@ -265,6 +267,8 @@ pub struct MobHooks {
     pub fire_immune: bool,
     /// Hurt by 1 each tick spent in water or rain.
     pub water_sensitive: bool,
+    /// Flies without gravity, with the same drag along all three axes.
+    pub flying: bool,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
     /// What it drops when killed, in place of the hostile loot list.
@@ -296,6 +300,8 @@ pub struct Split {
 pub enum AttackGoal {
     /// Charge up, then three small fireballs, as a blaze does.
     Fireballs,
+    /// Charge and launch a large, redirectable fireball.
+    LargeFireball,
     /// Hop towards the target a jump at a time, as a cube does.
     Hop,
 }
@@ -321,6 +327,7 @@ impl MobHooks {
         picks_up_loot: false,
         fire_immune: false,
         water_sensitive: false,
+        flying: false,
         attack: None,
         drops: None,
         experience: None,
@@ -997,7 +1004,7 @@ impl Mob {
                 }
             }
         }
-        if !self.no_ai && self.health > 0.0 {
+        if !self.ty.hooks.flying && !self.no_ai && self.health > 0.0 {
             self.steer(target, step, eye_height, wet, ground_friction, rng);
         }
         let levitation = self.effects.level("minecraft:levitation");
@@ -1060,7 +1067,7 @@ impl Mob {
         self.vel[2] *= friction;
         if levitation > 0 {
             self.vel[1] += (0.05 * f64::from(levitation) - self.vel[1]) * 0.2;
-        } else if !self.no_gravity {
+        } else if !self.no_gravity && !self.ty.hooks.flying {
             self.vel[1] -= if wet {
                 0.02
             } else if slow_falling {
@@ -1069,7 +1076,13 @@ impl Mob {
                 0.08
             };
         }
-        self.vel[1] *= if wet { 0.8 } else { 0.98 };
+        self.vel[1] *= if self.ty.hooks.flying {
+            friction
+        } else if wet {
+            0.8
+        } else {
+            0.98
+        };
         if let Some(scale) = self.ty.descent_scale
             && !self.on_ground
             && self.vel[1] < 0.0

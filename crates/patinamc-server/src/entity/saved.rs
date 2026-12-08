@@ -10,6 +10,7 @@ use patinamc_protocol::item::ItemStack;
 use super::{
     arrow::{self, Arrow, Pickup},
     falling_block::{self, FallingBlock},
+    fireball::{self, Fireball},
     item::{DroppedItem, SyncState},
     mob::{Mob, MobRegistry, RegisteredMob},
     orb::Orb,
@@ -59,6 +60,7 @@ pub enum StoredEntity {
     Arrow(Arrow),
     FallingBlock(FallingBlock),
     Tnt(PrimedTnt),
+    Fireball(Fireball),
     Mob(Mob),
     Raw(Arc<[u8]>),
 }
@@ -95,7 +97,11 @@ impl StoredEntity {
             {
                 Some(Self::Arrow(read_arrow(nbt, base)))
             }
-            fireball::NAME => Some(Self::Fireball(read_fireball(nbt, base))),
+            fireball::SMALL_NAME | fireball::LARGE_NAME => Some(Self::Fireball(read_fireball(
+                nbt,
+                base,
+                name == fireball::LARGE_NAME,
+            ))),
             name if name.contains(':') => {
                 let ty = mobs.get(EntityTypeId::from_name(name)?)?;
                 Some(Self::Mob(read_mob(nbt, base, ty)))
@@ -552,6 +558,8 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     nbt
 }
 
+fn read_fireball(nbt: &Compound, base: Base, large: bool) -> Fireball {
+    let mut entity = Fireball::new(base.uuid, base.pos, base.velocity);
     // A saved shot keeps the speed it had, not the one a new shot starts at.
     entity.velocity = base.velocity;
     entity.rotation = base.rotation;
@@ -562,15 +570,23 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     entity.owner = read_uuid(nbt, "Owner").unwrap_or(0);
     entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
+    entity.explosion_power = large.then(|| nbt.byte("ExplosionPower").unwrap_or(1));
     entity.extra = SavedFields::read(
         nbt,
-        &["Owner", "LeftOwner", "HasBeenShot", "acceleration_power"],
+        &[
+            "Owner",
+            "LeftOwner",
+            "HasBeenShot",
+            "acceleration_power",
+            "ExplosionPower",
+        ],
         None,
     )
     .extra;
     entity
 }
 
+fn write_fireball(entity: Fireball) -> Compound {
     let mut nbt = Base {
         uuid: entity.uuid,
         pos: entity.pos,
@@ -579,7 +595,7 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
         on_ground: false,
     }
     .write(
-        fireball::NAME,
+        entity.name(),
         SavedFields {
             extra: entity.extra,
             ..SavedFields::default()
@@ -587,6 +603,9 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     );
     nbt.remove("Health");
     nbt.insert("acceleration_power", entity.power);
+    if let Some(power) = entity.explosion_power {
+        nbt.insert("ExplosionPower", power);
+    }
     nbt.insert("HasBeenShot", entity.has_been_shot);
     if entity.owner != 0 {
         nbt.insert("Owner", uuid_words(entity.owner));
@@ -891,6 +910,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ghast_nbt_matches_vanilla_probe() {
+        let Some(dir) = std::env::var_os("PATINAMC_GHAST_PROBE") else {
+            return;
+        };
+        let bytes = fs::read(Path::new(&dir).join("ghast.nbt")).unwrap();
+        let fixtures =
+            patinamc_nbt::read_disk_compound_slice(&mut &bytes[..], Limits::unlimited()).unwrap();
+        let registry = MobRegistry::vanilla();
+        for (kind, fields) in [
+            ("ghast", &["ExplosionPower", "Health", "NoAI"][..]),
+            (
+                "fireball",
+                &["ExplosionPower", "Owner", "Motion", "Item"][..],
+            ),
+        ] {
+            let nbt = fixtures.compound(kind).unwrap();
+            let entity =
+                StoredEntity::read_counting(nbt.clone(), &registry, &mut Counts::default())
+                    .unwrap();
+            assert!(!matches!(entity, StoredEntity::Raw(_)));
+            let written = entity.into_nbt().unwrap();
+            for field in fields {
+                assert_eq!(written.get(field), nbt.get(field), "{kind} {field}");
+            }
+        }
+    }
+
+    #[test]
     fn nether_mob_nbt_matches_vanilla_probe() {
         let Some(dir) = std::env::var_os("PATINAMC_NETHER_MOB_PROBE") else {
             return;
@@ -1157,7 +1204,14 @@ mod hostile_tests {
             .with("HasBeenShot", true)
             .with("LeftOwner", true)
             .with("Owner", vec![1_i32, 2, 3, 4]);
-        let entry = summoned(fireball::NAME, [0.0, 64.0, 0.0], 17, &mut nbt, &registry).unwrap();
+        let entry = summoned(
+            fireball::SMALL_NAME,
+            [0.0, 64.0, 0.0],
+            17,
+            &mut nbt,
+            &registry,
+        )
+        .unwrap();
         let StoredEntity::Fireball(shot) = &entry else {
             panic!("small fireball stayed dormant")
         };

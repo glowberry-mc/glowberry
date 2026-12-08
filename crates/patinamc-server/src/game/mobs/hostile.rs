@@ -252,6 +252,11 @@ impl Game {
                 });
         }
         match mob.ty.hooks.attack {
+            Some(AttackGoal::LargeFireball) => {
+                mob.goals.set_hostile(state);
+                self.ghast_attack(slot, target);
+                return None;
+            }
             Some(AttackGoal::Fireballs) => {
                 mob.goals.set_hostile(state);
                 return self.fireball_goal(slot, target);
@@ -344,7 +349,10 @@ impl Game {
 
 /// Cubes only go after players within four blocks of their own height.
 fn within_height(mob: &Mob, player: &Player) -> bool {
-    mob.ty.hooks.attack != Some(AttackGoal::Hop) || (player.position[1] - mob.pos[1]).abs() <= 4.0
+    !matches!(
+        mob.ty.hooks.attack,
+        Some(AttackGoal::Hop | AttackGoal::LargeFireball)
+    ) || (player.position[1] - mob.pos[1]).abs() <= 4.0
 }
 
 pub(super) fn attackable(player: &Player) -> bool {

@@ -19,11 +19,16 @@ pub const ARROW: ProjectileType = ProjectileType {
 };
 
 pub const SMALL_FIREBALL: ProjectileType = ProjectileType {
-    name: fireball::NAME,
+    name: fireball::SMALL_NAME,
     pool: super::FIREBALLS,
 };
 
-pub const TYPES: &[ProjectileType] = &[ARROW, SMALL_FIREBALL];
+pub const LARGE_FIREBALL: ProjectileType = ProjectileType {
+    name: fireball::LARGE_NAME,
+    pool: super::LARGE_FIREBALLS,
+};
+
+pub const TYPES: &[ProjectileType] = &[ARROW, SMALL_FIREBALL, LARGE_FIREBALL];
 
 pub struct Flight {
     pub gravity: f64,

@@ -47,6 +47,7 @@ mod buckets;
 mod creeper;
 mod enchant;
 mod fortress;
+mod ghast;
 mod gravity;
 mod nether;
 mod piglin;
@@ -99,6 +100,7 @@ async fn main() -> AppExit {
             "--nether" => state.nether = true,
             "--piglin" => state.piglin = true,
             "--fortress" => state.fortress = true,
+            "--ghast" => state.ghast = true,
             "--recipe" => state.recipe = true,
             "--recipe-dump" => {
                 state.recipe = true;
@@ -150,6 +152,7 @@ pub struct State {
     nether: bool,
     piglin: bool,
     fortress: bool,
+    ghast: bool,
     recipe: bool,
     recipe_dump: Option<String>,
     book: recipe::Book,
@@ -248,6 +251,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.nether {
         return nether::handle(bot, event).await;
+    }
+    if state.ghast {
+        return ghast::handle(bot, event).await;
     }
     if state.fortress {
         return fortress::handle(bot, event).await;

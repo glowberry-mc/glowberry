@@ -25,6 +25,7 @@ use patinamc_protocol::item::ItemStack;
 use crate::{rng::Rng, world::chunk::ChunkPos};
 use arrow::Arrow;
 use falling_block::FallingBlock;
+use fireball::Fireball;
 use item::DroppedItem;
 use mob::{Mob, MobRegistry};
 use orb::Orb;
@@ -70,7 +71,8 @@ pub const ARROWS: usize = 2;
 pub const FALLING_BLOCKS: usize = 3;
 pub const TNT: usize = 4;
 pub const FIREBALLS: usize = 5;
-const FIRST_MOB: usize = 6;
+pub const LARGE_FIREBALLS: usize = 6;
+const FIRST_MOB: usize = 7;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -118,6 +120,8 @@ pub struct Entities {
     arrows: Pool<Arrow>,
     falling_blocks: Pool<FallingBlock>,
     tnt: Pool<PrimedTnt>,
+    fireballs: Pool<Fireball>,
+    large_fireballs: Pool<Fireball>,
     mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
@@ -193,12 +197,22 @@ impl Entities {
         self.tnt.get_mut(slot)
     }
 
-        debug_assert_eq!(slot.pool(), FIREBALLS);
-        self.fireballs.get(slot)
+    pub fn fireball(&self, slot: Slot) -> &Fireball {
+        if slot.pool() == LARGE_FIREBALLS {
+            self.large_fireballs.get(slot)
+        } else {
+            debug_assert_eq!(slot.pool(), FIREBALLS);
+            self.fireballs.get(slot)
+        }
     }
 
-        debug_assert_eq!(slot.pool(), FIREBALLS);
-        self.fireballs.get_mut(slot)
+    pub fn fireball_mut(&mut self, slot: Slot) -> &mut Fireball {
+        if slot.pool() == LARGE_FIREBALLS {
+            self.large_fireballs.get_mut(slot)
+        } else {
+            debug_assert_eq!(slot.pool(), FIREBALLS);
+            self.fireballs.get_mut(slot)
+        }
     }
 
     pub fn falling_block_mut(&mut self, slot: Slot) -> &mut FallingBlock {
@@ -286,8 +300,13 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn add_fireball(&mut self, entity: Fireball) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = self.fireballs.add(FIREBALLS, entity);
+        let slot = if entity.explosion_power.is_some() {
+            self.large_fireballs.add(LARGE_FIREBALLS, entity)
+        } else {
+            self.fireballs.add(FIREBALLS, entity)
+        };
         self.insert(slot, id, pos)
     }
 
@@ -328,7 +347,7 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (!entity.removed).then(|| StoredEntity::Tnt(entity.clone()))
             }
-            FIREBALLS => {
+            FIREBALLS | LARGE_FIREBALLS => {
                 let entity = self.fireball(slot);
                 (!entity.removed).then(|| StoredEntity::Fireball(entity.clone()))
             }
@@ -366,7 +385,7 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (!entity.removed).then(|| entity.bounds())
             }
-            FIREBALLS => {
+            FIREBALLS | LARGE_FIREBALLS => {
                 let entity = self.fireball(slot);
                 (!entity.removed).then(|| entity.hitbox())
             }
@@ -414,7 +433,7 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
-            FIREBALLS => {
+            FIREBALLS | LARGE_FIREBALLS => {
                 let entity = self.fireball(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
@@ -432,7 +451,7 @@ impl Entities {
             ARROWS => entities.arrow(slot).removed,
             FALLING_BLOCKS => entities.falling_block(slot).removed,
             TNT => entities.tnt(slot).removed,
-            FIREBALLS => entities.fireball(slot).removed,
+            FIREBALLS | LARGE_FIREBALLS => entities.fireball(slot).removed,
             _ => entities.mob(slot).death_ticks >= 20,
         })
     }
@@ -458,6 +477,7 @@ impl Entities {
                 FALLING_BLOCKS => self.falling_blocks.remove(slot),
                 TNT => self.tnt.remove(slot),
                 FIREBALLS => self.fireballs.remove(slot),
+                LARGE_FIREBALLS => self.large_fireballs.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
             gone.push(id);
@@ -492,7 +512,10 @@ impl Entities {
     }
 
     pub fn visit_sections(&self, area: &Aabb, mut visit: impl FnMut(Slot)) {
-        let lo = area.min.map(|v| ((v - 2.0).floor() as i64) >> 4);
+        let lo = std::array::from_fn::<_, 3, _>(|axis| {
+            let padding = if axis == 1 { 4.0 } else { 2.0 };
+            ((area.min[axis] - padding).floor() as i64) >> 4
+        });
         let hi = area.max.map(|v| ((v + 2.0).floor() as i64) >> 4);
         for x in lo[0]..=hi[0] {
             for z in lo[2]..=hi[2] {

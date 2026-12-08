@@ -1,4 +1,4 @@
-//! Small fireballs on the game thread: flight, what they hit and how
+//! Fireballs on the game thread: flight, what they hit and how
 //! viewers hear of them.
 
 use bytes::Bytes;
@@ -10,12 +10,18 @@ use patinamc_protocol::{
 use uuid::Uuid;
 
 use super::{
-    Game, Player, items::position_sync, mobs::mob_damage, projectiles::HitSource, ray::Ray,
+    Game, Player,
+    explosion::{Explosion, Interaction, Source},
+    items::position_sync,
+    mobs::mob_damage,
+    projectiles::HitSource,
+    ray::Ray,
 };
 use crate::{
     block::{BlockWorld, flags},
     entity::{
-        Slot,
+        LARGE_FIREBALLS, Slot,
+        fireball::{self, Fireball},
         intersects,
         projectile::{self, length_squared},
     },
@@ -24,7 +30,8 @@ use crate::{
 };
 
 /// How far past its box a fireball still counts as touching something.
-const HIT_MARGIN: f64 = 0.3;
+const SMALL_HIT_MARGIN: f64 = 0.3;
+const LARGE_HIT_MARGIN: f64 = 0.15;
 /// Tracked 64 blocks out, and refreshed every ten ticks: the client flies
 /// it on its own in between.
 const TRACKING_RANGE: f64 = 64.0;
@@ -44,10 +51,70 @@ impl Game {
         position: [f64; 3],
         direction: [f64; 3],
     ) {
+        self.launch_fireball(owner, position, direction, None);
+    }
+
+    pub(super) fn launch_large_fireball(
+        &mut self,
+        owner: (i32, u128),
+        position: [f64; 3],
+        direction: [f64; 3],
+        power: i8,
+    ) {
+        self.launch_fireball(owner, position, direction, Some(power));
+    }
+
+    fn launch_fireball(
+        &mut self,
+        owner: (i32, u128),
+        position: [f64; 3],
+        direction: [f64; 3],
+        power: Option<i8>,
+    ) {
+        let mut fireball = Fireball::new(Uuid::new_v4().as_u128(), position, direction);
+        fireball.explosion_power = power;
         fireball.id = self.next_entity_id;
         self.next_entity_id += 1;
         (fireball.owner_id, fireball.owner) = owner;
         self.entities.add_fireball(fireball);
+    }
+
+    pub(super) fn deflect_fireball(&mut self, index: usize, id: i32) -> bool {
+        let Some(slot) = self
+            .entities
+            .by_id(id)
+            .filter(|slot| slot.pool() == LARGE_FIREBALLS)
+        else {
+            return false;
+        };
+        let player = &self.players[index];
+        let fireball = self.entities.fireball_mut(slot);
+        if player.game_mode == GameMode::Spectator
+            || player.vitals.is_dead()
+            || fireball.removed
+            || !player.tracking.contains(&id)
+            || super::mobs::distance_to_box(player.actor().eye_position(), fireball.hitbox())
+                >= 36.0
+        {
+            return true;
+        }
+        let (sy, cy) = f64::from(player.yaw).to_radians().sin_cos();
+        let (sp, cp) = f64::from(player.pitch).to_radians().sin_cos();
+        fireball.velocity = [-sy * cp, -sp, cy * cp];
+        fireball.rotation = projectile::angles(fireball.velocity);
+        fireball.power = fireball::DEFAULT_POWER;
+        fireball.owner = player.uuid.as_u128();
+        fireball.owner_id = player.entity_id;
+        // Start outside the new owner's hit checks until the ball has left their reach.
+        fireball.left_owner = false;
+        let motion = encode(&play::SetEntityMotion {
+            entity_id: id,
+            velocity: fireball.velocity,
+        });
+        let position = position_sync(id, fireball.pos, fireball.rotation, false);
+        self.broadcast_entity(id, motion);
+        self.broadcast_entity(id, position);
+        true
     }
 
     pub(super) fn tick_fireball(&mut self, slot: Slot) {
@@ -83,6 +150,12 @@ impl Game {
             }),
         };
         let (owner, left_owner) = (fireball.owner, fireball.left_owner);
+        let large = fireball.explosion_power.is_some();
+        let margin = if large {
+            LARGE_HIT_MARGIN
+        } else {
+            SMALL_HIT_MARGIN
+        };
         let mut hit: Option<(Victim, f64, f64)> = None;
         let mut consider = |victim, uuid: u128, position: [f64; 3], bounds: Aabb| {
             if (!left_owner && uuid == owner) || !intersects(&area, &bounds) {
@@ -90,17 +163,17 @@ impl Game {
             }
             let distance =
                 length_squared(std::array::from_fn(|axis| position[axis] - before[axis]));
-            if hit.is_some_and(|(_, _, best)| distance >= best) {
-                return;
-            }
             let inflated = Aabb {
-                min: bounds.min.map(|v| v - HIT_MARGIN),
-                max: bounds.max.map(|v| v + HIT_MARGIN),
+                min: bounds.min.map(|v| v - margin),
+                max: bounds.max.map(|v| v + margin),
             };
             let inside = (0..3)
                 .all(|axis| before[axis] > inflated.min[axis] && before[axis] < inflated.max[axis]);
             if let Some(time) = inside.then_some(0.0).or_else(|| path.entry(&inflated)) {
-                hit = Some((victim, time, distance));
+                let order = if large { time } else { distance };
+                if hit.is_none_or(|(_, _, best)| order < best) {
+                    hit = Some((victim, time, order));
+                }
             }
         };
         for (index, player) in self.players.iter().enumerate() {
@@ -129,7 +202,12 @@ impl Game {
             self.fireball_hits(slot, victim);
         } else if let Some((pos, face, _)) = block {
             fireball.pos = stop;
-            self.fireball_lights(slot, crate::block::relative(pos, face));
+            if slot.pool() == LARGE_FIREBALLS {
+                let cause = self.fireball_shooter(owner).map(|(id, _)| id);
+                self.explode_fireball(slot, cause);
+            } else {
+                self.fireball_lights(slot, crate::block::relative(pos, face));
+            }
         } else {
             fireball.pos = end;
         }
@@ -176,19 +254,9 @@ impl Game {
         let fireball = self.entities.fireball_mut(slot);
         fireball.removed = true;
         let (id, velocity, owner) = (fireball.id, fireball.velocity, fireball.owner);
-        let shooter = self
-            .entities
-            .find_mob_by_uuid(owner)
-            .map(|slot| {
-                let mob = self.entities.mob(slot);
-                (mob.id, mob.pos)
-            })
-            .or_else(|| {
-                self.players
-                    .iter()
-                    .find(|player| player.uuid.as_u128() == owner)
-                    .map(|player| (player.entity_id, player.position))
-            });
+        let large = fireball.explosion_power.is_some();
+        let direct_damage = if large { 6.0 } else { fireball::DAMAGE };
+        let shooter = self.fireball_shooter(owner);
         let source = HitSource {
             cause: shooter,
             direct: Some(id),
@@ -199,13 +267,15 @@ impl Game {
             Victim::Mob(target) => {
                 let mob = self.entities.mob_mut(target);
                 let previous = mob.fire;
-                mob.ignite(fireball::BURN_TICKS);
+                if !large {
+                    mob.ignite(fireball::BURN_TICKS);
+                }
                 let name = if shooter.is_some() {
                     "minecraft:fireball"
                 } else {
                     "minecraft:unattributed_fireball"
                 };
-                if !self.damage_mob_from(target, fireball::DAMAGE, name, source, 0, false) {
+                if !self.damage_mob_from(target, direct_damage, name, source, 0, false) {
                     self.entities.mob_mut(target).fire = previous;
                 }
             }
@@ -216,12 +286,14 @@ impl Game {
                     DamageKind::UnattributedFireball
                 };
                 let previous = self.players[index].projectile_fire;
-                self.set_player_alight(index, fireball::BURN_TICKS);
+                if !large {
+                    self.set_player_alight(index, fireball::BURN_TICKS);
+                }
                 // Only a mob's shots scale with difficulty.
                 let damage = if self.entities.find_mob_by_uuid(owner).is_some() {
-                    mob_damage(fireball::DAMAGE, self.world.difficulty())
+                    mob_damage(direct_damage, self.world.difficulty())
                 } else {
-                    fireball::DAMAGE
+                    direct_damage
                 };
                 if self.hurt_with_source(index, kind, damage, source) {
                     self.sync_player_use(index);
@@ -230,6 +302,44 @@ impl Game {
                 }
             }
         }
+        if large {
+            self.explode_fireball(slot, shooter.map(|(id, _)| id));
+        }
+    }
+
+    fn fireball_shooter(&self, owner: u128) -> Option<(i32, [f64; 3])> {
+        self.entities
+            .find_mob_by_uuid(owner)
+            .map(|slot| {
+                let mob = self.entities.mob(slot);
+                (mob.id, mob.pos)
+            })
+            .or_else(|| {
+                self.players
+                    .iter()
+                    .find(|player| player.uuid.as_u128() == owner)
+                    .map(|player| (player.entity_id, player.position))
+            })
+    }
+
+    fn explode_fireball(&mut self, slot: Slot, cause_id: Option<i32>) {
+        let fireball = self.entities.fireball_mut(slot);
+        fireball.removed = true;
+        let blast = Explosion {
+            centre: fireball.pos,
+            power: f32::from(fireball.explosion_power.unwrap()),
+            fire: self
+                .world
+                .game_rules()
+                .get_bool("minecraft:mob_griefing", true),
+            interaction: Interaction::Mob,
+            source: Some(Source {
+                entity_id: fireball.id,
+                cause_id,
+                silent: false,
+            }),
+        };
+        self.explode(blast);
     }
 
     /// Lights the block next to the one it struck, if it is empty. A mob's
@@ -278,6 +388,7 @@ impl Game {
     }
 }
 
+pub(super) fn visible(fireball: &Fireball, player: &Player, range: f64) -> bool {
     let [x, _, z] = fireball.pos;
     let [px, _, pz] = player.position;
     !fireball.removed
@@ -285,10 +396,11 @@ impl Game {
         && (z - pz).abs() <= range.min(TRACKING_RANGE)
 }
 
+pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
     let add = encode(&play::AddEntity {
         entity_id: fireball.id,
         uuid: Uuid::from_u128(fireball.uuid),
-        kind: i32::from(EntityTypeId::from_name(fireball::NAME).unwrap().0),
+        kind: i32::from(EntityTypeId::from_name(fireball.name()).unwrap().0),
         position: fireball.pos,
         pitch: fireball.rotation[1],
         yaw: fireball.rotation[0],

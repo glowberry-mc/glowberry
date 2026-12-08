@@ -270,6 +270,14 @@ impl Game {
                 return self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z))
                     != block::NETHER_WART_BLOCK;
             }
+            Some(NaturalSpawn::Ghast) => {
+                return self.rng.below(20) == 0
+                    && ty.has_spawn_ground(self.world.block(BlockPos::new(
+                        pos.x,
+                        pos.y - 1,
+                        pos.z,
+                    )));
+            }
             Some(NaturalSpawn::Monster { .. }) => {}
             _ => return true,
         }
