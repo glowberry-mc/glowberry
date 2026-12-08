@@ -58,7 +58,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     }
     eyre::ensure!(loaded, "Nether chunks did not load");
     // Work on a flat platform above the roof so terrain cannot block sight.
-    bot.write_command_packet("fill 0 128 0 14 128 15 stone");
+    bot.write_command_packet("fill 0 128 0 14 132 15 stone hollow");
     bot.write_command_packet("tp @s 4.5 129 4.5");
     bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("gamemode survival");

@@ -216,21 +216,23 @@ public final class MobProbe {
         var server = world.getServer();
         server.setDifficulty(Difficulty.NORMAL, true);
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
-        world.getChunk(0, 0);
+        for (int x = 0; x <= 3; x++) world.setChunkForced(x, 0, true);
+        for (int tick = 0; tick < 40; tick++) world.tick(() -> true);
         double y = world.getHeight(Heightmap.Types.WORLD_SURFACE, 8, 8);
         var player = anchor(world, 0, 10.5, y, 8.5, false);
         player.setGameMode(GameType.SURVIVAL);
         var source = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 8.5, y, 8.5);
         source.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.GOLDEN_SWORD));
+        var nearby = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 14.5, y, 8.5);
         var inside = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 43, y, 8.5);
         var outside = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 46, y, 8.5);
         var high = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 12, y + 12, 8.5);
-        var group = List.of(source, inside, outside, high);
+        var group = List.of(source, nearby, inside, outside, high);
         for (int i = 0; i < 10; i++) for (var mob : group) world.tickNonPassenger(mob);
         dump.printf("before hit %s%n", source.getTarget() != null);
         source.hurtServer(world, world.damageSources().playerAttack(player), 1);
         for (int i = 0; i < 10; i++) for (var mob : group) world.tickNonPassenger(mob);
-        dump.printf("anger source, 34.5 across, 37.5 across, 12 up %s%n",
+        dump.printf("anger source, 6 across, 34.5 across, 37.5 across, 12 up %s%n",
             group.stream().map(ZombifiedPiglin::isAngry).toList());
         dump.printf("remaining anger ticks %d%n", source.getPersistentAngerEndTime() - world.getGameTime());
 

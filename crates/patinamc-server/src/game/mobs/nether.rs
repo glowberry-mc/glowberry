@@ -562,7 +562,8 @@ impl Game {
                 && !item.removed
                 && item.pickup_delay != NEVER_PICK_UP
                 && item_has_tag(item.stack.item(), "minecraft:piglin_loved")
-                && !Ray::between(origin, item.pos).hits_collision(&self.world)
+                && !Ray::between(origin, [item.pos[0], item.pos[1] + 0.125, item.pos[2]])
+                    .hits_collision(&self.world)
             {
                 nearest = Some(item_slot);
                 best = d;
@@ -713,7 +714,9 @@ impl Game {
             data.get("Inventory")?;
             std::sync::Arc::make_mut(data).remove("Inventory")
         });
-        self.mob_drop(at, offhand);
+        if !offhand.is_empty() {
+            self.mob_drop(at, offhand);
+        }
         if let Some(patinamc_nbt::Tag::List(items)) = inventory {
             for stack in items.iter().filter_map(patinamc_nbt::Tag::as_compound) {
                 if let Ok(stack) = ItemStack::from_nbt(stack) {
