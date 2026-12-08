@@ -51,7 +51,7 @@ static CAKE: Behaviour = Behaviour {
     ..LIVE
 };
 
-static WALL_ATTACHMENT: Behaviour = Behaviour {
+pub(super) static WALL_ATTACHMENT: Behaviour = Behaviour {
     placement: |context, block| {
         context
             .look_order()
@@ -86,7 +86,7 @@ fn tripwire_face(state: BlockState, face: Direction, neighbour: BlockState) -> B
         .unwrap()
 }
 
-static TRIPWIRE: Behaviour = Behaviour {
+pub(super) static TRIPWIRE: Behaviour = Behaviour {
     placement: |context, block| {
         Some(
             HORIZONTAL

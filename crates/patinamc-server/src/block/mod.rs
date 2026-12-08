@@ -24,7 +24,8 @@ pub use place::Placing;
 pub use shape::Support;
 pub(crate) use shape::{is_full_block, seals_face};
 pub(crate) use vanilla::redstone::{
-    Dispense, advance_moving_block, dispense_slot, hit_target, is_plate, is_target, stepped_on,
+    Dispense, advance_moving_block, dispense_slot, entered_tripwire, hit_target, is_plate,
+    is_target, is_tripwire, stepped_on,
 };
 
 use patinamc_data::property::{Axis, Direction};

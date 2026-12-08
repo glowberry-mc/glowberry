@@ -10,7 +10,7 @@ use super::{GameMode, Player, projectiles::Shot};
 use crate::{
     block::{
         BlockWorld, DirectionExt, Dispense, EntityView, advance_moving_block, dispense_slot,
-        hit_target, is_plate, is_target, redstone, stepped_on,
+        entered_tripwire, hit_target, is_plate, is_target, is_tripwire, redstone, stepped_on,
     },
     entity::{Entities, arrow::Pickup, intersects, projectile},
 };
@@ -37,7 +37,8 @@ impl EntityView for Present<'_> {
 }
 
 impl super::Game {
-    /// Presses the idle pressure plates that players and entities stand in.
+    /// Presses the idle pressure plates that players and entities stand in,
+    /// and the slack tripwire they touch.
     pub(super) fn step_on_plates(&mut self) {
         let view = Present {
             entities: &self.entities,
@@ -53,17 +54,22 @@ impl super::Game {
         let entities = (0..view.entities.len())
             .filter_map(|index| view.entities.bounds(view.entities.at(index)));
         for bounds in players.chain(entities) {
-            // A plate is felt in the block the feet are in.
-            let y = bounds.min[1].floor() as i32;
             let span = |axis: usize| {
                 (bounds.min[axis] + 1e-5).floor() as i32..=(bounds.max[axis] - 1e-5).floor() as i32
             };
-            for x in span(0) {
-                for z in span(2) {
-                    let pos = BlockPos::new(x, y, z);
-                    let state = level.block(pos);
-                    if is_plate(state) {
-                        stepped_on(&mut level, pos, state);
+            // A plate is felt in the block the feet are in, a tripwire in
+            // any block the body reaches.
+            let feet = bounds.min[1].floor() as i32;
+            for y in feet.min(*span(1).start())..=*span(1).end() {
+                for x in span(0) {
+                    for z in span(2) {
+                        let pos = BlockPos::new(x, y, z);
+                        let state = level.block(pos);
+                        if y == feet && is_plate(state) {
+                            stepped_on(&mut level, pos, state);
+                        } else if is_tripwire(state) {
+                            entered_tripwire(&mut level, pos, state);
+                        }
                     }
                 }
             }

@@ -576,7 +576,7 @@ impl BlockWorld<'_> {
 
     /// A pitch near `base`, varied by place and time the way vanilla's
     /// random pitches vary.
-    fn varied(&self, pos: BlockPos, base: f32, spread: f32) -> f32 {
+    pub(super) fn varied(&self, pos: BlockPos, base: f32, spread: f32) -> f32 {
         let mix = (pos.x.wrapping_mul(73_856_093)
             ^ pos.y.wrapping_mul(19_349_663)
             ^ pos.z.wrapping_mul(83_492_791)

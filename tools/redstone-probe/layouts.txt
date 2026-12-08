@@ -538,3 +538,56 @@ case lamp_clock 200 70 -1 2
 0 3 -1 5 sticky_piston[facing=up]
 0 3 0 5 gold_block
 2 7 0 4 redstone_wall_torch[facing=east]
+
+case tripwire 208 80 -1 2
+0 0 -1 0 15 -1 15 stone
+0 3 0 2 stone
+0 9 0 2 stone
+0 2 0 2 redstone_lamp
+0 place 4 0 3 redstone_wire
+0 4 0 2 tripwire_hook[facing=east]
+0 8 0 2 tripwire_hook[facing=west]
+0 place 14 0 2 tripwire
+2 place 5 0 2 tripwire
+3 place 6 0 2 tripwire
+4 place 7 0 2 tripwire
+10 summon item 6.5 0.5 2.5 {Item:{id:"minecraft:stone",count:1}}
+10 summon item 14.5 0.5 2.5 {Item:{id:"minecraft:stone",count:1}}
+50 6 0 2 air
+60 place 6 0 2 tripwire
+66 8 0 2 air
+0 3 0 8 stone
+0 9 0 8 stone
+0 6 0 5 stone
+0 6 0 11 stone
+0 4 0 8 tripwire_hook[facing=east]
+0 8 0 8 tripwire_hook[facing=west]
+0 6 0 6 tripwire_hook[facing=south]
+0 6 0 10 tripwire_hook[facing=north]
+2 place 5 0 8 7 0 8 tripwire
+2 place 6 0 7 tripwire
+2 place 6 0 9 tripwire
+10 summon item 6.5 0.5 8.5 {Item:{id:"minecraft:stone",count:1}}
+0 3 0 13 stone
+0 9 0 13 stone
+0 4 0 13 tripwire_hook[facing=east]
+0 8 0 13 tripwire_hook[facing=west]
+2 place 5 0 13 7 0 13 tripwire
+6 6 0 13 tripwire[attached=true,disarmed=true,east=true,west=true]
+10 summon item 6.5 0.5 13.5 {Item:{id:"minecraft:stone",count:1}}
+0 12 0 5 stone
+0 12 0 11 stone
+0 12 0 6 tripwire_hook[facing=south]
+0 12 0 10 tripwire_hook[facing=north]
+0 13 0 6 redstone_lamp
+2 place 12 0 7 12 0 9 tripwire
+10 summon item 12.5 0.5 8.5 {Item:{id:"minecraft:stone",count:1}}
+20 12 0 10 air
+0 9 0 15 stone
+0 15 0 15 stone
+0 10 0 15 tripwire_hook[facing=east]
+0 14 0 15 tripwire_hook[facing=west]
+2 place 11 0 15 13 0 15 tripwire
+6 12 0 15 tripwire[attached=true,disarmed=true,east=true,west=true]
+8 12 0 15 air
+30 kill
