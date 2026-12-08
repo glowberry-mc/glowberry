@@ -1,10 +1,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use azalea::{
-    BlockPos, Vec3,
+    BlockPos,
     core::direction::Direction,
     ecs::query::With,
-    entity::metadata::{Aggressive, Piglin, ZombifiedPiglin},
+    entity::metadata::{Aggressive, Item, ItemItem, Piglin, ZombifiedPiglin},
     inventory::operations::{ClickOperation, QuickMoveClick},
     prelude::*,
     protocol::packets::game::s_player_action::{Action, ServerboundPlayerAction},
@@ -95,7 +95,13 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         );
         bot.wait_ticks(1).await;
     }
-    bot.look_at(piglin.position()? + Vec3::new(0.0, 0.5, 0.0));
+    let delta = piglin.position()? - bot.position()?;
+    let yaw = if delta.x.hypot(delta.z) > 2.0 {
+        (-delta.x).atan2(delta.z).to_degrees() as f32
+    } else {
+        0.0
+    };
+    bot.set_direction(yaw, 0.0)?;
     bot.wait_ticks(3).await;
     bot.write_packet(ServerboundPlayerAction {
         // This Azalea's action ids predate ChangeDestroyDirection. Its
@@ -115,6 +121,15 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         if bartered.is_some() {
             break;
         }
+        if let Some(reward) =
+            bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
+                item.0.is_present() && item.0.kind() != ItemKind::GoldIngot
+            })?
+            && reward.distance_to_client()? > 1.0
+        {
+            let at = reward.position()?;
+            bot.write_command_packet(&format!("tp @s {} 129 {}", at.x, at.z));
+        }
         bot.wait_ticks(2).await;
     }
     let reward = bartered.ok_or_else(|| eyre::eyre!("no barter reward reached the inventory"))?;
@@ -129,6 +144,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         reward.count()
     );
 
+    bot.write_command_packet("tp @s 4.5 129 4.5");
     bot.write_command_packet("summon zombified_piglin 7.0 129 4.5");
     bot.write_command_packet("summon zombified_piglin 12.0 129 4.5");
     wait_for(bot, "no zombified piglin tracked", || {

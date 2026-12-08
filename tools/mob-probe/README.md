@@ -233,7 +233,7 @@ the first hit and then crawls under the block.
 ## Nether mobs
 
 Run `tools/mob-probe/run.sh /tmp/nether-mob-probe nether-mobs`. The probe hits a
-zombified piglin near three others, records which ones get angry and records
-the remaining timer. It also checks Overworld conversion on ticks 300 and 301,
+zombified piglin near four others and records which ones acquire the attacker
+as their target and how much anger time remains. It also checks Overworld conversion on ticks 300 and 301,
 and exports five entities as `nether-mobs.nbt`. Set `PATINAMC_NETHER_MOB_PROBE`
 to that directory when running `nether_mob_nbt_matches_vanilla_probe`.

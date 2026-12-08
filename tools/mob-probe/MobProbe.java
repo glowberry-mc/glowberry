@@ -20,6 +20,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -35,6 +36,8 @@ import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LocalMobCapCalculator;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.entity.PersistentEntitySectionManager;
+import net.minecraft.world.level.entity.Visibility;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelData.RespawnData;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -216,8 +219,7 @@ public final class MobProbe {
         var server = world.getServer();
         server.setDifficulty(Difficulty.NORMAL, true);
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
-        for (int x = 0; x <= 3; x++) world.setChunkForced(x, 0, true);
-        for (int tick = 0; tick < 40; tick++) world.tick(() -> true);
+        world.getChunk(0, 0);
         double y = world.getHeight(Heightmap.Types.WORLD_SURFACE, 8, 8);
         var player = anchor(world, 0, 10.5, y, 8.5, false);
         player.setGameMode(GameType.SURVIVAL);
@@ -228,12 +230,22 @@ public final class MobProbe {
         var outside = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 46, y, 8.5);
         var high = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), 12, y + 12, 8.5);
         var group = List.of(source, nearby, inside, outside, high);
+        var positions = group.stream().map(Mob::position).toList();
+        // This probe advances mobs directly, without a network player's chunk tickets.
+        var manager = ServerLevel.class.getDeclaredField("entityManager");
+        manager.setAccessible(true);
+        var sections = (PersistentEntitySectionManager<?>) manager.get(world);
+        group.stream().map(Mob::chunkPosition).distinct()
+            .forEach(chunk -> sections.updateChunkStatus(chunk, Visibility.TRACKED));
         for (int i = 0; i < 10; i++) for (var mob : group) world.tickNonPassenger(mob);
-        dump.printf("before hit %s%n", source.getTarget() != null);
+        for (int i = 0; i < group.size(); i++) group.get(i).setPos(positions.get(i));
+        dump.printf("follow range %.1f, before hit %s%n",
+            source.getAttributeValue(Attributes.FOLLOW_RANGE), source.getTarget() != null);
         source.hurtServer(world, world.damageSources().playerAttack(player), 1);
+        for (int i = 0; i < 10 && source.getTarget() == null; i++) world.tickNonPassenger(source);
+        dump.printf("alert targets at source, 6 across, 34.5 across, 37.5 across, 12 up %s%n",
+            group.stream().map(mob -> mob.getTarget() == player).toList());
         for (int i = 0; i < 10; i++) for (var mob : group) world.tickNonPassenger(mob);
-        dump.printf("anger source, 6 across, 34.5 across, 37.5 across, 12 up %s%n",
-            group.stream().map(ZombifiedPiglin::isAngry).toList());
         dump.printf("remaining anger ticks %d%n", source.getPersistentAngerEndTime() - world.getGameTime());
 
         var hoglin = placeMob(world, EntityTypes.HOGLIN.create(world, EntitySpawnReason.COMMAND), 72.5, y, 8.5);
