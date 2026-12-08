@@ -549,3 +549,51 @@ pub fn store_loved_item(mob: &mut Mob, stack: ItemStack) -> ItemStack {
     extra.insert("Inventory", inventory);
     ItemStack::EMPTY
 }
+
+pub const BRUTE: &str = "minecraft:piglin_brute";
+pub const BRUTE_HOME: &str = "minecraft:home";
+
+pub(super) static BRUTE_TYPE: MobType = MobType {
+    translation: "entity.minecraft.piglin_brute",
+    max_health: 50.0,
+    follow_range: 12.0,
+    hostile: Some(Hostile {
+        targeting: PlayerTargeting {
+            disguise: None,
+            ..PIGLIN_HOSTILE.targeting
+        },
+        despawn: Despawn::MONSTER,
+        melee: Some(Melee {
+            damage: 7.0,
+            speed: 1.0,
+            interval: 20,
+            reach: 0.828_285_648_512_600_4,
+            raise_arms_after: 0,
+        }),
+        ranged: None,
+        baby: None,
+        experience: 20,
+        ..PIGLIN_HOSTILE
+    }),
+    sounds: &sounds!("piglin_brute"),
+    hooks: MobHooks {
+        metadata: Some(|mob, values| {
+            values.push((16, EntityData::Bool(immune_to_conversion(mob))))
+        }),
+        read_field: Some(read_conversion),
+        write_fields: Some(write_conversion),
+        picks_up_loot: true,
+        summoned: Some(|mob, nbt, _| {
+            if !nbt.contains("equipment") {
+                equip_brute(mob);
+            }
+        }),
+        ..MobHooks::DEFAULT
+    },
+    ..PIGLIN_TYPE
+};
+
+pub fn equip_brute(mob: &mut Mob) {
+    static AXE: OnceLock<Arc<Compound>> = OnceLock::new();
+    equip_mainhand(mob, &AXE, "minecraft:golden_axe");
+}

@@ -38,6 +38,15 @@ impl Game {
                 self.alert_zombified_neighbours(slot, player);
             }
             PIGLIN => self.piglin_hurt(slot, player),
+            BRUTE => {
+                let uuid = self.players[player].uuid.as_u128();
+                remember(
+                    self.entities.mob_mut(slot),
+                    ANGRY_AT,
+                    uuid_words(uuid),
+                    Some(600),
+                );
+            }
             _ => {}
         }
     }
@@ -158,9 +167,9 @@ use crate::{
     entity::mob::{
         BABY_AGE, block_at,
         nether::{
-            ADMIRE_DISABLED, ADMIRES, ANGRY_AT, HOGLIN, INGOT, PIGLIN, ZOGLIN, conversion_time,
-            forget, immune_to_conversion, memory, remember, set_conversion_time, set_offhand,
-            store_loved_item, tick_memory,
+            ADMIRE_DISABLED, ADMIRES, ANGRY_AT, BRUTE, HOGLIN, INGOT, PIGLIN, ZOGLIN,
+            conversion_time, forget, immune_to_conversion, memory, remember, set_conversion_time,
+            set_offhand, store_loved_item, tick_memory,
         },
     },
     entity::{
@@ -196,6 +205,10 @@ impl Game {
         let (kind, sound) = match mob.type_id.name() {
             HOGLIN => (ZOGLIN, "minecraft:entity.hoglin.converted_to_zombified"),
             PIGLIN => (ZOMBIFIED, "minecraft:entity.piglin.converted_to_zombified"),
+            BRUTE => (
+                ZOMBIFIED,
+                "minecraft:entity.piglin_brute.converted_to_zombified",
+            ),
             _ => return false,
         };
         if mob.health <= 0.0 || mob.no_ai {
@@ -304,7 +317,7 @@ impl Game {
                 mob.pos[2] + 8.0 * angle.sin(),
             ],
             eyes: None,
-            pursuit: Some(Pursuit::Walk),
+            pursuit: Some(Pursuit::Walk { speed: 1.0 }),
         }))
     }
 
@@ -493,6 +506,10 @@ impl Game {
 
     pub(super) fn piglin_items(&mut self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob_mut(slot);
+        if mob.type_id.name() == BRUTE {
+            tick_memory(mob, ANGRY_AT);
+            return None;
+        }
         if mob.type_id.name() != PIGLIN {
             return None;
         }
@@ -560,7 +577,7 @@ impl Game {
             return Some(Target {
                 feet: item.pos,
                 eyes: Some(item.pos[1]),
-                pursuit: Some(Pursuit::Walk),
+                pursuit: Some(Pursuit::Walk { speed: 1.0 }),
             });
         }
         let count = if item.stack.item().name() == "minecraft:gold_nugget" {
@@ -693,5 +710,46 @@ impl Game {
                 self.mob_drop(at, remaining);
             }
         }
+    }
+}
+
+pub(super) fn set_brute_home(mob: &mut Mob, dimension: &str) {
+    use crate::entity::mob::nether::BRUTE_HOME;
+    if memory(mob, BRUTE_HOME).is_none() {
+        let pos = block_at(mob.pos);
+        remember(
+            mob,
+            BRUTE_HOME,
+            patinamc_nbt::Compound::new()
+                .with("dimension", dimension)
+                .with(
+                    "pos",
+                    patinamc_nbt::Tag::int_array(vec![pos.x, pos.y, pos.z]),
+                ),
+            None,
+        );
+    }
+}
+
+impl Game {
+    pub(super) fn brute_guard(&self, slot: Slot) -> Option<Target> {
+        use crate::entity::mob::nether::BRUTE_HOME;
+        let mob = self.entities.mob(slot);
+        if mob.type_id.name() != BRUTE {
+            return None;
+        }
+        let home = memory(mob, BRUTE_HOME)?.compound("value")?;
+        let [x, y, z] = home.int_array("pos")? else {
+            return None;
+        };
+        let feet = [f64::from(*x) + 0.5, f64::from(*y), f64::from(*z) + 0.5];
+        let distance = super::distance_squared(mob.pos, feet);
+        (home.str("dimension") == Some(self.world.dimension().id()) && distance > 25.0).then_some(
+            Target {
+                feet,
+                eyes: None,
+                pursuit: Some(Pursuit::Walk { speed: 0.6 }),
+            },
+        )
     }
 }

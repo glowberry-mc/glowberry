@@ -17,6 +17,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(nether::HOGLIN, &nether::HOGLIN_TYPE);
     registry.register(nether::ZOGLIN, &nether::ZOGLIN_TYPE);
     registry.register(nether::PIGLIN, &nether::PIGLIN_TYPE);
+    registry.register(nether::BRUTE, &nether::BRUTE_TYPE);
 }
 
 macro_rules! sounds {

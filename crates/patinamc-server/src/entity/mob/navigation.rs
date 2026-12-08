@@ -390,7 +390,7 @@ impl Mob {
                         speed: self.speed() * 0.25,
                     });
                 }
-                Pursuit::Walk => (Intent::Walk, 1.0),
+                Pursuit::Walk { speed } => (Intent::Walk, speed),
                 Pursuit::Breed => (Intent::Breed, 1.0),
                 Pursuit::Parent => (
                     Intent::Parent,

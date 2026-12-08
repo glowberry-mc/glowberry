@@ -469,7 +469,7 @@ pub enum Pursuit {
     Tempt,
     Breed,
     Parent,
-    Walk,
+    Walk { speed: f64 },
     Melee,
     Ranged,
     Strafe { backwards: bool, clockwise: bool },

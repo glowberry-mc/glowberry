@@ -101,6 +101,9 @@ impl Game {
                 if let Some(summoned) = mob.ty.hooks.summoned {
                     summoned(&mut mob, &nbt, &mut self.rng);
                 }
+                if mob.type_id.name() == crate::entity::mob::nether::BRUTE {
+                    nether::set_brute_home(&mut mob, self.world.dimension().id());
+                }
                 let name = custom_name(&mob).unwrap_or_else(|| default_name(mob.ty.translation));
                 self.entities.add_mob(mob, self.world.mob_registry());
                 name
@@ -245,6 +248,7 @@ impl Game {
                     avoid
                 } else if self.world.difficulty() != patinamc_anvil::Difficulty::Peaceful {
                     self.hostile_goal(slot, hostile)
+                        .or_else(|| self.brute_guard(slot))
                 } else {
                     None
                 }
