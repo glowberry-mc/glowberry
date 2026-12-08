@@ -226,6 +226,9 @@ impl Game {
         if elapsed <= 300 {
             return false;
         }
+        if mob.type_id.name() == PIGLIN {
+            self.drop_piglin_inventory(slot, true);
+        }
         self.zombify(slot, kind, sound);
         true
     }
@@ -690,6 +693,33 @@ impl Game {
                 crate::entity::item::BLOCK_DROP_DELAY,
                 None,
             );
+        }
+    }
+
+    pub(super) fn drop_piglin_inventory(&mut self, slot: Slot, converting: bool) {
+        let mob = self.entities.mob_mut(slot);
+        if mob.type_id.name() != PIGLIN {
+            return;
+        }
+        let at = mob.pos;
+        let offhand = if converting && memory(mob, ADMIRES).is_some() {
+            let stack = mob.equipment("offhand");
+            set_offhand(mob, &ItemStack::EMPTY);
+            stack
+        } else {
+            ItemStack::EMPTY
+        };
+        let inventory = mob.extra.as_mut().and_then(|data| {
+            data.get("Inventory")?;
+            std::sync::Arc::make_mut(data).remove("Inventory")
+        });
+        self.mob_drop(at, offhand);
+        if let Some(patinamc_nbt::Tag::List(items)) = inventory {
+            for stack in items.iter().filter_map(patinamc_nbt::Tag::as_compound) {
+                if let Ok(stack) = ItemStack::from_nbt(stack) {
+                    self.mob_drop(at, stack);
+                }
+            }
         }
     }
 

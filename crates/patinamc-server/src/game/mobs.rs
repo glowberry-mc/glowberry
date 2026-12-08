@@ -669,6 +669,7 @@ impl Game {
                 for stack in drops.chain(equipped) {
                     self.mob_drop(pos, stack);
                 }
+                self.drop_piglin_inventory(slot, false);
                 let points = loot::mob_experience(self.entities.mob(slot), &mut self.rng);
                 if points > 0 {
                     self.spawn_experience(pos, points);
