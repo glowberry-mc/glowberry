@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::{
     block::{self, Blocks, Direction},
-    value::OVERWORLD,
+    value::Anchor,
 };
 
 #[derive(Clone, Debug)]
@@ -24,11 +24,35 @@ pub enum BlockPredicate {
     WouldSurvive([i32; 3], BlockState),
     Sturdy([i32; 3], Direction),
     InsideWorld([i32; 3]),
+    /// Between two heights, either of which may be left open.
+    Height([i32; 3], Option<Edge>, Option<Edge>),
     All(Box<[BlockPredicate]>),
     Any(Box<[BlockPredicate]>),
     Not(Box<BlockPredicate>),
     /// Kinds the overworld's features don't use. Never true.
     Unsupported(Box<str>),
+}
+
+/// One end of a height range: an anchor, or so far above sea level.
+#[derive(Clone, Copy, Debug)]
+pub enum Edge {
+    Anchor(Anchor),
+    SeaLevel(i32),
+}
+
+impl Edge {
+    fn parse(json: &Value) -> Self {
+        match json.get("relative_to_sea_level").and_then(Value::as_i64) {
+            Some(dy) => Self::SeaLevel(dy as i32),
+            None => Self::Anchor(Anchor::parse(json)),
+        }
+    }
+
+        match self {
+            Self::Anchor(anchor) => anchor.resolve(level.generation()),
+            Self::SeaLevel(dy) => level.sea_level() + dy,
+        }
+    }
 }
 
 fn offset(json: &Value) -> [i32; 3] {
@@ -70,6 +94,10 @@ impl BlockPredicate {
                 Self::Sturdy(at, Direction::parse(json["direction"].as_str().unwrap()))
             }
             "minecraft:inside_world_bounds" => Self::InsideWorld(at),
+            "minecraft:height_range" => {
+                let edge = |key: &str| json.get(key).map(Edge::parse);
+                Self::Height(at, edge("min_inclusive"), edge("max_inclusive"))
+            }
             "minecraft:all_of" => Self::All(list("predicates")),
             "minecraft:any_of" => Self::Any(list("predicates")),
             "minecraft:not" => Self::Not(Box::new(Self::parse(&json["predicate"]))),
@@ -89,7 +117,12 @@ impl BlockPredicate {
             Self::Solid(d) => block::is_solid(block(*d)),
             Self::Replaceable(d) => block(*d).data().is_replaceable(),
             Self::WouldSurvive(d, state) => survives(*state, level, at(*d)),
-            Self::InsideWorld(d) => (OVERWORLD.min_y..=OVERWORLD.max_y).contains(&at(*d)[1]),
+            Self::InsideWorld(d) => level.bounds().contains(at(*d)[1]),
+            Self::Height(d, min, max) => {
+                let y = at(*d)[1];
+                min.is_none_or(|min| y >= min.resolve(level))
+                    && max.is_none_or(|max| y <= max.resolve(level))
+            }
             Self::All(all) => all.iter().all(|p| p.test(level, [x, y, z])),
             Self::Any(any) => any.iter().any(|p| p.test(level, [x, y, z])),
             Self::Not(inner) => !inner.test(level, [x, y, z]),
@@ -195,6 +228,30 @@ fn support(state: BlockState) -> Option<&'static Support> {
                 Blocks::parse(&serde_json::json!("minecraft:leaf_litter")),
                 Support::SturdyTop,
             ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:crimson_fungus")),
+                Support::On(tag("minecraft:supports_crimson_fungus")),
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:warped_fungus")),
+                Support::On(tag("minecraft:supports_warped_fungus")),
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:crimson_roots")),
+                Support::On(tag("minecraft:supports_crimson_roots")),
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:warped_roots")),
+                Support::On(tag("minecraft:supports_warped_roots")),
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:nether_sprouts")),
+                Support::On(tag("minecraft:supports_nether_sprouts")),
+            ),
+            (
+                Blocks::parse(&serde_json::json!("minecraft:soul_fire")),
+                Support::On(tag("minecraft:soul_fire_base_blocks")),
+            ),
             (tag("minecraft:corals"), Support::SturdyTop),
             (tag("minecraft:wall_corals"), Support::WallCoral),
             (
@@ -231,6 +288,18 @@ fn support(state: BlockState) -> Option<&'static Support> {
         .map(|(_, support)| support)
 }
 
+/// Whether a mushroom keeps its place over `below` in this much light, or
+/// `None` for any other block. Vanilla asks again once a new chunk is lit,
+/// which is when a mushroom placed beside lava goes.
+pub fn mushroom_survives(state: BlockState, below: BlockState, light: u8) -> Option<bool> {
+    match support(state)? {
+        Support::Mushroom(ground) => {
+            Some(ground.contains(below) || light < 13 && block::is_full_occluder(below))
+        }
+        _ => None,
+    }
+}
+
 /// Whether `state` would stay put at `pos`.
     if state.block() == patinamc_data::block::SMALL_DRIPLEAF.block() {
         return crate::cave::small_dripleaf_survives(state, level, [x, y, z]);
@@ -261,9 +330,8 @@ fn support(state: BlockState) -> Option<&'static Support> {
                         && neighbour.data().fluid.kind() != LAVA.data().fluid.kind()
                 })
         }
-        Some(Support::Mushroom(ground)) => {
-            ground.contains(below)
-                || level.light_level([x, y, z]) < 13 && block::is_full_occluder(below)
+        Some(Support::Mushroom(_)) => {
+            mushroom_survives(state, below, level.light_level([x, y, z])).unwrap_or(true)
         }
         Some(Support::WallCoral) => {
             let facing = Direction::parse(state.get_str("facing").unwrap_or("north"));

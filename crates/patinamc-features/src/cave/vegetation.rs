@@ -231,7 +231,7 @@ impl Roots {
             .min(y + self.max_column);
         for tree_y in y + 1..=top {
             let pos = [x, tree_y, z];
-            if !in_world(pos[1] + self.required_space) {
+            if !in_world(level, pos[1] + self.required_space) {
                 break;
             }
             if !self.allowed_tree.test(level, pos) {

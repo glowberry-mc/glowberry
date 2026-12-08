@@ -24,7 +24,7 @@ use crate::{
     data,
     feature::{Placed, Registries},
     random::FeatureRandom,
-    value::OVERWORLD,
+    value::{Bounds, OVERWORLD},
 };
 
 /// The heightmaps placements and features read. The worldgen variants
@@ -98,6 +98,15 @@ impl Heightmap {
     fn seed(&self) -> i64 {
         42
     }
+    /// The lowest and highest block y of the dimension.
+    fn bounds(&self) -> Bounds {
+        OVERWORLD
+    }
+    /// The heights the dimension's generator fills, which vertical anchors
+    /// such as `below_top` measure from. The Nether's stop half way up.
+    fn generation(&self) -> Bounds {
+        self.bounds()
+    }
 }
 
 struct Seeded<'a, L>(&'a mut L, i64);
@@ -141,9 +150,15 @@ struct Seeded<'a, L>(&'a mut L, i64);
     fn seed(&self) -> i64 {
         self.1
     }
+    fn bounds(&self) -> Bounds {
+        self.0.bounds()
+    }
+    fn generation(&self) -> Bounds {
+        self.0.generation()
+    }
 }
 
-/// The overworld's features, ready to decorate chunks of one world.
+/// A dimension's features, ready to decorate chunks of one world.
 pub struct Features {
     seed: i64,
     /// Placed feature ids, by our index.
@@ -159,6 +174,16 @@ pub struct Features {
 
 impl Features {
     pub fn overworld(seed: i64) -> Self {
+        Self::of(seed, "overworld_biomes")
+    }
+
+    pub fn nether(seed: i64) -> Self {
+        Self::of(seed, "nether_biomes")
+    }
+
+    /// The features of the biomes a dimension's biome source lists under
+    /// `biomes` in the baked data.
+    fn of(seed: i64, biomes: &str) -> Self {
         let data = data::worldgen();
         let registries = Registries {
             features: &data["feature"],
@@ -166,9 +191,9 @@ impl Features {
             providers: &data["block_state_provider"],
             processors: &data["processor_list"],
         };
-        let biomes: Vec<&str> = data["overworld_biomes"]
+        let biomes: Vec<&str> = data[biomes]
             .as_array()
-            .expect("the overworld's biomes")
+            .expect("the dimension's biomes")
             .iter()
             .map(|b| b.as_str().unwrap())
             .collect();
@@ -255,7 +280,7 @@ impl Features {
         mut before: impl FnMut(usize, &mut L, i64),
     ) {
         let mut level = Seeded(level, self.seed);
-        let origin = [chunk.0 * 16, OVERWORLD.min_y, chunk.1 * 16];
+        let origin = [chunk.0 * 16, level.bounds().min_y, chunk.1 * 16];
         let mut nearby = level.biomes_near(chunk);
         nearby.sort_unstable();
         nearby.dedup();

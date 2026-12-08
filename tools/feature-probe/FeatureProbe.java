@@ -43,6 +43,16 @@ public final class FeatureProbe {
    static NoiseBasedChunkGenerator generator;
    static final LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(-64, 384);
 
+   /** The generator features are handed. Its noise settings decide the sea level and the heights it fills. */
+   static void useGenerator(final String noiseSettings) {
+      Holder<NoiseGeneratorSettings> settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
+         .getOrThrow(ResourceKey.create(Registries.NOISE_SETTINGS, Identifier.parse(noiseSettings)));
+      MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
+         registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)
+      );
+      generator = new NoiseBasedChunkGenerator(biomeSource, settings);
+   }
+
    public static void main(final String[] args) throws Exception {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
@@ -56,11 +66,7 @@ public final class FeatureProbe {
       var world = net.minecraft.resources.RegistryDataLoader.load(
          resources, builtin.listRegistries().toList(), net.minecraft.resources.RegistryDataLoader.WORLD_REGISTRIES, Runnable::run).join();
       registries = HolderLookup.Provider.create(java.util.stream.Stream.concat(builtin.listRegistries(), world.listRegistries()));
-      Holder<NoiseGeneratorSettings> settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
-      MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
-         registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD)
-      );
-      generator = new NoiseBasedChunkGenerator(biomeSource, settings);
+      useGenerator("minecraft:overworld");
       switch (args[0]) {
          case "debug" -> {
             var stone = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
@@ -99,6 +105,11 @@ public final class FeatureProbe {
             // One experiment per line: terrain | seeds | x y z | biome | placed feature
             for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(args[1]))) {
                if (line.isBlank() || line.startsWith("#")) continue;
+               // `generator <noise settings>` switches generator for the experiments after it.
+               if (line.startsWith("generator ")) {
+                  useGenerator(line.substring(10).trim());
+                  continue;
+               }
                String[] f = line.split("\\|", 5);
                String[] seeds = f[1].trim().split("\\.\\.");
                String[] at = f[2].trim().split(" ");

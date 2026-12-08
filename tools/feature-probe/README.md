@@ -264,3 +264,58 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   air, water, lava and bedrock, which are replaced or kept as the feature's
   `cannot_replace` says. On seed 7 this removed a whole geode at chunk
   -21,30 that vanilla never placed.
+- **The Nether.** `places/nether.txt` holds the experiments below. The
+  fake level's sea level is 63, so lava that a predicate measures against
+  sea level sits at y 62 to 64 there. A `generator minecraft:nether` line
+  in an experiment file gives the experiments after it a generator with
+  those noise settings: sea level 32 and a filled range of y 0 to 127.
+  The fake level keeps its own height.
+  - **Heights.** Vertical anchors measure from the 128 blocks the Nether's
+    generator fills, not from the dimension's 256. A carver never cuts
+    the top seven layers of that range.
+  - **Every-layer counts.** `count_on_every_layer` takes its columns a
+    floor at a time, from the top floor down, and stops at the first
+    floor that yields nothing. It draws the count again before every
+    column, so a random count ends a floor early. Air, water and lava are
+    open, bedrock is no floor, and a plant on a floor counts as the floor.
+    Every position is found before the feature runs at any of them.
+  - **Scattered ore.** Ancient debris draws how many blocks to try, then
+    three offsets for each, which reach one block further per try up to
+    seven.
+  - **Huge fungi.** Height first, one in twelve doubled, then the wide
+    stem roll. The hat's depth is drawn after the stem is built. Each hat
+    block draws its decoration, hat and vine floats in that order, and a
+    warped fungus still draws the vine float it has no use for. A fungus
+    whose origin plus height reaches the top layer the generator fills
+    (y 127) isn't grown, and draws nothing after its height. On seed
+    12345 a doubled fungus at -88 107 58 would have been 24 tall; vanilla
+    has nothing there, and the fungi after it in that chunk differ.
+  - **Blobs.** A basalt or blackstone blob starts at the first netherrack
+    at or under its origin and never looks at the two lowest layers. It
+    draws a reach for each axis and visits offsets nearest first.
+  - **Deltas.** A delta draws whether it has a rim, the rim's two widths
+    if so, then its two sizes. A rim with no width on either axis isn't
+    drawn at all. A block joins the pool when it has air over it and
+    something on its other five sides. A mushroom on top keeps a block
+    out, so the mushrooms of a chunk decorated earlier shape a pool.
+  - **Basalt columns.** A cluster needs a replaceable origin on sound
+    ground and draws its height once. Each column draws an offset no
+    further than that height or the cluster's reach, and is left out
+    when it is further away than the cluster is tall. A column's middle
+    gets no stack of its own. Every other block looks for footing within
+    as many steps as it is from the middle: down from an open position,
+    up from a buried one. A stack counts existing basalt towards its
+    height and stops at anything else it can't replace.
+  - **Basalt pillars.** A pillar draws a float for every block it could
+    replace, and its cap runs one step back from where it stopped, even
+    when it placed nothing. The patchy square keeps a column when a draw
+    below ten plus the product of its two offsets stays within nine.
+  - **Mushrooms and light.** A feature sees no block light before the
+    light stage, so a patch puts mushrooms beside lava. Vanilla lists
+    each one for post-processing and drops those lit to 13 or more once
+    the chunk is finished. A vanilla chunk saved before lighting held 12
+    mushrooms, all 12 in its `PostProcessing` list. Until then they are
+    in the way of later features: on seed 42 two of them kept a delta's
+    rim off a ledge at -350 46 -266. A chunk at the edge of a headless
+    sample keeps its marks, since its outer neighbours never finish, so a
+    lit mushroom there stays in vanilla's save.

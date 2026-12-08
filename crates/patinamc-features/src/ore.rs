@@ -13,7 +13,6 @@ use crate::{
     block::{self, Blocks, Direction},
     random::FeatureRandom,
     trig,
-    value::OVERWORLD,
 };
 
 /// What an ore target replaces.
@@ -76,12 +75,15 @@ pub struct Ore {
     /// The chance a block that would touch air is left out.
     discard_on_air: f32,
     targets: Box<[(Rule, BlockState)]>,
+    /// Single blocks scattered about the origin in place of a vein.
+    scattered: bool,
 }
 
 
 impl Ore {
     pub fn parse(json: &Value) -> Self {
         Self {
+            scattered: json["type"] == "minecraft:scattered_ore",
             size: json["size"].as_i64().expect("an ore size") as i32,
             discard_on_air: json["discard_chance_on_air_exposure"]
                 .as_f64()
@@ -100,6 +102,9 @@ impl Ore {
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {
+        if self.scattered {
+            return self.scatter(level, random, [x, y, z]);
+        }
         let size = self.size as f32;
         let angle = random.next_f32() * PI;
         let spread = size / 8.0;
@@ -136,6 +141,30 @@ impl Ore {
         self.fill(level, random, ends, low, [width, height])
     }
 
+
+    /// Up to `size` single blocks. Each may land one block further from
+    /// the origin than the one before, up to seven.
+    fn scatter(
+        &self,
+        random: &mut FeatureRandom,
+        origin: [i32; 3],
+    ) -> bool {
+        for reach in 0..random.below(self.size + 1) {
+            let reach = reach.min(7) as f32;
+            let [x, y, z] = origin.map(|at| {
+                let offset = (random.next_f32() - random.next_f32()) * reach;
+                at + (offset + 0.5).floor() as i32
+            });
+            let current = level.block(x, y, z);
+            for (rule, state) in &self.targets {
+                if rule.test(current, y) && self.keeps(level, random, [x, y, z]) {
+                    level.set_block(x, y, z, *state);
+                    break;
+                }
+            }
+        }
+        true
+    }
 
     /// Whether a block that a target accepts goes in: one that touches air
     /// may be left out, by chance.

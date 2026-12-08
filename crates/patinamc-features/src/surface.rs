@@ -18,7 +18,7 @@ use crate::{
     predicate::BlockPredicate,
     provider::StateProvider,
     random::FeatureRandom,
-    value::{IntProvider, OVERWORLD},
+    value::IntProvider,
 };
 
 #[derive(Debug)]
@@ -228,7 +228,7 @@ impl Surface {
                 ground = ICE;
             }
             let above = level.block(x, y, z);
-            if !(OVERWORLD.min_y..=OVERWORLD.max_y).contains(&y)
+            if !level.bounds().contains(y)
                 || !(above.data().is_air() || above.block() == SNOW.block())
                 || !level.is_cold(biome, [x, y, z])
                 || !supports_snow(ground)
@@ -316,7 +316,7 @@ fn rock(
     state: BlockState,
     ground: &BlockPredicate,
 ) -> bool {
-    let bottom = OVERWORLD.min_y + 3;
+    let bottom = level.bounds().min_y + 3;
     while y > bottom && !ground.test(level, [x, y - 1, z]) {
         y -= 1;
     }
@@ -349,7 +349,7 @@ fn pile(
     [x, y, z]: [i32; 3],
     provider: &StateProvider,
 ) -> bool {
-    if y < OVERWORLD.min_y + 5 {
+    if y < level.bounds().min_y + 5 {
         return false;
     }
     let width = random.below(2) + 2;
@@ -419,7 +419,7 @@ fn bamboo(
         top += 1;
     }
     // The crown includes the first cell past the bare stem, even under a low roof.
-    if top - y >= 3 && top <= OVERWORLD.max_y {
+    if top - y >= 3 && top <= level.bounds().max_y {
         let large = stem.with_str("leaves", "large").unwrap();
         level.set_block(x, top, z, large.with_str("stage", "1").unwrap());
         level.set_block(x, top - 1, z, large);

@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::mark_above;
 use crate::{
-    provider::StateProvider, random::FeatureRandom, value::OVERWORLD,
+    provider::StateProvider, random::FeatureRandom,
 };
 
 const WIDTH: usize = 16;
@@ -37,7 +37,7 @@ impl Lake {
         origin: [i32; 3],
     ) -> bool {
         let [x, y, z] = origin;
-        if y <= OVERWORLD.min_y + 4 {
+        if y <= level.bounds().min_y + 4 {
             return false;
         }
         let corner = [

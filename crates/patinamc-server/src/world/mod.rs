@@ -707,6 +707,11 @@ impl World {
             }
             // The first pass also settles any edits from the previous tick.
             self.light.drain(&mut Loaded(&mut self.chunks));
+            for &(pos, _, promote) in &entity_chunks {
+                if promote {
+                    self.drop_bright_mushrooms(pos);
+                }
+            }
             for (pos, mut entities, promote) in entity_chunks {
                 if promote {
                     if let Ok(read) = &mut entities {

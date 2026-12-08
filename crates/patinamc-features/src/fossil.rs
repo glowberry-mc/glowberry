@@ -11,7 +11,6 @@ use crate::{
     feature::Registries,
     random::FeatureRandom,
     template::{Processor, Rotation, Template},
-    value::OVERWORLD,
 };
 
 /// How far under the lowest floor above it a fossil starts, before up to
@@ -74,7 +73,7 @@ impl Fossil {
             }
         }
         let bottom =
-            (floor - DEPTH - random.below(DEPTH_SPREAD)).max(OVERWORLD.min_y + FLOOR_MARGIN);
+            (floor - DEPTH - random.below(DEPTH_SPREAD)).max(level.bounds().min_y + FLOOR_MARGIN);
         let top = bottom + i32::from(size[1]) - 1;
         // Too many of its box's corners in the open and it would show.
         let empty = [west, west + width - 1]

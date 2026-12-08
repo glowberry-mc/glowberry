@@ -9,6 +9,7 @@ use crate::{
     fossil::Fossil,
     iceberg::Iceberg,
     mushroom::HugeMushroom,
+    nether::{Columns, Delta, HugeFungus, PatchySquare, Pillar, ReplaceBlob},
     ocean::{BlockColumn, CoralClaw, CoralTree, UnderwaterMagma},
     ore::Ore,
     placement::{self, Modifier},
@@ -135,6 +136,12 @@ pub enum Feature {
     Template(TemplateFeature),
     Iceberg(Iceberg),
     Spike(Box<Spike>),
+    HugeFungus(Box<HugeFungus>),
+    ReplaceBlob(ReplaceBlob),
+    Delta(Box<Delta>),
+    Columns(Box<Columns>),
+    Pillar(Box<Pillar>),
+    PatchySquare(Box<PatchySquare>),
     /// Kinds not done yet. They place nothing.
     Unsupported(Box<str>),
 }
@@ -192,7 +199,7 @@ impl Feature {
             ])),
             "minecraft:sequence" => Self::Sequence(placed_list(&json["features"])),
             "minecraft:overlay" => Self::Overlay(placed_list(&json["features"])),
-            "minecraft:ore" => Self::Ore(Ore::parse(json)),
+            "minecraft:ore" | "minecraft:scattered_ore" => Self::Ore(Ore::parse(json)),
             "minecraft:tree" => Self::Tree(Box::new(Tree::parse(json, registries))),
             "minecraft:fallen_tree" => Self::Fallen(Box::new(Fallen::parse(json, registries))),
             "minecraft:block_column" if id == Some("minecraft:kelp") => {
@@ -243,6 +250,19 @@ impl Feature {
             ),
             "minecraft:iceberg" => Self::Iceberg(Iceberg::parse(json)),
             "minecraft:spike" => Self::Spike(Box::new(Spike::parse(json))),
+            "minecraft:netherrack_replace_blobs" => Self::ReplaceBlob(ReplaceBlob::parse(json)),
+            "minecraft:delta_feature" => Self::Delta(Box::new(Delta::parse(json))),
+            "minecraft:stepped_column_cluster" => Self::Columns(Box::new(Columns::parse(json))),
+            "minecraft:single_block_pillar" => {
+                Self::Pillar(Box::new(Pillar::parse(json, registries)))
+            }
+            "minecraft:projected_random_patchy_square" => {
+                Self::PatchySquare(Box::new(PatchySquare::parse(json, registries)))
+            }
+            "minecraft:huge_fungus" => HugeFungus::parse(json).map_or_else(
+                || Self::Unsupported("minecraft:huge_fungus".into()),
+                |fungus| Self::HugeFungus(Box::new(fungus)),
+            ),
             other => Self::Unsupported(other.into()),
         }
     }
@@ -303,6 +323,12 @@ impl Feature {
             Self::Template(template) => template.place(level, random, pos),
             Self::Iceberg(iceberg) => iceberg.place(level, random, pos),
             Self::Spike(spike) => spike.place(level, random, pos),
+            Self::HugeFungus(fungus) => fungus.place(level, random, pos),
+            Self::ReplaceBlob(blob) => blob.place(level, random, pos),
+            Self::Delta(delta) => delta.place(level, random, pos),
+            Self::Columns(columns) => columns.place(level, random, pos),
+            Self::Pillar(pillar) => pillar.place(level, random, pos, in_biome),
+            Self::PatchySquare(square) => square.place(level, random, pos),
             Self::Unsupported(_) => false,
         }
     }
@@ -338,6 +364,11 @@ fn simple_block(
         level.set_block(x, y + 1, z, upper);
     } else {
         level.set_block(x, y, z, state);
+        // A mushroom is looked at again once its chunk is lit.
+        let below = level.block(x, y - 1, z);
+        if crate::predicate::mushroom_survives(state, below, 0).is_some() {
+            level.mark_post_processing(x, y, z);
+        }
     }
     true
 }

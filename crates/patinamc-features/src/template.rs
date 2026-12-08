@@ -13,7 +13,6 @@ use serde_json::Value;
 use crate::{
     block::{self, Blocks, Direction},
     random::FeatureRandom,
-    value::OVERWORLD,
 };
 
 /// A template's blocks in the order its file lists them. Space the file
@@ -70,7 +69,7 @@ impl TemplateFeature {
         random.below(1);
         for &(local, state) in template.blocks {
             let [x, y, z] = position(local);
-            if (OVERWORLD.min_y..=OVERWORLD.max_y).contains(&y) {
+            if level.bounds().contains(y) {
                 let mut state = rotation.state(state);
                 if state.get_str("waterlogged") == Some("false") {
                     let old = level.block(x, y, z);

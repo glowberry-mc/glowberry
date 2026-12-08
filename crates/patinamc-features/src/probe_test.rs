@@ -15,6 +15,7 @@ use crate::{
     feature::{Feature, Placed, Registries},
     provider::StateProvider,
     random::FeatureRandom,
+    value::{Bounds, OVERWORLD},
 };
 
 /// Layers of blocks from the bottom of the world, the same in every column
@@ -30,6 +31,10 @@ struct Layered {
     post_processing: Vec<[i32; 3]>,
     biome: u16,
     brightness: u8,
+    /// The generator's sea level and the heights it fills. The probe's
+    /// level keeps the overworld's height under either generator.
+    sea_level: i32,
+    generation: Bounds,
 }
 
 impl Layered {
@@ -68,6 +73,8 @@ impl Layered {
             post_processing: Vec::new(),
             biome: biomes.id_of(biome).unwrap() as u16,
             brightness: 0,
+            sea_level: 63,
+            generation: OVERWORLD,
         }
     }
 
@@ -153,7 +160,11 @@ impl Layered {
     }
 
     fn sea_level(&self) -> i32 {
-        63
+        self.sea_level
+    }
+
+    fn generation(&self) -> Bounds {
+        self.generation
     }
 
     fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
@@ -974,8 +985,14 @@ fn places_match_vanilla() {
                 trial.next_random = Some(value.parse().unwrap());
             }
         }
+        let mut nether = false;
         for line in std::fs::read_to_string(input).unwrap().lines() {
             if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            // The noise settings of the generator the experiments after it ran with.
+            if let Some(settings) = line.strip_prefix("generator ") {
+                nether = settings.trim() == "minecraft:nether";
                 continue;
             }
             let fields: Vec<&str> = line.splitn(5, '|').map(str::trim).collect();
@@ -994,6 +1011,13 @@ fn places_match_vanilla() {
                     .and_then(VecDeque::pop_front)
                     .unwrap_or_else(|| panic!("{} has no run {name}", dump.display()));
                 let mut level = Layered::new(fields[0], fields[3]);
+                if nether {
+                    level.sea_level = 32;
+                    level.generation = Bounds {
+                        min_y: 0,
+                        max_y: 127,
+                    };
+                }
                 let mut random = FeatureRandom::new(seed);
                 // A registered placed feature passes the biome filter where
                 // the biome lists it, as decoration checks; an inline one never.

@@ -34,7 +34,7 @@ pub trait Carvable {
     fn top_material(&mut self, x: i32, y: i32, z: i32, under_fluid: bool) -> Option<u16>;
 }
 
-/// The overworld's carvers, in the order a biome lists them.
+/// A dimension's carvers, in the order a biome lists them.
 pub struct Carvers {
     carvers: Box<[Carver]>,
     /// Block ids carvers leave alone.
@@ -45,10 +45,21 @@ impl Carvers {
     /// Every overworld biome lists the same carvers in 26.3, so they are
     /// read once from plains.
     pub fn overworld() -> Self {
+        Self::of("minecraft:plains")
+    }
+
+    /// The Nether's biomes all list its one carver.
+    pub fn nether() -> Self {
+        Self::of("minecraft:nether_wastes")
+    }
+
+    fn of(biome: &str) -> Self {
         let data = data::worldgen();
-        let carvers = data["biome"]["minecraft:plains"]["carvers"]
+        // One carver is written as its id alone.
+        let listed = &data["biome"][biome]["carvers"];
+        let carvers = listed
             .as_array()
-            .expect("plains lists carvers")
+            .map_or(std::slice::from_ref(listed), Vec::as_slice)
             .iter()
             .map(|name| {
                 let name = name.as_str().expect("a carver id");
@@ -86,6 +97,9 @@ impl Carvers {
         let mut target = Target {
             chunk,
             bounds,
+            // The top seven layers the generator fills are never carved,
+            // which only the Nether's roof is low enough to show.
+            top: bounds.max_y - 7,
             carve: &mut mark,
         };
         let mut random = CarverRandom::default();

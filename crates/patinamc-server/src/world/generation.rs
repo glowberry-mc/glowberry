@@ -39,10 +39,11 @@ use patinamc_data::{BlockId, BlockState, FluidId, block, property::Direction};
 use patinamc_features::{
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
+    mushroom_survives,
     random::FeatureRandom,
-    value::OVERWORLD,
+    value::{Bounds as Heights, OVERWORLD},
 };
-use patinamc_light::Height;
+use patinamc_light::{Channel, Height};
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::packets::block::BlockPos;
 use patinamc_structures::{Bounds, LevelRandoms, Start, Structures};
@@ -57,7 +58,7 @@ use crate::{
 
 use super::{
     Dimension, World,
-    chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y, Section},
+    chunk::{Chunk, ChunkPos, Section},
     flat::FlatGenerator,
     io::Request,
     palette::{Biomes, Blocks},
@@ -74,6 +75,7 @@ impl World {
         let updates = self.chunks.get_mut(&at).unwrap().take_generation_updates();
         let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
         let mut changes = Changes::default();
+        let mut mushrooms = Vec::new();
         for local in updates {
             let pos = local.world_pos(at);
             let state = self.block(pos);
@@ -96,6 +98,11 @@ impl World {
                 || before.block() == block::WATER.block()
                 || before.block() == block::LAVA.block()
             {
+                continue;
+            }
+            if mushroom_survives(before, block::AIR, 0).is_some() {
+                // Its light isn't known yet: see `drop_bright_mushrooms`.
+                mushrooms.push(local);
                 continue;
             }
             if before.block() == block::GLOW_LICHEN.block()
@@ -186,6 +193,30 @@ impl World {
             (crate::block::bubble::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
             let effects = level.effects;
             self.schedule_generation_effects(effects);
+        }
+        // The mushrooms wait in the chunk's list for their light.
+        if let Some(proto) = &mut self.chunks.get_mut(&at).unwrap().generation {
+            proto.post_processing = mushrooms;
+        }
+    }
+
+    /// Removes the new chunk's mushrooms that are too brightly lit to stay,
+    /// once it is lit. Features place them with no block light to go by.
+    pub(super) fn drop_bright_mushrooms(&mut self, at: ChunkPos) {
+        let sky = self.height.sky;
+        for local in self.chunks.get_mut(&at).unwrap().take_generation_updates() {
+            let pos = local.world_pos(at);
+            let chunk = &self.chunks[&at];
+            let level = |channel| chunk.light.level(channel, local.x(), local.y(), local.z());
+            let light = if sky {
+                level(Channel::Sky).max(level(Channel::Block))
+            } else {
+                level(Channel::Block)
+            };
+            let below = self.block(relative(pos, Direction::Down));
+            if mushroom_survives(self.block(pos), below, light) == Some(false) {
+                self.set_block(pos, block::AIR);
+            }
         }
     }
 
@@ -386,7 +417,10 @@ impl Overworld {
             room_starts: Vec::new(),
             cave_spawners: Vec::new(),
             read_spawner,
-            generator: &self.generator,
+            ground: &self.generator,
+            bounds: bounds(Height::OVERWORLD),
+            generation: bounds(Height::OVERWORLD),
+            sky: true,
             seed: self.seed,
             random: self.level_randoms.of_chunk((centre.x, centre.z)),
             peaceful: self.peaceful.load(atomic::Ordering::Relaxed),
@@ -457,17 +491,29 @@ impl Staged for Overworld {
     }
 }
 
-/// Vanilla's Nether for one seed.
+/// Vanilla's Nether for one seed: terrain, carvers and features.
 pub struct Nether {
     pub generator: patinamc_terrain::Nether,
+    carvers: Carvers,
+    features: Features,
+    seed: i64,
     structures: bool,
     peaceful: AtomicBool,
 }
+
+/// The heights the Nether's generator fills, under its bedrock roof.
+const NETHER_GENERATION: Heights = Heights {
+    min_y: 0,
+    max_y: 127,
+};
 
 impl Nether {
     pub fn new(seed: i64) -> Self {
         Self {
             generator: patinamc_terrain::Nether::new(seed),
+            carvers: Carvers::nether(),
+            features: Features::nether(seed),
+            seed,
             structures: true,
             peaceful: AtomicBool::new(false),
         }
@@ -483,7 +529,13 @@ impl Nether {
 
 impl Staged for Nether {
     fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
-        let generated = self.generator.generate(pos.x, pos.z);
+        let mut generated = self.generator.generate(pos.x, pos.z);
+        let terrain = &mut NetherCarved {
+            chunk: &mut generated,
+            sea_level: self.generator.sea_level(),
+        };
+        self.carvers
+            .carve(self.seed, (pos.x, pos.z), NETHER_GENERATION, terrain);
         let mut chunk = convert(&generated, Dimension::Nether.height());
         chunk.freeze_worldgen_heightmaps();
         chunk
@@ -495,19 +547,80 @@ impl Staged for Nether {
 
     fn decorate(
         &self,
-        _: ChunkPos,
-        _: &mut [Option<Box<Chunk>>; 9],
-        _: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+        centre: ChunkPos,
+        region: &mut [Option<Box<Chunk>>; 9],
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Decoration {
-        Decoration {
+        let mut level = Region {
+            centre,
+            chunks: region,
             written: [false; 9],
             room_starts: Vec::new(),
             cave_spawners: Vec::new(),
+            read_spawner,
+            ground: &self.generator,
+            bounds: bounds(Dimension::Nether.height()),
+            generation: NETHER_GENERATION,
+            sky: false,
+            seed: self.seed,
+            random: LevelRandoms::new(self.seed).of_chunk((centre.x, centre.z)),
+            peaceful: self.peaceful.load(atomic::Ordering::Relaxed),
+        };
+        self.features.decorate((centre.x, centre.z), &mut level);
+        Decoration {
+            written: level.written,
+            room_starts: level.room_starts,
+            cave_spawners: level.cave_spawners,
         }
     }
 
     fn set_peaceful(&self, peaceful: bool) {
         self.peaceful.store(peaceful, atomic::Ordering::Relaxed);
+    }
+}
+
+/// A dimension's block heights as features count them.
+fn bounds(height: Height) -> Heights {
+    Heights {
+        min_y: height.min_y,
+        max_y: height.max_y() - 1,
+    }
+}
+
+/// What decoration asks of the generator that made the terrain.
+trait Ground: Sync {
+    /// The quart cell a block takes its biome from.
+    fn biome_cell(&self, x: i32, y: i32, z: i32) -> [i32; 3];
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool;
+    /// The sea level features measure from.
+    fn sea_level(&self) -> i32;
+}
+
+impl Ground for Generator {
+    fn biome_cell(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
+        Generator::biome_cell(self, x, y, z)
+    }
+
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
+        Generator::is_cold(self, biome, pos)
+    }
+
+    fn sea_level(&self) -> i32 {
+        Generator::sea_level(self)
+    }
+}
+
+impl Ground for patinamc_terrain::Nether {
+    fn biome_cell(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
+        patinamc_terrain::Nether::biome_cell(self, x, y, z)
+    }
+
+    fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
+        false
+    }
+
+    fn sea_level(&self) -> i32 {
+        patinamc_terrain::Nether::sea_level(self)
     }
 }
 
@@ -830,6 +943,35 @@ impl Carvable for CarvedTerrain<'_, '_> {
     }
 }
 
+/// A new Nether chunk as its carver sees it. There is no aquifer: a carved
+/// block below the lava sea's surface fills with lava.
+struct NetherCarved<'a> {
+    chunk: &'a mut patinamc_terrain::Chunk,
+    sea_level: i32,
+}
+
+impl Carvable for NetherCarved<'_> {
+    fn block(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.chunk.block(x, y, z)
+    }
+
+    fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        self.chunk.set_block(x, y, z, state);
+    }
+
+    fn opened(&mut self, _: i32, y: i32, _: i32) -> Option<u16> {
+        Some(if y < self.sea_level {
+            block::LAVA.0
+        } else {
+            block::AIR.0
+        })
+    }
+
+    fn top_material(&mut self, _: i32, _: i32, _: i32, _: bool) -> Option<u16> {
+        None
+    }
+}
+
 /// A chunk and its eight neighbours as decoration sees them. Slot
 /// `(dz + 1) * 3 + (dx + 1)` holds the chunk `dx`, `dz` from the centre.
 struct Region<'a> {
@@ -840,7 +982,12 @@ struct Region<'a> {
     cave_spawners: Vec<[i32; 3]>,
     read_spawner: &'a dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     /// For the biome zoom.
-    generator: &'a Generator,
+    ground: &'a dyn Ground,
+    /// The dimension's block heights, and those its generator fills.
+    bounds: Heights,
+    generation: Heights,
+    /// Whether the dimension has sky light.
+    sky: bool,
     seed: i64,
     /// The level's own random for this chunk's decoration.
     random: patinamc_terrain::random::Xoroshiro,
@@ -990,7 +1137,7 @@ impl patinamc_structures::World for Region<'_> {
 }
 
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+        if !self.bounds.contains(y) {
             return BlockState::AIR;
         }
         self.locate(x, z)
@@ -999,7 +1146,7 @@ impl patinamc_structures::World for Region<'_> {
     }
 
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
-        if !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
+        if !self.bounds.contains(y) {
             return;
         }
         if let Some((slot, local_x, local_z)) = self.locate(x, z)
@@ -1054,10 +1201,10 @@ impl patinamc_structures::World for Region<'_> {
 
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         let Some((slot, x, z)) = self.locate(x, z) else {
-            return MIN_Y;
+            return self.bounds.min_y;
         };
         let Some(chunk) = &self.chunks[slot] else {
-            return MIN_Y;
+            return self.bounds.min_y;
         };
         match heightmap {
             Heightmap::WorldSurfaceWg => chunk.worldgen_height(0, x, z),
@@ -1070,13 +1217,16 @@ impl patinamc_structures::World for Region<'_> {
     }
 
     fn light_level(&self, _: [i32; 3]) -> u8 {
-        // Before the light stage, missing sky light reads as full light, as in vanilla.
-        15
+        // Before the light stage, missing sky light reads as full light and
+        // missing block light as none, as in vanilla. A mushroom a feature
+        // puts beside lava goes once the chunk is lit.
+        if self.sky { 15 } else { 0 }
     }
 
     fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
-        let [qx, qy, qz] = self.generator.biome_cell(x, y, z);
-        let quart_y = (qy - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);
+        let [qx, qy, qz] = self.ground.biome_cell(x, y, z);
+        let quart_y = (qy - (self.bounds.min_y >> 2))
+            .clamp(0, (self.bounds.max_y >> 2) - (self.bounds.min_y >> 2));
         self.locate(qx << 2, qz << 2)
             .and_then(|(slot, block_x, block_z)| {
                 let chunk = self.chunks[slot].as_ref()?;
@@ -1086,15 +1236,23 @@ impl patinamc_structures::World for Region<'_> {
     }
 
     fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
-        self.generator.is_cold(biome, pos)
+        self.ground.is_cold(biome, pos)
     }
 
     fn sea_level(&self) -> i32 {
-        self.generator.sea_level()
+        self.ground.sea_level()
     }
 
     fn seed(&self) -> i64 {
         self.seed
+    }
+
+    fn bounds(&self) -> Heights {
+        self.bounds
+    }
+
+    fn generation(&self) -> Heights {
+        self.generation
     }
 
     fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {

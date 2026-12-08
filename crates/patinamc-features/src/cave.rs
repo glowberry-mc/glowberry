@@ -16,7 +16,7 @@ use crate::{
     predicate::BlockPredicate,
     provider::StateProvider,
     random::FeatureRandom,
-    value::{IntProvider, OVERWORLD},
+    value::IntProvider,
 };
 
 #[derive(Debug)]
@@ -199,8 +199,7 @@ fn add([x, y, z]: [i32; 3], [dx, dy, dz]: [i32; 3]) -> [i32; 3] {
     level.set_block(x, y, z, state);
 }
 
-fn in_world(y: i32) -> bool {
-    (OVERWORLD.min_y..=OVERWORLD.max_y).contains(&y)
+    level.bounds().contains(y)
 }
 
 fn integer(json: &Value, field: &str) -> i32 {

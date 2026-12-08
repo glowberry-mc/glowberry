@@ -16,6 +16,12 @@ pub struct Bounds {
     pub max_y: i32,
 }
 
+impl Bounds {
+    pub fn contains(self, y: i32) -> bool {
+        (self.min_y..=self.max_y).contains(&y)
+    }
+}
+
 pub const OVERWORLD: Bounds = Bounds {
     min_y: -64,
     max_y: 319,

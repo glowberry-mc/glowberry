@@ -534,7 +534,7 @@ impl Formation {
                 let mut entered_cave = false;
                 for dy in 0..length {
                     let at = wind.at(add(start, [0, self.growth * dy, 0]));
-                    if !in_world(at[1]) || at[1] >= ceiling {
+                    if !in_world(level, at[1]) || at[1] >= ceiling {
                         break;
                     }
                     let block = get(level, at);

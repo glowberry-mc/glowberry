@@ -6,6 +6,10 @@
 //! yields the next. Draws therefore interleave with the feature's own, as
 //! the probe's traces showed.
 
+use patinamc_data::{
+    BlockState,
+    block::{BEDROCK, LAVA, WATER},
+};
 use serde_json::Value;
 
 use crate::{
@@ -14,7 +18,7 @@ use crate::{
     noise,
     predicate::BlockPredicate,
     random::FeatureRandom,
-    value::{HeightProvider, IntProvider, OVERWORLD},
+    value::{HeightProvider, IntProvider},
 };
 
 #[derive(Clone, Debug)]
@@ -59,7 +63,10 @@ pub enum Modifier {
         interior: bool,
     },
     OneOf(Box<[Modifier]>),
-    /// Kinds the overworld doesn't use. They yield nothing.
+    /// So many random columns for each floor of the world, from the top
+    /// one down, until a floor yields nothing.
+    CountOnEveryLayer(IntProvider),
+    /// Kinds no dimension uses yet. They yield nothing.
     Unsupported(Box<str>),
 }
 
@@ -124,6 +131,7 @@ impl Modifier {
                 edges: json["include_edges"].as_bool().unwrap_or(false),
                 interior: json["include_interior"].as_bool().unwrap_or(false),
             },
+            "minecraft:count_on_every_layer" => Self::CountOnEveryLayer(int("count")),
             "minecraft:randomly_selected" => Self::OneOf(
                 json["placements"]
                     .as_array()
@@ -159,7 +167,7 @@ impl Modifier {
             }
             Self::Heightmap(heightmap) => {
                 let top = level.height(*heightmap, x, z);
-                if top > OVERWORLD.min_y {
+                if top > level.bounds().min_y {
                     next(level, random, [x, top, z]);
                 }
             }
@@ -191,7 +199,7 @@ impl Modifier {
                 }
             }
             Self::HeightRange(height) => {
-                let y = height.sample(random, OVERWORLD);
+                let y = height.sample(random, level.generation());
                 next(level, random, [x, y, z]);
             }
             Self::Offset([dx, dy, dz]) => {
@@ -292,9 +300,55 @@ impl Modifier {
                 let pick = random.below(modifiers.len() as i32) as usize;
                 modifiers[pick].apply(level, random, pos, in_biome, next);
             }
+            Self::CountOnEveryLayer(count) => {
+                // Every floor's positions are found before any is used, so
+                // what is placed on one floor can't hide the next.
+                let mut found = Vec::new();
+                for layer in 0.. {
+                    let before = found.len();
+                    // The count is drawn again before every column.
+                    let mut tried = 0;
+                    while tried < count.sample(random) {
+                        let x = x + random.below(16);
+                        let z = z + random.below(16);
+                        let top = level.height(Heightmap::MotionBlocking, x, z);
+                        if let Some(y) = floor(level, [x, top, z], layer) {
+                            found.push([x, y, z]);
+                        }
+                        tried += 1;
+                    }
+                    if found.len() == before {
+                        break;
+                    }
+                }
+                for pos in found {
+                    next(level, random, pos);
+                }
+            }
             Self::Unsupported(_) => {}
         }
     }
+}
+
+/// The y of open space resting on the `layer`th floor at or below `top`,
+/// counting floors from the top. Air, water and lava are open, and bedrock
+/// is no floor.
+    let open = |state: BlockState| {
+        state.data().is_air() || state.block() == WATER.block() || state.block() == LAVA.block()
+    };
+    let mut seen = 0;
+    let mut above = level.block(x, top, z);
+    for y in (level.bounds().min_y + 1..=top).rev() {
+        let below = level.block(x, y - 1, z);
+        if !open(below) && open(above) && below.block() != BEDROCK.block() {
+            if seen == layer {
+                return Some(y);
+            }
+            seen += 1;
+        }
+        above = below;
+    }
+    None
 }
 
 /// Runs `chain` from `origin`, calling `place` at every position that

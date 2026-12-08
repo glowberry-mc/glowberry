@@ -8,8 +8,6 @@
 use patinamc_data::BlockState;
 use serde_json::Value;
 
-use crate::{
-};
 
 /// One spike in this many, of those wide enough, is lifted into a tall one.
 const TALL_ODDS: i32 = 60;
@@ -42,7 +40,7 @@ impl Spike {
         [x, mut y, z]: [i32; 3],
     ) -> bool {
         // Down through the air to the ground, which has to suit the spike.
-        while level.block(x, y, z).data().is_air() && y > OVERWORLD.min_y + 2 {
+        while level.block(x, y, z).data().is_air() && y > level.bounds().min_y + 2 {
             y -= 1;
         }
         if !self.stands_on.test(level, [x, y, z]) {

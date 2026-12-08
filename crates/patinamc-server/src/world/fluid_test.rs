@@ -116,6 +116,44 @@ fn generation_refreshes_marked_plants_and_snow() {
     });
 }
 
+/// Vanilla's features place mushrooms with no block light to go by, and the
+/// finished chunk loses those lit to 13 or more, unless mycelium holds them.
+#[test]
+fn generation_drops_mushrooms_too_bright_once_lit() {
+    scratch_world("generation-mushrooms", |world| {
+        let at = super::ChunkPos { x: 0, z: 0 };
+        let chunk = world.chunks.get_mut(&at).unwrap();
+        chunk.freeze_worldgen_heightmaps();
+        // A sealed tunnel, so the lava at its end is the only light.
+        for x in 2..=8 {
+            for y in 10..=12 {
+                for z in 7..=9 {
+                    chunk.set_block(x, y, z, block::STONE);
+                }
+            }
+        }
+        chunk.set_block(3, 11, 8, block::LAVA);
+        chunk.set_block(4, 10, 8, block::MYCELIUM);
+        for x in 4..=7 {
+            chunk.set_block(x, 11, 8, block::RED_MUSHROOM);
+            let mark = crate::block_entity::LocalPos::from_block(BlockPos::new(x as i32, 11, 8));
+            let proto = chunk.generation.as_mut().unwrap();
+            proto.post_processing.push(mark.unwrap());
+        }
+        world.light.chunk_loaded(at.x, at.z);
+        world.finish_generated_shapes(at);
+        world.light.drain(&mut super::Loaded(&mut world.chunks));
+        world.drop_bright_mushrooms(at);
+
+        let chunk = &world.chunks[&at];
+        // Light 14 on mycelium, then 13, 12 and 11 on stone.
+        assert_eq!(chunk.block(4, 11, 8), block::RED_MUSHROOM);
+        assert_eq!(chunk.block(5, 11, 8), block::AIR);
+        assert_eq!(chunk.block(6, 11, 8), block::RED_MUSHROOM);
+        assert_eq!(chunk.block(7, 11, 8), block::RED_MUSHROOM);
+    });
+}
+
 #[test]
 fn generation_refreshes_seagrass_over_magma() {
     scratch_world("generation-seagrass", |world| {

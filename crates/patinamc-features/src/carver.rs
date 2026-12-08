@@ -26,6 +26,8 @@ pub type ChunkXZ = (i32, i32);
 pub struct Target<'a, F> {
     pub chunk: ChunkXZ,
     pub bounds: Bounds,
+    /// The highest layer a carver may reach.
+    pub top: i32,
     /// Receives chunk-local x, world y and chunk-local z of each carved cell.
     pub carve: &'a mut F,
 }
@@ -428,6 +430,8 @@ mod tests {
             let mut target = Target {
                 chunk,
                 bounds: OVERWORLD,
+                // The probe hands the helper the build limit as its top.
+                top: OVERWORLD.max_y,
                 carve: &mut carve,
             };
             ellipsoid(
@@ -465,6 +469,7 @@ mod tests {
                 let mut target = Target {
                     chunk: (n[3] as i32, n[4] as i32),
                     bounds: OVERWORLD,
+                    top: OVERWORLD.max_y - 7,
                     carve: &mut carve,
                 };
                 carver.carve(&mut random, (n[1] as i32, n[2] as i32), &mut target);

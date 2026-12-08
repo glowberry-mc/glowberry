@@ -65,17 +65,21 @@ fn main() {
         biomes.insert(name, Value::Object(kept));
     }
     root.insert("biome".into(), Value::Object(biomes));
-    // The overworld's biomes in the order its biome source lists them, which
+    // Each dimension's biomes in the order its biome source lists them, which
     // decides how features are ordered within a step.
-    let report = data_dir.join("reports/biome_parameters/minecraft/overworld.json");
-    let report: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
-    let mut order: Vec<Value> = Vec::new();
-    for entry in report["biomes"].as_array().expect("a biome list") {
-        if !order.contains(&entry["biome"]) {
-            order.push(entry["biome"].clone());
+    for dimension in ["overworld", "nether"] {
+        let report = data_dir.join(format!(
+            "reports/biome_parameters/minecraft/{dimension}.json"
+        ));
+        let report: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
+        let mut order: Vec<Value> = Vec::new();
+        for entry in report["biomes"].as_array().expect("a biome list") {
+            if !order.contains(&entry["biome"]) {
+                order.push(entry["biome"].clone());
+            }
         }
+        root.insert(format!("{dimension}_biomes"), Value::Array(order));
     }
-    root.insert("overworld_biomes".into(), Value::Array(order));
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(
         out_dir.join("features.json"),

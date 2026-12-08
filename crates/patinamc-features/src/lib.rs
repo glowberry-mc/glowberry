@@ -1,4 +1,5 @@
-//! Carvers and features: what vanilla adds to the overworld after terrain.
+//! Carvers and features: what vanilla adds to the overworld and the Nether
+//! after terrain.
 //!
 
 pub mod block;
@@ -12,6 +13,7 @@ pub mod feature;
 mod fossil;
 mod iceberg;
 mod mushroom;
+mod nether;
 mod noise;
 mod ocean;
 mod ore;
@@ -29,4 +31,4 @@ mod trig;
 mod underground;
 pub mod value;
 
-pub use predicate::survives;
+pub use predicate::{mushroom_survives, survives};
