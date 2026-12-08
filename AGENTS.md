@@ -96,6 +96,17 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - No test may call Mojang's servers. Anything live is `#[ignore]`d.
 - To read vanilla: decompile `data/server-<version>.jar` (the inner jar under `META-INF/versions/`) with Vineflower into a directory outside the repo.
 
+## Versions and backports
+
+- `main` always targets the newest Minecraft release. When a new release comes out, tag the last commit for the old one (`v26.3`), then bump `MC_VERSION`, run `cargo xtask datagen` and work through what breaks: the build scripts, the tests, the probes and `cargo xtask worlddiff` show where.
+- Older versions live on long-lived branches named `mc/<version>` (`mc/26.2`), cut from main or from a version tag and adapted down. Each branch has its own `MC_VERSION`, generated data and probe output, and its AGENTS.md names its version.
+- A change lands on main first, then gets cherry-picked to the version branches it applies to. Don't develop features on a version branch.
+- Versions before 26.1 ship an obfuscated jar, so their probes need Mojang's mappings to run.
+- Write code so a backport stays small:
+  - Take packet ids, block state ids, registry order and anything else that changes between versions from generated data, never from constants in code.
+  - Keep behaviour that differs between versions in one obvious place, not spread through the game code.
+  - Probes and comparison tasks take the jar they run against, rather than assuming 26.3.
+
 ## RAM benchmark
 
 Run `CARGO_BUILD_JOBS=2 cargo xtask ram` on Linux with Java 25, the server jar
