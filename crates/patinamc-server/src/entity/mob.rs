@@ -218,6 +218,9 @@ type PendingDrop = fn(&Mob) -> MobDrop;
 type HostilePursuitHook = fn(&mut Mob, bool, Option<f64>, &dyn Fn(&Mob) -> bool) -> bool;
 type TickHook = fn(&mut Mob, &mut Rng) -> Option<PendingDrop>;
 
+/// Rolls a mob's drops from its looting level.
+type DropsFn = fn(&Mob, u8, &mut Rng) -> SmallVec<[ItemStack; 4]>;
+
 pub struct MobHooks {
     /// State the type keeps beyond the shared fields, made with each mob.
     pub data: Option<fn() -> Box<dyn MobData>>,
@@ -250,7 +253,7 @@ pub struct MobHooks {
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
     /// What it drops when killed, in place of the hostile loot list.
-    pub drops: Option<fn(&Mob, u8, &mut Rng) -> SmallVec<[ItemStack; 4]>>,
+    pub drops: Option<DropsFn>,
     /// Experience for a kill by a player, in place of the hostile base value.
     pub experience: Option<fn(&Mob) -> i32>,
     /// An effect (registry name, ticks) a melee hit that lands adds to its victim.

@@ -1464,6 +1464,10 @@ fn existing_terrain(dir: &Path) -> Result<(Terrain, i64), String> {
     }
 }
 
+fn is_spawner_entity(data: &BlockEntityData) -> bool {
+    matches!(data, BlockEntityData::Unmodelled(nbt) if crate::block_entity::is_spawner(nbt))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -1844,8 +1848,4 @@ mod tests {
         assert_eq!(generator.str("type"), Some("minecraft:flat"));
         fs::remove_dir_all(&dir).unwrap();
     }
-}
-
-fn is_spawner_entity(data: &BlockEntityData) -> bool {
-    matches!(data, BlockEntityData::Unmodelled(nbt) if crate::block_entity::is_spawner(nbt))
 }

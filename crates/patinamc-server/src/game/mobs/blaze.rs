@@ -121,7 +121,7 @@ impl Game {
         }
 
         // Rising while the target is above its eyes: the lift that holds it up.
-        let redraw = self.entities.mob(slot).ticks % HEIGHT_PERIOD == 0;
+        let redraw = self.entities.mob(slot).ticks.is_multiple_of(HEIGHT_PERIOD);
         let offset = redraw.then(|| 0.5 + self.triangle_f32(6.891));
         let mob = self.entities.mob_mut(slot);
         if let Some(offset) = offset {
