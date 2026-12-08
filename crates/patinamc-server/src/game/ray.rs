@@ -56,6 +56,14 @@ impl Ray {
             .map(|(pos, _, time)| (pos, time))
     }
 
+    /// Like `collision`, with the face the ray enters through.
+    pub(super) fn collision_face(
+        &self,
+        world: &dyn block::Blocks,
+    ) -> Option<(BlockPos, Direction, f64)> {
+        self.trace(world, false, false)
+    }
+
     pub(super) fn point(&self, time: f64) -> [f64; 3] {
         std::array::from_fn(|axis| self.origin[axis] + self.direction[axis] * time)
     }

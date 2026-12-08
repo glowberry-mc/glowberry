@@ -404,6 +404,13 @@ impl Mob {
                     self.path = None;
                     return None;
                 }
+                Pursuit::Direct => {
+                    self.reset_navigation();
+                    return Some(Step {
+                        point: feet,
+                        speed: self.speed(),
+                    });
+                }
                 Pursuit::Breed => (Intent::Breed, 1.0),
                 Pursuit::Parent => (
                     Intent::Parent,

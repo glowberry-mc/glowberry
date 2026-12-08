@@ -19,6 +19,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(nether::PIGLIN, &nether::PIGLIN_TYPE);
     registry.register(nether::BRUTE, &nether::BRUTE_TYPE);
     registry.register(crate::entity::mob::villager::NAME, &villager::VILLAGER);
+    registry.register("minecraft:blaze", &blaze::BLAZE);
 }
 
 macro_rules! sounds {
@@ -32,6 +33,7 @@ macro_rules! sounds {
     };
 }
 
+pub(crate) mod blaze;
 mod creeper;
 pub(crate) mod nether;
 mod skeleton;

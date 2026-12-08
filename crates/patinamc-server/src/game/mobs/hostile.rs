@@ -11,7 +11,7 @@ use super::{Game, Mob, Player, Pursuit, Slot, Target, distance_squared, melee_at
 use crate::{
     entity::{
         mob::{
-            block_at,
+            AttackGoal, block_at,
             hostile::{Despawn, Hostile},
         },
         physics,
@@ -110,6 +110,23 @@ impl Game {
         }
         if damage {
             self.damage_mob(slot, 1.0, "minecraft:on_fire", None, 0, false);
+        }
+    }
+
+    /// Blazes and the like are hurt by water and by rain.
+    pub(super) fn tick_water_sensitivity(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        if !mob.ty.hooks.water_sensitive || mob.health <= 0.0 {
+            return;
+        }
+        let [x, y, z] = mob.pos;
+        let wet = physics::in_water(&self.world, [x, y + 0.05, z])
+            || self.world.rains_at(block_at(mob.pos))
+            || self
+                .world
+                .rains_at(block_at([x, y + mob.dimensions()[2], z]));
+        if wet {
+            self.damage_mob(slot, 1.0, "minecraft:drown", None, 0, false);
         }
     }
 
@@ -231,6 +248,10 @@ impl Game {
                     })
                 });
         }
+        if mob.ty.hooks.attack == Some(AttackGoal::Fireballs) {
+            mob.goals.set_hostile(state);
+            return self.fireball_goal(slot, target);
+        }
         let Some(index) = target else {
             mob.goals.set_hostile(state);
             mob.set_aggressive(false);
@@ -276,25 +297,31 @@ impl Game {
         if attacks && super::nether::is_tusked(mob) {
             self.hoglin_attack(slot, index, melee.damage);
         } else if attacks {
-            let weapon = mob.equipment("mainhand");
-            let base = mob.attribute("minecraft:attack_damage", f64::from(melee.damage));
-            let damage = melee_attribute(
-                &weapon,
-                "minecraft:attack_damage",
-                base,
-                base + weapon.item().melee().damage - 1.0,
-                2048.0,
-            );
-            let source = (mob.id, mob.pos);
-            let damage = (damage + mob.effects.attack_modifier()).max(0.0);
-            self.hurt_from(
-                index,
-                DamageKind::MobAttack,
-                mob_damage(damage, self.world.difficulty()),
-                Some(source),
-            );
+            self.strike_player(slot, index, melee.damage);
         }
         Some(target)
+    }
+
+    /// A mob's blow with whatever it holds, at `base` damage bare-handed.
+    pub(super) fn strike_player(&mut self, slot: Slot, index: usize, base: f32) {
+        let mob = self.entities.mob(slot);
+        let weapon = mob.equipment("mainhand");
+        let base = mob.attribute("minecraft:attack_damage", f64::from(base));
+        let damage = melee_attribute(
+            &weapon,
+            "minecraft:attack_damage",
+            base,
+            base + weapon.item().melee().damage - 1.0,
+            2048.0,
+        );
+        let source = (mob.id, mob.pos);
+        let damage = (damage + mob.effects.attack_modifier()).max(0.0);
+        self.hurt_from(
+            index,
+            DamageKind::MobAttack,
+            mob_damage(damage, self.world.difficulty()),
+            Some(source),
+        );
     }
 }
 

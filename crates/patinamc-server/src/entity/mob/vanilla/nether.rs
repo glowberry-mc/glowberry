@@ -97,7 +97,7 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
                 0.0
             }
         }),
-        fireproof: true,
+        fire_immune: true,
         ..MobHooks::DEFAULT
     },
 };
@@ -285,7 +285,7 @@ pub(super) static ZOGLIN_TYPE: MobType = MobType {
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
         read_field: Some(read_baby),
         write_fields: Some(write_baby),
-        fireproof: true,
+        fire_immune: true,
         ..MobHooks::DEFAULT
     },
     ..HOGLIN_TYPE

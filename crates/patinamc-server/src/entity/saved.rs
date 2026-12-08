@@ -95,6 +95,7 @@ impl StoredEntity {
             {
                 Some(Self::Arrow(read_arrow(nbt, base)))
             }
+            fireball::NAME => Some(Self::Fireball(read_fireball(nbt, base))),
             name if name.contains(':') => {
                 let ty = mobs.get(EntityTypeId::from_name(name)?)?;
                 Some(Self::Mob(read_mob(nbt, base, ty)))
@@ -110,6 +111,7 @@ impl StoredEntity {
             Self::Arrow(arrow) => Ok(write_arrow(arrow)),
             Self::FallingBlock(entity) => Ok(write_falling_block(entity)),
             Self::Tnt(entity) => Ok(write_tnt(entity)),
+            Self::Fireball(entity) => Ok(write_fireball(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Raw(bytes) => Ok(patinamc_nbt::read_disk_compound_slice(
                 &mut &bytes[..],
@@ -550,6 +552,60 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     nbt
 }
 
+    // A saved shot keeps the speed it had, not the one a new shot starts at.
+    entity.velocity = base.velocity;
+    entity.rotation = base.rotation;
+    entity.power = nbt
+        .double("acceleration_power")
+        .filter(|power| power.is_finite())
+        .unwrap_or(fireball::DEFAULT_POWER);
+    entity.owner = read_uuid(nbt, "Owner").unwrap_or(0);
+    entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
+    entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
+    entity.extra = SavedFields::read(
+        nbt,
+        &["Owner", "LeftOwner", "HasBeenShot", "acceleration_power"],
+        None,
+    )
+    .extra;
+    entity
+}
+
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: entity.rotation,
+        on_ground: false,
+    }
+    .write(
+        fireball::NAME,
+        SavedFields {
+            extra: entity.extra,
+            ..SavedFields::default()
+        },
+    );
+    nbt.remove("Health");
+    nbt.insert("acceleration_power", entity.power);
+    nbt.insert("HasBeenShot", entity.has_been_shot);
+    if entity.owner != 0 {
+        nbt.insert("Owner", uuid_words(entity.owner));
+    }
+    if entity.left_owner {
+        nbt.insert("LeftOwner", true);
+    }
+    // Every fireball saves the stack it is drawn as.
+    if !nbt.contains("Item") {
+        nbt.insert(
+            "Item",
+            Compound::new()
+                .with("id", "minecraft:fire_charge")
+                .with("count", 1_i32),
+        );
+    }
+    nbt
+}
+
 fn write_falling_block(entity: FallingBlock) -> Compound {
     let mut nbt = Base {
         uuid: entity.uuid,
@@ -964,6 +1020,7 @@ mod tests {
                         StoredEntity::Mob(_) => mobs += 1,
                         StoredEntity::Arrow(_)
                         | StoredEntity::FallingBlock(_)
+                        | StoredEntity::Fireball(_)
                         | StoredEntity::Tnt(_) => {}
                         StoredEntity::Raw(_) => raw += 1,
                     }
@@ -1085,6 +1142,29 @@ mod hostile_tests {
         ] {
             assert_eq!(saved.get(key), snbt.get(key), "{key}");
         }
+    }
+
+    #[test]
+    fn small_fireball_round_trips_vanilla_fields() {
+        let registry = MobRegistry::vanilla();
+        let mut nbt = Compound::new()
+            .with("acceleration_power", 0.1)
+            .with("HasBeenShot", true)
+            .with("LeftOwner", true)
+            .with("Owner", vec![1_i32, 2, 3, 4]);
+        let entry = summoned(fireball::NAME, [0.0, 64.0, 0.0], 17, &mut nbt, &registry).unwrap();
+        let StoredEntity::Fireball(shot) = &entry else {
+            panic!("small fireball stayed dormant")
+        };
+        assert!(shot.left_owner && shot.has_been_shot);
+        let saved = entry.into_nbt().unwrap();
+        for key in ["acceleration_power", "HasBeenShot", "LeftOwner", "Owner"] {
+            assert_eq!(saved.get(key), nbt.get(key), "{key}");
+        }
+        assert_eq!(
+            saved.compound("Item").and_then(|item| item.str("id")),
+            Some("minecraft:fire_charge")
+        );
     }
 }
 

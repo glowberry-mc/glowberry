@@ -2,7 +2,7 @@
 
 pub mod hostile;
 pub mod navigation;
-mod vanilla;
+pub(crate) mod vanilla;
 pub mod villager;
 pub(crate) use vanilla::nether;
 
@@ -231,8 +231,24 @@ pub struct MobHooks {
     pub interact: Option<InteractHook>,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
     pub speed_bonus: Option<fn(&Mob) -> f64>,
-    pub fireproof: bool,
     pub picks_up_loot: bool,
+    /// Immune to everything in the `is_fire` damage tag, and never alight.
+    pub fire_immune: bool,
+    /// Hurt by 1 each tick spent in water or rain.
+    pub water_sensitive: bool,
+    /// Replaces the ordinary melee or ranged goal.
+    pub attack: Option<AttackGoal>,
+    /// What it drops when killed, in place of the hostile loot list.
+    pub drops: Option<fn(&Mob, u8, &mut Rng) -> SmallVec<[ItemStack; 4]>>,
+    /// Experience for a kill by a player, in place of the hostile base value.
+    pub experience: Option<fn(&Mob) -> i32>,
+}
+
+/// Attack goals that need the game thread: they fire projectiles.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AttackGoal {
+    /// Charge up, then three small fireballs, as a blaze does.
+    Fireballs,
 }
 
 impl MobHooks {
@@ -253,8 +269,12 @@ impl MobHooks {
         interact: None,
         sound: None,
         speed_bonus: None,
-        fireproof: false,
         picks_up_loot: false,
+        fire_immune: false,
+        water_sensitive: false,
+        attack: None,
+        drops: None,
+        experience: None,
     };
 }
 
@@ -514,6 +534,8 @@ pub enum Pursuit {
         backwards: bool,
         clockwise: bool,
     },
+    /// Walk straight at the target, with no route search.
+    Direct,
 }
 
 #[derive(Clone, Copy)]
@@ -1015,7 +1037,7 @@ impl Mob {
     }
 
     pub fn ignite(&mut self, ticks: i16) {
-        if self.ty.hooks.fireproof {
+        if self.ty.hooks.fire_immune {
             return;
         }
         let reduction = self

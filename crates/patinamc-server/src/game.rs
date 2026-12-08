@@ -69,6 +69,7 @@ mod enchantment_effects;
 mod entity_chunks;
 mod explosion;
 mod falling_blocks;
+mod fireballs;
 mod food;
 mod furnaces;
 mod items;

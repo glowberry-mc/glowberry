@@ -584,7 +584,10 @@ pub struct MobLoot {
 }
 
 pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = ItemStack> + use<> {
-    let stacks = if let Some(loot) = mob
+    let stacks = if let Some(drops) = mob.ty.hooks.drops {
+        let mut stacks = drops(mob, looting, rng).into_iter();
+        [stacks.next(), stacks.next(), stacks.next(), stacks.next()]
+    } else if let Some(loot) = mob
         .ty
         .hostile
         .as_ref()
@@ -654,7 +657,11 @@ pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
             0
         };
     };
-    let mut xp = hostile.experience;
+    let mut xp = mob
+        .ty
+        .hooks
+        .experience
+        .map_or(hostile.experience, |experience| experience(mob));
     if mob.age < 0
         && let Some(baby) = hostile.baby
     {

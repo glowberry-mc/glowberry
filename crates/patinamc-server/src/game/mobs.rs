@@ -6,6 +6,7 @@ use crate::enchantments::{self as enchanting, Context as EnchantContext};
 use patinamc_data::enchantments::ValueKind;
 pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
+mod blaze;
 mod ranged;
 
 use bytes::Bytes;
@@ -25,7 +26,7 @@ use uuid::Uuid;
 use super::{Game, Player, items::position_sync, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, Entities, FALLING_BLOCKS, ITEMS, ORBS, Slot, TNT, falling_block,
+        ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, ORBS, Slot, TNT, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target},
         physics, projectile,
@@ -84,6 +85,7 @@ impl Game {
             StoredEntity::Arrow(arrow) => arrow.uuid,
             StoredEntity::FallingBlock(entity) => entity.uuid,
             StoredEntity::Tnt(entity) => entity.uuid,
+            StoredEntity::Fireball(entity) => entity.uuid,
             StoredEntity::Raw(_) => return Err(SummonError::InvalidData),
         };
         if self.players.iter().any(|p| p.uuid.as_u128() == uuid)
@@ -141,6 +143,11 @@ impl Game {
                 self.entities.add_tnt(entity);
                 default_name("entity.minecraft.tnt")
             }
+            StoredEntity::Fireball(mut entity) => {
+                entity.id = id;
+                self.entities.add_fireball(entity);
+                default_name("entity.minecraft.small_fireball")
+            }
             StoredEntity::Raw(_) => unreachable!("raw entity rejected above"),
         })
     }
@@ -167,6 +174,7 @@ impl Game {
                 ARROWS => self.tick_arrow(slot),
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
+                FIREBALLS => self.tick_fireball(slot),
                 _ => self.tick_mob(slot, shade),
             }
         }
@@ -222,6 +230,7 @@ impl Game {
                 }
             }
             self.tick_hostile_fire(slot, hostile);
+            self.tick_water_sensitivity(slot);
         }
         let mob = self.entities.mob(slot);
         // Mobs count down their damage cooldown later, in their movement tick.
@@ -514,7 +523,7 @@ impl Game {
             )
         });
         let mob = self.entities.mob_mut(slot);
-        if (mob.ty.hooks.fireproof && enchanting::damage_tag(source, "minecraft:is_fire"))
+        if (mob.ty.hooks.fire_immune && enchanting::damage_tag(source, "minecraft:is_fire"))
             || (source == "minecraft:on_fire" && mob.effects.level("minecraft:fire_resistance") > 0)
         {
             return false;

@@ -31,6 +31,8 @@
 //! diffing.
 //! With `--spawning` it checks natural zombies at night and their absence on peaceful.
 //! With `--villager` it trades with a farmer and checks a baby villager refuses.
+//! With `--fortress` it fights a blaze, a wither skeleton and a magma cube, and
+//! checks a monster spawner.
 use std::{
     collections::HashSet,
     sync::{
@@ -44,6 +46,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 mod buckets;
 mod creeper;
 mod enchant;
+mod fortress;
 mod gravity;
 mod nether;
 mod piglin;
@@ -95,6 +98,7 @@ async fn main() -> AppExit {
             "--enchant" => state.enchant = true,
             "--nether" => state.nether = true,
             "--piglin" => state.piglin = true,
+            "--fortress" => state.fortress = true,
             "--recipe" => state.recipe = true,
             "--recipe-dump" => {
                 state.recipe = true;
@@ -145,6 +149,7 @@ pub struct State {
     enchant_wire: enchant::Wire,
     nether: bool,
     piglin: bool,
+    fortress: bool,
     recipe: bool,
     recipe_dump: Option<String>,
     book: recipe::Book,
@@ -243,6 +248,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.nether {
         return nether::handle(bot, event).await;
+    }
+    if state.fortress {
+        return fortress::handle(bot, event).await;
     }
     if state.plants {
         return plants::handle(bot, event).await;

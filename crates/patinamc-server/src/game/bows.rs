@@ -312,7 +312,7 @@ impl Game {
         }
     }
 
-    fn sync_player_use(&self, index: usize) {
+    pub(super) fn sync_player_use(&self, index: usize) {
         let player = &self.players[index];
         self.broadcast(&play::SetEntityData {
             entity_id: player.entity_id,
@@ -327,20 +327,26 @@ impl Game {
         }
         player.arrows_stuck = player.arrows_stuck.saturating_add(u8::from(stuck));
         if burning {
-            let reduction = crate::inventory::ARMOUR
-                .map(|slot| {
-                    enchanting::attribute_value(
-                        player.inventory.slot(slot),
-                        enchanting::armour_mask(slot),
-                        "minecraft:burning_time",
-                        1.0,
-                    ) - 1.0
-                })
-                .sum::<f64>();
-            let duration = (100.0 * (1.0 + reduction).max(0.0)) as i16;
-            player.projectile_fire = player.projectile_fire.max(duration);
+            self.set_player_alight(index, 100);
         }
         self.sync_player_use(index);
+    }
+
+    /// Burns the player for `ticks`, shortened by fire protection on their armour.
+    pub(super) fn set_player_alight(&mut self, index: usize, ticks: i16) {
+        let player = &mut self.players[index];
+        let reduction = crate::inventory::ARMOUR
+            .map(|slot| {
+                enchanting::attribute_value(
+                    player.inventory.slot(slot),
+                    enchanting::armour_mask(slot),
+                    "minecraft:burning_time",
+                    1.0,
+                ) - 1.0
+            })
+            .sum::<f64>();
+        let duration = (f64::from(ticks) * (1.0 + reduction).max(0.0)) as i16;
+        player.projectile_fire = player.projectile_fire.max(duration);
     }
 
     pub(super) fn tick_player_projectiles(&mut self, index: usize) {

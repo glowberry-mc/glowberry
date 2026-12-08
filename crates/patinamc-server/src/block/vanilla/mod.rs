@@ -8,6 +8,7 @@ mod attached;
 mod attachments;
 mod connecting;
 mod fire;
+pub use fire::burning_at;
 pub(crate) mod gravity;
 mod plants;
 pub mod portal;

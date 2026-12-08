@@ -159,7 +159,7 @@ fn reshape(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockState {
 
 /// The fire that would burn at `pos`, shaped to what is around it, or
 /// `None` if nothing there holds a fire.
-pub(super) fn burning_at(level: &BlockWorld<'_>, pos: BlockPos) -> Option<BlockState> {
+pub fn burning_at(level: &BlockWorld<'_>, pos: BlockPos) -> Option<BlockState> {
     let fire = reshape(
         level,
         NeighbourChange {

@@ -6,7 +6,7 @@ use patinamc_protocol::packets::block::BlockPos;
 use super::physics::{Terrain, fluid_at};
 use crate::rng::Rng;
 
-use super::arrow;
+use super::{arrow, fireball};
 
 pub struct ProjectileType {
     pub name: &'static str,
@@ -18,7 +18,12 @@ pub const ARROW: ProjectileType = ProjectileType {
     pool: super::ARROWS,
 };
 
-pub const TYPES: &[ProjectileType] = &[ARROW];
+pub const SMALL_FIREBALL: ProjectileType = ProjectileType {
+    name: fireball::NAME,
+    pool: super::FIREBALLS,
+};
+
+pub const TYPES: &[ProjectileType] = &[ARROW, SMALL_FIREBALL];
 
 pub struct Flight {
     pub gravity: f64,
