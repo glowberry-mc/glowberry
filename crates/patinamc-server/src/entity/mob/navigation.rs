@@ -15,11 +15,12 @@ use smallvec::SmallVec;
 use super::{Mob, Pursuit, Target, block_at};
 use crate::{entity::physics::Terrain, rng::Rng, world::chunk::ChunkPos};
 
-pub use ground::FARM_GROUND;
+pub use ground::{FARM_GROUND, VILLAGE_GROUND};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Intent {
     Stroll,
+    Visit,
     Panic,
     Tempt,
     Breed,
@@ -391,6 +392,18 @@ impl Mob {
                     });
                 }
                 Pursuit::Walk { speed } => (Intent::Walk, speed),
+                Pursuit::Visit { speed, close } => {
+                    if distance_squared(self.pos, feet) < f64::from(close * close) {
+                        self.path = None;
+                        self.nav_delay = 0;
+                        return None;
+                    }
+                    (Intent::Visit, f64::from(speed))
+                }
+                Pursuit::Hold => {
+                    self.path = None;
+                    return None;
+                }
                 Pursuit::Breed => (Intent::Breed, 1.0),
                 Pursuit::Parent => (
                     Intent::Parent,
@@ -455,6 +468,8 @@ impl Mob {
                         }
                 }
                 Intent::Panic | Intent::Tempt | Intent::Breed => 2,
+                // A place out of reach isn't searched for every tick.
+                Intent::Visit => 20,
                 Intent::Stroll => 0,
             };
             let invalid = self.path.as_ref().filter(|path| path.invalid);
@@ -476,6 +491,20 @@ impl Mob {
             self.path = Some(path);
         }
         step
+    }
+}
+
+impl Mob {
+    /// The node its path last passed and the one it is heading for, while
+    /// it follows one.
+    pub fn path_doorway(&self) -> Option<(BlockPos, BlockPos)> {
+        let path = self.path.as_ref().filter(|path| !path.invalid)?;
+        let cursor = usize::from(path.cursor);
+        let next = BlockPos::from_packed(*path.nodes.get(cursor)?);
+        let previous = cursor
+            .checked_sub(1)
+            .map_or(next, |index| BlockPos::from_packed(path.nodes[index]));
+        Some((previous, next))
     }
 }
 

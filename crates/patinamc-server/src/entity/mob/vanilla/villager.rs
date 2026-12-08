@@ -1,5 +1,9 @@
 use super::*;
 use crate::entity::mob::villager::{self, Villager};
+use patinamc_protocol::packets::{
+    entity::EntityPose,
+    play::{ENTITY_POSE, LIVING_SLEEPING_POS},
+};
 
 pub(super) static VILLAGER: MobType = MobType {
     translation: "entity.minecraft.villager",
@@ -8,7 +12,7 @@ pub(super) static VILLAGER: MobType = MobType {
     height: 1.95_f32 as f64,
     eye_height: 1.62_f32 as f64,
     speed: 0.5,
-    navigation: &navigation::FARM_GROUND,
+    navigation: &navigation::VILLAGE_GROUND,
     follow_range: 16.0,
     // Villagers walk at half their speed and run from danger at three quarters.
     panic_speed: 0.75,
@@ -42,6 +46,16 @@ pub(super) static VILLAGER: MobType = MobType {
         }),
         metadata: Some(|mob, values| {
             let villager = mob.villager().expect("villager data");
+            let pose = if villager.sleeping.is_some() {
+                EntityPose::Sleeping
+            } else {
+                EntityPose::Standing
+            };
+            values.push((ENTITY_POSE, EntityData::Pose(pose)));
+            values.push((
+                LIVING_SLEEPING_POS,
+                EntityData::OptionalBlockPos(villager.sleeping),
+            ));
             values.push((18, EntityData::VarInt(i32::from(villager.unhappy))));
             values.push((
                 19,

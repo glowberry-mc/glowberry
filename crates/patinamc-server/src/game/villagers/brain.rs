@@ -1,0 +1,550 @@
+//! A villager's day: claiming a bed, a job site and a bell, walking to them
+//! as its schedule says, working, sleeping, opening doors on its way and
+//! running from zombies.
+//!
+//! PatinaMC keeps no points of interest. A villager looks for a block by
+//! reading only the loaded sections around it whose palette holds one, and
+//! a block is taken while a loaded villager remembers it, so the world
+//! keeps nothing extra for them. A villager in an unloaded chunk holds no
+//! claim, where vanilla's store would keep it.
+
+use patinamc_data::{
+    Aabb, BlockState,
+    property::{OCCUPIED, PART, Part},
+    tag,
+    villagers::{Activity, activity},
+};
+use patinamc_protocol::{encode, packets::block::BlockPos, packets::play};
+
+use super::super::Game;
+use crate::{
+    block::{BlockWorld, flags, set_door_open},
+    entity::{
+        Slot,
+        mob::{
+            Pursuit, Target,
+            villager::{Place, job_sites, profession_at},
+        },
+    },
+    world::{Dimension, chunk::ChunkPos},
+};
+
+/// How far a villager looks for a bed, job site or bell.
+const SCAN_RANGE: i32 = 48;
+/// Its walking speed, as a share of its movement speed.
+const WALK: f32 = 0.5;
+/// How long it keeps walking to a job site it hasn't reached.
+const JOB_SITE_PATIENCE: i64 = 1200;
+
+/// The hostile mobs a villager runs from, and from how far.
+const THREATS: [(&str, f64); 11] = [
+    ("minecraft:drowned", 8.0),
+    ("minecraft:evoker", 12.0),
+    ("minecraft:husk", 8.0),
+    ("minecraft:illusioner", 12.0),
+    ("minecraft:pillager", 15.0),
+    ("minecraft:ravager", 12.0),
+    ("minecraft:vex", 8.0),
+    ("minecraft:vindicator", 10.0),
+    ("minecraft:zoglin", 10.0),
+    ("minecraft:zombie", 8.0),
+    ("minecraft:zombie_villager", 8.0),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Bed,
+    Bell,
+    /// A job site for this profession, or for any when `None`.
+    JobSite(Option<&'static str>),
+}
+
+impl Kind {
+    fn matches(self, state: BlockState) -> bool {
+        match self {
+            Self::Bed => {
+                tag("minecraft:block", "minecraft:beds")
+                    .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok())
+                    && state.get(PART) == Some(Part::Head)
+            }
+            Self::Bell => state.block().name() == "minecraft:bell",
+            Self::JobSite(Some(profession)) => {
+                job_sites(profession).contains(&state.block().name())
+            }
+            Self::JobSite(None) => profession_at(state.block().name()).is_some(),
+        }
+    }
+}
+
+fn centre(pos: BlockPos) -> [f64; 3] {
+    [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5)
+}
+
+fn closer_than(pos: BlockPos, point: [f64; 3], distance: f64) -> bool {
+    let [x, y, z] = centre(pos);
+    (x - point[0]).powi(2) + (y - point[1]).powi(2) + (z - point[2]).powi(2) < distance * distance
+}
+
+fn visit(pos: BlockPos, speed: f32, close: f32) -> Target {
+    Target {
+        feet: [
+            f64::from(pos.x) + 0.5,
+            f64::from(pos.y),
+            f64::from(pos.z) + 0.5,
+        ],
+        eyes: None,
+        pursuit: Some(Pursuit::Visit { speed, close }),
+    }
+}
+
+fn dimension_index(dimension: Dimension) -> u8 {
+    match dimension {
+        Dimension::Overworld => 0,
+        Dimension::Nether => 1,
+    }
+}
+
+impl Game {
+    /// Where a villager goes this tick, or `None` to wander.
+    pub(in crate::game) fn villager_goal(&mut self, slot: Slot) -> Option<Target> {
+        let now = self.world.game_time();
+        let mob = self.entities.mob(slot);
+        if mob.health <= 0.0 {
+            self.wake_villager(slot, now);
+            return None;
+        }
+        if mob.no_ai {
+            return None;
+        }
+        let here = dimension_index(self.world.dimension());
+        self.villager_doors(slot);
+        self.forget_lost_places(slot, here);
+        let mob = self.entities.mob(slot);
+        let villager = mob.villager()?;
+        let hold = Target {
+            feet: mob.pos,
+            eyes: None,
+            pursuit: Some(Pursuit::Hold),
+        };
+        let pos = mob.pos;
+        let activity = activity(self.world.day_time(), mob.age < 0);
+        if villager.customer.is_some() {
+            self.wake_villager(slot, now);
+            return Some(hold);
+        }
+        if let Some(threat) = self.nearest_threat(slot) {
+            self.wake_villager(slot, now);
+            // Run directly away from it.
+            let away = [pos[0] - threat[0], pos[2] - threat[2]];
+            let length = away[0].hypot(away[1]).max(0.01);
+            let feet = [
+                pos[0] + away[0] / length * 8.0,
+                pos[1],
+                pos[2] + away[1] / length * 8.0,
+            ];
+            return Some(Target {
+                feet,
+                eyes: None,
+                pursuit: Some(Pursuit::Visit {
+                    speed: WALK * 1.5,
+                    close: 1.0,
+                }),
+            });
+        }
+        if villager.sleeping.is_some() {
+            if activity == Activity::Rest {
+                return Some(hold);
+            }
+            self.wake_villager(slot, now);
+        }
+        if now >= self.entities.mob(slot).villager()?.brain.next_search {
+            self.villager_search(slot, here, now);
+        }
+
+        let mob = self.entities.mob(slot);
+        let villager = mob.villager()?;
+        let here_place =
+            |place: Option<Place>| place.filter(|p| p.dimension == here).map(|p| p.pos);
+        if let Some(site) = here_place(villager.memories.potential_job_site) {
+            if now - villager.brain.chose_job_site > JOB_SITE_PATIENCE {
+                self.entities
+                    .mob_mut(slot)
+                    .villager_mut()?
+                    .memories
+                    .potential_job_site = None;
+            } else if closer_than(site, pos, 2.0) {
+                self.take_job_site(slot, site);
+            } else {
+                return Some(visit(site, WALK, 1.0));
+            }
+        }
+        let mob = self.entities.mob(slot);
+        let villager = mob.villager()?;
+        match activity {
+            Activity::Work => {
+                let site = here_place(villager.memories.job_site)?;
+                if closer_than(site, pos, 1.73) {
+                    self.work_at(slot, now);
+                    return Some(hold);
+                }
+                Some(visit(site, WALK, 1.0))
+            }
+            Activity::Meet => {
+                let bell = here_place(villager.memories.meeting_point)?;
+                (!closer_than(bell, pos, 6.0)).then(|| visit(bell, WALK, 6.0))
+            }
+            Activity::Rest => {
+                let bed = here_place(villager.memories.home)?;
+                let woken = villager.memories.last_woken.unwrap_or(i64::MIN);
+                let rested = !(1..100).contains(&(now - woken));
+                if closer_than(bed, pos, 2.0) && rested {
+                    let state = self.world.block(bed);
+                    if Kind::Bed.matches(state) && state.get(OCCUPIED) == Some(false) {
+                        self.sleep_in(slot, bed, now);
+                        return Some(hold);
+                    }
+                }
+                Some(visit(bed, WALK, 1.0))
+            }
+            Activity::Idle | Activity::Play => None,
+        }
+    }
+
+    /// The nearest hostile close enough to scare it, if any.
+    fn nearest_threat(&self, slot: Slot) -> Option<[f64; 3]> {
+        let pos = self.entities.mob(slot).pos;
+        let area = Aabb {
+            min: [pos[0] - 15.0, pos[1] - 15.0, pos[2] - 15.0],
+            max: [pos[0] + 15.0, pos[1] + 15.0, pos[2] + 15.0],
+        };
+        let mut nearest: Option<(f64, [f64; 3])> = None;
+        self.entities.visit_sections(&area, |other| {
+            if !crate::entity::Entities::is_mob(other) || other == slot {
+                return;
+            }
+            let mob = self.entities.mob(other);
+            let name = mob.type_id.name();
+            let Some(&(_, range)) = THREATS.iter().find(|(threat, _)| *threat == name) else {
+                return;
+            };
+            let distance = (0..3)
+                .map(|axis| (mob.pos[axis] - pos[axis]).powi(2))
+                .sum::<f64>();
+            if mob.health > 0.0
+                && distance <= range * range
+                && nearest.is_none_or(|(best, _)| distance < best)
+            {
+                nearest = Some((distance, mob.pos));
+            }
+        });
+        nearest.map(|(_, pos)| pos)
+    }
+
+    /// Looks for a bed, a bell and, for one without a profession, a job
+    /// site, then waits a second or two before looking again.
+    fn villager_search(&mut self, slot: Slot, here: u8, now: i64) {
+        let delay = 20 + i64::from(self.rng.below(20));
+        let mob = self.entities.mob(slot);
+        let origin = crate::entity::mob::block_at(mob.pos);
+        let adult = mob.age >= 0;
+        let Some(villager) = mob.villager() else {
+            return;
+        };
+        let needs_home = villager.memories.home.is_none();
+        let needs_bell = villager.memories.meeting_point.is_none();
+        let needs_job = adult
+            && villager.profession_name() == "minecraft:none"
+            && villager.memories.job_site.is_none()
+            && villager.memories.potential_job_site.is_none();
+        let home = needs_home
+            .then(|| self.find_place(slot, origin, Kind::Bed))
+            .flatten();
+        let bell = needs_bell
+            .then(|| self.find_place(slot, origin, Kind::Bell))
+            .flatten();
+        let job = needs_job
+            .then(|| self.find_place(slot, origin, Kind::JobSite(None)))
+            .flatten();
+        let mob = self.entities.mob_mut(slot);
+        let id = mob.id;
+        let Some(villager) = mob.villager_mut() else {
+            return;
+        };
+        villager.brain.next_search = now + delay;
+        let place = |pos| Place {
+            dimension: here,
+            pos,
+        };
+        let mut claimed = false;
+        if let Some(pos) = home {
+            villager.memories.home = Some(place(pos));
+            claimed = true;
+        }
+        if let Some(pos) = bell {
+            villager.memories.meeting_point = Some(place(pos));
+        }
+        if let Some(pos) = job {
+            villager.memories.potential_job_site = Some(place(pos));
+            villager.brain.chose_job_site = now;
+        }
+        // Vanilla shows happy particles when a villager claims its bed.
+        if claimed {
+            self.broadcast_entity(
+                id,
+                encode(&play::EntityEvent {
+                    entity_id: id,
+                    event: 14,
+                }),
+            );
+        }
+    }
+
+    /// The nearest block of a kind within reach that no other loaded
+    /// villager has claimed. Bells are shared.
+    fn find_place(&self, slot: Slot, origin: BlockPos, kind: Kind) -> Option<BlockPos> {
+        let mut found: Vec<(i64, BlockPos)> = Vec::new();
+        let y_range = origin.y - SCAN_RANGE..=origin.y + SCAN_RANGE;
+        for cx in (origin.x - SCAN_RANGE) >> 4..=(origin.x + SCAN_RANGE) >> 4 {
+            for cz in (origin.z - SCAN_RANGE) >> 4..=(origin.z + SCAN_RANGE) >> 4 {
+                let Some(chunk) = self.world.loaded(ChunkPos { x: cx, z: cz }) else {
+                    continue;
+                };
+                chunk.find_blocks(
+                    y_range.clone(),
+                    |state| kind.matches(state),
+                    |x, y, z| {
+                        let pos = BlockPos::new(cx * 16 + x as i32, y, cz * 16 + z as i32);
+                        let distance = [pos.x - origin.x, pos.y - origin.y, pos.z - origin.z]
+                            .map(|d| i64::from(d) * i64::from(d))
+                            .iter()
+                            .sum::<i64>();
+                        if distance <= i64::from(SCAN_RANGE * SCAN_RANGE) {
+                            found.push((distance, pos));
+                        }
+                    },
+                );
+            }
+        }
+        found.sort_by_key(|&(distance, _)| distance);
+        found
+            .into_iter()
+            .map(|(_, pos)| pos)
+            .find(|&pos| kind == Kind::Bell || !self.claimed(slot, pos))
+    }
+
+    /// Whether another loaded villager remembers `pos` as its own.
+    fn claimed(&self, slot: Slot, pos: BlockPos) -> bool {
+        self.entities.mob_slots().any(|other| {
+            other != slot
+                && self.entities.mob(other).villager().is_some_and(|villager| {
+                    let memories = &villager.memories;
+                    [
+                        memories.home,
+                        memories.job_site,
+                        memories.potential_job_site,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|place| place.pos == pos)
+                })
+        })
+    }
+
+    /// Forgets remembered blocks that have gone, and a profession that
+    /// hasn't been worked at once its job site has.
+    fn forget_lost_places(&mut self, slot: Slot, here: u8) {
+        let Some(villager) = self.entities.mob(slot).villager() else {
+            return;
+        };
+        let profession = villager.profession_name();
+        let memories = &villager.memories;
+        let gone = |place: Option<Place>, kind: Kind| {
+            place.is_some_and(|place| {
+                place.dimension == here
+                    && self.world.loaded(ChunkPos::of_block(place.pos)).is_some()
+                    && !kind.matches(self.world.block(place.pos))
+            })
+        };
+        let lost = [
+            gone(memories.home, Kind::Bed),
+            gone(memories.meeting_point, Kind::Bell),
+            gone(memories.job_site, Kind::JobSite(Some(profession))),
+            gone(memories.potential_job_site, Kind::JobSite(None)),
+        ];
+        let mob = self.entities.mob_mut(slot);
+        let Some(villager) = mob.villager_mut() else {
+            return;
+        };
+        let memories = &mut villager.memories;
+        for (lost, place) in lost.into_iter().zip([
+            &mut memories.home,
+            &mut memories.meeting_point,
+            &mut memories.job_site,
+            &mut memories.potential_job_site,
+        ]) {
+            if lost {
+                *place = None;
+            }
+        }
+        if villager.memories.job_site.is_none()
+            && villager.trades()
+            && villager.xp == 0
+            && villager.level <= 1
+        {
+            villager.set_profession("minecraft:none");
+            mob.sync.dirty = true;
+        }
+    }
+
+    /// The villager reached the job site it chose: it takes it, and the
+    /// profession that goes with it if it has none.
+    fn take_job_site(&mut self, slot: Slot, site: BlockPos) {
+        let block = self.world.block(site).block().name();
+        let mob = self.entities.mob_mut(slot);
+        let id = mob.id;
+        let Some(villager) = mob.villager_mut() else {
+            return;
+        };
+        villager.memories.job_site = villager.memories.potential_job_site.take();
+        if villager.profession_name() == "minecraft:none"
+            && let Some(profession) = profession_at(block)
+        {
+            villager.set_profession(profession);
+            mob.sync.dirty = true;
+        }
+        self.broadcast_entity(
+            id,
+            encode(&play::EntityEvent {
+                entity_id: id,
+                event: 14,
+            }),
+        );
+    }
+
+    /// Works at its job site every fifteen seconds or so, restocking when
+    /// its offers have been used.
+    fn work_at(&mut self, slot: Slot, now: i64) {
+        let day = self.world.day_time().div_euclid(24_000);
+        let Some(villager) = self.entities.mob(slot).villager() else {
+            return;
+        };
+        if now < villager.brain.next_work || self.rng.below(2) != 0 {
+            return;
+        }
+        let villager = self
+            .entities
+            .mob_mut(slot)
+            .villager_mut()
+            .expect("villager");
+        villager.brain.next_work = now + 300;
+        villager.memories.last_worked_at_poi = Some(now);
+        let profession = villager.profession_name();
+        let customer = villager.customer;
+        if let Some(path) = profession.strip_prefix("minecraft:") {
+            self.villager_says(slot, &format!("minecraft:entity.villager.work_{path}"));
+        }
+        if restock
+            && let Some(customer) = customer
+            && let Some(index) = self.players.iter().position(|p| p.entity_id == customer)
+        {
+            self.reprice_for(index, slot);
+        }
+    }
+
+    fn sleep_in(&mut self, slot: Slot, bed: BlockPos, now: i64) {
+        let state = self.world.block(bed);
+        if let Some(occupied) = state.with(OCCUPIED, true) {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            level.set_block(bed, occupied, flags::DEFAULT);
+        }
+        let mob = self.entities.mob_mut(slot);
+        mob.pos = [
+            f64::from(bed.x) + 0.5,
+            f64::from(bed.y) + 0.6875,
+            f64::from(bed.z) + 0.5,
+        ];
+        mob.sync.dirty = true;
+        if let Some(villager) = mob.villager_mut() {
+            villager.sleeping = Some(bed);
+            villager.memories.last_slept = Some(now);
+        }
+    }
+
+    /// Gets out of bed, if it is in one, and frees the bed.
+    pub(in crate::game) fn wake_villager(&mut self, slot: Slot, now: i64) {
+        let mob = self.entities.mob_mut(slot);
+        let Some(villager) = mob.villager_mut() else {
+            return;
+        };
+        let Some(bed) = villager.sleeping.take() else {
+            return;
+        };
+        villager.memories.last_woken = Some(now);
+        mob.pos = [
+            f64::from(bed.x) + 0.5,
+            f64::from(bed.y) + 1.0,
+            f64::from(bed.z) + 0.5,
+        ];
+        mob.sync.dirty = true;
+        let state = self.world.block(bed);
+        if Kind::Bed.matches(state)
+            && let Some(free) = state.with(OCCUPIED, false)
+        {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            level.set_block(bed, free, flags::DEFAULT);
+        }
+    }
+
+    /// Opens wooden doors on its path and closes the ones behind it, as
+    /// vanilla checks once a second while the path stays on one node.
+    fn villager_doors(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        let pos = mob.pos;
+        let doorway = mob.path_doorway();
+        let Some(villager) = self.entities.mob_mut(slot).villager_mut() else {
+            return;
+        };
+        let Some((from, to)) = doorway else {
+            return;
+        };
+        let brain = &mut villager.brain;
+        if brain.door_node == Some(to) {
+            brain.door_cooldown = 20;
+        } else {
+            brain.door_cooldown = brain.door_cooldown.saturating_sub(1);
+            if brain.door_cooldown > 0 {
+                return;
+            }
+        }
+        brain.door_node = Some(to);
+        let mut doors = std::mem::take(&mut brain.doors);
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        for (door, always) in [(from, true), (to, false)] {
+            let is_door =
+                tag("minecraft:block", "minecraft:mob_interactable_doors").is_some_and(|ids| {
+                    ids.binary_search(&u32::from(level.block(door).block().0))
+                        .is_ok()
+                });
+            if !is_door {
+                continue;
+            }
+            let opened = set_door_open(&mut level, door, true);
+            if (always || opened) && !doors.contains(&door) {
+                doors.push(door);
+            }
+        }
+        doors.retain(|&door| {
+            if door == from || door == to {
+                return true;
+            }
+            // A door it has left behind closes only from close by.
+            if closer_than(door, pos, 3.0) {
+                set_door_open(&mut level, door, false);
+            }
+            false
+        });
+        if let Some(villager) = self.entities.mob_mut(slot).villager_mut() {
+            villager.brain.doors = doors;
+        }
+    }
+}

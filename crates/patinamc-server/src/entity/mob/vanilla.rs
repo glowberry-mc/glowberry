@@ -18,7 +18,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(nether::ZOGLIN, &nether::ZOGLIN_TYPE);
     registry.register(nether::PIGLIN, &nether::PIGLIN_TYPE);
     registry.register(nether::BRUTE, &nether::BRUTE_TYPE);
-    registry.register("minecraft:villager", &villager::VILLAGER);
+    registry.register(crate::entity::mob::villager::NAME, &villager::VILLAGER);
 }
 
 macro_rules! sounds {

@@ -495,13 +495,25 @@ pub struct Target {
 
 #[derive(Clone, Copy)]
 pub enum Pursuit {
+    /// Walks to a place at `speed` until within `close` blocks of it.
+    Visit {
+        speed: f32,
+        close: f32,
+    },
+    /// Stands where it is.
+    Hold,
     Tempt,
     Breed,
     Parent,
-    Walk { speed: f64 },
+    Walk {
+        speed: f64,
+    },
     Melee,
     Ranged,
-    Strafe { backwards: bool, clockwise: bool },
+    Strafe {
+        backwards: bool,
+        clockwise: bool,
+    },
 }
 
 #[derive(Clone, Copy)]

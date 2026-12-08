@@ -577,6 +577,21 @@ pub(super) fn opens_by_hand(state: BlockState) -> bool {
     !state.block().name().starts_with("minecraft:iron_")
 }
 
+/// A mob swings a door open or shut, as villagers do on their way through.
+/// Only doors tagged for mobs answer. Returns whether it swung.
+pub(crate) fn set_door_open(level: &mut BlockWorld<'_>, pos: BlockPos, open: bool) -> bool {
+    let state = level.block(pos);
+    let interactable = patinamc_data::tag("minecraft:block", "minecraft:mob_interactable_doors")
+        .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok());
+    if !interactable || state.get(OPEN).is_none_or(|was| was == open) {
+        return false;
+    }
+    level.set_block(pos, set(state, OPEN, open), flags::SEND);
+    let sound = redstone::swing_sound(state, "door", open);
+    level.play_sound(None, pos, &sound, 1.0, 1.0);
+    true
+}
+
 /// Doors and trapdoors swing on a right click, unless they are iron.
 pub(super) fn toggle_open(
     level: &mut BlockWorld<'_>,

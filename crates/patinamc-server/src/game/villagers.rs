@@ -18,6 +18,8 @@ use crate::{
     },
 };
 
+mod brain;
+
 /// How far past their own reach a player can trade, as vanilla allows.
 const TRADE_REACH: f64 = 3.0 + 4.0;
 

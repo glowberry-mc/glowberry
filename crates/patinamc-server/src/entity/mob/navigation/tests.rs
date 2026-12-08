@@ -47,12 +47,21 @@ fn pig() -> Mob {
 }
 
 fn route(finder: &mut SearchScratch, map: &Layout, target: BlockPos, reach: u32) -> Vec<BlockPos> {
-    let pig = pig();
+    route_for(&pig(), finder, map, target, reach)
+}
+
+fn route_for(
+    pig: &Mob,
+    finder: &mut SearchScratch,
+    map: &Layout,
+    target: BlockPos,
+    reach: u32,
+) -> Vec<BlockPos> {
     let mut view = finder.view(map);
-    let start = pig.ty.navigation.start(&mut view, &pig).unwrap();
+    let start = pig.ty.navigation.start(&mut view, pig).unwrap();
     let (end, _) = finder.search(
         map,
-        &pig,
+        pig,
         start,
         &[target],
         16.0,
@@ -104,6 +113,37 @@ fn solid_wall_and_closed_door_require_a_detour_open_door_allows_passage() {
         route(&mut finder, &map, target, 0),
         (2..=11).map(|x| BlockPos::new(x, Y, 8)).collect::<Vec<_>>()
     );
+}
+
+/// Vanilla's villagers path through doors they can open by hand, but not
+/// iron ones.
+#[test]
+fn villagers_walk_through_wooden_doors_but_not_iron() {
+    let mut map = Layout::platform();
+    let mut finder = SearchScratch::default();
+    let mut villager = Mob::new(test_type("villager"), 1, [2.5, f64::from(Y), 8.5]);
+    villager.on_ground = true;
+    let target = BlockPos::new(11, Y, 8);
+    for z in 6..=10 {
+        for y in Y..=Y + 1 {
+            map.set(7, y, z, block::STONE);
+        }
+    }
+    for (y, half) in [(Y, "lower"), (Y + 1, "upper")] {
+        let door = format!("oak_door[half={half},open=false]").parse().unwrap();
+        map.set(7, y, 8, door);
+    }
+    let straight: Vec<_> = (2..=11).map(|x| BlockPos::new(x, Y, 8)).collect();
+    assert_eq!(route_for(&villager, &mut finder, &map, target, 0), straight);
+    for (y, half) in [(Y, "lower"), (Y + 1, "upper")] {
+        let door = format!("iron_door[half={half},open=false]")
+            .parse()
+            .unwrap();
+        map.set(7, y, 8, door);
+    }
+    let route = route_for(&villager, &mut finder, &map, target, 1);
+    let crossing = route.iter().find(|node| node.x == 7).unwrap();
+    assert!(crossing.z < 6 || crossing.z > 10, "{route:?}");
 }
 
 #[test]

@@ -11,6 +11,17 @@ const CARDINAL: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 
 pub static FARM_GROUND: Ground = Ground {
     pass_open_doors: true,
+    open_doors: false,
+    float: true,
+    max_drop: 3,
+    step_height: 0.6,
+};
+
+/// Villagers walk through doors they can open by hand, opening them on the
+/// way.
+pub static VILLAGE_GROUND: Ground = Ground {
+    pass_open_doors: true,
+    open_doors: true,
     float: true,
     max_drop: 3,
     step_height: 0.6,
@@ -18,6 +29,8 @@ pub static FARM_GROUND: Ground = Ground {
 
 pub struct Ground {
     pub pass_open_doors: bool,
+    /// Whether closed doors that open by hand count as open.
+    pub open_doors: bool,
     pub float: bool,
     pub max_drop: i32,
     pub step_height: f64,
@@ -33,6 +46,7 @@ enum Surface {
     Rail,
     UnusableRail,
     ClosedDoor,
+    IronDoor,
     OpenDoor,
     Trapdoor,
     AboveTrapdoor,
@@ -58,6 +72,7 @@ impl Surface {
             | Self::Leaves
             | Self::UnusableRail
             | Self::ClosedDoor
+            | Self::IronDoor
             | Self::Powder
             | Self::Lava
             | Self::Harmful => -1.0,
@@ -248,6 +263,8 @@ fn classify(state: BlockState) -> Surface {
     if tagged(state, "minecraft:doors") {
         return if state.get(property::OPEN) == Some(true) {
             Surface::OpenDoor
+        } else if state.block().name().starts_with("minecraft:iron_") {
+            Surface::IronDoor
         } else {
             Surface::ClosedDoor
         };
@@ -309,7 +326,10 @@ impl Ground {
                     if (x != 0 || z != 0) && !view.loaded(part) {
                         return Surface::Solid;
                     }
-                    let surface = view.surface(part);
+                    let mut surface = view.surface(part);
+                    if surface == Surface::ClosedDoor && self.open_doors {
+                        surface = Surface::OpenDoor;
+                    }
                     if surface == Surface::OpenDoor && !self.pass_open_doors {
                         return Surface::Solid;
                     }
@@ -355,7 +375,11 @@ impl Ground {
                 Some((bottom, surface))
             }
             _ if surface.penalty() >= 0.0 => Some((at, surface)),
-            Surface::Fence | Surface::Powder | Surface::ClosedDoor | Surface::UnusableRail => None,
+            Surface::Fence
+            | Surface::Powder
+            | Surface::ClosedDoor
+            | Surface::IronDoor
+            | Surface::UnusableRail => None,
             _ if can_jump => {
                 let above = shift(at, 0, 1, 0);
                 let surface = self.surface(view, mob, above);

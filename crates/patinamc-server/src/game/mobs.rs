@@ -274,6 +274,12 @@ impl Game {
         } else {
             target
         };
+        // Villagers go where their day takes them instead.
+        let target = if self.entities.mob(slot).villager().is_some() {
+            self.villager_goal(slot)
+        } else {
+            target
+        };
         let mob = self.entities.mob_mut(slot);
         let step = mob.navigate(
             &self.world,

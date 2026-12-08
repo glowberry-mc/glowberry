@@ -1,12 +1,17 @@
 //! Trades with a farmer: the offers arrive when the menu opens, picking a
-//! trade fills the payment slots, and taking the result pays for it.
+//! trade fills the payment slots, and taking the result pays for it. Then
+//! an unemployed villager claims a composter and becomes a farmer, and at
+//! night a villager sleeps in a bed and wakes in the morning.
 
 use std::sync::{Arc, Mutex};
 
 use azalea::{
     Vec3,
     ecs::query::With,
-    entity::metadata::{AbstractAgeableBaby, Villager},
+    entity::{
+        Pose, Position,
+        metadata::{AbstractAgeableBaby, SleepingPos, Villager, VillagerVillagerData},
+    },
     prelude::*,
     protocol::packets::game::{
         ClientboundGamePacket,
@@ -14,7 +19,7 @@ use azalea::{
         s_interact::{InteractionHand, ServerboundInteract},
         s_select_trade::ServerboundSelectTrade,
     },
-    registry::builtin::ItemKind,
+    registry::builtin::{ItemKind, VillagerProfession},
 };
 
 pub(super) type Wire = Arc<Mutex<Option<ClientboundMerchantOffers>>>;
@@ -205,5 +210,75 @@ async fn check(bot: &Client, wire: &Wire) -> eyre::Result<()> {
         again.villager_xp,
         traded.uses
     );
-    Ok(())
+    job_site(bot).await
+}
+
+/// An unemployed villager walks to a composter beside it and takes the
+/// farmer's profession.
+async fn job_site(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("setblock ~-7 ~ ~6 composter");
+    bot.write_command_packet("summon villager ~-4 ~ ~4");
+    let x = bot.position()?.x;
+    let unemployed = |villager: &VillagerVillagerData, position: &Position| {
+        position.x < x - 2.0 && villager.0.profession == VillagerProfession::None
+    };
+    let mut villager = None;
+    for _ in 0..60 {
+        villager = bot.nearest_entity_by::<(&VillagerVillagerData, &Position), With<Villager>>(
+            |(data, position): (&VillagerVillagerData, &Position)| unemployed(data, position),
+        )?;
+        if villager.is_some() {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    let villager = villager.ok_or_else(|| eyre::eyre!("unemployed villager was never tracked"))?;
+    for tick in 0..600 {
+        if villager.component::<VillagerVillagerData>()?.0.profession == VillagerProfession::Farmer
+        {
+            println!(
+                "[{}] the villager took the composter and became a farmer after {tick} ticks",
+                bot.username()
+            );
+            return sleep(bot).await;
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::bail!("the villager never took the composter")
+}
+
+/// At night the new farmer claims a bed and sleeps in it, and wakes when the
+/// schedule moves on in the morning.
+async fn sleep(bot: &Client) -> eyre::Result<()> {
+    // A command places one half of a bed at a time.
+    bot.write_command_packet("setblock ~-3 ~ ~8 red_bed[facing=south,part=foot]");
+    bot.write_command_packet("setblock ~-3 ~ ~9 red_bed[facing=south,part=head]");
+    bot.write_command_packet("time set 13000");
+    let mut sleeper = None;
+    for tick in 0..600 {
+        sleeper = bot.nearest_entity_by::<(&Pose, &SleepingPos), With<Villager>>(
+            |(pose, bed): (&Pose, &SleepingPos)| *pose == Pose::Sleeping && bed.0.is_some(),
+        )?;
+        if let Some(sleeper) = &sleeper {
+            let bed = sleeper.component::<SleepingPos>()?.0;
+            println!(
+                "[{}] a villager went to sleep in the bed at {bed:?} after {tick} ticks",
+                bot.username()
+            );
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    let sleeper = sleeper.ok_or_else(|| eyre::eyre!("no villager slept at night"))?;
+    bot.write_command_packet("time set 1000");
+    for _ in 0..100 {
+        if *sleeper.component::<Pose>()? == Pose::Standing
+            && sleeper.component::<SleepingPos>()?.0.is_none()
+        {
+            println!("[{}] the villager woke in the morning", bot.username());
+            return Ok(());
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::bail!("the villager slept on into the day")
 }

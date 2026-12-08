@@ -28,6 +28,7 @@ pub(crate) use vanilla::redstone::{
     Dispense, advance_moving_block, dispense_slot, entered_tripwire, hit_target,
     is_daylight_detector, is_plate, is_target, is_tripwire, measure_daylight, stepped_on,
 };
+pub(crate) use vanilla::set_door_open;
 
 use patinamc_data::property::{Axis, Direction};
 use patinamc_protocol::packets::block::BlockPos;

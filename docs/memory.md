@@ -193,9 +193,8 @@ Items, experience orbs, arrows and registered mobs share one insertion-ordered t
 list. New entities begin ticking on the next pass. Per-section lists preserve
 arrival order for area queries.
 
-At world startup, the vanilla registration function adds pigs, cows,
-sheep, chickens, zombies, creepers, skeletons and strays through
-`MobRegistry::register`. A small table indexed by the baked
+At world startup, the vanilla registration function adds its supported mobs
+through `MobRegistry::register`. A small table indexed by the baked
 `minecraft:entity_type` id resolves each definition and its dense pool
 number. The game and IO threads share that table. Dimensions, health,
 movement settings, loot pools, sounds and function pointers live in static
@@ -204,12 +203,12 @@ intent, timers and two variant ids inline. Five more inline bytes hold
 type-specific state, such as sheep wool flags or a chicken's egg timer and
 jockey flag. Common vanilla save fields are reconstructed on save. Unmodelled
 NBT allocates a shared compound only where a mob has extra data, such as
-equipment or active zombie conversion counters. Breeding and hostile goals
-share five inline bytes for timers, so `Mob` is still 232 B. Creepers keep the
-fuse length, current swell and blast radius in their five type bytes and
-use the otherwise idle appearance byte for flags. Skeletons and strays use
-four type-specific bytes for ranged goals. Default summoned bows share one
-saved equipment compound.
+equipment or active zombie conversion counters. Hostile goals use five inline
+bytes and breeding uses three more, so hoglins can keep their breeding timers
+while they fight. Creepers keep the fuse length, current swell and blast
+radius in their five type bytes and use the otherwise idle appearance byte
+for flags. Skeletons and strays use four type-specific bytes for ranged
+goals. Default summoned bows share one saved equipment compound.
 
 Explosions reuse game-thread buffers for the cells reached by rays,
 shuffled block positions, affected entities, loot and player impulses.
@@ -221,6 +220,16 @@ state stay inline. Enchanted weapons and tipped ammunition share item
 component patches. Extra save fields and pierced-target lists allocate only
 when present. Stuck arrows reuse their support check until a block edit or
 chunk change invalidates it.
+
+Villager offers, gossip, remembered places and the brain's timers live in a
+box on the mob. Every `Mob` is 264 B on x86-64, including the 16 B optional
+trait object pointer. A villager's box is 368 B. Its lists use 80 B per
+offer, 32 B per gossip entry and 8 B per door it has left open. Vanilla
+keeps a point of interest record for every bed, bell and job site block in
+its POI files and memory. In PatinaMC, a villager without a bed, bell or
+job reads only the sections within 48 blocks whose palette holds one, every
+one or two seconds. A block is claimed while a loaded villager remembers
+it. A search allocates a short candidate list and keeps nothing.
 
 The IO thread reads entity regions alongside block chunks. The game thread
 installs live entities into their pools in file order. A sparse map keeps
@@ -271,10 +280,10 @@ CARGO_BUILD_JOBS=2 cargo test --release -p patinamc-server farm_mob_benchmark \
   -- --ignored --nocapture --test-threads=1
 ```
 
-Ground navigation keeps `Mob` at 232 B. A live path requests 64 B for its
-state and another 8 B per waypoint, before allocator overhead. The waypoint
-store is sized to the route and freed when the path ends. Paths are transient
-and are left out of save snapshots.
+Ground navigation kept `Mob` at 232 B when it was introduced. A live path
+requests 64 B for its state and another 8 B per waypoint, before allocator
+overhead. The waypoint store is sized to the route and freed when the path
+ends. Paths are transient and are left out of save snapshots.
 
 The game thread reuses one set of search buffers for all mobs. The terrain
 cache takes 32 KiB on first use. The frontier, visited nodes and route buffer

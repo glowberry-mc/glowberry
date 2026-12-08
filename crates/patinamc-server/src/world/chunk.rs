@@ -213,6 +213,37 @@ impl Chunk {
         positions
     }
 
+    /// Calls `visit` with the local x, world y and local z of every block
+    /// `wanted` accepts in the sections spanning `y_range`. A section whose
+    /// palette holds no such state is skipped unread, which is how villagers
+    /// find beds and job sites without a store of points of interest.
+    pub fn find_blocks(
+        &self,
+        y_range: std::ops::RangeInclusive<i32>,
+        wanted: impl Fn(BlockState) -> bool,
+        mut visit: impl FnMut(usize, i32, usize),
+    ) {
+        let min_y = self.min_y();
+        for (index, section) in self.sections.iter().enumerate() {
+            let bottom = min_y + index as i32 * 16;
+            if bottom + 15 < *y_range.start()
+                || bottom > *y_range.end()
+                || !section.blocks.any_state(&wanted)
+            {
+                continue;
+            }
+            for y in bottom.max(*y_range.start())..=(bottom + 15).min(*y_range.end()) {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        if wanted(self.block(x, y, z)) {
+                            visit(x, y, z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn bubble_bases<'a>(
         &'a self,
         rules: &'a crate::block::Rules,

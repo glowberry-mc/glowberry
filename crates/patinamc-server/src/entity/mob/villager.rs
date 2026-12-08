@@ -48,6 +48,67 @@ pub struct Villager {
     /// The game tick it last traded or answered, as vanilla keeps it from
     /// answering again within a second.
     pub answered: u64,
+    /// The bed it sleeps in, saved as vanilla saves a sleeper's bed.
+    pub sleeping: Option<BlockPos>,
+    pub brain: Brain,
+}
+
+/// What a villager keeps between ticks that vanilla's brain doesn't save.
+#[derive(Clone, Default)]
+pub struct Brain {
+    /// The game time it next looks for a bed, job site or bell.
+    pub next_search: i64,
+    /// The game time it next tries working at its job site.
+    pub next_work: i64,
+    /// When it picked the job site it is walking to.
+    pub chose_job_site: i64,
+    /// Doors it opened or walked through, to close behind it.
+    pub doors: Vec<BlockPos>,
+    /// The path node it last checked for doors.
+    pub door_node: Option<BlockPos>,
+    pub door_cooldown: u8,
+}
+
+/// Each profession's job site blocks, as vanilla's points of interest list
+/// them.
+const JOB_SITES: [(&str, &[&str]); 13] = [
+    ("minecraft:armorer", &["minecraft:blast_furnace"]),
+    ("minecraft:butcher", &["minecraft:smoker"]),
+    ("minecraft:cartographer", &["minecraft:cartography_table"]),
+    ("minecraft:cleric", &["minecraft:brewing_stand"]),
+    ("minecraft:farmer", &["minecraft:composter"]),
+    ("minecraft:fisherman", &["minecraft:barrel"]),
+    ("minecraft:fletcher", &["minecraft:fletching_table"]),
+    (
+        "minecraft:leatherworker",
+        &[
+            "minecraft:cauldron",
+            "minecraft:water_cauldron",
+            "minecraft:lava_cauldron",
+            "minecraft:powder_snow_cauldron",
+        ],
+    ),
+    ("minecraft:librarian", &["minecraft:lectern"]),
+    ("minecraft:mason", &["minecraft:stonecutter"]),
+    ("minecraft:shepherd", &["minecraft:loom"]),
+    ("minecraft:toolsmith", &["minecraft:smithing_table"]),
+    ("minecraft:weaponsmith", &["minecraft:grindstone"]),
+];
+
+/// The profession a job site block gives.
+pub fn profession_at(block: &str) -> Option<&'static str> {
+    JOB_SITES
+        .iter()
+        .find(|(_, blocks)| blocks.contains(&block))
+        .map(|(profession, _)| *profession)
+}
+
+/// The job site blocks a profession works at; none for none and nitwit.
+pub fn job_sites(profession: &str) -> &'static [&'static str] {
+    JOB_SITES
+        .iter()
+        .find(|(name, _)| *name == profession)
+        .map_or(&[], |(_, blocks)| blocks)
 }
 
 #[derive(Clone, Debug)]
@@ -418,6 +479,18 @@ impl Villager {
 
     fn read(&mut self, key: &str, value: &Tag) -> bool {
         match key {
+            "SleepingX" | "SleepingY" | "SleepingZ" => {
+                let Tag::Int(value) = *value else {
+                    return false;
+                };
+                let pos = self.sleeping.get_or_insert(BlockPos::new(0, 0, 0));
+                match key {
+                    "SleepingX" => pos.x = value,
+                    "SleepingY" => pos.y = value,
+                    _ => pos.z = value,
+                }
+                true
+            }
             "VillagerData" => {
                 let Some(data) = value.as_compound() else {
                     return false;
@@ -475,6 +548,11 @@ impl Villager {
     }
 
     fn write(&self, nbt: &mut Compound) {
+        if let Some(bed) = self.sleeping {
+            nbt.insert("SleepingX", bed.x);
+            nbt.insert("SleepingY", bed.y);
+            nbt.insert("SleepingZ", bed.z);
+        }
         nbt.insert(
             "VillagerData",
             Compound::new()
