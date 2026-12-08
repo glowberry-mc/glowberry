@@ -27,6 +27,7 @@ pub enum DamageKind {
     FallingBlock,
     OnFire,
     Drown,
+    InWall,
     Magic,
     Wither,
     Thorns,
@@ -50,6 +51,7 @@ impl DamageKind {
             DamageKind::FallingBlock => "minecraft:falling_block",
             DamageKind::OnFire => "minecraft:on_fire",
             DamageKind::Drown => "minecraft:drown",
+            DamageKind::InWall => "minecraft:in_wall",
             DamageKind::Magic => "minecraft:magic",
             DamageKind::Wither => "minecraft:wither",
             DamageKind::Thorns => "minecraft:thorns",
@@ -61,7 +63,7 @@ impl DamageKind {
         matches!(self, Self::Explosion | Self::SourcedExplosion)
     }
 
-    /// Vanilla's `bypasses_armor` tag lists none of these.
+    /// Whether ordinary armour reduces this damage.
     pub fn uses_armour(self) -> bool {
         !crate::enchantments::damage_tag(self.registry_name(), "minecraft:bypasses_armor")
     }
@@ -220,6 +222,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::OnFire => "death.attack.onFire",
         DamageKind::GenericKill => "death.attack.genericKill",
         DamageKind::Drown => "death.attack.drown",
+        DamageKind::InWall => "death.attack.inWall",
         DamageKind::Magic => "death.attack.magic",
         DamageKind::Wither => "death.attack.wither",
         DamageKind::Thorns => "death.attack.thorns",

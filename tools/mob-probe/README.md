@@ -211,3 +211,21 @@ mobs remain outside this cycle.
   and wolf.
 - Bats and aquatic mobs have no registered natural spawner. Their
   categories have caps and do not run placement passes.
+
+## Suffocation
+
+Run the vanilla entity and player ticks with the subject held in place. The
+fixtures cover ordinary stone, glass, leaves, individual and double slab
+states, farmland collision bounds, horizontal and vertical eye-box boundaries,
+and survival, creative and spectator modes. The falling sand and gravel fixtures record the landing tick and
+any damage on that tick. The probe disables natural healing.
+
+```sh
+probe="$(mktemp -d)"
+tools/mob-probe/run.sh "$probe" suffocation
+PATINAMC_SUFFOCATION_TRACE="$probe/mobs.txt" cargo test -p patinamc-server suffocation_matches_vanilla_trace
+```
+
+Vanilla takes 1 HP on the first trapped tick and every 10 ticks thereafter.
+With just a head-height block and enough room at its feet, a player takes
+the first hit and then crawls under the block.

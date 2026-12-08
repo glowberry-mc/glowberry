@@ -66,6 +66,7 @@ struct State {
     spawn_ground: bool,
     spawn_space: bool,
     spawn_column_blocked: bool,
+    suffocating: bool,
 }
 
 #[derive(Deserialize)]
@@ -218,6 +219,7 @@ pub fn generate(
     let mut spawn_space = vec![0_u64; data.states.len().div_ceil(64)];
     let mut spawn_column_blocked = spawn_space.clone();
     let mut spawn_ground = spawn_space.clone();
+    let mut suffocating = spawn_space.clone();
     for (id, state) in data.states.into_iter().enumerate() {
         assert_eq!(usize::from(state.id), id);
         assert!(usize::from(state.fluid) < fluid_types.len());
@@ -225,6 +227,7 @@ pub fn generate(
         spawn_space[id / 64] |= u64::from(state.spawn_space) << (id % 64);
         spawn_column_blocked[id / 64] |= u64::from(state.spawn_column_blocked) << (id % 64);
         spawn_ground[id / 64] |= u64::from(state.spawn_ground) << (id % 64);
+        suffocating[id / 64] |= u64::from(state.suffocating) << (id % 64);
         let flags = [
             (state.air, "AIR"),
             (state.can_occlude, "OCCLUDES"),
@@ -272,6 +275,7 @@ pub fn generate(
         ).unwrap();
     }
     out.push_str("];\n");
+    writeln!(out, "static SUFFOCATING: &[u64] = &{suffocating:?};").unwrap();
     writeln!(out, "static SPAWN_SPACE: &[u64] = &{spawn_space:?};").unwrap();
     writeln!(out, "static SPAWN_GROUND: &[u64] = &{spawn_ground:?};").unwrap();
     writeln!(

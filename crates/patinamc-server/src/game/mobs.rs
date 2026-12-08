@@ -32,6 +32,7 @@ use crate::{
         tnt,
     },
     loot,
+    vitals::DamageKind,
     world::chunk::ChunkPos,
 };
 
@@ -179,7 +180,7 @@ impl Game {
         }
         self.tick_mob_effects(slot);
         let mob = self.entities.mob(slot);
-        let target = if let Some(hostile) = &mob.ty.hostile {
+        if let Some(hostile) = &mob.ty.hostile {
             if mob.health > 0.0
                 && let Some(before_tick) = mob.ty.hooks.before_tick
             {
@@ -209,7 +210,29 @@ impl Game {
                 }
             }
             self.tick_hostile_fire(slot, hostile);
-            let mob = self.entities.mob(slot);
+        }
+        let mob = self.entities.mob(slot);
+        // Mobs count down their damage cooldown later, in their movement tick.
+        let [width, _, eyes] = mob.dimensions();
+        let [x, y, z] = mob.pos;
+        if mob.health > 0.0
+            && physics::eyes_in_wall(
+                &self.world,
+                [x, y + f64::from(eyes as f32), z],
+                width as f32,
+            )
+        {
+            self.damage_mob(
+                slot,
+                1.0,
+                DamageKind::InWall.registry_name(),
+                None,
+                0,
+                false,
+            );
+        }
+        let mob = self.entities.mob(slot);
+        let target = if let Some(hostile) = &mob.ty.hostile {
             if !mob.no_ai && mob.health > 0.0 {
                 self.hostile_goal(slot, hostile)
             } else {

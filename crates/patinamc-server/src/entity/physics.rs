@@ -174,6 +174,35 @@ fn block_entry(start: Aabb, delta: [f64; 3], block: [i32; 3]) -> Option<f64> {
 /// Vanilla's tolerance when comparing a box with a shape.
 const EPSILON: f64 = 1.0e-7;
 
+/// Suffocation tests a thin box across the eyes, including neighbouring blocks.
+pub fn eyes_in_wall(terrain: &dyn Terrain, eye: [f64; 3], width: f32) -> bool {
+    let half_width = f64::from(width * 0.8) / 2.0;
+    let half = [half_width, 5.0e-7, half_width];
+    let min: [f64; 3] = std::array::from_fn(|i| eye[i] - half[i]);
+    let max: [f64; 3] = std::array::from_fn(|i| eye[i] + half[i]);
+    let lo = min.map(|v| v.floor() as i32);
+    let hi = max.map(|v| v.floor() as i32);
+    for y in lo[1]..=hi[1] {
+        for z in lo[2]..=hi[2] {
+            for x in lo[0]..=hi[0] {
+                let state = terrain.block(BlockPos::new(x, y, z));
+                    continue;
+                }
+                let origin = [x, y, z].map(f64::from);
+                if state.data().collision.boxes().iter().any(|bounds| {
+                    (0..3).all(|i| {
+                        bounds.max[i] + origin[i] - EPSILON > min[i]
+                            && bounds.min[i] + origin[i] + EPSILON < max[i]
+                    })
+                }) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// How a move went.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moved {

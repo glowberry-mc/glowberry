@@ -61,6 +61,11 @@ impl BlockState {
         SPAWN_COLUMN_BLOCKED[id / 64] & (1 << (id % 64)) != 0
     }
 
+    /// Whether this state can suffocate an entity inside its collision shape.
+        let id = usize::from(self.0);
+        SUFFOCATING[id / 64] & (1 << (id % 64)) != 0
+    }
+
     pub fn data(self) -> &'static BlockStateData {
         &STATES[usize::from(self.0)]
     }

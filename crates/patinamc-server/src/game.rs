@@ -244,6 +244,7 @@ struct Player {
     data: Option<PlayerData>,
     /// Holding the sneak key.
     sneaking: bool,
+    stance: survival::Stance,
     sprinting: bool,
     flying: bool,
     fly_speed: f32,
@@ -718,6 +719,7 @@ impl Game {
             inventory,
             data,
             sneaking: false,
+            stance: survival::Stance::Standing,
             sprinting: false,
             flying: match game_mode {
                 GameMode::Spectator => true,
@@ -1469,7 +1471,7 @@ impl Game {
             play::Serverbound::CommandSuggestion { id, command } => {
                 commands::complete(self, index, id, &command);
             }
-            play::Serverbound::PlayerLoaded => {}
+            play::Serverbound::PlayerLoaded => self.players[index].spawn_protection = 0,
             play::Serverbound::SetCreativeModeSlot(set) => {
                 if player.game_mode != GameMode::Creative {
                     return;
@@ -2041,6 +2043,7 @@ impl Game {
         self.tick_entities();
         for i in 0..self.players.len() {
             self.tick_digging(i);
+            self.tick_player_suffocation(i);
             self.tick_player_effects(i);
             self.tick_vitals(i);
             self.tick_player_use(i);

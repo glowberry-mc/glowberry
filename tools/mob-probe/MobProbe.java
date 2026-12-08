@@ -25,6 +25,8 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LocalMobCapCalculator;
@@ -77,6 +79,8 @@ import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.chunk.storage.SerializableChunkData;
@@ -106,7 +110,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("natural");
+            boolean live = args[0].equals("natural") || args[0].equals("suffocation");
             boolean real = live || args[0].equals("normal") || args[0].equals("survey");
             var server = real ? probeServer(storage, packs, live ? 42 : Long.parseLong(args[1]), live)
                 : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
@@ -122,6 +126,7 @@ public final class MobProbe {
                     case "survey" -> survey(server.overworld(), args);
                     case "placements" -> placements(args);
                     case "natural" -> natural(server.overworld(), args);
+                    case "suffocation" -> suffocation(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -185,6 +190,105 @@ public final class MobProbe {
         player.setGameMode(spectator ? GameType.SPECTATOR : GameType.CREATIVE);
         world.addNewPlayer(player);
         return player;
+    }
+
+    static void suffocation(ServerLevel world) {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, server);
+        world.getChunk(0, 0);
+        var head = new BlockPos(8, -59, 8);
+        var foot = head.below();
+        for (var name : List.of("stone", "head_only", "glass", "leaves", "slab_bottom",
+                "slab_top", "slab_double", "farmland", "above_farmland",
+                "edge", "sliver", "touch", "outside", "corner",
+                "eye_below", "eye_on_face", "eye_above", "creative", "spectator", "pig",
+                "falling_sand", "falling_gravel")) {
+            var state = switch (name) {
+                case "glass" -> Blocks.GLASS.defaultBlockState();
+                case "farmland", "above_farmland" -> Blocks.FARMLAND.defaultBlockState();
+                case "leaves" -> Blocks.OAK_LEAVES.defaultBlockState();
+                case "slab_bottom" -> Blocks.STONE_SLAB.defaultBlockState();
+                case "slab_top", "slab_double" -> Blocks.STONE_SLAB.defaultBlockState().setValue(
+                    BlockStateProperties.SLAB_TYPE,
+                    name.equals("slab_top")
+                        ? SlabType.TOP
+                        : SlabType.DOUBLE);
+                case "falling_sand", "falling_gravel" -> Blocks.AIR.defaultBlockState();
+                default -> Blocks.STONE.defaultBlockState();
+            };
+            world.setBlock(head, state, Block.UPDATE_NONE);
+            world.setBlock(foot, name.equals("head_only") ? Blocks.AIR.defaultBlockState()
+                : name.equals("pig") ? state : Blocks.GLASS.defaultBlockState(), Block.UPDATE_NONE);
+            // Use glass at foot level to keep the player in their current pose.
+            double half = (0.6F * 0.8F) / 2.0;
+            double x = switch (name) {
+                case "edge", "corner" -> 8 - half + 0.001;
+                case "sliver" -> 8 - half + 0.00000005;
+                case "touch" -> 8 - half;
+                case "outside" -> 8 - half - 0.001;
+                default -> 8.5;
+            };
+            double z = name.equals("corner") ? x : 8.5;
+            double y = switch (name) {
+                case "eye_below" -> head.getY() - (double) 1.62F - 0.000001;
+                case "eye_on_face" -> head.getY() - (double) 1.62F;
+                case "eye_above" -> head.getY() - (double) 1.62F + 0.000001;
+                case "farmland" -> head.getY() + 0.9 - (double) 1.62F;
+                case "above_farmland" -> head.getY() + 0.97 - (double) 1.62F;
+                default -> foot.getY();
+            };
+            LivingEntity subject;
+            if (name.equals("pig")) {
+                var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+                pig.setNoAi(true);
+                subject = pig;
+            } else {
+                var profile = new GameProfile(UUID.randomUUID(), "SuffocationProbe");
+                var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+                player.connection = new ServerGamePacketListenerImpl(server,
+                    new Connection(PacketFlow.SERVERBOUND), player,
+                    CommonListenerCookie.createInitial(profile, false)) {
+                    @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+                    @Override public boolean hasClientLoaded() { return true; }
+                };
+                player.setGameMode(switch (name) {
+                    case "creative" -> GameType.CREATIVE;
+                    case "spectator" -> GameType.SPECTATOR;
+                    default -> GameType.SURVIVAL;
+                });
+                subject = player;
+            }
+            subject.setNoGravity(true);
+            var falling = switch (name) {
+                case "falling_sand" -> FallingBlockEntity.fall(world, head.above(4), Blocks.SAND.defaultBlockState());
+                case "falling_gravel" -> FallingBlockEntity.fall(world, head.above(4), Blocks.GRAVEL.defaultBlockState());
+                default -> null;
+            };
+            dump.print(name);
+            for (int tick = 1; tick <= 25; ++tick) {
+                if (falling != null && !falling.isRemoved()) {
+                    falling.tick();
+                    if (world.getBlockState(head).is(falling.getBlockState().getBlock())) {
+                        dump.printf(" %d:landed", tick);
+                    }
+                }
+                subject.setPos(x, y, z);
+                subject.setDeltaMovement(Vec3.ZERO);
+                float health = subject.getHealth();
+                if (subject instanceof ServerPlayer player) {
+                    player.tick();
+                    player.doTick();
+                } else {
+                    subject.tick();
+                }
+                if (subject.getHealth() != health) {
+                    var damage = subject.getLastDamageSource().typeHolder().unwrapKey().orElseThrow();
+                    dump.printf(" %d:%s:%.0f", tick, damage.identifier(), health - subject.getHealth());
+                }
+            }
+            dump.println();
+        }
     }
 
     static void natural(ServerLevel world, String[] args) throws Exception {

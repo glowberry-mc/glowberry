@@ -11,6 +11,7 @@
 //! landed in its inventory.
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
 //! With `--gravity` it checks falling sand, torch drops and leaf decay.
+//! With `--suffocate` it checks in-wall damage inside stone and safety inside glass.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
 //! With `--mob` it summons a pig, attacks it twice and picks up its drops.
 //! With `--breed` it breeds two cows and checks the calf and experience.
@@ -48,6 +49,7 @@ mod recipe;
 mod redstone;
 mod skeleton;
 mod spawning;
+mod suffocate;
 mod zombie;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -78,6 +80,7 @@ async fn main() -> AppExit {
             "--bucket" => state.bucket = true,
             "--plants" => state.plants = true,
             "--gravity" => state.gravity = true,
+            "--suffocate" => state.suffocate = true,
             "--redstone" => state.redstone = true,
             "--mob" => state.mob = true,
             "--breed" => state.breed = true,
@@ -123,6 +126,8 @@ pub struct State {
     bucket: bool,
     plants: bool,
     gravity: bool,
+    suffocate: bool,
+    suffocate_hits: suffocate::Hits,
     redstone: bool,
     mob: bool,
     breed: bool,
@@ -214,6 +219,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.redstone {
         return redstone::handle(bot, event).await;
+    }
+    if state.suffocate {
+        return suffocate::handle(bot, event, state.suffocate_hits).await;
     }
     if state.gravity {
         return gravity::handle(bot, event).await;

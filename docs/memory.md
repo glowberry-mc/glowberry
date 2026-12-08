@@ -83,6 +83,8 @@ pub struct Registry<T: 'static> { entries: &'static [T] }
 
 Property reads and writes are mixed-radix arithmetic on the state's offset within its block, so there are no neighbour tables. `entries` points straight into rodata. Mods in `mods/` are compiled into the server, and their content is merged at build time into the same tables, after vanilla's ids, so mods cost no heap either; see [`docs/extensibility.md`](extensibility.md).
 
+The suffocation predicate is a separate bitset in rodata. It takes 4,472 bytes for the vanilla states and adds no heap or bytes to each block state record.
+
 Identifiers are `&'static str` at the edges (NBT, commands, registry sync) and integer newtypes everywhere else. Mod identifiers are baked like vanilla's; only a data pack's new entries are interned on the heap.
 
 Risk to note now: large modpacks can exceed 65,535 block states. The newtype keeps that a contained change, at the price of 16 KB direct sections.

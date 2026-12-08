@@ -27,6 +27,31 @@ use crate::{
     world::{Dimension, chunk::ChunkPos, fluid, scheduled::Kind},
 };
 
+#[derive(Clone, Copy)]
+pub(super) enum Stance {
+    Standing,
+    Crouching,
+    Crawling,
+}
+
+impl Stance {
+    fn height(self) -> f32 {
+        match self {
+            Self::Standing => 1.8,
+            Self::Crouching => 1.5,
+            Self::Crawling => 0.6,
+        }
+    }
+
+    fn eye_height(self) -> f64 {
+        f64::from(match self {
+            Self::Standing => 1.62_f32,
+            Self::Crouching => 1.27_f32,
+            Self::Crawling => 0.4_f32,
+        })
+    }
+}
+
 /// Vanilla's per-player digging state.
 pub(super) struct Digging {
     /// Ticks the player has existed: the clock digging is timed against.
@@ -1002,6 +1027,7 @@ impl Game {
             data_to_keep: 0,
         });
         player.vitals = Vitals::default();
+        player.stance = Stance::Standing;
         player.effects = crate::effects::Effects::default();
         player.air = 300;
         player.sent_vitals = None;
@@ -1060,11 +1086,23 @@ impl Game {
         }
     }
 
-    /// Hunger, healing, the void and spawn protection for one player.
-    pub(super) fn tick_vitals(&mut self, index: usize) {
+    /// Players count down their damage cooldown before checking their eyes.
+    pub(super) fn tick_player_suffocation(&mut self, index: usize) {
         let player = &mut self.players[index];
         player.spawn_protection = player.spawn_protection.saturating_sub(1);
         player.vitals.tick();
+        let [x, y, z] = player.position;
+        if !player.vitals.is_dead()
+            && !player.game_mode.is_invulnerable()
+            && physics::eyes_in_wall(&self.world, [x, y + player.stance.eye_height(), z], 0.6)
+        {
+            self.hurt(index, DamageKind::InWall, 1.0);
+        }
+    }
+
+    /// The void, pose changes, hunger and healing for one player.
+    pub(super) fn tick_vitals(&mut self, index: usize) {
+        let player = &mut self.players[index];
         if player.position[1] < f64::from(self.world.min_y() - 64) {
             self.hurt(index, DamageKind::OutOfWorld, 4.0);
         }
@@ -1072,6 +1110,26 @@ impl Game {
         let player = &mut self.players[index];
         if player.vitals.is_dead() {
             return;
+        }
+        // The new pose takes effect after this tick's eye check. A player can
+        // duck under a head-height block if their feet still have room.
+        let desired = if player.crouching() {
+            Stance::Crouching
+        } else {
+            Stance::Standing
+        };
+        let fits = |stance: Stance| {
+            !physics::is_stuck(
+                &self.world,
+                &block::bounding_box(player.position, stance.height()),
+            )
+        };
+        if player.game_mode == GameMode::Spectator || fits(desired) {
+            player.stance = desired;
+        } else if matches!(desired, Stance::Standing) && fits(Stance::Crouching) {
+            player.stance = Stance::Crouching;
+        } else if fits(Stance::Crawling) {
+            player.stance = Stance::Crawling;
         }
         if let Some(damage) = player.vitals.tick_food(difficulty) {
             self.hurt(index, DamageKind::Starve, damage);
@@ -1140,3 +1198,6 @@ mod tests {
         assert_eq!(fall_multiplier(block::STONE, false), 1.0);
     }
 }
+
+#[cfg(test)]
+mod suffocation_tests;

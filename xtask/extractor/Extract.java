@@ -63,7 +63,7 @@ public final class Extract {
                  boolean lightOcclusionShape, boolean landPassable, boolean solid,
                  boolean conductor, boolean signalSource, boolean analogOutput, int pushReaction,
                  int instrument, boolean spawnGround, boolean spawnSpace,
-                 boolean spawnColumnBlocked) {}
+                 boolean spawnColumnBlocked, boolean suffocating) {}
 
     // What a note block plays, in the order of the state property's values.
     record Instrument(String name, int sound, boolean tunable, boolean worksAbove) {}
@@ -159,7 +159,8 @@ public final class Extract {
             state.isValidSpawn(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, EntityTypes.ZOMBIE),
             NaturalSpawner.isValidEmptySpawnBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO,
                 state, fluid, EntityTypes.ZOMBIE),
-            state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+            state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO),
+            state.isSuffocating(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
 
 
     }
