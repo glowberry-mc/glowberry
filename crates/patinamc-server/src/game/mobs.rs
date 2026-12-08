@@ -8,6 +8,7 @@ pub(super) mod hostile;
 pub(super) use hostile::mob_damage;
 mod blaze;
 mod cube;
+mod enderman;
 mod ghast;
 mod ranged;
 mod spider;
@@ -301,6 +302,9 @@ impl Game {
         if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::ghast::NAME {
             self.fly_ghast(slot);
         }
+        // Anything that moved the mob before this, such as a teleport, has
+        // already refiled it.
+        let before = self.entities.mob(slot).pos;
         let mob = self.entities.mob_mut(slot);
         if mob.ty.hooks.lava_walker {
             strider::update_temperature(mob, &self.world);
@@ -497,6 +501,21 @@ impl Game {
     }
 
     pub(super) fn damage_mob_from(
+        &mut self,
+        slot: Slot,
+        amount: f32,
+        source: &'static str,
+        attack: HitSource,
+        looting: u8,
+        bypass: bool,
+    ) -> bool {
+        if self.entities.mob(slot).ty.hooks.attack == Some(crate::entity::mob::AttackGoal::Gaze) {
+            return self.hurt_enderman(slot, amount, source, attack, looting, bypass);
+        }
+        self.hurt_mob_from(slot, amount, source, attack, looting, bypass)
+    }
+
+    fn hurt_mob_from(
         &mut self,
         slot: Slot,
         amount: f32,

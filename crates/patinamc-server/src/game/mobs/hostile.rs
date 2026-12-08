@@ -13,7 +13,7 @@ use crate::{
     entity::{
         mob::{
             AttackGoal, block_at,
-            hostile::{Despawn, Hostile},
+            hostile::{Despawn, Hostile, HostileState, Melee},
         },
         physics,
     },
@@ -132,6 +132,9 @@ impl Game {
     }
 
     pub(super) fn hostile_goal(&mut self, slot: Slot, hostile: &Hostile) -> Option<Target> {
+        if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::Gaze) {
+            return self.enderman_goal(slot, hostile);
+        }
         let mob = self.entities.mob_mut(slot);
         let update = mob.goal_update();
         let mut state = mob.goals.hostile();
@@ -181,26 +184,8 @@ impl Game {
                     .enumerate()
                     .filter(|(_, player)| valid(player) && within_height(mob, player))
                     .filter_map(|(index, player)| {
-                        let mut visible_range = range;
-                        if player.effects.level("minecraft:invisibility") > 0 {
-                            let armour = crate::inventory::ARMOUR
-                                .filter(|&slot| !player.inventory.slot(slot).is_empty())
-                                .count();
-                            visible_range *= 0.7 * (armour as f64 / 4.0).max(0.1);
-                        }
-                        if player.crouching() {
-                            visible_range *= 0.8;
-                        }
-                        if hostile.targeting.disguise.is_some_and(|name| {
-                            player
-                                .inventory
-                                .slot(crate::inventory::ARMOUR.start)
-                                .item()
-                                .name()
-                                == name
-                        }) {
-                            visible_range *= 0.5;
-                        }
+                        let visible_range =
+                            visible_range(player, range, hostile.targeting.disguise);
                         let distance = distance_squared(mob.pos, player.position);
                         let [x, y, z] = mob.pos;
                         let eye_distance =
@@ -274,7 +259,7 @@ impl Game {
                 mob.goals.set_hostile(state);
                 return self.hop_goal(slot, target);
             }
-            None => {}
+            Some(AttackGoal::Gaze) | None => {}
         }
         let Some(index) = target else {
             mob.goals.set_hostile(state);
@@ -297,7 +282,7 @@ impl Game {
             });
         }
         let player = &self.players[index];
-        let mut target = Target {
+        let target = Target {
             feet: player.position,
             eyes: Some(player.actor().eye_position()[1]),
             pursuit: None,
@@ -313,14 +298,41 @@ impl Game {
             mob.goals.set_hostile(state);
             return Some(target);
         };
+        Some(self.melee_goal(slot, index, melee, state, sight))
+    }
 
-        target.pursuit = Some(Pursuit::Melee);
+    /// Chases the player at `index` and hits them when in reach, as vanilla's
+    /// melee attack goal does each tick. `sight` is the line of sight if this
+    /// tick already worked it out.
+    pub(super) fn melee_goal(
+        &mut self,
+        slot: Slot,
+        index: usize,
+        melee: &Melee,
+        mut state: HostileState,
+        sight: Option<bool>,
+    ) -> Target {
+        let mob = self.entities.mob_mut(slot);
+        let player = &self.players[index];
+        let target = Target {
+            feet: player.position,
+            eyes: Some(player.actor().eye_position()[1]),
+            pursuit: Some(Pursuit::Melee),
+        };
+        let can_see = |mob: &Mob| {
+            let [x, y, z] = mob.pos;
+            !Ray::between(
+                [x, y + mob.dimensions()[2], z],
+                player.actor().eye_position(),
+            )
+            .hits_collision(&self.world)
+        };
         let in_reach = melee_reach(mob.bbox(), player.hitbox(), melee.reach);
 
         state.melee_ticks = state.melee_ticks.saturating_add(1);
         state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
         let attacks =
-            state.attack_cooldown == 0 && in_reach && sight.unwrap_or_else(|| can_see(mob, player));
+            state.attack_cooldown == 0 && in_reach && sight.unwrap_or_else(|| can_see(mob));
         if attacks {
             state.attack_cooldown = if super::nether::is_tusked(mob) && mob.age < 0 {
                 15
@@ -338,7 +350,7 @@ impl Game {
         } else if attacks {
             self.strike_player(slot, index, melee.damage);
         }
-        Some(target)
+        target
     }
 
     /// A mob's blow with whatever it holds, at `base` damage bare-handed.
@@ -374,6 +386,32 @@ impl Game {
             self.add_effect(Living::Player(index), Effect::new(id, duration, 0, true));
         }
     }
+}
+
+/// How far away a mob can pick out `player`: less when they crouch, are
+/// invisible or wear the head that disguises them from it.
+pub(super) fn visible_range(player: &Player, range: f64, disguise: Option<&str>) -> f64 {
+    let mut visible_range = range;
+    if player.effects.level("minecraft:invisibility") > 0 {
+        let armour = crate::inventory::ARMOUR
+            .filter(|&slot| !player.inventory.slot(slot).is_empty())
+            .count();
+        visible_range *= 0.7 * (armour as f64 / 4.0).max(0.1);
+    }
+    if player.crouching() {
+        visible_range *= 0.8;
+    }
+    if disguise.is_some_and(|name| {
+        player
+            .inventory
+            .slot(crate::inventory::ARMOUR.start)
+            .item()
+            .name()
+            == name
+    }) {
+        visible_range *= 0.5;
+    }
+    visible_range
 }
 
 /// Cubes only go after players within four blocks of their own height.

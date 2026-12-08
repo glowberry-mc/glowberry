@@ -15,7 +15,7 @@ use smallvec::SmallVec;
 use super::{Mob, Pursuit, Target, block_at};
 use crate::{entity::physics::Terrain, rng::Rng, world::chunk::ChunkPos};
 
-pub use ground::{FARM_GROUND, VILLAGE_GROUND};
+pub use ground::{ENDER_GROUND, FARM_GROUND, VILLAGE_GROUND};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Intent {

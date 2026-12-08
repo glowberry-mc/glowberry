@@ -35,6 +35,8 @@
 //! checks a monster spawner.
 //! With `--spider` it checks a spider's calm in daylight, its climb into a pen
 //! at night, its bite and drops, and a cave spider's poison.
+//! With `--enderman` it angers an enderman with a stare, waits for one to set
+//! down the sand it was summoned with, and drives one out of water.
 use std::{
     collections::HashSet,
     sync::{
@@ -48,6 +50,7 @@ use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude
 mod buckets;
 mod creeper;
 mod enchant;
+mod enderman;
 mod fortress;
 mod ghast;
 mod gravity;
@@ -117,6 +120,7 @@ async fn main() -> AppExit {
             }
             "--spawning" => state.spawning = true,
             "--spider" => state.spider = true,
+            "--enderman" => state.enderman = true,
             "--villager" => state.villager = true,
             "--stay" => state.stay = true,
             "--cmd" => {
@@ -165,6 +169,7 @@ pub struct State {
     book: recipe::Book,
     spawning: bool,
     spider: bool,
+    enderman: bool,
     villager: bool,
     villager_wire: villager::Wire,
     ram_position: Option<(f64, f64)>,
@@ -238,6 +243,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.spider {
         return spider::handle(bot, event).await;
+    }
+    if state.enderman {
+        return enderman::handle(bot, event).await;
     }
     if state.villager {
         return villager::handle(bot, event, state.villager_wire).await;

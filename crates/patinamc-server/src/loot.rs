@@ -95,6 +95,40 @@ pub fn block_drops(context: &Breaking<'_>, rng: &mut Rng) -> Vec<ItemStack> {
     drops
 }
 
+/// What a block an enderman was carrying drops when it dies: its loot
+/// with the silk touch diamond axe vanilla's `enderman_loot_drop` provider
+/// enchants.
+pub fn carried_block_drops(state: BlockState, pos: BlockPos, rng: &mut Rng) -> Vec<ItemStack> {
+    let enchantment = SyncedRegistry::get("minecraft:enchantment")
+        .and_then(|registry| registry.id_of("minecraft:silk_touch"))
+        .map(|id| Enchantment {
+            id: id as i32,
+            level: 1,
+        });
+    let patch = ComponentPatch::from_changes(enchantment.map(|enchantment| {
+        (
+            ComponentType::from_name("minecraft:enchantments").unwrap(),
+            Some(Component::Enchantments([enchantment].into())),
+        )
+    }))
+    .unwrap_or_default();
+    let axe = ItemId::from_name("minecraft:diamond_axe").expect("vanilla has diamond axes");
+    let tool = ItemStack::new(axe, 1, patch);
+    let air = |_| patinamc_data::block::AIR;
+    block_drops(
+        &Breaking {
+            state,
+            pos,
+            tool: &tool,
+            breaker: false,
+            luck: 0.0,
+            explosion_radius: None,
+            block_at: &air,
+        },
+        rng,
+    )
+}
+
 pub fn for_block_drop(context: &Breaking<'_>, rng: &mut Rng, mut drop: impl FnMut(ItemStack)) {
     if let Some(table) = context.state.block().loot_table() {
         roll_table(table, context, rng, &mut |stack| split(stack, &mut drop));

@@ -458,12 +458,15 @@ impl Game {
             level.set_block(bed, occupied, flags::DEFAULT);
         }
         let mob = self.entities.mob_mut(slot);
+        let before = mob.pos;
         mob.pos = [
             f64::from(bed.x) + 0.5,
             f64::from(bed.y) + 0.6875,
             f64::from(bed.z) + 0.5,
         ];
         mob.sync.dirty = true;
+        self.entities.refile(slot, before);
+        let mob = self.entities.mob_mut(slot);
         if let Some(villager) = mob.villager_mut() {
             villager.sleeping = Some(bed);
             villager.memories.last_slept = Some(now);
@@ -480,12 +483,14 @@ impl Game {
             return;
         };
         villager.memories.last_woken = Some(now);
+        let before = mob.pos;
         mob.pos = [
             f64::from(bed.x) + 0.5,
             f64::from(bed.y) + 1.0,
             f64::from(bed.z) + 0.5,
         ];
         mob.sync.dirty = true;
+        self.entities.refile(slot, before);
         let state = self.world.block(bed);
         if Kind::Bed.matches(state)
             && let Some(free) = state.with(OCCUPIED, false)

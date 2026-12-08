@@ -196,7 +196,8 @@ Spiders take a full share of the plains night list. In a later 120 pass
 midnight sample, vanilla placed 70.6 mobs per pass and PatinaMC 69.5 once
 spiders spawned too. Spiders, creepers, skeletons and zombies made up 25.8%,
 25.6%, 25.1% and 23.5% of those four in vanilla, and 24.9%, 26.6%, 25.6% and
-22.9% in PatinaMC.
+22.9% in PatinaMC. Vanilla placed 150 endermen in those passes; a PatinaMC
+sample with endermen placed 144, among 69.6 mobs a pass.
 
 ### Spawn rules
 
@@ -237,8 +238,8 @@ exact locations are compared only with a scripted placement stream.
 Regional equipment rolls, chicken jockeys and collisions with dormant
 mobs remain outside this cycle.
 
-- Unsupported monsters include bogged, drowned, enderman, husk, parched,
-  slime, sulphur cube, witch, zombie horse and zombie villager.
+- Unsupported monsters include bogged, drowned, husk, parched, slime,
+  sulphur cube, witch, zombie horse and zombie villager.
 - Unsupported creatures include armadillo, camel, donkey, fox, frog, goat,
   horse, llama, mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle
   and wolf.

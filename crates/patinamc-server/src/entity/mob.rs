@@ -298,6 +298,9 @@ pub struct MobHooks {
     pub shy_in_light: bool,
     /// Leaps at a target two to four blocks away with this upward speed.
     pub leap: Option<f64>,
+    /// Neither despawns nor counts towards the spawn caps while this holds,
+    /// as an enderman carrying a block doesn't.
+    pub persistent: Option<fn(&Mob) -> bool>,
 }
 
 /// How many mobs a death makes, and how each of them is set up. `child` is
@@ -317,6 +320,8 @@ pub enum AttackGoal {
     LargeFireball,
     /// Hop towards the target a jump at a time, as a cube does.
     Hop,
+    /// Turn on whoever stares at it, as an enderman does.
+    Gaze,
 }
 
 impl MobHooks {
@@ -353,6 +358,7 @@ impl MobHooks {
         climbs_walls: false,
         shy_in_light: false,
         leap: None,
+        persistent: None,
     };
 }
 
@@ -772,6 +778,7 @@ impl Mob {
         self.extra
             .as_deref()
             .is_some_and(saved::excluded_from_spawn_caps)
+            || self.ty.hooks.persistent.is_some_and(|holds| holds(self))
     }
 
     pub fn bbox(&self) -> Aabb {

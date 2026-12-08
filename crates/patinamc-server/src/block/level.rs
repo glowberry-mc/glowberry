@@ -591,7 +591,6 @@ impl<'a> BlockWorld<'a> {
 
     /// The state `state` would take at `pos` once every neighbour had
     /// given it a shape update, as a block placed by a structure gets.
-    #[cfg(test)]
     pub fn shaped_by_neighbours(&self, pos: BlockPos, mut state: BlockState) -> BlockState {
         for direction in NEIGHBOUR_ORDER {
             let change = NeighbourChange {

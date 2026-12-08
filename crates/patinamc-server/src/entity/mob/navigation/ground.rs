@@ -13,6 +13,7 @@ pub static FARM_GROUND: Ground = Ground {
     pass_open_doors: true,
     open_doors: false,
     float: true,
+    avoids_water: false,
     max_drop: 3,
     step_height: 0.6,
 };
@@ -23,8 +24,19 @@ pub static VILLAGE_GROUND: Ground = Ground {
     pass_open_doors: true,
     open_doors: true,
     float: true,
+    avoids_water: false,
     max_drop: 3,
     step_height: 0.6,
+};
+
+/// Endermen step up whole blocks and never plan a route through water.
+pub static ENDER_GROUND: Ground = Ground {
+    pass_open_doors: true,
+    open_doors: false,
+    float: true,
+    avoids_water: true,
+    max_drop: 3,
+    step_height: 1.0,
 };
 
 pub struct Ground {
@@ -32,6 +44,9 @@ pub struct Ground {
     /// Whether closed doors that open by hand count as open.
     pub open_doors: bool,
     pub float: bool,
+    /// Water is as closed to it as a wall, though it still floats if it
+    /// ends up in some.
+    pub avoids_water: bool,
     pub max_drop: i32,
     pub step_height: f64,
 }
@@ -62,6 +77,8 @@ enum Surface {
     Caution,
     Honey,
     Cocoa,
+    /// Water to a mob that won't path through it.
+    Shunned,
 }
 
 impl Surface {
@@ -75,7 +92,8 @@ impl Surface {
             | Self::IronDoor
             | Self::Powder
             | Self::Lava
-            | Self::Harmful => -1.0,
+            | Self::Harmful
+            | Self::Shunned => -1.0,
             Self::Water | Self::WaterEdge | Self::FireEdge | Self::HarmfulEdge | Self::Honey => 8.0,
             Self::Burning => 16.0,
             _ => 0.0,
@@ -332,6 +350,9 @@ impl Ground {
                     }
                     if surface == Surface::OpenDoor && !self.pass_open_doors {
                         return Surface::Solid;
+                    }
+                    if surface == Surface::Water && self.avoids_water {
+                        surface = Surface::Shunned;
                     }
                     if surface.penalty() < 0.0 {
                         return surface;

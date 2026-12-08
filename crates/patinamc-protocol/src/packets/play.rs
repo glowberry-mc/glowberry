@@ -1098,6 +1098,8 @@ pub enum EntityData<'a> {
     Bool(bool),
     BlockPos(BlockPos),
     OptionalBlockPos(Option<BlockPos>),
+    /// A block state id, as an enderman carries one.
+    OptionalBlockState(Option<u32>),
     OptionalUnsignedInt(Option<u32>),
     EffectParticles(&'a [(i32, Option<u32>)]),
     Pose(EntityPose),
@@ -1178,6 +1180,11 @@ impl Clientbound for SetEntityData<'_> {
                     if let Some(pos) = pos {
                         out.put_i64(pos.packed());
                     }
+                }
+                EntityData::OptionalBlockState(state) => {
+                    out.put_varint(15);
+                    // Air's id stands for no block.
+                    out.put_varint(state.unwrap_or(0) as i32);
                 }
                 EntityData::OptionalUnsignedInt(v) => {
                     out.put_varint(19);

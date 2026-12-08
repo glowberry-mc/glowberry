@@ -78,6 +78,7 @@ impl Game {
                 );
             }
             _ if self.entities.mob(slot).ty.hooks.shy_in_light => self.retaliate(slot, player),
+            crate::entity::mob::vanilla::enderman::NAME => self.enderman_hurt_by(slot, player),
             _ => {}
         }
     }
@@ -187,7 +188,7 @@ impl Game {
     }
 }
 
-fn anger_expiry(now: i64, rng: &mut Rng) -> i64 {
+pub(super) fn anger_expiry(now: i64, rng: &mut Rng) -> i64 {
     now.saturating_add(rng.between(400, 780))
 }
 
@@ -423,7 +424,7 @@ fn nearest_hoglin_repellent(world: &crate::world::World, origin: BlockPos) -> Op
     found
 }
 
-fn item_has_tag(item: ItemId, name: &str) -> bool {
+pub(super) fn item_has_tag(item: ItemId, name: &str) -> bool {
     tag("minecraft:item", name).is_some_and(|items| items.binary_search(&u32::from(item.0)).is_ok())
 }
 
