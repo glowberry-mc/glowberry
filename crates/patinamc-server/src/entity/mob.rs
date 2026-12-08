@@ -69,7 +69,6 @@ impl MobRegistry {
 
     pub fn register(&mut self, name: &str, definition: &'static MobType) {
         let id = EntityTypeId::from_name(name).expect("registered mob needs a baked entity type");
-        assert!(definition.breeding.is_none() || definition.hostile.is_none());
         assert!(!matches!(id.name(), saved::ITEM | saved::ORB));
         let index = &mut self.by_id[usize::from(id.0)];
         assert!(index.is_none(), "mob type {name} already registered");
@@ -344,27 +343,26 @@ pub struct Mob {
     step_distance: f32,
 }
 
-/// Breeding and hostile goals are mutually exclusive. Both keep their timers
-/// in the same five bytes, leaving the type's own state available to hooks.
+/// Hoglins can fight and breed, so love and courtship outlive changes to combat goals.
 #[derive(Clone, Copy, Default)]
-pub struct GoalMemory([u8; 5]);
+pub struct GoalMemory([u8; 5], [u8; 3]);
 
 impl GoalMemory {
     pub fn in_love(self) -> i32 {
-        let [a, b, c, d, _] = self.0;
-        i32::from_ne_bytes([a, b, c, d])
+        let [low, high, _] = self.1;
+        i32::from(u16::from_ne_bytes([low, high]))
     }
 
     pub fn set_in_love(&mut self, ticks: i32) {
-        self.0[..4].copy_from_slice(&ticks.to_ne_bytes());
+        self.1[..2].copy_from_slice(&(ticks.clamp(0, i32::from(u16::MAX)) as u16).to_ne_bytes());
     }
 
     pub fn courtship_ticks(self) -> u8 {
-        self.0[4]
+        self.1[2]
     }
 
     pub fn set_courtship_ticks(&mut self, ticks: u8) {
-        self.0[4] = ticks;
+        self.1[2] = ticks;
     }
 }
 
@@ -469,6 +467,7 @@ pub enum Pursuit {
     Tempt,
     Breed,
     Parent,
+    Walk,
     Melee,
     Ranged,
     Strafe { backwards: bool, clockwise: bool },
@@ -976,7 +975,9 @@ impl Mob {
     /// Age and type-specific effects advance after movement and its damage.
     pub fn advance_life(&mut self, rng: &mut Rng, result: &mut MobTick) {
         if self.health > 0.0 {
-            if self.ty.hostile.is_none() && (self.can_grow() || self.age > 0) {
+            if (self.ty.hostile.is_none() || self.ty.breeding.is_some())
+                && (self.can_grow() || self.age > 0)
+            {
                 self.set_age(self.age - self.age.signum());
             }
             if self.ty.breeding.is_some() {

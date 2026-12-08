@@ -24,6 +24,7 @@ enum Intent {
     Tempt,
     Breed,
     Parent,
+    Walk,
     Melee,
     Ranged,
 }
@@ -389,6 +390,7 @@ impl Mob {
                         speed: self.speed() * 0.25,
                     });
                 }
+                Pursuit::Walk => (Intent::Walk, 1.0),
                 Pursuit::Breed => (Intent::Breed, 1.0),
                 Pursuit::Parent => (
                     Intent::Parent,
@@ -433,7 +435,7 @@ impl Mob {
         };
         if can_search && wants_route && update {
             self.nav_delay = match goal {
-                Intent::Parent => 10,
+                Intent::Parent | Intent::Walk => 10,
                 Intent::Melee | Intent::Ranged => {
                     let distance = distance_squared(
                         self.pos,

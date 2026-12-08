@@ -435,6 +435,10 @@ impl World {
         self.dimension
     }
 
+    pub fn piglins_zombify(&self) -> bool {
+        self.dimension == Dimension::Overworld
+    }
+
     /// The lowest block y.
     pub fn min_y(&self) -> i32 {
         self.height.min_y

@@ -180,6 +180,9 @@ impl Game {
             return;
         }
         self.tick_mob_effects(slot);
+        if self.tick_zombification(slot) {
+            return;
+        }
         let mob = self.entities.mob(slot);
         if let Some(hostile) = &mob.ty.hostile {
             if mob.health > 0.0
@@ -236,7 +239,11 @@ impl Game {
         let target = if let Some(hostile) = &mob.ty.hostile {
             if !mob.no_ai && mob.health > 0.0 {
                 self.tick_neutral_anger(slot);
-                self.hostile_goal(slot, hostile)
+                if let Some(avoid) = self.hoglin_avoidance(slot) {
+                    avoid
+                } else {
+                    self.hostile_goal(slot, hostile)
+                }
             } else {
                 None
             }
@@ -248,6 +255,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         let target = if mob.ty.breeding.is_some()
             && (mob.age < 0 || mob.goals.in_love() > 0 || mob.goal_target != 0)
+            && (mob.ty.hostile.is_none() || (target.is_none() && !nether::hoglin_pacified(mob)))
         {
             self.animal_goal(slot, target).or(target)
         } else {

@@ -13,7 +13,9 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:creeper", &creeper::CREEPER);
     registry.register("minecraft:skeleton", &skeleton::SKELETON);
     registry.register("minecraft:stray", &skeleton::STRAY);
-    registry.register("minecraft:zombified_piglin", &nether::ZOMBIFIED_PIGLIN);
+    registry.register(nether::ZOMBIFIED, &nether::ZOMBIFIED_PIGLIN);
+    registry.register(nether::HOGLIN, &nether::HOGLIN_TYPE);
+    registry.register(nether::ZOGLIN, &nether::ZOGLIN_TYPE);
 }
 
 macro_rules! sounds {
@@ -72,7 +74,7 @@ static PIG: MobType = MobType {
     loot: Some(&MobLoot {
         raw: "porkchop",
         cooked: "cooked_porkchop",
-        meat_max: 3,
+        meat_count: (1, 3),
         byproduct: None,
         extra: None,
     }),
@@ -129,8 +131,8 @@ static COW: MobType = MobType {
     loot: Some(&MobLoot {
         raw: "beef",
         cooked: "cooked_beef",
-        meat_max: 3,
-        byproduct: Some("leather"),
+        meat_count: (1, 3),
+        byproduct: Some(("leather", 2)),
         extra: None,
     }),
     sounds: &sounds!("cow"),
@@ -180,7 +182,7 @@ static SHEEP: MobType = MobType {
     loot: Some(&MobLoot {
         raw: "mutton",
         cooked: "cooked_mutton",
-        meat_max: 2,
+        meat_count: (1, 2),
         byproduct: None,
         extra: Some(|mob| (!sheared(mob)).then(|| sheep_wool(mob.state[0], 1))),
     }),
@@ -241,8 +243,8 @@ static CHICKEN: MobType = MobType {
     loot: Some(&MobLoot {
         raw: "chicken",
         cooked: "cooked_chicken",
-        meat_max: 1,
-        byproduct: Some("feather"),
+        meat_count: (1, 1),
+        byproduct: Some(("feather", 2)),
         extra: None,
     }),
     sounds: &sounds!("chicken"),

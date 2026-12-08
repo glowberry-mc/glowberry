@@ -262,14 +262,20 @@ impl Game {
         let attacks =
             state.attack_cooldown == 0 && in_reach && sight.unwrap_or_else(|| can_see(mob, player));
         if attacks {
-            state.attack_cooldown = melee.interval;
+            state.attack_cooldown = if super::nether::is_tusked(mob) && mob.age < 0 {
+                15
+            } else {
+                melee.interval
+            };
         }
         mob.goals.set_hostile(state);
         mob.set_aggressive(
             state.melee_ticks >= melee.raise_arms_after
                 && state.attack_cooldown < melee.interval / 2,
         );
-        if attacks {
+        if attacks && super::nether::is_tusked(mob) {
+            self.hoglin_attack(slot, index, melee.damage);
+        } else if attacks {
             let weapon = mob.equipment("mainhand");
             let base = mob.attribute("minecraft:attack_damage", f64::from(melee.damage));
             let damage = melee_attribute(

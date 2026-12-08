@@ -18,7 +18,7 @@ impl Game {
         let Some(breeding) = &mob.ty.breeding else {
             return;
         };
-        if !mob.ty.is_food(item) {
+        if !mob.ty.is_food(item) || nether::hoglin_pacified(mob) {
             return;
         }
         let in_love = mob.age == 0 && mob.goals.in_love() <= 0;

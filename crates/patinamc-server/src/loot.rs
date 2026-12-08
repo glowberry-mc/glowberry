@@ -540,8 +540,8 @@ fn int<R: LootRandom>(number: LootNumber, rng: &mut R) -> i64 {
 pub struct MobLoot {
     pub raw: &'static str,
     pub cooked: &'static str,
-    pub meat_max: i64,
-    pub byproduct: Option<&'static str>,
+    pub meat_count: (i64, i64),
+    pub byproduct: Option<(&'static str, u32)>,
     pub extra: Option<fn(&Mob) -> Option<ItemStack>>,
 }
 
@@ -588,11 +588,12 @@ pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = 
             .filter(|_| mob.age >= 0)
             .map_or([None, None, None, None], |loot| {
                 let bonus = |rng: &mut Rng| (rng.next_f32() * f32::from(looting)).round() as i32;
-                let other = loot.byproduct.map(|item| {
-                    let count = rng.below(3) as i32 + bonus(rng);
+                let other = loot.byproduct.map(|(item, max)| {
+                    let count = rng.below(max + 1) as i32 + bonus(rng);
                     farm_stack(item, count)
                 });
-                let count = rng.between(1, loot.meat_max) as i32 + bonus(rng);
+                let (min, max) = loot.meat_count;
+                let count = rng.between(min, max) as i32 + bonus(rng);
                 let meat = farm_stack(if mob.fire > 0 { loot.cooked } else { loot.raw }, count);
                 let extra = loot.extra.and_then(|extra| extra(mob));
                 [other, Some(meat), extra, None]

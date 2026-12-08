@@ -620,7 +620,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         nbt.bool("Silent").unwrap_or(false),
     );
     mob.age_locked = nbt.bool("AgeLocked").unwrap_or(false);
-    if mob.ty.hostile.is_none() {
+    if mob.ty.hostile.is_none() || mob.ty.breeding.is_some() {
         mob.age = nbt.int("Age").unwrap_or(0);
     }
     if mob.ty.breeding.is_some() {
@@ -696,7 +696,7 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("Health", mob.health);
     nbt.insert("HurtTime", i16::from(mob.hurt_ticks));
     nbt.insert("DeathTime", i16::from(mob.death_ticks));
-    if mob.ty.hostile.is_none() {
+    if mob.ty.hostile.is_none() || mob.ty.breeding.is_some() {
         nbt.insert("Age", mob.age);
         nbt.insert("AgeLocked", mob.age_locked);
         nbt.insert("ForcedAge", 0_i32);
