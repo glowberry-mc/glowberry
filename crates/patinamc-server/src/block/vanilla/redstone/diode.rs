@@ -48,11 +48,13 @@ pub static REPEATER: Behaviour = Behaviour {
         if !stays(level, pos, state) {
             return;
         }
-        if locked(level, pos, state) {
+        // The answers don't depend on the order they are asked in, and most
+        // repeaters that hear of a change have the input they had.
+        let powered = state.get(POWERED) == Some(true);
+        if powered == (input(level, pos, state) > 0) || locked(level, pos, state) {
             return;
         }
-        let powered = state.get(POWERED) == Some(true);
-        if powered != (input(level, pos, state) > 0) && !level.tick_runs_now(pos, state.block()) {
+        if !level.tick_runs_now(pos, state.block()) {
             let priority = if faces_diode(level, pos, state) {
                 priority::EXTREMELY_HIGH
             } else if powered {

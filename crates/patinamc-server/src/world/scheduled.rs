@@ -237,6 +237,14 @@ pub(super) struct BlockEvents {
 pub(super) struct TickRun {
     due: Vec<(BlockPos, u16)>,
     next: usize,
+    /// A long run's ticks by place and block, each with its turn, so the
+    /// question doesn't search the whole run. A short run leaves it empty.
+    sorted: Vec<(i32, i32, i32, u16, u32)>,
+}
+
+impl TickRun {
+    /// Past this many ticks a run is worth sorting.
+    const SORT_FROM: usize = 32;
 }
 
 impl World {
@@ -275,7 +283,17 @@ impl World {
     /// Whether `block` at `pos` is among this game tick's block ticks and
     /// has yet to run.
     pub fn block_tick_runs_now(&self, pos: BlockPos, block: BlockId) -> bool {
-        self.tick_run.due[self.tick_run.next..].contains(&(pos, block.0))
+        let run = &self.tick_run;
+        if run.sorted.is_empty() {
+            return run.due[run.next..].contains(&(pos, block.0));
+        }
+        // The first entry for this block whose turn is still to come.
+        let wanted = (pos.x, pos.y, pos.z, block.0);
+        let from = (pos.x, pos.y, pos.z, block.0, run.next as u32);
+        let at = run.sorted.partition_point(|&entry| entry < from);
+        run.sorted
+            .get(at)
+            .is_some_and(|&(x, y, z, block, _)| (x, y, z, block) == wanted)
     }
 
     /// Takes this game tick's block ticks. [`Self::next_block_tick`] hands
@@ -284,7 +302,21 @@ impl World {
         let mut due = std::mem::take(&mut self.tick_run.due);
         due.clear();
         self.collect_due(Kind::Block, &mut due);
-        self.tick_run = TickRun { due, next: 0 };
+        let mut sorted = std::mem::take(&mut self.tick_run.sorted);
+        sorted.clear();
+        if due.len() >= TickRun::SORT_FROM {
+            sorted.extend(
+                due.iter()
+                    .enumerate()
+                    .map(|(turn, &(pos, block))| (pos.x, pos.y, pos.z, block, turn as u32)),
+            );
+            sorted.sort_unstable();
+        }
+        self.tick_run = TickRun {
+            due,
+            next: 0,
+            sorted,
+        };
     }
 
     pub fn next_block_tick(&mut self) -> Option<(BlockPos, u16)> {
