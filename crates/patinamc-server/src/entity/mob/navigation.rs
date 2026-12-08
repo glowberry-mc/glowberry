@@ -412,7 +412,11 @@ impl Mob {
                 }
                 return None;
             }
-            (Intent::Stroll, 1.0, None)
+            (
+                Intent::Stroll,
+                self.ty.hooks.stroll_speed.unwrap_or(1.0),
+                None,
+            )
         };
 
         if self.path.as_ref().is_some_and(|path| path.goal != goal) {

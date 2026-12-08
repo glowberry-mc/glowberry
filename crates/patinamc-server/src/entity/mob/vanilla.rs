@@ -18,6 +18,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(nether::ZOGLIN, &nether::ZOGLIN_TYPE);
     registry.register(nether::PIGLIN, &nether::PIGLIN_TYPE);
     registry.register(nether::BRUTE, &nether::BRUTE_TYPE);
+    registry.register("minecraft:villager", &villager::VILLAGER);
 }
 
 macro_rules! sounds {
@@ -34,6 +35,7 @@ macro_rules! sounds {
 mod creeper;
 pub(crate) mod nether;
 mod skeleton;
+mod villager;
 mod zombie;
 
 static PIG: MobType = MobType {

@@ -3,9 +3,10 @@
 pub mod hostile;
 pub mod navigation;
 mod vanilla;
+pub mod villager;
 pub(crate) use vanilla::nether;
 
-use std::sync::Arc;
+use std::{any::Any, sync::Arc};
 
 use patinamc_data::{Aabb, EntityTypeId, ItemId, StaticRegistry, SyncedRegistry, tag};
 use patinamc_features::random::FeatureRandom;
@@ -207,6 +208,12 @@ type HostilePursuitHook = fn(&mut Mob, bool, Option<f64>, &dyn Fn(&Mob) -> bool)
 type TickHook = fn(&mut Mob, &mut Rng) -> Option<PendingDrop>;
 
 pub struct MobHooks {
+    /// State the type keeps beyond the shared fields, made with each mob.
+    pub data: Option<fn() -> Box<dyn MobData>>,
+    /// Width, height and eye height of a baby, when it isn't half the adult.
+    pub baby_dimensions: Option<[f64; 3]>,
+    /// The speed modifier for an idle stroll, 1 unless the type says.
+    pub stroll_speed: Option<f64>,
     pub initial_metadata: Option<MetadataHook>,
     pub metadata: Option<MetadataHook>,
     /// Returns true for a field the type owns. Other fields are retained as NBT.
@@ -230,6 +237,9 @@ pub struct MobHooks {
 
 impl MobHooks {
     pub const DEFAULT: Self = Self {
+        data: None,
+        baby_dimensions: None,
+        stroll_speed: None,
         initial_metadata: None,
         metadata: None,
         read_field: None,
@@ -297,6 +307,24 @@ pub enum MobAction {
     Explode { power: f32, just_primed: bool },
 }
 
+/// A type's own state, boxed so that types without any pay one pointer.
+/// Mods register theirs the same way vanilla's villagers do.
+pub trait MobData: Any + Send + Sync {
+    fn clone_data(&self) -> Box<dyn MobData>;
+}
+
+impl<T: Any + Clone + Send + Sync> MobData for T {
+    fn clone_data(&self) -> Box<dyn MobData> {
+        Box::new(self.clone())
+    }
+}
+
+impl Clone for Box<dyn MobData> {
+    fn clone(&self) -> Self {
+        (**self).clone_data()
+    }
+}
+
 #[derive(Clone)]
 pub struct Mob {
     pub uuid: Uuid,
@@ -334,6 +362,7 @@ pub struct Mob {
     /// NaN means the spawn bonus was absent from the saved attributes.
     pub follow_bonus: f64,
     pub extra: Option<Arc<Compound>>,
+    pub data: Option<Box<dyn MobData>>,
     pub sync: MobSync,
     pub ticks: u32,
     pub player_damage_ticks: u8,
@@ -544,6 +573,7 @@ impl Mob {
                 .unwrap_or(0),
             follow_bonus: f64::NAN,
             extra: None,
+            data: ty.definition.hooks.data.map(|make| make()),
             sync: MobSync {
                 base: pos,
                 velocity: [0.0; 3],
@@ -598,6 +628,17 @@ impl Mob {
             [self.yaw, self.pitch, self.head_yaw].map(patinamc_protocol::packets::play::pack_angle);
     }
 
+    /// The type's own state, if it keeps a `T`.
+    pub fn data<T: Any>(&self) -> Option<&T> {
+        let data: &dyn Any = self.data.as_deref()?;
+        data.downcast_ref()
+    }
+
+    pub fn data_mut<T: Any>(&mut self) -> Option<&mut T> {
+        let data: &mut dyn Any = self.data.as_deref_mut()?;
+        data.downcast_mut()
+    }
+
     pub fn excluded_from_spawn_caps(&self) -> bool {
         self.extra
             .as_deref()
@@ -618,6 +659,8 @@ impl Mob {
         let ty = self.ty;
         if self.age >= 0 {
             [ty.width, ty.height, ty.eye_height]
+        } else if let Some(baby) = ty.hooks.baby_dimensions {
+            baby
         } else if let Some(breeding) = &ty.breeding {
             [
                 breeding.baby_width,

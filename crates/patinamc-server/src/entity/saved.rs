@@ -1087,3 +1087,141 @@ mod hostile_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod villager_tests {
+    use super::*;
+
+    /// A villager as vanilla 26.3 saves one that has traded, gossiped and
+    /// claimed a bed, with a memory PatinaMC doesn't use.
+    fn vanilla_villager() -> Compound {
+        let place = |x| {
+            Compound::new().with(
+                "value",
+                Compound::new()
+                    .with("dimension", "minecraft:overworld")
+                    .with("pos", Tag::int_array(vec![x, 64, -3])),
+            )
+        };
+        let stack = |id: &str, count: i32| Compound::new().with("id", id).with("count", count);
+        let offer = Compound::new()
+            .with("buy", stack("minecraft:wheat", 20))
+            .with("sell", stack("minecraft:emerald", 1))
+            .with("uses", 3)
+            .with("maxUses", 16)
+            .with("rewardExp", true)
+            .with("specialPrice", -2)
+            .with("demand", 5)
+            .with("priceMultiplier", 0.05_f32)
+            .with("xp", 2);
+        Compound::new()
+            .with(
+                "VillagerData",
+                Compound::new()
+                    .with("type", "minecraft:taiga")
+                    .with("profession", "minecraft:farmer")
+                    .with("level", 2),
+            )
+            .with("VillagerDataFinalized", true)
+            .with("FoodLevel", 3_i8)
+            .with(
+                "Gossips",
+                vec![Tag::compound(
+                    Compound::new()
+                        .with("Target", uuid_words(99))
+                        .with("Type", "trading")
+                        .with("Value", 4),
+                )],
+            )
+            .with("Xp", 12)
+            .with("LastRestock", 25_000_i64)
+            .with("LastGossipDecay", 24_000_i64)
+            .with("RestocksToday", 1)
+            .with(
+                "Offers",
+                Compound::new().with("Recipes", vec![Tag::compound(offer)]),
+            )
+            .with(
+                "Brain",
+                Compound::new().with(
+                    "memories",
+                    Compound::new()
+                        .with("minecraft:home", place(5))
+                        .with("minecraft:job_site", place(7))
+                        .with(
+                            "minecraft:last_slept",
+                            Compound::new().with("value", 13_000_i64),
+                        )
+                        .with(
+                            "minecraft:golem_detected_recently",
+                            Compound::new().with("value", true).with("ttl", 300_i64),
+                        ),
+                ),
+            )
+            .with("Inventory", Vec::<Tag>::new())
+    }
+
+    #[test]
+    fn villager_round_trips_vanilla_fields() {
+        let registry = MobRegistry::vanilla();
+        let mut nbt = vanilla_villager();
+        let original = nbt.clone();
+        let entry = summoned(
+            "minecraft:villager",
+            [0.5, 64.0, 0.5],
+            7,
+            &mut nbt,
+            &registry,
+        )
+        .unwrap();
+        let StoredEntity::Mob(mob) = &entry else {
+            panic!("villager stayed dormant")
+        };
+        assert!(mob.extra.is_none(), "unread villager NBT: {:?}", mob.extra);
+        let villager = mob.villager().unwrap();
+        assert_eq!(villager.profession_name(), "minecraft:farmer");
+        assert_eq!(villager.kind_name(), "minecraft:taiga");
+        assert_eq!(villager.memories.home.unwrap().pos.x, 5);
+        assert_eq!(villager.offers.as_ref().unwrap()[0].cost_a(), 20 + 5 - 2);
+        let saved = entry.into_nbt().unwrap();
+        for (key, value) in original.iter() {
+            assert_eq!(saved.get(key), Some(value), "{key}");
+        }
+    }
+
+    #[test]
+    fn village_template_villager_goes_live() {
+        // The data a village template carries, from before vanilla renamed
+        // some keys: they stay as they were, and the villager still lives.
+        let registry = MobRegistry::vanilla();
+        let mut nbt = Compound::new()
+            .with(
+                "VillagerData",
+                Compound::new()
+                    .with("profession", "minecraft:none")
+                    .with("level", 1)
+                    .with("type", "minecraft:desert"),
+            )
+            .with("Age", -21_359)
+            .with("food_level", 0_i8)
+            .with("Gossips", Vec::<Tag>::new());
+        let entry = summoned(
+            "minecraft:villager",
+            [0.5, 64.0, 0.5],
+            8,
+            &mut nbt,
+            &registry,
+        )
+        .unwrap();
+        let StoredEntity::Mob(mob) = entry else {
+            panic!("villager stayed dormant")
+        };
+        assert!(mob.age < 0);
+        assert_eq!(
+            mob.dimensions(),
+            [0.49_f32 as f64, 0.98_f32 as f64, 0.63_f32 as f64]
+        );
+        assert!(mob.villager().unwrap().finalized);
+        assert_eq!(mob.extra.as_ref().unwrap().byte("food_level"), Some(0));
+    }
+}

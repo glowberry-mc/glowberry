@@ -1,0 +1,702 @@
+//! A villager's own state: its data, trades, gossip and the places it
+//! remembers, read from and written to vanilla 26.3's entity NBT.
+//!
+//! Every field vanilla saves for a villager is modelled here or kept as it
+//! came, so a villager that has only been loaded and saved again matches
+//! what vanilla wrote.
+
+use patinamc_data::{StaticRegistry, SyncedRegistry};
+use patinamc_nbt::{Compound, Tag};
+use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
+
+use super::Mob;
+
+pub const NAME: &str = "minecraft:villager";
+
+/// Experience needed to reach each level from 2 to 5.
+const LEVEL_XP: [i32; 5] = [0, 10, 70, 150, 250];
+
+/// How long a refused villager shakes its head, in ticks.
+pub const UNHAPPY_TICKS: u8 = 40;
+
+#[derive(Clone, Default)]
+pub struct Villager {
+    /// Ids in the `villager_type` and `villager_profession` registries.
+    pub kind: u8,
+    pub profession: u8,
+    pub level: i32,
+    /// Whether the type no longer follows the biome it spawns in.
+    pub finalized: bool,
+    pub unhappy: u8,
+    pub food: i8,
+    pub xp: i32,
+    pub restocks_today: i32,
+    pub last_restock: i64,
+    pub last_gossip_decay: i64,
+    /// The last time it gossiped, which vanilla doesn't save.
+    pub last_gossip: i64,
+    /// The day the last restock check fell on, which vanilla doesn't save.
+    pub last_restock_day: i64,
+    /// `None` until a trader first needs them, as in vanilla.
+    pub offers: Option<Vec<Offer>>,
+    pub gossips: Vec<Gossip>,
+    pub memories: Memories,
+    /// The network id of the player trading with it.
+    pub customer: Option<i32>,
+    /// Set when a trade ends, so the next tick can tell the village.
+    pub traded_with: Option<u128>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Offer {
+    /// The first cost at its base count, before demand and discounts.
+    pub buy: ItemStack,
+    /// Empty when the offer has one cost.
+    pub buy_b: ItemStack,
+    pub sell: ItemStack,
+    pub uses: i32,
+    pub max_uses: i32,
+    pub reward_exp: bool,
+    pub special_price: i32,
+    pub demand: i32,
+    pub price_multiplier: f32,
+    pub xp: i32,
+}
+
+impl Offer {
+    /// The first cost's count after demand and any special price.
+    pub fn cost_a(&self) -> i32 {
+        let base = self.buy.count();
+        let demand = ((base * self.demand) as f32 * self.price_multiplier).floor() as i32;
+        (base + demand.max(0) + self.special_price).clamp(1, i32::from(self.buy.max_stack_size()))
+    }
+
+    pub fn out_of_stock(&self) -> bool {
+        self.uses >= self.max_uses
+    }
+
+
+    /// Whether these two stacks pay for the offer, in this order.
+    pub fn paid_by(&self, a: &ItemStack, b: &ItemStack) -> bool {
+        costs(&self.buy, a) && a.count() >= self.cost_a() && {
+            if self.buy_b.is_empty() {
+                b.is_empty()
+            } else {
+                costs(&self.buy_b, b) && b.count() >= self.buy_b.count()
+            }
+        }
+    }
+}
+
+/// Whether `stack` is the item a cost names. A cost with components, which
+/// only a saved or modded offer has, wants exactly those: patches are
+/// interned, so equal ones share an allocation.
+pub fn costs(cost: &ItemStack, stack: &ItemStack) -> bool {
+    stack.item() == cost.item()
+        && !stack.is_empty()
+        && cost.patch().is_none_or(|wanted| {
+            stack
+                .patch()
+                .is_some_and(|have| std::sync::Arc::ptr_eq(wanted, have))
+        })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GossipKind {
+    MajorNegative,
+    MinorNegative,
+    MinorPositive,
+    MajorPositive,
+    Trading,
+}
+
+impl GossipKind {
+    const ALL: [Self; 5] = [
+        Self::MajorNegative,
+        Self::MinorNegative,
+        Self::MinorPositive,
+        Self::MajorPositive,
+        Self::Trading,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::MajorNegative => "major_negative",
+            Self::MinorNegative => "minor_negative",
+            Self::MinorPositive => "minor_positive",
+            Self::MajorPositive => "major_positive",
+            Self::Trading => "trading",
+        }
+    }
+
+    /// Weight, cap, daily decay and the loss on passing it on.
+    fn rules(self) -> [i32; 4] {
+        match self {
+            Self::MajorNegative => [-5, 100, 10, 10],
+            Self::MinorNegative => [-1, 200, 20, 20],
+            Self::MinorPositive => [1, 25, 1, 5],
+            Self::MajorPositive => [5, 20, 0, 20],
+            Self::Trading => [1, 25, 2, 20],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gossip {
+    pub target: u128,
+    pub kind: GossipKind,
+    pub value: i32,
+}
+
+/// Gossip below this is forgotten.
+const GOSSIP_FLOOR: i32 = 2;
+
+/// A remembered block in a dimension: overworld, Nether or End.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub dimension: u8,
+    pub pos: BlockPos,
+}
+
+const DIMENSIONS: [&str; 3] = [
+    "minecraft:overworld",
+    "minecraft:the_nether",
+    "minecraft:the_end",
+];
+
+#[derive(Clone, Default)]
+pub struct Memories {
+    pub home: Option<Place>,
+    pub job_site: Option<Place>,
+    pub potential_job_site: Option<Place>,
+    pub meeting_point: Option<Place>,
+    pub last_slept: Option<i64>,
+    pub last_woken: Option<i64>,
+    pub last_worked_at_poi: Option<i64>,
+    /// Memories PatinaMC doesn't use, kept as they were saved.
+    pub other: Option<Box<Compound>>,
+}
+
+const PLACES: [&str; 4] = [
+    "minecraft:home",
+    "minecraft:job_site",
+    "minecraft:potential_job_site",
+    "minecraft:meeting_point",
+];
+const TIMES: [&str; 3] = [
+    "minecraft:last_slept",
+    "minecraft:last_woken",
+    "minecraft:last_worked_at_poi",
+];
+
+impl Memories {
+    fn places(&mut self) -> [&mut Option<Place>; 4] {
+        [
+            &mut self.home,
+            &mut self.job_site,
+            &mut self.potential_job_site,
+            &mut self.meeting_point,
+        ]
+    }
+
+    fn times(&mut self) -> [&mut Option<i64>; 3] {
+        [
+            &mut self.last_slept,
+            &mut self.last_woken,
+            &mut self.last_worked_at_poi,
+        ]
+    }
+
+    fn read(&mut self, memories: &Compound) {
+        let mut other = Compound::new();
+        for (key, tag) in memories.iter() {
+            let entry = tag.as_compound();
+            // An expiring memory isn't one of these, so it stays as saved.
+            let value = entry
+                .filter(|entry| entry.len() == 1)
+                .and_then(|entry| entry.get("value"));
+            let read = value.is_some_and(|value| {
+                if let Some(index) = PLACES.iter().position(|name| *name == key) {
+                    read_place(value).is_some_and(|place| {
+                        *self.places()[index] = Some(place);
+                        true
+                    })
+                } else if let Some(index) = TIMES.iter().position(|name| *name == key) {
+                    value.as_long().is_some_and(|time| {
+                        *self.times()[index] = Some(time);
+                        true
+                    })
+                } else {
+                    false
+                }
+            });
+            if !read {
+                other.insert(key, tag.clone());
+            }
+        }
+        self.other = (!other.is_empty()).then(|| Box::new(other));
+    }
+
+    fn write(&self) -> Compound {
+        let mut memories = Compound::new();
+        let mut this = self.clone();
+        for (name, place) in PLACES.iter().zip(this.places()) {
+            if let Some(place) = place {
+                memories.insert(*name, Compound::new().with("value", write_place(*place)));
+            }
+        }
+        for (name, time) in TIMES.iter().zip(this.times()) {
+            if let Some(time) = time {
+                memories.insert(*name, Compound::new().with("value", *time));
+            }
+        }
+        if let Some(other) = &self.other {
+            for (key, tag) in other.iter() {
+                memories.insert(key, tag.clone());
+            }
+        }
+        memories
+    }
+}
+
+fn read_place(tag: &Tag) -> Option<Place> {
+    let place = tag.as_compound()?;
+    let dimension = place.str("dimension")?;
+    let dimension = DIMENSIONS.iter().position(|name| *name == dimension)? as u8;
+    let [x, y, z] = place.int_array("pos")?.try_into().ok()?;
+    Some(Place {
+        dimension,
+        pos: BlockPos::new(x, y, z),
+    })
+}
+
+fn write_place(place: Place) -> Compound {
+    Compound::new()
+        .with("dimension", DIMENSIONS[usize::from(place.dimension)])
+        .with(
+            "pos",
+            Tag::int_array(vec![place.pos.x, place.pos.y, place.pos.z]),
+        )
+}
+
+fn registry_id(registry: &str, name: &str) -> Option<u8> {
+    StaticRegistry::get(registry)?
+        .id_of(name)
+        .and_then(|id| u8::try_from(id).ok())
+}
+
+fn registry_name(registry: &str, id: u8) -> &'static str {
+    StaticRegistry::get(registry)
+        .expect("vanilla registry")
+        .entries[usize::from(id)]
+}
+
+impl Villager {
+    pub fn new() -> Self {
+        Self {
+            kind: registry_id("minecraft:villager_type", "minecraft:plains").expect("plains"),
+            profession: registry_id("minecraft:villager_profession", "minecraft:none")
+                .expect("no profession"),
+            level: 1,
+            ..Self::default()
+        }
+    }
+
+    pub fn profession_name(&self) -> &'static str {
+        registry_name("minecraft:villager_profession", self.profession)
+    }
+
+    pub fn kind_name(&self) -> &'static str {
+        registry_name("minecraft:villager_type", self.kind)
+    }
+
+    pub fn set_profession(&mut self, name: &str) {
+        let profession = registry_id("minecraft:villager_profession", name).expect("profession");
+        if profession != self.profession {
+            self.offers = None;
+        }
+        self.profession = profession;
+    }
+
+    /// Professions without trades: none and nitwit.
+    pub fn trades(&self) -> bool {
+        !matches!(
+            self.profession_name(),
+            "minecraft:none" | "minecraft:nitwit"
+        )
+    }
+
+    pub fn can_level_up(&self) -> bool {
+        (1..5).contains(&self.level) && self.xp >= LEVEL_XP[self.level as usize]
+    }
+
+    /// Sets the type the biome at a villager's feet gives it, unless it
+    /// already has one for good.
+    pub fn settle_kind(&mut self, biome: &str) {
+        if !self.finalized {
+            self.kind = registry_id("minecraft:villager_type", kind_for_biome(biome))
+                .expect("villager type");
+            self.finalized = true;
+        }
+    }
+
+    /// The weighted gossip about `target`, which offsets its prices.
+    pub fn reputation(&self, target: u128) -> i32 {
+        self.gossips
+            .iter()
+            .filter(|gossip| gossip.target == target)
+            .map(|gossip| gossip.value * gossip.kind.rules()[0])
+            .sum()
+    }
+
+    /// Adds to what it thinks of `target`, keeping within the kind's cap.
+    pub fn add_gossip(&mut self, target: u128, kind: GossipKind, amount: i32) {
+        let max = kind.rules()[1];
+        if let Some(index) = self
+            .gossips
+            .iter()
+            .position(|gossip| gossip.target == target && gossip.kind == kind)
+        {
+            let old = self.gossips[index].value;
+            let sum = old + amount;
+            let value = if sum > max { max.max(old) } else { sum };
+            if value < GOSSIP_FLOOR {
+                self.gossips.remove(index);
+            } else {
+                self.gossips[index].value = value;
+            }
+        } else if amount >= GOSSIP_FLOOR {
+            self.gossips.push(Gossip {
+                target,
+                kind,
+                value: amount.min(max),
+            });
+        }
+    }
+
+    /// A day's forgetting.
+    pub fn decay_gossip(&mut self) {
+        self.gossips.retain_mut(|gossip| {
+            gossip.value -= gossip.kind.rules()[2];
+            gossip.value >= GOSSIP_FLOOR
+        });
+    }
+
+    /// Recomputes each offer's special price for `customer` from gossip and
+    /// the Hero of the Village level, if any.
+    pub fn price_for(&mut self, customer: u128, hero: Option<u8>) {
+        let reputation = self.reputation(customer);
+        // Vanilla works the modifier out in single precision.
+        let hero = hero.map_or(0.0, |level| f64::from(0.3_f32 + 0.0625 * f32::from(level)));
+        for offer in self.offers.iter_mut().flatten() {
+            offer.special_price = 0;
+            if reputation != 0 {
+                offer.special_price -= (reputation as f32 * offer.price_multiplier).floor() as i32;
+            }
+            if hero > 0.0 {
+                let cut = (hero * f64::from(offer.buy.count())).floor() as i32;
+                offer.special_price -= cut.max(1);
+            }
+        }
+    }
+
+    fn read(&mut self, key: &str, value: &Tag) -> bool {
+        match key {
+            "VillagerData" => {
+                let Some(data) = value.as_compound() else {
+                    return false;
+                };
+                let kind = data.str("type").unwrap_or("minecraft:plains");
+                let profession = data.str("profession").unwrap_or("minecraft:none");
+                let (Some(kind), Some(profession)) = (
+                    registry_id("minecraft:villager_type", kind),
+                    registry_id("minecraft:villager_profession", profession),
+                ) else {
+                    return false;
+                };
+                let level = data.int("level").unwrap_or(1);
+                self.kind = kind;
+                self.profession = profession;
+                self.level = level.max(1);
+                self.finalized = true;
+                // Only the form vanilla writes back counts as read.
+                data.len() == 3 && level >= 1
+            }
+            "VillagerDataFinalized" => {
+                self.finalized |= value.as_byte().unwrap_or(0) != 0;
+                matches!(value, Tag::Byte(0 | 1))
+            }
+            "FoodLevel" => value.as_byte().is_some_and(|food| {
+                self.food = food;
+                true
+            }),
+            "Xp" => read_int(value, &mut self.xp),
+            "RestocksToday" => read_int(value, &mut self.restocks_today),
+            "LastRestock" => read_long(value, &mut self.last_restock),
+            "LastGossipDecay" => read_long(value, &mut self.last_gossip_decay),
+            "Gossips" => read_gossips(value).is_some_and(|gossips| {
+                self.gossips = gossips;
+                true
+            }),
+            "Offers" => read_offers(value).is_some_and(|offers| {
+                self.offers = Some(offers);
+                true
+            }),
+            "Brain" => {
+                let Some(memories) = value
+                    .as_compound()
+                    .filter(|brain| brain.len() == 1)
+                    .and_then(|brain| brain.compound("memories"))
+                else {
+                    return false;
+                };
+                self.memories.read(memories);
+                true
+            }
+            "Inventory" => value.as_list().is_some_and(<[Tag]>::is_empty),
+            _ => false,
+        }
+    }
+
+    fn write(&self, nbt: &mut Compound) {
+        nbt.insert(
+            "VillagerData",
+            Compound::new()
+                .with("type", self.kind_name())
+                .with("profession", self.profession_name())
+                .with("level", self.level),
+        );
+        nbt.insert("VillagerDataFinalized", self.finalized);
+        nbt.insert("FoodLevel", self.food);
+        nbt.insert(
+            "Gossips",
+            Tag::list(
+                self.gossips
+                    .iter()
+                    .map(|gossip| {
+                        Tag::compound(
+                            Compound::new()
+                                .with("Target", super::super::saved::uuid_words(gossip.target))
+                                .with("Type", gossip.kind.name())
+                                .with("Value", gossip.value),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        nbt.insert("Xp", self.xp);
+        nbt.insert("LastRestock", self.last_restock);
+        nbt.insert("LastGossipDecay", self.last_gossip_decay);
+        nbt.insert("RestocksToday", self.restocks_today);
+        if let Some(offers) = &self.offers {
+            nbt.insert(
+                "Offers",
+                Compound::new().with(
+                    "Recipes",
+                    Tag::list(
+                        offers
+                            .iter()
+                            .map(|o| Tag::compound(write_offer(o)))
+                            .collect::<Vec<_>>(),
+                    ),
+                ),
+            );
+        }
+        nbt.insert(
+            "Brain",
+            Compound::new().with("memories", self.memories.write()),
+        );
+        nbt.insert("Inventory", Vec::<Tag>::new());
+    }
+}
+
+fn read_int(value: &Tag, into: &mut i32) -> bool {
+    value.as_int().is_some_and(|value| {
+        *into = value;
+        true
+    })
+}
+
+fn read_long(value: &Tag, into: &mut i64) -> bool {
+    value.as_long().is_some_and(|value| {
+        *into = value;
+        true
+    })
+}
+
+fn read_gossips(value: &Tag) -> Option<Vec<Gossip>> {
+    value
+        .as_list()?
+        .iter()
+        .map(|entry| {
+            let entry = entry.as_compound()?;
+            if entry.len() != 3 {
+                return None;
+            }
+            let kind = entry.str("Type")?;
+            Some(Gossip {
+                target: super::super::saved::read_uuid(entry, "Target")?,
+                kind: *GossipKind::ALL.iter().find(|k| k.name() == kind)?,
+                value: entry.int("Value").filter(|&value| value > 0)?,
+            })
+        })
+        .collect()
+}
+
+/// Every key vanilla writes for an offer, in a form that reads back the same.
+fn read_offers(value: &Tag) -> Option<Vec<Offer>> {
+    let offers = value.as_compound()?;
+    if offers.len() != 1 {
+        return None;
+    }
+    offers
+        .list("Recipes")?
+        .iter()
+        .map(|entry| {
+            let entry = entry.as_compound()?;
+            let cost = |key| {
+                let cost = entry.compound(key)?;
+                let stack = ItemStack::from_nbt(cost).ok()?;
+                (cost.int("count").is_some() && !stack.is_empty()).then_some(stack)
+            };
+            let offer = Offer {
+                buy: cost("buy")?,
+                buy_b: match entry.get("buyB") {
+                    Some(_) => cost("buyB")?,
+                    None => ItemStack::EMPTY,
+                },
+                sell: ItemStack::from_nbt(entry.compound("sell")?).ok()?,
+                uses: entry.int("uses")?,
+                max_uses: entry.int("maxUses")?,
+                reward_exp: entry.bool("rewardExp")?,
+                special_price: entry.int("specialPrice")?,
+                demand: entry.int("demand")?,
+                price_multiplier: entry.float("priceMultiplier")?,
+                xp: entry.int("xp")?,
+            };
+            // Anything else stays with the villager's unread NBT.
+            (write_offer(&offer) == *entry).then_some(offer)
+        })
+        .collect()
+}
+
+fn write_offer(offer: &Offer) -> Compound {
+    let stack = |stack: &ItemStack| stack.to_nbt(|_| {}).unwrap_or_default();
+    let mut nbt = Compound::new().with("buy", stack(&offer.buy));
+    if !offer.buy_b.is_empty() {
+        nbt.insert("buyB", stack(&offer.buy_b));
+    }
+    nbt.with("sell", stack(&offer.sell))
+        .with("uses", offer.uses)
+        .with("maxUses", offer.max_uses)
+        .with("rewardExp", offer.reward_exp)
+        .with("specialPrice", offer.special_price)
+        .with("demand", offer.demand)
+        .with("priceMultiplier", offer.price_multiplier)
+        .with("xp", offer.xp)
+}
+
+/// The villager type vanilla gives a biome, plains where it names none.
+pub fn kind_for_biome(biome: &str) -> &'static str {
+    match biome.strip_prefix("minecraft:").unwrap_or(biome) {
+        "badlands" | "desert" | "eroded_badlands" | "wooded_badlands" => "minecraft:desert",
+        "bamboo_jungle" | "jungle" | "sparse_jungle" => "minecraft:jungle",
+        "savanna_plateau" | "savanna" | "windswept_savanna" => "minecraft:savanna",
+        "deep_frozen_ocean" | "frozen_ocean" | "frozen_river" | "ice_spikes" | "snowy_beach"
+        | "snowy_taiga" | "snowy_plains" | "grove" | "snowy_slopes" | "frozen_peaks"
+        | "jagged_peaks" => "minecraft:snow",
+        "swamp" | "mangrove_swamp" => "minecraft:swamp",
+        "old_growth_spruce_taiga"
+        | "old_growth_pine_taiga"
+        | "windswept_gravelly_hills"
+        | "windswept_hills"
+        | "taiga"
+        | "windswept_forest" => "minecraft:taiga",
+        _ => "minecraft:plains",
+    }
+}
+
+/// The biome's name, from its synced registry id.
+pub fn biome_name(id: u16) -> &'static str {
+    SyncedRegistry::get("minecraft:worldgen/biome")
+        .and_then(|registry| registry.entries.get(usize::from(id)).copied())
+        .unwrap_or("minecraft:plains")
+}
+
+impl Mob {
+    pub fn villager(&self) -> Option<&Villager> {
+        self.data()
+    }
+
+    pub fn villager_mut(&mut self) -> Option<&mut Villager> {
+        self.data_mut()
+    }
+}
+
+pub(super) fn read_field(mob: &mut Mob, key: &str, value: &Tag) -> bool {
+    mob.villager_mut()
+        .is_some_and(|villager| villager.read(key, value))
+}
+
+pub(super) fn write_fields(mob: &Mob, nbt: &mut Compound) {
+    if let Some(villager) = mob.villager() {
+        villager.write(nbt);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stack(name: &str, count: i32) -> ItemStack {
+        ItemStack::new(patinamc_data::ItemId::from_name(name).unwrap(), count, None)
+    }
+
+    #[test]
+    fn demand_and_reputation_move_prices_as_in_vanilla() {
+        let mut offer = Offer {
+            buy: stack("minecraft:wheat", 20),
+            buy_b: ItemStack::EMPTY,
+            sell: stack("minecraft:emerald", 1),
+            uses: 16,
+            max_uses: 16,
+            reward_exp: true,
+            special_price: 0,
+            demand: 0,
+            price_multiplier: 0.05,
+            xp: 2,
+        };
+        // A sold out offer gains the full use count in demand on restock.
+        assert_eq!(offer.demand, 16);
+        assert_eq!(offer.cost_a(), 20 + 16);
+        offer.uses = 0;
+        assert_eq!(offer.demand, 0);
+
+        let mut villager = Villager::new();
+        villager.offers = Some(vec![offer]);
+        // Two trades' worth of trading gossip, and a cure.
+        villager.add_gossip(7, GossipKind::Trading, 2);
+        villager.add_gossip(7, GossipKind::Trading, 2);
+        villager.add_gossip(7, GossipKind::MajorPositive, 20);
+        villager.add_gossip(7, GossipKind::MinorPositive, 25);
+        assert_eq!(villager.reputation(7), 4 + 100 + 25);
+        villager.price_for(7, None);
+        let offer = &villager.offers.as_ref().unwrap()[0];
+        assert_eq!(offer.special_price, -6);
+        assert_eq!(offer.cost_a(), 14);
+    }
+
+    #[test]
+    fn gossip_caps_and_decays() {
+        let mut villager = Villager::new();
+        villager.add_gossip(1, GossipKind::MinorNegative, 25);
+        for _ in 0..10 {
+            villager.add_gossip(1, GossipKind::MinorNegative, 25);
+        }
+        assert_eq!(villager.reputation(1), -200);
+        villager.add_gossip(2, GossipKind::Trading, 3);
+        villager.decay_gossip();
+        assert_eq!(villager.gossips.len(), 1);
+        assert_eq!(villager.reputation(1), -180);
+    }
+}

@@ -104,6 +104,10 @@ impl Game {
                 if mob.type_id.name() == crate::entity::mob::nether::BRUTE {
                     nether::set_brute_home(&mut mob, self.world.dimension().id());
                 }
+                if let Some(villager) = mob.villager_mut() {
+                    let biome = self.world.biome(pos.map(|v| v.floor() as i32));
+                    villager.settle_kind(crate::entity::mob::villager::biome_name(biome));
+                }
                 let name = custom_name(&mob).unwrap_or_else(|| default_name(mob.ty.translation));
                 self.entities.add_mob(mob, self.world.mob_registry());
                 name
@@ -1217,6 +1221,24 @@ mod tests {
             &[
                 101, 1, 15, 0, 4, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x41, 0xa0, 0, 0, 16, 8, 1, 0xff,
             ]
+        );
+    }
+
+    #[test]
+    fn villager_data_uses_vanilla_slots_and_serialiser() {
+        let mut villager = Mob::new(test_type("villager"), 0, [0.0; 3]);
+        villager.id = 2;
+        let data = villager.villager_mut().unwrap();
+        data.set_profession("minecraft:farmer");
+        data.settle_kind("minecraft:taiga");
+        data.level = 2;
+        data.unhappy = 40;
+        // Unhappy counter, then type, profession and level by registry id.
+        assert!(metadata(&villager, false).ends_with(&[18, 1, 40, 19, 18, 6, 5, 2, 0xff]));
+        assert!(
+            metadata(&villager, true)
+                .windows(3)
+                .any(|w| w == [20, 8, 1])
         );
     }
 

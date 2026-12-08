@@ -1105,6 +1105,12 @@ pub enum EntityData<'a> {
     PigSound(u8),
     ChickenVariant(u8),
     ChickenSound(u8),
+    /// A villager's type, profession and level.
+    VillagerData {
+        kind: u8,
+        profession: u8,
+        level: i32,
+    },
 }
 
 /// Changes some of an entity's synced data.
@@ -1198,6 +1204,16 @@ impl Clientbound for SetEntityData<'_> {
                 EntityData::PigSound(id) => write_variant(out, 29, id),
                 EntityData::ChickenVariant(id) => write_variant(out, 30, id),
                 EntityData::ChickenSound(id) => write_variant(out, 31, id),
+                EntityData::VillagerData {
+                    kind,
+                    profession,
+                    level,
+                } => {
+                    out.put_varint(18);
+                    out.put_varint(i32::from(kind));
+                    out.put_varint(i32::from(profession));
+                    out.put_varint(level);
+                }
             }
         }
         out.put_u8(0xff);
