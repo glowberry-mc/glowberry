@@ -67,6 +67,7 @@ impl Game {
                                 state.saved_live = true;
                             }
                             StoredEntity::Mob(mut mob) => {
+                                self.prepare_loaded_bastion_mob(&mut mob);
                                 mob.id = id;
                                 self.entities.add_mob(mob, self.world.mob_registry());
                                 state.saved_live = true;

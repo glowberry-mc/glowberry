@@ -23,6 +23,7 @@
 //! With `--redstone` it checks a lever circuit, a repeater clock, a sticky
 //! piston and TNT set off by a button.
 //! With `--nether` it lights a portal, goes to the Nether and comes back.
+//! With `--piglin` it barters in the Nether and checks zombified piglin anger.
 //! With `--stay` it never leaves by itself, for measuring a server with a
 //! player in place: `--cmd` can put it there first.
 //! With `--recipe` it unlocks, places and crafts recipes from the recipe
@@ -44,6 +45,7 @@ mod creeper;
 mod enchant;
 mod gravity;
 mod nether;
+mod piglin;
 mod plants;
 mod recipe;
 mod redstone;
@@ -90,6 +92,7 @@ async fn main() -> AppExit {
             "--skeleton" => state.skeleton = true,
             "--enchant" => state.enchant = true,
             "--nether" => state.nether = true,
+            "--piglin" => state.piglin = true,
             "--recipe" => state.recipe = true,
             "--recipe-dump" => {
                 state.recipe = true;
@@ -138,6 +141,7 @@ pub struct State {
     enchant: bool,
     enchant_wire: enchant::Wire,
     nether: bool,
+    piglin: bool,
     recipe: bool,
     recipe_dump: Option<String>,
     book: recipe::Book,
@@ -225,6 +229,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.gravity {
         return gravity::handle(bot, event).await;
+    }
+    if state.piglin {
+        return piglin::handle(bot, event).await;
     }
     if state.nether {
         return nether::handle(bot, event).await;

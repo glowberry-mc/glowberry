@@ -753,3 +753,25 @@ impl Game {
         )
     }
 }
+
+impl Game {
+    pub(in crate::game) fn prepare_loaded_bastion_mob(&self, mob: &mut Mob) {
+        use crate::entity::mob::nether::equip_brute;
+
+        if mob.type_id.name() != BRUTE {
+            return;
+        }
+        // The bundled bastion templates still carry the legacy equipment
+        // list. Older PatinaMC saves retain it with no axe or home memory.
+        let template = mob.extra.as_ref().is_some_and(|nbt| {
+            nbt.contains("HandItems") && nbt.bool("PersistenceRequired") == Some(true)
+        });
+        if !template {
+            return;
+        }
+        if mob.equipment("mainhand").is_empty() {
+            equip_brute(mob);
+        }
+        set_brute_home(mob, self.world.dimension().id());
+    }
+}
