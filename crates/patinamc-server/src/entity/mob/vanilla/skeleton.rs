@@ -6,6 +6,7 @@ use hostile::{Despawn, Hostile, Loot, Melee, PlayerTargeting, Ranged};
 
 const LOOT: Loot = Loot {
     common: "arrow",
+    count: (0, 2),
     secondary: Some("bone"),
     player_bonus: None,
     rare: &[],

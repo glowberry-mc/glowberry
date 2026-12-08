@@ -36,6 +36,7 @@ pub(super) static CREEPER: MobType = MobType {
         experience: 5,
         loot: Some(Loot {
             common: "gunpowder",
+            count: (0, 2),
             secondary: None,
             player_bonus: None,
             rare: &[],

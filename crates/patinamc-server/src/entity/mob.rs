@@ -3,6 +3,7 @@
 pub mod hostile;
 pub mod navigation;
 mod vanilla;
+pub(crate) use vanilla::nether;
 
 use std::sync::Arc;
 
@@ -223,6 +224,8 @@ pub struct MobHooks {
     pub landed: Option<fn(&mut Mob, f64)>,
     pub interact: Option<InteractHook>,
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
+    pub speed_bonus: Option<fn(&Mob) -> f64>,
+    pub fireproof: bool,
 }
 
 impl MobHooks {
@@ -239,6 +242,8 @@ impl MobHooks {
         landed: None,
         interact: None,
         sound: None,
+        speed_bonus: None,
+        fireproof: false,
     };
 }
 
@@ -629,7 +634,8 @@ impl Mob {
         let Some(hostile) = &self.ty.hostile else {
             return self.ty.speed * self.effects.move_multiplier();
         };
-        let speed = self.attribute("minecraft:movement_speed", self.ty.speed)
+        let speed = (self.attribute("minecraft:movement_speed", self.ty.speed)
+            + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self)))
             * self.effects.move_multiplier();
         // Vanilla also saves the baby modifier in the attribute list.
         let has_baby_modifier = self
@@ -948,6 +954,9 @@ impl Mob {
     }
 
     pub fn ignite(&mut self, ticks: i16) {
+        if self.ty.hooks.fireproof {
+            return;
+        }
         let reduction = self
             .equipped()
             .map(|(slot, _, stack)| {

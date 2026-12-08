@@ -13,6 +13,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:creeper", &creeper::CREEPER);
     registry.register("minecraft:skeleton", &skeleton::SKELETON);
     registry.register("minecraft:stray", &skeleton::STRAY);
+    registry.register("minecraft:zombified_piglin", &nether::ZOMBIFIED_PIGLIN);
 }
 
 macro_rules! sounds {
@@ -27,6 +28,7 @@ macro_rules! sounds {
 }
 
 mod creeper;
+pub(crate) mod nether;
 mod skeleton;
 mod zombie;
 

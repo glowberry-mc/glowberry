@@ -39,6 +39,7 @@ pub(super) static ZOMBIE: MobType = MobType {
         experience: 5,
         loot: Some(Loot {
             common: "rotten_flesh",
+            count: (0, 2),
             secondary: None,
             player_bonus: None,
             rare: &["iron_ingot", "carrot", "potato"],

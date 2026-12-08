@@ -1,6 +1,7 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
 mod breeding;
+mod nether;
 use crate::enchantments::{self as enchanting, Context as EnchantContext};
 use patinamc_data::enchantments::ValueKind;
 pub(super) mod hostile;
@@ -234,6 +235,7 @@ impl Game {
         let mob = self.entities.mob(slot);
         let target = if let Some(hostile) = &mob.ty.hostile {
             if !mob.no_ai && mob.health > 0.0 {
+                self.tick_neutral_anger(slot);
                 self.hostile_goal(slot, hostile)
             } else {
                 None
@@ -485,7 +487,9 @@ impl Game {
             )
         });
         let mob = self.entities.mob_mut(slot);
-        if source == "minecraft:on_fire" && mob.effects.level("minecraft:fire_resistance") > 0 {
+        if (mob.ty.hooks.fireproof && enchanting::damage_tag(source, "minecraft:is_fire"))
+            || (source == "minecraft:on_fire" && mob.effects.level("minecraft:fire_resistance") > 0)
+        {
             return false;
         }
         let resistance = mob.effects.resistance(source);
@@ -660,6 +664,9 @@ impl Game {
                 .iter()
                 .position(|player| player.entity_id == attacker)
         }) {
+            if !hurt.killed {
+                self.anger_from_hit(slot, index);
+            }
             for damage in thorns {
                 self.hurt(index, crate::vitals::DamageKind::Thorns, damage);
             }

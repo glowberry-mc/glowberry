@@ -552,7 +552,12 @@ pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = 
         .as_ref()
         .and_then(|hostile| hostile.loot.as_ref())
     {
-        let common = rng.below(3) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
+        let (min, max) = loot.count;
+        let count = |rng: &mut Rng| {
+            min + rng.below((max - min + 1) as u32) as i32
+                + (rng.next_f32() * f32::from(looting)).round() as i32
+        };
+        let common = count(rng);
         let rare = (mob.player_damage_ticks > 0
             && !loot.rare.is_empty()
             && rng.next_f32() < 0.025 + f32::from(looting) * 0.01)
@@ -566,10 +571,7 @@ pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = 
                 }
                 farm_stack(name, 1)
             });
-        let secondary = loot.secondary.map(|item| {
-            let count = rng.below(3) as i32 + (rng.next_f32() * f32::from(looting)).round() as i32;
-            farm_stack(item, count)
-        });
+        let secondary = loot.secondary.map(|item| farm_stack(item, count(rng)));
         let player_bonus = loot
             .player_bonus
             .filter(|_| mob.player_damage_ticks > 0)

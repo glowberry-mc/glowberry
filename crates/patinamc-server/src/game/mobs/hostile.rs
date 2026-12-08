@@ -126,12 +126,15 @@ impl Game {
             )
             .hits_collision(&self.world)
         };
+        let now = self.world.game_time();
+        let valid =
+            |player: &Player| attackable(player) && super::nether::may_target(mob, player, now);
         let mut sight = None;
         let mut target = (mob.goal_target != 0)
             .then(|| {
                 self.players
                     .iter()
-                    .position(|player| player.entity_id == mob.goal_target && attackable(player))
+                    .position(|player| player.entity_id == mob.goal_target && valid(player))
             })
             .flatten();
         if update {
@@ -155,7 +158,7 @@ impl Game {
                     .players
                     .iter()
                     .enumerate()
-                    .filter(|(_, player)| attackable(player))
+                    .filter(|(_, player)| valid(player))
                     .filter_map(|(index, player)| {
                         let mut visible_range = range;
                         if player.effects.level("minecraft:invisibility") > 0 {
@@ -289,7 +292,7 @@ impl Game {
     }
 }
 
-fn attackable(player: &Player) -> bool {
+pub(super) fn attackable(player: &Player) -> bool {
     matches!(player.game_mode, GameMode::Survival | GameMode::Adventure) && !player.vitals.is_dead()
 }
 

@@ -83,6 +83,7 @@ pub struct Baby {
 
 pub struct Loot {
     pub common: &'static str,
+    pub count: (i32, i32),
     pub secondary: Option<&'static str>,
     pub player_bonus: Option<fn(u8, &mut crate::rng::Rng) -> patinamc_protocol::item::ItemStack>,
     pub rare: &'static [&'static str],

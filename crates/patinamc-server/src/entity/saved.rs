@@ -806,7 +806,7 @@ fn doubles(nbt: &Compound, key: &str) -> Option<[f64; 3]> {
     }
 }
 
-fn read_uuid(nbt: &Compound, key: &str) -> Option<u128> {
+pub(crate) fn read_uuid(nbt: &Compound, key: &str) -> Option<u128> {
     let words: &[i32; 4] = nbt.int_array(key)?.try_into().ok()?;
     Some(
         words
@@ -815,7 +815,7 @@ fn read_uuid(nbt: &Compound, key: &str) -> Option<u128> {
     )
 }
 
-fn uuid_words(uuid: u128) -> Vec<i32> {
+pub(crate) fn uuid_words(uuid: u128) -> Vec<i32> {
     [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32).to_vec()
 }
 
