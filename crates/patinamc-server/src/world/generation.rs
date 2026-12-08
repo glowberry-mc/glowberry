@@ -1109,7 +1109,10 @@ impl Region<'_> {
         if placed != before {
             if matches!(
                 placed.id(),
-                "minecraft:stronghold" | "minecraft:mineshaft" | "minecraft:mineshaft_mesa"
+                "minecraft:stronghold"
+                    | "minecraft:fortress"
+                    | "minecraft:mineshaft"
+                    | "minecraft:mineshaft_mesa"
             ) {
                 self.room_starts.push(ChunkPos {
                     x: start.chunk.0,

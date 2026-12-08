@@ -168,7 +168,7 @@ fn generate_in_order(
             .remove(&pos)
             .expect("the decoration order covers the sample");
         storage::finish_generated_rooms(&mut chunk, |room, _| match room {
-            storage::Room::Stronghold(pos) => order.contains(&pos),
+            storage::Room::Flagged { chunk, .. } => order.contains(&chunk),
             storage::Room::Mineshaft { at, .. } => terrain
                 .get(&room.chunk())
                 .map(Box::as_ref)

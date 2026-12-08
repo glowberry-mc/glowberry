@@ -15,13 +15,14 @@ hilly="$flat / 40..52 70..84 : bedrock,stone*129,dirt*2,grass_block / 53..70 85.
 pond="$flat / 50..53 82..86 : bedrock,stone*124,dirt,water*3"
 hole="$flat / 51..51 85..85 : bedrock,stone*10"
 
-# place <name> <structure> <seed> <terrain> <biome>
+# place <name> <structure> <seed> <terrain> <biome>, in chunk 3,5 unless
+# PROBE_CHUNK names another.
 place() {
     case "$1" in "$only"*) ;; *) return ;; esac
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
-    PROBE_BIOME="$5" PATINAMC_PROBE_WORK="${PATINAMC_PROBE_WORK:-/tmp/structure-probe}/$1" "$here/run.sh" place "$2" "$3" 3 5 "$4" all 2>/dev/null \
+    PROBE_BIOME="$5" PATINAMC_PROBE_WORK="${PATINAMC_PROBE_WORK:-/tmp/structure-probe}/$1" "$here/run.sh" place "$2" "$3" ${PROBE_CHUNK:-3 5} "$4" all 2>/dev/null \
         | sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //' \
-        | grep -E '^(run|tag|nbt|chunk|tag after|nbt after|final|block entity|start) ' > "$out/$1.txt" || echo "$1: nothing dumped" >&2 &
+        | grep -E '^(run|dimension|tag|nbt|chunk|tag after|nbt after|final|block entity|start) ' > "$out/$1.txt" || echo "$1: nothing dumped" >&2 &
 }
 
 for seed in 1 2 3 4 5 6; do
@@ -316,5 +317,48 @@ for biome in bamboo_jungle birch_forest cherry_grove dappled_forest flower_fores
     old_growth_birch_forest old_growth_pine_taiga old_growth_spruce_taiga pale_garden savanna \
     snowy_taiga sparse_jungle swamp taiga windswept_forest wooded_badlands; do
     place "camp_$biome" "minecraft:abandoned_camp_$biome" 1 "$hilly" "minecraft:$biome"
+done
+
+# The Nether, whose layers start at y 0: a cavern between a floor and a
+# roof, or a lava sea under one.
+nether() { PROBE_DIMENSION=the_nether place "$@"; }
+cavern='bedrock,netherrack*40,air*20,netherrack*60'
+low_cavern='bedrock,netherrack*39,air*21,netherrack*60'
+for seed in 1 2; do
+    nether "fossil_flat_$seed" minecraft:nether_fossil "$seed" "$cavern" minecraft:soul_sand_valley
+done
+# A fossil on a raised column, with its dried ghast in the next chunk.
+PROBE_CHUNK='0 0' nether fossil_bone_24 minecraft:nether_fossil 24 "$low_cavern / 11..11 10..10 : $cavern" minecraft:soul_sand_valley
+PROBE_CHUNK='0 0' nether fossil_ghast_12 minecraft:nether_fossil 12 "$low_cavern / 11..11 0..0 : $cavern" minecraft:soul_sand_valley
+PROBE_CHUNK='0 0' nether fossil_ghast_13 minecraft:nether_fossil 13 "$low_cavern / 11..11 5..5 : $cavern" minecraft:soul_sand_valley
+portal_floor='bedrock,netherrack*60,air*40,netherrack*27'
+for seed in 1 2 3 4 5 6 7 8; do
+    nether "nportal_floor_$seed" minecraft:ruined_portal_nether "$seed" "$portal_floor" minecraft:nether_wastes
+done
+for seed in 1 4 6 9 11; do
+    nether "nportal_sea_$seed" minecraft:ruined_portal_nether "$seed" \
+        'bedrock,netherrack*10,lava*21,air*60,netherrack*36' minecraft:nether_wastes
+    PROBE_CHUNK='0 0' nether "nportal_steps_$seed" minecraft:ruined_portal_nether "$seed" \
+        "$portal_floor / 0..5 0..40 : bedrock,netherrack*64,air*36,netherrack*27 / 6..40 6..9 : bedrock,netherrack*57,air*43,netherrack*27" minecraft:crimson_forest
+done
+# Fortresses over a low floor, a void, a lava sea, and ground that rises
+# through their bridges on one side.
+for seed in 1 2 3; do
+    nether "fortress_floor_$seed" minecraft:fortress "$seed" 'bedrock,netherrack*30' minecraft:nether_wastes
+done
+nether fortress_void_4 minecraft:fortress 4 bedrock minecraft:nether_wastes
+nether fortress_sea_5 minecraft:fortress 5 'bedrock,netherrack*10,lava*21' minecraft:nether_wastes
+nether fortress_hill_6 minecraft:fortress 6 \
+    'bedrock,netherrack*30 / 48..200 60..140 : bedrock,netherrack*58 / -100..40 0..79 : bedrock,netherrack*20,lava*11' minecraft:soul_sand_valley
+# Bastions: a hoglin stable, a treasure room, housing units and a bridge,
+# then one in a lava sea, one buried in netherrack and two on peaceful,
+# which keeps their piglins but not their hoglins or brutes.
+for seed in 1 2 3 4; do
+    nether "bastion_floor_$seed" minecraft:bastion_remnant "$seed" 'bedrock,netherrack*30' minecraft:nether_wastes
+done
+nether bastion_sea_5 minecraft:bastion_remnant 5 'bedrock,netherrack*10,lava*21' minecraft:nether_wastes
+nether bastion_buried_6 minecraft:bastion_remnant 6 'bedrock,netherrack*100' minecraft:crimson_forest
+for seed in 1 7; do
+    PROBE_DIFFICULTY=peaceful nether "bastion_peaceful_$seed" minecraft:bastion_remnant "$seed" 'bedrock,netherrack*30' minecraft:nether_wastes
 done
 wait

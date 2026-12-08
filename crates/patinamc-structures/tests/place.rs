@@ -258,6 +258,13 @@ impl Layered {
         self.heights.sea_level
     }
 
+    fn bounds(&self) -> patinamc_features::value::Bounds {
+        patinamc_features::value::Bounds {
+            min_y: self.heights.bottom,
+            max_y: self.heights.top - 1,
+        }
+    }
+
     fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
         vec![self.biome]
     }
@@ -507,6 +514,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                     kind,
                     Kind::Jigsaw(_)
                         | Kind::Stronghold
+                        | Kind::Fortress
                         | Kind::Mineshaft { .. }
                         | Kind::Monument
                         | Kind::Mansion

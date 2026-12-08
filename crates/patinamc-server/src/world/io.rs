@@ -683,10 +683,10 @@ mod tests {
         let mut start_chunk = Box::new(Chunk::empty());
         Overworld::new(42).begin_structures(root, &mut start_chunk);
         let record = storage::structure_start(&start_chunk, HOLD).unwrap();
-        let (index, _, (x, z)) = patinamc_structures::Start::from_nbt(record)
+        let (index, _, _, (x, z)) = patinamc_structures::Start::from_nbt(record)
             .unwrap()
-            .pending_stronghold_flags()
-            .find(|(_, flag, _)| *flag == "Mob")
+            .pending_flags()
+            .find(|(_, flag, ..)| *flag == "Mob")
             .unwrap();
         assert!((x - root.x).abs().max((z - root.z).abs()) > 1);
         let portal = ChunkPos { x, z };

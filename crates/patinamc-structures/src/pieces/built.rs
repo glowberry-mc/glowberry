@@ -7,10 +7,11 @@
 //! clockwise, and east does both, which swaps x and z.
 
 use patinamc_data::{BlockState, block};
-use patinamc_features::decoration::Heightmap;
+use patinamc_features::{decoration::Heightmap, random::FeatureRandom};
+use patinamc_nbt::{Compound, Tag};
 
 use crate::{
-    World,
+    World, shape,
     start::{Bounds, Built, Facing},
     transform::{Mirror, Rotation},
 };
@@ -109,8 +110,49 @@ impl<'a, W: World> Frame<'a, W> {
         std::array::from_fn(|axis| self.bounds.min[axis] + size[axis] / 2)
     }
 
+    /// Stands a chest where there isn't one yet, turned away from the
+    /// walls round it, with its loot still to be rolled.
+    pub fn chest(&mut self, random: &mut FeatureRandom, spot: [i32; 3], loot: &str) {
+        if self.holds(spot) && self.get(spot).block() != block::CHEST.block() {
+            let at = self.at(spot);
+            let state = shape::face_chest(self.world, at, block::CHEST);
+            self.set_unturned(spot, state);
+            self.world.set_block_entity(
+                at,
+                "minecraft:chest",
+                Compound::new()
+                    .with("LootTable", loot)
+                    .with("LootTableSeed", random.next_i64()),
+            );
+        }
+    }
+
+    /// Sets a spawner of one mob, as a new spawner saves.
+    pub fn spawner(&mut self, spot: [i32; 3], mob: &str) {
+        self.set(spot, block::SPAWNER);
+        self.world.set_block_entity(
+            self.at(spot),
+            "minecraft:mob_spawner",
+            Compound::new()
+                .with("Delay", 20i16)
+                .with("MinSpawnDelay", 200i16)
+                .with("MaxSpawnDelay", 800i16)
+                .with("SpawnCount", 4i16)
+                .with("MaxNearbyEntities", 6i16)
+                .with("RequiredPlayerRange", 16i16)
+                .with("SpawnRange", 4i16)
+                .with("SpawnPotentials", Tag::list(Vec::new()))
+                .with(
+                    "SpawnData",
+                    Compound::new().with("entity", Compound::new().with("id", mob)),
+                ),
+        );
+    }
+
     /// Carries a column on downwards from `pos` through air and fluid
-    /// until it stands on something.
+    /// until it stands on something. Over a void it leaves the bottom two
+    /// blocks of the world open, as a fortress traced over the probe's
+    /// empty Nether did.
     pub fn support(&mut self, [x, mut y, z]: [i32; 3], state: BlockState) {
         let [world_x, _, world_z] = self.at([x, y, z]);
         if !self.clip.contains([world_x, self.clip.min[1], world_z]) {
@@ -119,7 +161,7 @@ impl<'a, W: World> Frame<'a, W> {
         loop {
             let below = self.get([x, y, z]);
             let open = below.data().is_air() || !below.data().fluid.is_empty();
-            if !open || self.at([x, y, z])[1] <= -64 {
+            if !open || self.at([x, y, z])[1] <= self.world.bounds().min_y + 1 {
                 return;
             }
             self.set([x, y, z], state);
@@ -133,6 +175,7 @@ pub fn refresh_after_decoration(state: BlockState) -> bool {
     [
         block::IRON_BARS,
         block::LADDER,
+        block::NETHER_BRICK_FENCE,
         block::OAK_FENCE,
         block::DARK_OAK_FENCE,
         block::TORCH,
@@ -150,6 +193,85 @@ pub(crate) fn world_position(bounds: Bounds, facing: Facing, [x, y, z]: [i32; 3]
         Facing::East => [bounds.min[0] + z, bounds.min[2] + x],
     };
     [wx, bounds.min[1] + y, wz]
+}
+
+/// Where a piece of a branching layout joins the one before it: the block
+/// its doorway starts from, the way it faces and how many pieces lie
+/// between it and the first.
+#[derive(Clone, Copy)]
+pub(super) struct Entry {
+    pub at: [i32; 3],
+    pub face: Facing,
+    pub depth: u8,
+}
+
+impl Entry {
+    /// The box of a piece entered here, `offset` from the entry in the
+    /// piece's own south-facing coordinates.
+    pub fn bounds(self, [dx, dy, dz]: [i32; 3], [wide, high, long]: [i32; 3]) -> Bounds {
+        let [x, y, z] = self.at;
+        let min = match self.face {
+            Facing::South => [x + dx, y + dy, z + dz],
+            Facing::North => [x + dx, y + dy, z + dz - long + 1],
+            Facing::East => [x + dz, y + dy, z + dx],
+            Facing::West => [x + dz - long + 1, y + dy, z + dx],
+        };
+        let (span_x, span_z) = if self.face.sideways() {
+            (long, wide)
+        } else {
+            (wide, long)
+        };
+        Bounds {
+            min,
+            max: [min[0] + span_x - 1, min[1] + high - 1, min[2] + span_z - 1],
+        }
+    }
+
+    /// The way on from the far end of a piece, `across` from its low
+    /// corner and `height` above its floor.
+    pub fn ahead(bounds: Bounds, face: Facing, depth: u8, across: i32, height: i32) -> Self {
+        let [x, y, z] = bounds.min;
+        let [far_x, _, far_z] = bounds.max;
+        let y = y + height;
+        let at = match face {
+            Facing::South => [x + across, y, far_z + 1],
+            Facing::North => [x + across, y, z - 1],
+            Facing::East => [far_x + 1, y, z + across],
+            Facing::West => [x - 1, y, z + across],
+        };
+        Self {
+            at,
+            face,
+            depth: depth + 1,
+        }
+    }
+
+    /// The way out of a piece's side, `along` from its low corner. Left
+    /// and right are west and east, or north and south for a piece that
+    /// faces east or west, whichever end it is entered from.
+    pub fn beside(
+        bounds: Bounds,
+        face: Facing,
+        depth: u8,
+        right: bool,
+        height: i32,
+        along: i32,
+    ) -> Self {
+        let [x, y, z] = bounds.min;
+        let [far_x, _, far_z] = bounds.max;
+        let y = y + height;
+        let (at, face) = match (face.sideways(), right) {
+            (false, false) => ([x - 1, y, z + along], Facing::West),
+            (false, true) => ([far_x + 1, y, z + along], Facing::East),
+            (true, false) => ([x + along, y, z - 1], Facing::North),
+            (true, true) => ([x + along, y, far_z + 1], Facing::South),
+        };
+        Self {
+            at,
+            face,
+            depth: depth + 1,
+        }
+    }
 }
 
 /// The ground a piece settles on: the mean height of the columns of its

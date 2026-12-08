@@ -18,9 +18,13 @@ use patinamc_terrain::random::{Rng, Xoroshiro};
 use crate::World;
 
 /// Whether a template's entity is one peaceful difficulty keeps out: the
-/// igloo's zombie villager is the only one the overworld's templates hold.
+/// igloo's zombie villager, and a bastion's hoglins and piglin brutes.
+/// Its piglins stay, as peaceful bastions placed by the probe showed.
 pub fn hostile(id: &str) -> bool {
-    id == "minecraft:zombie_villager"
+    matches!(
+        id,
+        "minecraft:zombie_villager" | "minecraft:hoglin" | "minecraft:piglin_brute"
+    )
 }
 
 const LEFT_HANDED: f32 = 0.05;

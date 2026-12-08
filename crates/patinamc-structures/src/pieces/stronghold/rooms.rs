@@ -2,10 +2,9 @@
 
 use patinamc_data::{BlockState, block};
 use patinamc_features::random::FeatureRandom;
-use patinamc_nbt::{Compound, Tag};
 
 use crate::{
-    World, shape,
+    World,
     start::{Bounds, Built, Facing},
 };
 
@@ -266,26 +265,6 @@ fn liquid(frame: &mut Frame<'_, impl World>, from: [i32; 3], to: [i32; 3], state
     }
 }
 
-fn chest(
-    frame: &mut Frame<'_, impl World>,
-    random: &mut FeatureRandom,
-    spot: [i32; 3],
-    loot: &str,
-) {
-    if frame.holds(spot) && frame.get(spot).block() != block::CHEST.block() {
-        let at = frame.at(spot);
-        let state = shape::face_chest(frame.world, at, block::CHEST);
-        frame.set_unturned(spot, state);
-        frame.world.set_block_entity(
-            at,
-            "minecraft:chest",
-            Compound::new()
-                .with("LootTable", loot)
-                .with("LootTableSeed", random.next_i64()),
-        );
-    }
-}
-
 fn loot_hall(frame: &mut Frame<'_, impl World>, random: &mut FeatureRandom, filled: &mut bool) {
     frame.fill([1, 1, 6], [3, 3, 6], AIR);
     frame.fill([3, 1, 2], [3, 1, 4], BRICKS);
@@ -296,7 +275,7 @@ fn loot_hall(frame: &mut Frame<'_, impl World>, random: &mut FeatureRandom, fill
     let spot = CORRIDOR_CHEST;
     if !*filled && frame.holds(spot) {
         *filled = true;
-        chest(frame, random, spot, "minecraft:chests/stronghold_corridor");
+        frame.chest(random, spot, "minecraft:chests/stronghold_corridor");
     }
 }
 
@@ -355,12 +334,7 @@ fn crossroads(frame: &mut Frame<'_, impl World>, random: &mut FeatureRandom, cen
                 }
             }
             frame.fill([9, 1, 3], [9, 3, 3], facing(block::LADDER, "west"));
-            chest(
-                frame,
-                random,
-                [3, 4, 8],
-                "minecraft:chests/stronghold_crossing",
-            );
+            frame.chest(random, [3, 4, 8], "minecraft:chests/stronghold_crossing");
         }
         _ => {}
     }
@@ -430,10 +404,10 @@ fn library(frame: &mut Frame<'_, impl World>, random: &mut FeatureRandom, tall: 
         library_balcony(frame);
     }
     let loot = "minecraft:chests/stronghold_library";
-    chest(frame, random, [3, 3, 5], loot);
+    frame.chest(random, [3, 3, 5], loot);
     if tall {
         frame.set([12, 9, 1], AIR);
-        chest(frame, random, [12, 8, 1], loot);
+        frame.chest(random, [12, 8, 1], loot);
     }
 }
 
@@ -549,24 +523,6 @@ fn portal(frame: &mut Frame<'_, impl World>, random: &mut FeatureRandom, spawned
     let spot = SILVERFISH_SPAWNER;
     if !*spawned && frame.holds(spot) {
         *spawned = true;
-        frame.set(spot, block::SPAWNER);
-        frame.world.set_block_entity(
-            frame.at(spot),
-            "minecraft:mob_spawner",
-            Compound::new()
-                .with("Delay", 20i16)
-                .with("MinSpawnDelay", 200i16)
-                .with("MaxSpawnDelay", 800i16)
-                .with("SpawnCount", 4i16)
-                .with("MaxNearbyEntities", 6i16)
-                .with("RequiredPlayerRange", 16i16)
-                .with("SpawnRange", 4i16)
-                .with("SpawnPotentials", Tag::list(Vec::new()))
-                .with(
-                    "SpawnData",
-                    Compound::new()
-                        .with("entity", Compound::new().with("id", "minecraft:silverfish")),
-                ),
-        );
+        frame.spawner(spot, "minecraft:silverfish");
     }
 }

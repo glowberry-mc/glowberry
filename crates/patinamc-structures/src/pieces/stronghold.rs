@@ -9,7 +9,7 @@ use crate::{
     start::{Bounds, Facing, Piece, PieceKind},
 };
 
-use super::Begun;
+use super::{Begun, built::Entry};
 
 mod rooms;
 pub(super) use rooms::place;
@@ -217,33 +217,7 @@ struct Section {
     piece: HoldPiece,
 }
 
-#[derive(Clone, Copy)]
-struct Entry {
-    at: [i32; 3],
-    face: Facing,
-    depth: u8,
-}
-
 impl Entry {
-    fn bounds(self, [dx, dy, dz]: [i32; 3], [wide, high, long]: [i32; 3]) -> Bounds {
-        let [x, y, z] = self.at;
-        let min = match self.face {
-            Facing::South => [x + dx, y + dy, z + dz],
-            Facing::North => [x + dx, y + dy, z + dz - long + 1],
-            Facing::East => [x + dz, y + dy, z + dx],
-            Facing::West => [x + dz - long + 1, y + dy, z + dx],
-        };
-        let (span_x, span_z) = if self.face.sideways() {
-            (long, wide)
-        } else {
-            (wide, long)
-        };
-        Bounds {
-            min,
-            max: [min[0] + span_x - 1, min[1] + high - 1, min[2] + span_z - 1],
-        }
-    }
-
     fn section(self, bounds: Bounds, room: Room, door: Door) -> Section {
         Section {
             bounds,
@@ -259,37 +233,24 @@ impl Entry {
 
 impl Section {
     fn ahead(self, across: i32, height: i32) -> Entry {
-        let [x, y, z] = self.bounds.min;
-        let [far_x, _, far_z] = self.bounds.max;
-        let y = y + height;
-        let at = match self.piece.face {
-            Facing::South => [x + across, y, far_z + 1],
-            Facing::North => [x + across, y, z - 1],
-            Facing::East => [far_x + 1, y, z + across],
-            Facing::West => [x - 1, y, z + across],
-        };
-        Entry {
-            at,
-            face: self.piece.face,
-            depth: self.piece.depth + 1,
-        }
+        Entry::ahead(
+            self.bounds,
+            self.piece.face,
+            self.piece.depth,
+            across,
+            height,
+        )
     }
 
     fn side(self, right: bool, height: i32, along: i32) -> Entry {
-        let [x, y, z] = self.bounds.min;
-        let [far_x, _, far_z] = self.bounds.max;
-        let y = y + height;
-        let (at, face) = match (self.piece.face.sideways(), right) {
-            (false, false) => ([x - 1, y, z + along], Facing::West),
-            (false, true) => ([far_x + 1, y, z + along], Facing::East),
-            (true, false) => ([x + along, y, z - 1], Facing::North),
-            (true, true) => ([x + along, y, far_z + 1], Facing::South),
-        };
-        Entry {
-            at,
-            face,
-            depth: self.piece.depth + 1,
-        }
+        Entry::beside(
+            self.bounds,
+            self.piece.face,
+            self.piece.depth,
+            right,
+            height,
+            along,
+        )
     }
 }
 

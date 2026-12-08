@@ -42,6 +42,7 @@ pub enum Kind {
     },
     Jigsaw(crate::pieces::jigsaw::Settings),
     Stronghold,
+    Fortress,
     Mineshaft {
         mesa: bool,
     },
@@ -109,10 +110,11 @@ impl Kind {
     /// Whether the terrain is shaped round the structure's pieces before
     /// it is carved, which also widens the structure's box.
     pub fn adjusts_terrain(&self) -> bool {
-        matches!(
-            self,
-            Kind::Jigsaw(_) | Kind::Stronghold | Kind::NetherFossil { .. }
-        )
+        match self {
+            Kind::Jigsaw(settings) => settings.adjustment.is_some(),
+            Kind::Stronghold | Kind::NetherFossil { .. } => true,
+            _ => false,
+        }
     }
 
     /// Whether the structure's pieces are placed, not only its start
@@ -130,6 +132,7 @@ impl Kind {
                 | Kind::RuinedPortal { .. }
                 | Kind::Jigsaw(_)
                 | Kind::Stronghold
+                | Kind::Fortress
                 | Kind::Mineshaft { .. }
                 | Kind::Monument
                 | Kind::Mansion

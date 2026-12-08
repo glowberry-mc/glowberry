@@ -630,6 +630,7 @@ mod tests {
                 let group = match folder {
                     Some(
                         "minecraft:abandoned_camp"
+                        | "minecraft:bastion"
                         | "minecraft:village"
                         | "minecraft:pillager_outpost"
                         | "minecraft:trail_ruins"

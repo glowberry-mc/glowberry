@@ -71,6 +71,7 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
     let mut pools = BTreeMap::new();
     for name in [
         "abandoned_camp",
+        "bastion",
         "village",
         "pillager_outpost",
         "trail_ruins",
@@ -223,8 +224,22 @@ pub fn aliases(json: &Value) -> String {
 }
 
 fn rule(blocks: &Value, value: &Value) -> String {
+    let fade = match value.get("position_predicate") {
+        None => "None".to_owned(),
+        Some(fade) => {
+            assert_eq!(fade["predicate_type"], "minecraft:axis_aligned_linear_pos");
+            // Unset, the fade runs up the y axis from no chance at all.
+            assert!(fade.get("axis").is_none() && fade.get("min_dist").is_none());
+            assert!(fade.get("min_chance").is_none());
+            format!(
+                "Some(Fade {{ far: {}, most: {:?} }})",
+                fade["max_dist"],
+                fade["max_chance"].as_f64().unwrap() as f32
+            )
+        }
+    };
     format!(
-        "Rule {{ input: {}, location: {}, output: BlockState({}) }}",
+        "Rule {{ input: {}, location: {}, fade: {fade}, output: BlockState({}) }}",
         pattern(blocks, &value["input_predicate"]),
         pattern(blocks, &value["location_predicate"]),
         processor_state(blocks, &value["output_state"])

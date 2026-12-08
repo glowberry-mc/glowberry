@@ -30,9 +30,10 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 12] = [
+const TEMPLATE_DIRS: [(&str, Baked); 13] = [
     ("abandoned_camp", Baked::Solid),
     ("ancient_city", Baked::Whole),
+    ("bastion", Baked::Whole),
     ("igloo", Baked::Whole),
     ("nether_fossils", Baked::Solid),
     ("pillager_outpost", Baked::Solid),
@@ -187,6 +188,7 @@ fn kind(id: &str, json: &Value) -> String {
         "minecraft:jungle_temple" => "Kind::JungleTemple".into(),
         "minecraft:buried_treasure" => "Kind::BuriedTreasure".into(),
         "minecraft:stronghold" => "Kind::Stronghold".into(),
+        "minecraft:fortress" => "Kind::Fortress".into(),
         "minecraft:ocean_monument" => "Kind::Monument".into(),
         "minecraft:woodland_mansion" => "Kind::Mansion".into(),
         "minecraft:nether_fossil" => {
@@ -215,17 +217,24 @@ fn kind(id: &str, json: &Value) -> String {
                 || matches!(
                     id,
                     "minecraft:pillager_outpost"
+                        | "minecraft:bastion_remnant"
                         | "minecraft:trail_ruins"
                         | "minecraft:ancient_city"
                         | "minecraft:trial_chambers"
                 ) =>
         {
-            let adjustment = match json["terrain_adaptation"].as_str().unwrap() {
-                "beard_thin" => "Thin",
-                "beard_box" => "Box",
-                "bury" => "Bury",
-                "encapsulate" => "Encapsulate",
-                other => panic!("unexpected jigsaw terrain adjustment {other}"),
+            let adjustment = match json["terrain_adaptation"].as_str() {
+                None => "None".to_owned(),
+                Some(name) => {
+                    let adjustment = match name {
+                        "beard_thin" => "Thin",
+                        "beard_box" => "Box",
+                        "bury" => "Bury",
+                        "encapsulate" => "Encapsulate",
+                        other => panic!("unexpected jigsaw terrain adjustment {other}"),
+                    };
+                    format!("Some(patinamc_terrain::Adjustment::{adjustment})")
+                }
             };
             let project = json.get("project_start_to_heightmap").is_some();
             if project {
@@ -248,7 +257,7 @@ fn kind(id: &str, json: &Value) -> String {
             let keep_water = json["liquid_settings"] != "ignore_waterlogging";
             let aliases = jigsaw_data::aliases(&json["pool_aliases"]);
             format!(
-                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, heights: {heights:?}, reserve: {}, project: {project}, anchor: {anchor}, padding: {padding}, keep_water: {keep_water}, aliases: {aliases}, adjustment: patinamc_terrain::Adjustment::{adjustment} }})",
+                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, heights: {heights:?}, reserve: {}, project: {project}, anchor: {anchor}, padding: {padding}, keep_water: {keep_water}, aliases: {aliases}, adjustment: {adjustment} }})",
                 json["start_pool"],
                 json["size"],
                 json["max_distance_from_center"],

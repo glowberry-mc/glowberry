@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub mod built;
+pub mod fortress;
 pub mod igloo;
 pub mod jigsaw;
 mod mansion;
@@ -42,8 +43,15 @@ pub struct Begun {
 const LAYOUT_Y: i32 = 90;
 
 /// Places the part of a piece inside `clip`, the chunk being decorated,
-/// updating what the piece remembers.
-pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRandom, clip: &Bounds) {
+/// updating what the piece remembers. `base` is the bottom of the
+/// structure's first piece.
+pub fn place(
+    piece: &mut Piece,
+    world: &mut impl World,
+    random: &mut FeatureRandom,
+    clip: &Bounds,
+    base: i32,
+) {
     match &mut piece.kind {
         PieceKind::Igloo(placed) => piece.bounds = igloo::place(world, random, placed, clip),
         PieceKind::SwampHut { built, witch, cat } => {
@@ -92,10 +100,11 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
             let turned = (&*placed, *mirror);
             ruined_portal::place(world, random, clip, &piece.bounds, turned, *ground, look);
         }
-        PieceKind::Jigsaw(layout) => jigsaw::place(layout, world, random, clip),
+        PieceKind::Jigsaw(layout) => jigsaw::place(layout, world, random, clip, base),
         PieceKind::Stronghold(layout) => {
             stronghold::place(layout, world, random, clip, piece.bounds)
         }
+        PieceKind::Fortress(layout) => fortress::place(layout, world, random, clip, piece.bounds),
         PieceKind::Mineshaft(layout) => mineshaft::place(layout, world, random, clip, piece.bounds),
         PieceKind::Monument(facing) => monument::place(world, random, clip, piece.bounds, *facing),
         PieceKind::Mansion { placed, mirror } => {
@@ -212,6 +221,7 @@ pub fn begin(
             return jigsaw::begin(terrain, random, corner, seed, settings, allows);
         }
         Kind::Stronghold => return stronghold::begin(terrain, corner, seed, allows),
+        Kind::Fortress => fortress::begin(random, corner),
         Kind::Mineshaft { mesa } => mineshaft::begin(terrain, random, corner, mesa),
         Kind::Monument => monument::begin(terrain, random, corner)?,
         Kind::Mansion => mansion::begin(terrain, random, corner)?,

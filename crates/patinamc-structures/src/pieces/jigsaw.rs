@@ -46,7 +46,8 @@ pub struct Settings {
     pub padding: i32,
     pub keep_water: bool,
     pub aliases: &'static [&'static [AliasChoice]],
-    pub adjustment: Adjustment,
+    /// How the terrain is shaped round its pieces, if it is.
+    pub adjustment: Option<Adjustment>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,15 +324,37 @@ fn in_tag(state: BlockState, tag: &str) -> bool {
         .is_some_and(|blocks| blocks.contains(&u32::from(state.block().0)))
 }
 
+/// A chance that grows with a block's height above the bottom of the
+/// structure's first piece, from none there to `most` at `far` blocks
+/// and beyond. A treasure bastion's top walls placed by the probe lose
+/// just the blocks this picks.
+struct Fade {
+    far: i32,
+    most: f32,
+}
+
 struct Rule {
     input: Pattern,
     location: Pattern,
+    fade: Option<Fade>,
     output: BlockState,
 }
 
 impl Rule {
-    fn matches(&self, state: BlockState, before: BlockState, random: &mut Legacy) -> bool {
-        self.input.matches(state, random) && self.location.matches(before, random)
+    /// `rise` is how far the block is above or below the structure's base.
+    fn matches(
+        &self,
+        state: BlockState,
+        before: BlockState,
+        rise: i32,
+        random: &mut Legacy,
+    ) -> bool {
+        self.input.matches(state, random)
+            && self.location.matches(before, random)
+            && self.fade.as_ref().is_none_or(|fade| {
+                let along = (rise.abs() as f32 / fade.far as f32).min(1.0);
+                random.next_float() <= along * fade.most
+            })
     }
 }
 
@@ -352,6 +375,7 @@ enum Processor {
 fn processed_state(
     world: &impl World,
     [x, y, z]: [i32; 3],
+    base: i32,
     mut state: BlockState,
     nbt: Option<&[u8]>,
     processors: &[Processor],
@@ -372,7 +396,7 @@ fn processed_state(
                 let mut random = Legacy::new(hash::block_seed(x, y, z));
                 if let Some(rule) = rules
                     .iter()
-                    .find(|rule| rule.matches(state, before, &mut random))
+                    .find(|rule| rule.matches(state, before, y - base, &mut random))
                 {
                     state = rule.output;
                 }
@@ -409,6 +433,7 @@ fn capped_blocks(
     laying: &Laying<'_>,
     world: &impl World,
     processors: &[Processor],
+    base: i32,
 ) -> Vec<CappedBlock> {
     if !processors
         .iter()
@@ -432,7 +457,8 @@ fn capped_blocks(
                 return None;
             }
             let pos = laying.block(pos.map(i32::from));
-            processed_state(world, pos, state, nbt, processors, false).map(|state| (pos, state))
+            processed_state(world, pos, base, state, nbt, processors, false)
+                .map(|state| (pos, state))
         })
         .collect();
     for last in (1..order.len()).rev() {
@@ -449,7 +475,12 @@ fn capped_blocks(
                 break;
             }
             let mut random = Legacy::new(hash::block_seed(x, y, z));
-            if rule.matches(*state, world.block(x, y, z), &mut random) {
+            if rule.matches(
+                *state,
+                world.block(x, y, z),
+                y - laying.origin[1],
+                &mut random,
+            ) {
                 *state = rule.output;
                 if laying.clip.contains(position) {
                     changed.push(CappedBlock {
@@ -465,19 +496,17 @@ fn capped_blocks(
     changed
 }
 
+/// Places the part of a piece inside `clip`. `base` is the bottom of the
+/// structure's first piece.
 pub(super) fn place(
     piece: &JigsawPiece,
     world: &mut impl World,
     random: &mut FeatureRandom,
     clip: &Bounds,
+    base: i32,
 ) {
-    place_element(
-        &ELEMENTS[usize::from(piece.element)],
-        piece,
-        world,
-        random,
-        clip,
-    );
+    let element = &ELEMENTS[usize::from(piece.element)];
+    place_element(element, piece, world, random, clip, base);
 }
 
 fn place_element(
@@ -486,10 +515,18 @@ fn place_element(
     world: &mut impl World,
     random: &mut FeatureRandom,
     clip: &Bounds,
+    base: i32,
 ) {
     if element.kind == LIST {
         for &child in element.children {
-            place_element(&ELEMENTS[usize::from(child)], piece, world, random, clip);
+            place_element(
+                &ELEMENTS[usize::from(child)],
+                piece,
+                world,
+                random,
+                clip,
+                base,
+            );
         }
         return;
     }
@@ -522,7 +559,7 @@ fn place_element(
     let processors = PROCESSORS
         .binary_search_by_key(&element.processors, |&(id, _)| id)
         .map_or(&[][..], |index| PROCESSORS[index].1);
-    let capped = capped_blocks(template, &laying, world, processors);
+    let capped = capped_blocks(template, &laying, world, processors, base);
     template.place_processed(
         world,
         random,
@@ -532,7 +569,8 @@ fn place_element(
             let state = match capped.iter().find(|block| block.position == pos) {
                 Some(block) => block.state,
                 None => {
-                    processed_state(world, pos, state, nbt, processors, element.kind == LEGACY)?
+                    let legacy = element.kind == LEGACY;
+                    processed_state(world, pos, base, state, nbt, processors, legacy)?
                 }
             };
             let [x, y, z] = pos;

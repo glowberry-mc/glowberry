@@ -15,6 +15,7 @@ use crate::{
     definition::{Kind, PortalGround, STRUCTURES},
     pieces::{
         self,
+        fortress::FortPiece,
         jigsaw::JigsawPiece,
         mineshaft::{MinePiece, SpawnerSpots},
         stronghold::HoldPiece,
@@ -191,6 +192,7 @@ pub enum PieceKind {
     },
     Jigsaw(JigsawPiece),
     Stronghold(HoldPiece),
+    Fortress(FortPiece),
     Mineshaft(MinePiece),
     Monument(Facing),
     Mansion {
@@ -274,6 +276,7 @@ impl Piece {
         match &self.kind {
             PieceKind::Jigsaw(piece) => piece.nbt(tag),
             PieceKind::Stronghold(piece) => piece.nbt(tag),
+            PieceKind::Fortress(piece) => piece.nbt(tag),
             PieceKind::Mineshaft(piece) => piece.nbt(tag),
             PieceKind::Monument(face) => tag.with("id", "minecraft:omb").with("O", *face as i32),
             PieceKind::Mansion { placed, mirror } => placed
@@ -438,6 +441,7 @@ impl Piece {
                 mirror: Mirror::from_name(tag.str("Mi")?)?,
             },
             id if id.starts_with("minecraft:ms") => PieceKind::Mineshaft(MinePiece::read(id, tag)?),
+            id if id.starts_with("minecraft:ne") => PieceKind::Fortress(FortPiece::read(id, tag)?),
             id => PieceKind::Stronghold(HoldPiece::read(id, tag)?),
         };
         Some(Self { bounds, kind })
@@ -463,16 +467,20 @@ impl Start {
         STRUCTURES[usize::from(self.structure)].step
     }
 
-    /// A distant room's chunk can finish after the start chunk was saved.
-    pub fn pending_stronghold_flags(
-        &self,
-    ) -> impl Iterator<Item = (usize, &'static str, (i32, i32))> {
+    /// The flags its pieces have still to change, each with the value it
+    /// takes and the chunk that changes it. A distant room's chunk can
+    /// finish after the start chunk was saved.
+    pub fn pending_flags(&self) -> impl Iterator<Item = (usize, &'static str, bool, (i32, i32))> {
         self.pieces.iter().enumerate().filter_map(|(index, piece)| {
-            let PieceKind::Stronghold(room) = &piece.kind else {
-                return None;
+            let (flag, value, chunk) = match &piece.kind {
+                PieceKind::Stronghold(room) => {
+                    let (flag, chunk) = room.pending_flag(piece.bounds)?;
+                    (flag, true, chunk)
+                }
+                PieceKind::Fortress(part) => part.pending_flag(piece.bounds)?,
+                _ => return None,
             };
-            let (flag, chunk) = room.pending_flag(piece.bounds)?;
-            Some((index, flag, chunk))
+            Some((index, flag, value, chunk))
         })
     }
 
@@ -519,9 +527,12 @@ impl Start {
     ) {
         match STRUCTURES[usize::from(self.structure)].kind {
             Kind::Jigsaw(settings) => {
+                let Some(adjustment) = settings.adjustment else {
+                    return;
+                };
                 for piece in &self.pieces {
                     if let PieceKind::Jigsaw(layout) = &piece.kind {
-                        layout.add_density(piece.bounds, chunk, settings.adjustment, density);
+                        layout.add_density(piece.bounds, chunk, adjustment, density);
                     }
                 }
             }
@@ -545,9 +556,10 @@ impl Start {
     /// Places every piece that reaches into `clip`, the chunk being
     /// decorated, in order and from one random, as vanilla does.
     pub fn place(&mut self, world: &mut impl World, random: &mut FeatureRandom, clip: &Bounds) {
+        let base = self.pieces[0].bounds.min[1];
         for piece in &mut self.pieces {
             if piece.bounds.touches(clip) {
-                pieces::place(piece, world, random, clip);
+                pieces::place(piece, world, random, clip, base);
             }
         }
         if matches!(STRUCTURES[usize::from(self.structure)].kind, Kind::Mansion) {

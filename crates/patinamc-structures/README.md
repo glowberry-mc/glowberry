@@ -1,7 +1,8 @@
 # patinamc-structures
 
-Vanilla's overworld structures: where each one starts, the pieces it starts
-with, and the blocks, block entities and entities those pieces place.
+Vanilla's structures in the overworld and the Nether: where each one starts,
+the pieces it starts with, and the blocks, block entities and entities those
+pieces place.
 
 ## What it covers
 
@@ -25,13 +26,18 @@ with, and the blocks, block entities and entities those pieces place.
 | Ocean monuments | yes | yes, with terraced walls, flooded rooms, wet sponges, the gold vault and elder guardians |
 | Woodland mansions | yes | yes, with corridors, hidden rooms, foundations, loot chests, vindicators, evokers and groups of allays |
 | Abandoned camps, all 18 biome variants | yes | yes, with their tents, campsites, seeded loot and vegetation |
-| Structures outside the overworld | no | no |
+| Nether fossils | yes | yes, with the dried ghast some keep beside them |
+| Ruined portals in the Nether | yes | yes, turned to blackstone, in the lava sea or the caverns |
+| Nether fortresses | yes | yes, with bridges carried down to the ground, blaze spawners, seeded chests, the lava well and nether wart |
+| Bastion remnants, all four kinds | yes | yes, with their weathered blackstone, seeded chests, magma cube spawner, piglins, brutes and hoglins |
+| Structures in the End | no | no |
 
 A structure whose blocks aren't placed never starts in a world
-(`Structures::overworld`). Vanilla takes a saved start as built, so a start
+(`Structures::overworld`, `Structures::nether`). Vanilla takes a saved start as built, so a start
 PatinaMC couldn't build would leave that structure out for good, even after
-vanilla opened the world. `Structures::with_unbuilt` works those starts out
-all the same, for checking them against vanilla.
+vanilla opened the world. `Structures::with_unbuilt` and
+`Structures::nether_with_unbuilt` work those starts out all the same, for
+checking them against vanilla.
 
 ## How it works
 
@@ -109,6 +115,25 @@ all the same, for checking them against vanilla.
   The shell floods the building and steps out into the surrounding water,
   retaining its ice. Each room builds and places its contents inside the
   current chunk.
+- **A dimension has its own structures.** A structure belongs to the Nether
+  if its biomes are Nether biomes, and each dimension's `Structures` only
+  looks at its own sets. Heights come from the terrain (`Terrain::min_y`,
+  `Terrain::top_y`), so a start reads the Nether's 128 generated blocks.
+- **A Nether fossil settles on a cavern floor.** It draws a column and a
+  height, sinks to the first ground with air over it and gives up at the
+  lava sea. Half of them keep a dried ghast at one edge, drawn from the world
+  seed and the middle of the fossil's box.
+- **A fortress branches like a stronghold.** Bridges grow from a crossing
+  and the one gatehouse leads into corridors, each way out drawing from the
+  list of its kind with limits on the rarer pieces. A way out that is too
+  deep or too far ends in a broken bridge, whose ragged end comes from a seed
+  the piece saves. The whole fortress then moves to a drawn height. Its
+  pieces build in nether brick and carry their piers down through air and
+  lava to the ground.
+- **A bastion is a jigsaw with no ground to follow.** It starts at a fixed
+  height and nothing shapes the terrain round it. One of its processors
+  thins the top walls by a chance that grows with height above the bottom
+  of the structure's first piece.
 - **Mansions draw a floor plan before choosing templates.** Corridors grow
   around the entrance, rooms share edges with their neighbours, and stairs
   lead to a third floor where there is room. The exterior follows each
@@ -142,8 +167,11 @@ from registry ids and NBT keys.
 tools/structure-probe/run.sh rotations > /tmp/probe/rotations.txt
 tools/structure-probe/run.sh rings minecraft:strongholds 42 12345 > /tmp/probe/rings.txt
 tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces > /tmp/probe/starts/42.txt
+PROBE_DIMENSION=the_nether tools/structure-probe/run.sh starts 42 -96 -96 95 95 all pieces > /tmp/probe/starts/nether_42.txt
+tools/structure-probe/places.sh /tmp/probe
 PATINAMC_STRUCTURE_PROBE=/tmp/probe cargo test --release -p patinamc-structures
 cargo xtask worlddiff --structures --seed 12345 --center 107,2 --radius 2
+cargo xtask worlddiff --structures --dimension the_nether --seed 42 --center 0,2 --radius 6
 ```
 
 The tests skip without `PATINAMC_STRUCTURE_PROBE`. See
@@ -176,8 +204,16 @@ second.
   A small ruin two chunks away settles at the right height during placement
   and keeps its original height in the saved record. Vanilla looks for the
   ruin's ground again in each decorated chunk.
-- A ruined portal in the Nether would turn to blackstone. Only the
-  overworld's six kinds are built, and none of them does.
+- Where two biomes are equally near a cell's climate, vanilla keeps
+  whichever its thread found last, so a Nether fossil whose biome check
+  lands on such a cell can start in one world and not the other. One of
+  2,446 fossil starts over three seeds did. The starts test names them.
+- A fortress's blaze spawners and a bastion's magma cube spawner keep
+  their vanilla data and don't spawn yet. A fortress also sets where
+  blazes, wither skeletons and the rest spawn during play, which
+  PatinaMC doesn't do.
+- A bastion's piglins, piglin brutes and hoglins are saved as entity data
+  until PatinaMC has those mobs.
 - A portal's vines and leaves depend on what stood in its box when its
   chunk was decorated. Two ticket-based runs can disagree on whether a
   neighbouring tree is present. With `worlddiff --exact-order --structures`,

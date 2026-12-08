@@ -177,6 +177,7 @@ pub fn set_structure_start(chunk: &mut Chunk, id: &str, start: Compound) {
 }
 
 const STRONGHOLD: &str = "minecraft:stronghold";
+const FORTRESS: &str = "minecraft:fortress";
 
 fn pack_reference(x: i32, z: i32) -> i64 {
     i64::from(x as u32) | (i64::from(z as u32) << 32)
@@ -185,7 +186,11 @@ fn pack_reference(x: i32, z: i32) -> i64 {
 /// A saved room flag can be recovered from its completed chunk or spawner.
 #[derive(Clone, Copy)]
 pub enum Room {
-    Stronghold(ChunkPos),
+    /// A stronghold's or a fortress's piece, whose chunk sets its flag.
+    Flagged {
+        chunk: ChunkPos,
+        structure: &'static str,
+    },
     Mineshaft {
         at: [i32; 3],
         structure: &'static str,
@@ -195,7 +200,7 @@ pub enum Room {
 impl Room {
     pub fn chunk(self) -> ChunkPos {
         match self {
-            Self::Stronghold(chunk) => chunk,
+            Self::Flagged { chunk, .. } => chunk,
             Self::Mineshaft { at, .. } => spawner_chunk(at),
         }
     }
@@ -218,6 +223,7 @@ fn finish_rooms(extra: &mut Compound, mut completed: impl FnMut(Room, ChunkPos) 
     let mut changed = false;
     for id in [
         STRONGHOLD,
+        FORTRESS,
         "minecraft:mineshaft",
         "minecraft:mineshaft_mesa",
     ] {
@@ -234,15 +240,19 @@ fn finish_rooms(extra: &mut Compound, mut completed: impl FnMut(Room, ChunkPos) 
             x: start.chunk.0,
             z: start.chunk.1,
         };
-        let mut mark = |index: usize, key: &str| {
+        let mut mark = |index: usize, key: &str, value: bool| {
             if let Some(piece) = children[index].as_compound_mut() {
-                piece.insert(key, true);
+                piece.insert(key, value);
                 changed = true;
             }
         };
-        for (index, flag, (x, z)) in start.pending_stronghold_flags() {
-            if completed(Room::Stronghold(ChunkPos { x, z }), root) {
-                mark(index, flag);
+        for (index, flag, value, (x, z)) in start.pending_flags() {
+            let room = Room::Flagged {
+                chunk: ChunkPos { x, z },
+                structure: id,
+            };
+            if completed(room, root) {
+                mark(index, flag, value);
             }
         }
         for (index, spots) in start.pending_mineshaft_spawners() {
@@ -250,7 +260,7 @@ fn finish_rooms(extra: &mut Compound, mut completed: impl FnMut(Room, ChunkPos) 
                 .positions()
                 .any(|at| completed(Room::Mineshaft { at, structure: id }, root))
             {
-                mark(index, "hps");
+                mark(index, "hps", true);
             }
         }
     }
@@ -288,10 +298,7 @@ pub fn spawns_cave_spiders(nbt: &Compound) -> bool {
 }
 
 pub fn holds_finished_room(chunk: &ChunkData, room: Room, root: ChunkPos) -> bool {
-    let id = match room {
-        Room::Stronghold(_) => STRONGHOLD,
-        Room::Mineshaft { structure, .. } => structure,
-    };
+    let (Room::Flagged { structure: id, .. } | Room::Mineshaft { structure: id, .. }) = room;
     let start = pack_reference(root.x, root.z);
     if !matches!(
         Status::parse(&chunk.status),
@@ -306,7 +313,7 @@ pub fn holds_finished_room(chunk: &ChunkData, room: Room, root: ChunkPos) -> boo
         return false;
     }
     match room {
-        Room::Stronghold(_) => true,
+        Room::Flagged { .. } => true,
         Room::Mineshaft { at, .. } => saved_cave_spider_spawner(chunk, at),
     }
 }

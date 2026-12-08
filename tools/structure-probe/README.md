@@ -26,10 +26,21 @@ under `/tmp`: they never go in the repository.
 | `decorate <structure> <seed> cx cz <terrain> <chunks>` | | The same through vanilla's own decoration of each chunk, which finds the box and seeds the random itself |
 | `shuffle <seed> x y z <count>` | | The first draws of the random a world seed and a block make, and the numbers below `count` as vanilla shuffles them with it |
 | `draws <structure> <seed> cx cz <terrain>` | | Every draw a start makes from its own random in a chunk of a flat world, then the pieces it led to. `<seed>` may be a range, `1..60` |
+| `info` | | The dimension's heights and sea level as the probe's generators see them |
+| `biomeat <seed> qx,qy,qz ...` | | The biome source's biome at the given cells |
+| `blackstone` | | Every block state a Nether ruined portal's blackstone processor changes, with what it becomes |
 | `spawn <entity> <count>` | `spawn/<name>.txt` | A mob spawned as a structure spawns it, `count` times, each with the level's random seeded with its number: every draw, then what the mob and whatever it rides would save |
 
 `starts` runs vanilla's own start search over the real overworld generator,
 so it needs no world: 512 by 512 chunks take a couple of minutes.
+
+With `PROBE_DIMENSION=the_nether` every command works in the Nether: its
+noise settings and biomes for `starts`, `columns` and `biomes`, and for
+`place` a fake level from y 0 to 255 with a sea level of 32, whose layers
+start at y 0. A dump made this way says `dimension the_nether` on its
+second line, which the replay test reads. `PROBE_DEPTH` and `PROBE_SEA`
+give the flat generator another depth or sea level, to see whether a start
+follows them. Save Nether starts as `starts/nether_<seed>.txt`.
 
 `place` and `decorate` run on a fake level: the same column of blocks
 everywhere (`bedrock,stone*126,dirt*2,grass_block`, bottom up from y -64),
@@ -85,7 +96,11 @@ protruding through a frozen sea and a peaceful run without elder guardians.
 The `mansion` group covers mirrored rooms, stepped foundations, loot and
 mob markers, and a peaceful run.
 The `camp_` group places each of the 18 abandoned camp variants on stepped
-ground.
+ground. The Nether's groups are `fossil_`, `nportal_`, `fortress_` and
+`bastion_`: fossils with and without a dried ghast, portals on a cavern
+floor, in the lava sea and on stepped ground, fortresses over a floor, a
+void, lava and a hill, and each kind of bastion, two of them on peaceful.
+`PROBE_CHUNK='0 0'` starts a dump's structure in another chunk than 3,5.
 
 ## What the fake level leaves out
 
