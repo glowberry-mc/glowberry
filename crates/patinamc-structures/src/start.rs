@@ -197,6 +197,7 @@ pub enum PieceKind {
         placed: Placed,
         mirror: Mirror,
     },
+    NetherFossil(Placed),
 }
 
 /// How a ruined portal has aged, as its start decided.
@@ -287,6 +288,7 @@ impl Piece {
                 .with("Mi", mirror.name())
                 .with("id", "minecraft:wmp"),
             PieceKind::Igloo(placed) => placed.write(tag).with("id", "minecraft:iglu"),
+            PieceKind::NetherFossil(placed) => placed.write(tag).with("id", "minecraft:nefos"),
             PieceKind::Shipwreck {
                 placed,
                 beached,
@@ -367,6 +369,7 @@ impl Piece {
         let kind = match tag.str("id")? {
             "minecraft:jigsaw" => PieceKind::Jigsaw(JigsawPiece::read(tag)?),
             "minecraft:iglu" => PieceKind::Igloo(Placed::read(tag)?),
+            "minecraft:nefos" => PieceKind::NetherFossil(Placed::read(tag)?),
             "minecraft:shipwreck" => PieceKind::Shipwreck {
                 placed: Placed::read(tag)?,
                 beached: flag("isBeached")?,
@@ -499,10 +502,10 @@ impl Start {
             .map(|piece| piece.bounds)
             .reduce(Bounds::joined)
             .expect("a start has pieces");
-        if matches!(
-            STRUCTURES[usize::from(self.structure)].kind,
-            Kind::Jigsaw(_) | Kind::Stronghold
-        ) {
+        if STRUCTURES[usize::from(self.structure)]
+            .kind
+            .adjusts_terrain()
+        {
             bounds.expanded(12)
         } else {
             bounds
@@ -522,16 +525,16 @@ impl Start {
                     }
                 }
             }
-            Kind::Stronghold => {
+            kind @ (Kind::Stronghold | Kind::NetherFossil { .. }) => {
+                let adjustment = if kind == Kind::Stronghold {
+                    patinamc_terrain::Adjustment::Bury
+                } else {
+                    patinamc_terrain::Adjustment::Thin
+                };
                 for piece in &self.pieces {
                     let bounds = piece.bounds;
                     if bounds.expanded(12).touches(&chunk) {
-                        density.add_piece(
-                            bounds.min,
-                            bounds.max,
-                            bounds.min[1],
-                            patinamc_terrain::Adjustment::Bury,
-                        );
+                        density.add_piece(bounds.min, bounds.max, bounds.min[1], adjustment);
                     }
                 }
             }

@@ -45,6 +45,10 @@ pub trait Terrain {
     fn min_y(&self) -> i32 {
         patinamc_features::value::OVERWORLD.min_y
     }
+    /// The highest block the terrain's generator fills.
+    fn top_y(&self) -> i32 {
+        patinamc_features::value::OVERWORLD.max_y
+    }
     /// The terrain's estimate of a whole column, from the bottom of the
     /// world up.
     fn column(&self, x: i32, z: i32) -> Box<[Estimate]>;
@@ -67,10 +71,11 @@ struct Cache {
     pieces: usize,
 }
 
-/// The overworld's structures for one world seed.
+/// One dimension's structures for one world seed.
 pub struct Structures {
     seed: i64,
-    /// For each of [`STRUCTURES`], the sorted biome ids it may start in.
+    /// For each of [`STRUCTURES`], the sorted biome ids it may start in:
+    /// none for a structure of another dimension.
     biomes: Vec<Vec<u16>>,
     /// Indices into [`SETS`] of the sets with something this crate builds.
     sets: Vec<u16>,
@@ -86,32 +91,54 @@ impl Structures {
     /// gets a start it can't build: vanilla would take the saved start as
     /// done and leave the structure out for good.
     pub fn overworld(seed: i64) -> Self {
-        Self::new(seed, false)
+        Self::new(seed, false, false)
     }
 
-    /// Every structure whose start is worked out, placed or not, for
-    /// checking starts against vanilla.
+    /// The Nether's structures, under the same rule.
+    pub fn nether(seed: i64) -> Self {
+        Self::new(seed, false, true)
+    }
+
+    /// Every overworld structure whose start is worked out, placed or not,
+    /// for checking starts against vanilla.
     pub fn with_unbuilt(seed: i64) -> Self {
-        Self::new(seed, true)
+        Self::new(seed, true, false)
     }
 
-    fn new(seed: i64, unbuilt: bool) -> Self {
-        let biomes = STRUCTURES
+    /// As [`Self::with_unbuilt`], for the Nether.
+    pub fn nether_with_unbuilt(seed: i64) -> Self {
+        Self::new(seed, true, true)
+    }
+
+    fn new(seed: i64, unbuilt: bool, nether: bool) -> Self {
+        let tag = |tag: &str| {
+            patinamc_data::tag("minecraft:worldgen/biome", tag)
+                .unwrap_or_else(|| panic!("no biome tag {tag}"))
+        };
+        let nether_biomes = tag("minecraft:is_nether");
+        // A structure belongs to the dimension its biomes are in. One of
+        // another dimension could never pass its biome check here, so it
+        // is left with no biomes and never worked out.
+        let biomes: Vec<Vec<u16>> = STRUCTURES
             .iter()
             .map(|structure| match (&structure.kind, &structure.biomes) {
                 (Kind::Unsupported, _) => Vec::new(),
-                (_, Biomes::Tag(tag)) => patinamc_data::tag("minecraft:worldgen/biome", tag)
-                    .unwrap_or_else(|| panic!("no biome tag {tag}"))
-                    .iter()
-                    .map(|&id| id as u16)
-                    .collect(),
+                (_, Biomes::Tag(name)) => {
+                    let biomes = tag(name);
+                    let of_nether = biomes.iter().any(|biome| nether_biomes.contains(biome));
+                    if of_nether == nether {
+                        biomes.iter().map(|&id| id as u16).collect()
+                    } else {
+                        Vec::new()
+                    }
+                }
                 (_, Biomes::List(_)) => panic!("{} lists its biomes", structure.id),
             })
             .collect();
         let enabled = |set: &Set| {
             set.structures.iter().any(|&(structure, _)| {
                 let kind = &STRUCTURES[usize::from(structure)].kind;
-                *kind != Kind::Unsupported && (unbuilt || kind.is_placed())
+                !biomes[usize::from(structure)].is_empty() && (unbuilt || kind.is_placed())
             })
         };
         let sets = (0..SETS.len())
@@ -127,7 +154,9 @@ impl Structures {
         let has_adapted = SETS.iter().filter(|set| enabled(set)).any(|set| {
             set.structures.iter().any(|&(structure, _)| {
                 let kind = STRUCTURES[usize::from(structure)].kind;
-                kind.is_placed() && adjusts_terrain(kind)
+                kind.is_placed()
+                    && kind.adjusts_terrain()
+                    && !biomes[usize::from(structure)].is_empty()
             })
         });
         Self {
@@ -324,6 +353,9 @@ impl Structures {
     /// Starts one structure in `chunk` if its biome and ground allow.
     fn begin(&self, terrain: &impl Terrain, structure: u16, chunk: (i32, i32)) -> Option<Start> {
         let definition = &STRUCTURES[usize::from(structure)];
+        if self.biomes[usize::from(structure)].is_empty() {
+            return None;
+        }
         let mut random = CarverRandom::default();
         random.chunk_seed(self.seed, chunk.0, chunk.1);
         let begun = pieces::begin(
@@ -385,7 +417,7 @@ impl Structures {
                 && !set
                     .structures
                     .iter()
-                    .any(|&(id, _)| adjusts_terrain(STRUCTURES[usize::from(id)].kind))
+                    .any(|&(id, _)| STRUCTURES[usize::from(id)].kind.adjusts_terrain())
             {
                 continue;
             }
@@ -440,10 +472,6 @@ impl Structures {
         }
         Some(density)
     }
-}
-
-fn adjusts_terrain(kind: Kind) -> bool {
-    matches!(kind, Kind::Jigsaw(_) | Kind::Stronghold)
 }
 
 /// Whether any structure of a set can leave the chunk it starts in.

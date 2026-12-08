@@ -51,16 +51,13 @@ impl StructureDensity {
         self.pieces.is_empty() && self.junctions.is_empty()
     }
 
-    pub(crate) fn add_column<const N: usize>(
-        &self,
-        x: i32,
-        z: i32,
-        bottom: i32,
-        densities: &mut [f32; N],
-    ) {
-        let mut blend = [0.0; N];
+    /// Adds to a column of densities running up from `bottom`, at most
+    /// the overworld's height of them.
+    pub(crate) fn add_column(&self, x: i32, z: i32, bottom: i32, densities: &mut [f32]) {
+        let mut blend = [0.0; crate::column::LEN];
+        let blend = &mut blend[..densities.len()];
         let mut add = |from: i32, to: i32, sample: &dyn Fn(i32) -> f32| {
-            let top = bottom + N as i32 - 1;
+            let top = bottom + densities.len() as i32 - 1;
             for y in from.max(bottom)..=to.min(top) {
                 blend[(y - bottom) as usize] += sample(y);
             }
@@ -104,7 +101,7 @@ impl StructureDensity {
             });
         }
         for (density, adjustment) in densities.iter_mut().zip(blend) {
-            *density += adjustment;
+            *density += *adjustment;
         }
     }
 }

@@ -15,6 +15,7 @@
 use serde_json::Value;
 
 use crate::{
+    Estimate, StructureDensity,
     biome::{zoom, zoom_seed},
     column,
     density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
@@ -152,6 +153,13 @@ impl Nether {
         self.biome_id(entry as u8)
     }
 
+    /// Whether two biomes are equally near a cell's climate. Vanilla then
+    /// keeps whichever its thread found last, so its answer depends on what
+    /// was generated before; [`Self::biome_at_quart`] always gives the same.
+    pub fn biome_tied(&self, qx: i32, qz: i32) -> bool {
+        self.biomes.nearest_alone(&self.climate(qx, qz), 0).1
+    }
+
     fn biome_id(&self, entry: u8) -> u16 {
         self.biome_ids[self.biomes.entry_biome(u16::from(entry))]
     }
@@ -177,10 +185,92 @@ impl Nether {
     }
 
     pub fn generate(&self, chunk_x: i32, chunk_z: i32) -> Chunk {
-        self.build(chunk_x, chunk_z, true)
+        self.build(chunk_x, chunk_z, true, None)
     }
 
-    fn build(&self, chunk_x: i32, chunk_z: i32, surface: bool) -> Chunk {
+    /// As [`Self::generate`], with the density nearby structures add
+    /// before the material rules run.
+    pub fn generate_with_density(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+        density: Option<&StructureDensity>,
+    ) -> Chunk {
+        self.build(chunk_x, chunk_z, true, density)
+    }
+
+    /// The generator's estimate of the column at `x`, `z` from the bottom
+    /// of the noise up, as structures see the ground before any chunk is
+    /// made: netherrack, the lava sea and air, without material rules or
+    /// carvers.
+    pub fn base_column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        let lattices = Lattices::spanning(
+            &self.graph,
+            &[self.final_density],
+            x >> 4,
+            z >> 4,
+            self.noise_min_y,
+            self.noise_height,
+        );
+        let memo = Memo::new(&self.graph);
+        let pass = column::Column {
+            graph: &self.graph,
+            lattices: &lattices,
+            memo: &memo,
+            x,
+            z,
+        };
+        let mut densities = vec![0.0; self.noise_height as usize];
+        pass.eval_from(
+            self.final_density,
+            self.noise_min_y,
+            &mut densities,
+            &mut column::Buffers::default(),
+        );
+        densities
+            .iter()
+            .zip(self.noise_min_y..)
+            .map(|(&density, y)| {
+                if density > 0.0 {
+                    Estimate::Solid
+                } else if y < self.sea_level {
+                    Estimate::Lava
+                } else {
+                    Estimate::Air
+                }
+            })
+            .collect()
+    }
+
+    /// One above the highest block of [`Self::base_column`] that is solid,
+    /// or with `fluid` that isn't air.
+    pub fn base_height(&self, x: i32, z: i32, fluid: bool) -> i32 {
+        self.base_column(x, z)
+            .iter()
+            .rposition(|&block| block == Estimate::Solid || fluid && block != Estimate::Air)
+            .map_or(self.noise_min_y, |index| {
+                self.noise_min_y + index as i32 + 1
+            })
+    }
+
+    /// The bottom of [`Self::base_column`].
+    pub fn noise_min_y(&self) -> i32 {
+        self.noise_min_y
+    }
+
+    /// The highest block the noise fills, which is the top of
+    /// [`Self::base_column`].
+    pub fn noise_max_y(&self) -> i32 {
+        self.noise_min_y + self.noise_height - 1
+    }
+
+    fn build(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+        surface: bool,
+        density: Option<&StructureDensity>,
+    ) -> Chunk {
         let cells = self.cells(chunk_x, chunk_z);
         let mut sections = vec![
             Section {
@@ -195,7 +285,7 @@ impl Nether {
             }
         }
         let memo = Memo::new(&self.graph);
-        self.fill(&mut sections, [chunk_x, chunk_z], &memo);
+        self.fill(&mut sections, [chunk_x, chunk_z], &memo, density);
         if surface {
             self.surface(&mut sections, [chunk_x, chunk_z], cells, &memo);
         }
@@ -204,7 +294,13 @@ impl Nether {
 
     /// Fills the chunk with netherrack where the density is positive, and
     /// with lava below the sea level elsewhere.
-    fn fill(&self, sections: &mut [Section], [chunk_x, chunk_z]: [i32; 2], memo: &Memo) {
+    fn fill(
+        &self,
+        sections: &mut [Section],
+        [chunk_x, chunk_z]: [i32; 2],
+        memo: &Memo,
+        structures: Option<&StructureDensity>,
+    ) {
         let lattices = Lattices::spanning(
             &self.graph,
             &[self.final_density],
@@ -233,6 +329,9 @@ impl Nether {
                 &mut densities,
                 &mut buffers,
             );
+            if let Some(structures) = structures {
+                structures.add_column(x, z, self.noise_min_y, &mut densities);
+            }
             for (y, &density) in (self.noise_min_y..).zip(&densities) {
                 if density > 0.0 {
                     blocks.set(y, self.default_block);
@@ -441,7 +540,7 @@ mod tests {
     fn biomes_match_vanilla() {
         let mut nether = generators();
         for reference in ReferenceChunk::nether() {
-            let chunk = nether(reference.seed).build(reference.x, reference.z, false);
+            let chunk = nether(reference.seed).build(reference.x, reference.z, false, None);
             let registry = patinamc_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
             for qy in 0..QUARTS_Y {
                 for (qx, qz) in (0..16).map(|i| (i & 3, i >> 2)) {
@@ -464,7 +563,7 @@ mod tests {
         let mut nether = generators();
         let mut total = 0;
         for reference in ReferenceChunk::nether() {
-            let chunk = nether(reference.seed).build(reference.x, reference.z, surface);
+            let chunk = nether(reference.seed).build(reference.x, reference.z, surface, None);
             let mut wrong = 0;
             let mut first = None;
             for y in MIN_Y..MIN_Y + HEIGHT {

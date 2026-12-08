@@ -46,7 +46,14 @@ public final class StructureProbe {
    static net.minecraft.server.packs.resources.ResourceManager resources;
    static NoiseBasedChunkGenerator generator;
    static StructureTemplateManager templates;
-   static final LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(-64, 384);
+   /** `PROBE_DIMENSION=the_nether` asks the Nether's generator and gives the fake level the Nether's heights. */
+   static final boolean NETHER = "the_nether".equals(System.getenv("PROBE_DIMENSION"));
+   static final int BOTTOM = NETHER ? 0 : -64;
+   /** One above the highest block. */
+   static final int TOP = NETHER ? 256 : 320;
+   static final int SEA = NETHER ? 32 : 63;
+   static ResourceKey<Level> dimension() { return NETHER ? Level.NETHER : Level.OVERWORLD; }
+   static final LevelHeightAccessor HEIGHT = LevelHeightAccessor.create(BOTTOM, TOP - BOTTOM);
 
    public static void main(final String[] args) throws Exception {
       SharedConstants.tryDetectVersion();
@@ -68,21 +75,36 @@ public final class StructureProbe {
       // Vaults load their trial key item when their first block entity is made.
       net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(access)
          .forEach(net.minecraft.core.component.DataComponentInitializers.PendingComponents::apply);
-      Holder<NoiseGeneratorSettings> settings = access.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+      Holder<NoiseGeneratorSettings> settings = access.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NETHER ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);
       MultiNoiseBiomeSource biomeSource = MultiNoiseBiomeSource.createFromPreset(
-         access.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD));
+         access.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(NETHER ? MultiNoiseBiomeSourceParameterLists.NETHER : MultiNoiseBiomeSourceParameterLists.OVERWORLD));
       generator = new NoiseBasedChunkGenerator(biomeSource, settings);
       var storage = net.minecraft.world.level.storage.LevelStorageSource.createDefault(java.nio.file.Path.of("probe-saves")).createAccess("empty");
       templates = new StructureTemplateManager(resources, storage, net.minecraft.util.datafix.DataFixers.getDataFixer(), access.lookupOrThrow(Registries.BLOCK));
       switch (args[0]) {
          case "order" -> order();
+         case "info" -> {
+            var flat = flat(new Fake("bedrock", "minecraft:plains", new StringBuilder()));
+            System.out.println("dimension " + dimension().identifier() + " " + generator.generatorSettings().unwrapKey());
+            System.out.println("generator " + generator.getMinY() + " " + generator.getGenDepth() + " " + generator.getSeaLevel());
+            System.out.println("flat " + flat.getMinY() + " " + flat.getGenDepth() + " " + flat.getSeaLevel());
+         }
          case "starts" -> starts(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]),
-            args.length > 6 ? List.of(args[6].split(",")) : List.of(), args.length > 7 && args[7].equals("pieces"));
+            args.length > 6 && !args[6].equals("all") ? List.of(args[6].split(",")) : List.of(), args.length > 7 && args[7].equals("pieces"));
          case "candidates" -> candidates(Long.parseLong(args[1]), args[2], Integer.parseInt(args[3]));
          case "rings" -> rings(args[1], java.util.Arrays.stream(args).skip(2).mapToLong(Long::parseLong).toArray());
          case "heights" -> heights(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
          case "columns" -> columns(Long.parseLong(args[1]), args);
          case "biomes" -> biomes(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]));
+         case "biomeat" -> {
+            RandomState random = RandomState.create(access.lookupOrThrow(Registries.NOISE), Long.parseLong(args[1]), generator.generatorSettings().value());
+            var resolver = generator.getBiomeSource().createUncachedResolver(random);
+            for (int i = 2; i < args.length; i++) {
+               String[] at = args[i].split(",");
+               int x = Integer.parseInt(at[0]), y = Integer.parseInt(at[1]), z = Integer.parseInt(at[2]);
+               System.out.println("biome " + args[1] + " " + x + " " + y + " " + z + " " + resolver.getNoiseBiome(x, y, z).getRegisteredName());
+            }
+         }
          case "rotations" -> rotations();
          case "density" -> density();
          case "shuffle" -> shuffle(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]));
@@ -194,7 +216,7 @@ public final class StructureProbe {
          for (int cx = x1; cx <= x2; cx++) {
             ChunkPos pos = new ChunkPos(cx, cz);
             ProtoChunk chunk = new ProtoChunk(pos, UpgradeData.EMPTY, HEIGHT, factory, null);
-            generator.createStructures(access, state, manager, chunk, templates, Level.OVERWORLD);
+            generator.createStructures(access, state, manager, chunk, templates, dimension());
             for (Map.Entry<Structure, StructureStart> entry : chunk.getAllStarts().entrySet()) {
                String id = registry.getKey(entry.getKey()).toString();
                if (!only.isEmpty() && only.stream().noneMatch(id::contains)) continue;
@@ -240,7 +262,7 @@ public final class StructureProbe {
          StringBuilder sb = new StringBuilder("column " + seed + " " + x + " " + z + " ");
          String last = null;
          int run = 0;
-         for (int y = -64; y < 320; y++) {
+         for (int y = BOTTOM; y < TOP; y++) {
             String name = describe(column.getBlock(y));
             if (name.equals(last)) { run++; continue; }
             if (last != null) sb.append(last).append('*').append(run).append(',');
@@ -323,16 +345,20 @@ public final class StructureProbe {
          .withBiomeAndLayers(layers, java.util.Optional.empty(), fake.biome);
       // The estimate a start asks for follows the boxes of other columns too.
       return new net.minecraft.world.level.levelgen.FlatLevelSource(settings) {
+         // What the Nether's own generator answers, so a start measures the same world.
+         @Override public int getMinY() { return NETHER ? 0 : super.getMinY(); }
+         @Override public int getGenDepth() { return NETHER ? 128 : super.getGenDepth(); }
+         @Override public int getSeaLevel() { return NETHER ? 32 : super.getSeaLevel(); }
          @Override public int getBaseHeight(int x, int z, net.minecraft.world.level.levelgen.Heightmap.Types type, LevelHeightAccessor height, RandomState state) {
-            for (int y = 319; y >= -64; y--) {
+            for (int y = TOP - 1; y >= BOTTOM; y--) {
                if (type.isOpaque().test(fake.layer(x, y, z))) return y + 1;
             }
-            return -64;
+            return BOTTOM;
          }
          @Override public net.minecraft.world.level.NoiseColumn getBaseColumn(int x, int z, LevelHeightAccessor height, RandomState state) {
-            var column = new net.minecraft.world.level.block.state.BlockState[384];
-            for (int i = 0; i < column.length; i++) column[i] = fake.layer(x, i - 64, z);
-            return new net.minecraft.world.level.NoiseColumn(-64, column);
+            var column = new net.minecraft.world.level.block.state.BlockState[TOP - BOTTOM];
+            for (int i = 0; i < column.length; i++) column[i] = fake.layer(x, i + BOTTOM, z);
+            return new net.minecraft.world.level.NoiseColumn(BOTTOM, column);
          }
       };
    }
@@ -353,6 +379,7 @@ public final class StructureProbe {
       String brightness = System.getenv().getOrDefault("PROBE_BRIGHTNESS", "0");
       System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain + " | " + biomeName +
          (difficulty.equals("normal") && brightness.equals("0") ? "" : " | " + difficulty + " | " + brightness));
+      if (NETHER) System.out.println("dimension the_nether");
       fake.seed = seed;
       worldSeed = seed;
       fake.quiet = !System.getenv().containsKey("PROBE_TRACE");
@@ -362,7 +389,7 @@ public final class StructureProbe {
       var holder = registry.getOrThrow(ResourceKey.create(Registries.STRUCTURE, Identifier.parse(name)));
       Structure structure = holder.value();
       ChunkPos origin = new ChunkPos(cx, cz);
-      StructureStart start = structure.generate(holder, Level.OVERWORLD, access, flat, flat.getBiomeSource(), randomState.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED), randomState, templates, seed, origin, 0, HEIGHT, biome -> true);
+      StructureStart start = structure.generate(holder, dimension(), access, flat, flat.getBiomeSource(), randomState.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED), randomState, templates, seed, origin, 0, HEIGHT, biome -> true);
       var context = new StructurePieceSerializationContext(resources, access, templates);
       if (!start.isValid()) {
          System.out.println("start none");
@@ -420,7 +447,7 @@ public final class StructureProbe {
                inner.setFeatureSeed(decoration, index, structure.step().ordinal());
                RandomSource random = fake.quiet ? inner : new Recording(inner, log, "");
                BoundingBox box = System.getenv().containsKey("PROBE_WHOLE") ? BoundingBox.infinite()
-                  : new BoundingBox(target.getMinBlockX(), -64, target.getMinBlockZ(), target.getMaxBlockX(), 319, target.getMaxBlockZ());
+                  : new BoundingBox(target.getMinBlockX(), BOTTOM, target.getMinBlockZ(), target.getMaxBlockX(), TOP - 1, target.getMaxBlockZ());
                if (piece == null) start.placeInChunk(level, manager, flat, random, box, target);
                else piece.postProcess(level, manager, flat, random, box, target, start.getPieces().getFirst().getBoundingBox().getCenter());
             }
@@ -646,7 +673,7 @@ public final class StructureProbe {
          for (Box box : boxes) {
             if (x >= box.x1 && x <= box.x2 && z >= box.z1 && z <= box.z2) column = box.layers;
          }
-         int i = y + 64;
+         int i = y - BOTTOM;
          return i >= 0 && i < column.size() ? column.get(i) : net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
       }
 
@@ -655,7 +682,7 @@ public final class StructureProbe {
          return chunks.computeIfAbsent(new ChunkPos(x, z), pos -> {
             var chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos, net.minecraft.world.level.chunk.UpgradeData.EMPTY, HEIGHT, factory(biome), null);
             chunk.fillBiomesFromNoise((qx, qy, qz) -> biomeAt(qx >> 2, qz >> 2));
-            for (int y = -64; y < 320; y++) {
+            for (int y = BOTTOM; y < TOP; y++) {
                var section = chunk.getSection(chunk.getSectionIndex(y));
                for (int i = 0; i < 256; i++) {
                   var state = layer(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
@@ -692,10 +719,10 @@ public final class StructureProbe {
       int height(final net.minecraft.world.level.levelgen.Heightmap.Types type, final int x, final int z) {
          boolean frozen = type == net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG
             || type == net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG;
-         for (int y = 319; y >= -64; y--) {
+         for (int y = TOP - 1; y >= BOTTOM; y--) {
             if (type.isOpaque().test(frozen ? layer(x, y, z) : get(new net.minecraft.core.BlockPos(x, y, z)))) return y + 1;
          }
-         return -64;
+         return BOTTOM;
       }
 
       void line(final String text) {
@@ -746,7 +773,7 @@ public final class StructureProbe {
                return true;
             }
             case "getHeight": {
-               if (args == null || args.length == 0) return 384;
+               if (args == null || args.length == 0) return TOP - BOTTOM;
                net.minecraft.world.level.levelgen.Heightmap.Types type = (net.minecraft.world.level.levelgen.Heightmap.Types)args[0];
                if (args[1] instanceof net.minecraft.core.BlockPos pos) {
                   int h = height(type, pos.getX(), pos.getZ());
@@ -764,8 +791,8 @@ public final class StructureProbe {
                line("height " + type + " " + pos.getX() + " " + pos.getZ() + " " + h);
                return new net.minecraft.core.BlockPos(pos.getX(), h, pos.getZ());
             }
-            case "getMinY": return -64;
-            case "getSeaLevel": return 63;
+            case "getMinY": return BOTTOM;
+            case "getSeaLevel": return SEA;
             case "getBrightness":
             case "getRawBrightness": return brightness;
             case "getSeed": line("seed"); return seed;
@@ -850,7 +877,7 @@ public final class StructureProbe {
    static long worldSeed;
 
    static net.minecraft.server.level.ServerLevel serverLevel() throws Exception {
-      if (serverLevel == null) serverLevel = server(worldSeed).overworld();
+      if (serverLevel == null) serverLevel = server(worldSeed).getLevel(dimension());
       return serverLevel;
    }
 
@@ -955,7 +982,7 @@ public final class StructureProbe {
                }
             }
          }
-         for (int y = -64; y < 320; y++) for (int i = 0; i < 256; i++) {
+         for (int y = BOTTOM; y < TOP; y++) for (int i = 0; i < 256; i++) {
             var at = new net.minecraft.core.BlockPos(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
             var state = c.getBlockState(at);
             if (state != fake.layer(at.getX(), y, at.getZ())) log.append("final ").append(at.getX()).append(' ').append(y).append(' ').append(at.getZ()).append(' ').append(describe(state)).append('\n');

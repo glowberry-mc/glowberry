@@ -124,7 +124,6 @@ impl Game {
         // however far through they had walked.
         let [across, up, _] = gate.standing(player.position, body.max[1] - body.min[1]);
         let standing = [across, up, 0.0];
-        tracing::debug!(player = %player.name, to = to.id(), ?exit, "entering a portal");
         self.travels.push(Travel {
             conn,
             to,

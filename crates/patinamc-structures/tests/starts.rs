@@ -3,9 +3,9 @@
 //! pieces as `tools/structure-probe starts` dumped.
 //!
 //! Skips unless `PATINAMC_STRUCTURE_PROBE` points at a directory holding
-//! `starts/<seed>.txt`. Each begins with a line `area <x1> <z1> <x2> <z2>
-//! [structures]`: the chunks it covers and, if not all, the structures it
-//! was asked for.
+//! `starts/<seed>.txt`, or `starts/nether_<seed>.txt` for the Nether. Each
+//! begins with a line `area <x1> <z1> <x2> <z2> [structures]`: the chunks
+//! it covers and, if not all, the structures it was asked for.
 
 use std::collections::BTreeMap;
 
@@ -40,6 +40,51 @@ impl Terrain for Estimated<'_> {
     fn is_cold(&self, biome: u16, block: [i32; 3]) -> bool {
         self.0.is_cold(biome, block)
     }
+}
+
+/// The Nether's ground: the same everywhere up a column of biomes.
+struct EstimatedNether<'a>(&'a patinamc_terrain::Nether);
+
+impl Terrain for EstimatedNether<'_> {
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+        self.0
+            .base_height(x, z, heightmap == Heightmap::WorldSurfaceWg)
+    }
+    fn biome(&self, [x, _, z]: [i32; 3]) -> u16 {
+        self.0.biome_at_quart(x, z)
+    }
+    fn sea_level(&self) -> i32 {
+        self.0.sea_level()
+    }
+    fn min_y(&self) -> i32 {
+        self.0.noise_min_y()
+    }
+    fn top_y(&self) -> i32 {
+        self.0.noise_max_y()
+    }
+    fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        self.0.base_column(x, z)
+    }
+    fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
+        false
+    }
+}
+
+/// Every start of `structures` in a box of chunks, by structure id and chunk.
+fn found(
+    structures: &Structures,
+    terrain: &impl Terrain,
+    [x1, z1, x2, z2]: [i32; 4],
+) -> BTreeMap<(String, i32, i32), std::sync::Arc<Start>> {
+    let mut ours = BTreeMap::new();
+    for z in z1..=z2 {
+        for x in x1..=x2 {
+            for start in structures.starts_in(terrain, (x, z)) {
+                ours.insert((start.id().to_owned(), x, z), start);
+            }
+        }
+    }
+    ours
 }
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -90,7 +135,9 @@ fn starts_match_vanilla() {
     let mut report = Vec::new();
     let mut checked = 0;
     for path in files {
-        let seed: i64 = path.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+        let stem = path.file_stem().unwrap().to_str().unwrap();
+        let nether = stem.strip_prefix("nether_");
+        let seed: i64 = nether.unwrap_or(stem).parse().unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let area: Vec<&str> = text
             .lines()
@@ -99,26 +146,37 @@ fn starts_match_vanilla() {
             .expect("an area line")
             .split(' ')
             .collect();
-        let [x1, z1, x2, z2]: [i32; 4] = std::array::from_fn(|i| area[i].parse().unwrap());
+        let corners: [i32; 4] = std::array::from_fn(|i| area[i].parse().unwrap());
         let asked: Vec<&str> = area
             .get(4)
             .map_or(Vec::new(), |list| list.split(',').collect());
         let vanilla = dumped(&text);
-        let generator = Generator::new(seed);
-        let terrain = Estimated(&generator);
         let wanted = |id: &str| {
             only.as_deref().is_none_or(|only| id.contains(only))
                 && (asked.is_empty() || asked.iter().any(|asked| id.contains(asked)))
         };
-        let structures = Structures::with_unbuilt(seed).keeping(wanted);
-        let mut ours: BTreeMap<(String, i32, i32), std::sync::Arc<Start>> = BTreeMap::new();
-        for z in z1..=z2 {
-            for x in x1..=x2 {
-                for start in structures.starts_in(&terrain, (x, z)) {
-                    ours.insert((start.id().to_owned(), x, z), start);
-                }
-            }
-        }
+        // Where two biomes are equally near, vanilla's answer hangs on
+        // what its thread looked up last. A start that turns on such a
+        // cell is left out of the count.
+        let mut tied: Box<dyn Fn(&Compound) -> bool> = Box::new(|_| false);
+        let ours = if nether.is_some() {
+            let generator = std::rc::Rc::new(patinamc_terrain::Nether::new(seed));
+            let structures = Structures::nether_with_unbuilt(seed).keeping(wanted);
+            let ours = found(&structures, &EstimatedNether(&generator), corners);
+            tied = Box::new(move |start| {
+                let first = start
+                    .list("Children")
+                    .and_then(|pieces| pieces[0].as_compound());
+                first
+                    .and_then(|piece| Some((piece.int("TPX")?, piece.int("TPZ")?)))
+                    .is_some_and(|(x, z)| generator.biome_tied(x >> 2, z >> 2))
+            });
+            ours
+        } else {
+            let generator = Generator::new(seed);
+            let structures = Structures::with_unbuilt(seed).keeping(wanted);
+            found(&structures, &Estimated(&generator), corners)
+        };
         for definition in STRUCTURES {
             if definition.kind == Kind::Unsupported || !wanted(definition.id) {
                 continue;
@@ -127,6 +185,7 @@ fn starts_match_vanilla() {
             let mut matched = 0;
             for (key, tag) in vanilla.iter().filter(|(key, _)| key.0 == definition.id) {
                 match ours.get(key) {
+                    None if tied(tag) => eprintln!("{stem} {key:?}: a tie between biomes"),
                     None => missing.push((key.1, key.2)),
                     Some(start) if start.nbt() != *tag => differ.push((key.1, key.2)),
                     Some(start) => {
@@ -136,15 +195,20 @@ fn starts_match_vanilla() {
                     }
                 }
             }
-            for key in ours.keys().filter(|key| key.0 == definition.id) {
-                if !vanilla.contains_key(key) {
+            for (key, start) in ours.iter().filter(|(key, _)| key.0 == definition.id) {
+                if vanilla.contains_key(key) {
+                    continue;
+                }
+                if tied(&start.nbt()) {
+                    eprintln!("{stem} {key:?}: a tie between biomes");
+                } else {
                     extra.push((key.1, key.2));
                 }
             }
             checked += matched;
             if !(missing.is_empty() && extra.is_empty() && differ.is_empty()) {
                 report.push(format!(
-                    "seed {seed} {}: {matched} match, {} missing {:?}, {} extra {:?}, {} differ {:?}",
+                    "{stem} {}: {matched} match, {} missing {:?}, {} extra {:?}, {} differ {:?}",
                     definition.id,
                     missing.len(),
                     &missing[..missing.len().min(8)],

@@ -185,9 +185,6 @@ impl Options {
             )
             .into());
         }
-        if options.structures && options.square.dimension != Dimension::Overworld {
-            return Err("--structures only compares the overworld so far".into());
-        }
         let pixels = (2 * options.square.radius as usize + 1).pow(2) * 256;
         if pixels * (1 + options.slices.len()) * 9 > 256 * 1024 * 1024 {
             return Err(

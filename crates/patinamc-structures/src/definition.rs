@@ -47,6 +47,12 @@ pub enum Kind {
     },
     Monument,
     Mansion,
+    NetherFossil {
+        /// The lowest height a start draws.
+        lowest: i32,
+        /// How far below the top of the terrain the highest is.
+        below_top: i32,
+    },
     Unsupported,
 }
 
@@ -100,6 +106,15 @@ impl PortalGround {
 }
 
 impl Kind {
+    /// Whether the terrain is shaped round the structure's pieces before
+    /// it is carved, which also widens the structure's box.
+    pub fn adjusts_terrain(&self) -> bool {
+        matches!(
+            self,
+            Kind::Jigsaw(_) | Kind::Stronghold | Kind::NetherFossil { .. }
+        )
+    }
+
     /// Whether the structure's pieces are placed, not only its start
     /// worked out.
     pub fn is_placed(&self) -> bool {
@@ -118,6 +133,7 @@ impl Kind {
                 | Kind::Mineshaft { .. }
                 | Kind::Monument
                 | Kind::Mansion
+                | Kind::NetherFossil { .. }
         )
     }
 }

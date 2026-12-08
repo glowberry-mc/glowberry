@@ -151,8 +151,10 @@ const TEMPLATES: &str = "data/minecraft/structure/";
 const TEMPLATE_FOLDERS: &[&str] = &[
     "abandoned_camp",
     "ancient_city",
+    "bastion",
     "fossil",
     "igloo",
+    "nether_fossils",
     "pillager_outpost",
     "ruined_portal",
     "shipwreck",

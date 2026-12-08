@@ -337,6 +337,86 @@ impl patinamc_structures::Terrain for Estimated<'_> {
     }
 }
 
+/// The Nether's ground as structure starts ask about it. Its biomes are
+/// the same all the way up a column.
+struct EstimatedNether<'a>(&'a patinamc_terrain::Nether);
+
+impl patinamc_structures::Terrain for EstimatedNether<'_> {
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+        self.0
+            .base_height(x, z, heightmap == Heightmap::WorldSurfaceWg)
+    }
+
+    fn biome(&self, [x, _, z]: [i32; 3]) -> u16 {
+        self.0.biome_at_quart(x, z)
+    }
+
+    fn sea_level(&self) -> i32 {
+        self.0.sea_level()
+    }
+
+    fn min_y(&self) -> i32 {
+        self.0.noise_min_y()
+    }
+
+    fn top_y(&self) -> i32 {
+        self.0.noise_max_y()
+    }
+
+    fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        self.0.base_column(x, z)
+    }
+
+    fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
+        false
+    }
+}
+
+/// Gives a chunk with new terrain the structures that begin in it, unless
+/// it was saved with structures of its own already.
+fn begin_structures(
+    structures: Option<&Structures>,
+    terrain: &impl patinamc_structures::Terrain,
+    pos: ChunkPos,
+    chunk: &mut Chunk,
+) {
+    let Some(structures) = structures else {
+        return;
+    };
+    if storage::has_structures(chunk) {
+        return;
+    }
+    for start in structures.starts_in(terrain, (pos.x, pos.z)) {
+        storage::set_structure_start(chunk, start.id(), start.nbt());
+    }
+}
+
+/// Decorates the middle chunk of `level`: each step places the part of
+/// every structure that reaches the chunk, then the step's features.
+fn decorate(
+    features: &Features,
+    structures: Option<&Structures>,
+    terrain: &impl patinamc_structures::Terrain,
+    mut level: Region<'_>,
+) -> Decoration {
+    let at = (level.centre.x, level.centre.z);
+    let touching = structures.map_or(Vec::new(), |structures| structures.touching(terrain, at));
+    level.reference(&touching);
+    let clip = Bounds::of_chunk(at);
+    features.decorate_with(at, &mut level, |step, level, decoration| {
+        for start in touching.iter().filter(|start| start.step() == step) {
+            let mut random = FeatureRandom::default();
+            random.feature_seed(decoration, start.order(), step);
+            level.place(start, &mut random, &clip);
+        }
+    });
+    Decoration {
+        written: level.written,
+        room_starts: level.room_starts,
+        cave_spawners: level.cave_spawners,
+    }
+}
+
 impl Overworld {
     pub fn new(seed: i64) -> Self {
         Self {
@@ -364,15 +444,8 @@ impl Overworld {
     /// Gives a chunk with new terrain the structures that begin in it,
     /// unless it was saved with structures of its own already.
     pub fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
-        let Some(structures) = &self.structures else {
-            return;
-        };
-        if storage::has_structures(chunk) {
-            return;
-        }
-        for start in structures.starts_in(&Estimated(&self.generator), (pos.x, pos.z)) {
-            storage::set_structure_start(chunk, start.id(), start.nbt());
-        }
+        let terrain = Estimated(&self.generator);
+        begin_structures(self.structures.as_ref(), &terrain, pos, chunk);
     }
 
     /// The chunk at `pos` with its terrain carved, ready to decorate.
@@ -410,7 +483,7 @@ impl Overworld {
         region: &mut [Option<Box<Chunk>>; 9],
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Decoration {
-        let mut level = Region {
+        let level = Region {
             centre,
             chunks: region,
             written: [false; 9],
@@ -425,25 +498,8 @@ impl Overworld {
             random: self.level_randoms.of_chunk((centre.x, centre.z)),
             peaceful: self.peaceful.load(atomic::Ordering::Relaxed),
         };
-        let at = (centre.x, centre.z);
-        let touching = self.structures.as_ref().map_or(Vec::new(), |structures| {
-            structures.touching(&Estimated(&self.generator), at)
-        });
-        level.reference(&touching);
-        let clip = Bounds::of_chunk(at);
-        self.features
-            .decorate_with(at, &mut level, |step, level, decoration| {
-                for start in touching.iter().filter(|start| start.step() == step) {
-                    let mut random = FeatureRandom::default();
-                    random.feature_seed(decoration, start.order(), step);
-                    level.place(start, &mut random, &clip);
-                }
-            });
-        Decoration {
-            written: level.written,
-            room_starts: level.room_starts,
-            cave_spawners: level.cave_spawners,
-        }
+        let terrain = Estimated(&self.generator);
+        decorate(&self.features, self.structures.as_ref(), &terrain, level)
     }
 }
 
@@ -491,13 +547,15 @@ impl Staged for Overworld {
     }
 }
 
-/// Vanilla's Nether for one seed: terrain, carvers and features.
+/// Vanilla's Nether for one seed: terrain, carvers, structures and
+/// features.
 pub struct Nether {
     pub generator: patinamc_terrain::Nether,
     carvers: Carvers,
     features: Features,
     seed: i64,
-    structures: bool,
+    /// `None` in a world made without structures.
+    structures: Option<Structures>,
     peaceful: AtomicBool,
 }
 
@@ -514,7 +572,7 @@ impl Nether {
             carvers: Carvers::nether(),
             features: Features::nether(seed),
             seed,
-            structures: true,
+            structures: Some(Structures::nether(seed)),
             peaceful: AtomicBool::new(false),
         }
     }
@@ -522,14 +580,19 @@ impl Nether {
     /// Turns structures on or off, as the world's `generate_structures`
     /// setting does.
     pub fn with_structures(mut self, on: bool) -> Self {
-        self.structures = on;
+        self.structures = on.then(|| Structures::nether(self.seed));
         self
     }
 }
 
 impl Staged for Nether {
     fn terrain(&self, _: &mut Scratch, pos: ChunkPos) -> Chunk {
-        let mut generated = self.generator.generate(pos.x, pos.z);
+        let density = self.structures.as_ref().and_then(|structures| {
+            structures.density(&EstimatedNether(&self.generator), (pos.x, pos.z))
+        });
+        let mut generated = self
+            .generator
+            .generate_with_density(pos.x, pos.z, density.as_ref());
         let terrain = &mut NetherCarved {
             chunk: &mut generated,
             sea_level: self.generator.sea_level(),
@@ -541,8 +604,9 @@ impl Staged for Nether {
         chunk
     }
 
-    fn begin_structures(&self, _: ChunkPos, _: &mut Chunk) {
-        let _ = self.structures;
+    fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
+        let terrain = EstimatedNether(&self.generator);
+        begin_structures(self.structures.as_ref(), &terrain, pos, chunk);
     }
 
     fn decorate(
@@ -551,7 +615,7 @@ impl Staged for Nether {
         region: &mut [Option<Box<Chunk>>; 9],
         read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
     ) -> Decoration {
-        let mut level = Region {
+        let level = Region {
             centre,
             chunks: region,
             written: [false; 9],
@@ -566,12 +630,8 @@ impl Staged for Nether {
             random: LevelRandoms::new(self.seed).of_chunk((centre.x, centre.z)),
             peaceful: self.peaceful.load(atomic::Ordering::Relaxed),
         };
-        self.features.decorate((centre.x, centre.z), &mut level);
-        Decoration {
-            written: level.written,
-            room_starts: level.room_starts,
-            cave_spawners: level.cave_spawners,
-        }
+        let terrain = EstimatedNether(&self.generator);
+        decorate(&self.features, self.structures.as_ref(), &terrain, level)
     }
 
     fn set_peaceful(&self, peaceful: bool) {

@@ -21,6 +21,7 @@ pub mod jigsaw;
 mod mansion;
 pub mod mineshaft;
 pub mod monument;
+pub mod nether_fossil;
 pub(crate) use mansion::foundation as mansion_foundation;
 pub mod ocean_ruin;
 pub mod pyramid;
@@ -99,6 +100,9 @@ pub fn place(piece: &mut Piece, world: &mut impl World, random: &mut FeatureRand
         PieceKind::Monument(facing) => monument::place(world, random, clip, piece.bounds, *facing),
         PieceKind::Mansion { placed, mirror } => {
             mansion::place(world, random, clip, placed, *mirror)
+        }
+        PieceKind::NetherFossil(placed) => {
+            nether_fossil::place(world, random, placed, &piece.bounds, clip)
         }
     }
 }
@@ -211,6 +215,9 @@ pub fn begin(
         Kind::Mineshaft { mesa } => mineshaft::begin(terrain, random, corner, mesa),
         Kind::Monument => monument::begin(terrain, random, corner)?,
         Kind::Mansion => mansion::begin(terrain, random, corner)?,
+        Kind::NetherFossil { lowest, below_top } => {
+            nether_fossil::begin(terrain, random, corner, lowest, below_top)?
+        }
         Kind::Unsupported => return None,
     };
     allows(begun.reference).then_some(begun)

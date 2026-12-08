@@ -33,10 +33,37 @@ use patinamc_structures::{
 };
 use patinamc_terrain::{Estimate, random::Xoroshiro};
 
+/// The heights of the probe's fake level and of the generator behind it.
+#[derive(Clone, Copy)]
+struct Heights {
+    bottom: i32,
+    /// One above the highest block.
+    top: i32,
+    sea_level: i32,
+    /// The highest block the generator fills.
+    generated: i32,
+}
+
+const OVERWORLD: Heights = Heights {
+    bottom: -64,
+    top: 320,
+    sea_level: 63,
+    generated: 319,
+};
+
+/// What the probe has under `PROBE_DIMENSION=the_nether`.
+const NETHER: Heights = Heights {
+    bottom: 0,
+    top: 256,
+    sea_level: 32,
+    generated: 127,
+};
+
 /// The probe's fake level: layers of blocks from the bottom of the world,
 /// the same in every column but for boxes of columns with layers of their
 /// own, `layers / x1..x2 z1..z2 : layers`.
 struct Layered {
+    heights: Heights,
     layers: Vec<BlockState>,
     boxes: Vec<([i32; 4], Vec<BlockState>)>,
     changed: HashMap<[i32; 3], BlockState>,
@@ -94,6 +121,7 @@ impl Layered {
             .collect();
         let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
         Self {
+            heights: OVERWORLD,
             layers: base,
             boxes,
             changed: HashMap::new(),
@@ -117,7 +145,7 @@ impl Layered {
             .iter()
             .rfind(|([x1, x2, z1, z2], _)| (*x1..=*x2).contains(&x) && (*z1..=*z2).contains(&z))
             .map_or(&self.layers, |(_, layers)| layers);
-        usize::try_from(y + 64)
+        usize::try_from(y - self.heights.bottom)
             .ok()
             .and_then(|i| column.get(i).copied())
             .unwrap_or(block::AIR)
@@ -132,7 +160,7 @@ impl Layered {
     }
 
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
-        if (-64..320).contains(&y) {
+        if (self.heights.bottom..self.heights.top).contains(&y) {
             let section = [x >> 4, y >> 4, z >> 4];
             let old = self.block(x, y, z);
             let old_air = old.data().is_air();
@@ -202,7 +230,7 @@ impl Layered {
             heightmap,
             Heightmap::WorldSurfaceWg | Heightmap::OceanFloorWg
         );
-        (-64..320)
+        (self.heights.bottom..self.heights.top)
             .rev()
             .find(|&y| {
                 counts(if frozen {
@@ -211,7 +239,7 @@ impl Layered {
                     self.block(x, y, z)
                 })
             })
-            .map_or(-64, |y| y + 1)
+            .map_or(self.heights.bottom, |y| y + 1)
     }
 
     fn light_level(&self, _: [i32; 3]) -> u8 {
@@ -227,7 +255,7 @@ impl Layered {
     }
 
     fn sea_level(&self) -> i32 {
-        63
+        self.heights.sea_level
     }
 
     fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
@@ -269,11 +297,19 @@ impl Terrain for Layered {
     }
 
     fn min_y(&self) -> i32 {
-        if self.flat_depth { 0 } else { -64 }
+        if self.flat_depth {
+            0
+        } else {
+            self.heights.bottom
+        }
+    }
+
+    fn top_y(&self) -> i32 {
+        self.heights.generated
     }
 
     fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
-        (-64..320)
+        (self.heights.bottom..self.heights.top)
             .map(|y| {
                 let state = self.layer([x, y, z]);
                 if state.data().is_air() {
@@ -438,7 +474,12 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         .filter(|entry| entry.step == step)
         .count();
 
+    let mut lines = lines.peekable();
     let mut world = Layered::new(terrain, biome, seed);
+    // A dump of the Nether says so on its second line.
+    if lines.next_if_eq(&"dimension the_nether").is_some() {
+        world.heights = NETHER;
+    }
     world.peaceful = parts.next() == Some("peaceful");
     world.brightness = parts.next().map_or(0, |value| value.parse().unwrap());
     // The probe's flat generator supplies the depth of built underground structures.
@@ -469,6 +510,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                         | Kind::Mineshaft { .. }
                         | Kind::Monument
                         | Kind::Mansion
+                        | Kind::NetherFossil { .. }
                 ) {
                     let mut random = CarverRandom::default();
                     random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);

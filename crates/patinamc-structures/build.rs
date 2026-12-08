@@ -30,10 +30,11 @@ enum Baked {
 
 /// The template folders this crate knows. Fossils belong to
 /// `patinamc-features`.
-const TEMPLATE_DIRS: [(&str, Baked); 11] = [
+const TEMPLATE_DIRS: [(&str, Baked); 12] = [
     ("abandoned_camp", Baked::Solid),
     ("ancient_city", Baked::Whole),
     ("igloo", Baked::Whole),
+    ("nether_fossils", Baked::Solid),
     ("pillager_outpost", Baked::Solid),
     ("ruined_portal", Baked::Whole),
     ("shipwreck", Baked::Whole),
@@ -188,6 +189,15 @@ fn kind(id: &str, json: &Value) -> String {
         "minecraft:stronghold" => "Kind::Stronghold".into(),
         "minecraft:ocean_monument" => "Kind::Monument".into(),
         "minecraft:woodland_mansion" => "Kind::Mansion".into(),
+        "minecraft:nether_fossil" => {
+            let height = &json["height"];
+            assert_eq!(height["type"], "minecraft:uniform");
+            assert_eq!(json["terrain_adaptation"], "beard_thin");
+            format!(
+                "Kind::NetherFossil {{ lowest: {}, below_top: {} }}",
+                height["min_inclusive"]["absolute"], height["max_inclusive"]["below_top"]
+            )
+        }
         "minecraft:mineshaft" => format!(
             "Kind::Mineshaft {{ mesa: {} }}",
             json["mineshaft_type"] == "mesa"

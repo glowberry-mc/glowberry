@@ -11,7 +11,7 @@ use patinamc_nbt::{Compound, Tag};
 use serde::Serialize;
 
 use super::{
-    Dimension, MAX_Y, MIN_Y, Square,
+    Square,
     compare::{Match, unpack_value},
     generate::{check_interrupt, is_full, read_chunk, regions},
 };
@@ -200,10 +200,11 @@ fn entities(
 }
 
 pub fn worlds(left: &Path, right: &Path, square: Square) -> Result<Report> {
-    let mut chunks = [left, right].map(|run| regions(run, Dimension::Overworld));
+    let mut chunks = [left, right].map(|run| regions(run, square.dimension));
+    let heights = square.dimension.heights();
     let mut entity_chunks = [left, right].map(|run| {
         RegionStorage::new(
-            Dimension::Overworld.folder(run).join("entities"),
+            square.dimension.folder(run).join("entities"),
             Compression::default(),
             16,
         )
@@ -289,7 +290,7 @@ pub fn worlds(left: &Path, right: &Path, square: Square) -> Result<Report> {
             // Boxes overlap, so each block is looked at once.
             let mut seen = BTreeSet::new();
             for bb in &boxes {
-                for y in bb[1].max(MIN_Y)..=bb[4].min(MAX_Y) {
+                for y in bb[1].max(*heights.start())..=bb[4].min(*heights.end()) {
                     for z in bb[2].max(cz * 16)..=bb[5].min(cz * 16 + 15) {
                         for x in bb[0].max(cx * 16)..=bb[3].min(cx * 16 + 15) {
                             if !seen.insert([x, y, z]) {
