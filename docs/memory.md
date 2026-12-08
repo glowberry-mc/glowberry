@@ -440,6 +440,50 @@ Unloading happens at the end of the tick in which the last reason to stay loaded
 
 **Cold tier (deferred).** Chunks loaded only for viewing never tick. They could be held as one LZ4 blob and thawed on first access. With VD 10 and simulation 8 only 80 of 441 chunks per player qualify, so this waits until the simple layout has been measured. At VD 24 it would cover most loaded chunks and should be revisited.
 
+### Dimensions
+
+Each open dimension is one `World` with its own chunk map, chunk IO thread
+and worldgen threads. Game time, weather, game rules and difficulty live in
+one boxed `LevelState` that moves to whichever dimension the game thread is
+working in. Only the overworld is always open. The Nether opens when a
+player or a command first needs it and closes 600 ticks after its last
+player and chunk have gone, taking its threads, generator and entity pools
+with it.
+
+- A Nether chunk has 16 sections against the overworld's 24.
+- The portal list holds 12 bytes per portal block, grouped by chunk. A
+  dimension with no portals has an empty map and writes no file.
+- A player carries two more `u32`s, the time spent in a portal and the
+  cooldown. A `Travel` exists only while a player waits for the far side.
+
+`cargo xtask ram --patinamc-only --bots 1` on a flat world, with nobody in
+the Nether, gave these medians of three before and after the Nether was
+added.
+
+| | RSS (MiB) | Settled RSS (MiB) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: |
+| Before (`8426e06`) | 16.6 | 16.5 | 17.1 |
+| After | 17.4 | 17.3 | 17.7 |
+
+The heap didn't grow: anonymous memory read 2,284 kB before and 2,272 kB
+after at idle, and 6,116 kB against 5,912 kB with the bot's 385 chunks.
+The extra 0.8 MiB is file-backed pages of a larger binary, whose code grew
+by 134 KiB and whose static data grew by 170 KiB.
+
+One bot on a normal world with seed 1, structures off and 257 loaded
+chunks:
+
+| | RSS (MiB) | Anonymous (MiB) |
+| --- | ---: | ---: |
+| Idle, before the bot joins | 15.6 | 3.3 |
+| Bot in the overworld | 30.4 | 17.2 |
+| Bot in the Nether, overworld empty | 32.8 | 19.6 |
+| Bot gone and the Nether closed | 18.7 | 5.2 |
+
+Pregenerating 625 chunks of seed 42 with two workers took 11.5 s for the
+overworld (14.3 s of CPU, 50 MiB peak) and 9.4 s for the Nether (11.0 s of
+CPU, 40.5 MiB peak), about 54 and 66 chunks a second.
+
 ### Network
 
 - **Chunk packets are encoded on demand.** Caching them would roughly double chunk memory (about 50 MB here) to save a copy that takes tens of microseconds. A small per-tick map shares one `Bytes` when several players need the same chunk in the same tick.
