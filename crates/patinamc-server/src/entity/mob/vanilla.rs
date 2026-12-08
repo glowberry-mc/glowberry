@@ -21,6 +21,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(crate::entity::mob::villager::NAME, &villager::VILLAGER);
     registry.register("minecraft:blaze", &blaze::BLAZE);
     registry.register(ghast::NAME, &ghast::GHAST);
+    registry.register(strider::NAME, &strider::STRIDER);
     registry.register("minecraft:magma_cube", &magma_cube::MAGMA_CUBE);
     registry.register(
         "minecraft:wither_skeleton",
@@ -45,6 +46,7 @@ pub(crate) mod ghast;
 pub(crate) mod magma_cube;
 pub(crate) mod nether;
 mod skeleton;
+pub(crate) mod strider;
 mod villager;
 pub(crate) mod wither_skeleton;
 mod zombie;

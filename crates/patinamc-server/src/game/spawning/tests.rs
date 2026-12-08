@@ -405,6 +405,49 @@ fn ghast_ground_and_chance_match_the_vanilla_probe() {
 }
 
 #[test]
+fn strider_lava_columns_match_the_vanilla_probe() {
+    use patinamc_data::{EntityTypeId, block, property};
+
+    let (mut game, _dir) = flat_game();
+    let place = BlockPos::new(8, -59, 8);
+    load(&mut game, ChunkPos::of_block(place));
+    let ty = game
+        .world
+        .mob_registry()
+        .get(EntityTypeId::from_name("minecraft:strider").unwrap())
+        .unwrap();
+    assert_eq!(ty.dimensions(), (0.9, 1.7));
+    let (air, lava, stone) = (block::AIR, block::LAVA, block::STONE);
+    let flowing = lava.with(property::LEVEL, 4).unwrap();
+    let mut random = CarverRandom::new(1);
+    for (column, allowed) in [
+        ([stone, air, air, air], false),
+        ([lava, air, air, air], false),
+        ([stone, lava, air, air], true),
+        ([lava, lava, lava, air], true),
+        ([lava, lava, lava, stone], false),
+        ([stone, lava, stone, air], false),
+        ([stone, flowing, air, air], true),
+    ] {
+        for (index, state) in column.into_iter().enumerate() {
+            game.world
+                .set_block(BlockPos::new(8, place.y + index as i32 - 1, 8), state);
+        }
+        let world = SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
+        };
+        assert_eq!(
+            world.ground_allows(place, ty, ty.natural_spawn().unwrap(), 0, &mut random),
+            allowed
+        );
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn nether_piglin_and_hoglin_placements_match_vanilla() {
     use patinamc_data::{EntityTypeId, block};
 

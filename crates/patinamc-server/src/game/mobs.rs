@@ -31,7 +31,7 @@ use crate::{
         ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
         falling_block,
         item::BLOCK_DROP_DELAY,
-        mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target},
+        mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target, vanilla::strider},
         physics, projectile,
         saved::{self, StoredEntity},
         tnt,
@@ -238,8 +238,8 @@ impl Game {
                 }
             }
             self.tick_hostile_fire(slot, hostile);
-            self.tick_water_sensitivity(slot);
         }
+        self.tick_water_sensitivity(slot);
         let mob = self.entities.mob(slot);
         // Mobs count down their damage cooldown later, in their movement tick.
         let [width, _, eyes] = mob.dimensions();
@@ -301,6 +301,9 @@ impl Game {
             self.fly_ghast(slot);
         }
         let mob = self.entities.mob_mut(slot);
+        if mob.ty.hooks.lava_walker {
+            strider::update_temperature(mob, &self.world);
+        }
         let step = if mob.ty.hooks.flying {
             None
         } else {
@@ -759,6 +762,23 @@ impl Game {
             Hand::Off => player.inventory.off_hand(),
         };
         let mob = self.entities.mob_mut(slot);
+        if let Some(saddle) = strider::put_on_saddle(mob, tool) {
+            let (pos, silent) = (mob.pos, mob.flags.silent());
+            if player.game_mode != GameMode::Creative {
+                self.players[index].inventory.consume(hand == Hand::Off, 1);
+            }
+            self.broadcast_entity(
+                id,
+                encode(&play::SetEquipment {
+                    entity_id: id,
+                    slots: &[(7, saddle)],
+                }),
+            );
+            if !silent {
+                self.entity_sound("minecraft:entity.strider.saddle", pos, 1.0, 1.0);
+            }
+            return;
+        }
         let Some(interaction) = mob
             .ty
             .hooks

@@ -167,6 +167,8 @@ pub enum NaturalSpawn {
     AnyLightMonster,
     /// Ghasts attempt one ground spawn per cluster and ignore light.
     Ghast,
+    /// A creature that starts inside an open lava column.
+    LavaCreature,
     /// Piglins and hoglins ignore light and avoid spawning on nether wart blocks.
     NetherMonster {
         baby_group_chance: f32,
@@ -269,6 +271,7 @@ pub struct MobHooks {
     pub water_sensitive: bool,
     /// Flies without gravity, with the same drag along all three axes.
     pub flying: bool,
+    pub lava_walker: bool,
     /// Replaces the ordinary melee or ranged goal.
     pub attack: Option<AttackGoal>,
     /// What it drops when killed, in place of the hostile loot list.
@@ -328,6 +331,7 @@ impl MobHooks {
         fire_immune: false,
         water_sensitive: false,
         flying: false,
+        lava_walker: false,
         attack: None,
         drops: None,
         experience: None,
@@ -786,7 +790,8 @@ impl Mob {
 
     pub fn speed(&self) -> f64 {
         let Some(hostile) = &self.ty.hostile else {
-            return self.ty.speed * self.effects.move_multiplier();
+            return (self.ty.speed + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self)))
+                * self.effects.move_multiplier();
         };
         let speed = (self.attribute("minecraft:movement_speed", self.ty.speed)
             + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self)))
@@ -1013,16 +1018,25 @@ impl Mob {
             self.fall = 0.0;
         }
         let b = self.bbox();
-        let mut moved = physics::collide(terrain, &b, self.vel);
+        let collide = if self.ty.hooks.lava_walker {
+            physics::collide_with_support::<true>
+        } else {
+            physics::collide_with_support::<false>
+        };
+        let mut moved = collide(terrain, &b, self.vel);
         let blocked = moved.collided[0] || moved.collided[2];
         if blocked && on_ground && self.health > 0.0 && !self.no_ai {
             let height = self.ty.navigation.step_height();
-            let stepped = physics::step_up(terrain, &b, self.vel, height);
+            let stepped = if self.ty.hooks.lava_walker {
+                physics::step_up_with_support::<true>(terrain, &b, self.vel, height)
+            } else {
+                physics::step_up(terrain, &b, self.vel, height)
+            };
             if stepped.delta[0].hypot(stepped.delta[2]) > moved.delta[0].hypot(moved.delta[2]) {
                 moved = stepped;
             } else if step.is_some_and(|step| step.point[1] > self.pos[1] + height) {
                 self.vel[1] = 0.42 + 0.1 * f64::from(self.effects.level("minecraft:jump_boost"));
-                moved = physics::collide(terrain, &b, self.vel);
+                moved = collide(terrain, &b, self.vel);
             }
         }
         self.on_ground = moved.landed(self.vel[1]);
@@ -1031,6 +1045,16 @@ impl Mob {
             if moved.collided[axis] {
                 self.vel[axis] = 0.0;
             }
+        }
+        let in_lava = self.ty.hooks.lava_walker
+            && physics::fluid_at(terrain, block_at(self.pos))
+                .is_some_and(|(surface, water)| !water && self.pos[1] < surface);
+        if in_lava {
+            let mut above = block_at(self.pos);
+            above.y += 1;
+            self.on_ground |= self.pos[1].rem_euclid(1.0) >= physics::LAVA_FLOOR
+                && !physics::is_lava(terrain.block(above));
+            self.fall = 0.0;
         }
         if self.on_ground {
             let distance = self.fall + (-moved.delta[1]).max(0.0);
@@ -1044,7 +1068,7 @@ impl Mob {
                 (distance + 1.0e-6 - 3.0 - f64::from(self.effects.level("minecraft:jump_boost")))
                     .floor() as f32;
             self.fall = 0.0;
-            if self.ty.fall_damage && damage > 0.0 {
+            if self.ty.fall_damage && !in_lava && damage > 0.0 {
                 result.damage = Some((Hazard::Fall, damage));
             }
             self.step_distance += moved.delta[0].hypot(moved.delta[2]) as f32;
@@ -1083,6 +1107,10 @@ impl Mob {
         } else {
             0.98
         };
+        if in_lava && !self.on_ground {
+            self.vel = self.vel.map(|v| v * 0.5);
+            self.vel[1] += 0.05;
+        }
         if let Some(scale) = self.ty.descent_scale
             && !self.on_ground
             && self.vel[1] < 0.0

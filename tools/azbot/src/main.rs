@@ -56,6 +56,7 @@ mod recipe;
 mod redstone;
 mod skeleton;
 mod spawning;
+mod strider;
 mod suffocate;
 mod villager;
 mod zombie;
@@ -101,6 +102,7 @@ async fn main() -> AppExit {
             "--piglin" => state.piglin = true,
             "--fortress" => state.fortress = true,
             "--ghast" => state.ghast = true,
+            "--strider" => state.strider = true,
             "--recipe" => state.recipe = true,
             "--recipe-dump" => {
                 state.recipe = true;
@@ -153,6 +155,7 @@ pub struct State {
     piglin: bool,
     fortress: bool,
     ghast: bool,
+    strider: bool,
     recipe: bool,
     recipe_dump: Option<String>,
     book: recipe::Book,
@@ -251,6 +254,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.nether {
         return nether::handle(bot, event).await;
+    }
+    if state.strider {
+        return strider::handle(bot, event).await;
     }
     if state.ghast {
         return ghast::handle(bot, event).await;

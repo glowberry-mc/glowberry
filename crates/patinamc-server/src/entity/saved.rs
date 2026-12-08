@@ -938,6 +938,31 @@ mod tests {
     }
 
     #[test]
+    fn strider_nbt_matches_vanilla_probe() {
+        let Some(dir) = std::env::var_os("PATINAMC_STRIDER_PROBE") else {
+            return;
+        };
+        let bytes = fs::read(Path::new(&dir).join("strider.nbt")).unwrap();
+        let fixtures =
+            patinamc_nbt::read_disk_compound_slice(&mut &bytes[..], Limits::unlimited()).unwrap();
+        let registry = MobRegistry::vanilla();
+        for kind in ["warm", "baby"] {
+            let nbt = fixtures.compound(kind).unwrap();
+            let entity =
+                StoredEntity::read_counting(nbt.clone(), &registry, &mut Counts::default())
+                    .unwrap();
+            let StoredEntity::Mob(mob) = entity else {
+                panic!("strider stayed dormant");
+            };
+            assert_eq!(mob.age < 0, kind == "baby");
+            let written = StoredEntity::Mob(mob).into_nbt().unwrap();
+            for field in ["Age", "Health", "equipment", "drop_chances"] {
+                assert_eq!(written.get(field), nbt.get(field), "{kind} {field}");
+            }
+        }
+    }
+
+    #[test]
     fn nether_mob_nbt_matches_vanilla_probe() {
         let Some(dir) = std::env::var_os("PATINAMC_NETHER_MOB_PROBE") else {
             return;

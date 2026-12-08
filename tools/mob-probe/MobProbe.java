@@ -121,7 +121,7 @@ public final class MobProbe {
             boolean live = args[0].equals("natural") || args[0].equals("suffocation");
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
-            boolean fixture = live || netherMobs || args[0].equals("rules") || args[0].equals("ghast");
+            boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
             boolean real = fixture || args[0].equals("normal") || args[0].equals("survey");
             var server = real ? probeServer(storage, packs, fixture ? 42 : Long.parseLong(args[1]), fixture)
                 : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
@@ -145,6 +145,7 @@ public final class MobProbe {
                     case "suffocation" -> suffocation(server.overworld());
                     case "nether-mobs" -> netherMobs(server.overworld());
                     case "ghast" -> ghast(server.overworld());
+                    case "strider" -> strider(server.getLevel(Level.NETHER));
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -222,6 +223,72 @@ public final class MobProbe {
         var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
         mob.save(output);
         return output.buildResult();
+    }
+
+    static void strider(ServerLevel world) throws Exception {
+        world.getChunk(0, 0);
+        var base = new BlockPos(8, 131, 8);
+        var air = Blocks.AIR.defaultBlockState();
+        var lava = Blocks.LAVA.defaultBlockState();
+        var stone = Blocks.STONE.defaultBlockState();
+        var flowing = lava.setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 4);
+        var rng = new LegacyRandomSource(1);
+        for (var column : List.of(
+                List.of(stone, air, air, air),
+                List.of(lava, air, air, air),
+                List.of(stone, lava, air, air),
+                List.of(lava, lava, lava, air),
+                List.of(lava, lava, lava, stone),
+                List.of(stone, lava, stone, air),
+                List.of(stone, flowing, air, air))) {
+            var probe = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                new Class<?>[] {ServerLevelAccessor.class}, (self, method, values) -> {
+                    if (method.getName().equals("getBlockState") || method.getName().equals("getFluidState")) {
+                        var at = (BlockPos) values[0];
+                        int index = at.getY() - base.getY() + 1;
+                        var state = index >= 0 && index < column.size() ? column.get(index) : air;
+                        return method.getName().equals("getBlockState") ? state : state.getFluidState();
+                    }
+                    return method.isDefault()
+                        ? java.lang.reflect.InvocationHandler.invokeDefault(self, method, values)
+                        : method.invoke(world, values);
+                });
+            dump.printf("column %s placement %s rules %s%n", column,
+                SpawnPlacements.isSpawnPositionOk(EntityTypes.STRIDER, probe, base),
+                SpawnPlacements.checkSpawnRules(EntityTypes.STRIDER, probe, EntitySpawnReason.NATURAL, base, rng));
+        }
+        for (int x = 5; x <= 11; x++) {
+            for (int z = 5; z <= 11; z++) {
+                var at = new BlockPos(x, 130, z);
+                world.setBlockAndUpdate(at, stone);
+                if (x <= 8) world.setBlockAndUpdate(at.above(), lava);
+            }
+        }
+        var warm = placeMob(world, EntityTypes.STRIDER.create(world, EntitySpawnReason.COMMAND), 7.5, 132, 8.5);
+        var cold = placeMob(world, EntityTypes.STRIDER.create(world, EntitySpawnReason.COMMAND), 10.5, 131, 8.5);
+        var baby = placeMob(world, EntityTypes.STRIDER.create(world, EntitySpawnReason.COMMAND), 11.5, 131, 8.5);
+        baby.setAge(-24000);
+        warm.setNoGravity(false);
+        cold.setNoGravity(false);
+        warm.setItemSlot(EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+        warm.setGuaranteedDrop(EquipmentSlot.SADDLE);
+        dump.printf("adult %.3f %.3f eyes %.5f health %.0f, baby %.3f %.3f eyes %.5f%n",
+            warm.getBbWidth(), warm.getBbHeight(), warm.getEyeHeight(), warm.getHealth(),
+            baby.getBbWidth(), baby.getBbHeight(), baby.getEyeHeight());
+        for (int tick = 1; tick <= 20; tick++) {
+            world.tickNonPassenger(warm);
+            world.tickNonPassenger(cold);
+            dump.printf("tick %d warm y=%.5f ground=%s cold=%s speed=%.5f, dry y=%.5f cold=%s speed=%.5f%n",
+                tick, warm.getY(), warm.onGround(), warm.isSuffocating(),
+                warm.getAttributeValue(Attributes.MOVEMENT_SPEED), cold.getY(), cold.isSuffocating(),
+                cold.getAttributeValue(Attributes.MOVEMENT_SPEED));
+        }
+        var fixtures = new CompoundTag();
+        fixtures.put("warm", saveMob(world, warm));
+        fixtures.put("baby", saveMob(world, baby));
+        try (var file = new DataOutputStream(Files.newOutputStream(Path.of("strider.nbt")))) {
+            NbtIo.write(fixtures, file);
+        }
     }
 
     static void ghast(ServerLevel world) throws Exception {

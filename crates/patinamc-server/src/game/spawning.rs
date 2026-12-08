@@ -336,7 +336,10 @@ impl Cycle {
                     .entries
                     .iter()
                     .any(|other| other.entity == entry.entity)
-                    || (!matches!(kind, NaturalSpawn::Animal { .. }) && distance > RANGE * RANGE)
+                    || (!matches!(
+                        kind,
+                        NaturalSpawn::Animal { .. } | NaturalSpawn::LavaCreature
+                    ) && distance > RANGE * RANGE)
                     || !world.ground_allows(pos, ty, kind, shade, &mut self.random)
                 {
                     continue;
@@ -361,9 +364,9 @@ impl Cycle {
                     NaturalSpawn::Animal { .. } => {
                         mob.set_generated(biome, placed, &mut individual)
                     }
-                    NaturalSpawn::AnyLightMonster | NaturalSpawn::Ghast => {
-                        mob.set_generated(biome, 0, &mut individual)
-                    }
+                    NaturalSpawn::AnyLightMonster
+                    | NaturalSpawn::Ghast
+                    | NaturalSpawn::LavaCreature => mob.set_generated(biome, 0, &mut individual),
                     NaturalSpawn::Monster { baby_chance, .. }
                     | NaturalSpawn::NetherMonster {
                         baby_group_chance: baby_chance,
@@ -409,6 +412,14 @@ impl SpawnWorld<'_> {
         shade: u8,
         random: &mut CarverRandom,
     ) -> bool {
+        if matches!(kind, NaturalSpawn::LavaCreature) {
+            return physics::is_lava(self.terrain.block(pos))
+                && crate::entity::mob::vanilla::strider::has_open_column(
+                    self.terrain,
+                    pos,
+                    self.terrain.max_y(),
+                );
+        }
         let below = self.terrain.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
         let permits_powder_snow = matches!(
             kind,
@@ -432,6 +443,7 @@ impl SpawnWorld<'_> {
             NaturalSpawn::Animal { ground_tag } => in_tag(below, ground_tag),
             NaturalSpawn::AnyLightMonster => true,
             NaturalSpawn::Ghast => random.below(20) == 0,
+            NaturalSpawn::LavaCreature => unreachable!("lava has its own placement"),
             NaturalSpawn::NetherMonster { .. } => below != block::NETHER_WART_BLOCK,
             NaturalSpawn::Monster {
                 sky_above_powder_snow,

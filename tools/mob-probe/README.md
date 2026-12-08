@@ -278,3 +278,14 @@ at x=10.35 and reduced the ghast from 10 health to zero.
 Set `PATINAMC_GHAST_PROBE` to the same directory when
 running `ghast_nbt_matches_vanilla_probe` to compare the saved ghast and
 large fireball.
+
+
+## Striders
+
+`tools/mob-probe/run.sh <directory> strider` records natural placement in
+seven columns and measures a standing strider's height and speed on stone
+and lava. The spawn point must contain lava, including flowing lava, and
+the first block above the column must be air. The standing surface is half
+a block above the base of the exposed lava. Dry speed is 0.11550 against
+0.17500 on lava. Set `PATINAMC_STRIDER_PROBE` to the probe directory for
+`strider_nbt_matches_vanilla_probe`, covering a saddled adult and a baby.

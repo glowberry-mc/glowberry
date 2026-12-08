@@ -307,7 +307,7 @@ impl Ground {
         if !(MIN_Y..=TOP).contains(&pos.y) || !view.loaded(pos) {
             return Surface::Solid;
         }
-        let feet = view.surface(pos);
+        let feet = self.surface_at(view, mob, pos);
         if feet == Surface::Rail {
             let start = block_at(mob.pos);
             if view.raw(start) != Surface::Rail && view.raw(shift(start, 0, -1, 0)) != Surface::Rail
@@ -326,7 +326,7 @@ impl Ground {
                     if (x != 0 || z != 0) && !view.loaded(part) {
                         return Surface::Solid;
                     }
-                    let mut surface = view.surface(part);
+                    let mut surface = self.surface_at(view, mob, part);
                     if surface == Surface::ClosedDoor && self.open_doors {
                         surface = Surface::OpenDoor;
                     }
@@ -343,6 +343,19 @@ impl Ground {
             }
         }
         worst
+    }
+
+    fn surface_at(&self, view: &mut View<'_>, mob: &Mob, pos: BlockPos) -> Surface {
+        let surface = view.surface(pos);
+        if !mob.ty.hooks.lava_walker {
+            return surface;
+        }
+        match surface {
+            Surface::Lava if view.raw(shift(pos, 0, 1, 0)) != Surface::Lava => Surface::Ground,
+            Surface::Water => Surface::Solid,
+            Surface::FireEdge | Surface::Burning => Surface::Ground,
+            _ => surface,
+        }
     }
 
     fn landing(
@@ -383,7 +396,14 @@ impl Ground {
             _ if can_jump => {
                 let above = shift(at, 0, 1, 0);
                 let surface = self.surface(view, mob, above);
-                let rise = floor(view.terrain, above) - floor(view.terrain, from);
+                let floor_height = |at| {
+                    if mob.ty.hooks.lava_walker {
+                        self.waypoint(view.terrain, mob, at)[1]
+                    } else {
+                        floor(view.terrain, at)
+                    }
+                };
+                let rise = floor_height(above) - floor_height(from);
                 if surface.penalty() < 0.0
                     || surface == Surface::Air
                     || rise > self.step_height.max(1.125)
@@ -413,7 +433,9 @@ impl Ground {
         let surface = self.surface(view, mob, at);
         (surface != Surface::Air
             && surface.penalty() == 0.0
-            && (!avoid_water || view.terrain.block(at).data().fluid.is_empty()))
+            && (!avoid_water
+                || view.terrain.block(at).data().fluid.is_empty()
+                || mob.ty.hooks.lava_walker && physics::is_lava(view.terrain.block(at))))
         .then_some(at)
     }
 }
@@ -430,6 +452,12 @@ impl Navigation for Ground {
         if self.float && physics::in_water(view.terrain, mob.pos) {
             at = block_at(mob.pos);
             while at.y < TOP && view.raw(shift(at, 0, 1, 0)) == Surface::Water {
+                at.y += 1;
+            }
+        }
+        if mob.ty.hooks.lava_walker && view.raw(block_at(mob.pos)) == Surface::Lava {
+            at = block_at(mob.pos);
+            while at.y < TOP && view.raw(shift(at, 0, 1, 0)) == Surface::Lava {
                 at.y += 1;
             }
         }
@@ -519,7 +547,9 @@ impl Navigation for Ground {
 
     fn waypoint(&self, terrain: &dyn Terrain, mob: &Mob, node: BlockPos) -> [f64; 3] {
         let offset = (mob.dimensions()[0] + 1.0).floor() / 2.0;
-        let y = if self.float && classify(terrain.block(node)) == Surface::Water {
+        let y = if mob.ty.hooks.lava_walker && physics::is_lava(terrain.block(node)) {
+            f64::from(node.y) + physics::LAVA_FLOOR
+        } else if self.float && classify(terrain.block(node)) == Surface::Water {
             f64::from(node.y) + 0.5
         } else {
             floor(terrain, node)
@@ -575,7 +605,9 @@ impl Navigation for Ground {
                 && at != start
                 && at.y.abs_diff(start.y) <= vertical as u32
             {
-                if view.terrain.block(shift(at, 0, -1, 0)).block() == block::GRASS_BLOCK.block() {
+                if (mob.ty.hooks.lava_walker && physics::is_lava(view.terrain.block(at)))
+                    || view.terrain.block(shift(at, 0, -1, 0)).block() == block::GRASS_BLOCK.block()
+                {
                     grass.push(at);
                 } else {
                     other.push(at);

@@ -65,6 +65,16 @@ pub fn in_water(terrain: &dyn Terrain, point: [f64; 3]) -> bool {
     fluid_at(terrain, pos).is_some_and(|(surface, water)| water && point[1] < surface)
 }
 
+pub fn is_lava(state: BlockState) -> bool {
+    matches!(
+        state.data().fluid.kind().name(),
+        "minecraft:lava" | "minecraft:flowing_lava"
+    )
+}
+
+/// Striders treat an exposed lava block as a half-height floor.
+pub const LAVA_FLOOR: f64 = 0.5;
+
 pub type BubbleSurfaces = SmallVec<[BlockPos; 2]>;
 
 #[derive(Default)]
@@ -273,6 +283,14 @@ fn shifted(b: &Aabb, axis: usize, by: f64) -> Aabb {
 
 /// Moves `bbox` by `delta` as far as the blocks allow.
 pub fn collide(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3]) -> Moved {
+    collide_with_support::<false>(terrain, bbox, delta)
+}
+
+pub fn collide_with_support<const LAVA: bool>(
+    terrain: &dyn Terrain,
+    bbox: &Aabb,
+    delta: [f64; 3],
+) -> Moved {
     if delta == [0.0; 3] {
         return Moved {
             delta,
@@ -283,7 +301,29 @@ pub fn collide(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3]) -> Moved {
         min: std::array::from_fn(|i| bbox.min[i] + delta[i].min(0.0)),
         max: std::array::from_fn(|i| bbox.max[i] + delta[i].max(0.0)),
     };
-    let boxes = colliders(terrain, &swept);
+    let mut boxes = colliders(terrain, &swept);
+    if LAVA && delta[1] < 0.0 {
+        let lo = swept.min.map(|v| v.floor() as i32);
+        let hi = swept.max.map(|v| v.floor() as i32);
+        for y in lo[1]..=((bbox.min[1] - LAVA_FLOOR + EPSILON).floor() as i32) {
+            for x in lo[0]..=hi[0] {
+                for z in lo[2]..=hi[2] {
+                    if is_lava(terrain.block(BlockPos::new(x, y, z)))
+                        && !is_lava(terrain.block(BlockPos::new(x, y + 1, z)))
+                    {
+                        boxes.push(Aabb {
+                            min: [f64::from(x), f64::from(y), f64::from(z)],
+                            max: [
+                                f64::from(x + 1),
+                                f64::from(y) + LAVA_FLOOR,
+                                f64::from(z + 1),
+                            ],
+                        });
+                    }
+                }
+            }
+        }
+    }
     // Y first, then whichever horizontal axis moves further, X on a tie.
     let order = if delta[0].abs() < delta[2].abs() {
         [1, 2, 0]
@@ -308,7 +348,16 @@ pub fn collide(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3]) -> Moved {
 
 /// Try a small step, clipping up before moving sideways, then settling down.
 pub fn step_up(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3], height: f64) -> Moved {
-    let mut raised = collide(terrain, bbox, [delta[0], height, delta[2]]);
+    step_up_with_support::<false>(terrain, bbox, delta, height)
+}
+
+pub fn step_up_with_support<const LAVA: bool>(
+    terrain: &dyn Terrain,
+    bbox: &Aabb,
+    delta: [f64; 3],
+    height: f64,
+) -> Moved {
+    let mut raised = collide_with_support::<LAVA>(terrain, bbox, [delta[0], height, delta[2]]);
     let stepped = Aabb {
         min: std::array::from_fn(|i| bbox.min[i] + raised.delta[i]),
         max: std::array::from_fn(|i| bbox.max[i] + raised.delta[i]),

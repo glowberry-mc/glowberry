@@ -679,10 +679,15 @@ pub fn mob_experience(mob: &Mob, rng: &mut Rng) -> i32 {
 
 pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[ItemStack; 8]> {
     let mut drops = SmallVec::new();
-    if mob.ty.hostile.is_none() {
+    let hostile = mob.ty.hostile.is_some();
+    let strider = mob.type_id.name() == crate::entity::mob::vanilla::strider::NAME;
+    if !hostile && !strider {
         return drops;
     }
     for (_, slot, mut stack) in mob.equipped() {
+        if !hostile && slot != "saddle" {
+            continue;
+        }
         let chance = mob.equipment_drop_chance(slot);
         let preserved = chance > 1.0;
         if chance <= 0.0

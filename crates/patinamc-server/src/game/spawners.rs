@@ -278,6 +278,13 @@ impl Game {
                         pos.z,
                     )));
             }
+            Some(NaturalSpawn::LavaCreature) => {
+                return crate::entity::mob::vanilla::strider::has_open_column(
+                    &self.world,
+                    pos,
+                    self.world.max_y(),
+                );
+            }
             Some(NaturalSpawn::Monster { .. }) => {}
             _ => return true,
         }
