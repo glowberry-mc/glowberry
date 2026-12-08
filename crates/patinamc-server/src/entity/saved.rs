@@ -841,7 +841,12 @@ fn follow_bonus(value: &Tag, base: f64) -> Option<f64> {
 }
 
 fn follow_attribute(base: f64, amount: f64) -> Tag {
-    Tag::list(vec![Tag::compound(
+    Tag::list(vec![follow_entry(base, amount)])
+}
+
+/// The follow range entry of a saved attribute list, with the spawn bonus.
+pub(crate) fn follow_entry(base: f64, amount: f64) -> Tag {
+    Tag::compound(
         Compound::new()
             .with("id", "minecraft:follow_range")
             .with("base", base)
@@ -854,7 +859,7 @@ fn follow_attribute(base: f64, amount: f64) -> Tag {
                         .with("operation", "add_multiplied_base"),
                 )],
             ),
-    )])
+    )
 }
 
 fn doubles(nbt: &Compound, key: &str) -> Option<[f64; 3]> {

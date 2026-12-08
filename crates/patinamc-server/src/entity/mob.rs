@@ -242,6 +242,10 @@ pub struct MobHooks {
     pub drops: Option<fn(&Mob, u8, &mut Rng) -> SmallVec<[ItemStack; 4]>>,
     /// Experience for a kill by a player, in place of the hostile base value.
     pub experience: Option<fn(&Mob) -> i32>,
+    /// An effect (registry name, ticks) a melee hit that lands adds to its victim.
+    pub hit_effect: Option<(&'static str, i32)>,
+    /// Effects it can't be given.
+    pub immune_effects: &'static [&'static str],
 }
 
 /// Attack goals that need the game thread: they fire projectiles.
@@ -275,6 +279,8 @@ impl MobHooks {
         attack: None,
         drops: None,
         experience: None,
+        hit_effect: None,
+        immune_effects: &[],
     };
 }
 

@@ -9,6 +9,7 @@ use patinamc_protocol::{
 
 use super::{Game, Mob, Player, Pursuit, Slot, Target, distance_squared, melee_attribute};
 use crate::{
+    effects::{Effect, EffectId},
     entity::{
         mob::{
             AttackGoal, block_at,
@@ -16,7 +17,7 @@ use crate::{
         },
         physics,
     },
-    game::ray::Ray,
+    game::{effects::Living, ray::Ray},
     vitals::DamageKind,
 };
 
@@ -316,12 +317,19 @@ impl Game {
         );
         let source = (mob.id, mob.pos);
         let damage = (damage + mob.effects.attack_modifier()).max(0.0);
-        self.hurt_from(
+        let hit_effect = mob.ty.hooks.hit_effect;
+        let hurt = self.hurt_from(
             index,
             DamageKind::MobAttack,
             mob_damage(damage, self.world.difficulty()),
             Some(source),
         );
+        if hurt
+            && let Some((name, duration)) = hit_effect
+            && let Some(id) = EffectId::named(name)
+        {
+            self.add_effect(Living::Player(index), Effect::new(id, duration, 0, true));
+        }
     }
 }
 

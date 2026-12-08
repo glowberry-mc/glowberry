@@ -90,6 +90,9 @@ impl Game {
         }
         if let Living::Mob(slot) = target {
             let mob = self.entities.mob(slot);
+            if mob.ty.hooks.immune_effects.contains(&effect.id.name()) {
+                return false;
+            }
             let immunity = match effect.id.name() {
                 "minecraft:infested" => Some("minecraft:immune_to_infested"),
                 "minecraft:oozing" => Some("minecraft:immune_to_oozing"),

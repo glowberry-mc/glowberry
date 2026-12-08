@@ -1,7 +1,11 @@
 use azalea::{
     ecs::query::With,
-    entity::metadata::{Blaze, SmallFireball},
+    entity::{
+        ActiveEffects,
+        metadata::{Blaze, SmallFireball, WitherSkeleton},
+    },
     prelude::*,
+    registry::builtin::MobEffect,
 };
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
@@ -29,7 +33,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("give @s diamond_sword 1");
     // Newly joined players have brief damage protection.
     bot.wait_ticks(65).await;
-    blaze(bot).await
+    blaze(bot).await?;
+    wither_skeleton(bot).await
 }
 
 /// A blaze charges, shoots small fireballs that hurt, and drops a rod or XP.
@@ -48,7 +53,7 @@ async fn blaze(bot: &Client) -> eyre::Result<()> {
     let blaze = blaze.ok_or_else(|| eyre::eyre!("summoned blaze was never tracked"))?;
     let id = blaze.minecraft_id()?;
     let (mut charged, mut fireball) = (false, false);
-    for _ in 0..200 {
+    for _ in 0..500 {
         charged |= blaze.component::<azalea::entity::metadata::Charged>()?.0;
         fireball |= bot
             .nearest_entity_by::<(), With<SmallFireball>>(|_| true)?
@@ -116,4 +121,92 @@ async fn blaze(bot: &Client) -> eyre::Result<()> {
         bot.wait_ticks(1).await;
     }
     eyre::bail!("killed the blaze but collected neither a rod nor experience")
+}
+
+/// A wither skeleton hits for 8 on Normal (4 and its stone sword's 4), and
+/// every hit that lands adds the wither effect. Then it dies to the sword.
+async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("effect give @s instant_health 1 3");
+    bot.write_command_packet("summon wither_skeleton ~ ~ ~5");
+    let mut skeleton = None;
+    for _ in 0..60 {
+        skeleton = bot.nearest_entity_by::<(), With<WitherSkeleton>>(|_| true)?;
+        if skeleton.is_some() {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    let skeleton =
+        skeleton.ok_or_else(|| eyre::eyre!("summoned wither skeleton was never tracked"))?;
+    let id = skeleton.minecraft_id()?;
+    let mut health = bot.health()?;
+    let mut blow = None;
+    let mut withered = false;
+    for _ in 0..200 {
+        let now = bot.health()?;
+        // Anything small is the blaze's fire still burning.
+        if blow.is_none() && now + 2.0 < health {
+            blow = Some(health - now);
+        }
+        health = now;
+        withered = bot
+            .component::<ActiveEffects>()?
+            .get(MobEffect::Wither)
+            .is_some();
+        if blow.is_some() && withered {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    // A point of regeneration or burning can land on the same tick.
+    eyre::ensure!(
+        blow.is_some_and(|blow| (7.0..=9.0).contains(&blow)),
+        "wither skeleton's first blow was {blow:?}, not 8"
+    );
+    eyre::ensure!(withered, "a wither skeleton's hit gave no wither effect");
+    println!(
+        "[{}] wither skeleton hit for 8 and withered the player",
+        bot.username()
+    );
+
+    bot.write_command_packet("effect clear @s");
+    bot.write_command_packet("effect give @s instant_health 1 3");
+    let xp = bot.experience()?.total;
+    let mut resting = skeleton.position()?;
+    for _ in 0..60 {
+        let Some(skeleton) = bot.entity_by_minecraft_id(id)? else {
+            break;
+        };
+        if skeleton.health().is_ok_and(|health| health <= 0.0) {
+            break;
+        }
+        resting = skeleton.position()?;
+        bot.write_command_packet(&format!(
+            "tp @s {:.2} {:.2} {:.2}",
+            resting.x + 1.0,
+            resting.y,
+            resting.z
+        ));
+        bot.wait_ticks(2).await;
+        skeleton.look_at()?;
+        skeleton.attack();
+        bot.wait_ticks(10).await;
+    }
+    eyre::ensure!(
+        bot.entity_by_minecraft_id(id)?
+            .is_none_or(|skeleton| skeleton.health().is_ok_and(|health| health <= 0.0)),
+        "wither skeleton survived the sword"
+    );
+    bot.write_command_packet(&format!(
+        "tp @s {:.5} {:.5} {:.5}",
+        resting.x, resting.y, resting.z
+    ));
+    for _ in 0..60 {
+        if bot.experience()?.total - xp >= 5 {
+            println!("[{}] killed the wither skeleton for its XP", bot.username());
+            return Ok(());
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::bail!("killed the wither skeleton but collected no experience")
 }

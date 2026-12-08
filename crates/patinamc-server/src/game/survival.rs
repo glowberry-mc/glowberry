@@ -760,8 +760,8 @@ impl Game {
         kind: DamageKind,
         amount: f32,
         attacker: Option<(i32, [f64; 3])>,
-    ) {
-        self.hurt_with_source(index, kind, amount, HitSource::melee(attacker));
+    ) -> bool {
+        self.hurt_with_source(index, kind, amount, HitSource::melee(attacker))
     }
 
     pub(super) fn hurt_with_source(
