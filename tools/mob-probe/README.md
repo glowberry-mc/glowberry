@@ -195,7 +195,8 @@ move a jockey's passengers vertically.
 ### Spawn rules
 
 `tools/mob-probe/run.sh "$(mktemp -d)" rules` asks vanilla's placement check
-about the fortress mobs and the two monsters a dungeon spawner holds. A line
+about the fortress mobs, piglins, hoglins and dungeon spawner mobs. Add
+`nether` after `rules` to ask the same questions in the Nether. A line
 is a spawn reason (natural or spawner), the mob, the difficulty, the block
 below, the block light, and how many of 400 draws passed. Sky light is zero
 there. PatinaMC's spawner and Nether passes follow it:
@@ -204,11 +205,17 @@ there. PatinaMC's spawner and Nether passes follow it:
   drawn against the dimension's `monster_spawn_light_level`, with the block
   light also at or under `monster_spawn_block_light_limit`. A spawner asks
   the same and skips the ground check.
-- Blazes, wither skeletons and magma cubes ignore light at any level, except
-  that none of them spawn on peaceful.
-- The Nether's limits (block light 15, light 7) and the overworld's (0, and
-  0 to 7) are baked from `dimension_type`, which the probe's overworld can't
-  show, so a Nether run is checked by bot on a fortress instead.
+- Blazes and magma cubes ignore light. Wither skeletons use the dimension's
+  monster light rule, like regular skeletons.
+- Piglins, zombified piglins and hoglins ignore light and reject nether wart
+  blocks for both spawn reasons. Zombified piglins also pass the ground check
+  on magma blocks. Only the piglin's placement rule accepts peaceful.
+- The Nether's limits (block light 15, light 7) and the Overworld's (0, and
+  0 to 7) come from `dimension_type`.
+
+The Nether probe also initialises 500 packs of four of each piglin and hoglin
+type. Piglin and hoglin packs include both adults and babies. Zombified
+piglin packs share one baby roll. It records the equipment they spawn with.
 
 ### Unsupported overworld entries
 

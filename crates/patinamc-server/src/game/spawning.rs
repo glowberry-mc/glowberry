@@ -5,7 +5,7 @@ use std::hash::BuildHasherDefault;
 
 use patinamc_anvil::Difficulty;
 use patinamc_data::{
-    Aabb, BlockState,
+    Aabb, BlockState, block,
     spawns::{self, Category, Counts},
     tag,
 };
@@ -17,7 +17,7 @@ use super::{Game, Player, entity_chunks::EntityChunkState};
 use crate::{
     entity::{
         intersects,
-        mob::{BABY_AGE, Mob, NaturalSpawn},
+        mob::{BABY_AGE, Mob, NaturalSpawn, RegisteredMob},
         physics,
     },
     world::{ChunkHasher, chunk::ChunkPos},
@@ -337,7 +337,7 @@ impl Cycle {
                     .iter()
                     .any(|other| other.entity == entry.entity)
                     || (!matches!(kind, NaturalSpawn::Animal { .. }) && distance > RANGE * RANGE)
-                    || !world.ground_allows(pos, kind, shade, &mut self.random)
+                    || !world.ground_allows(pos, ty, kind, shade, &mut self.random)
                 {
                     continue;
                 }
@@ -362,7 +362,10 @@ impl Cycle {
                         mob.set_generated(biome, placed, &mut individual)
                     }
                     NaturalSpawn::AnyLightMonster => mob.set_generated(biome, 0, &mut individual),
-                    NaturalSpawn::Monster { baby_chance, .. } => {
+                    NaturalSpawn::Monster { baby_chance, .. }
+                    | NaturalSpawn::NetherMonster {
+                        baby_group_chance: baby_chance,
+                    } => {
                         if placed == 0 && baby_chance > 0.0 {
                             baby_group = self.random.next_f32() < baby_chance;
                         }
@@ -399,6 +402,7 @@ impl SpawnWorld<'_> {
     fn ground_allows(
         &self,
         pos: BlockPos,
+        ty: RegisteredMob,
         kind: NaturalSpawn,
         shade: u8,
         random: &mut CarverRandom,
@@ -416,7 +420,7 @@ impl SpawnWorld<'_> {
             state.allows_spawn_inside()
                 || (permits_powder_snow && state == patinamc_data::block::POWDER_SNOW)
         };
-        if !below.is_spawn_ground()
+        if !ty.has_spawn_ground(below)
             || !allows_spawn(pos)
             || !allows_spawn(BlockPos::new(pos.x, pos.y + 1, pos.z))
         {
@@ -425,6 +429,7 @@ impl SpawnWorld<'_> {
         match kind {
             NaturalSpawn::Animal { ground_tag } => in_tag(below, ground_tag),
             NaturalSpawn::AnyLightMonster => true,
+            NaturalSpawn::NetherMonster { .. } => below != block::NETHER_WART_BLOCK,
             NaturalSpawn::Monster {
                 sky_above_powder_snow,
                 ..

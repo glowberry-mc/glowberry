@@ -8,7 +8,9 @@ pub(crate) use vanilla::nether;
 
 use std::{any::Any, sync::Arc};
 
-use patinamc_data::{Aabb, EntityTypeId, ItemId, StaticRegistry, SyncedRegistry, tag};
+use patinamc_data::{
+    Aabb, BlockState, EntityTypeId, ItemId, StaticRegistry, SyncedRegistry, block, tag,
+};
 use patinamc_features::random::FeatureRandom;
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::{
@@ -56,8 +58,17 @@ impl RegisteredMob {
         )
     }
 
-    pub fn is_hostile(self) -> bool {
-        self.definition.hostile.is_some()
+    pub fn despawns_on_peaceful(self) -> bool {
+        self.definition
+            .hostile
+            .as_ref()
+            .is_some_and(|hostile| hostile.despawn.in_peaceful)
+    }
+
+    /// The baked ground check uses zombies, which cannot spawn on magma.
+    pub fn has_spawn_ground(self, below: BlockState) -> bool {
+        below.is_spawn_ground()
+            || (below == block::MAGMA_BLOCK && self.definition.hooks.fire_immune)
     }
 }
 
@@ -154,6 +165,10 @@ pub enum NaturalSpawn {
     },
     /// A monster that spawns in any light, such as a blaze.
     AnyLightMonster,
+    /// Piglins and hoglins ignore light and avoid spawning on nether wart blocks.
+    NetherMonster {
+        baby_group_chance: f32,
+    },
 }
 
 impl NaturalSpawn {

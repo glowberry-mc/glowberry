@@ -7,6 +7,7 @@ nobody working on the spawn reads the search's source.
 ```sh
 tools/spawn-probe/run.sh seeds 0 42      # where the search lands for each seed
 tools/spawn-probe/run.sh trace 0         # every point it samples, in order
+tools/spawn-probe/run.sh placements minecraft:piglin minecraft:zombified_piglin minecraft:hoglin
 tools/spawn-probe/run.sh score 0,0 100,0 -0.12 0.5
                                          # the score of points under a climate
                                          # of continentalness -0.12, weirdness 0.5
@@ -27,6 +28,10 @@ The column within the chosen chunk, and the chunks tried after it, come from
 vanilla's own `level.dat` spawn for new worlds of chosen seeds, compared with
 the terrain around them. `spawns_match_vanilla` in `world/spawn.rs` keeps
 those seeds.
+
+`placements` reports the mobs' heightmap, dimensions and placement type using
+the [mob probe](../mob-probe/README.md#spawn-rules). Its `rules nether` mode
+checks the ground, light and difficulty against vanilla in the Nether.
 
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
 `PATINAMC_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.

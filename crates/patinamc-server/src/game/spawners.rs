@@ -2,7 +2,7 @@
 //! places mobs around itself. Its NBT stays as vanilla saves it, so the
 //! timer and the mob it picks next live there and nowhere else.
 
-use patinamc_data::{Aabb, EntityTypeId};
+use patinamc_data::{Aabb, EntityTypeId, block};
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::{
     encode,
@@ -255,17 +255,24 @@ impl Game {
     /// peaceful, and monsters that mind the light need it dark enough. The
     /// ground doesn't matter to a spawner.
     fn spawner_allows(&mut self, ty: RegisteredMob, at: [f64; 3]) -> bool {
-        if ty.is_hostile() && self.world.difficulty() == patinamc_anvil::Difficulty::Peaceful {
+        if ty.despawns_on_peaceful()
+            && self.world.difficulty() == patinamc_anvil::Difficulty::Peaceful
+        {
             return false;
-        }
-        if !matches!(ty.natural_spawn(), Some(NaturalSpawn::Monster { .. })) {
-            return true;
         }
         let pos = BlockPos::new(
             at[0].floor() as i32,
             at[1].floor() as i32,
             at[2].floor() as i32,
         );
+        match ty.natural_spawn() {
+            Some(NaturalSpawn::NetherMonster { .. }) => {
+                return self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z))
+                    != block::NETHER_WART_BLOCK;
+            }
+            Some(NaturalSpawn::Monster { .. }) => {}
+            _ => return true,
+        }
         let shade = current_shade(&self.world);
         let rule = monster_light_rule(self.world.dimension());
         let Some(chunk) = self.world.loaded(ChunkPos::of_block(pos)) else {

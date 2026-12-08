@@ -27,6 +27,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.util.profiling.Profiler;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.SpawnPlacementTypes;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
@@ -119,8 +120,10 @@ public final class MobProbe {
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = args[0].equals("natural") || args[0].equals("suffocation");
             boolean netherMobs = args[0].equals("nether-mobs");
-            boolean real = live || netherMobs || args[0].equals("normal") || args[0].equals("survey");
-            var server = real ? probeServer(storage, packs, live || netherMobs ? 42 : Long.parseLong(args[1]), live || netherMobs)
+            boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
+            boolean fixture = live || netherMobs || args[0].equals("rules");
+            boolean real = fixture || args[0].equals("normal") || args[0].equals("survey");
+            var server = real ? probeServer(storage, packs, fixture ? 42 : Long.parseLong(args[1]), fixture)
                 : GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
             var initialise = real ? MinecraftServer.class.getDeclaredMethod("createLevels")
                 : GameTestServer.class.getDeclaredMethod("initServer");
@@ -133,7 +136,11 @@ public final class MobProbe {
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
                     case "placements" -> placements(args);
-                    case "rules" -> rules(server.overworld());
+                    case "rules" -> {
+                        var level = netherRules ? server.getLevel(Level.NETHER) : server.overworld();
+                        rules(level);
+                        if (netherRules) netherSpawnGroups(level);
+                    }
                     case "natural" -> natural(server.overworld(), args);
                     case "suffocation" -> suffocation(server.overworld());
                     case "nether-mobs" -> netherMobs(server.overworld());
@@ -910,10 +917,14 @@ public final class MobProbe {
     static void rules(ServerLevel world) {
         var point = new BlockPos(8, 70, 8);
         var types = List.of(EntityTypes.ZOMBIE, EntityTypes.SKELETON, EntityTypes.BLAZE,
-            EntityTypes.WITHER_SKELETON, EntityTypes.MAGMA_CUBE);
+            EntityTypes.WITHER_SKELETON, EntityTypes.MAGMA_CUBE, EntityTypes.PIGLIN,
+            EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.HOGLIN);
+        var grounds = List.of(Blocks.STONE, Blocks.NETHERRACK, Blocks.GLASS, Blocks.AIR,
+            Blocks.NETHER_WART_BLOCK, Blocks.WARPED_WART_BLOCK, Blocks.CRIMSON_NYLIUM,
+            Blocks.NETHER_BRICKS, Blocks.MAGMA_BLOCK, Blocks.BEDROCK);
         for (var reason : List.of(EntitySpawnReason.NATURAL, EntitySpawnReason.SPAWNER)) {
             for (var difficulty : List.of(net.minecraft.world.Difficulty.NORMAL, net.minecraft.world.Difficulty.PEACEFUL)) {
-                for (var ground : List.of(Blocks.STONE, Blocks.NETHERRACK, Blocks.GLASS, Blocks.AIR)) {
+                for (var ground : grounds) {
                     for (int light : new int[] {0, 1, 7, 8, 11, 12, 15}) {
                         for (var type : types) {
                             var probe = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
@@ -946,12 +957,45 @@ public final class MobProbe {
         }
     }
 
+    static void netherSpawnGroups(ServerLevel world) {
+        var point = new BlockPos(8, 70, 8);
+        var difficulty = new net.minecraft.world.DifficultyInstance(Difficulty.NORMAL, 0, 0, 0);
+        for (var type : List.of(EntityTypes.PIGLIN, EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.HOGLIN)) {
+            int babies = 0, mixedGroups = 0;
+            var gear = new java.util.TreeMap<String, Integer>();
+            for (int i = 0; i < 500; ++i) {
+                net.minecraft.world.entity.SpawnGroupData group = null;
+                int young = 0;
+                for (int j = 0; j < 4; ++j) {
+                    var mob = type.create(world, EntitySpawnReason.NATURAL);
+                    mob.setPos(Vec3.atBottomCenterOf(point));
+                    group = mob.finalizeSpawn(world, difficulty, EntitySpawnReason.NATURAL, group);
+                    if (mob.isBaby()) ++young;
+                    for (var slot : EquipmentSlot.values()) {
+                        var item = mob.getItemBySlot(slot);
+                        if (!item.isEmpty()) {
+                            gear.merge(BuiltInRegistries.ITEM.getKey(item.getItem()).toString(), 1, Integer::sum);
+                        }
+                    }
+                }
+                babies += young;
+                if (young > 0 && young < 4) ++mixedGroups;
+            }
+            dump.printf("group %s babies=%d/2000 mixed=%d/500 gear=%s%n",
+                BuiltInRegistries.ENTITY_TYPE.getKey(type), babies, mixedGroups, gear);
+        }
+    }
+
     static void placements(String[] args) {
         for (int i = 1; i < args.length; i++) {
             var type = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(args[i]));
             var placement = SpawnPlacements.getPlacementType(type);
-            dump.printf("%s %s %s %s %s%n", args[i], SpawnPlacements.getHeightmapType(type), type.getWidth(), type.getHeight(),
-                placement.getClass().getSimpleName());
+            String location = placement == SpawnPlacementTypes.ON_GROUND ? "ground"
+                : placement == SpawnPlacementTypes.IN_WATER ? "water"
+                : placement == SpawnPlacementTypes.IN_LAVA ? "lava"
+                : placement == SpawnPlacementTypes.NO_RESTRICTIONS ? "unrestricted" : "custom";
+            dump.printf("%s %s %s %s %s%n", args[i], SpawnPlacements.getHeightmapType(type),
+                type.getWidth(), type.getHeight(), location);
         }
     }
 

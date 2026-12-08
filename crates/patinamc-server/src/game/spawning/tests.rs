@@ -338,8 +338,6 @@ fn strays_need_direct_sky_to_spawn() {
         registry
             .get(EntityTypeId::from_name(name).unwrap())
             .unwrap()
-            .natural_spawn()
-            .unwrap()
     };
     let stray = spawn_rule("minecraft:stray");
     let skeleton = spawn_rule("minecraft:skeleton");
@@ -357,15 +355,89 @@ fn strays_need_direct_sky_to_spawn() {
             next_id: &mut game.next_entity_id,
             entity_chunks: &game.entity_chunks,
         };
-        let rolls = |kind| {
+        let rolls = |ty: RegisteredMob| {
+            let kind = ty.natural_spawn().unwrap();
             let mut random = CarverRandom::new(1);
             (0..1_000)
-                .filter(|_| world.ground_allows(spot, kind, 11, &mut random))
+                .filter(|_| world.ground_allows(spot, ty, kind, 11, &mut random))
                 .count()
         };
         assert_eq!(rolls(skeleton) > 0, skeleton_allowed);
         assert_eq!(rolls(stray) > 0, stray_allowed);
     }
+    game.world.shutdown();
+}
+
+#[test]
+fn nether_piglin_and_hoglin_placements_match_vanilla() {
+    use patinamc_data::{EntityTypeId, block};
+
+    let (mut game, _dir) = flat_game();
+    let spot = BlockPos::new(8, -60, 8);
+    let below = BlockPos::new(8, -61, 8);
+    let chunk = ChunkPos::of_block(spot);
+    load(&mut game, chunk);
+    game.world
+        .set_block(BlockPos::new(10, -60, 8), block::SHROOMLIGHT);
+    for (ground, expected) in [
+        (block::STONE, [true, true, true]),
+        (block::NETHER_WART_BLOCK, [false, false, false]),
+        (block::WARPED_WART_BLOCK, [true, true, true]),
+        (block::MAGMA_BLOCK, [false, true, false]),
+        (block::GLASS, [false, false, false]),
+    ] {
+        game.world.set_block(below, ground);
+        game.world.tick();
+        assert!(
+            game.world
+                .loaded(chunk)
+                .unwrap()
+                .light()
+                .level(Channel::Block, 8, -60, 8)
+                > 7
+        );
+        let world = SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
+        };
+        let mut random = CarverRandom::new(1);
+        for (name, allowed) in [
+            "minecraft:piglin",
+            "minecraft:zombified_piglin",
+            "minecraft:hoglin",
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            let ty = game
+                .world
+                .mob_registry()
+                .get(EntityTypeId::from_name(name).unwrap())
+                .unwrap();
+            let kind = ty.natural_spawn().unwrap();
+            assert_eq!(
+                world.ground_allows(spot, ty, kind, 0, &mut random),
+                allowed,
+                "{name} on {ground:?}"
+            );
+        }
+    }
+    let fortress = spawns::structure_overrides(Category::Monster)
+        .iter()
+        .find(|entry| entry.id == "minecraft:fortress")
+        .unwrap();
+    assert!(fortress.list.entries.iter().any(|entry| {
+        entry.entity.name() == "minecraft:zombified_piglin"
+            && game
+                .world
+                .mob_registry()
+                .get(entry.entity)
+                .unwrap()
+                .natural_spawn()
+                .is_some()
+    }));
     game.world.shutdown();
 }
 

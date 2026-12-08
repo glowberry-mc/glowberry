@@ -51,7 +51,9 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
             cooked: None,
         }),
     }),
-    natural_spawn: None,
+    natural_spawn: Some(NaturalSpawn::NetherMonster {
+        baby_group_chance: 0.05,
+    }),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,
@@ -90,6 +92,13 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
                 equip_zombified(mob);
             }
         }),
+        generated: Some(|mob, _, random| {
+            if random.next_f32() < 0.05 {
+                equip_spear(mob);
+            } else {
+                equip_zombified(mob);
+            }
+        }),
         speed_bonus: Some(|mob| {
             if mob.age >= 0 && mob.goal_target != 0 {
                 0.05
@@ -105,6 +114,11 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
 pub(crate) fn equip_zombified(mob: &mut Mob) {
     static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();
     equip_mainhand(mob, &SWORD, "minecraft:golden_sword");
+}
+
+fn equip_spear(mob: &mut Mob) {
+    static SPEAR: OnceLock<Arc<Compound>> = OnceLock::new();
+    equip_mainhand(mob, &SPEAR, "minecraft:golden_spear");
 }
 
 fn equip_mainhand(mob: &mut Mob, shared: &OnceLock<Arc<Compound>>, name: &str) {
@@ -225,7 +239,9 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
         }),
         ..TUSKED_HOSTILE
     }),
-    natural_spawn: None,
+    natural_spawn: Some(NaturalSpawn::NetherMonster {
+        baby_group_chance: 0.0,
+    }),
     food: Some("minecraft:hoglin_food"),
     tempt_item: None,
     tracking_range: 128.0,
@@ -260,6 +276,11 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
             write_conversion(mob, nbt);
             nbt.insert("CannotBeHunted", mob.state[2] & 2 != 0);
         }),
+        generated: Some(|mob, _, random| {
+            if random.next_f32() < 0.25 {
+                mob.set_age(BABY_AGE);
+            }
+        }),
         ..MobHooks::DEFAULT
     },
 };
@@ -278,6 +299,7 @@ pub(super) static ZOGLIN_TYPE: MobType = MobType {
         }),
         ..TUSKED_HOSTILE
     }),
+    natural_spawn: None,
     food: None,
     loot: None,
     sounds: &sounds!("zoglin"),
@@ -400,7 +422,9 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
     tempt_speed: 0.0,
     breeding: None,
     hostile: Some(PIGLIN_HOSTILE),
-    natural_spawn: None,
+    natural_spawn: Some(NaturalSpawn::NetherMonster {
+        baby_group_chance: 0.0,
+    }),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,
@@ -433,6 +457,7 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
             nbt.insert("Inventory", Vec::<Tag>::new());
         }),
         picks_up_loot: true,
+        generated: Some(generated_piglin),
         summoned: Some(|mob, nbt, rng| {
             if mob.age >= 0 && !nbt.contains("equipment") {
                 equip_piglin(mob, rng.below(2) == 0);
@@ -441,6 +466,33 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
         ..MobHooks::DEFAULT
     },
 };
+
+fn generated_piglin(mob: &mut Mob, _: u16, random: &mut FeatureRandom) {
+    if random.next_f32() < 0.2 {
+        mob.set_age(BABY_AGE);
+        return;
+    }
+    if random.below(2) == 0 {
+        equip_piglin(mob, true);
+    } else if random.next_f32() < 0.1 {
+        equip_spear(mob);
+    } else {
+        equip_piglin(mob, false);
+    }
+    for (slot, item) in [
+        ("head", "minecraft:golden_helmet"),
+        ("chest", "minecraft:golden_chestplate"),
+        ("legs", "minecraft:golden_leggings"),
+        ("feet", "minecraft:golden_boots"),
+    ] {
+        if random.next_f32() < 0.1 {
+            Arc::make_mut(mob.extra.as_mut().unwrap())
+                .compound_mut("equipment")
+                .unwrap()
+                .insert(slot, Compound::new().with("id", item).with("count", 1_i32));
+        }
+    }
+}
 
 pub fn equip_piglin(mob: &mut Mob, crossbow: bool) {
     static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();
@@ -575,6 +627,7 @@ pub(super) static BRUTE_TYPE: MobType = MobType {
         experience: 20,
         ..PIGLIN_HOSTILE
     }),
+    natural_spawn: None,
     sounds: &sounds!("piglin_brute"),
     hooks: MobHooks {
         metadata: Some(|mob, values| {
