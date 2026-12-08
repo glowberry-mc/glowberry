@@ -283,9 +283,11 @@ large fireball.
 ## Striders
 
 `tools/mob-probe/run.sh <directory> strider` records natural placement in
-seven columns and measures a standing strider's height and speed on stone
-and lava. The spawn point must contain lava, including flowing lava, and
-the first block above the column must be air. The standing surface is half
+about fifty columns (placement type, natural and spawner rules each) and
+measures a standing strider's height and speed on stone and lava. The spawn
+point must contain lava, including flowing lava. Going up from the block over
+it, past any lava however tall, the next block must be air (cave and void
+air too); the top of the world counts as air. The standing surface is half
 a block above the base of the exposed lava. Dry speed is 0.11550 against
 0.17500 on lava. Set `PATINAMC_STRIDER_PROBE` to the probe directory for
 `strider_nbt_matches_vanilla_probe`, covering a saddled adult and a baby.

@@ -86,10 +86,17 @@ pub fn update_temperature(mob: &mut Mob, terrain: &dyn physics::Terrain) {
     mob.state[0] = u8::from(chilled);
 }
 
-/// Whether a strider may spawn at `at`. Awaiting a clean room rewrite from
-/// the spawn probe's column results; until then nothing qualifies.
-pub fn has_open_column(_terrain: &dyn physics::Terrain, _at: BlockPos, _top: i32) -> bool {
-    false
+/// Whether the column above `at` lets a strider spawn there. Vanilla goes up
+/// from the block over `at`, past any lava (source or flowing, however tall),
+/// and wants air next: cave and void air count, water, fire, plants, glass and
+/// every other block don't. The top of the world counts as air. `at` itself
+/// isn't looked at here, so natural spawning checks it is lava separately.
+/// `highest_y` is the highest block y of the dimension.
+pub fn has_open_column(terrain: &dyn physics::Terrain, at: BlockPos, highest_y: i32) -> bool {
+    (at.y + 1..=highest_y)
+        .map(|y| terrain.block(BlockPos::new(at.x, y, at.z)))
+        .find(|state| !physics::is_lava(*state))
+        .is_none_or(|state| state.data().is_air())
 }
 
 pub fn put_on_saddle(mob: &mut Mob, stack: &ItemStack) -> Option<ItemStack> {

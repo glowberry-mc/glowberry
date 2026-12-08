@@ -417,17 +417,53 @@ fn strider_lava_columns_match_the_vanilla_probe() {
         .get(EntityTypeId::from_name("minecraft:strider").unwrap())
         .unwrap();
     assert_eq!(ty.dimensions(), (0.9, 1.7));
-    let (air, lava, stone) = (block::AIR, block::LAVA, block::STONE);
+    let (air, lava, stone, water) = (block::AIR, block::LAVA, block::STONE, block::WATER);
     let flowing = lava.with(property::LEVEL, 4).unwrap();
+    let falling = lava.with(property::LEVEL, 8).unwrap();
+    let slab = block::OAK_SLAB.with(property::WATERLOGGED, true).unwrap();
+    let tall = |top: BlockState| [vec![stone], vec![lava; 40], vec![top]].concat();
     let mut random = CarverRandom::new(1);
+    // Each column runs upwards from the block below the spawn point; the
+    // world is air beyond it. Recorded with `tools/mob-probe/run.sh <dir> strider`.
     for (column, allowed) in [
-        ([stone, air, air, air], false),
-        ([lava, air, air, air], false),
-        ([stone, lava, air, air], true),
-        ([lava, lava, lava, air], true),
-        ([lava, lava, lava, stone], false),
-        ([stone, lava, stone, air], false),
-        ([stone, flowing, air, air], true),
+        (vec![stone, air, air, air], false),
+        (vec![lava, air, air, air], false),
+        (vec![stone, lava, air, air], true),
+        (vec![lava, lava, lava, air], true),
+        (vec![lava, lava, lava, stone], false),
+        (vec![stone, lava, stone, air], false),
+        (vec![stone, flowing, air, air], true),
+        (vec![stone, falling, air], true),
+        // Whatever is below the spawn point.
+        (vec![air, lava, air], true),
+        (vec![water, lava, air], true),
+        // The spawn point has to be lava.
+        (vec![stone, water, air], false),
+        (vec![stone, slab, air], false),
+        (vec![stone, stone, lava, air], false),
+        // Air other than the first block over the lava doesn't help, and
+        // what lies beyond the air doesn't matter.
+        (vec![stone, lava, air, stone], true),
+        (vec![stone, lava, block::CAVE_AIR], true),
+        (vec![stone, lava, block::VOID_AIR], true),
+        (vec![stone, lava, block::FIRE], false),
+        (vec![stone, lava, block::TORCH], false),
+        (vec![stone, lava, block::GLASS], false),
+        (vec![stone, lava, block::SHORT_GRASS], false),
+        (vec![stone, lava, block::MAGMA_BLOCK, air], false),
+        (vec![stone, lava, water], false),
+        (vec![stone, lava, slab], false),
+        // Lava above the spawn point, flowing or not, is part of the column.
+        (vec![stone, lava, flowing, air], true),
+        (vec![stone, lava, falling, air], true),
+        (vec![stone, lava, flowing, flowing, air], true),
+        (vec![stone, lava, lava, water], false),
+        (vec![stone, lava, lava, slab], false),
+        (vec![stone, lava, lava, block::FIRE], false),
+        (vec![stone, lava, lava, block::CAVE_AIR], true),
+        // Lava of any height.
+        (tall(air), true),
+        (tall(stone), false),
     ] {
         for (index, state) in column.into_iter().enumerate() {
             game.world
@@ -441,6 +477,32 @@ fn strider_lava_columns_match_the_vanilla_probe() {
         };
         assert_eq!(
             world.ground_allows(place, ty, ty.natural_spawn().unwrap(), 0, &mut random),
+            allowed
+        );
+        for y in place.y - 1..place.y + 45 {
+            game.world.set_block(BlockPos::new(8, y, 8), air);
+        }
+    }
+    // Lava that reaches the top of the world is open to the sky.
+    let top = game.world.max_y();
+    for (above, allowed) in [(lava, true), (stone, false)] {
+        game.world.set_block(BlockPos::new(8, top - 2, 8), stone);
+        game.world.set_block(BlockPos::new(8, top - 1, 8), lava);
+        game.world.set_block(BlockPos::new(8, top, 8), above);
+        let world = SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
+        };
+        assert_eq!(
+            world.ground_allows(
+                BlockPos::new(8, top - 1, 8),
+                ty,
+                ty.natural_spawn().unwrap(),
+                0,
+                &mut random,
+            ),
             allowed
         );
     }

@@ -227,12 +227,21 @@ public final class MobProbe {
 
     static void strider(ServerLevel world) throws Exception {
         world.getChunk(0, 0);
-        var base = new BlockPos(8, 131, 8);
         var air = Blocks.AIR.defaultBlockState();
         var lava = Blocks.LAVA.defaultBlockState();
         var stone = Blocks.STONE.defaultBlockState();
         var flowing = lava.setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 4);
+        var falling = lava.setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 8);
+        var water = Blocks.WATER.defaultBlockState();
+        var caveAir = Blocks.CAVE_AIR.defaultBlockState();
+        var fire = Blocks.FIRE.defaultBlockState();
+        var torch = Blocks.TORCH.defaultBlockState();
+        var glass = Blocks.GLASS.defaultBlockState();
+        var waterloggedSlab = Blocks.OAK_SLAB.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true);
         var rng = new LegacyRandomSource(1);
+        // Each case is the base y, then the blocks from one below the base upwards; everything else is air.
+        var cases = new java.util.ArrayList<java.util.Map.Entry<Integer, List<net.minecraft.world.level.block.state.BlockState>>>();
         for (var column : List.of(
                 List.of(stone, air, air, air),
                 List.of(lava, air, air, air),
@@ -240,7 +249,73 @@ public final class MobProbe {
                 List.of(lava, lava, lava, air),
                 List.of(lava, lava, lava, stone),
                 List.of(stone, lava, stone, air),
-                List.of(stone, flowing, air, air))) {
+                List.of(stone, flowing, air, air),
+                // Below the spawn point.
+                List.of(air, lava, air),
+                List.of(water, lava, air),
+                List.of(lava, lava, air),
+                // What follows the lava.
+                List.of(stone, lava, air, stone),
+                List.of(stone, lava, caveAir),
+                List.of(stone, lava, fire),
+                List.of(stone, lava, torch),
+                List.of(stone, lava, glass),
+                List.of(stone, lava, water),
+                List.of(stone, lava, waterloggedSlab),
+                List.of(stone, lava, flowing, air),
+                List.of(stone, lava, falling, air),
+                List.of(stone, lava, flowing, flowing, air),
+                List.of(stone, lava, lava, water),
+                List.of(stone, lava, lava, waterloggedSlab),
+                List.of(stone, lava, lava, fire),
+                List.of(stone, lava, lava, lava, lava, lava, lava, lava, air),
+                List.of(stone, lava, lava, lava, lava, lava, lava, lava, stone),
+                // The spawn point itself.
+                List.of(stone, flowing, flowing, air),
+                List.of(stone, falling, air),
+                List.of(stone, water, air),
+                List.of(stone, waterloggedSlab, air),
+                List.of(stone, stone, air),
+                List.of(stone, stone, lava, air),
+                List.of(stone, stone, stone),
+                List.of(stone, air, lava, air),
+                List.of(stone, air, lava, stone),
+                List.of(stone, lava, Blocks.VOID_AIR.defaultBlockState()),
+                List.of(stone, lava, lava, Blocks.CAVE_AIR.defaultBlockState()),
+                List.of(stone, lava, Blocks.MAGMA_BLOCK.defaultBlockState(), air),
+                List.of(stone, lava, Blocks.SHORT_GRASS.defaultBlockState()),
+                List.of(stone, lava, Blocks.SNOW.defaultBlockState()),
+                List.of(stone, lava, Blocks.NETHER_PORTAL.defaultBlockState()))) {
+            cases.add(java.util.Map.entry(131, column));
+        }
+        // Tall columns, then lava running into the top of the world and the bottom of the Nether.
+        var tall = new java.util.ArrayList<net.minecraft.world.level.block.state.BlockState>();
+        tall.add(stone);
+        for (int i = 0; i < 40; i++) tall.add(lava);
+        cases.add(java.util.Map.entry(131, List.copyOf(tall)));
+        tall.add(air);
+        cases.add(java.util.Map.entry(131, List.copyOf(tall)));
+        tall.set(tall.size() - 1, stone);
+        cases.add(java.util.Map.entry(131, List.copyOf(tall)));
+        var towering = new java.util.ArrayList<net.minecraft.world.level.block.state.BlockState>();
+        towering.add(stone);
+        for (int i = 0; i < 125; i++) towering.add(lava);
+        cases.add(java.util.Map.entry(131, List.copyOf(towering)));
+        towering.set(100, stone);
+        cases.add(java.util.Map.entry(131, List.copyOf(towering)));
+        towering.set(100, air);
+        cases.add(java.util.Map.entry(131, List.copyOf(towering)));
+        cases.add(java.util.Map.entry(254, List.of(stone, lava, air)));
+        cases.add(java.util.Map.entry(254, List.of(stone, lava, lava)));
+        cases.add(java.util.Map.entry(254, List.of(stone, lava, stone)));
+        cases.add(java.util.Map.entry(255, List.of(stone, lava)));
+        cases.add(java.util.Map.entry(255, List.of(lava, lava)));
+        cases.add(java.util.Map.entry(1, List.of(lava, lava, air)));
+        cases.add(java.util.Map.entry(0, List.of(lava, air)));
+        cases.add(java.util.Map.entry(0, List.of(lava, lava)));
+        for (var entry : cases) {
+            var base = new BlockPos(8, entry.getKey(), 8);
+            var column = entry.getValue();
             var probe = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
                 new Class<?>[] {ServerLevelAccessor.class}, (self, method, values) -> {
                     if (method.getName().equals("getBlockState") || method.getName().equals("getFluidState")) {
@@ -253,9 +328,10 @@ public final class MobProbe {
                         ? java.lang.reflect.InvocationHandler.invokeDefault(self, method, values)
                         : method.invoke(world, values);
                 });
-            dump.printf("column %s placement %s rules %s%n", column,
+            dump.printf("column y=%d %s placement %s rules %s spawner %s%n", base.getY(), column,
                 SpawnPlacements.isSpawnPositionOk(EntityTypes.STRIDER, probe, base),
-                SpawnPlacements.checkSpawnRules(EntityTypes.STRIDER, probe, EntitySpawnReason.NATURAL, base, rng));
+                SpawnPlacements.checkSpawnRules(EntityTypes.STRIDER, probe, EntitySpawnReason.NATURAL, base, rng),
+                SpawnPlacements.checkSpawnRules(EntityTypes.STRIDER, probe, EntitySpawnReason.SPAWNER, base, rng));
         }
         for (int x = 5; x <= 11; x++) {
             for (int z = 5; z <= 11; z++) {
