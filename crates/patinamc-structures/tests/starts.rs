@@ -233,6 +233,7 @@ fn starts_match_vanilla() {
             }
         }
     }
+    eprintln!("{checked} starts match");
     assert!(report.is_empty(), "{}", report.join("\n"));
     assert!(
         only.is_some() || checked > 1000,

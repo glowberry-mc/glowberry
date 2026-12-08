@@ -13,6 +13,10 @@
 //! - Its height comes from the terrain's estimate under the middle of its
 //!   box: on the surface or the sea floor, sunk a few blocks into the sand,
 //!   or somewhere between a floor and the surface when it is buried.
+//! - In the Nether half the portals start in the top of the lava sea, and
+//!   the rest anywhere up to the cavern roofs ([`NETHER_SEA`],
+//!   [`NETHER_CAVERNS`]). Neither range moved when the probe's generator
+//!   was given another sea level or depth.
 //! - It then sinks until three of its box's four corners have ground under
 //!   them, and no further than fifteen blocks above the bottom of the
 //!   world.
@@ -30,6 +34,9 @@
 //!   ([`aged`]). A cold portal has no magma and netherrack for lava. What
 //!   vanilla's features may not replace is left alone, and lava stays
 //!   wherever the template would put less than a whole block into it.
+//! - A Nether portal's stonework then turns to blackstone
+//!   ([`blackstone`]), as the probe's `blackstone` command listed for
+//!   every block state.
 //! - Netherrack then spreads round the portal: over a diamond of columns
 //!   about the box's middle, each on a chance that falls with distance
 //!   ([`CHANCES`]), it replaces the surface and drips a few blocks down.
@@ -61,11 +68,14 @@ use crate::{
     transform::{Mirror, Rotation},
 };
 
-/// The bottom of the world.
-const FLOOR: i32 = -64;
+/// No portal is buried or sinks lower than this above the bottom of the
+/// world.
+const CLEARANCE: i32 = 15;
 
-/// No portal is buried or sinks below this.
-const LOWEST: i32 = FLOOR + 15;
+/// The heights half the Nether's portals start at, in its lava sea.
+const NETHER_SEA: (i32, i32) = (27, 29);
+/// The heights the other half start at before they sink.
+const NETHER_CAVERNS: (i32, i32) = (29, 100);
 
 /// A portal in a mountain is no lower than this while the mountain is
 /// tall enough.
@@ -114,12 +124,22 @@ pub fn begin(
     } else {
         Heightmap::WorldSurfaceWg
     };
+    let floor = terrain.min_y();
+    let lowest = floor + CLEARANCE;
     let top = terrain.height(heightmap, middle[0], middle[1]) - 1;
     let start = match setup.ground {
-        PortalGround::Surface | PortalGround::OceanFloor | PortalGround::Nether => top,
+        PortalGround::Surface | PortalGround::OceanFloor => top,
         PortalGround::PartlyBuried => top - size[1] + 2 + random.below(7),
         PortalGround::Mountain => between(random, MOUNTAIN_FLOOR, top - size[1]),
-        PortalGround::Underground => between(random, LOWEST, top - size[1]),
+        PortalGround::Underground => between(random, lowest, top - size[1]),
+        PortalGround::Nether => {
+            let (low, high) = if random.next_f32() < 0.5 {
+                NETHER_SEA
+            } else {
+                NETHER_CAVERNS
+            };
+            between(random, low, high)
+        }
     };
 
     let corners = [
@@ -133,7 +153,7 @@ pub fn begin(
         corners
             .iter()
             .filter(|column| {
-                let block = usize::try_from(y - FLOOR)
+                let block = usize::try_from(y - floor)
                     .ok()
                     .and_then(|index| column.get(index))
                     .copied()
@@ -147,7 +167,7 @@ pub fn begin(
             >= 3
     };
     let mut y = start;
-    while y > LOWEST && !grounded(y) {
+    while y > lowest && !grounded(y) {
         y -= 1;
     }
 
@@ -328,23 +348,65 @@ fn aged(state: BlockState, random: &mut Legacy, mossiness: f32) -> BlockState {
     }
 }
 
+/// What a Nether portal's stonework is made of instead: each block's
+/// blackstone counterpart, keeping the way stairs face, their half and a
+/// slab's type. Walls stand alone until their neighbours join them, and
+/// iron bars become a hanging chain.
+fn blackstone(state: BlockState) -> BlockState {
+    let name = state.block().name();
+    let Some(name) = name.strip_prefix("minecraft:") else {
+        return state;
+    };
+    let plain = name.strip_prefix("mossy_").unwrap_or(name);
+    let becomes = match plain {
+        "stone" => block::POLISHED_BLACKSTONE,
+        "cobblestone" => block::BLACKSTONE,
+        "stone_bricks" => block::POLISHED_BLACKSTONE_BRICKS,
+        "cracked_stone_bricks" => block::CRACKED_POLISHED_BLACKSTONE_BRICKS,
+        "chiseled_stone_bricks" => block::CHISELED_POLISHED_BLACKSTONE,
+        "cobblestone_stairs" => block::BLACKSTONE_STAIRS,
+        "stone_stairs" => block::POLISHED_BLACKSTONE_STAIRS,
+        "stone_brick_stairs" => block::POLISHED_BLACKSTONE_BRICK_STAIRS,
+        "cobblestone_slab" => block::BLACKSTONE_SLAB,
+        "stone_slab" | "smooth_stone_slab" => block::POLISHED_BLACKSTONE_SLAB,
+        "stone_brick_slab" => block::POLISHED_BLACKSTONE_BRICK_SLAB,
+        "cobblestone_wall" => block::BLACKSTONE_WALL,
+        "stone_brick_wall" => block::POLISHED_BLACKSTONE_BRICK_WALL,
+        "iron_bars" => block::IRON_CHAIN,
+        _ => return state,
+    };
+    ["facing", "half", "type"]
+        .into_iter()
+        .fold(becomes, |becomes, property| {
+            state
+                .get_str(property)
+                .and_then(|value| becomes.with_str(property, value))
+                .unwrap_or(becomes)
+        })
+}
+
 /// What a portal's netherrack and its drips are made of, and what they
 /// leave alone.
 struct Spread {
     cold: bool,
     overgrown: bool,
+    /// Whether lava is left alone, as it is everywhere but in the Nether.
+    spares_lava: bool,
 }
 
 impl Spread {
+    /// Whether netherrack leaves a block as it is.
+    fn keeps(&self, state: BlockState) -> bool {
+        state.data().is_air()
+            || state.block() == block::OBSIDIAN.block()
+            || self.spares_lava && state.block() == block::LAVA.block()
+            || protected(state)
+    }
+
     /// Turns one block to netherrack, or now and then to magma where the
     /// portal isn't cold.
     fn put(&self, world: &mut impl World, random: &mut FeatureRandom, [x, y, z]: [i32; 3]) {
-        let state = world.block(x, y, z);
-        let lava = state.block() == block::LAVA.block();
-        if state.data().is_air() || lava || state.block() == block::OBSIDIAN.block() {
-            return;
-        }
-        if protected(state) {
+        if self.keeps(world.block(x, y, z)) {
             return;
         }
         let rock = if !self.cold && random.next_f32() < 0.07 {
@@ -458,6 +520,8 @@ pub fn place(
                 None
             } else if before.block() == block::LAVA.block() && !whole_block(state) {
                 Some(block::LAVA)
+            } else if look.blackstone {
+                Some(blackstone(state))
             } else {
                 Some(state)
             }
@@ -468,6 +532,7 @@ pub fn place(
     let spread = Spread {
         cold: look.cold,
         overgrown: look.overgrown,
+        spares_lava: ground != PortalGround::Nether,
     };
     let [width, _, depth] = bounds.size();
     let shrink = random.below((8 - (width + depth) / 2 / 2).max(1));
@@ -492,13 +557,7 @@ pub fn place(
             if (y - floor).abs() > 3 {
                 continue;
             }
-            let top = world.block(x, y, z);
-            let lava = top.block() == block::LAVA.block();
-            if top.data().is_air()
-                || lava
-                || top.block() == block::OBSIDIAN.block()
-                || protected(top)
-            {
+            if spread.keeps(world.block(x, y, z)) {
                 continue;
             }
             spread.put(world, random, [x, y, z]);

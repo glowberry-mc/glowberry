@@ -255,8 +255,7 @@ fn kind(id: &str, json: &Value) -> String {
                 json["use_expansion_hack"],
             )
         }
-        // Keep the Nether portal's weight in the set. Its pieces aren't built here.
-        "minecraft:ruined_portal" if id != "minecraft:ruined_portal_nether" => {
+        "minecraft:ruined_portal" => {
             let setups: Vec<String> = json["setups"]
                 .as_array()
                 .expect("a portal's setups")

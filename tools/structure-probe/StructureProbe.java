@@ -106,6 +106,7 @@ public final class StructureProbe {
             }
          }
          case "rotations" -> rotations();
+         case "blackstone" -> blackstone();
          case "density" -> density();
          case "shuffle" -> shuffle(Long.parseLong(args[1]), Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]));
          case "place" -> {
@@ -306,6 +307,27 @@ public final class StructureProbe {
    }
 
    /**
+    * What the processor of a Nether ruined portal makes of every block state: `blackstone id id`, for the
+    * states it changes. Each state goes through with three different randoms, and a state whose result
+    * depends on them is printed as `blackstone id varies`.
+    */
+   static void blackstone() {
+      var states = net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY;
+      var processor = net.minecraft.world.level.levelgen.structure.templatesystem.BlackstoneReplaceProcessor.INSTANCE;
+      var pos = new net.minecraft.core.BlockPos(3, 40, 5);
+      for (var state : states) {
+         var info = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo(pos, state, null);
+         java.util.Set<Integer> results = new java.util.TreeSet<>();
+         for (long seed = 0; seed < 3; seed++) {
+            var settings = new net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings().setRandom(RandomSource.create(seed));
+            results.add(states.getId(processor.processBlock(null, pos, pos, pos, info, settings).state()));
+         }
+         if (results.size() > 1) System.out.println("blackstone " + states.getId(state) + " varies");
+         else if (results.iterator().next() != states.getId(state)) System.out.println("blackstone " + states.getId(state) + " " + results.iterator().next());
+      }
+   }
+
+   /**
     * A random made from a seed and a block, as a level's seed and a position make one: its first draws, and
     * the numbers below `count` as vanilla shuffles them with it.
     */
@@ -346,9 +368,10 @@ public final class StructureProbe {
       // The estimate a start asks for follows the boxes of other columns too.
       return new net.minecraft.world.level.levelgen.FlatLevelSource(settings) {
          // What the Nether's own generator answers, so a start measures the same world.
+         // `PROBE_DEPTH` and `PROBE_SEA` change them, to show what a start takes from each.
          @Override public int getMinY() { return NETHER ? 0 : super.getMinY(); }
-         @Override public int getGenDepth() { return NETHER ? 128 : super.getGenDepth(); }
-         @Override public int getSeaLevel() { return NETHER ? 32 : super.getSeaLevel(); }
+         @Override public int getGenDepth() { return NETHER ? Integer.parseInt(System.getenv().getOrDefault("PROBE_DEPTH", "128")) : super.getGenDepth(); }
+         @Override public int getSeaLevel() { return NETHER ? Integer.parseInt(System.getenv().getOrDefault("PROBE_SEA", "32")) : super.getSeaLevel(); }
          @Override public int getBaseHeight(int x, int z, net.minecraft.world.level.levelgen.Heightmap.Types type, LevelHeightAccessor height, RandomState state) {
             for (int y = TOP - 1; y >= BOTTOM; y--) {
                if (type.isOpaque().test(fake.layer(x, y, z))) return y + 1;
