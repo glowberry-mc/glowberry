@@ -418,6 +418,10 @@ portal carves out of the rock, come to about 276 KB. The 483 village,
 also keep their connectors. Villages and outposts leave empty air out of
 their tables. Mansions keep air in their 73 templates to clear the rooms.
 Abandoned camps bake 297 templates, leaving air out as villages do.
+The 167 bastion templates keep their air, which hollows the remnant out of
+the netherrack, and come to 2.1 MiB, the largest group after the villages.
+A fortress has no templates: a piece record is its box, the way it faces
+and one flag for its chest or spawner.
 The pool entries and their processors live in rodata. Generation keeps
 temporary space for the layout, nearby density adjustments and the trail
 ruins' archaeology shuffle.
@@ -483,6 +487,15 @@ chunks:
 Pregenerating 625 chunks of seed 42 with two workers took 11.5 s for the
 overworld (14.3 s of CPU, 50 MiB peak) and 9.4 s for the Nether (11.0 s of
 CPU, 40.5 MiB peak), about 54 and 66 chunks a second.
+
+The Nether's structures left the heap alone. The same benchmark read 16.7,
+16.8 and 17.0 MiB before them (`9696576`) and 17.4, 17.4 and 17.5 MiB after.
+At idle the binary's own mappings hold 9,828 kB against 9,308 kB: 96 kB of
+pool and template tables that the loader relocates at startup, and file
+pages of a binary whose static data grew by 2.0 MiB, nearly all of it bastion
+templates. Those pages are only read when a bastion is placed. With
+structures on, the 625 Nether chunks above include a fortress and take the
+same 9.4 s, with a peak 1.2 MiB higher.
 
 ### Network
 

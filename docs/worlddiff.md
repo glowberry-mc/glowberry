@@ -57,7 +57,7 @@ cargo xtask worlddiff --dimension the_nether --seed 42 --radius 8 --exact-order
 Vanilla force-loads the square in the Nether (or, with `--exact-order`, the
 probe requests the Nether level's chunks), and PatinaMC runs
 `patinamc pregen ... --dimension minecraft:the_nether`. Only the Nether's 256
-blocks of height are counted. `--structures` isn't compared there yet.
+blocks of height are counted. `--structures` works there as in the overworld.
 
 With structures off, radius 8 and `--exact-order`, six squares had no
 differences on 2026-12-08: seed 42 at 0,0 and 40,-25, seed 4 at 0,0 and
@@ -65,6 +65,21 @@ differences on 2026-12-08: seed 42 at 0,0 and 40,-25, seed 4 at 0,0 and
 states, 295,936 biome cells, both light channels, block entities and the
 pending tick queues of 289 chunks. The one exception was seed 4 at 0,-112,
 where the fluid tick queues of 3 chunks differ.
+
+With `--structures` as well, the same six squares had no block state
+differences on 2026-12-08, and no start that only one world has. They hold
+four fortresses, a ruined portal and 17 Nether fossils. Smaller squares around
+a bastion at `(-16, -62)`, a treasure bastion at `(-60, -9)` and a ruined
+portal at `(-79, -71)` on seed 42 match too: start records, references,
+82,496 and 130,626 blocks, 18 block entities and all 67 piglins, brutes and
+hoglins. Two tick queues differ:
+
+- Seed 4 at 0,-112 has the same 3 fluid tick queues as with structures off.
+- Seed 12345 at 0,0 has one block tick queue. Vanilla saves a tick, two game
+  ticks away, for two blocks of gravel that an ore put back where the ruined
+  portal at `(1, 0)` had laid netherrack, each directly above or below the
+  portal's magma. PatinaMC saves none. Both blocks are supported, so the tick
+  does nothing when it runs.
 
 Without `--exact-order`, expect a handful of differences where features
 overlap, as in the overworld. Vanilla also saves the chunks on the edge of its
