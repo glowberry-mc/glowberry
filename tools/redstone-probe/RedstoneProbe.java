@@ -216,8 +216,11 @@ public final class RedstoneProbe {
                     Recorder.out = null;
                     if (layout.name().equals(inspect)) dumpTicks(world, layout, tick);
                 }
-                // Leave nothing behind for the next layout to trip over.
-                for (Entity entity : world.getAllEntities()) entity.discard();
+                // Leave nothing behind for the next layout to trip over. The
+                // world's own list can hand back null while it is changing.
+                var leftover = new ArrayList<Entity>();
+                for (Entity entity : world.getAllEntities()) if (entity != null) leftover.add(entity);
+                leftover.forEach(Entity::discard);
             }
         }
         server.close();
