@@ -383,6 +383,15 @@ impl Chunk {
         block_entity::find_mut(&mut self.block_entities, pos)
     }
 
+    /// A spawner's NBT, for the timer that changes every tick it has a
+    /// player nearby. This doesn't mark the chunk for saving.
+    pub(super) fn spawner_nbt_mut(&mut self, pos: LocalPos) -> Option<&mut patinamc_nbt::Compound> {
+        match &mut block_entity::find_mut(&mut self.block_entities, pos)?.data {
+            BlockEntityData::Unmodelled(nbt) if block_entity::is_spawner(nbt) => Some(nbt),
+            _ => None,
+        }
+    }
+
     pub(super) fn tick_furnace(&mut self, pos: LocalPos) -> Option<block_entity::furnace::Tick> {
         let furnace = block_entity::find_mut(&mut self.block_entities, pos)?.as_furnace_mut()?;
         let change = furnace.tick();

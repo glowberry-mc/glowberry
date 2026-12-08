@@ -47,8 +47,17 @@ impl RegisteredMob {
         self.definition.natural_spawn
     }
 
+    /// The box a spawn has to fit in.
     pub fn dimensions(self) -> (f32, f32) {
-        (self.definition.width as f32, self.definition.height as f32)
+        let scale = self.definition.hooks.spawn_scale;
+        (
+            self.definition.width as f32 * scale,
+            self.definition.height as f32 * scale,
+        )
+    }
+
+    pub fn is_hostile(self) -> bool {
+        self.definition.hostile.is_some()
     }
 }
 
@@ -143,6 +152,8 @@ pub enum NaturalSpawn {
         baby_chance: f32,
         sky_above_powder_snow: bool,
     },
+    /// A monster that spawns in any light, such as a blaze.
+    AnyLightMonster,
 }
 
 impl NaturalSpawn {
@@ -248,6 +259,8 @@ pub struct MobHooks {
     pub immune_effects: &'static [&'static str],
     /// Multiplies its dimensions, as a cube's size does.
     pub scale: Option<fn(&Mob) -> f32>,
+    /// Multiplies the box a spawn has to fit in, before it knows its size.
+    pub spawn_scale: f32,
     /// What it leaves behind when it dies, as smaller mobs of its own type.
     pub split: Option<Split>,
 }
@@ -296,6 +309,7 @@ impl MobHooks {
         hit_effect: None,
         immune_effects: &[],
         scale: None,
+        spawn_scale: 1.0,
         split: None,
     };
 }

@@ -35,7 +35,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.wait_ticks(65).await;
     blaze(bot).await?;
     wither_skeleton(bot).await?;
-    magma_cube(bot).await
+    magma_cube(bot).await?;
+    spawner(bot).await
 }
 
 /// A blaze charges, shoots small fireballs that hurt, and drops a rod or XP.
@@ -291,5 +292,29 @@ async fn magma_cube(bot: &Client) -> eyre::Result<()> {
         "[{}] the dead cube split into {pieces} smaller ones",
         bot.username()
     );
+    Ok(())
+}
+
+/// A monster spawner with a blaze to spawn places one within a couple of
+/// seconds of the player being near, however bright it is.
+async fn spawner(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("kill @e[type=magma_cube]");
+    bot.write_command_packet("effect clear @s");
+    bot.write_command_packet("effect give @s instant_health 1 3");
+    bot.write_command_packet(
+        "setblock ~ ~3 ~8 spawner{SpawnData:{entity:{id:\"minecraft:blaze\"}},MinSpawnDelay:20s,MaxSpawnDelay:20s,Delay:1s,SpawnCount:1s}",
+    );
+    let mut blaze = None;
+    for _ in 0..200 {
+        blaze = bot.nearest_entity_by::<(), With<Blaze>>(|_| true)?;
+        if blaze.is_some() {
+            break;
+        }
+        bot.wait_ticks(1).await;
+    }
+    bot.write_command_packet("setblock ~ ~3 ~8 air");
+    bot.write_command_packet("kill @e[type=blaze]");
+    eyre::ensure!(blaze.is_some(), "the blaze spawner never spawned a blaze");
+    println!("[{}] the blaze spawner spawned a blaze", bot.username());
     Ok(())
 }

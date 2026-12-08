@@ -172,6 +172,8 @@ pub struct World {
     height: Height,
     dir: PathBuf,
     furnace_tickers: Vec<BlockPos>,
+    /// Loaded monster spawners, which count down while a player is near.
+    spawner_tickers: Vec<BlockPos>,
     /// Blocks pistons are moving, in the order they set off, which is the
     /// order they advance and arrive in.
     pub(crate) moving_blocks: Vec<BlockPos>,
@@ -332,6 +334,7 @@ impl World {
             height: dimension.height(),
             dir: dir.to_owned(),
             furnace_tickers: Vec::new(),
+            spawner_tickers: Vec::new(),
             moving_blocks: Vec::new(),
             handling_tick: false,
             chest_viewers: HashMap::new(),
@@ -378,6 +381,7 @@ impl World {
             height: dimension.height(),
             dir: self.dir.clone(),
             furnace_tickers: Vec::new(),
+            spawner_tickers: Vec::new(),
             moving_blocks: Vec::new(),
             handling_tick: false,
             chest_viewers: HashMap::new(),
@@ -670,6 +674,13 @@ impl World {
                                 .block_entities
                                 .iter()
                                 .filter(|entry| entry.as_furnace().is_some())
+                                .map(|entry| entry.pos.world_pos(pos)),
+                        );
+                        self.spawner_tickers.extend(
+                            chunk
+                                .block_entities
+                                .iter()
+                                .filter(|entry| is_spawner_entity(&entry.data))
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
                         chunk.daylight_detectors(pos, &mut self.daylight_detectors);
@@ -1095,6 +1106,9 @@ impl World {
             if matches!(&data, BlockEntityData::Moving(_)) {
                 self.moving_blocks.push(pos);
             }
+            if is_spawner_entity(&data) && !self.spawner_tickers.contains(&pos) {
+                self.spawner_tickers.push(pos);
+            }
             chunk.set_block_entity(local, data);
         }
     }
@@ -1115,6 +1129,26 @@ impl World {
         self.chunks
             .get_mut(&ChunkPos::of_block(pos))?
             .remove_block_entity(local)
+    }
+
+    /// The loaded monster spawners, dropping any that were broken or whose
+    /// chunk has gone.
+    pub fn spawner_positions(&mut self) -> Vec<BlockPos> {
+        let chunks = &mut self.chunks;
+        self.spawner_tickers.retain(|&pos| {
+            LocalPos::from_block(pos)
+                .zip(chunks.get_mut(&ChunkPos::of_block(pos)))
+                .is_some_and(|(local, chunk)| chunk.spawner_nbt_mut(local).is_some())
+        });
+        self.spawner_tickers.clone()
+    }
+
+    /// A spawner's saved NBT, which doesn't mark its chunk for saving.
+    pub fn spawner_nbt_mut(&mut self, pos: BlockPos) -> Option<&mut patinamc_nbt::Compound> {
+        let local = LocalPos::from_block(pos)?;
+        self.chunks
+            .get_mut(&ChunkPos::of_block(pos))?
+            .spawner_nbt_mut(local)
     }
 
     /// Only loaded furnaces take part in the block entity tick.
@@ -1810,4 +1844,8 @@ mod tests {
         assert_eq!(generator.str("type"), Some("minecraft:flat"));
         fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+fn is_spawner_entity(data: &BlockEntityData) -> bool {
+    matches!(data, BlockEntityData::Unmodelled(nbt) if crate::block_entity::is_spawner(nbt))
 }

@@ -171,24 +171,35 @@ fn entity_categories(
 }
 
 fn light(out: &mut String, root: &Path) {
-    let dimension = root.join("dimension_type/overworld.json");
     let timeline = root.join("timeline/day.json");
-    for file in [&dimension, &timeline] {
-        println!("cargo:rerun-if-changed={}", file.display());
-    }
-    let dimension = read_json(&dimension);
-    let block = dimension["monster_spawn_block_light_limit"]
-        .as_u64()
+    println!("cargo:rerun-if-changed={}", timeline.display());
+    for (name, constant) in [
+        ("overworld", "OVERWORLD_MONSTER_LIGHT"),
+        ("the_nether", "NETHER_MONSTER_LIGHT"),
+    ] {
+        let path = root.join(format!("dimension_type/{name}.json"));
+        println!("cargo:rerun-if-changed={}", path.display());
+        let dimension = read_json(&path);
+        let block = dimension["monster_spawn_block_light_limit"]
+            .as_u64()
+            .unwrap();
+        // A single number, or a range the light is drawn from.
+        let sky = &dimension["monster_spawn_light_level"];
+        let (min, max) = if let Some(level) = sky.as_u64() {
+            (level, level)
+        } else {
+            assert_eq!(sky["type"], "minecraft:uniform");
+            (
+                sky["min_inclusive"].as_u64().unwrap(),
+                sky["max_inclusive"].as_u64().unwrap(),
+            )
+        };
+        writeln!(
+            out,
+            "pub(crate) const {constant}: (u8, u8, u8) = ({block}, {min}, {max});"
+        )
         .unwrap();
-    let sky = &dimension["monster_spawn_light_level"];
-    assert_eq!(sky["type"], "minecraft:uniform");
-    let min = sky["min_inclusive"].as_u64().unwrap();
-    let max = sky["max_inclusive"].as_u64().unwrap();
-    writeln!(
-        out,
-        "pub(crate) const OVERWORLD_MONSTER_LIGHT: (u8, u8, u8) = ({block}, {min}, {max});"
-    )
-    .unwrap();
+    }
     let timeline = read_json(&timeline);
     let frames = timeline["tracks"]["minecraft:gameplay/sky_light_level"]["keyframes"]
         .as_array()

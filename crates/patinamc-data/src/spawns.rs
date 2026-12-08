@@ -96,7 +96,10 @@ pub fn structure_overrides(category: Category) -> &'static [StructureSpawns] {
     crate::STRUCTURE_SPAWNS[category as usize]
 }
 
+/// The block light limit, then the range the light level a monster needs is
+/// drawn from, of a dimension.
 pub const OVERWORLD_MONSTER_LIGHT: (u8, u8, u8) = crate::OVERWORLD_MONSTER_LIGHT;
+pub const NETHER_MONSTER_LIGHT: (u8, u8, u8) = crate::NETHER_MONSTER_LIGHT;
 pub const OVERWORLD_SKY_LIGHT: &[(i64, f32)] = crate::OVERWORLD_SKY_LIGHT;
 
 pub struct VariantRule {

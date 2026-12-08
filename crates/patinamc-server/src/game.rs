@@ -83,6 +83,7 @@ mod random_ticks;
 mod ray;
 mod recipes;
 mod redstone;
+mod spawners;
 mod spawning;
 mod stats;
 mod survival;

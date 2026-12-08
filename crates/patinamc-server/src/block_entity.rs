@@ -486,6 +486,12 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
     }
 }
 
+/// A monster spawner's saved NBT. It stays as vanilla saves it, whatever the
+/// server does with its timers.
+pub fn is_spawner(nbt: &Compound) -> bool {
+    nbt.str("id") == Some("minecraft:mob_spawner")
+}
+
 pub fn insert_sorted(list: &mut Vec<BlockEntity>, entry: BlockEntity) {
     match list.binary_search_by_key(&entry.pos, |e| e.pos) {
         Ok(idx) => list[idx] = entry,

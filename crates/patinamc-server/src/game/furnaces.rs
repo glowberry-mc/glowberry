@@ -57,6 +57,7 @@ impl Game {
         if self.world.game_time() % 20 == 0 {
             self.look_at_the_sky();
         }
+        self.tick_spawners();
         self.notify_container_changes();
     }
 

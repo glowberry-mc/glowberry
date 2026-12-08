@@ -42,7 +42,7 @@ pub(super) static MAGMA_CUBE: MobType = MobType {
         experience: 1,
         loot: None,
     }),
-    natural_spawn: None,
+    natural_spawn: Some(NaturalSpawn::AnyLightMonster),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,
@@ -98,6 +98,8 @@ pub(super) static MAGMA_CUBE: MobType = MobType {
         drops: Some(drops),
         experience: Some(|mob| size(mob)),
         scale: Some(|mob| size(mob) as f32),
+        // A cube is checked for room as if it were a size 4.
+        spawn_scale: 4.0,
         split: Some(Split {
             child: split_child,
         }),

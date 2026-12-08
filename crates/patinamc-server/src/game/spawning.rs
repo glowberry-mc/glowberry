@@ -226,14 +226,7 @@ impl Cycle {
             self.candidates.swap(i, j);
         }
 
-        let rain = world.terrain.rain_level();
-        let thunder = world.terrain.thunder_level() * rain;
-        let shade = if thunder > 0.9 {
-            // Vanilla's thunderstorm check uses a fixed sky darkening of ten.
-            10
-        } else {
-            sky_darken(world.terrain.day_time(), rain, thunder)
-        };
+        let shade = current_shade(world.terrain);
         let spawn = world.terrain.spawn().pos.map(|axis| f64::from(axis) + 0.5);
         for i in 0..self.candidates.len() {
             let chunk = self.candidates[i];
@@ -348,7 +341,7 @@ impl Cycle {
                     .entries
                     .iter()
                     .any(|other| other.entity == entry.entity)
-                    || (matches!(kind, NaturalSpawn::Monster { .. }) && distance > RANGE * RANGE)
+                    || (!matches!(kind, NaturalSpawn::Animal { .. }) && distance > RANGE * RANGE)
                     || !world.ground_allows(pos, kind, shade, &mut self.random)
                 {
                     continue;
@@ -373,6 +366,7 @@ impl Cycle {
                     NaturalSpawn::Animal { .. } => {
                         mob.set_generated(biome, placed, &mut individual)
                     }
+                    NaturalSpawn::AnyLightMonster => mob.set_generated(biome, 0, &mut individual),
                     NaturalSpawn::Monster { baby_chance, .. } => {
                         if placed == 0 && baby_chance > 0.0 {
                             baby_group = self.random.next_f32() < baby_chance;
@@ -435,6 +429,7 @@ impl SpawnWorld<'_> {
         }
         match kind {
             NaturalSpawn::Animal { ground_tag } => in_tag(below, ground_tag),
+            NaturalSpawn::AnyLightMonster => true,
             NaturalSpawn::Monster {
                 sky_above_powder_snow,
                 ..
@@ -451,8 +446,13 @@ impl SpawnWorld<'_> {
                         (pos.z & 15) as usize,
                     )
                 };
-                monster_light(level(Channel::Sky), || level(Channel::Block), shade, random)
-                    && (!sky_above_powder_snow || self.sees_sky_above_powder_snow(pos))
+                monster_light(
+                    level(Channel::Sky),
+                    || level(Channel::Block),
+                    shade,
+                    random,
+                    monster_light_rule(self.terrain.dimension()),
+                ) && (!sky_above_powder_snow || self.sees_sky_above_powder_snow(pos))
             }
         }
     }
@@ -482,13 +482,49 @@ fn in_tag(state: BlockState, name: &str) -> bool {
         .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok())
 }
 
-fn monster_light(
+/// What the monster light test draws, so a spawner can use the game's own
+/// random where natural spawning uses its carver one.
+pub(super) trait LightDraws {
+    fn below(&mut self, bound: i32) -> i32;
+    fn between(&mut self, min: i32, max: i32) -> i32;
+}
+
+impl LightDraws for CarverRandom {
+    fn below(&mut self, bound: i32) -> i32 {
+        CarverRandom::below(self, bound)
+    }
+
+    fn between(&mut self, min: i32, max: i32) -> i32 {
+        CarverRandom::between(self, min, max)
+    }
+}
+
+impl LightDraws for crate::rng::Rng {
+    fn below(&mut self, bound: i32) -> i32 {
+        crate::rng::Rng::below(self, bound as u32) as i32
+    }
+
+    fn between(&mut self, min: i32, max: i32) -> i32 {
+        crate::rng::Rng::between(self, i64::from(min), i64::from(max)) as i32
+    }
+}
+
+/// The dimension's block light limit and range of light levels a monster
+/// can spawn in.
+pub(super) fn monster_light_rule(dimension: crate::world::Dimension) -> (u8, u8, u8) {
+    match dimension {
+        crate::world::Dimension::Overworld => spawns::OVERWORLD_MONSTER_LIGHT,
+        crate::world::Dimension::Nether => spawns::NETHER_MONSTER_LIGHT,
+    }
+}
+
+pub(super) fn monster_light(
     sky: u8,
     block: impl FnOnce() -> u8,
     shade: u8,
-    random: &mut CarverRandom,
+    random: &mut impl LightDraws,
+    (block_limit, min, max): (u8, u8, u8),
 ) -> bool {
-    let (block_limit, min, max) = spawns::OVERWORLD_MONSTER_LIGHT;
     if i32::from(sky) > random.below(32) {
         return false;
     }
@@ -496,6 +532,18 @@ fn monster_light(
     block <= block_limit
         && i32::from(block.max(sky.saturating_sub(shade)))
             <= random.between(i32::from(min), i32::from(max))
+}
+
+/// How much the sky is darkened for monster light tests right now.
+pub(super) fn current_shade(world: &crate::world::World) -> u8 {
+    let rain = world.rain_level();
+    let thunder = world.thunder_level() * rain;
+    if thunder > 0.9 {
+        // Vanilla's thunderstorm check uses a fixed sky darkening of ten.
+        10
+    } else {
+        sky_darken(world.day_time(), rain, thunder)
+    }
 }
 
 pub(super) fn sky_darken(time: i64, rain: f32, thunder: f32) -> u8 {

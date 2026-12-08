@@ -706,7 +706,7 @@ enum Argument<'a> {
     GameProfile(GameProfileTarget),
     Position(Coordinates<3>),
     Rotation(Coordinates<2>),
-    BlockState(BlockState),
+    BlockState(BlockState, Option<Box<patinamc_nbt::Compound>>),
     BlockPredicate(BlockPredicate),
     Particle(i32, String),
     Eyes(bool),
@@ -845,7 +845,10 @@ fn parse_arg<'a>(
         CommandArgument::BlockPos => Argument::Position(Coordinates::parse_block_pos(reader)?),
         CommandArgument::Vec3 => Argument::Position(Coordinates::parse(reader)?),
         CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader)?),
-        CommandArgument::BlockState => Argument::BlockState(arguments::parse_block_state(reader)?),
+        CommandArgument::BlockState => {
+            let (state, nbt) = arguments::parse_block_state(reader)?;
+            Argument::BlockState(state, nbt)
+        }
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
         | CommandArgument::Resource(_)
         | CommandArgument::ResourceKey(_) => {

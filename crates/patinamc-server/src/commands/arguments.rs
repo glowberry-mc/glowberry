@@ -868,7 +868,10 @@ fn skip_optional_nbt(reader: &mut Cursor<'_>) -> Result<(), CommandError> {
     Err(CommandError::at("parsing.expected.end_of_compound", start))
 }
 
-pub(super) fn parse_block_state(reader: &mut Cursor<'_>) -> Result<BlockState, CommandError> {
+/// A block id with its properties, and the `{...}` block entity data after it if given.
+pub(super) fn parse_block_state(
+    reader: &mut Cursor<'_>,
+) -> Result<(BlockState, Option<Box<Compound>>), CommandError> {
     let start = reader.pos;
     if reader.peek() == Some('#') {
         return Err(CommandError::at("argument.block.tag.disallowed", start));
@@ -883,7 +886,11 @@ pub(super) fn parse_block_state(reader: &mut Cursor<'_>) -> Result<BlockState, C
         )
     })?;
     let props = parse_block_properties(reader)?;
-    skip_optional_nbt(reader)?;
+    let nbt = if reader.peek() == Some('{') {
+        Some(Box::new(parse_compound(reader)?))
+    } else {
+        None
+    };
     let mut state = block.default_state();
     let mut seen: Vec<&str> = Vec::new();
     for (key, val) in &props {
@@ -914,7 +921,7 @@ pub(super) fn parse_block_state(reader: &mut Cursor<'_>) -> Result<BlockState, C
         })?;
         seen.push(key.as_str());
     }
-    Ok(state)
+    Ok((state, nbt))
 }
 
 pub(super) struct BlockPredicate {
@@ -1488,11 +1495,11 @@ mod tests {
             "argument.time.tick_count_too_low"
         );
 
-        let stone = parse_block_state(&mut Cursor::new("stone", 0))
+        let (stone, _) = parse_block_state(&mut Cursor::new("stone", 0))
             .ok()
             .unwrap();
         assert_eq!(stone.block().name(), "minecraft:stone");
-        let stairs = parse_block_state(&mut Cursor::new(
+        let (stairs, _) = parse_block_state(&mut Cursor::new(
             "minecraft:oak_stairs[facing=north,half=top]",
             0,
         ))
@@ -1511,7 +1518,7 @@ mod tests {
         let pred = BlockPredicate::parse(&mut Cursor::new("#minecraft:planks", 0))
             .ok()
             .unwrap();
-        let oak_planks = parse_block_state(&mut Cursor::new("oak_planks", 0))
+        let (oak_planks, _) = parse_block_state(&mut Cursor::new("oak_planks", 0))
             .ok()
             .unwrap();
         assert!(pred.matches(oak_planks));

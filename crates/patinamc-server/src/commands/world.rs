@@ -8,6 +8,7 @@ use patinamc_protocol::packets::block::BlockPos;
 use super::*;
 use crate::{
     block::{self, BlockWorld},
+    block_entity::BlockEntityData,
     player_data::OVERWORLD,
     world::chunk::ChunkPos,
 };
@@ -221,7 +222,7 @@ fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
 
 fn setblock(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
     let pos = resolve_block_pos(game, source, context, "pos").expect("pos argument");
-    let Some(&Argument::BlockState(state)) = context.get("block") else {
+    let Some(&Argument::BlockState(state, ref nbt)) = context.get("block") else {
         unreachable!()
     };
     check_pos_loaded(game, pos)?;
@@ -236,7 +237,22 @@ fn setblock(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
         game.apply_effects(effects);
         changed
     };
-    if !changed {
+    // Block entity data only lands on a block that has one.
+    let kind = state.block().data().block_entity_type();
+    let stored = match (nbt, kind) {
+        (Some(data), Some(kind)) => {
+            let mut data = data.clone();
+            data.insert("id", kind.name());
+            data.insert("x", pos.x);
+            data.insert("y", pos.y);
+            data.insert("z", pos.z);
+            game.world
+                .set_block_entity(pos, BlockEntityData::from_nbt(data));
+            true
+        }
+        _ => false,
+    };
+    if !changed && !stored {
         return Err(CommandError::new("commands.setblock.failed"));
     }
     feedback(
@@ -253,7 +269,7 @@ fn setblock(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
 fn fill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
     let from = resolve_block_pos(game, source, context, "from").expect("from argument");
     let to = resolve_block_pos(game, source, context, "to").expect("to argument");
-    let Some(&Argument::BlockState(block_state)) = context.get("block") else {
+    let Some(&Argument::BlockState(block_state, _)) = context.get("block") else {
         unreachable!()
     };
     let (min, max) = bounding_box(from, to);

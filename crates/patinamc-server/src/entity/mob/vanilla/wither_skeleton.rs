@@ -42,7 +42,7 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
         experience: 5,
         loot: None,
     }),
-    natural_spawn: None,
+    natural_spawn: Some(NaturalSpawn::MONSTER),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,

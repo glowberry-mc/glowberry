@@ -133,6 +133,7 @@ public final class MobProbe {
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
                     case "placements" -> placements(args);
+                    case "rules" -> rules(server.overworld());
                     case "natural" -> natural(server.overworld(), args);
                     case "suffocation" -> suffocation(server.overworld());
                     case "nether-mobs" -> netherMobs(server.overworld());
@@ -894,6 +895,52 @@ public final class MobProbe {
                     }
                     dump.printf("normal %d %d %d %s %s%n", world.getSeed(), x, z, biome.getRegisteredName(), snapshot);
                     for (var tag : chunk.getEntities()) entity(tag);
+                }
+            }
+        }
+    }
+
+    /**
+     * Records which light levels and floors vanilla's spawn rules accept for
+     * the fortress mobs, as a natural spawn and as a monster spawner's. Each
+     * line is the mob, the ground below it, the block light at the point and
+     * the difficulty, with how many of 400 draws passed the rule and whether
+     * the position itself is acceptable.
+     */
+    static void rules(ServerLevel world) {
+        var point = new BlockPos(8, 70, 8);
+        var types = List.of(EntityTypes.ZOMBIE, EntityTypes.SKELETON, EntityTypes.BLAZE,
+            EntityTypes.WITHER_SKELETON, EntityTypes.MAGMA_CUBE);
+        for (var reason : List.of(EntitySpawnReason.NATURAL, EntitySpawnReason.SPAWNER)) {
+            for (var difficulty : List.of(net.minecraft.world.Difficulty.NORMAL, net.minecraft.world.Difficulty.PEACEFUL)) {
+                for (var ground : List.of(Blocks.STONE, Blocks.NETHERRACK, Blocks.GLASS, Blocks.AIR)) {
+                    for (int light : new int[] {0, 1, 7, 8, 11, 12, 15}) {
+                        for (var type : types) {
+                            var probe = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+                                new Class<?>[] {ServerLevelAccessor.class}, (self, method, values) -> {
+                                    return switch (method.getName()) {
+                                        case "getBlockState" -> point.below().equals(values[0])
+                                            ? ground.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                                        case "getBrightness" -> values[0] == LightLayer.SKY ? 0 : light;
+                                        case "getMaxLocalRawBrightness", "getEffectiveSkyBrightness" -> light;
+                                        case "getSkyDarken" -> 0;
+                                        case "getDifficulty" -> difficulty;
+                                        default -> method.isDefault()
+                                            ? java.lang.reflect.InvocationHandler.invokeDefault(self, method, values)
+                                            : method.invoke(world, values);
+                                    };
+                                });
+                            var rng = new LegacyRandomSource(1);
+                            int accepted = 0;
+                            for (int i = 0; i < 400; ++i) {
+                                if (SpawnPlacements.checkSpawnRules(type, probe, reason, point, rng)) ++accepted;
+                            }
+                            dump.printf("rule %s %s %s ground=%s block-light=%d position-ok=%s accepted=%d/400%n",
+                                reason, BuiltInRegistries.ENTITY_TYPE.getKey(type), difficulty,
+                                BuiltInRegistries.BLOCK.getKey(ground), light,
+                                SpawnPlacements.isSpawnPositionOk(type, probe, point), accepted);
+                        }
+                    }
                 }
             }
         }

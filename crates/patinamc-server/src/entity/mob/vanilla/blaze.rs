@@ -45,7 +45,7 @@ pub(super) static BLAZE: MobType = MobType {
         experience: 10,
         loot: None,
     }),
-    natural_spawn: None,
+    natural_spawn: Some(NaturalSpawn::AnyLightMonster),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,

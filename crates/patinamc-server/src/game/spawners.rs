@@ -1,0 +1,396 @@
+//! Monster spawner blocks. With a player near, one counts down and then
+//! places mobs around itself. Its NBT stays as vanilla saves it, so the
+//! timer and the mob it picks next live there and nowhere else.
+
+use patinamc_data::{Aabb, EntityTypeId};
+use patinamc_nbt::{Compound, Tag};
+use patinamc_protocol::{
+    encode,
+    packets::{
+        block::{BlockPos, LevelEvent},
+        play::{self, GameMode},
+    },
+};
+
+use super::{
+    Game,
+    spawning::{current_shade, monster_light, monster_light_rule},
+};
+use crate::{
+    block::Effect,
+    entity::{
+        intersects,
+        mob::{NaturalSpawn, RegisteredMob},
+        physics,
+    },
+    world::chunk::ChunkPos,
+};
+
+/// Vanilla's values for whatever a spawner's NBT leaves out.
+const DEFAULTS: [(&str, i16); 7] = [
+    ("Delay", 20),
+    ("MinSpawnDelay", 200),
+    ("MaxSpawnDelay", 800),
+    ("SpawnCount", 4),
+    ("MaxNearbyEntities", 6),
+    ("RequiredPlayerRange", 16),
+    ("SpawnRange", 4),
+];
+/// Smoke and flames over the spawner.
+const SPAWN_PARTICLES: i32 = 2004;
+/// Tells a client to restart the spawner's spin.
+const DELAY_RESET: u8 = 1;
+const SPAWN_POOF: u8 = 20;
+
+struct Settings {
+    delay: i32,
+    min_delay: i32,
+    max_delay: i32,
+    count: i32,
+    max_nearby: i32,
+    player_range: i32,
+    spawn_range: i32,
+}
+
+impl Settings {
+    fn read(nbt: &Compound) -> Self {
+        let [
+            delay,
+            min_delay,
+            max_delay,
+            count,
+            max_nearby,
+            player_range,
+            spawn_range,
+        ] = DEFAULTS.map(|(key, default)| match nbt.get(key) {
+            Some(Tag::Byte(v)) => i32::from(*v),
+            Some(Tag::Short(v)) => i32::from(*v),
+            Some(Tag::Int(v)) => *v,
+            Some(Tag::Long(v)) => *v as i32,
+            _ => i32::from(default),
+        });
+        Self {
+            delay,
+            min_delay,
+            max_delay,
+            count,
+            max_nearby,
+            player_range,
+            spawn_range,
+        }
+    }
+}
+
+/// Writes out what vanilla would have saved: every setting, and the weighted
+/// list the next mob is picked from.
+fn complete(nbt: &mut Compound) {
+    for (key, default) in DEFAULTS {
+        if !nbt.contains(key) {
+            nbt.insert(key, default);
+        }
+    }
+    if !nbt.contains("SpawnPotentials")
+        && let Some(data) = nbt.get("SpawnData").cloned()
+    {
+        nbt.insert(
+            "SpawnPotentials",
+            vec![Tag::compound(
+                Compound::new().with("data", data).with("weight", 1),
+            )],
+        );
+    }
+}
+
+impl Game {
+    pub(super) fn tick_spawners(&mut self) {
+        if !self
+            .world
+            .game_rules()
+            .get_bool("minecraft:spawner_blocks_work", true)
+        {
+            return;
+        }
+        for pos in self.world.spawner_positions() {
+            self.tick_spawner(pos);
+        }
+    }
+
+    fn tick_spawner(&mut self, pos: BlockPos) {
+        let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+            return;
+        };
+        let settings = Settings::read(nbt);
+        let centre = [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5);
+        let range = f64::from(settings.player_range);
+        let near = self.players.iter().any(|player| {
+            !player.vitals.is_dead()
+                && player.game_mode != GameMode::Spectator
+                && (0..3)
+                    .map(|axis| (player.position[axis] - centre[axis]).powi(2))
+                    .sum::<f64>()
+                    <= range * range
+        });
+        if !near {
+            return;
+        }
+        complete(nbt);
+        let mut delay = settings.delay;
+        if delay == -1 {
+            delay = self.restart_spawner(pos);
+        }
+        if delay > 0 {
+            if let Some(nbt) = self.world.spawner_nbt_mut(pos) {
+                nbt.insert("Delay", (delay - 1) as i16);
+            }
+            return;
+        }
+
+        let entity = self
+            .world
+            .spawner_nbt_mut(pos)
+            .and_then(|nbt| nbt.compound("SpawnData")?.compound("entity").cloned());
+        let mut spawned = false;
+        for _ in 0..settings.count.max(0) {
+            let Some(entity) = entity.clone() else {
+                self.restart_spawner(pos);
+                return;
+            };
+            let kind = entity.str("id").map(str::to_owned);
+            let ty = kind
+                .as_deref()
+                .and_then(EntityTypeId::from_name)
+                .and_then(|id| self.world.mob_registry().get(id).map(|ty| (id, ty)));
+            // A mob PatinaMC doesn't simulate can't be placed, so the spawner
+            // just waits out its delay again.
+            let (Some(kind), Some((type_id, ty))) = (kind, ty) else {
+                self.restart_spawner(pos);
+                return;
+            };
+            match self.spawner_attempt(pos, &settings, (type_id, ty), &kind, entity) {
+                Attempt::Spawned => spawned = true,
+                Attempt::Blocked => {}
+                Attempt::Crowded => {
+                    self.restart_spawner(pos);
+                    return;
+                }
+            }
+        }
+        if spawned {
+            self.restart_spawner(pos);
+        }
+    }
+
+    /// One try at placing a mob. Where it goes is drawn around the spawner
+    /// unless the mob's data names a spot.
+    fn spawner_attempt(
+        &mut self,
+        pos: BlockPos,
+        settings: &Settings,
+        (type_id, ty): (EntityTypeId, RegisteredMob),
+        kind: &str,
+        mut entity: Compound,
+    ) -> Attempt {
+        let spread = f64::from(settings.spawn_range);
+        let named = entity.list("Pos").and_then(|list| match list {
+            [x, y, z] => Some([x.as_double()?, y.as_double()?, z.as_double()?]),
+            _ => None,
+        });
+        let at = named.unwrap_or_else(|| {
+            let x = f64::from(pos.x) + (self.rng.next_f64() - self.rng.next_f64()) * spread + 0.5;
+            let y = f64::from(pos.y + self.rng.below(3) as i32 - 1);
+            let z = f64::from(pos.z) + (self.rng.next_f64() - self.rng.next_f64()) * spread + 0.5;
+            [x, y, z]
+        });
+        let (width, height) = ty.dimensions();
+        let radius = f64::from(width) * 0.5;
+        let area = Aabb {
+            min: [at[0] - radius, at[1], at[2] - radius],
+            max: [at[0] + radius, at[1] + f64::from(height), at[2] + radius],
+        };
+        if physics::is_stuck(&self.world, &area) || !self.spawner_allows(ty, at) {
+            return Attempt::Blocked;
+        }
+
+        let near = Aabb {
+            min: [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) - spread),
+            max: [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 1.0 + spread),
+        };
+        let mut nearby = 0;
+        self.entities.visit_sections(&near, |slot| {
+            if slot.is_mob() {
+                let mob = self.entities.mob(slot);
+                nearby += i32::from(mob.type_id == type_id && intersects(&near, &mob.bbox()));
+            }
+        });
+        if nearby >= settings.max_nearby {
+            return Attempt::Crowded;
+        }
+
+        let yaw = self.rng.next_f32() * 360.0;
+        entity.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.0)]);
+        if self.summon(kind, at, entity).is_err() {
+            return Attempt::Crowded;
+        }
+        let id = self.next_entity_id - 1;
+        self.apply_effects([Effect::Event {
+            except: None,
+            event: LevelEvent {
+                event: SPAWN_PARTICLES,
+                pos,
+                data: 0,
+                global: false,
+            },
+        }]);
+        self.broadcast_entity(
+            id,
+            encode(&play::EntityEvent {
+                entity_id: id,
+                event: SPAWN_POOF,
+            }),
+        );
+        Attempt::Spawned
+    }
+
+    /// Whether the mob may appear at `at` for a spawner: no hostile mobs on
+    /// peaceful, and monsters that mind the light need it dark enough. The
+    /// ground doesn't matter to a spawner.
+    fn spawner_allows(&mut self, ty: RegisteredMob, at: [f64; 3]) -> bool {
+        if ty.is_hostile() && self.world.difficulty() == patinamc_anvil::Difficulty::Peaceful {
+            return false;
+        }
+        if !matches!(ty.natural_spawn(), Some(NaturalSpawn::Monster { .. })) {
+            return true;
+        }
+        let pos = BlockPos::new(
+            at[0].floor() as i32,
+            at[1].floor() as i32,
+            at[2].floor() as i32,
+        );
+        let shade = current_shade(&self.world);
+        let rule = monster_light_rule(self.world.dimension());
+        let Some(chunk) = self.world.loaded(ChunkPos::of_block(pos)) else {
+            return false;
+        };
+        let level = |channel| {
+            chunk
+                .light()
+                .level(channel, (pos.x & 15) as usize, pos.y, (pos.z & 15) as usize)
+        };
+        monster_light(
+            level(Channel::Sky),
+            || level(Channel::Block),
+            shade,
+            &mut self.rng,
+            rule,
+        )
+    }
+
+    /// Starts the wait for the next spawn: a random time between the
+    /// spawner's minimum and maximum, and then the next mob drawn from its
+    /// weighted list, if it has one. Returns the new delay.
+    fn restart_spawner(&mut self, pos: BlockPos) -> i32 {
+        let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+            return 0;
+        };
+        complete(nbt);
+        let settings = Settings::read(nbt);
+        let delay = if settings.max_delay <= settings.min_delay {
+            settings.min_delay
+        } else {
+            settings.min_delay
+                + self
+                    .rng
+                    .below((settings.max_delay - settings.min_delay) as u32)
+                    as i32
+        };
+        nbt.insert("Delay", delay as i16);
+        let weights: Vec<u32> = nbt
+            .list("SpawnPotentials")
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                let weight = entry
+                    .as_compound()
+                    .and_then(|entry| entry.int("weight"))
+                    .unwrap_or(1);
+                weight.max(0) as u32
+            })
+            .collect();
+        let total: u32 = weights.iter().sum();
+        if total > 0 {
+            let mut roll = self.rng.below(total);
+            let chosen = weights
+                .iter()
+                .position(|&weight| {
+                    let hit = roll < weight;
+                    roll = roll.saturating_sub(weight);
+                    hit
+                })
+                .unwrap_or(0);
+            if let Some(data) = nbt
+                .list("SpawnPotentials")
+                .and_then(|list| list.get(chosen))
+                .and_then(Tag::as_compound)
+                .and_then(|entry| entry.get("data"))
+                .cloned()
+            {
+                nbt.insert("SpawnData", data);
+            }
+        }
+        self.send_block_event(pos, DELAY_RESET, 0);
+        delay
+    }
+}
+
+enum Attempt {
+    Spawned,
+    /// Nothing there: no room, or the light or difficulty is wrong.
+    Blocked,
+    /// Too many of its kind nearby, or the world refused it. The spawner
+    /// gives up until its next delay is over.
+    Crowded,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_spawner_gets_vanillas_settings_and_potentials() {
+        let mut nbt = Compound::new().with(
+            "SpawnData",
+            Compound::new().with("entity", Compound::new().with("id", "minecraft:blaze")),
+        );
+        complete(&mut nbt);
+        let settings = Settings::read(&nbt);
+        assert_eq!(
+            (
+                settings.delay,
+                settings.min_delay,
+                settings.max_delay,
+                settings.count,
+                settings.max_nearby,
+                settings.player_range,
+                settings.spawn_range,
+            ),
+            (20, 200, 800, 4, 6, 16, 4)
+        );
+        let Some(Tag::List(potentials)) = nbt.get("SpawnPotentials") else {
+            panic!("no SpawnPotentials");
+        };
+        assert_eq!(potentials.len(), 1);
+    }
+
+    #[test]
+    fn settings_read_any_integer_width() {
+        let nbt = Compound::new()
+            .with("Delay", Tag::Short(7))
+            .with("SpawnCount", Tag::Byte(2))
+            .with("RequiredPlayerRange", Tag::Int(40));
+        let settings = Settings::read(&nbt);
+        assert_eq!(
+            (settings.delay, settings.count, settings.player_range),
+            (7, 2, 40)
+        );
+    }
+}
