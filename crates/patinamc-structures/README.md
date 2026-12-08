@@ -208,10 +208,10 @@ second.
   whichever its thread found last, so a Nether fossil whose biome check
   lands on such a cell can start in one world and not the other. One of
   2,446 fossil starts over three seeds did. The starts test names them.
-- A fortress's blaze spawners and a bastion's magma cube spawner keep
-  their vanilla data and don't spawn yet. A fortress also sets where
-  blazes, wither skeletons and the rest spawn during play, which
-  PatinaMC doesn't do.
+- A fortress's blaze spawners and a bastion's magma cube spawner run, and
+  a fortress sets where blazes, wither skeletons and the rest spawn during
+  play. Zombified piglins are in its list but PatinaMC has no such mob yet,
+  so their draws are skipped.
 - A bastion's piglins, piglin brutes and hoglins are saved as entity data
   until PatinaMC has those mobs.
 - A portal's vines and leaves depend on what stood in its box when its

@@ -192,6 +192,24 @@ bows. On both servers, sampled monster spawns were within 24.01 to 127.99
 blocks. The vanilla trace is taken after the first entity tick, which can
 move a jockey's passengers vertically.
 
+### Spawn rules
+
+`tools/mob-probe/run.sh "$(mktemp -d)" rules` asks vanilla's placement check
+about the fortress mobs and the two monsters a dungeon spawner holds. A line
+is a spawn reason (natural or spawner), the mob, the difficulty, the block
+below, the block light, and how many of 400 draws passed. Sky light is zero
+there. PatinaMC's spawner and Nether passes follow it:
+
+- Zombies and skeletons need darkness, as in the natural pass: the light
+  drawn against the dimension's `monster_spawn_light_level`, with the block
+  light also at or under `monster_spawn_block_light_limit`. A spawner asks
+  the same and skips the ground check.
+- Blazes, wither skeletons and magma cubes ignore light at any level, except
+  that none of them spawn on peaceful.
+- The Nether's limits (block light 15, light 7) and the overworld's (0, and
+  0 to 7) are baked from `dimension_type`, which the probe's overworld can't
+  show, so a Nether run is checked by bot on a fortress instead.
+
 ### Unsupported overworld entries
 
 PatinaMC keeps the biome weights, draws the group count and consumes the

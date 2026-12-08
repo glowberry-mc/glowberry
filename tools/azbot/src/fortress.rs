@@ -1,11 +1,15 @@
 use azalea::{
+    BlockPos,
     ecs::query::With,
     entity::{
         ActiveEffects,
-        metadata::{AbstractCubeMobSize, Blaze, MagmaCube, SmallFireball, WitherSkeleton},
+        metadata::{
+            AbstractCubeMobSize, Blaze, MagmaCube, Skeleton, SmallFireball, WitherSkeleton,
+        },
     },
     prelude::*,
-    registry::builtin::MobEffect,
+    registry::builtin::{BlockKind, MobEffect},
+    world::WorldName,
 };
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
@@ -36,7 +40,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     blaze(bot).await?;
     wither_skeleton(bot).await?;
     magma_cube(bot).await?;
-    spawner(bot).await
+    spawner(bot).await?;
+    nether_spawning(bot).await
 }
 
 /// A blaze charges, shoots small fireballs that hurt, and drops a rod or XP.
@@ -317,4 +322,108 @@ async fn spawner(bot: &Client) -> eyre::Result<()> {
     eyre::ensure!(blaze.is_some(), "the blaze spawner never spawned a blaze");
     println!("[{}] the blaze spawner spawned a blaze", bot.username());
     Ok(())
+}
+
+/// Whether any fortress mob stands near the bot.
+fn natural_monster(bot: &Client) -> eyre::Result<Option<&'static str>> {
+    Ok(
+        if bot
+            .nearest_entity_by::<(), With<Blaze>>(|_| true)?
+            .is_some()
+        {
+            Some("blaze")
+        } else if bot
+            .nearest_entity_by::<(), With<WitherSkeleton>>(|_| true)?
+            .is_some()
+        {
+            Some("wither skeleton")
+        } else if bot
+            .nearest_entity_by::<(), With<MagmaCube>>(|_| true)?
+            .is_some()
+        {
+            Some("magma cube")
+        } else if bot
+            .nearest_entity_by::<(), With<Skeleton>>(|_| true)?
+            .is_some()
+        {
+            Some("skeleton")
+        } else {
+            None
+        },
+    )
+}
+
+/// Nether bricks within a few chunks of the bot, which a fortress leaves.
+fn fortress_blocks(bot: &Client) -> eyre::Result<u32> {
+    let world = bot.world()?;
+    let feet = BlockPos::from(bot.position()?);
+    let mut found = 0;
+    for x in (-32..=32).step_by(2) {
+        for z in (-32..=32).step_by(2) {
+            for y in (-24..=24).step_by(2) {
+                let pos = BlockPos::new(feet.x + x, feet.y + y, feet.z + z);
+                let kind = world.read().get_block_state(pos).map(BlockKind::from);
+                found += u32::from(kind == Some(BlockKind::NetherBricks));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Standing in a Nether fortress, its blazes and skeletons arrive on their
+/// own. Needs a world with structures, whichever level type.
+async fn nether_spawning(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("gamemode creative");
+    bot.write_command_packet("gamerule spawn_mobs true");
+    bot.write_command_packet("gamerule spawn_monsters true");
+    // The fortress's own blaze spawners would be seen otherwise.
+    bot.write_command_packet("gamerule spawner_blocks_work false");
+    bot.write_command_packet("difficulty normal");
+    for (x, z) in [
+        (0, 0),
+        (-60, -64),
+        (160, -100),
+        (-200, 120),
+        (300, 300),
+        (-400, -300),
+    ] {
+        bot.write_command_packet(&format!(
+            "execute in minecraft:the_nether run tp @s {x} 100 {z}"
+        ));
+        for _ in 0..300 {
+            if bot.component::<WorldName>()?.to_string() == "minecraft:the_nether" {
+                break;
+            }
+            bot.wait_ticks(2).await;
+        }
+        eyre::ensure!(
+            bot.component::<WorldName>()?.to_string() == "minecraft:the_nether",
+            "never reached the Nether"
+        );
+        bot.wait_ticks(200).await;
+        let bricks = fortress_blocks(bot)?;
+        println!(
+            "[{}] {x} {z}: {bricks} nether brick samples",
+            bot.username()
+        );
+        if bricks < 40 {
+            continue;
+        }
+        for kind in ["blaze", "wither_skeleton", "magma_cube", "skeleton"] {
+            bot.write_command_packet(&format!("kill @e[type={kind}]"));
+        }
+        bot.wait_ticks(20).await;
+        for tick in 0..3600 {
+            if let Some(name) = natural_monster(bot)? {
+                println!(
+                    "[{}] a {name} spawned in the fortress after {tick} ticks",
+                    bot.username()
+                );
+                return Ok(());
+            }
+            bot.wait_ticks(1).await;
+        }
+        eyre::bail!("a fortress at {x} {z} spawned nothing in three minutes");
+    }
+    eyre::bail!("found no fortress to stand in")
 }

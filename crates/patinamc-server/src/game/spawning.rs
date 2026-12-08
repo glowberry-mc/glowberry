@@ -20,10 +20,7 @@ use crate::{
         mob::{BABY_AGE, Mob, NaturalSpawn},
         physics,
     },
-    world::{
-        ChunkHasher,
-        chunk::{ChunkPos, HEIGHT, MIN_Y},
-    },
+    world::{ChunkHasher, chunk::ChunkPos},
 };
 
 const RANGE: f64 = 128.0;
@@ -139,10 +136,7 @@ impl Cycle {
 
 impl Game {
     pub(super) fn spawn_natural_mobs(&mut self) {
-        // Every mob natural spawning knows so far is an overworld one, and
-        // its caps and column checks assume the overworld's height.
-        if self.dimension() != crate::world::Dimension::Overworld
-            || self.players.is_empty()
+        if self.players.is_empty()
             || !self
                 .world
                 .game_rules()
@@ -258,9 +252,10 @@ impl Cycle {
         let z = self.random.below(16);
         let start = world.terrain.loaded(chunk).expect("candidate is loaded");
         let top = start.height(0, x as usize, z as usize);
-        let y = self.random.between(MIN_Y, top);
-        if !(MIN_Y + 1..=MIN_Y + HEIGHT).contains(&y)
-            || (y < MIN_Y + HEIGHT && start.block(x as usize, y, z as usize).blocks_spawn_column())
+        let (min_y, ceiling) = (start.min_y(), start.max_y());
+        let y = self.random.between(min_y, top);
+        if !(min_y + 1..=ceiling).contains(&y)
+            || (y < ceiling && start.block(x as usize, y, z as usize).blocks_spawn_column())
         {
             return 0;
         }
