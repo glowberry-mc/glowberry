@@ -1,0 +1,218 @@
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use azalea::{
+    EntityRef,
+    core::entity_id::MinecraftEntityId,
+    ecs::query::With,
+    entity::metadata::{Climbing, ExperienceOrb, Spider},
+    prelude::*,
+};
+
+pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
+    match event {
+        Event::Spawn => {
+            if let Err(error) = check(&bot).await {
+                eprintln!("[{}] spider test failed: {error:#}", bot.username());
+                std::process::exit(1);
+            }
+            std::process::exit(0);
+        }
+        Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
+        Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
+            eprintln!("[{}] spider test failed: {event:?}", bot.username());
+            std::process::exit(1);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn check(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("gamerule spawn_mobs false");
+    bot.write_command_packet("difficulty normal");
+    bot.write_command_packet("weather clear");
+    bot.write_command_packet("give @s iron_sword 1");
+    // Newly joined players have brief damage protection.
+    bot.wait_ticks(65).await;
+    daylight(bot).await?;
+    climbing(bot).await
+}
+
+/// The newest entity id `summoned` has handed out. The server numbers
+/// entities in order, so a dead mob Azalea still holds is never taken for a
+/// new one.
+static NEWEST: AtomicI32 = AtomicI32::new(0);
+
+/// Runs a summon command and waits for the new entity with marker `T`.
+pub async fn summoned<T: Component>(bot: &Client, command: &str) -> eyre::Result<EntityRef> {
+    bot.write_command_packet(command);
+    let newest = NEWEST.load(Ordering::Relaxed);
+    for _ in 0..60 {
+        if let Some(entity) =
+            bot.nearest_entity_by::<&MinecraftEntityId, With<T>>(|id: &MinecraftEntityId| {
+                id.0 > newest
+            })?
+        {
+            NEWEST.store(entity.minecraft_id()?.0, Ordering::Relaxed);
+            return Ok(entity);
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::bail!("`{command}` never showed up")
+}
+
+/// Waits up to `ticks` for the player's health to drop.
+async fn bitten(bot: &Client, ticks: u32) -> eyre::Result<bool> {
+    let health = bot.health()?;
+    for _ in 0..ticks {
+        bot.wait_ticks(1).await;
+        if bot.health()? < health {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Swings the sword until the mob dies, then stands where it fell.
+async fn kill(bot: &Client, mob: &EntityRef) -> eyre::Result<()> {
+    let id = mob.minecraft_id()?;
+    let mut resting = mob.position()?;
+    for _ in 0..10 {
+        let Some(mob) = bot.entity_by_minecraft_id(id)? else {
+            break;
+        };
+        if let Ok(position) = mob.position() {
+            resting = position;
+        }
+        if mob.health().is_ok_and(|health| health <= 0.0) {
+            break;
+        }
+        mob.look_at()?;
+        mob.attack();
+        bot.wait_ticks(15).await;
+    }
+    eyre::ensure!(
+        bot.entity_by_minecraft_id(id)?
+            .is_none_or(|mob| mob.health().is_ok_and(|health| health <= 0.0)),
+        "the spider survived the sword"
+    );
+    bot.write_command_packet(&format!(
+        "tp @s {:.5} {:.5} {:.5}",
+        resting.x, resting.y, resting.z
+    ));
+    Ok(())
+}
+
+/// At noon a spider leaves the player be, until the player hits it.
+async fn daylight(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("time set noon");
+    let spider = summoned::<Spider>(bot, "summon spider ~ ~ ~4").await?;
+    eyre::ensure!(
+        !bitten(bot, 100).await?,
+        "a spider in daylight attacked unprovoked"
+    );
+    // It may have strolled out of reach while it was calm, so close in and
+    // hit again until it bites back.
+    let mut bit = false;
+    for _ in 0..4 {
+        if spider.distance_to_client()? > 2.5 {
+            let at = spider.position()?;
+            bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", at.x, at.y, at.z + 2.0));
+            bot.wait_ticks(5).await;
+        }
+        spider.look_at()?;
+        spider.attack();
+        if bitten(bot, 100).await? {
+            bit = true;
+            break;
+        }
+    }
+    eyre::ensure!(bit, "a spider hit in daylight never bit back");
+    println!(
+        "[{}] daylight spider stayed calm until hit, then bit back",
+        bot.username()
+    );
+    kill(bot, &spider).await?;
+    // Pick up its drops now, so they don't count for the next spider.
+    bot.wait_ticks(40).await;
+    Ok(())
+}
+
+/// At midnight a spider climbs a three high pillar to bite the player on
+/// top, and dies for its string or experience.
+async fn climbing(bot: &Client) -> eyre::Result<()> {
+    bot.write_command_packet("time set midnight");
+    bot.write_command_packet("effect give @s instant_health 1 3");
+    bot.wait_ticks(5).await;
+    let feet = bot.position()?;
+    let [x, floor, z] = [feet.x.floor(), feet.y.floor(), feet.z.floor()];
+    bot.write_command_packet(&format!(
+        "fill {x} {floor} {z} {x} {} {z} stone",
+        floor + 2.0
+    ));
+    bot.write_command_packet(&format!("tp @s {} {} {}", x + 0.5, floor + 3.0, z + 0.5));
+    bot.wait_ticks(5).await;
+    let xp = bot.experience()?.total;
+    let strings = string_count(bot);
+    let spider = summoned::<Spider>(
+        bot,
+        &format!("summon spider {} {floor} {}", x + 0.5, z + 6.5),
+    )
+    .await?;
+    let (mut climbed, mut highest) = (false, f64::MIN);
+    let mut bit = false;
+    for _ in 0..400 {
+        climbed |= spider.component::<Climbing>()?.0;
+        highest = highest.max(spider.position()?.y);
+        if bitten(bot, 1).await? {
+            bit = true;
+            break;
+        }
+    }
+    // The bite can land on the tick it pulls itself up.
+    highest = highest.max(spider.position()?.y);
+    eyre::ensure!(climbed, "the spider never climbed");
+    eyre::ensure!(
+        highest >= floor + 2.0,
+        "the spider only got {:.2} up the wall",
+        highest - floor
+    );
+    eyre::ensure!(bit, "the spider never bit the player in its pen");
+    println!(
+        "[{}] spider climbed {:.2} blocks up the pillar and bit",
+        bot.username(),
+        highest - floor
+    );
+    kill(bot, &spider).await?;
+    // Orbs that land against the pillar or a few blocks off drift over only
+    // slowly, so now and then go and stand on the nearest.
+    for tick in 1..=200 {
+        let gained = bot.experience()?.total - xp;
+        let string = string_count(bot) - strings;
+        if gained >= 5 || string > 0 {
+            println!(
+                "[{}] killed the spider: {gained} XP and {string} string",
+                bot.username()
+            );
+            return Ok(());
+        }
+        if tick % 40 == 0
+            && let Some(orb) = bot.nearest_entity_by::<(), With<ExperienceOrb>>(|_: ()| true)?
+        {
+            let at = orb.position()?;
+            bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", at.x, at.y, at.z));
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::bail!("killed the spider but collected neither string nor experience")
+}
+
+fn string_count(bot: &Client) -> i32 {
+    bot.menu().map_or(0, |menu| {
+        menu.slots()
+            .into_iter()
+            .filter(|stack| stack.kind().to_string() == "minecraft:string")
+            .map(|stack| stack.count())
+            .sum()
+    })
+}

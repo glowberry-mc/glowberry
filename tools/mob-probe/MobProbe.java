@@ -1093,7 +1093,7 @@ public final class MobProbe {
 
     /**
      * Records which light levels and floors vanilla's spawn rules accept for
-     * the fortress mobs, as a natural spawn and as a monster spawner's. Each
+     * the fortress mobs and others, as a natural spawn and as a monster spawner's. Each
      * line is the mob, the ground below it, the block light at the point and
      * the difficulty, with how many of 400 draws passed the rule and whether
      * the position itself is acceptable.
@@ -1102,7 +1102,8 @@ public final class MobProbe {
         var point = new BlockPos(8, 70, 8);
         var types = List.of(EntityTypes.ZOMBIE, EntityTypes.SKELETON, EntityTypes.BLAZE,
             EntityTypes.WITHER_SKELETON, EntityTypes.MAGMA_CUBE, EntityTypes.PIGLIN,
-            EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.HOGLIN, EntityTypes.GHAST);
+            EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.HOGLIN, EntityTypes.GHAST,
+            EntityTypes.SPIDER, EntityTypes.CAVE_SPIDER, EntityTypes.ENDERMAN);
         var grounds = List.of(Blocks.STONE, Blocks.NETHERRACK, Blocks.GLASS, Blocks.AIR,
             Blocks.NETHER_WART_BLOCK, Blocks.WARPED_WART_BLOCK, Blocks.CRIMSON_NYLIUM,
             Blocks.NETHER_BRICKS, Blocks.MAGMA_BLOCK, Blocks.BEDROCK);

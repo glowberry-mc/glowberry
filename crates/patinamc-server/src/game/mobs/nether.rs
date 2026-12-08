@@ -77,6 +77,7 @@ impl Game {
                     Some(600),
                 );
             }
+            _ if self.entities.mob(slot).ty.hooks.shy_in_light => self.retaliate(slot, player),
             _ => {}
         }
     }

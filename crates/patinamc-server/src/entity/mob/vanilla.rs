@@ -27,6 +27,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
         "minecraft:wither_skeleton",
         &wither_skeleton::WITHER_SKELETON,
     );
+    registry.register(spider::SPIDER_NAME, &spider::SPIDER);
 }
 
 macro_rules! sounds {
@@ -46,6 +47,7 @@ pub(crate) mod ghast;
 pub(crate) mod magma_cube;
 pub(crate) mod nether;
 mod skeleton;
+pub(crate) mod spider;
 pub(crate) mod strider;
 mod villager;
 pub(crate) mod wither_skeleton;

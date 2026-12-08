@@ -33,6 +33,8 @@
 //! With `--villager` it trades with a farmer and checks a baby villager refuses.
 //! With `--fortress` it fights a blaze, a wither skeleton and a magma cube, and
 //! checks a monster spawner.
+//! With `--spider` it checks a spider's calm in daylight, its climb into a pen
+//! at night, its bite and drops.
 use std::{
     collections::HashSet,
     sync::{
@@ -56,6 +58,7 @@ mod recipe;
 mod redstone;
 mod skeleton;
 mod spawning;
+mod spider;
 mod strider;
 mod suffocate;
 mod villager;
@@ -113,6 +116,7 @@ async fn main() -> AppExit {
                     .map(|(file, folder)| format!("{file}\n{folder}"));
             }
             "--spawning" => state.spawning = true,
+            "--spider" => state.spider = true,
             "--villager" => state.villager = true,
             "--stay" => state.stay = true,
             "--cmd" => {
@@ -160,6 +164,7 @@ pub struct State {
     recipe_dump: Option<String>,
     book: recipe::Book,
     spawning: bool,
+    spider: bool,
     villager: bool,
     villager_wire: villager::Wire,
     ram_position: Option<(f64, f64)>,
@@ -230,6 +235,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.spawning {
         return spawning::handle(bot, event).await;
+    }
+    if state.spider {
+        return spider::handle(bot, event).await;
     }
     if state.villager {
         return villager::handle(bot, event, state.villager_wire).await;

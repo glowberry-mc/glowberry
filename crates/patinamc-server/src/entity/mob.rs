@@ -288,6 +288,13 @@ pub struct MobHooks {
     pub spawn_scale: f32,
     /// What it leaves behind when it dies, as smaller mobs of its own type.
     pub split: Option<Split>,
+    /// Climbs whatever it walks into, as a spider does.
+    pub climbs_walls: bool,
+    /// Only looks for a target in the dark, sometimes gives one up in bright
+    /// light and turns on a player who hurts it, as spiders do.
+    pub shy_in_light: bool,
+    /// Leaps at a target two to four blocks away with this upward speed.
+    pub leap: Option<f64>,
 }
 
 /// How many mobs a death makes, and how each of them is set up. `child` is
@@ -340,6 +347,9 @@ impl MobHooks {
         scale: None,
         spawn_scale: 1.0,
         split: None,
+        climbs_walls: false,
+        shy_in_light: false,
+        leap: None,
     };
 }
 
@@ -489,6 +499,7 @@ impl MobFlags {
     const INVULNERABLE: u8 = 1;
     const SILENT: u8 = 2;
     const AGGRESSIVE: u8 = 4;
+    const CLIMBING: u8 = 8;
 
     pub fn new(invulnerable: bool, silent: bool) -> Self {
         Self((u8::from(invulnerable) * Self::INVULNERABLE) | (u8::from(silent) * Self::SILENT))
@@ -504,6 +515,11 @@ impl MobFlags {
 
     pub fn silent(self) -> bool {
         self.0 & Self::SILENT != 0
+    }
+
+    /// Set while a wall climber pushes against a wall.
+    pub fn climbing(self) -> bool {
+        self.0 & Self::CLIMBING != 0
     }
 }
 
@@ -1014,8 +1030,16 @@ impl Mob {
         }
         let levitation = self.effects.level("minecraft:levitation");
         let slow_falling = self.effects.level("minecraft:slow_falling") > 0 && self.vel[1] <= 0.0;
-        if wet || slow_falling || levitation > 0 {
+        let climbing = self.ty.hooks.climbs_walls && self.flags.climbing();
+        if wet || slow_falling || levitation > 0 || climbing {
             self.fall = 0.0;
+        }
+        if climbing && !wet {
+            // Clinging to a wall caps the speed along it and the fall.
+            for axis in [0, 2] {
+                self.vel[axis] = self.vel[axis].clamp(-0.15, 0.15);
+            }
+            self.vel[1] = self.vel[1].max(-0.15);
         }
         let b = self.bbox();
         let collide = if self.ty.hooks.lava_walker {
@@ -1055,6 +1079,15 @@ impl Mob {
             self.on_ground |= self.pos[1].rem_euclid(1.0) >= physics::LAVA_FLOOR
                 && !physics::is_lava(terrain.block(above));
             self.fall = 0.0;
+        }
+        let pushing = moved.collided[0] || moved.collided[2];
+        if climbing && pushing {
+            self.vel[1] = 0.2;
+        }
+        if self.ty.hooks.climbs_walls && self.flags.climbing() != pushing {
+            // The flag set now is the one the next tick climbs with.
+            self.flags.0 ^= MobFlags::CLIMBING;
+            self.sync.dirty = true;
         }
         if self.on_ground {
             let distance = self.fall + (-moved.delta[1]).max(0.0);

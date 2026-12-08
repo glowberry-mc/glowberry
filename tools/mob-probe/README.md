@@ -192,15 +192,24 @@ bows. On both servers, sampled monster spawns were within 24.01 to 127.99
 blocks. The vanilla trace is taken after the first entity tick, which can
 move a jockey's passengers vertically.
 
+Spiders take a full share of the plains night list. In a later 120 pass
+midnight sample, vanilla placed 70.6 mobs per pass and PatinaMC 69.5 once
+spiders spawned too. Spiders, creepers, skeletons and zombies made up 25.8%,
+25.6%, 25.1% and 23.5% of those four in vanilla, and 24.9%, 26.6%, 25.6% and
+22.9% in PatinaMC.
+
 ### Spawn rules
 
 `tools/mob-probe/run.sh "$(mktemp -d)" rules` asks vanilla's placement check
-about the fortress mobs, piglins, hoglins and dungeon spawner mobs. Add
-`nether` after `rules` to ask the same questions in the Nether. A line
+about the fortress mobs, piglins, hoglins, spiders, cave spiders, endermen
+and dungeon spawner mobs. Add `nether` after `rules` to ask the same
+questions in the Nether. A line
 is a spawn reason (natural or spawner), the mob, the difficulty, the block
 below, the block light, and how many of 400 draws passed. Sky light is zero
 there. PatinaMC's spawner and Nether passes follow it:
 
+- Spiders, cave spiders and endermen get exactly the zombie's answers, in
+  both dimensions and for both spawn reasons.
 - Zombies and skeletons need darkness, as in the natural pass: the light
   drawn against the dimension's `monster_spawn_light_level`, with the block
   light also at or under `monster_spawn_block_light_limit`. A spawner asks
@@ -229,7 +238,7 @@ Regional equipment rolls, chicken jockeys and collisions with dormant
 mobs remain outside this cycle.
 
 - Unsupported monsters include bogged, cave spider, drowned, enderman,
-  husk, parched, slime, spider, sulphur cube, witch, zombie horse and zombie
+  husk, parched, slime, sulphur cube, witch, zombie horse and zombie
   villager.
 - Unsupported creatures include armadillo, camel, donkey, fox, frog, goat,
   horse, llama, mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle

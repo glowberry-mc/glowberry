@@ -173,7 +173,8 @@ impl Game {
                 state.unseen <= hostile.targeting.unseen_updates
             });
             let interval = hostile.targeting.search_interval.max(1);
-            if target.is_none() && self.rng.below(interval) == 0 {
+            let shy = mob.ty.hooks.shy_in_light && super::spider::too_bright(&self.world, mob);
+            if target.is_none() && !shy && self.rng.below(interval) == 0 {
                 target = self
                     .players
                     .iter()
@@ -211,6 +212,14 @@ impl Game {
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, index)| index);
                 sight = target.map(|_| true);
+            }
+            // A spider's bite sometimes gives up on its prey in the light.
+            if shy
+                && target.is_some()
+                && mob.state[0] & crate::entity::mob::vanilla::spider::LEAPING == 0
+                && self.rng.below(100) == 0
+            {
+                target = None;
             }
         }
         let id = target.map_or(0, |index| self.players[index].entity_id);
@@ -272,6 +281,21 @@ impl Game {
             mob.set_aggressive(false);
             return None;
         };
+        if super::spider::leap_at(
+            mob,
+            &mut state,
+            self.players[index].position,
+            update,
+            &mut self.rng,
+        ) {
+            mob.goals.set_hostile(state);
+            let player = &self.players[index];
+            return Some(Target {
+                feet: player.position,
+                eyes: Some(player.actor().eye_position()[1]),
+                pursuit: None,
+            });
+        }
         let player = &self.players[index];
         let mut target = Target {
             feet: player.position,

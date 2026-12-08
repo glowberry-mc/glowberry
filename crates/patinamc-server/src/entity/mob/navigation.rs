@@ -500,12 +500,38 @@ impl Mob {
 
         // Temporarily take ownership so the evaluator can read the mob while
         // the path advances, and free the route immediately when it ends.
-        let mut path = self.path.take()?;
-        let step = path.follow(terrain, finder, self, speed);
-        if step.is_some() || path.invalid {
-            self.path = Some(path);
+        let step = self.path.take().and_then(|mut path| {
+            let step = path.follow(terrain, finder, self, speed);
+            if step.is_some() || path.invalid {
+                self.path = Some(path);
+            }
+            step
+        });
+        match target {
+            Some(target)
+                if step.is_none() && goal == Intent::Melee && self.ty.hooks.climbs_walls =>
+            {
+                self.climb_towards(target, speed)
+            }
+            _ => step,
         }
-        step
+    }
+
+    /// A climber with no route left heads straight for the target's block,
+    /// up any wall on the way, until it is within its own width of it.
+    fn climb_towards(&self, target: BlockPos, speed: f64) -> Option<Step> {
+        let width = self.dimensions()[0];
+        let near = |y: i32| {
+            let centre = [target.x, y, target.z].map(|axis| f64::from(axis) + 0.5);
+            distance_squared(centre, self.pos) < width * width
+        };
+        let arrived = near(target.y)
+            || (self.pos[1] > f64::from(target.y) && near(self.pos[1].floor() as i32));
+        // Like any wanted position, this aims at the block's corner.
+        (!arrived).then(|| Step {
+            point: [target.x, target.y, target.z].map(f64::from),
+            speed: self.speed() * speed,
+        })
     }
 }
 

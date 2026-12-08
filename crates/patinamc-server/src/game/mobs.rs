@@ -10,6 +10,7 @@ mod blaze;
 mod cube;
 mod ghast;
 mod ranged;
+mod spider;
 
 use bytes::Bytes;
 use patinamc_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry};
