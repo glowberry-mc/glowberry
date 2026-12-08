@@ -17,10 +17,12 @@ use patinamc_data::{
     BlockState, ItemId, SyncedRegistry,
     loot::{
         BlockMatch, BonusFormula, ItemSet, LootCondition, LootEntry, LootFunction,
-        LootFunctionKind, LootNumber, LootPool, LootTable, ToolMatch, chest_table,
+        LootFunctionKind, LootNumber, LootPool, LootTable, PIGLIN_BARTERING, ToolMatch,
+        chest_table,
     },
 };
 use patinamc_features::random::CarverRandom;
+use patinamc_nbt::Compound;
 use patinamc_protocol::{
     item::{BlockStateProperty, Component, ComponentPatch, ComponentType, Enchantment, ItemStack},
     packets::block::BlockPos,
@@ -118,6 +120,24 @@ pub fn fill_container(
     }
 }
 
+pub fn piglin_barter(rng: &mut Rng) -> SmallVec<[ItemStack; 1]> {
+    let state = patinamc_data::block::AIR;
+    let context = Breaking {
+        state,
+        pos: BlockPos::new(0, 0, 0),
+        tool: &ItemStack::EMPTY,
+        breaker: false,
+        luck: 0.0,
+        explosion_radius: None,
+        block_at: &|_| state,
+    };
+    let mut stacks = SmallVec::new();
+    roll_table(&PIGLIN_BARTERING, &context, rng, &mut |drop| {
+        split(drop, &mut |stack| stacks.push(stack))
+    });
+    stacks
+}
+
 fn shuffle<T>(values: &mut [T], rng: &mut impl LootRandom) {
     for end in (1..values.len()).rev() {
         values.swap(end, rng.below(end as u32 + 1) as usize);
@@ -170,6 +190,7 @@ struct Drop {
     count: i64,
     block_state: Option<Vec<BlockStateProperty>>,
     enchantment: Option<Enchantment>,
+    potion: Option<&'static str>,
 }
 
 fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
@@ -189,7 +210,22 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
             Some(Component::Enchantments(vec![enchantment].into())),
         )
     });
-    let patch = ComponentPatch::from_changes(state.into_iter().chain(enchantment))
+    // The protocol codec resolves the named potion in the vanilla registry.
+    let potion = drop.potion.and_then(|name| {
+        let kind = ComponentType::from_name("minecraft:potion_contents").unwrap();
+        let stack = ItemStack::from_nbt(
+            &Compound::new()
+                .with("id", drop.item.name())
+                .with("count", 1_i32)
+                .with(
+                    "components",
+                    Compound::new().with(kind.name(), Compound::new().with("potion", name)),
+                ),
+        )
+        .ok()?;
+        Some((kind, stack.patch()?.get(kind)?.cloned()))
+    });
+    let patch = ComponentPatch::from_changes(state.into_iter().chain(enchantment).chain(potion))
         .ok()
         .flatten();
     let max = i64::from(drop.item.max_stack_size().max(1));
@@ -268,6 +304,7 @@ fn roll_pool<R: LootRandom>(
                     count: 1,
                     block_state: None,
                     enchantment: None,
+                    potion: None,
                 };
                 modify(&mut drop, modifiers, context, rng);
                 modify(&mut drop, pool.modifiers, context, rng);
@@ -457,6 +494,7 @@ fn modify<R: LootRandom>(
                     }
                 }
             }
+            LootFunctionKind::SetPotion(name) => drop.potion = Some(name),
             LootFunctionKind::SetCount { count, add } => {
                 let value = int(*count, rng);
                 drop.count = if *add { drop.count + value } else { value };

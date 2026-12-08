@@ -146,6 +146,7 @@ pub enum LootFunctionKind {
         options: &'static [LootEnchantment],
         only_compatible: bool,
     },
+    SetPotion(&'static str),
     SetCount {
         count: LootNumber,
         add: bool,

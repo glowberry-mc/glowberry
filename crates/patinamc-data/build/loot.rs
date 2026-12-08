@@ -99,6 +99,14 @@ pub fn generate(out_dir: &Path, data_root: &Path, registries: &Value) {
         .unwrap();
     }
     out.push_str("];\n");
+    let barter = data_root.join("loot_table/gameplay/piglin_bartering.json");
+    println!("cargo:rerun-if-changed={}", barter.display());
+    writeln!(
+        out,
+        "pub static PIGLIN_BARTERING: LootTable = {};",
+        ids.table(&super::read_json(&barter))
+    )
+    .unwrap();
     for kind in &ids.unsupported {
         println!("cargo:warning=loot tables: {kind} is not supported yet");
     }
@@ -420,6 +428,10 @@ impl Ids<'_> {
                 "LootFunctionKind::SetCount {{ count: {}, add: {} }}",
                 self.number(&modifier["count"]),
                 modifier["add"].as_bool().unwrap_or(false)
+            ),
+            "minecraft:set_potion" => format!(
+                "LootFunctionKind::SetPotion({:?})",
+                modifier["id"].as_str().unwrap()
             ),
             "minecraft:enchant_randomly" => {
                 let mut options = Vec::new();

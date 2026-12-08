@@ -118,7 +118,20 @@ fn equip_mainhand(mob: &mut Mob, shared: &OnceLock<Arc<Compound>>, name: &str) {
         ))
     });
     if let Some(extra) = mob.extra.as_mut() {
-        Arc::make_mut(extra).insert("equipment", default.get("equipment").unwrap().clone());
+        let extra = Arc::make_mut(extra);
+        if let Some(equipment) = extra.compound_mut("equipment") {
+            equipment.insert(
+                "mainhand",
+                default
+                    .compound("equipment")
+                    .unwrap()
+                    .get("mainhand")
+                    .unwrap()
+                    .clone(),
+            );
+        } else {
+            extra.insert("equipment", default.get("equipment").unwrap().clone());
+        }
     } else {
         mob.extra = Some(Arc::clone(default));
     }
@@ -322,4 +335,217 @@ pub fn conversion_time(mob: &Mob) -> u16 {
 
 pub fn set_conversion_time(mob: &mut Mob, ticks: u16) {
     mob.state[..2].copy_from_slice(&ticks.to_ne_bytes());
+}
+
+pub const PIGLIN: &str = "minecraft:piglin";
+pub const CROSSBOW: &str = "minecraft:crossbow";
+pub const INGOT: &str = "minecraft:gold_ingot";
+pub const ADMIRES: &str = "minecraft:admiring_item";
+pub const ADMIRE_DISABLED: &str = "minecraft:admiring_disabled";
+pub const ANGRY_AT: &str = "minecraft:angry_at";
+
+const PIGLIN_HOSTILE: Hostile = Hostile {
+    targeting: PlayerTargeting {
+        search_interval: 3,
+        unseen_updates: 30,
+        disguise: Some("minecraft:piglin_head"),
+    },
+    despawn: Despawn {
+        in_peaceful: false,
+        ..Despawn::MONSTER
+    },
+    melee: Some(Melee {
+        damage: 5.0,
+        speed: 1.0,
+        interval: 20,
+        reach: 0.828_285_648_512_600_4,
+        raise_arms_after: 0,
+    }),
+    ranged: Some(hostile::Ranged {
+        weapon: CROSSBOW,
+        projectile: &crate::entity::projectile::ARROW,
+        ammunition: crate::entity::arrow::plain_arrow,
+        range: 8.0,
+        speed: 1.0,
+        draw: 25,
+        intervals: [0, 0],
+        velocity: 1.6,
+        aim_lift: 0.2_f32 as f64,
+        base_damage: |_, _| 2.0,
+        spread: |difficulty| f32::from(14 - difficulty as u8 * 4),
+        sound: "minecraft:item.crossbow.shoot",
+    }),
+    burns_in_daylight: false,
+    water_breathing: false,
+    baby: Some(Baby {
+        dimensions: [0.49_f32 as f64, 0.98_f32 as f64, 0.78_f32 as f64],
+        speed_multiplier: 1.0 + 0.2_f32 as f64,
+        experience_multiplier: 1.0,
+    }),
+    armour: 0.0,
+    experience: 5,
+    loot: None,
+};
+
+pub(super) const PIGLIN_TYPE: MobType = MobType {
+    translation: "entity.minecraft.piglin",
+    max_health: 16.0,
+    width: 0.6_f32 as f64,
+    height: 1.95_f32 as f64,
+    eye_height: 1.79_f32 as f64,
+    speed: 0.35_f32 as f64,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
+    panic_speed: 0.0,
+    tempt_speed: 0.0,
+    breeding: None,
+    hostile: Some(PIGLIN_HOSTILE),
+    natural_spawn: None,
+    food: None,
+    tempt_item: None,
+    tracking_range: 128.0,
+    fall_damage: true,
+    descent_scale: None,
+    appearance: None,
+    voice: None,
+    initial_state: [0; 5],
+    loot: None,
+    sounds: &sounds!("piglin"),
+    hooks: MobHooks {
+        metadata: Some(|mob, values| {
+            values.extend([
+                (16, EntityData::Bool(immune_to_conversion(mob))),
+                (17, EntityData::Bool(mob.age < 0)),
+                (18, EntityData::Bool(mob.state[3] != 0)),
+            ]);
+        }),
+        read_field: Some(|mob, key, value| match key {
+            "CannotHunt" => {
+                mob.state[2] |= u8::from(value.as_bool().unwrap_or(false)) << 1;
+                true
+            }
+            _ => read_baby(mob, key, value) || read_conversion(mob, key, value),
+        }),
+        write_fields: Some(|mob, nbt| {
+            write_baby(mob, nbt);
+            write_conversion(mob, nbt);
+            nbt.insert("CannotHunt", mob.state[2] & 2 != 0);
+            nbt.insert("Inventory", Vec::<Tag>::new());
+        }),
+        picks_up_loot: true,
+        summoned: Some(|mob, nbt, rng| {
+            if mob.age >= 0 && !nbt.contains("equipment") {
+                equip_piglin(mob, rng.below(2) == 0);
+            }
+        }),
+        ..MobHooks::DEFAULT
+    },
+};
+
+pub fn equip_piglin(mob: &mut Mob, crossbow: bool) {
+    static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();
+    static BOW: OnceLock<Arc<Compound>> = OnceLock::new();
+    if crossbow {
+        equip_mainhand(mob, &BOW, CROSSBOW);
+    } else {
+        equip_mainhand(mob, &SWORD, "minecraft:golden_sword");
+    }
+}
+
+pub fn memory<'a>(mob: &'a Mob, name: &str) -> Option<&'a Compound> {
+    mob.extra
+        .as_ref()?
+        .compound("Brain")?
+        .compound("memories")?
+        .compound(name)
+}
+
+fn compound_child<'a>(parent: &'a mut Compound, name: &str) -> &'a mut Compound {
+    if parent.compound(name).is_none() {
+        parent.insert(name, Compound::new());
+    }
+    parent.compound_mut(name).unwrap()
+}
+
+pub fn remember(mob: &mut Mob, name: &str, value: impl Into<Tag>, ttl: Option<i64>) {
+    let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    let brain = compound_child(extra, "Brain");
+    let memories = compound_child(brain, "memories");
+    let mut entry = Compound::new().with("value", value);
+    if let Some(ttl) = ttl {
+        entry.insert("ttl", ttl);
+    }
+    memories.insert(name, entry);
+}
+
+pub fn tick_memory(mob: &mut Mob, name: &str) -> bool {
+    let Some(ttl) = memory(mob, name).and_then(|memory| memory.long("ttl")) else {
+        return false;
+    };
+    let memories = Arc::make_mut(mob.extra.as_mut().unwrap())
+        .compound_mut("Brain")
+        .unwrap()
+        .compound_mut("memories")
+        .unwrap();
+    if ttl <= 1 {
+        memories.remove(name);
+        true
+    } else {
+        *memories.compound_mut(name).unwrap().get_mut("ttl").unwrap() = Tag::Long(ttl - 1);
+        false
+    }
+}
+
+pub fn forget(mob: &mut Mob, name: &str) {
+    if memory(mob, name).is_some() {
+        Arc::make_mut(mob.extra.as_mut().unwrap())
+            .compound_mut("Brain")
+            .unwrap()
+            .compound_mut("memories")
+            .unwrap()
+            .remove(name);
+    }
+}
+
+pub fn set_offhand(mob: &mut Mob, stack: &ItemStack) {
+    let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    let equipment = compound_child(extra, "equipment");
+    if let Some(stack) = stack.to_nbt(|_| {}) {
+        equipment.insert("offhand", stack);
+    } else {
+        equipment.remove("offhand");
+    }
+}
+
+pub fn store_loved_item(mob: &mut Mob, stack: ItemStack) -> ItemStack {
+    let Some(saved) = stack.to_nbt(|_| {}) else {
+        return stack;
+    };
+    let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
+    let max = i32::from(stack.item().max_stack_size());
+    let mut left = stack.count();
+    if let Some(Tag::List(inventory)) = extra.get_mut("Inventory") {
+        for entry in inventory.iter_mut().filter_map(Tag::as_compound_mut) {
+            if entry.str("id") == Some(stack.item().name())
+                && entry.get("components") == saved.get("components")
+            {
+                let count = entry.int("count").unwrap_or(1);
+                let moved = left.min(max.saturating_sub(count).max(0));
+                if moved > 0 {
+                    entry.insert("count", count + moved);
+                    left -= moved;
+                }
+                if left == 0 {
+                    return ItemStack::EMPTY;
+                }
+            }
+        }
+    }
+    let mut inventory = extra.list("Inventory").unwrap_or_default().to_vec();
+    if inventory.len() >= 8 {
+        return stack.with_count(left);
+    }
+    inventory.push(Tag::compound(saved.with("count", left)));
+    extra.insert("Inventory", inventory);
+    ItemStack::EMPTY
 }

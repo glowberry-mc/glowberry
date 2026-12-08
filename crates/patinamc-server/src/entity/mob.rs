@@ -225,6 +225,7 @@ pub struct MobHooks {
     pub sound: Option<fn(&Mob, MobSound) -> &'static str>,
     pub speed_bonus: Option<fn(&Mob) -> f64>,
     pub fireproof: bool,
+    pub picks_up_loot: bool,
 }
 
 impl MobHooks {
@@ -243,6 +244,7 @@ impl MobHooks {
         sound: None,
         speed_bonus: None,
         fireproof: false,
+        picks_up_loot: false,
     };
 }
 

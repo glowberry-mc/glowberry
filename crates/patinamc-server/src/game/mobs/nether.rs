@@ -8,19 +8,38 @@ use crate::{
 };
 
 pub(super) fn may_target(mob: &Mob, player: &Player, now: i64) -> bool {
-    mob.type_id.name() != ZOMBIFIED
-        || anger(mob).is_some_and(|(who, until)| who == player.uuid.as_u128() && until > now)
+    match mob.type_id.name() {
+        ZOMBIFIED => {
+            anger(mob).is_some_and(|(who, until)| who == player.uuid.as_u128() && until > now)
+        }
+        PIGLIN => {
+            let mut armour = crate::inventory::ARMOUR;
+            mob.age >= 0
+                && (piglin_angry_at(mob, player)
+                    || !armour.any(|slot| {
+                        item_has_tag(
+                            player.inventory.slot(slot).item(),
+                            "minecraft:piglin_safe_armor",
+                        )
+                    }))
+        }
+        _ => true,
+    }
 }
 
 impl Game {
     pub(super) fn anger_from_hit(&mut self, slot: Slot, player: usize) {
-        if self.entities.mob(slot).type_id.name() != ZOMBIFIED || !attackable(&self.players[player])
-        {
+        if !attackable(&self.players[player]) {
             return;
         }
-
-        self.start_zombified_anger(slot, player);
-        self.alert_zombified_neighbours(slot, player);
+        match self.entities.mob(slot).type_id.name() {
+            ZOMBIFIED => {
+                self.start_zombified_anger(slot, player);
+                self.alert_zombified_neighbours(slot, player);
+            }
+            PIGLIN => self.piglin_hurt(slot, player),
+            _ => {}
+        }
     }
 
     pub(super) fn tick_neutral_anger(&mut self, slot: Slot) {
@@ -138,14 +157,28 @@ use crate::{
     effects::{Effect, EffectId},
     entity::mob::{
         BABY_AGE, block_at,
-        nether::{HOGLIN, ZOGLIN, conversion_time, immune_to_conversion, set_conversion_time},
+        nether::{
+            ADMIRE_DISABLED, ADMIRES, ANGRY_AT, HOGLIN, INGOT, PIGLIN, ZOGLIN, conversion_time,
+            forget, immune_to_conversion, memory, remember, set_conversion_time, set_offhand,
+            store_loved_item, tick_memory,
+        },
     },
+    entity::{
+        ITEMS, intersects,
+        item::NEVER_PICK_UP,
+        saved::{read_uuid, uuid_words},
+    },
+    loot,
     vitals::DamageKind,
 };
-use patinamc_data::{EntityTypeId, tag};
+use patinamc_data::{BlockId, EntityTypeId, ItemId, tag};
 use patinamc_protocol::{
     encode,
-    packets::{block::BlockPos, play},
+    item::ItemStack,
+    packets::{
+        block::{BlockPos, Hand},
+        play,
+    },
 };
 use uuid::Uuid;
 
@@ -160,7 +193,12 @@ pub(super) fn hoglin_pacified(mob: &Mob) -> bool {
 impl Game {
     pub(super) fn tick_zombification(&mut self, slot: Slot) -> bool {
         let mob = self.entities.mob_mut(slot);
-        if mob.type_id.name() != HOGLIN || mob.health <= 0.0 || mob.no_ai {
+        let (kind, sound) = match mob.type_id.name() {
+            HOGLIN => (ZOGLIN, "minecraft:entity.hoglin.converted_to_zombified"),
+            PIGLIN => (ZOMBIFIED, "minecraft:entity.piglin.converted_to_zombified"),
+            _ => return false,
+        };
+        if mob.health <= 0.0 || mob.no_ai {
             return false;
         }
         if !self.world.piglins_zombify() || immune_to_conversion(mob) {
@@ -172,11 +210,7 @@ impl Game {
         if elapsed <= 300 {
             return false;
         }
-        self.zombify(
-            slot,
-            ZOGLIN,
-            "minecraft:entity.hoglin.converted_to_zombified",
-        );
+        self.zombify(slot, kind, sound);
         true
     }
 
@@ -371,4 +405,293 @@ fn nearest_hoglin_repellent(world: &crate::world::World, origin: BlockPos) -> Op
         }
     }
     found
+}
+
+fn item_has_tag(item: ItemId, name: &str) -> bool {
+    tag("minecraft:item", name).is_some_and(|items| items.binary_search(&u32::from(item.0)).is_ok())
+}
+
+pub(in crate::game) fn piglin_guarded(block: BlockId) -> bool {
+    tag("minecraft:block", "minecraft:guarded_by_piglins")
+        .is_some_and(|blocks| blocks.binary_search(&u32::from(block.0)).is_ok())
+}
+
+fn mob_eye(mob: &Mob) -> [f64; 3] {
+    [mob.pos[0], mob.pos[1] + mob.dimensions()[2], mob.pos[2]]
+}
+
+fn piglin_angry_at(mob: &Mob, player: &Player) -> bool {
+    memory(mob, ANGRY_AT).and_then(|entry| read_uuid(entry, "value")) == Some(player.uuid.as_u128())
+}
+
+impl Game {
+    pub(in crate::game) fn anger_piglins_near_player(&mut self, index: usize, needs_sight: bool) {
+        let player = &self.players[index];
+        if !attackable(player) || self.world.difficulty() == patinamc_anvil::Difficulty::Peaceful {
+            return;
+        }
+        let bounds = player.hitbox();
+        let area = Aabb {
+            min: bounds.min.map(|at| at - 16.0),
+            max: bounds.max.map(|at| at + 16.0),
+        };
+        let eye = player.actor().eye_position();
+        let uuid = player.uuid.as_u128();
+        let mut nearby = smallvec::SmallVec::<[Slot; 8]>::new();
+        self.entities.visit_sections(&area, |slot| {
+            if !slot.is_mob() {
+                return;
+            }
+            let mob = self.entities.mob(slot);
+            if mob.type_id.name() == PIGLIN
+                && mob.goal_target == 0
+                && mob.health > 0.0
+                && !mob.no_ai
+                && memory(mob, ADMIRES).is_none()
+                && intersects(&area, &mob.bbox())
+                && (!needs_sight || !Ray::between(mob_eye(mob), eye).hits_collision(&self.world))
+            {
+                nearby.push(slot);
+            }
+        });
+        for slot in nearby {
+            remember(
+                self.entities.mob_mut(slot),
+                ANGRY_AT,
+                uuid_words(uuid),
+                Some(600),
+            );
+        }
+    }
+
+    pub(super) fn offer_piglin_ingot(&mut self, slot: Slot, index: usize, hand: Hand) -> bool {
+        let mob = self.entities.mob(slot);
+        let player = &self.players[index];
+        let offhand = hand == Hand::Off;
+        let stack = if offhand {
+            player.inventory.off_hand()
+        } else {
+            player.inventory.main_hand()
+        };
+        if mob.type_id.name() != PIGLIN
+            || mob.age < 0
+            || mob.no_ai
+            || mob.health <= 0.0
+            || stack.item().name() != INGOT
+            || memory(mob, ADMIRES).is_some()
+            || memory(mob, ADMIRE_DISABLED).is_some()
+        {
+            return false;
+        }
+        let gift = stack.with_count(1);
+        if player.game_mode != play::GameMode::Creative {
+            self.players[index].inventory.consume(offhand, 1);
+        }
+        self.admire_piglin_item(slot, gift);
+        true
+    }
+
+    pub(super) fn piglin_items(&mut self, slot: Slot) -> Option<Target> {
+        let mob = self.entities.mob_mut(slot);
+        if mob.type_id.name() != PIGLIN {
+            return None;
+        }
+        tick_memory(mob, ANGRY_AT);
+        tick_memory(mob, ADMIRE_DISABLED);
+        tick_memory(mob, ADMIRES);
+        let held = mob.equipment("offhand");
+        if !held.is_empty() && item_has_tag(held.item(), "minecraft:piglin_loved") {
+            if memory(mob, ADMIRES).is_some() {
+                return Some(Target {
+                    feet: mob.pos,
+                    eyes: None,
+                    pursuit: None,
+                });
+            }
+            self.finish_piglin_admiration(slot, held);
+            return None;
+        }
+        if memory(mob, ADMIRE_DISABLED).is_some()
+            || mob
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.bool("CanPickUpLoot"))
+                == Some(false)
+            || !self
+                .world
+                .game_rules()
+                .get_bool("minecraft:mob_griefing", true)
+        {
+            return None;
+        }
+
+        let mob = self.entities.mob(slot);
+        let origin = mob_eye(mob);
+        let area = Aabb {
+            min: mob.pos.map(|at| at - 9.0),
+            max: mob.pos.map(|at| at + 9.0),
+        };
+        let mut nearest = None;
+        let mut best = 81.0;
+        self.entities.visit_sections(&area, |item_slot| {
+            if item_slot.pool() != ITEMS {
+                return;
+            }
+            let item = self.entities.item(item_slot);
+            let d = super::distance_squared(mob.pos, item.pos);
+            if d < best
+                && !item.removed
+                && item.pickup_delay != NEVER_PICK_UP
+                && item_has_tag(item.stack.item(), "minecraft:piglin_loved")
+                && !Ray::between(origin, item.pos).hits_collision(&self.world)
+            {
+                nearest = Some(item_slot);
+                best = d;
+            }
+        });
+        let item_slot = nearest?;
+        let item = self.entities.item(item_slot);
+        let body = mob.bbox();
+        let overlap = Aabb {
+            min: [body.min[0] - 1.0, body.min[1], body.min[2] - 1.0],
+            max: [body.max[0] + 1.0, body.max[1], body.max[2] + 1.0],
+        };
+        if !intersects(&overlap, &item.bbox()) || item.pickup_delay != 0 {
+            return Some(Target {
+                feet: item.pos,
+                eyes: Some(item.pos[1]),
+                pursuit: Some(Pursuit::Walk),
+            });
+        }
+        let count = if item.stack.item().name() == "minecraft:gold_nugget" {
+            item.stack.count()
+        } else {
+            1
+        };
+        let collector = mob.id;
+        let item = self.entities.item_mut(item_slot);
+        let taken = item.stack.with_count(count);
+        let item_entity_id = item.id;
+        item.stack = item.stack.with_count(item.stack.count() - count);
+        item.removed = item.stack.is_empty();
+        item.sync.stack_changed = !item.removed;
+        self.broadcast_entity(
+            item_entity_id,
+            encode(&play::TakeItemEntity {
+                item_entity_id,
+                collector_entity_id: collector,
+                amount: count,
+            }),
+        );
+        self.admire_piglin_item(slot, taken);
+        Some(Target {
+            feet: self.entities.mob(slot).pos,
+            eyes: None,
+            pursuit: None,
+        })
+    }
+
+    fn admire_piglin_item(&mut self, slot: Slot, taken: ItemStack) {
+        let mob = self.entities.mob_mut(slot);
+        let previous = mob.equipment("offhand");
+        let at = mob.pos;
+        mob.goal_target = 0;
+        mob.set_aggressive(false);
+        super::ranged::clear(mob);
+        mob.reset_navigation();
+        remember(mob, ADMIRES, true, Some(119));
+        self.piglin_offhand(slot, &taken);
+        if !previous.is_empty() {
+            self.mob_drop(at, previous);
+        }
+    }
+
+    fn piglin_offhand(&mut self, slot: Slot, stack: &ItemStack) {
+        let mob = self.entities.mob_mut(slot);
+        set_offhand(mob, stack);
+        let id = mob.id;
+        self.broadcast_entity(
+            id,
+            encode(&play::SetEquipment {
+                entity_id: id,
+                slots: &[(1, stack.clone())],
+            }),
+        );
+    }
+
+    fn finish_piglin_admiration(&mut self, slot: Slot, held: ItemStack) {
+        self.piglin_offhand(slot, &ItemStack::EMPTY);
+        let mob = self.entities.mob_mut(slot);
+        if mob.age < 0 || held.item().name() != INGOT {
+            let left = store_loved_item(mob, held);
+            let at = mob.pos;
+            self.mob_drop(at, left);
+            return;
+        }
+        let origin = mob_eye(mob);
+        let at = mob.pos;
+        let id = mob.id;
+        let closest = self
+            .players
+            .iter()
+            .filter(|player| {
+                player.game_mode != play::GameMode::Spectator && !player.vitals.is_dead()
+            })
+            .filter_map(|player| {
+                let distance = super::distance_squared(at, player.position);
+                (distance <= 16.0 * 16.0
+                    && !Ray::between(origin, player.actor().eye_position())
+                        .hits_collision(&self.world))
+                .then_some((distance, player.position))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let [x, y, z] = closest.map_or_else(
+            || {
+                [
+                    at[0] + self.rng.between_f64(-4.0, 4.0),
+                    at[1],
+                    at[2] + self.rng.between_f64(-4.0, 4.0),
+                ]
+            },
+            |(_, pos)| pos,
+        );
+        let pos = [origin[0], origin[1] - 0.3, origin[2]];
+        let delta = [x - pos[0], y + 1.0 - pos[1], z - pos[2]];
+        let norm = delta.iter().map(|d| d * d).sum::<f64>().sqrt().max(1.0e-5);
+        let velocity = delta.map(|d| d * 0.3 / norm);
+        self.broadcast_entity(
+            id,
+            encode(&play::HandSwing {
+                entity_id: id,
+                hand: Hand::Off,
+            }),
+        );
+        for reward in loot::piglin_barter(&mut self.rng) {
+            self.spawn_item(
+                pos,
+                velocity,
+                reward,
+                crate::entity::item::BLOCK_DROP_DELAY,
+                None,
+            );
+        }
+    }
+
+    fn piglin_hurt(&mut self, slot: Slot, player: usize) {
+        let mob = self.entities.mob_mut(slot);
+        let held = mob.equipment("offhand");
+        let uuid = self.players[player].uuid.as_u128();
+        forget(mob, ADMIRES);
+        remember(mob, ADMIRE_DISABLED, true, Some(400));
+        remember(mob, ANGRY_AT, uuid_words(uuid), Some(600));
+        if !held.is_empty() && item_has_tag(held.item(), "minecraft:piglin_loved") {
+            self.piglin_offhand(slot, &ItemStack::EMPTY);
+            if held.item().name() != INGOT {
+                let mob = self.entities.mob_mut(slot);
+                let remaining = store_loved_item(mob, held);
+                let at = mob.pos;
+                self.mob_drop(at, remaining);
+            }
+        }
+    }
 }

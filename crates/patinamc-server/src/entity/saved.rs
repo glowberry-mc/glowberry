@@ -636,6 +636,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
                 true
             }
             "InLove" if mob.ty.breeding.is_some() => true,
+            "CanPickUpLoot" => value.as_bool() == Some(mob.ty.hooks.picks_up_loot),
             "ForcedAge" | "InLove" if mob.ty.hostile.is_none() => *value == Tag::Int(0),
             "variant" | "sound_variant" => {
                 let sound = key == "sound_variant";
@@ -690,6 +691,7 @@ fn write_mob(mob: Mob) -> Compound {
     }
     nbt.insert("fall_distance", mob.fall);
     nbt.insert("Fire", mob.fire);
+    nbt.insert("CanPickUpLoot", mob.ty.hooks.picks_up_loot);
     nbt.insert("Air", mob.air);
     mob.effects.save(&mut nbt);
     nbt.insert("Invulnerable", mob.flags.invulnerable());

@@ -469,6 +469,9 @@ impl Game {
         let Some((state, removed)) = broke else {
             return false;
         };
+        if removed && super::mobs::nether::piglin_guarded(state.block()) {
+            self.anger_piglins_near_player(index, false);
+        }
         if self.players[index].game_mode == GameMode::Creative {
             return true;
         }

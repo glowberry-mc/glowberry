@@ -1,7 +1,7 @@
 //! Entity ticking, mob interactions and client tracking on the game thread.
 
 mod breeding;
-mod nether;
+pub(super) mod nether;
 use crate::enchantments::{self as enchanting, Context as EnchantContext};
 use patinamc_data::enchantments::ValueKind;
 pub(super) mod hostile;
@@ -239,10 +239,14 @@ impl Game {
         let target = if let Some(hostile) = &mob.ty.hostile {
             if !mob.no_ai && mob.health > 0.0 {
                 self.tick_neutral_anger(slot);
-                if let Some(avoid) = self.hoglin_avoidance(slot) {
+                if let Some(admire) = self.piglin_items(slot) {
+                    Some(admire)
+                } else if let Some(avoid) = self.hoglin_avoidance(slot) {
                     avoid
-                } else {
+                } else if self.world.difficulty() != patinamc_anvil::Difficulty::Peaceful {
                     self.hostile_goal(slot, hostile)
+                } else {
+                    None
                 }
             } else {
                 None
@@ -686,6 +690,9 @@ impl Game {
         let Some(slot) = self.reachable_mob(index, id, 6.0) else {
             return;
         };
+        if self.offer_piglin_ingot(slot, index, hand) {
+            return;
+        }
         let player = &self.players[index];
         let tool = match hand {
             Hand::Main => player.inventory.main_hand(),

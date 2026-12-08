@@ -1079,6 +1079,9 @@ impl Game {
             &mut Player::sink(out),
         ));
         self.add_container_viewer(kind, primary, secondary);
+        if kind.is_chest() || name == "minecraft:barrel" {
+            self.anger_piglins_near_player(index, true);
+        }
     }
 
     /// Closes player `index`'s open container, returning its cursor and grid
