@@ -28,6 +28,8 @@ pub(crate) mod fluid;
 mod fluid_test;
 mod generation;
 mod io;
+#[cfg(test)]
+mod packet_test;
 pub mod palette;
 #[cfg(test)]
 mod parity_test;
