@@ -893,31 +893,25 @@ impl World {
         )
     }
 
+    /// The biome of a block: its chunk's own entry where the chunk is
+    /// loaded, otherwise the generator's choice for it.
     pub fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
-        let generator = self
+        if let Some(chunk) = self.chunks.get(&ChunkPos {
+            x: x >> 4,
+            z: z >> 4,
+        }) {
+            return chunk.biome((x & 15) as usize, y, (z & 15) as usize);
+        }
+        let Some(generator) = self
             .overworld
             .as_ref()
-            .map(|overworld| &overworld.generator);
-        let [x, y, z] = generator.map_or([x >> 2, y >> 2, z >> 2], |generator| {
-            generator.biome_cell(x, y, z)
-        });
-        let (min_y, max_y) = (self.min_y(), self.max_y());
-        let y = y.clamp(min_y >> 2, max_y >> 2);
-        self.chunks
-            .get(&ChunkPos {
-                x: x >> 2,
-                z: z >> 2,
-            })
-            .map_or_else(
-                || generator.map_or(0, |generator| generator.biome_at_quart(x, y, z)),
-                |chunk| {
-                    chunk.biome(
-                        (x & 3) as usize,
-                        (y - (min_y >> 2)) as usize,
-                        (z & 3) as usize,
-                    )
-                },
-            )
+            .map(|overworld| &overworld.generator)
+        else {
+            return 0;
+        };
+        let [x, y, z] = generator.biome_cell(x, y, z);
+        let y = y.clamp(self.min_y() >> 2, self.max_y() >> 2);
+        generator.biome_at_quart(x, y, z)
     }
 
     pub fn spawn_override(
@@ -2106,7 +2100,7 @@ mod tests {
                         assert_eq!(ours, terrain, "{pos:?} section {index}");
                     }
                 }
-                for i in 0..64 {
+                for i in 0..4096 {
                     assert_eq!(
                         ours.biomes.get(i),
                         section.biomes.get(i),
@@ -2115,15 +2109,27 @@ mod tests {
                 }
             }
         }
-        // Carvers change the blocks vanilla dumped, but not the biomes.
+        // Carvers change the blocks vanilla dumped, but not the biomes. Each
+        // block whose zoom picks a cell of its own chunk has that cell's biome.
+        let generator = slabmc_terrain::Generator::new(SEED);
+        let min_y = chunk::MIN_Y;
         for reference in &references {
             let chunk = world.chunk(reference.pos).unwrap();
-            for (index, section) in chunk.sections.iter().enumerate() {
-                for i in 0..64 {
-                    let (x, z, y) = (i & 3, (i >> 2) & 3, index * 4 + (i >> 4));
-                    let theirs = biome_ids[usize::from(reference.biome(x, y, z))];
-                    assert_eq!(section.biomes.get(i), theirs, "{:?}", reference.pos);
+            for i in 0..16 * 16 * 384 {
+                let (x, z, y) = (i & 15, i >> 4 & 15, min_y + (i >> 8) as i32);
+                let at = [
+                    reference.pos.x * 16 + x as i32,
+                    y,
+                    reference.pos.z * 16 + z as i32,
+                ];
+                let [qx, qy, qz] = generator.biome_cell(at[0], at[1], at[2]);
+                if qx >> 2 != reference.pos.x || qz >> 2 != reference.pos.z {
+                    continue;
                 }
+                let qy = (qy - (min_y >> 2)).clamp(0, 95) as usize;
+                let theirs =
+                    biome_ids[usize::from(reference.biome(qx as usize & 3, qy, qz as usize & 3))];
+                assert_eq!(chunk.biome(x, y, z), theirs, "{:?}", reference.pos);
             }
         }
         if references.is_empty() {

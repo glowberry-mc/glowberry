@@ -1,10 +1,10 @@
 //! Block and biome storage for one 16x16x16 section.
 //!
-//! Blocks use vanilla's bit widths and packing exactly (see docs/memory.md),
+//! Both use vanilla's bit widths and packing exactly (see docs/memory.md),
 //! so the network encoding is a straight copy of the words, and so is loading
 //! from disk whenever the disk width is one SlabMC keeps in memory. A section
-//! holding a single state, which covers most of the sky and deep stone, costs
-//! no heap.
+//! holding a single state or biome, which covers most of the sky, deep stone
+//! and the inside of every biome, costs no heap.
 
 use bytes::{BufMut, BytesMut};
 use slabmc_data::{BLOCK_STATE_COUNT, BlockState, SyncedRegistry};
@@ -12,11 +12,11 @@ use slabmc_protocol::WriteExt;
 
 /// Entries in a section.
 const ENTRIES: usize = 4096;
-/// Biome cells in a section: 4x4x4.
-const BIOME_CELLS: usize = 64;
 
-/// Bits per entry once the palette is dropped and entries are global state ids.
+/// Bits per block once the palette is dropped and entries are global state ids.
 const GLOBAL_BITS: u8 = ceil_log2(BLOCK_STATE_COUNT as usize);
+/// The widest local palette, past which vanilla switches to global ids.
+const MAX_LOCAL_BITS: u8 = 8;
 
 const fn ceil_log2(n: usize) -> u8 {
     if n <= 1 {
@@ -26,13 +26,60 @@ const fn ceil_log2(n: usize) -> u8 {
     }
 }
 
-/// Vanilla's in-memory width for a palette of `len` states.
-fn bits_for(len: usize) -> u8 {
+/// What a section's container holds: block states or biomes.
+pub trait Entry: Copy + Eq {
+    /// The narrowest width vanilla gives a local palette.
+    const MIN_BITS: u8;
+    /// What errors call it.
+    const NAME: &'static str;
+    /// The width of a global id, used past [`MAX_LOCAL_BITS`].
+    fn global_bits() -> u8;
+    fn id(self) -> u16;
+    fn from_id(id: u16) -> Self;
+}
+
+impl Entry for BlockState {
+    const MIN_BITS: u8 = 4;
+    const NAME: &'static str = "block";
+
+    fn global_bits() -> u8 {
+        GLOBAL_BITS
+    }
+
+    fn id(self) -> u16 {
+        self.0
+    }
+
+    fn from_id(id: u16) -> Self {
+        BlockState(id)
+    }
+}
+
+/// Biome ids are network ids in the synced biome registry.
+impl Entry for u16 {
+    const MIN_BITS: u8 = 1;
+    const NAME: &'static str = "biome";
+
+    fn global_bits() -> u8 {
+        let biomes = SyncedRegistry::get("minecraft:worldgen/biome").expect("vanilla has biomes");
+        ceil_log2(biomes.entries.len())
+    }
+
+    fn id(self) -> u16 {
+        self
+    }
+
+    fn from_id(id: u16) -> Self {
+        id
+    }
+}
+
+/// Vanilla's in-memory width for a palette of `len` entries.
+fn bits_for<T: Entry>(len: usize) -> u8 {
     match ceil_log2(len) {
         0 => 0,
-        1..=4 => 4,
-        bits @ 5..=8 => bits,
-        _ => GLOBAL_BITS,
+        bits @ 1..=MAX_LOCAL_BITS => bits.max(T::MIN_BITS),
+        _ => T::global_bits(),
     }
 }
 
@@ -112,18 +159,24 @@ fn compact<T: Copy + PartialEq>(entries: impl Iterator<Item = T>) -> (Vec<T>, Ve
     (palette, indices)
 }
 
+/// One entry per block of a section, inline when they are all the same.
 #[derive(Clone)]
-pub enum Blocks {
-    Uniform(BlockState),
-    Packed(Box<Packed>),
+pub enum Container<T> {
+    Uniform(T),
+    Packed(Box<Packed<T>>),
 }
+
+/// A section's blocks.
+pub type Blocks = Container<BlockState>;
+/// A section's biomes, one per block, as vanilla 26.4 keeps them.
+pub type Biomes = Container<u16>;
 
 /// For each width, how many entries share a word and a multiplier that
 /// divides an entry's index by that count: reading a block is the hottest
 /// thing the server does, and a division costs more than the rest of it.
 /// The multiplier is exact for every index in a section.
-const SLOTS: [(u32, u64); GLOBAL_BITS as usize + 1] = {
-    let mut slots = [(0, 0); GLOBAL_BITS as usize + 1];
+const SLOTS: [(u32, u64); 17] = {
+    let mut slots = [(0, 0); 17];
     let mut bits = 1;
     while bits < slots.len() {
         let per_word = 64 / bits as u32;
@@ -134,16 +187,15 @@ const SLOTS: [(u32, u64); GLOBAL_BITS as usize + 1] = {
 };
 
 #[derive(Clone)]
-pub struct Packed {
+pub struct Packed<T> {
     bits: u8,
-    /// Indexed by the stored values. Empty at the global width, where stored
-    /// values are the state ids themselves.
-    palette: Vec<BlockState>,
+    /// Indexed by the stored values. Empty once the entries are global ids.
+    palette: Vec<T>,
     words: Box<[u64]>,
 }
 
-impl Packed {
-    fn new(bits: u8, palette: Vec<BlockState>) -> Self {
+impl<T: Entry> Packed<T> {
+    fn new(bits: u8, palette: Vec<T>) -> Self {
         let per_word = 64 / bits as usize;
         Self {
             bits,
@@ -152,8 +204,11 @@ impl Packed {
         }
     }
 
+    /// A local palette always has an entry, so an empty one means the
+    /// stored values are global ids. A biome's global width can be one a
+    /// local palette uses too, so the width can't tell.
     fn is_global(&self) -> bool {
-        self.bits == GLOBAL_BITS
+        self.palette.is_empty()
     }
 
     fn slot(&self, index: usize) -> (usize, u32) {
@@ -189,44 +244,45 @@ impl Packed {
         self.words[word] = (self.words[word] & !mask) | (value << shift);
     }
 
-    pub(super) fn get(&self, index: usize) -> BlockState {
+    pub(super) fn get(&self, index: usize) -> T {
         let raw = self.raw(index);
         if self.is_global() {
-            BlockState(raw as u16)
+            T::from_id(raw as u16)
         } else {
             self.palette[raw as usize]
         }
     }
 
-    /// The stored value for `state`, growing the palette or width if needed.
-    fn value_for(&mut self, state: BlockState) -> u64 {
+    /// The stored value for `entry`, growing the palette or width if needed.
+    fn value_for(&mut self, entry: T) -> u64 {
         if self.is_global() {
-            return u64::from(state.0);
+            return u64::from(entry.id());
         }
-        if let Some(i) = self.palette.iter().position(|&s| s == state) {
+        if let Some(i) = self.palette.iter().position(|&s| s == entry) {
             return i as u64;
         }
-        self.palette.push(state);
-        let bits = bits_for(self.palette.len());
-        if bits != self.bits {
+        self.palette.push(entry);
+        let bits = bits_for::<T>(self.palette.len());
+        if bits != self.bits || self.palette.len() > 1 << MAX_LOCAL_BITS {
             self.repack(bits);
             if self.is_global() {
-                return u64::from(state.0);
+                return u64::from(entry.id());
             }
         }
         (self.palette.len() - 1) as u64
     }
 
     fn repack(&mut self, bits: u8) {
-        let palette = if bits == GLOBAL_BITS {
+        let global = self.palette.len() > 1 << MAX_LOCAL_BITS;
+        let palette = if global {
             Vec::new()
         } else {
             self.palette.clone()
         };
         let mut next = Packed::new(bits, palette);
         for i in 0..ENTRIES {
-            let value = if next.is_global() {
-                u64::from(self.get(i).0)
+            let value = if global {
+                u64::from(self.get(i).id())
             } else {
                 self.raw(i)
             };
@@ -236,74 +292,197 @@ impl Packed {
     }
 }
 
-impl Blocks {
-    /// Heap bytes behind these blocks, for measurements.
+impl<T: Entry> Container<T> {
+    /// Heap bytes behind this container, for measurements.
     pub fn heap_bytes(&self) -> usize {
         match self {
             Self::Uniform(_) => 0,
             Self::Packed(packed) => {
-                size_of::<Packed>()
+                size_of::<Packed<T>>()
                     + size_of_val(&packed.palette[..])
                     + size_of_val(&packed.words[..])
             }
         }
     }
 
-    pub fn get(&self, index: usize) -> BlockState {
+    pub fn get(&self, index: usize) -> T {
         match self {
-            Blocks::Uniform(state) => *state,
-            Blocks::Packed(packed) => packed.get(index),
+            Self::Uniform(entry) => *entry,
+            Self::Packed(packed) => packed.get(index),
         }
     }
 
     /// Sets one entry and returns what was there.
-    pub fn set(&mut self, index: usize, state: BlockState) -> BlockState {
+    pub fn set(&mut self, index: usize, entry: T) -> T {
         let packed = match self {
-            Blocks::Uniform(old) if *old == state => return state,
-            Blocks::Uniform(old) => {
-                *self = Blocks::Packed(Box::new(Packed::new(4, vec![*old])));
-                let Blocks::Packed(packed) = self else {
+            Self::Uniform(old) if *old == entry => return entry,
+            Self::Uniform(old) => {
+                *self = Self::Packed(Box::new(Packed::new(bits_for::<T>(2), vec![*old])));
+                let Self::Packed(packed) = self else {
                     unreachable!()
                 };
                 packed
             }
-            Blocks::Packed(packed) => packed,
+            Self::Packed(packed) => packed,
         };
         let old = packed.get(index);
-        let value = packed.value_for(state);
+        let value = packed.value_for(entry);
         packed.set_raw(index, value);
         old
     }
 
-    /// Whether `f` holds for any state the palette can hold. A local palette
-    /// may still list a state no entry uses any more.
-    pub fn any_state(&self, mut f: impl FnMut(BlockState) -> bool) -> bool {
+    /// Whether `f` holds for any entry the palette can hold. A local palette
+    /// may still list an entry nothing uses any more.
+    pub fn any_state(&self, mut f: impl FnMut(T) -> bool) -> bool {
         match self {
-            Blocks::Uniform(state) => f(*state),
-            Blocks::Packed(packed) if packed.is_global() => (0..ENTRIES).any(|i| f(packed.get(i))),
-            Blocks::Packed(packed) => packed.palette.iter().any(|&state| f(state)),
+            Self::Uniform(entry) => f(*entry),
+            Self::Packed(packed) if packed.is_global() => (0..ENTRIES).any(|i| f(packed.get(i))),
+            Self::Packed(packed) => packed.palette.iter().any(|&entry| f(entry)),
         }
     }
 
-    /// Calls `f` with each state present and how many entries hold it.
-    pub fn count(&self, mut f: impl FnMut(BlockState, u16)) {
+    /// Calls `f` with each entry present and how many blocks hold it.
+    pub fn count(&self, mut f: impl FnMut(T, u16)) {
         match self {
-            Blocks::Uniform(state) => f(*state, ENTRIES as u16),
-            Blocks::Packed(packed) if packed.is_global() => {
+            Self::Uniform(entry) => f(*entry, ENTRIES as u16),
+            Self::Packed(packed) if packed.is_global() => {
                 (0..ENTRIES).for_each(|i| f(packed.get(i), 1));
             }
-            Blocks::Packed(packed) => {
+            Self::Packed(packed) => {
                 let mut counts = vec![0u16; packed.palette.len()];
                 packed.indices().for_each(|i| counts[i] += 1);
-                for (state, count) in packed.palette.iter().zip(counts) {
+                for (entry, count) in packed.palette.iter().zip(counts) {
                     if count > 0 {
-                        f(*state, count);
+                        f(*entry, count);
                     }
                 }
             }
         }
     }
 
+    /// Packs a whole section, palette in first-appearance order.
+    pub fn from_entries(entries: &[T; ENTRIES]) -> Self {
+        if entries[1..].iter().all(|&entry| entry == entries[0]) {
+            return Self::Uniform(entries[0]);
+        }
+        let (palette, indices) = compact(entries.iter().copied());
+        let bits = bits_for::<T>(palette.len());
+        let packed = if palette.len() > 1 << MAX_LOCAL_BITS {
+            Packed {
+                bits,
+                palette: Vec::new(),
+                words: pack(entries.iter().map(|entry| entry.id()), bits),
+            }
+        } else {
+            Packed {
+                bits,
+                palette,
+                words: pack(indices.into_iter(), bits),
+            }
+        };
+        Self::Packed(Box::new(packed))
+    }
+
+    /// Builds the in-memory form from a disk container. Where the disk width
+    /// is one SlabMC keeps (up to 8 bits) the longs are used as they are;
+    /// wider local palettes are expanded to global ids, as vanilla does.
+    pub fn from_disk(disk: DiskContainer<T>) -> Result<Self, DiskError> {
+        let DiskContainer { palette, data } = disk;
+        let bits = disk_bits(palette.len(), T::MIN_BITS);
+        if bits == 0 {
+            return Ok(Self::Uniform(palette[0]));
+        }
+        let words = check_data(data, bits, ENTRIES, T::NAME)?;
+        check_indices(&words, bits, palette.len(), ENTRIES, T::NAME)?;
+        if bits <= MAX_LOCAL_BITS {
+            return Ok(Self::Packed(Box::new(Packed {
+                bits,
+                palette,
+                words,
+            })));
+        }
+        let ids = (0..ENTRIES).map(|i| palette[unpack(&words, bits, i)].id());
+        let bits = T::global_bits();
+        Ok(Self::Packed(Box::new(Packed {
+            bits,
+            palette: Vec::new(),
+            words: pack(ids, bits),
+        })))
+    }
+
+    /// The disk form: compacted in first-appearance order, then packed at
+    /// the disk width. A loaded section that hasn't changed comes out with
+    /// its original palette, so its longs are copied rather than repacked.
+    pub fn to_disk(&self) -> DiskContainer<T> {
+        let packed = match self {
+            Self::Uniform(entry) => {
+                return DiskContainer {
+                    palette: vec![*entry],
+                    data: None,
+                };
+            }
+            Self::Packed(packed) => packed,
+        };
+        let (palette, indices) = if packed.is_global() {
+            let (palette, indices) = compact(packed.indices().map(|raw| T::from_id(raw as u16)));
+            (palette, indices)
+        } else {
+            // Local words already contain indices. Each index needs looking
+            // up only on its first appearance in the compacted palette.
+            let mut palette = Vec::with_capacity(packed.palette.len());
+            let mut remap = [u16::MAX; 1 << MAX_LOCAL_BITS];
+            let mut indices = vec![0u16; ENTRIES];
+            for (slot, index) in indices.iter_mut().zip(packed.indices()) {
+                let new_index = &mut remap[index];
+                if *new_index == u16::MAX {
+                    let entry = packed.palette[index];
+                    let compacted = palette
+                        .iter()
+                        .position(|&known| known == entry)
+                        .unwrap_or_else(|| {
+                            palette.push(entry);
+                            palette.len() - 1
+                        });
+                    *new_index = compacted as u16;
+                }
+                *slot = *new_index;
+            }
+            (palette, indices)
+        };
+        let bits = disk_bits(palette.len(), T::MIN_BITS);
+        let data = if bits == 0 {
+            None
+        } else if bits == packed.bits && palette == packed.palette {
+            Some(packed.words.clone())
+        } else {
+            Some(pack(indices.into_iter(), bits))
+        };
+        DiskContainer { palette, data }
+    }
+
+    /// The network form: bits per entry, palette, then the packed words.
+    pub fn write(&self, out: &mut BytesMut) {
+        match self {
+            Self::Uniform(entry) => {
+                out.put_u8(0);
+                out.put_varint(i32::from(entry.id()));
+            }
+            Self::Packed(packed) => {
+                out.put_u8(packed.bits);
+                if !packed.is_global() {
+                    out.put_varint(packed.palette.len() as i32);
+                    packed
+                        .palette
+                        .iter()
+                        .for_each(|entry| out.put_varint(i32::from(entry.id())));
+                }
+                packed.words.iter().for_each(|&w| out.put_u64(w));
+            }
+        }
+    }
+}
+
+impl Blocks {
     /// Packs a whole section of state ids and counts its non-air, fluid and
     /// randomly ticking blocks in one pass, avoiding a temporary heap vector
     /// and a second unpack pass.
@@ -321,7 +500,7 @@ impl Blocks {
             } else {
                 0
             };
-            return (Blocks::Uniform(state), non_air, fluids, random);
+            return (Self::Uniform(state), non_air, fluids, random);
         }
         let mut palette: Vec<BlockState> = Vec::with_capacity(16);
         let mut counts = [0u16; 256];
@@ -372,7 +551,7 @@ impl Blocks {
                 }
             }
         }
-        let bits = bits_for(palette.len());
+        let bits = bits_for::<BlockState>(palette.len());
         let packed = if bits == GLOBAL_BITS {
             Packed {
                 bits,
@@ -386,124 +565,7 @@ impl Blocks {
                 words: pack(indices.iter().copied(), bits),
             }
         };
-        (Blocks::Packed(Box::new(packed)), non_air, fluids, random)
-    }
-
-    /// Builds the in-memory form from a disk container. Where the disk width
-    /// is one SlabMC keeps (4 to 8 bits) the longs are used as they are;
-    /// wider local palettes are expanded to global ids, as vanilla does.
-    pub fn from_disk(disk: DiskContainer<BlockState>) -> Result<Self, DiskError> {
-        let DiskContainer { palette, data } = disk;
-        let bits = disk_bits(palette.len(), 4);
-        if bits == 0 {
-            return Ok(Blocks::Uniform(palette[0]));
-        }
-        let words = check_data(data, bits, ENTRIES, "block")?;
-        check_indices(&words, bits, palette.len(), ENTRIES, "block")?;
-        if bits <= 8 {
-            return Ok(Blocks::Packed(Box::new(Packed {
-                bits,
-                palette,
-                words,
-            })));
-        }
-        let ids = (0..ENTRIES).map(|i| palette[unpack(&words, bits, i)].0);
-        Ok(Blocks::Packed(Box::new(Packed {
-            bits: GLOBAL_BITS,
-            palette: Vec::new(),
-            words: pack(ids, GLOBAL_BITS),
-        })))
-    }
-
-    /// The disk form: compacted in first-appearance order, then packed at
-    /// the disk width. A loaded section that hasn't changed comes out with
-    /// its original palette, so its longs are copied rather than repacked.
-    pub fn to_disk(&self) -> DiskContainer<BlockState> {
-        let packed = match self {
-            Blocks::Uniform(state) => {
-                return DiskContainer {
-                    palette: vec![*state],
-                    data: None,
-                };
-            }
-            Blocks::Packed(packed) => packed,
-        };
-        let (palette, indices) = if packed.is_global() {
-            let mut palette: Vec<BlockState> = Vec::new();
-            let mut indices = [0u16; ENTRIES];
-            let mut last: Option<(BlockState, u16)> = None;
-            for (slot, raw) in indices.iter_mut().zip(packed.indices()) {
-                let state = BlockState(raw as u16);
-                let idx = match last {
-                    Some((value, index)) if value == state => index,
-                    _ => {
-                        let index = match palette.iter().position(|&p| p == state) {
-                            Some(i) => i,
-                            None => {
-                                palette.push(state);
-                                palette.len() - 1
-                            }
-                        } as u16;
-                        last = Some((state, index));
-                        index
-                    }
-                };
-                *slot = idx;
-            }
-            (palette, indices)
-        } else {
-            // Local words already contain indices. Each index needs looking
-            // up only on its first appearance in the compacted palette.
-            let mut palette = Vec::with_capacity(packed.palette.len());
-            let mut remap = [u16::MAX; 256];
-            let mut indices = [0u16; ENTRIES];
-            for (slot, index) in indices.iter_mut().zip(packed.indices()) {
-                let new_index = &mut remap[index];
-                if *new_index == u16::MAX {
-                    let state = packed.palette[index];
-                    let compacted = palette
-                        .iter()
-                        .position(|&entry| entry == state)
-                        .unwrap_or_else(|| {
-                            palette.push(state);
-                            palette.len() - 1
-                        });
-                    *new_index = compacted as u16;
-                }
-                *slot = *new_index;
-            }
-            (palette, indices)
-        };
-        let bits = disk_bits(palette.len(), 4);
-        let data = if bits == 0 {
-            None
-        } else if bits == packed.bits && palette == packed.palette {
-            Some(packed.words.clone())
-        } else {
-            Some(pack(indices.iter().copied(), bits))
-        };
-        DiskContainer { palette, data }
-    }
-
-    /// The network form: bits per entry, palette, then the packed words.
-    pub fn write(&self, out: &mut BytesMut) {
-        match self {
-            Blocks::Uniform(state) => {
-                out.put_u8(0);
-                out.put_varint(i32::from(state.0));
-            }
-            Blocks::Packed(packed) => {
-                out.put_u8(packed.bits);
-                if !packed.is_global() {
-                    out.put_varint(packed.palette.len() as i32);
-                    packed
-                        .palette
-                        .iter()
-                        .for_each(|s| out.put_varint(i32::from(s.0)));
-                }
-                packed.words.iter().for_each(|&w| out.put_u64(w));
-            }
-        }
+        (Self::Packed(Box::new(packed)), non_air, fluids, random)
     }
 }
 
@@ -543,105 +605,6 @@ fn check_indices(
     {
         Some(index) => Err(DiskError::PaletteIndex { kind, index, len }),
         None => Ok(()),
-    }
-}
-
-/// Biome ids are network ids in the synced biome registry.
-#[derive(Clone)]
-pub enum Biomes {
-    Uniform(u16),
-    /// One per 4x4x4 cell, in YZX order.
-    Mixed(Box<[u16; BIOME_CELLS]>),
-}
-
-impl Biomes {
-    /// Heap bytes behind these biomes, for measurements.
-    pub fn heap_bytes(&self) -> usize {
-        match self {
-            Self::Uniform(_) => 0,
-            Self::Mixed(cells) => size_of_val(&**cells),
-        }
-    }
-
-    pub fn get(&self, index: usize) -> u16 {
-        match self {
-            Biomes::Uniform(id) => *id,
-            Biomes::Mixed(cells) => cells[index],
-        }
-    }
-
-    /// From the 64 cells of a section, in YZX order.
-    pub fn from_cells(cells: &[u16; BIOME_CELLS]) -> Self {
-        if cells.iter().all(|&id| id == cells[0]) {
-            Biomes::Uniform(cells[0])
-        } else {
-            Biomes::Mixed(Box::new(*cells))
-        }
-    }
-
-    pub fn from_disk(disk: DiskContainer<u16>) -> Result<Self, DiskError> {
-        let DiskContainer { palette, data } = disk;
-        let bits = disk_bits(palette.len(), 1);
-        if bits == 0 {
-            return Ok(Biomes::Uniform(palette[0]));
-        }
-        let words = check_data(data, bits, BIOME_CELLS, "biome")?;
-        check_indices(&words, bits, palette.len(), BIOME_CELLS, "biome")?;
-        let cells = std::array::from_fn(|i| palette[unpack(&words, bits, i)]);
-        Ok(Biomes::Mixed(Box::new(cells)))
-    }
-
-    pub fn to_disk(&self) -> DiskContainer<u16> {
-        match self {
-            Biomes::Uniform(id) => DiskContainer {
-                palette: vec![*id],
-                data: None,
-            },
-            Biomes::Mixed(cells) => {
-                let (palette, indices) = compact(cells.iter().copied());
-                let bits = disk_bits(palette.len(), 1);
-                let data = (bits > 0).then(|| pack(indices.into_iter(), bits));
-                DiskContainer { palette, data }
-            }
-        }
-    }
-
-    /// The network form. Up to 8 biomes use a local palette of 1 to 3 bits,
-    /// more use global ids, as vanilla's biome strategy does.
-    pub fn write(&self, out: &mut BytesMut) {
-        let cells = match self {
-            Biomes::Uniform(id) => {
-                out.put_u8(0);
-                out.put_varint(i32::from(*id));
-                return;
-            }
-            Biomes::Mixed(cells) => cells,
-        };
-        let (palette, indices) = compact(cells.iter().copied());
-        let local_bits = ceil_log2(palette.len());
-        let words = match local_bits {
-            0 => {
-                out.put_u8(0);
-                out.put_varint(i32::from(palette[0]));
-                return;
-            }
-            1..=3 => {
-                out.put_u8(local_bits);
-                out.put_varint(palette.len() as i32);
-                palette.iter().for_each(|&id| out.put_varint(i32::from(id)));
-                pack(indices.into_iter(), local_bits)
-            }
-            _ => {
-                let biomes = SyncedRegistry::get("minecraft:worldgen/biome")
-                    .expect("vanilla has biomes")
-                    .entries
-                    .len();
-                let bits = ceil_log2(biomes);
-                out.put_u8(bits);
-                pack(cells.iter().copied(), bits)
-            }
-        };
-        words.iter().for_each(|&w| out.put_u64(w));
     }
 }
 
@@ -785,19 +748,57 @@ mod tests {
 
     #[test]
     fn biome_widths_match_vanilla() {
-        // Disk: 1, 2 and 3 bits, then as many as the palette needs.
-        for (distinct, bits, longs) in [(2, 1, 1), (3, 2, 2), (5, 3, 4), (9, 4, 4), (17, 5, 6)] {
-            let cells: [u16; 64] = std::array::from_fn(|i| (i % distinct) as u16 * 2);
-            let biomes = Biomes::Mixed(Box::new(cells));
+        // Biomes in a section, then the longs and wire bytes vanilla 26.4
+        // gives it: a local palette from 1 bit up, on disk and on the wire.
+        let cases = [
+            (1, 0, 2),
+            (2, 64, 516),
+            (3, 128, 1029),
+            (5, 196, 1575),
+            (9, 256, 2059),
+            (17, 342, 2755),
+            (33, 410, 3315),
+            (65, 456, 3715),
+        ];
+        for (distinct, longs, wire) in cases {
+            let entries: [u16; ENTRIES] = std::array::from_fn(|i| (i % distinct) as u16);
+            let biomes = Biomes::from_entries(&entries);
+            let mut out = BytesMut::new();
+            biomes.write(&mut out);
+            assert_eq!(out.len(), wire, "{distinct} biomes on the wire");
+
             let disk = biomes.to_disk();
             assert_eq!(disk.palette.len(), distinct);
-            let data = disk.data.clone().unwrap();
-            assert_eq!(data.len(), longs, "{distinct} biomes at {bits} bits");
-            let Biomes::Mixed(back) = Biomes::from_disk(disk).unwrap() else {
-                panic!()
-            };
-            assert_eq!(*back, cells);
+            assert_eq!(disk.data.as_ref().map_or(0, |d| d.len()), longs);
+            let back = Biomes::from_disk(disk).unwrap();
+            let mut again = BytesMut::new();
+            back.write(&mut again);
+            assert_eq!(again, out, "{distinct} biomes copied from disk");
+            for i in [0, 1, 777, ENTRIES - 1] {
+                assert_eq!(back.get(i), entries[i]);
+            }
         }
+    }
+
+    #[test]
+    fn biomes_grow_from_one_bit() {
+        let mut biomes = Biomes::Uniform(3);
+        assert_eq!(biomes.set(70, 9), 3);
+        let Biomes::Packed(packed) = &biomes else {
+            panic!()
+        };
+        assert_eq!((packed.bits, packed.words.len()), (1, 64));
+        (0..5).for_each(|i| {
+            biomes.set(i, 20 + i as u16);
+        });
+        let Biomes::Packed(packed) = &biomes else {
+            panic!()
+        };
+        assert_eq!(packed.bits, 3);
+        assert_eq!(
+            (biomes.get(70), biomes.get(4), biomes.get(4095)),
+            (9, 24, 3)
+        );
     }
 
     #[test]

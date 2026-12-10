@@ -442,7 +442,6 @@ impl Overworld {
             },
         );
         let mut chunk = convert(&generated, Height::OVERWORLD);
-        chunk.freeze_worldgen_heightmaps();
         chunk.generation.as_mut().unwrap().post_processing = generated
             .fluid_updates
             .into_iter()
@@ -575,9 +574,7 @@ impl Staged for Nether {
         };
         self.carvers
             .carve(self.seed, (pos.x, pos.z), NETHER_GENERATION, terrain);
-        let mut chunk = convert(&generated, Dimension::Nether.height());
-        chunk.freeze_worldgen_heightmaps();
-        chunk
+        convert(&generated, Dimension::Nether.height())
     }
 
     fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
@@ -668,18 +665,12 @@ fn bounds(height: Height) -> Heights {
 
 /// What decoration asks of the generator that made the terrain.
 trait Ground: Sync {
-    /// The quart cell a block takes its biome from.
-    fn biome_cell(&self, x: i32, y: i32, z: i32) -> [i32; 3];
     fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool;
     /// The sea level features measure from.
     fn sea_level(&self) -> i32;
 }
 
 impl Ground for Generator {
-    fn biome_cell(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
-        Generator::biome_cell(self, x, y, z)
-    }
-
     fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
         Generator::is_cold(self, biome, pos)
     }
@@ -690,10 +681,6 @@ impl Ground for Generator {
 }
 
 impl Ground for slabmc_terrain::Nether {
-    fn biome_cell(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
-        slabmc_terrain::Nether::biome_cell(self, x, y, z)
-    }
-
     fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
         false
     }
@@ -977,16 +964,22 @@ fn work(generator: &dyn Staged, jobs: &JobQueue, done: &Sender<Request>) {
     }
 }
 
-/// Packs a generated chunk into the server's storage. It is new, so it
-/// needs saving.
+/// Packs a generated chunk into the server's storage, keeping what the
+/// rest of generation needs. It is new, so it needs saving.
 pub fn convert(generated: &slabmc_terrain::Chunk, height: Height) -> Chunk {
     let mut chunk = Chunk::empty_in(height);
     chunk.sections = generated
         .sections
         .iter()
-        .map(|s| Section::from_terrain(&s.blocks, &s.biomes))
+        .map(|s| Section::from_terrain(&s.blocks, &s.block_biomes))
         .collect();
     chunk.prime_heightmaps([true; 4]);
+    chunk.freeze_worldgen_heightmaps();
+    chunk
+        .generation
+        .as_mut()
+        .expect("frozen above")
+        .noise_biomes = Some(generated.sections.iter().map(|s| s.biomes).collect());
     chunk.dirty = true;
     chunk
 }
@@ -1308,14 +1301,10 @@ impl slabmc_structures::World for Region<'_> {
 
     fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
         // A placement above the build limit sees the top block's biome.
-        let y = y.clamp(self.bounds.min_y, self.bounds.max_y);
-        let [qx, qy, qz] = self.ground.biome_cell(x, y, z);
-        let quart_y = (qy - (self.bounds.min_y >> 2))
-            .clamp(0, (self.bounds.max_y >> 2) - (self.bounds.min_y >> 2));
-        self.locate(qx << 2, qz << 2)
+        self.locate(x, z)
             .and_then(|(slot, block_x, block_z)| {
                 let chunk = self.chunks[slot].as_ref()?;
-                Some(chunk.biome(block_x >> 2, quart_y as usize, block_z >> 2))
+                Some(chunk.biome(block_x, y, block_z))
             })
             .unwrap_or(0)
     }
@@ -1344,10 +1333,10 @@ impl slabmc_structures::World for Region<'_> {
         let mut biomes = Vec::new();
         for chunk in self.chunks.iter().flatten() {
             for section in &chunk.sections {
-                match &section.biomes {
-                    Biomes::Uniform(id) => biomes.push(*id),
-                    Biomes::Mixed(cells) => biomes.extend(cells.iter()),
-                }
+                section.biomes.any_state(|id| {
+                    biomes.push(id);
+                    false
+                });
             }
         }
         biomes

@@ -493,17 +493,11 @@ mod tests {
                 if at == corner {
                     return biome_id(biome);
                 }
-                let [x, y, z] = generator.biome_cell(at[0], at[1], at[2]);
-                let y = y.clamp(MIN_Y >> 2, TOP >> 2);
-                if x >> 2 == pos.x && z >> 2 == pos.z {
-                    chunk.biome(
-                        (x & 3) as usize,
-                        (y - (MIN_Y >> 2)) as usize,
-                        (z & 3) as usize,
-                    )
-                } else {
-                    generator.biome_at_quart(x, y, z)
+                if at[0] >> 4 == pos.x && at[2] >> 4 == pos.z {
+                    return chunk.biome((at[0] & 15) as usize, at[1], (at[2] & 15) as usize);
                 }
+                let [x, y, z] = generator.biome_cell(at[0], at[1], at[2]);
+                generator.biome_at_quart(x, y.clamp(MIN_Y >> 2, TOP >> 2), z)
             });
             check(
                 &format!("vanilla terrain {seed} {pos:?}"),

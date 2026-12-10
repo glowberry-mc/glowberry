@@ -73,11 +73,16 @@ impl Section {
         section
     }
 
-    pub fn from_terrain(states: &[u16; 4096], biomes: &[u16; 64]) -> Self {
+    /// A generated section, from its block states and its block biomes.
+    pub fn from_terrain(states: &[u16; 4096], biomes: &slabmc_terrain::BlockBiomes) -> Self {
         let (blocks, non_air, fluids, random_blocks) = Blocks::from_states_counted(states);
+        let biomes = match biomes {
+            slabmc_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(*biome),
+            slabmc_terrain::BlockBiomes::Mixed(biomes) => Biomes::from_entries(biomes),
+        };
         Self {
             blocks,
-            biomes: Biomes::from_cells(biomes),
+            biomes,
             non_air,
             fluids,
             random_blocks,
@@ -151,6 +156,10 @@ pub(super) struct GenerationData {
     /// The surface and ocean floor heightmaps as terrain left them.
     pub heightmaps: [Heightmap; 2],
     pub post_processing: Vec<LocalPos>,
+    /// Each section's biome per 4 by 4 by 4 cell, in YZX order, for a save
+    /// before the chunk is finished: vanilla zooms a neighbour's edge from
+    /// them. `None` for a chunk read back without them.
+    pub noise_biomes: Option<Box<[[u16; 64]]>>,
 }
 
 #[derive(Clone)]
@@ -411,6 +420,7 @@ impl Chunk {
         self.generation = Some(Box::new(GenerationData {
             heightmaps: [surface.clone(), floor.clone()],
             post_processing: Vec::new(),
+            noise_biomes: None,
         }));
     }
 
@@ -423,10 +433,13 @@ impl Chunk {
         }
     }
 
-    /// The biome of the 4 by 4 by 4 cell at chunk-local quart `x` and `z`
-    /// and quart `y` counted from the bottom of the world.
-    pub fn biome(&self, x: usize, y: usize, z: usize) -> u16 {
-        self.sections[y >> 2].biomes.get((y & 3) << 4 | z << 2 | x)
+    /// The biome of the block at chunk-local `x` and `z` and world `y`. A
+    /// `y` past either end of the dimension reads the nearest block.
+    pub fn biome(&self, x: usize, y: i32, z: usize) -> u16 {
+        let local_y = (y.clamp(self.min_y(), self.max_y() - 1) - self.min_y()) as usize;
+        self.sections[local_y >> 4]
+            .biomes
+            .get(section_index(x, local_y & 15, z))
     }
 
     /// Only sections whose palette lists the block are searched.
