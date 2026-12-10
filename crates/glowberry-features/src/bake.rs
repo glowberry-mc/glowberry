@@ -42,7 +42,6 @@ pub(crate) fn worldgen_json() -> &'static str {
 }
 
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
-    let worldgen = "data/minecraft/worldgen";
     let mut root = Map::new();
     for registry in [
         "carver",
@@ -50,11 +49,11 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         "placed_feature",
         "block_state_provider",
     ] {
-        let entries = collect(source, &format!("{worldgen}/{registry}"))?;
+        let entries = collect(source, &format!("worldgen/{registry}"))?;
         root.insert(registry.into(), Value::Object(entries));
     }
     // Only the processor lists features name: the rest belong to structures.
-    let mut processors = collect(source, &format!("{worldgen}/processor_list"))?;
+    let mut processors = collect(source, "worldgen/processor_list")?;
     let named: HashSet<&str> = root["feature"]
         .as_object()
         .unwrap()
@@ -64,7 +63,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         .collect();
     processors.retain(|id, _| named.contains(id.as_str()));
     root.insert("processor_list".into(), Value::Object(processors));
-    let biomes = collect(source, &format!("{worldgen}/biome"))?
+    let biomes = collect(source, "worldgen/biome")?
         .into_iter()
         .map(|(name, biome)| {
             let kept: Map<String, Value> =
@@ -90,17 +89,11 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     Ok(())
 }
 
-/// Every JSON file under `dir`, keyed by namespaced id.
-fn collect(source: &dyn Source, dir: &str) -> Result<Map<String, Value>, Error> {
-    let files = source
-        .list(dir)
-        .map_err(|e| Error::new(format!("listing {dir} in {}: {e}", source.describe())))?;
+/// Every resource of `kind` in every namespace, keyed by its id.
+fn collect(source: &dyn Source, kind: &str) -> Result<Map<String, Value>, Error> {
     let mut out = Map::new();
-    for file in files {
-        if let Some(stem) = file.strip_suffix(".json") {
-            let json = source.json(&format!("{dir}/{file}"))?;
-            out.insert(format!("minecraft:{stem}"), json);
-        }
+    for resource in source.resources(kind)? {
+        out.insert(resource.id, source.json(&resource.path)?);
     }
     Ok(out)
 }

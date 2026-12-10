@@ -1,5 +1,7 @@
-//! Opens the content images at startup, baking any that are missing, so a
-//! problem stops the server before the world opens rather than mid-tick.
+//! Checks the content images at startup, baking any that are missing,
+//! damaged or out of date, so a problem stops the server before the world
+//! opens rather than mid-tick. Each image is read into memory when its
+//! content is first used.
 //!
 //! The source is the data generator's output: `GLOWBERRY_DATA_DIR`, or the
 //! checkout's `data/generated` this binary was built in. Reading the server
@@ -22,6 +24,7 @@ pub fn open() -> Result<(), String> {
     );
     let source = DirSource::new(&data).map_err(|e| e.to_string())?;
     // The binary's fact tables and the content must come from one version.
+    // No baker reads this file, so reading it here doesn't record it.
     let version = source.json("version.json").map_err(|e| e.to_string())?;
     let version = version["name"].as_str().unwrap_or("an unknown version");
     if version != VERSION_NAME {
@@ -41,7 +44,7 @@ pub fn open() -> Result<(), String> {
         glowberry_terrain::IMAGE,
         glowberry_features::IMAGE,
     ] {
-        glowberry_bake::open(&image).map_err(|e| e.to_string())?;
+        glowberry_bake::check(&image).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

@@ -142,13 +142,15 @@ fn main() {
 
     fs::write(out_dir.join("generated.rs"), out).unwrap();
 
-    // The data image's key: its baker and layouts, and the fact tables the
-    // baker reads (registry ids, synced entry names, the book's recipes).
+    // The data image's key: its baker and layouts, and every fact table
+    // this script generated. The baker reads some directly (registry ids,
+    // synced entry names, the book's recipes), and what it writes has to
+    // agree with the rest: a recipe's result count lives in `recipes.rs`
+    // and in the book's displays.
     glowberry_bake::build::Fingerprint::new()
         .watch("src/bake.rs")
         .watch("src/bake")
-        .generated(&out_dir.join("generated.rs"))
-        .generated(&out_dir.join("recipe_book.rs"))
+        .generated_dir(&out_dir)
         .emit();
 }
 

@@ -17,8 +17,8 @@ pub struct Ids<'a> {
     pub mob_effect: HashMap<&'a str, u32>,
     /// Synced registry: the network id is the index in sorted order.
     pub trim_pattern: &'a HashMap<String, u32>,
-    /// Reads a JSON file by its path under `data/minecraft/`.
-    pub read: &'a dyn Fn(&str) -> Value,
+    /// Reads a resource by kind (`recipe`, `tags/item`) and namespaced id.
+    pub read: &'a dyn Fn(&str, &str) -> Value,
 }
 
 pub fn ns(name: &str) -> String {
@@ -151,11 +151,10 @@ impl Ids<'_> {
     /// An item tag's entries in the order its file lists them, as vanilla
     /// holds them.
     fn tag_items(&self, tag: &str, out: &mut Vec<String>) {
-        let path = format!(
-            "tags/item/{}.json",
-            tag.strip_prefix("minecraft:").unwrap_or(tag)
-        );
-        for value in (self.read)(&path)["values"].as_array().unwrap() {
+        for value in (self.read)("tags/item", &ns(tag))["values"]
+            .as_array()
+            .unwrap()
+        {
             let id = value
                 .as_str()
                 .unwrap_or_else(|| value["id"].as_str().unwrap());
@@ -487,14 +486,11 @@ fn shaped_pattern(doc: &Value) -> (u32, u32, Vec<Option<Value>>) {
     ((c1 - c0 + 1) as u32, (r1 - r0 + 1) as u32, cells)
 }
 
-/// Every recipe in `recipe/` (`names`, sorted ids) that a book can hold.
+/// Every recipe of `names` (sorted, namespaced ids) that a book can hold.
 pub fn learnable_recipes(ids: &Ids<'_>, names: &[String]) -> Vec<Recipe> {
     names
         .iter()
-        .filter_map(|id| {
-            let rel = id.strip_prefix("minecraft:").unwrap();
-            learnable(ids, id, &(ids.read)(&format!("recipe/{rel}.json")))
-        })
+        .filter_map(|id| learnable(ids, id, &(ids.read)("recipe", id)))
         .collect()
 }
 

@@ -1,18 +1,17 @@
 //! Lays records out into an image.
 
 use bytemuck::Pod;
-use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{
-    Error,
-    image::{HEADER_LEN, Header, Span, Str},
+    Error, RawSpan,
+    image::{HEADER_LEN, Header, RECORD_ALIGN, Span, Str, checksum},
 };
 
 /// Builds one image in memory. A baker pushes its tables, then the root
 /// record that lists them.
 pub struct Writer {
     bytes: Vec<u8>,
-    root: Option<u32>,
+    root: Option<RawSpan>,
 }
 
 impl Default for Writer {
@@ -50,27 +49,46 @@ impl Writer {
     /// Writes the record the image opens at. Every image has exactly one.
     pub fn root<T: Pod>(&mut self, root: &T) {
         assert!(self.root.is_none(), "an image has one root");
-        self.root = Some(self.slice(std::slice::from_ref(root)).raw().offset);
+        // Aligned to the most any record needs, which the opener checks.
+        self.bytes
+            .resize(self.bytes.len().next_multiple_of(RECORD_ALIGN), 0);
+        let offset = self.slice(std::slice::from_ref(root)).raw().offset;
+        self.root = Some(RawSpan {
+            offset,
+            len: u32::try_from(size_of::<T>()).expect("a root fits in u32"),
+        });
     }
 
     fn offset(&self) -> u32 {
         u32::try_from(self.bytes.len()).expect("a content image tops out at 4 GiB")
     }
 
-    /// The finished file: header, then payload.
-    pub(crate) fn finish(mut self, key: [u8; 16], source: [u8; 20]) -> Result<Vec<u8>, Error> {
+    /// The finished file: header, then payload. `inputs` are the calls the
+    /// baker made to its source and `inputs_hash` what they returned (see
+    /// `store`), so the image can be checked against its source later.
+    pub(crate) fn finish(
+        mut self,
+        key: [u8; 16],
+        source: [u8; 20],
+        inputs: &[String],
+        inputs_hash: [u8; 16],
+    ) -> Result<Vec<u8>, Error> {
         let root = self
             .root
             .ok_or_else(|| Error::new("the baker wrote no root record"))?;
-        let payload = &self.bytes[HEADER_LEN..];
-        let header = Header {
-            key,
-            source,
-            payload_len: payload.len() as u64,
-            payload_hash: xxh3_64(payload),
-            root,
-        };
-        header.write(&mut self.bytes[..HEADER_LEN]);
+        // NUL can't be in a path, so it separates them.
+        let mut list = String::new();
+        for input in inputs {
+            debug_assert!(!input.contains('\0'));
+            list.push_str(input);
+            list.push('\0');
+        }
+        let inputs = self.str(&list);
+        let mut header = Header::new(key, source, root, inputs, inputs_hash);
+        header.payload_len = (self.bytes.len() - HEADER_LEN) as u64;
+        self.bytes[..HEADER_LEN].copy_from_slice(bytemuck::bytes_of(&header));
+        header.checksum = checksum(&self.bytes);
+        self.bytes[..HEADER_LEN].copy_from_slice(bytemuck::bytes_of(&header));
         Ok(self.bytes)
     }
 }
@@ -97,7 +115,7 @@ mod tests {
         let words = writer.slice(&[1u64, 2, 3]);
         let name = writer.str("glowberry");
         writer.root(&Root { words, name });
-        let image = Image::from_bytes(&writer.finish([1; 16], [2; 20]).unwrap());
+        let image = Image::from_bytes(&writer.finish([1; 16], [2; 20], &[], [0; 16]).unwrap());
         let root = image.root::<Root>();
         assert_eq!(root.slice(root.words), [1, 2, 3]);
         assert_eq!(root.str(root.name), "glowberry");
@@ -111,7 +129,7 @@ mod tests {
             words: Span::new(0, 1 << 20),
             name: Str(Span::new(0, 0)),
         });
-        let image = Image::from_bytes(&writer.finish([1; 16], [2; 20]).unwrap());
+        let image = Image::from_bytes(&writer.finish([1; 16], [2; 20], &[], [0; 16]).unwrap());
         let root = image.root::<Root>();
         root.slice(root.words);
     }

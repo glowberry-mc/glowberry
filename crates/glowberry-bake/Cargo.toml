@@ -13,7 +13,6 @@ dev-data = []
 
 [dependencies]
 bytemuck.workspace = true
-memmap2 = "0.9"
 # Bakers read numbers as exactly as vanilla does, whatever else is in the build.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true

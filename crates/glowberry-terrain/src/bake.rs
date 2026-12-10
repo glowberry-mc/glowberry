@@ -7,7 +7,7 @@
 //! Record layouts live here, because this file is what the image's
 //! fingerprint covers.
 
-use glowberry_bake::{Content, Error, Pod, Source, Spec, Str, Writer, Zeroable};
+use glowberry_bake::{Content, Error, Pod, Source, Spec, Str, Writer, Zeroable, resource_path};
 use serde_json::{Map, Value};
 
 #[repr(C)]
@@ -36,7 +36,6 @@ pub(crate) fn worldgen_json() -> &'static str {
 }
 
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
-    let worldgen = "data/minecraft/worldgen";
     let mut blob = Map::new();
     for kind in [
         "noise",
@@ -44,19 +43,18 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         "material_rule",
         "material_condition",
     ] {
-        let entries = registry(source, &format!("{worldgen}/{kind}"))?;
+        let entries = registry(source, &format!("worldgen/{kind}"))?;
         blob.insert(kind.into(), Value::Object(entries));
     }
-    blob.insert(
-        "noise_settings".into(),
-        source.json(&format!("{worldgen}/noise_settings/overworld.json"))?,
-    );
-    blob.insert(
-        "nether_noise_settings".into(),
-        source.json(&format!("{worldgen}/noise_settings/nether.json"))?,
-    );
+    for (key, id) in [
+        ("noise_settings", "minecraft:overworld"),
+        ("nether_noise_settings", "minecraft:nether"),
+    ] {
+        let settings = source.json(&resource_path("worldgen/noise_settings", id))?;
+        blob.insert(key.into(), settings);
+    }
     // Only what the surface rules ask of a biome.
-    let biomes = registry(source, &format!("{worldgen}/biome"))?
+    let biomes = registry(source, "worldgen/biome")?
         .into_iter()
         .map(|(id, biome)| {
             let keep: Map<String, Value> = ["temperature", "temperature_modifier"]
@@ -72,25 +70,17 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     Ok(())
 }
 
-/// Every JSON file under `dir`, keyed by its id. End definitions are left
-/// out; nothing here generates them yet.
-fn registry(source: &dyn Source, dir: &str) -> Result<Map<String, Value>, Error> {
-    let files = source
-        .list(dir)
-        .map_err(|e| Error::new(format!("listing {dir} in {}: {e}", source.describe())))?;
+/// Every resource of `kind` in every namespace, keyed by its id. End
+/// definitions are left out; nothing here generates them yet.
+fn registry(source: &dyn Source, kind: &str) -> Result<Map<String, Value>, Error> {
     let mut out = Map::new();
-    for file in files {
-        let Some(stem) = file.strip_suffix(".json") else {
-            continue;
-        };
-        let mut folders = stem.split('/').rev().skip(1);
+    for resource in source.resources(kind)? {
+        let (_, path) = resource.id.split_once(':').unwrap();
+        let mut folders = path.split('/').rev().skip(1);
         if folders.any(|folder| folder == "end") {
             continue;
         }
-        out.insert(
-            format!("minecraft:{stem}"),
-            source.json(&format!("{dir}/{file}"))?,
-        );
+        out.insert(resource.id, source.json(&resource.path)?);
     }
     Ok(out)
 }

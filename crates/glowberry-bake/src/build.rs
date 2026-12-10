@@ -2,7 +2,7 @@
 //! image keys.
 //!
 //! It hashes the files that decide what a crate's images hold and how their
-//! records are laid out (`src/bake.rs` and `src/bake/`), and any generated
+//! records are laid out (`src/bake.rs` and `src/bake/`), and the generated
 //! fact tables the baker reads. Nobody bumps a version: a stale image read
 //! with new layouts would be silent garbage, and a forgotten bump is how that
 //! happens. Hashing too much only costs a rebake.
@@ -39,6 +39,21 @@ impl Fingerprint {
             .expect("a generated file")
             .to_string_lossy();
         self.file(&name, path);
+        self
+    }
+
+    /// Every file a build script generated into `dir` (its `OUT_DIR`), by
+    /// name. Call it once the script has written them all.
+    pub fn generated_dir(&mut self, dir: &Path) -> &mut Self {
+        let mut files: Vec<_> = fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_file())
+            .collect();
+        files.sort();
+        for file in files {
+            self.generated(&file);
+        }
         self
     }
 

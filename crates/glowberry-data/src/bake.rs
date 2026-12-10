@@ -12,7 +12,9 @@ mod nbt;
 
 use std::collections::HashMap;
 
-use glowberry_bake::{Content, Error, Pod, Source, Span, Spec, View, Writer, Zeroable};
+use glowberry_bake::{
+    Content, Error, Pod, Source, Span, Spec, View, Writer, Zeroable, resource_path,
+};
 
 use crate::{StaticRegistry, SyncedRegistry};
 
@@ -65,9 +67,9 @@ fn registry_nbt(source: &dyn Source, out: &mut Writer) -> Result<Span<Span<u8>>,
     let mut spans = Vec::new();
     let mut nbt = Vec::new();
     for registry in crate::SYNCED_REGISTRIES {
-        let dir = strip(registry.name);
+        let kind = registry_dir(registry.name);
         for entry in registry.entries {
-            let json = source.json(&format!("data/minecraft/{dir}/{}.json", strip(entry)))?;
+            let json = source.json(&resource_path(&kind, entry))?;
             nbt.clear();
             nbt::write_root(&json, &mut nbt);
             spans.push(out.slice(&nbt));
@@ -94,10 +96,10 @@ fn book_displays(source: &dyn Source, out: &mut Writer) -> Result<Span<BookDispl
         .map(|(e, i)| ((*e).to_owned(), i))
         .collect();
     // The shared encoder panics on what it can't read, as the build script
-    // does; `glowberry_bake::open` reports that as an error.
-    let read = |path: &str| {
+    // does; the bake reports that as an error.
+    let read = |kind: &str, id: &str| {
         source
-            .json(&format!("data/minecraft/{path}"))
+            .json(&resource_path(kind, id))
             .unwrap_or_else(|e| panic!("{e}"))
     };
     let ids = book::Ids {
@@ -112,11 +114,13 @@ fn book_displays(source: &dyn Source, out: &mut Writer) -> Result<Span<BookDispl
     };
     // Brewing recipes live in a folder of their own and are never learnt.
     let names: Vec<String> = source
-        .list("data/minecraft/recipe")
-        .map_err(|e| Error::new(format!("listing recipes in {}: {e}", source.describe())))?
+        .resources("recipe")?
         .into_iter()
-        .filter(|path| !path.contains('/'))
-        .filter_map(|path| Some(format!("minecraft:{}", path.strip_suffix(".json")?)))
+        .map(|recipe| recipe.id)
+        .filter(|id| {
+            !id.split_once(':')
+                .is_some_and(|(_, path)| path.contains('/'))
+        })
         .collect();
     let recipes = book::learnable_recipes(&ids, &names);
     let (blob, spans) = book::encode(&ids, &recipes);
@@ -145,7 +149,12 @@ fn book_displays(source: &dyn Source, out: &mut Writer) -> Result<Span<BookDispl
     Ok(out.slice(&displays))
 }
 
-/// `minecraft:wolf_variant` becomes `wolf_variant`.
-fn strip(id: &str) -> &str {
-    id.strip_prefix("minecraft:").unwrap_or(id)
+/// The folder a registry's entries live in under each namespace: its path
+/// for vanilla's registries (`worldgen/biome`), and its namespace then its
+/// path for any other (`mymod/gadget`), as Minecraft lays out data packs.
+fn registry_dir(registry: &str) -> String {
+    match registry.split_once(':') {
+        None | Some(("minecraft", _)) => registry.trim_start_matches("minecraft:").to_owned(),
+        Some((namespace, path)) => format!("{namespace}/{path}"),
+    }
 }

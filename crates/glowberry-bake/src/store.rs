@@ -3,20 +3,24 @@
 
 use std::{
     fs,
-    io::Write as _,
+    io::{self, Write as _},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock, PoisonError},
-    time::Instant,
+    sync::{
+        Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use bytemuck::Pod;
 use tracing::{info, warn};
-use xxhash_rust::xxh3::xxh3_128;
+use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
 use crate::{
     Error, Source, View, Writer,
-    image::{Image, OpenError},
+    image::{Checked, Image, OpenError},
+    source::{Recorder, replay},
 };
 
 struct Store {
@@ -64,7 +68,7 @@ fn dev_store() -> Result<Store, Error> {
 pub type Bake = fn(&dyn Source, &mut Writer) -> Result<(), Error>;
 
 /// What a content crate's image is. Each crate exports one as a const, so
-/// the server can open every image at startup without running any of the
+/// the server can check every image at startup without running any of the
 /// crate's code: a page touched there would bring its neighbours with it.
 #[derive(Clone, Copy)]
 pub struct Spec {
@@ -90,12 +94,12 @@ impl<T: Pod> Content<T> {
         }
     }
 
-    /// The image's root record. Panics if the image can't be opened, which
+    /// The image's root record. Panics if the image can't be read, which
     /// the server rules out at startup.
     pub fn get(&self) -> View<T> {
         *self
             .root
-            .get_or_init(|| open(&self.spec).unwrap_or_else(|e| panic!("{e}")).root())
+            .get_or_init(|| load(&self.spec).unwrap_or_else(|e| panic!("{e}")).root())
     }
 }
 
@@ -128,22 +132,68 @@ pub const fn fold(own: u64, other: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Opens an image for the configured source, baking it first if it isn't
-/// in the cache or fails its check, and keeps it open: asking again returns
-/// the same image. A damaged image is baked once more; a second failure
-/// blames the disk.
-pub fn open(spec: &Spec) -> Result<&'static Image, Error> {
-    // One open at a time in a process, so an image is mapped once and two
-    // threads never bake into the same temporary file. Other processes use
-    // their own.
-    static OPEN: Mutex<Vec<(&'static str, &'static Image)>> = Mutex::new(Vec::new());
-    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, image)) = open.iter().find(|(name, _)| *name == spec.name) {
-        return Ok(image);
+/// Makes sure the image for the configured source is in the cache and
+/// sound, baking it if it's missing, damaged or was baked from files that
+/// have since changed, and keeps the checked file open. The server does this
+/// for every image at startup, so a problem stops it before the world
+/// opens. The image is read into memory only when its content is first
+/// used, so a flat world never holds the worldgen images at all.
+pub fn check(spec: &Spec) -> Result<(), Error> {
+    let mut images = images();
+    if !images.iter().any(|(name, _)| *name == spec.name) {
+        let file = open_or_bake(spec)?;
+        images.push((spec.name, Opened::Checked(file)));
     }
-    let image = open_or_bake(spec)?;
-    open.push((spec.name, image));
+    Ok(())
+}
+
+/// The image, read and kept for the life of the process.
+fn load(spec: &Spec) -> Result<&'static Image, Error> {
+    let mut images = images();
+    let index = match images.iter().position(|(name, _)| *name == spec.name) {
+        Some(index) => index,
+        None => {
+            images.push((spec.name, Opened::Checked(open_or_bake(spec)?)));
+            images.len() - 1
+        }
+    };
+    let file = match &images[index].1 {
+        Opened::Kept(image) => return Ok(image),
+        Opened::Checked(file) => file,
+    };
+    // The file checked at startup, read again: its inputs were checked
+    // then, and the checksum still has to hold for this copy.
+    let key = key(spec.name, store()?.source.id(), spec.fingerprint);
+    let image = Checked::read(file, &key)
+        .map_err(|e| {
+            let reason = match e {
+                OpenError::Missing => "it vanished".into(),
+                OpenError::Damaged(reason) => reason,
+                OpenError::Io(e) => e.to_string(),
+            };
+            Error::new(format!(
+                "the {} content image changed after startup ({reason})",
+                spec.name
+            ))
+        })?
+        .keep();
+    images[index].1 = Opened::Kept(image);
     Ok(image)
+}
+
+/// The images this process has checked or read, by name. One open at a
+/// time in a process, so an image is read once and two threads never bake
+/// it together.
+fn images() -> MutexGuard<'static, Vec<(&'static str, Opened)>> {
+    static IMAGES: Mutex<Vec<(&'static str, Opened)>> = Mutex::new(Vec::new());
+    IMAGES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+enum Opened {
+    /// Checked, with the file kept open so the image read later is the one
+    /// that was checked, whatever is renamed over its path meanwhile.
+    Checked(fs::File),
+    Kept(&'static Image),
 }
 
 fn open_or_bake(
@@ -152,44 +202,77 @@ fn open_or_bake(
         fingerprint,
         bake,
     }: &Spec,
-) -> Result<&'static Image, Error> {
+) -> Result<fs::File, Error> {
     let store = store()?;
     let key = key(name, store.source.id(), fingerprint);
     let path = store.dir.join(file_name(name, &key));
     let mut baked = false;
-    let mut damaged = false;
     loop {
-        match Image::open(&path, &key) {
-            Ok(image) => return Ok(image),
-            Err(OpenError::Missing) if !baked => {}
-            Err(OpenError::Damaged(reason)) if !damaged => {
-                warn!(
-                    "The {name} content image {} is unusable ({reason}). Baking it again.",
-                    path.display()
-                );
-                remove(&path)?;
-                damaged = true;
+        let problem = match verify(&path, &key, &*store.source) {
+            Ok(file) => return Ok(file),
+            Err(Unusable::Open(OpenError::Io(e))) => {
+                return Err(Error::new(format!("opening {}: {e}", path.display())));
             }
-            Err(OpenError::Missing) => {
-                return Err(Error::new(format!(
+            Err(problem) => problem,
+        };
+        if baked {
+            return Err(Error::new(match problem {
+                Unusable::Open(OpenError::Missing) => format!(
                     "the {name} content image vanished from {} as soon as it was baked",
                     path.display()
-                )));
-            }
-            Err(OpenError::Damaged(reason)) => {
-                return Err(Error::new(format!(
+                ),
+                Unusable::Stale => format!(
+                    "{} changed while the {name} content image was baked from it",
+                    store.source.describe()
+                ),
+                Unusable::Open(OpenError::Damaged(reason)) => format!(
                     "the {name} content image {} was unusable again straight after baking ({reason}). \
                      Check the disk.",
                     path.display()
-                )));
-            }
-            Err(OpenError::Io(e)) => {
-                return Err(Error::new(format!("opening {}: {e}", path.display())));
-            }
+                ),
+                Unusable::Open(OpenError::Io(_)) => unreachable!(),
+            }));
+        }
+        match problem {
+            Unusable::Open(OpenError::Damaged(reason)) => warn!(
+                "The {name} content image {} is unusable ({reason}). Baking it again.",
+                path.display()
+            ),
+            Unusable::Stale => info!(
+                "{} has changed since the {name} content image was baked. Baking it again.",
+                store.source.describe()
+            ),
+            _ => {}
         }
         bake_into(store, name, key, &path, bake)?;
         baked = true;
     }
+}
+
+enum Unusable {
+    Open(OpenError),
+    /// Sound, but the source's files differ from what it was baked from.
+    Stale,
+}
+
+/// Checks the image at `path` and that its source still holds what it was
+/// baked from, and returns it still open.
+fn verify(path: &Path, key: &[u8; 16], source: &dyn Source) -> Result<fs::File, Unusable> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(Unusable::Open(OpenError::Missing));
+        }
+        Err(e) => return Err(Unusable::Open(OpenError::Io(e))),
+    };
+    let image = Checked::read(&file, key).map_err(Unusable::Open)?;
+    let inputs = image
+        .inputs()
+        .ok_or_else(|| Unusable::Open(OpenError::Damaged("its input list is unreadable".into())))?;
+    if replay(source, inputs) != Some(image.header.inputs_hash) {
+        return Err(Unusable::Stale);
+    }
+    Ok(file)
 }
 
 /// The source, this platform, the format's code and the baker's, so an
@@ -203,7 +286,23 @@ fn key(name: &str, source: [u8; 20], fingerprint: u64) -> [u8; 16] {
     input.push(0);
     input.extend_from_slice(env!("GLOWBERRY_BAKE_FORMAT").as_bytes());
     input.extend_from_slice(&fingerprint.to_le_bytes());
+    input.extend_from_slice(&encoder().to_le_bytes());
     xxh3_128(&input).to_le_bytes()
+}
+
+/// How this build's JSON parser behaves. Cargo unifies serde_json's
+/// features across the whole build, so no build script can see them, and
+/// two binaries built from the same source can parse and print JSON
+/// differently: `preserve_order` keeps an object's order, and
+/// `arbitrary_precision` keeps numbers as written. Asking the parser covers
+/// both. `float_roundtrip` is on in every build that links this crate.
+fn encoder() -> u64 {
+    static ENCODER: OnceLock<u64> = OnceLock::new();
+    *ENCODER.get_or_init(|| {
+        let probe: serde_json::Value =
+            serde_json::from_str(r#"{"b":0.10,"a":12345678901234567890123}"#).unwrap();
+        xxh3_64(probe.to_string().as_bytes())
+    })
 }
 
 fn file_name(name: &str, key: &[u8; 16]) -> String {
@@ -220,68 +319,125 @@ fn bake_into(
 ) -> Result<(), Error> {
     let started = Instant::now();
     let mut writer = Writer::new();
+    let recorder = Recorder::new(&*store.source);
     // A baker meeting data it doesn't expect panics, as the build scripts
     // did. Turn that into an error the server can report.
-    catch_unwind(AssertUnwindSafe(|| bake(&*store.source, &mut writer)))
+    catch_unwind(AssertUnwindSafe(|| bake(&recorder, &mut writer)))
         .map_err(|_| Error::new(format!("baking {name} content panicked")))??;
-    let bytes = writer.finish(key, store.source.id())?;
-    let io = |what: &str, e: std::io::Error| Error::new(format!("{what}: {e}"));
-    fs::create_dir_all(&store.dir).map_err(|e| io(&store.dir.display().to_string(), e))?;
-    // Written beside the image and renamed over it, so a reader sees all of
-    // an image or none. Two processes baking at once rename identical bytes.
-    let temporary = path.with_extension(format!("tmp.{}", std::process::id()));
-    let write = || -> std::io::Result<()> {
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        let mut permissions = file.metadata()?.permissions();
-        permissions.set_readonly(true);
-        fs::set_permissions(&temporary, permissions)?;
-        fs::rename(&temporary, path)?;
-        // The rename itself is only durable once the directory is synced.
-        #[cfg(unix)]
-        fs::File::open(&store.dir)?.sync_all()?;
-        Ok(())
-    };
-    if let Err(e) = write() {
-        let _ = fs::remove_file(&temporary);
-        return Err(io(&path.display().to_string(), e));
-    }
+    let (inputs, inputs_hash) = recorder.finish();
+    let bytes = writer.finish(key, store.source.id(), &inputs, inputs_hash)?;
+    publish(&store.dir, path, &bytes)
+        .map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
     info!(
         "Baked {name} content ({} KiB) in {:.2} s",
         bytes.len() / 1024,
         started.elapsed().as_secs_f64()
     );
-    remove_stale(&store.dir, name, path);
     Ok(())
 }
 
-/// Other keys' images of `name`: older bakers or sources. A process that
-/// still maps one keeps its pages.
-fn remove_stale(dir: &Path, name: &str, keep: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+/// Writes an image beside `path` and renames it over, so a reader sees all
+/// of an image or none, and a damaged file is replaced without ever being
+/// missing. Several processes may publish the same image at once: each
+/// renames identical bytes. Nothing else in the directory is touched,
+/// since another build or another server may be using it.
+fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let (temporary, mut file) = create_temporary(path)?;
+    let mut write = || -> io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)?;
+        // The rename itself is only durable once the directory is synced.
+        #[cfg(unix)]
+        fs::File::open(dir)?.sync_all()?;
+        Ok(())
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
-            continue;
-        };
-        let stale = file
-            .strip_prefix(name)
-            .and_then(|rest| rest.strip_prefix('-'))
-            .and_then(|rest| rest.strip_suffix(".bin"))
-            .is_some_and(|hex| hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
-        if stale && path != keep {
-            let _ = fs::remove_file(&path);
+    let result = write();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// A new file beside `path` that no other writer has: created exclusively,
+/// under a name fresh for each attempt. Two servers in containers that
+/// share a cache can both be PID 1, so the PID alone doesn't do. It is
+/// created read only, which binds only later opens: an image is never
+/// written in place.
+fn create_temporary(path: &Path) -> io::Result<(PathBuf, fs::File)> {
+    static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("image");
+    loop {
+        let attempt = ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.subsec_nanos());
+        let temporary = path.with_file_name(format!(
+            "{name}.{}-{nanos:08x}-{attempt}.tmp",
+            std::process::id()
+        ));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o444);
+        match options.open(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
         }
     }
 }
 
-fn remove(path: &Path) -> Result<(), Error> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(Error::new(format!("removing {}: {e}", path.display()))),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two servers baking into one cache: neither may lose the other's
+    /// image, whether it has the same key or another.
+    #[test]
+    fn concurrent_publishes_leave_every_image_whole() {
+        let dir =
+            std::env::temp_dir().join(format!("glowberry-bake-publish-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let image = |key: u8| {
+            let mut writer = Writer::new();
+            let words = writer.slice(&[u64::from(key); 4096]);
+            writer.root(&words);
+            writer.finish([key; 16], [0; 20], &[], [0; 16]).unwrap()
+        };
+        let (one, two) = (image(1), image(2));
+        let paths = [
+            dir.join(file_name("data", &[1; 16])),
+            dir.join(file_name("data", &[2; 16])),
+        ];
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                let (path, bytes) = if i % 2 == 0 {
+                    (&paths[0], &one)
+                } else {
+                    (&paths[1], &two)
+                };
+                let dir = &dir;
+                scope.spawn(move || publish(dir, path, bytes).unwrap());
+            }
+        });
+        for (path, key) in paths.iter().zip([1, 2]) {
+            let file = fs::File::open(path).unwrap();
+            assert!(
+                Checked::read(&file, &[key; 16]).is_ok(),
+                "{}",
+                path.display()
+            );
+        }
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "temporary files left behind: {left:?}");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -30,7 +30,11 @@ pub fn generate(
     trim_patterns: &HashMap<String, u32>,
     item_tags: &BTreeMap<String, Vec<u32>>,
 ) {
-    let read = |path: &str| super::read_json(&data_root.join(path));
+    // `data_root` is vanilla's namespace; a resource path starts at `data/`.
+    let root = data_root.parent().unwrap().parent().unwrap();
+    let read = |kind: &str, id: &str| {
+        super::read_json(&root.join(glowberry_bake::resource_path(kind, id)))
+    };
     let ids = Ids {
         items: registry(registries, "minecraft:item"),
         slot_display: registry(registries, "minecraft:slot_display"),
