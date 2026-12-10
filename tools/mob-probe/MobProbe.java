@@ -36,6 +36,7 @@ import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LocalMobCapCalculator;
 import net.minecraft.world.level.LightLayer;
@@ -52,6 +53,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.resources.Identifier;
@@ -108,6 +110,7 @@ import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.Vec3;
 
 /** Observes vanilla population and natural spawning without opening a network listener. */
@@ -120,7 +123,8 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("natural", "suffocation", "path", "frostbite", "winter-data", "winter-review").contains(args[0]);
+            boolean live = List.of("natural", "suffocation", "path", "frostbite", "winter-data",
+                "winter-review", "villager-restock").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
@@ -152,6 +156,7 @@ public final class MobProbe {
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
                     case "winter-review" -> winterReview(server.overworld());
+                    case "villager-restock" -> villagerRestock(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -229,6 +234,141 @@ public final class MobProbe {
         var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
         mob.save(output);
         return output.buildResult();
+    }
+
+    static void villagerRestock(ServerLevel world) {
+        var server = world.getServer();
+        var time = server.getWorldData().overworldData();
+        world.getGameRules().set(GameRules.ADVANCE_TIME, false, server);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+
+        // Drive the two clocks independently to isolate the exact restock boundaries.
+        var trader = restockTrader(world, 4, 0, 0, null);
+        for (int tick = 1000; tick <= 15_405; ++tick) {
+            switch (tick) {
+                case 1000 -> restockClock(world, "limits", tick, 3000);
+                case 3403 -> restockClock(world, "limits", tick, 27_000);
+                case 3404 -> restockClock(world, "limits", tick, 51_000);
+            }
+            time.setGameTime(tick);
+            if (tick == 1001 || tick == 3402 || tick == 3404) {
+                trader.getOffers().getFirst().setToOutOfStock();
+                dump.printf("sellout limits %d%n", tick);
+            }
+            restockCheck(world, trader, "limits", tick);
+        }
+
+        // Leave partially used offers untouched until the elapsed-time reset.
+        for (int completed = 0; completed <= 2; ++completed) {
+            trader = restockTrader(world, 2, completed, 500, null);
+            var scenario = "completed_" + completed;
+            restockClock(world, scenario, 12_501, 51_000);
+            for (int tick = 12_501; tick <= 12_503; ++tick) {
+                time.setGameTime(tick);
+                restockCheck(world, trader, scenario, tick);
+            }
+        }
+
+        trader = restockTrader(world, 2, 2, 500, null);
+        int[] dayTimes = {51_000, 52_000, 27_000, 51_000};
+        for (int i = 0; i < dayTimes.length; ++i) {
+            time.setGameTime(1000 + i);
+            restockClock(world, "clock_changes", 1000 + i, dayTimes[i]);
+            restockCheck(world, trader, "clock_changes", 1000 + i);
+        }
+
+        // Let the ordinary brain decide whether to work with each clock and job site.
+        var feet = new BlockPos(8, -60, 8);
+        var near = feet.east();
+        var far = feet.east(5);
+        world.getChunk(0, 0);
+        world.setBlockAndUpdate(near, Blocks.COMPOSTER.defaultBlockState());
+        world.setBlockAndUpdate(far, Blocks.COMPOSTER.defaultBlockState());
+        for (var scenario : List.of("work", "night", "unclaimed", "distant")) {
+            restockClock(world, scenario, 1000, scenario.equals("night") ? 39_000 : 27_000);
+            var site = scenario.equals("unclaimed") ? null : scenario.equals("distant") ? far : near;
+            trader = restockTrader(world, 4, 0, 1000, site);
+            for (int tick = 1000; tick <= 1399; ++tick) {
+                time.setGameTime(tick);
+                trader.setPos(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
+                trader.setDeltaMovement(Vec3.ZERO);
+                trader.tick();
+                restockRow(world, trader, scenario, tick, false);
+            }
+        }
+    }
+
+    static void restockClock(ServerLevel world, String scenario, int tick, int dayTime) {
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        server.getCommands().performPrefixedCommand(source, "time set " + dayTime);
+        dump.printf("clock %s %d %d%n", scenario, tick, dayTime);
+    }
+
+    static Villager restockTrader(ServerLevel world, int uses, int completed, long last, BlockPos site) {
+        var trader = EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND);
+        var recipes = new ListTag();
+        for (int[] offer : new int[][] {{uses, 4, 10, -3}, {3, 8, 20, 2}, {0, 16, 50, 0}}) {
+            var buy = new CompoundTag();
+            buy.putString("id", "minecraft:wheat");
+            buy.putInt("count", 20);
+            var sell = new CompoundTag();
+            sell.putString("id", "minecraft:emerald");
+            sell.putInt("count", 1);
+            var recipe = new CompoundTag();
+            recipe.put("buy", buy);
+            recipe.put("sell", sell);
+            recipe.putInt("uses", offer[0]);
+            recipe.putInt("maxUses", offer[1]);
+            recipe.putInt("demand", offer[2]);
+            recipe.putInt("specialPrice", offer[3]);
+            recipe.putFloat("priceMultiplier", 0.05f);
+            recipes.add(recipe);
+        }
+        var offers = new CompoundTag();
+        offers.put("Recipes", recipes);
+        var data = new CompoundTag();
+        data.putString("type", "minecraft:plains");
+        data.putString("profession", "minecraft:farmer");
+        data.putInt("level", 2);
+        var nbt = new CompoundTag();
+        nbt.put("Offers", offers);
+        nbt.put("VillagerData", data);
+        nbt.putInt("Xp", 10);
+        nbt.putInt("RestocksToday", completed);
+        nbt.putLong("LastRestock", last);
+        if (site != null) {
+            var position = new CompoundTag();
+            position.putString("dimension", "minecraft:overworld");
+            position.putIntArray("pos", new int[] {site.getX(), site.getY(), site.getZ()});
+            var job = new CompoundTag();
+            job.put("value", position);
+            var memories = new CompoundTag();
+            memories.put("minecraft:job_site", job);
+            var brain = new CompoundTag();
+            brain.put("memories", memories);
+            nbt.put("Brain", brain);
+        }
+        trader.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), nbt));
+        return trader;
+    }
+
+    static void restockCheck(ServerLevel world, Villager trader, String scenario, int tick) {
+        boolean filled = trader.shouldRestock(world);
+        if (filled) trader.restock();
+        restockRow(world, trader, scenario, tick, filled);
+    }
+
+    static void restockRow(ServerLevel world, Villager trader, String scenario, int tick, boolean filled) {
+        var saved = saveMob(world, trader);
+        dump.printf("restock %s %d %b %d %d", scenario, tick, filled,
+            saved.getIntOr("RestocksToday", 0), saved.getLongOr("LastRestock", 0));
+        for (var row : saved.getCompoundOrEmpty("Offers").getListOrEmpty("Recipes")) {
+            var offer = (CompoundTag) row;
+            dump.printf(" %d,%d,%d", offer.getIntOr("uses", 0), offer.getIntOr("demand", 0),
+                offer.getIntOr("specialPrice", 0));
+        }
+        dump.println();
     }
 
     static void strider(ServerLevel world) throws Exception {

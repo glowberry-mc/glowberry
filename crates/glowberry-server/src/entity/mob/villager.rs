@@ -24,6 +24,11 @@ const LEVEL_XP: [i32; 5] = [0, 10, 70, 150, 250];
 /// How long a refused villager shakes its head, in ticks.
 pub const UNHAPPY_TICKS: u8 = 40;
 
+/// An adult has two opportunities to fill its offers in a work period.
+const RESTOCK_LIMIT: i32 = 2;
+const RESTOCK_SPACING: i64 = 2400;
+const RESTOCK_WINDOW: i64 = 12_000;
+
 #[derive(Clone, Default)]
 pub struct Villager {
     /// Ids in the `villager_type` and `villager_profession` registries.
@@ -219,7 +224,6 @@ impl Offer {
     pub fn out_of_stock(&self) -> bool {
         self.uses >= self.max_uses
     }
-
 
     /// Whether these two stacks pay for the offer, in this order.
     pub fn paid_by(&self, a: &ItemStack, b: &ItemStack) -> bool {
@@ -546,8 +550,46 @@ impl Villager {
         }
     }
 
-
-
+    /// Reconciles the offers when the villager works at its job site. Returns
+    /// whether a work session actually refilled its stock.
+    pub fn restock_at_work(&mut self, tick: i64, day: i64) -> bool {
+        let elapsed = tick.saturating_sub(self.last_restock);
+        let previous_day = std::mem::replace(&mut self.last_restock_day, day);
+        // Day zero also represents the absence of a previous observation.
+        if elapsed > RESTOCK_WINDOW || (previous_day > 0 && day > previous_day) {
+            let missed = RESTOCK_LIMIT.saturating_sub(self.restocks_today);
+            self.restocks_today = 0;
+            self.last_restock = tick;
+            if missed > 0 {
+                // Each missed session treats the offer as completely unused.
+                for offer in self.offers.iter_mut().flatten() {
+                    offer.uses = 0;
+                    offer.demand = offer
+                        .demand
+                        .wrapping_sub(offer.max_uses.wrapping_mul(missed));
+                }
+                return false;
+            }
+        } else if self.restocks_today >= RESTOCK_LIMIT
+            || (self.restocks_today != 0 && elapsed <= RESTOCK_SPACING)
+        {
+            return false;
+        }
+        let Some(offers) = self.offers.as_mut() else {
+            return false;
+        };
+        if offers.iter().all(|offer| offer.uses <= 0) {
+            return false;
+        }
+        for offer in offers {
+            let unused = offer.max_uses.wrapping_sub(offer.uses);
+            offer.demand = offer.demand.wrapping_add(offer.uses.wrapping_sub(unused));
+            offer.uses = 0;
+        }
+        self.restocks_today += 1;
+        self.last_restock = tick;
+        true
+    }
 
     /// Recomputes each offer's special price for `customer` from gossip and
     /// the Hero of the Village level, if any.
@@ -872,28 +914,116 @@ mod tests {
         )
     }
 
-    #[test]
-    fn demand_and_reputation_move_prices_as_in_vanilla() {
-        let mut offer = Offer {
+    fn trade_offer(uses: i32, max_uses: i32, demand: i32, special_price: i32) -> Offer {
+        Offer {
             buy: stack("minecraft:wheat", 20),
             buy_b: ItemStack::EMPTY,
             sell: stack("minecraft:emerald", 1),
-            uses: 16,
-            max_uses: 16,
+            uses,
+            max_uses,
             reward_exp: true,
-            special_price: 0,
-            demand: 0,
+            special_price,
+            demand,
             price_multiplier: 0.05,
             xp: 2,
-        };
-        // A sold out offer gains the full use count in demand on restock.
-        assert_eq!(offer.demand, 16);
-        assert_eq!(offer.cost_a(), 20 + 16);
-        offer.uses = 0;
-        assert_eq!(offer.demand, 0);
+        }
+    }
 
+    fn restock_fixture(uses: i32, completed: i32, last: i64) -> Villager {
         let mut villager = Villager::new();
-        villager.offers = Some(vec![offer]);
+        assert!(villager.read("RestocksToday", &Tag::Int(completed)));
+        assert!(villager.read("LastRestock", &Tag::Long(last)));
+        villager.offers = Some(vec![
+            trade_offer(uses, 4, 10, -3),
+            trade_offer(3, 8, 20, 2),
+            trade_offer(0, 16, 50, 0),
+        ]);
+        villager
+    }
+
+    fn saved_restock(villager: &Villager) -> (i32, i64, Vec<(i32, i32, i32)>) {
+        let mut saved = Compound::new();
+        villager.write(&mut saved);
+        let offers = read_offers(saved.get("Offers").unwrap()).unwrap();
+        (
+            saved.int("RestocksToday").unwrap(),
+            saved.long("LastRestock").unwrap(),
+            offers
+                .iter()
+                .map(|offer| (offer.uses, offer.demand, offer.special_price))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn restock_matches_vanilla_daily_limits() {
+        // `limits` in tools/mob-probe's `villager-restock` scenario.
+        let mut villager = restock_fixture(4, 0, 0);
+        assert!(villager.restock_at_work(1000, 0));
+        assert_eq!(
+            saved_restock(&villager),
+            (1, 1000, vec![(0, 14, -3), (0, 18, 2), (0, 34, 0)])
+        );
+
+        villager.offers.as_mut().unwrap()[0].uses = 4;
+        assert!(!villager.restock_at_work(3400, 0));
+        assert!(villager.restock_at_work(3401, 0));
+        assert_eq!(
+            saved_restock(&villager),
+            (2, 3401, vec![(0, 18, -3), (0, 10, 2), (0, 18, 0)])
+        );
+
+        villager.offers.as_mut().unwrap()[0].uses = 4;
+        assert!(!villager.restock_at_work(3402, 0));
+        assert!(!villager.restock_at_work(3403, 1));
+        assert!(villager.restock_at_work(3404, 2));
+        assert_eq!(
+            saved_restock(&villager),
+            (1, 3404, vec![(0, 22, -3), (0, 2, 2), (0, 2, 0)])
+        );
+
+        assert!(!villager.restock_at_work(15_404, 2));
+        assert_eq!(villager.last_restock, 3404);
+        assert!(!villager.restock_at_work(15_405, 2));
+        assert_eq!(
+            saved_restock(&villager),
+            (0, 15_405, vec![(0, 18, -3), (0, -6, 2), (0, -14, 0)])
+        );
+    }
+
+    #[test]
+    fn restock_matches_vanilla_missed_work_and_clock_changes() {
+        for (completed, expected) in [(0, [2, 4, 18]), (1, [6, 12, 34]), (2, [10, 18, 34])] {
+            let mut villager = restock_fixture(2, completed, 500);
+            let filled = villager.restock_at_work(12_501, 2);
+            assert_eq!(filled, completed == 2);
+            let (count, last, offers) = saved_restock(&villager);
+            assert_eq!((count, last), (i32::from(filled), 12_501));
+            assert_eq!(
+                offers,
+                vec![
+                    (0, expected[0], -3),
+                    (0, expected[1], 2),
+                    (0, expected[2], 0)
+                ]
+            );
+        }
+
+        let mut villager = restock_fixture(2, 2, 500);
+        assert!(!villager.restock_at_work(1000, 2));
+        assert!(!villager.restock_at_work(1001, 2));
+        assert!(!villager.restock_at_work(1002, 1));
+        assert!(villager.restock_at_work(1003, 2));
+        assert_eq!(
+            saved_restock(&villager),
+            (1, 1003, vec![(0, 10, -3), (0, 18, 2), (0, 34, 0)])
+        );
+    }
+
+    #[test]
+    fn reputation_changes_the_special_price() {
+        let mut villager = Villager::new();
+        villager.offers = Some(vec![trade_offer(0, 16, 0, 0)]);
         // Two trades' worth of trading gossip, and a cure.
         villager.add_gossip(7, GossipKind::Trading, 2);
         villager.add_gossip(7, GossipKind::Trading, 2);

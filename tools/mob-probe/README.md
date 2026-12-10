@@ -326,3 +326,25 @@ more than one relevant edit lands in the same tick, it replans against the
 settled state and queues the delayed replan for once the 20-tick cooldown has
 elapsed, matching vanilla's replan sequence. Set `GLOWBERRY_PATH_TRACE` to the
 resulting `mobs.txt` when running `path_recompute_matches_vanilla_probe`.
+
+## Villager restocking
+
+Run `tools/mob-probe/run.sh <directory> villager-restock`. Each `restock` row
+contains the scenario, game tick, whether a direct check refilled stock,
+`RestocksToday`, `LastRestock` and a `uses,demand,specialPrice` triple per offer.
+`clock` records a change to the absolute day time. `sellout` marks an offer
+used up before that tick's check.
+
+- `limits` drives game time and day time independently. A second restock
+  first succeeds 2,401 ticks after the first. There are two per window, and
+  the window resets when `LastRestock` is 12,001 game ticks old or the day
+  advances from a previously observed positive day. `clock_changes` checks a
+  backwards clock change and the following advance.
+- `completed_0` through `completed_2` measure a reset after zero, one or two
+  completed restocks. For each missed restock, the villager clears uses and
+  subtracts the offer's maximum uses from demand. A real restock adjusts demand
+  by the number of uses minus the number left, then clears uses. Both paths
+  preserve each offer's special price.
+- `work`, `night`, `unclaimed` and `distant` tick the villager's normal AI
+  while keeping it in place. Only `work` refills stock. Its exact tick varies
+  with the villager's random work start, and appears in the saved fields.

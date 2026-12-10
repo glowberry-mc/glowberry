@@ -482,6 +482,7 @@ impl Game {
         villager.brain.next_work = now + 300;
         villager.memories.last_worked_at_poi = Some(now);
         let profession = villager.profession_name();
+        let restock = villager.restock_at_work(now, day);
         let customer = villager.customer;
         if let Some(path) = profession.strip_prefix("minecraft:") {
             self.villager_says(slot, &format!("minecraft:entity.villager.work_{path}"));

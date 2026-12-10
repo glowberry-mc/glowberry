@@ -81,6 +81,51 @@ fn move_to(game: &mut Game, slot: Slot, pos: [f64; 3]) {
 }
 
 #[test]
+fn restock_requires_work_at_the_claimed_job_site() {
+    // `work`, `night`, `unclaimed` and `distant` in the villager restock probe.
+    let (_dir, mut game) = village();
+    let slot = summon(&mut game, FIRST, 0);
+    let near = BlockPos::new(7, -60, 6);
+    let far = BlockPos::new(11, -60, 6);
+    for pos in [near, far] {
+        game.world.set_block(pos, block::COMPOSTER);
+    }
+    let mut rng = Rng::seeded(42);
+    let villager = game.entities.mob_mut(slot).villager_mut().unwrap();
+    villager.set_profession("minecraft:farmer");
+    villager.xp = 10;
+    villager.offers(&mut rng);
+    let offer = &mut villager.offers.as_mut().unwrap()[0];
+    offer.uses = offer.max_uses;
+    offer.special_price = -3;
+    let capacity = offer.max_uses;
+
+    for (day_time, site, filled) in [
+        (39_000, Some(near), false),
+        (27_000, None, false),
+        (27_000, Some(far), false),
+        (27_000, Some(near), true),
+    ] {
+        game.world.set_day_time(day_time);
+        game.entities
+            .mob_mut(slot)
+            .villager_mut()
+            .unwrap()
+            .memories
+            .job_site = site.map(place);
+        // Working has a random start, so allow several tries at the same time of day.
+        for _ in 0..40 {
+            game.villager_goal(slot);
+        }
+        let villager = game.entities.mob(slot).villager().unwrap();
+        let offer = &villager.offers.as_ref().unwrap()[0];
+        assert_eq!(villager.restocks_today, i32::from(filled));
+        assert_eq!(offer.uses, if filled { 0 } else { capacity });
+        assert_eq!(offer.special_price, -3);
+    }
+}
+
+#[test]
 fn fetches_only_food_strictly_within_four_blocks() {
     let (_dir, mut game) = village();
     let slot = summon(&mut game, FIRST, 0);
