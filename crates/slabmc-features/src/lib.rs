@@ -7,6 +7,7 @@ pub mod block_entity;
 pub mod carver;
 pub mod carving;
 mod cave;
+mod crevasse;
 mod data;
 pub mod decoration;
 pub mod feature;

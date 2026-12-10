@@ -6,6 +6,7 @@ use slabmc_data::block::{SMALL_DRIPLEAF, TALL_SEAGRASS, WATER};
 
 use crate::{
     cave::Cave,
+    crevasse::Crevasse,
     fossil::Fossil,
     iceberg::Iceberg,
     mushroom::HugeMushroom,
@@ -136,6 +137,7 @@ pub enum Feature {
     Template(TemplateFeature),
     Iceberg(Iceberg),
     Spike(Box<Spike>),
+    Crevasse(Box<Crevasse>),
     HugeFungus(Box<HugeFungus>),
     ReplaceBlob(ReplaceBlob),
     Delta(Box<Delta>),
@@ -250,6 +252,7 @@ impl Feature {
             ),
             "minecraft:iceberg" => Self::Iceberg(Iceberg::parse(json)),
             "minecraft:spike" => Self::Spike(Box::new(Spike::parse(json))),
+            "minecraft:crevasse" => Self::Crevasse(Box::new(Crevasse::parse(json))),
             "minecraft:netherrack_replace_blobs" => Self::ReplaceBlob(ReplaceBlob::parse(json)),
             "minecraft:delta_feature" => Self::Delta(Box::new(Delta::parse(json))),
             "minecraft:stepped_column_cluster" => Self::Columns(Box::new(Columns::parse(json))),
@@ -323,6 +326,7 @@ impl Feature {
             Self::Template(template) => template.place(level, random, pos),
             Self::Iceberg(iceberg) => iceberg.place(level, random, pos),
             Self::Spike(spike) => spike.place(level, random, pos),
+            Self::Crevasse(crevasse) => crevasse.place(level, random, pos),
             Self::HugeFungus(fungus) => fungus.place(level, random, pos),
             Self::ReplaceBlob(blob) => blob.place(level, random, pos),
             Self::Delta(delta) => delta.place(level, random, pos),
