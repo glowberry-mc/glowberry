@@ -83,7 +83,31 @@ impl ChunkBiomes {
     /// known or can't depend on the one before, then forward again, keeping
     /// each answer the ring has room for.
     fn neighbour_entry(&mut self, generator: &Generator, q: [i32; 3]) -> u16 {
+        // Most neighbour cells have no climate tie, so check the requested cell
+        // directly before allocating a back-step chain.
+        let hint = self.entries[self.index([
+            q[0].clamp(self.origin[0] + 1, self.origin[0] + SIDE),
+            q[1],
+            q[2].clamp(self.origin[1] + 1, self.origin[1] + SIDE),
+        ])];
+        let (entry, tied) = generator.biome_entry_alone(q, hint, &self.memo);
+        if !tied {
+            if let Some(i) = self.ring_index(q) {
+                self.entries[i] = entry;
+            }
+            return entry;
+        }
         let mut chain = vec![q];
+        if let Some(before) = previous(q) {
+            chain.push(before);
+        } else {
+            let mut last = None;
+            let entry = generator.biome_entry(q, &mut last, &self.memo);
+            if let Some(i) = self.ring_index(q) {
+                self.entries[i] = entry;
+            }
+            return entry;
+        }
         let mut start = None;
         loop {
             let cell = *chain.last().unwrap();

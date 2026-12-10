@@ -20,7 +20,7 @@ use crate::{
     column,
     density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
     generator::{Chunk, RuleBlocks, Section, run_rules},
-    material::{Column, Rule, RuleBuilder, State, World},
+    material::{BiomeSet, Column, Rule, RuleBuilder, State, World},
     pillars::ColumnBlocks,
 };
 
@@ -351,14 +351,28 @@ impl Nether {
         cells: Box<Cells>,
         memo: &Memo,
     ) {
+        let mut chunk_biomes = BiomeSet::default();
+        let first_biome = self.biome_id(cells[0]);
+        let mut single_biome = Some(first_biome);
+        for &entry in cells.iter() {
+            let id = self.biome_id(entry);
+            chunk_biomes.insert(id);
+            if single_biome != Some(id) {
+                single_biome = None;
+            }
+        }
         let mut grids = [const { None }; 9];
         grids[4] = Some(cells);
         let mut world = Surface {
             nether: self,
             chunk: [chunk_x, chunk_z],
+            chunk_biomes,
+            single_biome,
             grids,
             memo,
             column: [i32::MIN; 2],
+            column_interior: false,
+            last_biome: (i32::MIN, 0),
             noises: Vec::new(),
         };
         let blocks = RuleBlocks {
@@ -376,6 +390,9 @@ impl Nether {
                 continue;
             };
             world.column = [x, z];
+            world.column_interior =
+                (2..14).contains(&(index & 15)) && (2..14).contains(&(index >> 4));
+            world.last_biome = (i32::MIN, 0);
             world.noises.clear();
             let depth = f64::from(surface.sample(f64::from(x), 0.0, f64::from(z))) * 2.75
                 + 3.0
@@ -422,12 +439,18 @@ impl Nether {
 struct Surface<'a> {
     nether: &'a Nether,
     chunk: [i32; 2],
+    chunk_biomes: BiomeSet,
+    /// When the chunk's own quart cells all share one biome, interior columns
+    /// need not run the biome zoom.
+    single_biome: Option<u16>,
     /// The entries of the chunk and of the neighbours a block's biome has
     /// been taken from, in rows of three from the north west.
     grids: [Option<Box<Cells>>; 9],
     memo: &'a Memo,
     /// The column the rules are working down, and its noise values so far.
     column: [i32; 2],
+    column_interior: bool,
+    last_biome: (i32, u16),
     noises: Vec<(u32, f32)>,
 }
 
@@ -465,14 +488,36 @@ impl World for Surface<'_> {
             .sample_with(id, [x, y, z], Mode::Volume, self.memo)
     }
 
+    fn may_have_any_biome(&self, ids: &[u16], x: i32, z: i32) -> bool {
+        if self.column == [x, z] && self.column_interior {
+            self.chunk_biomes.contains_any(ids)
+        } else {
+            true
+        }
+    }
+
     fn biome(&mut self, x: i32, y: i32, z: i32) -> u16 {
+        if self.column == [x, z] {
+            if self.column_interior
+                && let Some(biome) = self.single_biome
+            {
+                return biome;
+            }
+            if self.last_biome.0 == y {
+                return self.last_biome.1;
+            }
+        }
         let nether = self.nether;
         let [qx, qy, qz] = zoom(nether.zoom_seed, x, y, z);
         let (cx, cz) = (qx >> 2, qz >> 2);
         let slot = ((cz - self.chunk[1] + 1) * 3 + cx - self.chunk[0] + 1) as usize;
         let cells = self.grids[slot].get_or_insert_with(|| nether.cells(cx, cz));
         let qy = (qy - (MIN_Y >> 2)).clamp(0, QUARTS_Y as i32 - 1) as usize;
-        nether.biome_id(cells[(qy * 4 + (qz & 3) as usize) * 4 + (qx & 3) as usize])
+        let biome = nether.biome_id(cells[(qy * 4 + (qz & 3) as usize) * 4 + (qx & 3) as usize]);
+        if self.column == [x, z] {
+            self.last_biome = (y, biome);
+        }
+        biome
     }
 
     fn cold(&mut self, _: i32, _: i32, _: i32) -> bool {

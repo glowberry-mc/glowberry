@@ -6,7 +6,7 @@ use crate::{
     biome::{self, ChunkBiomes, zoom_seed},
     column,
     density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
-    material::{Column, Here, Rule, RuleBuilder, State, World, clay_bands},
+    material::{BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands},
     pillars::{ColumnBlocks, PillarBlocks, PillarNoises},
     temperature::Temperature,
 };
@@ -494,6 +494,7 @@ impl Generator {
             };
             SECTIONS
         ];
+        let mut chunk_biomes = BiomeSet::default();
         for (index, section) in sections.iter_mut().enumerate() {
             for (i, biome) in section.biomes.iter_mut().enumerate() {
                 let (x, z, y) = (i & 3, (i >> 2) & 3, i >> 4);
@@ -502,7 +503,9 @@ impl Generator {
                     (index * 4 + y) as i32,
                     chunk_z * 4 + z as i32,
                 ];
-                *biome = self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, q))];
+                let id = self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, q))];
+                *biome = id;
+                chunk_biomes.insert(id);
             }
         }
         let mut roots = vec![self.router.final_density];
@@ -534,13 +537,21 @@ impl Generator {
         self.surface(
             &mut sections,
             &mut biomes,
+            &chunk_biomes,
             [chunk_x, chunk_z],
             &lattices,
             &memos,
         );
         let mut chunk = Chunk::new(sections, fluid_updates);
         let mut carving = Carving {
-            surface: Surface::new(self, &mut biomes, &lattices, &memos.chunk),
+            surface: Surface::new(
+                self,
+                &mut biomes,
+                &chunk_biomes,
+                [chunk_x, chunk_z],
+                &lattices,
+                &memos.chunk,
+            ),
             point: &memos.point,
             aquifer,
         };
@@ -603,11 +614,19 @@ impl Generator {
         &self,
         sections: &mut [Section],
         biomes: &mut ChunkBiomes,
+        chunk_biomes: &BiomeSet,
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
         memos: &Memos,
     ) {
-        let mut world = Surface::new(self, biomes, lattices, &memos.chunk);
+        let mut world = Surface::new(
+            self,
+            biomes,
+            chunk_biomes,
+            [chunk_x, chunk_z],
+            lattices,
+            &memos.chunk,
+        );
         let noises = &self.graph.noises;
         // The top of each column: one above its highest block that isn't air.
         // Pillars and icebergs raise it as they go up, and later columns see
@@ -865,19 +884,26 @@ struct Memos {
 struct Surface<'a> {
     generator: &'a Generator,
     biomes: &'a mut ChunkBiomes,
+    chunk_biomes: &'a BiomeSet,
+    chunk: [i32; 2],
     lattices: &'a Lattices,
     memo: &'a Memo,
     /// The column the rules are working down, and what has been worked out
     /// for it so far.
     column: [i32; 2],
+    /// Whether `column` lies far enough inside `chunk` that biome zoom never
+    /// reads a neighbouring chunk's quart cells.
+    column_interior: bool,
+    /// Cached biome for the last queried height in `column`.
+    last_biome: (i32, u16),
     /// Two dimensional noise values, by noise.
     noises: Vec<(u32, f32)>,
     /// Biome registry ids up the column, for each section whose bit is set
     /// in `biomes_ready`.
     biomes_ready: u32,
     column_biomes: [u16; column::LEN],
-    /// Density functions' values up the column, by node.
-    values: Vec<(NodeId, Box<column::Values>)>,
+    /// Density functions' values up the column, by `(node, min_y, max_y)`.
+    values: Vec<(NodeId, i32, i32, Box<column::Values>)>,
     buffers: column::Buffers,
 }
 
@@ -885,15 +911,21 @@ impl<'a> Surface<'a> {
     fn new(
         generator: &'a Generator,
         biomes: &'a mut ChunkBiomes,
+        chunk_biomes: &'a BiomeSet,
+        chunk: [i32; 2],
         lattices: &'a Lattices,
         memo: &'a Memo,
     ) -> Self {
         Self {
             generator,
             biomes,
+            chunk_biomes,
+            chunk,
             lattices,
             memo,
             column: [i32::MIN; 2],
+            column_interior: false,
+            last_biome: (i32::MIN, 0),
             noises: Vec::new(),
             biomes_ready: 0,
             column_biomes: [0; column::LEN],
@@ -905,9 +937,14 @@ impl<'a> Surface<'a> {
     /// Moves on to the column at `x`, `z`.
     fn start_column(&mut self, x: i32, z: i32) {
         self.column = [x, z];
+        self.column_interior = (x >> 4) == self.chunk[0]
+            && (z >> 4) == self.chunk[1]
+            && (2..14).contains(&(x & 15))
+            && (2..14).contains(&(z & 15));
+        self.last_biome = (i32::MIN, 0);
         self.noises.clear();
         self.biomes_ready = 0;
-        while let Some((_, buffer)) = self.values.pop() {
+        while let Some((_, _, _, buffer)) = self.values.pop() {
             self.buffers.give(buffer);
         }
     }
@@ -940,10 +977,21 @@ impl World for Surface<'_> {
         v
     }
 
+    fn may_have_any_biome(&self, ids: &[u16], x: i32, z: i32) -> bool {
+        if self.column == [x, z] && self.column_interior {
+            self.chunk_biomes.contains_any(ids)
+        } else {
+            true
+        }
+    }
+
     fn biome(&mut self, x: i32, y: i32, z: i32) -> u16 {
         let g = self.generator;
         if self.column != [x, z] || !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
             return g.biome_ids[self.biomes.at_block(g, x, y, z)];
+        }
+        if self.last_biome.0 == y {
+            return self.last_biome.1;
         }
         // A section's worth at a time: the rules mostly ask near the surface.
         let i = (y - MIN_Y) as usize;
@@ -957,14 +1005,28 @@ impl World for Surface<'_> {
             }
             self.biomes_ready |= 1 << section;
         }
-        self.column_biomes[i]
+        let id = self.column_biomes[i];
+        self.last_biome = (y, id);
+        id
     }
 
     fn column_value(&mut self, id: NodeId, y: i32) -> f32 {
+        self.column_value_in(id, y, None)
+    }
+
+    fn column_value_in(&mut self, id: NodeId, y: i32, range: Option<std::ops::Range<i32>>) -> f32 {
         let i = (y - MIN_Y) as usize;
-        if let Some((_, values)) = self.values.iter().find(|v| v.0 == id) {
+        if let Some((_, _, _, values)) = self
+            .values
+            .iter()
+            .find(|&&(entry_id, lo, hi, _)| entry_id == id && y >= lo && y < hi)
+        {
             return values[i];
         }
+        let (lo, hi) = match range {
+            Some(r) => (r.start.max(MIN_Y), r.end.min(MIN_Y + HEIGHT)),
+            None => (MIN_Y, MIN_Y + HEIGHT),
+        };
         let mut values = self.buffers.take();
         let pass = column::Column {
             graph: &self.generator.graph,
@@ -973,9 +1035,11 @@ impl World for Surface<'_> {
             x: self.column[0],
             z: self.column[1],
         };
-        pass.eval(id, &mut values, &mut self.buffers);
+        let lo_idx = (lo - MIN_Y) as usize;
+        let hi_idx = (hi - MIN_Y) as usize;
+        pass.eval_from(id, lo, &mut values[lo_idx..hi_idx], &mut self.buffers);
         let v = values[i];
-        self.values.push((id, values));
+        self.values.push((id, lo, hi, values));
         v
     }
 

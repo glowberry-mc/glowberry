@@ -15,6 +15,47 @@ use crate::{
 /// A block state id.
 pub type State = u16;
 
+/// Set of biome registry ids present in a chunk's own quart cells.
+/// Holds ids 0..256 inline with an overflow bitset for larger modded registries.
+#[derive(Clone, Default)]
+pub(crate) struct BiomeSet {
+    low: [u64; 4],
+    overflow: Vec<u64>,
+}
+
+impl BiomeSet {
+    #[inline]
+    pub fn insert(&mut self, id: u16) {
+        let word = usize::from(id) >> 6;
+        let bit = 1u64 << (id & 63);
+        if word < 4 {
+            self.low[word] |= bit;
+        } else {
+            let idx = word - 4;
+            if self.overflow.len() <= idx {
+                self.overflow.resize(idx + 1, 0);
+            }
+            self.overflow[idx] |= bit;
+        }
+    }
+
+    #[inline]
+    pub fn contains(&self, id: u16) -> bool {
+        let word = usize::from(id) >> 6;
+        let bit = 1u64 << (id & 63);
+        if word < 4 {
+            self.low[word] & bit != 0
+        } else {
+            self.overflow.get(word - 4).is_some_and(|&w| w & bit != 0)
+        }
+    }
+
+    #[inline]
+    pub fn contains_any(&self, ids: &[u16]) -> bool {
+        ids.iter().any(|&id| self.contains(id))
+    }
+}
+
 /// A rule: given a block, maybe a new state for it.
 #[derive(Debug)]
 pub enum Rule {
@@ -32,6 +73,9 @@ pub struct OreVein {
     density: NodeId,
     richness: NodeId,
     gap: NodeId,
+    /// Conservative vertical range where `density` can be positive, derived
+    /// from the density graph when `density` gates on a y gradient.
+    y_range: Option<std::ops::Range<i32>>,
     ore: State,
     raw_ore: State,
     filler: State,
@@ -135,15 +179,23 @@ impl RuleBuilder<'_, '_> {
                 Box::new(self.rule(field("then_run")?)?),
             ),
             "bandlands" => Rule::Bandlands,
-            "ore_vein" => Rule::OreVein(Box::new(OreVein {
-                density: self.density.build(field("density")?)?,
-                richness: self.density.build(field("richness")?)?,
-                gap: self.density.build(field("filler_gap")?)?,
-                ore: block("ore_block")?,
-                raw_ore: block("raw_ore_block")?,
-                filler: block("filler_block")?,
-                raw_ore_chance: field("raw_ore_chance")?.as_f64().ok_or("chance")? as f32,
-            })),
+            "ore_vein" => {
+                let density = self.density.build(field("density")?)?;
+                let richness = self.density.build(field("richness")?)?;
+                let gap = self.density.build(field("filler_gap")?)?;
+                let y_range =
+                    positive_y_range(self.density.graph(), density, self.min_y, self.height);
+                Rule::OreVein(Box::new(OreVein {
+                    density,
+                    richness,
+                    gap,
+                    y_range,
+                    ore: block("ore_block")?,
+                    raw_ore: block("raw_ore_block")?,
+                    filler: block("filler_block")?,
+                    raw_ore_chance: field("raw_ore_chance")?.as_f64().ok_or("chance")? as f32,
+                }))
+            }
             other => return Err(format!("unknown material rule type {other}")),
         })
     }
@@ -316,6 +368,17 @@ pub trait World {
     /// A density function at height `y` in the column the rules are working
     /// down, as [`Self::mode`] gives it.
     fn column_value(&mut self, id: NodeId, y: i32) -> f32;
+    /// As [`Self::column_value`], when the caller only ever reads heights
+    /// within `range`.
+    fn column_value_in(&mut self, id: NodeId, y: i32, _range: Option<std::ops::Range<i32>>) -> f32 {
+        self.column_value(id, y)
+    }
+    /// Whether any biome in `ids` can occur in the column at `x`, `z`.
+    /// Returning `false` must only happen when no height in that column can
+    /// zoom to any biome in `ids`.
+    fn may_have_any_biome(&self, _ids: &[u16], _x: i32, _z: i32) -> bool {
+        true
+    }
     /// The biome registry id at a block.
     fn biome(&mut self, x: i32, y: i32, z: i32) -> u16;
     /// Whether a biome is cold enough to snow at a block.
@@ -357,7 +420,12 @@ impl Rule {
 
 impl OreVein {
     fn apply(&self, w: &mut impl World, p: [i32; 3]) -> Option<State> {
-        let density = w.column_value(self.density, p[1]);
+        if let Some(range) = &self.y_range
+            && !range.contains(&p[1])
+        {
+            return None;
+        }
+        let density = w.column_value_in(self.density, p[1], self.y_range.clone());
         if density <= 0.0 {
             return None;
         }
@@ -365,7 +433,7 @@ impl OreVein {
         if random.next_float() > density {
             return None;
         }
-        let richness = w.column_value(self.richness, p[1]);
+        let richness = w.column_value_in(self.richness, p[1], self.y_range.clone());
         if random.next_float() < richness
             && w.graph().sample_with(self.gap, p, w.mode(), w.memo()) <= 0.0
         {
@@ -379,11 +447,67 @@ impl OreVein {
     }
 }
 
+/// If `id` is a `RangeChoice` over a y gradient whose out-of-range branch is
+/// a non-positive constant, returns the tightest range of heights within
+/// `min_y..min_y + height` that can enter the in-range branch.
+fn positive_y_range(
+    graph: &Graph,
+    id: NodeId,
+    min_y: i32,
+    height: i32,
+) -> Option<std::ops::Range<i32>> {
+    let crate::density::Node::RangeChoice {
+        input,
+        min,
+        max,
+        outside,
+        ..
+    } = graph.nodes[id as usize]
+    else {
+        return None;
+    };
+    let crate::density::Node::Constant(outside_val) = graph.nodes[outside as usize] else {
+        return None;
+    };
+    if outside_val > 0.0 {
+        return None;
+    }
+    let crate::density::Node::Gradient(g) = graph.nodes[input as usize] else {
+        return None;
+    };
+    if g.axis != crate::density::Axis::Y {
+        return None;
+    }
+    let mut first = None;
+    let mut last = None;
+    for y in min_y..min_y + height {
+        let v = g.at(y);
+        if v >= min && v < max {
+            first.get_or_insert(y);
+            last = Some(y);
+        }
+    }
+    Some(match (first, last) {
+        (Some(start), Some(end)) => start..end + 1,
+        _ => min_y..min_y,
+    })
+}
+
 impl Condition {
     fn test(&self, w: &mut impl World, c: &Column, h: &Here) -> bool {
         let stone = |add: bool| if add { h.stone_above } else { 0 };
         match self {
-            Condition::Biome(ids) => ids.binary_search(&w.biome(c.x, h.y, c.z)).is_ok(),
+            Condition::Biome(ids) => {
+                if !w.may_have_any_biome(ids, c.x, c.z) {
+                    return false;
+                }
+                let biome = w.biome(c.x, h.y, c.z);
+                if ids.len() == 1 {
+                    ids[0] == biome
+                } else {
+                    ids.binary_search(&biome).is_ok()
+                }
+            }
             Condition::Noise {
                 noise,
                 min,
