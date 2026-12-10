@@ -917,11 +917,7 @@ fn read(
     let result = storage
         .read(pos.x, pos.z)
         .map_err(|e| e.to_string())
-        .and_then(|bytes| {
-            bytes
-                .map(|bytes| ChunkData::from_bytes(&bytes).map_err(|e| e.to_string()))
-                .transpose()
-        })
+        .and_then(|bytes| bytes.map(|bytes| storage::read_data(&bytes)).transpose())
         .and_then(|data| data.map(|data| storage::load(data, height)).transpose());
     match result {
         Ok(chunk) => Ok(chunk.map(Box::new)),
@@ -1286,6 +1282,31 @@ mod tests {
         let (mut worker, requests, inbox) = world.worker();
         let mut original = storage::save(ORIGIN, &Chunk::empty(), 0);
         original.status = "somemod:unknown_stage".into();
+        write_chunk(&mut worker.storage, original.clone());
+
+        generate(&mut worker, &requests, ORIGIN);
+        assert!(matches!(inbox.try_recv().unwrap(), Loaded::Failed(ORIGIN)));
+        generate(&mut worker, &requests, ChunkPos { x: 1, z: 0 });
+        assert!(!worker.pending.contains_key(&ORIGIN));
+        flush(&mut worker);
+        assert_eq!(
+            disk_chunk(&mut worker.storage, ORIGIN).into_nbt(),
+            original.into_nbt()
+        );
+    }
+
+    /// Vanilla's upgrade saves finished chunks as `noise_biomes` with a
+    /// `retrogen`. Taking one as an early chunk would generate over a build.
+    #[test]
+    fn upgraded_chunks_are_never_generated_over() {
+        let world = TestWorld::new();
+        let (mut worker, requests, inbox) = world.worker();
+        let mut original = storage::save(ORIGIN, &Chunk::empty(), 0);
+        original.status = "minecraft:noise_biomes".into();
+        original.retrogen = Some(slabmc_anvil::chunk::Retrogen::Rerun {
+            target_status: "minecraft:full".into(),
+            statuses_to_rerun: vec!["minecraft:biomes".into()],
+        });
         write_chunk(&mut worker.storage, original.clone());
 
         generate(&mut worker, &requests, ORIGIN);

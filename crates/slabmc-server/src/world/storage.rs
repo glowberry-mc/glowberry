@@ -5,7 +5,7 @@
 //! `palette.rs`). Whatever SlabMC doesn't model yet is carried in
 //! [`Retained`] and written back unchanged.
 
-use slabmc_anvil::{BlockStateEntry, ChunkData, Paletted, SectionData};
+use slabmc_anvil::{BlockStateEntry, ChunkData, Paletted, SectionData, chunk::Retrogen};
 use slabmc_data::{BlockId, BlockState, SyncedRegistry, VERSION_NAME, WORLD_VERSION};
 use slabmc_nbt::{Compound, Tag};
 use slabmc_protocol::packets::block::BlockPos;
@@ -16,7 +16,7 @@ use super::{
     chunk::{
         Chunk, ChunkPos, HEIGHTMAP_WORDS, HEIGHTMAPS, Heightmap, Section, WORLDGEN_HEIGHTMAPS,
     },
-    palette::{Biomes, Blocks, DiskContainer},
+    palette::{self, Biomes, Blocks, DiskContainer},
     pipeline::Stage,
     scheduled::ChunkTicks,
 };
@@ -42,6 +42,9 @@ pub struct Retained {
     section_extra: Vec<(i8, Compound)>,
     /// Sections outside the world's light range, which vanilla drops.
     outside: Vec<SectionData>,
+    /// The noise biomes of a chunk vanilla saved part way through
+    /// generation, until generation takes them up.
+    noise_biomes: Option<Box<[[u16; 64]]>>,
     /// Unmodelled block entities, ticks, structures and anything else at the top level.
     extra: Compound,
 }
@@ -76,12 +79,16 @@ pub enum Status {
 }
 
 impl Status {
+    /// The status alone. A chunk with a `retrogen` must never get here:
+    /// vanilla's upgrade saves finished chunks as `noise_biomes` too, and
+    /// taking those as early would generate over them (see [`load`]).
     fn parse(status: &str) -> Result<Self, String> {
         match status {
             FULL => Ok(Self::Full),
             "minecraft:empty"
             | "minecraft:structure_starts"
             | "minecraft:structure_references"
+            | "minecraft:noise_biomes"
             | "minecraft:biomes" => Ok(Self::Early),
             "minecraft:terrain" => Ok(Self::Generating(Stage::Terrain)),
             "minecraft:features"
@@ -111,6 +118,7 @@ fn retained_mut(chunk: &mut Chunk) -> &mut Retained {
             heightmaps: Vec::new(),
             section_extra: Vec::new(),
             outside: Vec::new(),
+            noise_biomes: None,
             extra: new_chunk_extra(sections),
         })
     })
@@ -371,6 +379,10 @@ pub fn take_up(chunk: &mut Chunk) {
     if chunk.generation.is_none() {
         chunk.freeze_worldgen_heightmaps();
         let proto = chunk.generation.as_mut().unwrap();
+        proto.noise_biomes = chunk
+            .retained
+            .as_mut()
+            .and_then(|retained| retained.noise_biomes.take());
         for (map, saved) in proto.heightmaps.iter_mut().zip(frozen) {
             if let Some(saved) = saved {
                 *map = saved;
@@ -447,6 +459,7 @@ pub fn proto_entities(
 pub fn finish_generating(chunk: &mut Chunk) {
     if let Some(retained) = &mut chunk.retained {
         retained.status = FULL.into();
+        retained.noise_biomes = None;
         retained.drop_known_heightmaps();
     }
     chunk.generation = None;
@@ -535,6 +548,28 @@ fn longs(data: Option<Box<[u64]>>) -> Option<Box<[i64]>> {
     data.map(|words| words.iter().map(|&w| w as i64).collect())
 }
 
+/// Biome ids for a saved palette of names.
+fn biome_ids(names: &[Box<str>]) -> Result<Vec<u16>, String> {
+    let registry = biomes();
+    names
+        .iter()
+        .map(|name| {
+            registry
+                .id_of(&with_namespace(name))
+                .map(|id| id as u16)
+                .ok_or_else(|| format!("unknown biome {name:?}"))
+        })
+        .collect()
+}
+
+/// Biome names for a palette of ids.
+fn biome_names(ids: Vec<u16>) -> Vec<Box<str>> {
+    let names = biomes().entries;
+    ids.into_iter()
+        .map(|id| names[usize::from(id)].into())
+        .collect()
+}
+
 fn load_section(
     blocks: Option<Paletted<BlockStateEntry>>,
     biome_names: Option<Paletted<Box<str>>>,
@@ -559,18 +594,8 @@ fn load_section(
         // Vanilla fills a missing container with plains too.
         None => Biomes::Uniform(registry.id_of("minecraft:plains").expect("plains") as u16),
         Some(container) => {
-            let palette = container
-                .palette
-                .iter()
-                .map(|name| {
-                    registry
-                        .id_of(&with_namespace(name))
-                        .map(|id| id as u16)
-                        .ok_or_else(|| format!("unknown biome {name:?}"))
-                })
-                .collect::<Result<_, _>>()?;
             let disk = DiskContainer {
-                palette,
+                palette: biome_ids(&container.palette)?,
                 data: words(container.data),
             };
             Biomes::from_disk(disk).map_err(|e| e.to_string())?
@@ -579,15 +604,49 @@ fn load_section(
     Ok(Section::new(blocks, biomes))
 }
 
+/// Refuses a chunk saved by another version. Vanilla upgrades a chunk only
+/// when it loads it, so only `--forceUpgrade` upgrades a whole world.
+fn check_version(data_version: Option<i32>) -> Result<(), String> {
+    match data_version {
+        Some(WORLD_VERSION) => Ok(()),
+        version => Err(format!(
+            "saved with data version {}, but SlabMC only reads {WORLD_VERSION} \
+             ({VERSION_NAME}). Run vanilla {VERSION_NAME} once with --forceUpgrade to upgrade \
+             the whole world",
+            version.map_or_else(|| "none".to_owned(), |v| v.to_string())
+        )),
+    }
+}
+
+/// Reads a stored chunk's NBT, checking its version before its keys, so a
+/// chunk from another version is refused for its version.
+pub fn read_data(bytes: &[u8]) -> Result<ChunkData, String> {
+    let root =
+        slabmc_nbt::read_disk_compound_slice(&mut &bytes[..], slabmc_nbt::Limits::unlimited())
+            .map_err(|e| e.to_string())?;
+    check_version(root.int("DataVersion"))?;
+    ChunkData::from_nbt(root).map_err(|e| e.to_string())
+}
+
 /// Builds a chunk from its stored form. Anything SlabMC can't represent
 /// exactly is an error, so the chunk is never saved in a damaged form.
 pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
-    if data.data_version != WORLD_VERSION {
-        return Err(format!(
-            "saved with data version {}, but SlabMC only reads {WORLD_VERSION} \
-             ({VERSION_NAME}). Open the world in vanilla {VERSION_NAME} once to upgrade it",
-            data.data_version
-        ));
+    check_version(Some(data.data_version))?;
+    // Before the status: vanilla's upgrade saves a finished chunk that still
+    // needs its block biomes as `noise_biomes`, which on its own means one
+    // that has barely started.
+    match &data.retrogen {
+        None => {}
+        Some(Retrogen::Rerun {
+            target_status,
+            statuses_to_rerun,
+        }) => {
+            return Err(format!(
+                "vanilla's upgrade left it {target_status} once it reruns \
+                 {statuses_to_rerun:?}, which SlabMC can't do yet"
+            ));
+        }
+        Some(Retrogen::Unknown(_)) => return Err("it has a retrogen SlabMC can't read".into()),
     }
     let full = matches!(Status::parse(&data.status)?, Status::Full);
     let mut chunk = Chunk::empty_in(height);
@@ -601,14 +660,18 @@ pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
         heightmaps: Vec::new(),
         section_extra: Vec::new(),
         outside: Vec::new(),
+        noise_biomes: None,
         extra: data.extra,
     };
+    let plains = biomes().id_of("minecraft:plains").expect("plains") as u16;
 
     for section in data.sections {
         let light_index = i32::from(section.y) - lowest_light_y(height);
         let index = light_index - 1;
         let in_world = (0..height.sections as i32).contains(&index);
-        let has_blocks = section.block_states.is_some() || section.biomes.is_some();
+        let has_blocks = section.block_states.is_some()
+            || section.biomes.is_some()
+            || section.noise_biomes.is_some();
         if !(0..light_sections as i32).contains(&light_index) || (has_blocks && !in_world) {
             retained.outside.push(section);
             continue;
@@ -619,10 +682,24 @@ pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
         if !section.extra.is_empty() {
             retained.section_extra.push((section.y, section.extra));
         }
-        if in_world {
-            chunk.sections[index as usize] = load_section(section.block_states, section.biomes)
-                .map_err(|e| format!("section {}: {e}", section.y))?;
+        if !in_world {
+            continue;
         }
+        // A finished chunk's leftover cells are dropped, as vanilla drops them.
+        if let Some(cells) = section.noise_biomes.filter(|_| !full) {
+            let disk = DiskContainer {
+                palette: biome_ids(&cells.palette)?,
+                data: words(cells.data),
+            };
+            let cells = palette::cells_from_disk(disk)
+                .map_err(|e| format!("section {}: {e}", section.y))?;
+            retained
+                .noise_biomes
+                .get_or_insert_with(|| vec![[plains; 64]; height.sections].into_boxed_slice())
+                [index as usize] = cells;
+        }
+        chunk.sections[index as usize] = load_section(section.block_states, section.biomes)
+            .map_err(|e| format!("section {}: {e}", section.y))?;
     }
 
     let mut missing = [true; 4];
@@ -680,7 +757,13 @@ fn new_chunk_extra(sections: usize) -> Compound {
 /// The stored form of a chunk, as of game time `time`.
 pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
     let retained = chunk.retained.as_deref();
-    let biome_names = biomes().entries;
+    // Only a chunk still generating has cells: a neighbour vanilla makes
+    // later zooms its edge from them.
+    let cells = chunk
+        .generation
+        .as_ref()
+        .and_then(|proto| proto.noise_biomes.as_deref())
+        .or_else(|| retained.and_then(|r| r.noise_biomes.as_deref()));
     let height = chunk.light.height();
     let mut sections = Vec::with_capacity(height.light_sections());
     for light_index in 0..height.light_sections() {
@@ -711,18 +794,21 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         let biomes = section.map(|s| {
             let disk = s.biomes.to_disk();
             Paletted {
-                palette: disk
-                    .palette
-                    .into_iter()
-                    .map(|id| biome_names[usize::from(id)].into())
-                    .collect(),
+                palette: biome_names(disk.palette),
+                data: longs(disk.data),
+            }
+        });
+        let noise_biomes = section.and(cells).map(|cells| {
+            let disk = palette::cells_to_disk(&cells[light_index - 1]);
+            Paletted {
+                palette: biome_names(disk.palette),
                 data: longs(disk.data),
             }
         });
         sections.push(SectionData {
             y,
             block_states,
-            noise_biomes: None,
+            noise_biomes,
             biomes,
             block_light,
             sky_light,
@@ -848,7 +934,138 @@ mod tests {
         assert!(message.contains("upgrade"));
     }
 
-    /// Blocks SlabMC loads from a world saved by vanilla 26.3 match what
+    /// What vanilla 26.4's `--forceUpgrade` makes of a finished chunk: its
+    /// status says it has barely started, and only `retrogen` says otherwise.
+    fn upgraded() -> ChunkData {
+        let mut data = save(ChunkPos { x: 0, z: 0 }, &Chunk::empty(), 0);
+        data.status = "minecraft:noise_biomes".into();
+        data.retrogen = Some(Retrogen::Rerun {
+            target_status: FULL.into(),
+            statuses_to_rerun: vec!["minecraft:biomes".into()],
+        });
+        data
+    }
+
+    #[test]
+    fn upgraded_chunks_are_refused_not_regenerated() {
+        let Err(message) = load(upgraded(), Height::OVERWORLD) else {
+            panic!("an upgraded chunk would be generated over")
+        };
+        assert!(message.contains("minecraft:biomes"), "{message}");
+        let mut unknown = upgraded();
+        unknown.retrogen = Some(Retrogen::Unknown(Tag::Int(1)));
+        assert!(load(unknown, Height::OVERWORLD).is_err());
+
+        // Without retrogen the status means what it says.
+        let mut early = upgraded();
+        early.retrogen = None;
+        let chunk = load(early, Height::OVERWORLD).unwrap();
+        assert!(matches!(status(&chunk), Status::Early));
+    }
+
+    #[test]
+    fn other_versions_are_refused_before_their_keys_are_read() {
+        // 26.3 named the status `Status`.
+        let mut root = save(ChunkPos { x: 0, z: 0 }, &Chunk::empty(), 0).into_nbt();
+        root.insert("DataVersion", WORLD_VERSION - 1);
+        let status = root.remove("status").unwrap();
+        root.insert("Status", status);
+        let bytes = slabmc_nbt::to_disk_bytes("", &Tag::compound(root)).unwrap();
+        let Err(message) = read_data(&bytes) else {
+            panic!("read a chunk from another version")
+        };
+        assert!(message.contains("--forceUpgrade"), "{message}");
+    }
+
+    #[test]
+    fn cells_are_saved_until_the_chunk_is_finished() {
+        let plains = biomes().id_of("minecraft:plains").unwrap() as u16;
+        let river = biomes().id_of("minecraft:river").unwrap() as u16;
+        let mut chunk = Chunk::empty();
+        chunk.freeze_worldgen_heightmaps();
+        let mut cells = vec![[plains; 64]; SECTIONS];
+        cells[5][63] = river;
+        chunk.generation.as_mut().unwrap().noise_biomes = Some(cells.into_boxed_slice());
+        let pos = ChunkPos { x: 0, z: 0 };
+        let data = save_generating(pos, &chunk, Stage::Terrain, 0);
+        let saved = |data: &ChunkData| {
+            data.sections
+                .iter()
+                .filter_map(|s| s.noise_biomes.as_ref())
+                .map(|cells| cells.palette.len())
+                .collect::<Vec<_>>()
+        };
+        // One river cell takes the sixth section to two biomes at one bit.
+        let mut expected = vec![1; SECTIONS];
+        expected[5] = 2;
+        assert_eq!(saved(&data), expected);
+        let river_section = data.sections.iter().find(|s| s.y == 1).unwrap();
+        let cells = river_section.noise_biomes.as_ref().unwrap();
+        assert_eq!(cells.data.as_ref().map(|longs| longs.len()), Some(1));
+
+        let mut loaded = load(data, Height::OVERWORLD).unwrap();
+        take_up(&mut loaded);
+        let again = save_generating(pos, &loaded, Stage::Decorated, 0);
+        assert_eq!(saved(&again), expected);
+        finish_generating(&mut loaded);
+        assert!(saved(&save(pos, &loaded, 0)).is_empty());
+    }
+
+    /// Every finished chunk of a vanilla 26.4 world saves its block biomes
+    /// back exactly as vanilla wrote them: palette order, width and longs.
+    /// Needs `SLABMC_VANILLA_WORLD`.
+    #[test]
+    fn saved_block_biomes_match_vanilla() {
+        let Some(world) = std::env::var_os("SLABMC_VANILLA_WORLD") else {
+            eprintln!("SLABMC_VANILLA_WORLD is not set, skipping");
+            return;
+        };
+        let regions = std::path::Path::new(&world).join("dimensions/minecraft/overworld/region");
+        let (mut chunks, mut mixed) = (0, 0);
+        for entry in std::fs::read_dir(&regions).unwrap() {
+            let path = entry.unwrap().path();
+            let Some(file) = slabmc_anvil::RegionFile::open(&path, false).unwrap() else {
+                continue;
+            };
+            for i in 0..1024 {
+                let Some((x, z)) =
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(|name| {
+                            let mut parts = name.split('.').skip(1);
+                            let rx: i32 = parts.next()?.parse().ok()?;
+                            let rz: i32 = parts.next()?.parse().ok()?;
+                            Some((rx * 32 + i % 32, rz * 32 + i / 32))
+                        })
+                else {
+                    continue;
+                };
+                let Some(bytes) = file.read(x, z).unwrap() else {
+                    continue;
+                };
+                let original = read_data(&bytes).unwrap();
+                if &*original.status != FULL {
+                    continue;
+                }
+                let chunk = load(original.clone(), Height::OVERWORLD).unwrap();
+                let again = save(ChunkPos { x, z }, &chunk, 0);
+                for (theirs, ours) in original.sections.iter().zip(&again.sections) {
+                    assert_eq!(theirs.y, ours.y);
+                    assert_eq!(
+                        theirs.biomes, ours.biomes,
+                        "chunk {x} {z} section {}",
+                        ours.y
+                    );
+                    mixed += usize::from(ours.biomes.as_ref().is_some_and(|b| b.data.is_some()));
+                }
+                chunks += 1;
+            }
+        }
+        assert!(chunks > 0);
+        eprintln!("{chunks} chunks, {mixed} mixed sections saved as vanilla saved them");
+    }
+
+    /// Blocks SlabMC loads from a world saved by vanilla 26.4 match what
     /// vanilla's own codec decodes at the same positions.
     ///
     #[test]

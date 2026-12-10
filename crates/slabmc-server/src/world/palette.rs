@@ -608,6 +608,27 @@ fn check_indices(
     }
 }
 
+/// The 64 biome cells of a section, compacted and packed as vanilla saves
+/// its `noise_biomes`.
+pub fn cells_to_disk(cells: &[u16; 64]) -> DiskContainer<u16> {
+    let (palette, indices) = compact(cells.iter().copied());
+    let bits = disk_bits(palette.len(), u16::MIN_BITS);
+    let data = (bits > 0).then(|| pack(indices.into_iter(), bits));
+    DiskContainer { palette, data }
+}
+
+/// The 64 biome cells of a section from its saved `noise_biomes`.
+pub fn cells_from_disk(disk: DiskContainer<u16>) -> Result<[u16; 64], DiskError> {
+    let DiskContainer { palette, data } = disk;
+    let bits = disk_bits(palette.len(), u16::MIN_BITS);
+    if bits == 0 {
+        return Ok([palette[0]; 64]);
+    }
+    let words = check_data(data, bits, 64, "noise biome")?;
+    check_indices(&words, bits, palette.len(), 64, "noise biome")?;
+    Ok(std::array::from_fn(|i| palette[unpack(&words, bits, i)]))
+}
+
 /// Index of a block within its section, in vanilla's YZX order.
 pub fn section_index(x: usize, y: usize, z: usize) -> usize {
     (y << 8) | (z << 4) | x
