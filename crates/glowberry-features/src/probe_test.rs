@@ -885,6 +885,7 @@ fn geodes_give_up_with_two_points_in_air() {
 
 #[test]
 fn sculk_cursor_can_pass_a_sensor_from_the_side() {
+    use crate::underground::step_is_clear;
 
     // The deep dark probe's cursor could pass a sensor's side. The sensor's
     // base stopped it from squeezing past the adjacent deepslate.
@@ -894,6 +895,139 @@ fn sculk_cursor_can_pass_a_sensor_from_the_side() {
          / 1..1 0..0 : air*64,sculk_sensor",
         "minecraft:deep_dark",
     );
+    assert!(!step_is_clear(&level, [0, 0, 0], [0, 1, -1]));
+    assert!(step_is_clear(&level, [0, 0, 0], [1, -1, 0]));
+}
+
+/// Patch start checks accept sculk, sculk veins and air or source water beside
+/// a sturdy face, and reject catalysts, flowing water, replaceable plants and
+/// isolated air without consuming any random draws.
+#[test]
+fn sculk_patch_start_predicate() {
+    use crate::underground::SculkPatch;
+
+    let patch = SculkPatch::parse(&serde_json::json!({
+        "charge_count": 1,
+        "amount_per_charge": 1,
+        "spread_attempts": 1,
+        "growth_rounds": 0,
+        "spread_rounds": 1,
+    }));
+
+    for terrain in [
+        "air",
+        "bedrock,deepslate*63,sculk_catalyst",
+        "bedrock,deepslate*63,water[level=1]",
+        "bedrock,deepslate*63,glow_lichen[down=true]",
+    ] {
+        let mut level = Layered::new(terrain, "minecraft:deep_dark");
+        let mut random = FeatureRandom::new(1);
+        assert!(
+            !patch.place(&mut level, &mut random, [0, 0, 0]),
+            "expected rejection on {terrain}"
+        );
+        assert!(level.changed.is_empty());
+        assert_eq!(random.next_i64(), FeatureRandom::new(1).next_i64());
+    }
+
+    for terrain in [
+        "bedrock,deepslate*63,air",
+        "bedrock,deepslate*63,water",
+        "bedrock,deepslate*63,sculk",
+        "bedrock,deepslate*63,sculk_vein[down=true]",
+    ] {
+        let mut level = Layered::new(terrain, "minecraft:deep_dark");
+        let mut random = FeatureRandom::new(1);
+        assert!(
+            patch.place(&mut level, &mut random, [0, 0, 0]),
+            "expected start on {terrain}"
+        );
+    }
+}
+
+/// Veins wrap around an adjacent non-sturdy block such as a waterlogged big
+/// dripleaf, and scrubbing after a conversion uses the pre-conversion vein
+/// state so a face added back onto the discharging cell is dropped.
+#[test]
+fn sculk_vein_corner_wrap_and_stale_scrub() {
+    use crate::underground::SculkPatch;
+
+    let patch = SculkPatch::parse(&serde_json::json!({
+        "charge_count": 1,
+        "amount_per_charge": 2,
+        "spread_attempts": 1,
+        "growth_rounds": 0,
+        "spread_rounds": 1,
+    }));
+
+    // Corner wrap through waterlogged big_dripleaf at (1, 0, 0) onto the east
+    // face of obsidian at (0, -1, 0), placing a waterlogged west vein at (1, -1, 0).
+    let mut level = Layered::new(
+        "air / 0..0 0..0 : air*63,obsidian,sculk_vein[down=true] \
+         / 1..1 0..0 : air*63,water,big_dripleaf[waterlogged=true]",
+        "minecraft:deep_dark",
+    );
+    let mut random = FeatureRandom::new(1);
+    assert!(patch.place(&mut level, &mut random, [0, 0, 0]));
+    assert_eq!(
+        describe(level.block(1, -1, 0)),
+        "minecraft:sculk_vein[down=false,east=false,north=false,south=false,up=false,waterlogged=true,west=true]"
+    );
+
+    // A sturdy block at (1, 0, 0) stops the corner wrap to (1, -1, 0).
+    let mut level = Layered::new(
+        "air / 0..0 0..0 : air*63,obsidian,sculk_vein[down=true] \
+         / 1..1 0..0 : air*63,water,obsidian",
+        "minecraft:deep_dark",
+    );
+    let mut random = FeatureRandom::new(1);
+    assert!(patch.place(&mut level, &mut random, [0, 0, 0]));
+    assert_eq!(describe(level.block(1, -1, 0)), "minecraft:water[level=0]");
+
+    // Pre-conversion vein state is `[east=true]`; `expand_vein_all` adds `down`
+    // (skipping `west`, opposite `east`), then converting `(0, -1, 0)` adds
+    // `west` onto `(0, 0, 0)`. Scrubbing the pre-conversion `[down, east]`
+    // state drops that newly added `west` face and leaves air.
+    let mut level = Layered::new(
+        "air / 0..0 0..0 : air*63,deepslate,sculk_vein[east=true] \
+         / 1..1 0..0 : air*64,sculk \
+         / -1..-1 0..0 : air*64,deepslate",
+        "minecraft:deep_dark",
+    );
+    let mut random = FeatureRandom::new(1);
+    assert!(patch.place(&mut level, &mut random, [0, 0, 0]));
+    assert_eq!(describe(level.block(0, -1, 0)), "minecraft:sculk");
+    assert_eq!(describe(level.block(0, 0, 0)), "minecraft:air");
+}
+
+/// When growth is blocked above sculk, the 1/10 decay roll sheds charge
+/// quadratically with 3D Euclidean distance from the origin, clamped to
+/// `[1, 24]` and capped at half the current charge (minimum loss 1).
+#[test]
+fn sculk_growth_charge_decays_with_distance() {
+    use crate::underground::try_place_growth;
+
+    let mut level = Layered::new("deepslate*128", "minecraft:deep_dark");
+    // Find a seed whose first two draws trigger both `below(5) == 0` and `below(10) == 0`.
+    let seed = (0_i64..10_000)
+        .find(|&s| {
+            let mut r = FeatureRandom::new(s);
+            r.below(5) == 0 && r.below(10) == 0
+        })
+        .expect("seed triggering blocked-growth decay");
+
+    for (pos, expected) in [
+        ([0, 0, 0], 199),   // d = 0 -> clamped to 1 -> min loss 1
+        ([1, 0, 0], 199),   // d = 1 -> t = 0 -> min loss 1
+        ([12, 0, 0], 178),  // d = 12 -> floor(200 * 0.5 * (11/23)^2) = 22
+        ([24, 0, 0], 100),  // d = 24 -> t = 1 -> half of 200 = 100
+        ([30, 0, 0], 100),  // d > 24 -> clamped to 1 -> still 100
+        ([12, 16, 0], 132), // 3D distance = 20 -> floor(200 * 0.5 * (19/23)^2) = 68
+    ] {
+        let mut random = FeatureRandom::new(seed);
+        let remaining = try_place_growth(&mut level, &mut random, pos, [0, 0, 0], 200);
+        assert_eq!(remaining, expected, "pos {pos:?}");
+    }
 }
 
 #[derive(Default)]
