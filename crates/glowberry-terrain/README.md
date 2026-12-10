@@ -22,9 +22,10 @@ comes back as 24 sections of block state ids and biome registry ids.
 scores. `Scratch` holds nothing today; it is there so a later stage can keep
 working memory per thread without changing callers.
 
-The build script bakes the overworld's noises, density functions, material
-rules and biome parameter list from `cargo xtask datagen`'s output into the
-crate, so nothing is read from disk at run time.
+The build script bakes the biome parameter lists from `cargo xtask
+datagen`'s reports into the crate. The noises, density functions, material
+rules and noise settings are baked at run time into the terrain image
+(`src/bake.rs`), which the generators parse when they're built.
 
 ## How it works
 
