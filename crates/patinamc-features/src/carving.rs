@@ -85,14 +85,25 @@ impl Carvers {
     /// Carves the chunk at `chunk` of a world with `seed`.
     pub fn carve(&self, seed: i64, chunk: (i32, i32), bounds: Bounds, terrain: &mut impl Carvable) {
         let height = (bounds.max_y - bounds.min_y + 1) as usize;
-        // The walks only mark cells; each is carved once afterwards.
-        let mut carved = vec![0_u64; (256 * height).div_ceil(64)];
-        let index = |x: i32, y: i32, z: i32| {
-            ((y - bounds.min_y) as usize) << 8 | (z as usize) << 4 | x as usize
+        let col_words = height.div_ceil(64);
+        let total_words = 256 * col_words;
+        // Stack buffer covers vanilla overworld height (384 = 6 words/column);
+        // taller modded dimensions fall back to the heap.
+        const STACK_WORDS: usize = 256 * 6;
+        let mut stack_carved = [0u64; STACK_WORDS];
+        let mut heap_carved = Vec::new();
+        let carved: &mut [u64] = if total_words <= STACK_WORDS {
+            &mut stack_carved[..total_words]
+        } else {
+            heap_carved.resize(total_words, 0);
+            &mut heap_carved
         };
+        let mut any_carved = false;
         let mut mark = |x: i32, y: i32, z: i32| {
-            let index = index(x, y, z);
-            carved[index / 64] |= 1 << (index % 64);
+            let col = ((x as usize) << 4) | (z as usize);
+            let dy = (y - bounds.min_y) as usize;
+            carved[col * col_words + (dy >> 6)] |= 1u64 << (dy & 63);
+            any_carved = true;
         };
         let mut target = Target {
             chunk,
@@ -113,18 +124,35 @@ impl Carvers {
                 }
             }
         }
+        if !any_carved {
+            return;
+        }
         for x in 0..16 {
             for z in 0..16 {
+                let col = ((x as usize) << 4) | (z as usize);
+                let words = &carved[col * col_words..(col + 1) * col_words];
+                if words.iter().all(|&w| w == 0) {
+                    continue;
+                }
                 // Grass met on the way down means the dirt under the hole
                 // needs its surface back.
                 let mut surface = false;
                 // Vanilla never carves the two lowest layers of the world.
-                for y in (bounds.min_y + 2..=bounds.max_y).rev() {
-                    let index = index(x, y, z);
-                    if carved[index / 64] & (1 << (index % 64)) != 0 {
-                        self.carve_block(chunk, terrain, [x, y, z], &mut surface);
-                    } else {
+                for w_idx in (0..col_words).rev() {
+                    let word = words[w_idx];
+                    if word == 0 {
                         surface = false;
+                        continue;
+                    }
+                    let dy_lo = (w_idx * 64).max(2);
+                    let dy_hi = ((w_idx + 1) * 64).min(height);
+                    for dy in (dy_lo..dy_hi).rev() {
+                        if word & (1u64 << (dy & 63)) != 0 {
+                            let y = bounds.min_y + dy as i32;
+                            self.carve_block(chunk, terrain, [x, y, z], &mut surface);
+                        } else {
+                            surface = false;
+                        }
                     }
                 }
             }

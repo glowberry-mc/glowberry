@@ -88,6 +88,20 @@ fn main() {
     .unwrap();
     write_block_tag_order(&data_dir, &out_dir.join("block_tag_order.rs"));
     write_templates(&data_dir, &out_dir.join("templates.rs"));
+    write_sine_table(&out_dir.join("sine_table.rs"));
+}
+
+/// Emits a quarter-wave sine table (16,385 `f32` entries, 64 KiB in rodata)
+/// covering Minecraft's 65,536-step quantised trig without calling `libm`.
+fn write_sine_table(out_path: &Path) {
+    let mut code = String::with_capacity(16_385 * 14 + 128);
+    code.push_str("static QUARTER_SINE: [f32; 16385] = [\n");
+    for i in 0..=16_384u32 {
+        let bits = ((f64::from(i) * std::f64::consts::TAU / 65536.0).sin() as f32).to_bits();
+        writeln!(code, "    f32::from_bits(0x{bits:08x}),").unwrap();
+    }
+    code.push_str("];\n");
+    fs::write(out_path, code).unwrap();
 }
 
 /// Emits the fossil and spring templates `cargo xtask datagen` took from the server

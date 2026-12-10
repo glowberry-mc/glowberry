@@ -361,8 +361,9 @@ struct TrunkBase {
             let pos = layers[distance].pop_first();
             shape.fill(pos);
             if distance > 0 {
+                const DISTANCES: [&str; 8] = ["0", "1", "2", "3", "4", "5", "6", "7"];
                 let state = self.get(pos);
-                if let Some(state) = state.with_str("distance", &distance.to_string()) {
+                if let Some(state) = state.with_str("distance", DISTANCES[distance]) {
                     self.level.set_block(pos[0], pos[1], pos[2], state);
                 }
             }
@@ -703,13 +704,35 @@ const NEIGHBOURS: [[i32; 3]; 6] = [
 /// block positions would: by bucket of vanilla's position hash, then by
 /// insertion. The table doubles past three quarters full, or when an
 /// overcrowded bucket would turn into a tree before the table is large enough.
-#[derive(Default)]
 struct JavaSet {
-    buckets: Vec<Vec<[i32; 3]>>,
+    /// Per bucket: `(head, tail, len)` indexing into `entries`, with `u32::MAX`
+    /// marking an empty bucket.
+    buckets: Vec<(u32, u32, u32)>,
+    /// Stored positions and the next entry index in their bucket (`u32::MAX` at end).
+    entries: Vec<([i32; 3], u32)>,
     len: usize,
+    /// Head of the chain of popped entry slots awaiting reuse, linked
+    /// through their next index.
+    free: u32,
+    /// Lowest bucket index that may still hold an entry.
+    first_bucket: usize,
+}
+
+impl Default for JavaSet {
+    fn default() -> Self {
+        Self {
+            buckets: Vec::new(),
+            entries: Vec::new(),
+            len: 0,
+            free: Self::EMPTY,
+            first_bucket: 0,
+        }
+    }
 }
 
 impl JavaSet {
+    const EMPTY: u32 = u32::MAX;
+
     fn bucket(&self, [x, y, z]: [i32; 3]) -> usize {
         let hash = (y.wrapping_add(z.wrapping_mul(31)))
             .wrapping_mul(31)
@@ -718,45 +741,119 @@ impl JavaSet {
     }
 
     fn contains(&self, pos: [i32; 3]) -> bool {
-        !self.buckets.is_empty() && self.buckets[self.bucket(pos)].contains(&pos)
+        if self.buckets.is_empty() {
+            return false;
+        }
+        let mut cur = self.buckets[self.bucket(pos)].0;
+        while cur != Self::EMPTY {
+            let (entry, next) = self.entries[cur as usize];
+            if entry == pos {
+                return true;
+            }
+            cur = next;
+        }
+        false
     }
 
     fn insert(&mut self, pos: [i32; 3]) {
         if self.buckets.is_empty() {
-            self.buckets = vec![Vec::new(); 16];
+            self.buckets = vec![(Self::EMPTY, Self::EMPTY, 0); 16];
+            self.first_bucket = 16;
         }
         let bucket = self.bucket(pos);
-        if self.buckets[bucket].contains(&pos) {
-            return;
+        let mut cur = self.buckets[bucket].0;
+        while cur != Self::EMPTY {
+            let (entry, next) = self.entries[cur as usize];
+            if entry == pos {
+                return;
+            }
+            cur = next;
         }
-        self.buckets[bucket].push(pos);
+        let idx = if self.free == Self::EMPTY {
+            self.entries.push((pos, Self::EMPTY));
+            self.entries.len() as u32 - 1
+        } else {
+            let idx = self.free;
+            self.free = self.entries[idx as usize].1;
+            self.entries[idx as usize] = (pos, Self::EMPTY);
+            idx
+        };
+        let slot = &mut self.buckets[bucket];
+        if slot.0 == Self::EMPTY {
+            slot.0 = idx;
+            slot.1 = idx;
+        } else {
+            let tail = slot.1;
+            self.entries[tail as usize].1 = idx;
+            slot.1 = idx;
+        }
+        slot.2 += 1;
+        let bucket_len = slot.2;
         self.len += 1;
-        if self.len > self.buckets.len() * 3 / 4
-            || (self.buckets.len() < 64 && self.buckets[bucket].len() > 8)
-        {
-            let doubled = vec![Vec::new(); self.buckets.len() * 2];
-            let old = std::mem::replace(&mut self.buckets, doubled);
-            for pos in old.into_iter().flatten() {
-                let bucket = self.bucket(pos);
-                self.buckets[bucket].push(pos);
+        self.first_bucket = self.first_bucket.min(bucket);
+        if self.len > self.buckets.len() * 3 / 4 || (self.buckets.len() < 64 && bucket_len > 8) {
+            let new_cap = self.buckets.len() * 2;
+            let old = std::mem::replace(
+                &mut self.buckets,
+                vec![(Self::EMPTY, Self::EMPTY, 0); new_cap],
+            );
+            self.first_bucket = new_cap;
+            for (head, _, _) in old {
+                let mut cur = head;
+                while cur != Self::EMPTY {
+                    let (entry, next) = self.entries[cur as usize];
+                    self.entries[cur as usize].1 = Self::EMPTY;
+                    let b = self.bucket(entry);
+                    let slot = &mut self.buckets[b];
+                    if slot.0 == Self::EMPTY {
+                        slot.0 = cur;
+                        slot.1 = cur;
+                    } else {
+                        let tail = slot.1;
+                        self.entries[tail as usize].1 = cur;
+                        slot.1 = cur;
+                    }
+                    slot.2 += 1;
+                    self.first_bucket = self.first_bucket.min(b);
+                    cur = next;
+                }
             }
         }
     }
 
     fn iter(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
-        self.buckets.iter().flatten().copied()
+        let entries = &self.entries;
+        self.buckets.iter().flat_map(move |&(head, _, _)| {
+            let mut cur = head;
+            std::iter::from_fn(move || {
+                if cur == Self::EMPTY {
+                    return None;
+                }
+                let (pos, next) = entries[cur as usize];
+                cur = next;
+                Some(pos)
+            })
+        })
     }
 
     /// Takes out the first position in iteration order. The set must not
     /// be empty.
     fn pop_first(&mut self) -> [i32; 3] {
-        let bucket = self
-            .buckets
-            .iter_mut()
-            .find(|b| !b.is_empty())
-            .expect("not empty");
+        while self.buckets[self.first_bucket].0 == Self::EMPTY {
+            self.first_bucket += 1;
+        }
+        let slot = &mut self.buckets[self.first_bucket];
+        let head = slot.0;
+        let (pos, next) = self.entries[head as usize];
+        slot.0 = next;
+        if next == Self::EMPTY {
+            slot.1 = Self::EMPTY;
+        }
+        slot.2 -= 1;
         self.len -= 1;
-        bucket.remove(0)
+        self.entries[head as usize].1 = self.free;
+        self.free = head;
+        pos
     }
 }
 
@@ -1640,5 +1737,40 @@ impl Fallen {
             decorator.place(&mut growth, random, origin);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod java_set_tests {
+    use super::JavaSet;
+
+    #[test]
+    fn popped_slots_are_reused() {
+        let mut set = JavaSet::default();
+        for i in 0..4096 {
+            set.insert([i, 0, 0]);
+            assert_eq!(set.pop_first(), [i, 0, 0]);
+        }
+        assert!(set.entries.capacity() <= 16, "{}", set.entries.capacity());
+    }
+
+    #[test]
+    fn one_bucket_counter_passes_u16() {
+        // Start at 64 buckets so the crowded bucket doesn't trigger a resize,
+        // which would recount it.
+        let mut set = JavaSet {
+            buckets: vec![(JavaSet::EMPTY, JavaSet::EMPTY, 0); 64],
+            first_bucket: 64,
+            ..JavaSet::default()
+        };
+        // x = -31 * y makes every position hash to 0, so all share a bucket.
+        set.insert([0, 0, 0]);
+        // Pretend the bucket is one short of a u16's range, as a long chain
+        // would leave it, then add two more.
+        set.buckets[0].2 = u32::from(u16::MAX);
+        set.insert([-31, 1, 0]);
+        set.insert([-62, 2, 0]);
+        assert_eq!(set.buckets[0].2, u32::from(u16::MAX) + 2);
+        assert_eq!(set.pop_first(), [0, 0, 0]);
     }
 }
