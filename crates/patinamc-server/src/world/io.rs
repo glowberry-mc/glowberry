@@ -22,10 +22,11 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use patinamc_anvil::{
@@ -33,7 +34,7 @@ use patinamc_anvil::{
     WorldClocks,
 };
 use patinamc_light::Height;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 use crate::entity::mob::MobRegistry;
 
@@ -57,6 +58,8 @@ pub enum Request {
         pos: ChunkPos,
         chunk: Box<Chunk>,
         time: i64,
+        /// Held if the chunk is a copy of one still loaded.
+        copy: Option<Reserved>,
     },
     SaveEntities(ChunkPos, Box<EntityWrite>),
     File(LevelFile),
@@ -73,6 +76,10 @@ pub enum Request {
     Generated(Done),
     /// A corridor reaches into an already finished or unborrowed chunk.
     FindCaveSpider(Vec<[i32; 3]>, Option<[i32; 3]>, Sender<bool>),
+    /// Writes every chunk waiting in the queue, then answers. Everything
+    /// sent before this has reached the disk by then: the other files are
+    /// written as they arrive, and every write is synced as it is made.
+    Flush(Sender<()>),
     /// Save any replies still in the inbox, then flush the queued writes.
     Shutdown {
         inbox: Receiver<Loaded>,
@@ -108,6 +115,135 @@ impl LevelFile {
     }
 }
 
+/// How much heap the copies of loaded chunks may hold while they wait to be
+/// written before the IO thread puts them ahead of everything else, and a
+/// `save-all flush` waits for it. A save that keeps to its pace stays far
+/// below it (see `chunks.rs`), and the busiest world measured peaked at
+/// 4.4 MiB (see docs/memory.md). An autosave or a plain `save-all` that
+/// passes it carries on: the game thread never waits for the disk for them.
+#[cfg(not(test))]
+pub const COPY_BYTES: usize = 8 << 20;
+/// Small enough for a few dozen flat chunks to pass it.
+#[cfg(test)]
+pub const COPY_BYTES: usize = 256 << 10;
+
+/// The copies of loaded chunks the game thread has made for saving and the
+/// IO thread has yet to write, in the request channel or in the write queue.
+#[derive(Clone, Default)]
+pub struct Copies(Arc<Waiting>);
+
+#[derive(Default)]
+struct Waiting {
+    copies: AtomicUsize,
+    bytes: AtomicUsize,
+}
+
+impl Copies {
+    pub fn waiting(&self) -> usize {
+        self.0.copies.load(Ordering::Relaxed)
+    }
+
+    /// The heap the waiting copies hold, as [`Chunk::heap_bytes`] counts it.
+    pub fn bytes(&self) -> usize {
+        self.0.bytes.load(Ordering::Relaxed)
+    }
+
+    fn is_over_limit(&self) -> bool {
+        self.bytes() >= COPY_BYTES
+    }
+
+    fn reserve(&self, bytes: usize) -> Reserved {
+        self.0.copies.fetch_add(1, Ordering::Relaxed);
+        self.0.bytes.fetch_add(bytes, Ordering::Relaxed);
+        Reserved {
+            copies: self.clone(),
+            bytes,
+        }
+    }
+}
+
+/// One copy's place in [`Copies`], given up when the copy has been written,
+/// replaced by a newer save of its chunk or dropped unwritten.
+pub struct Reserved {
+    copies: Copies,
+    bytes: usize,
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        self.copies.0.copies.fetch_sub(1, Ordering::Relaxed);
+        self.copies.0.bytes.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
+}
+
+/// Where the game thread hands over chunks to write.
+pub struct Saves {
+    requests: Sender<Request>,
+    copies: Copies,
+}
+
+impl Saves {
+    /// Copies of loaded chunks still to be written.
+    pub fn copies(&self) -> usize {
+        self.copies.waiting()
+    }
+
+    /// The heap those copies hold.
+    pub fn copy_bytes(&self) -> usize {
+        self.copies.bytes()
+    }
+
+    /// Saves a chunk that has left the world.
+    pub fn send(&self, pos: ChunkPos, chunk: Box<Chunk>, time: i64) {
+        self.request(Request::Save {
+            pos,
+            chunk,
+            time,
+            copy: None,
+        });
+    }
+
+    /// Saves a copy of a loaded chunk. This never waits for the IO thread,
+    /// however many copies it has yet to write: a chunk that changes during
+    /// a save has to be copied before it does, and a tick can't stand still
+    /// for the disk.
+    pub fn send_copy(&self, pos: ChunkPos, chunk: &Chunk, time: i64) {
+        let copy = self.copies.reserve(chunk.heap_bytes());
+        let mut chunk = Box::new(chunk.clone());
+        // The original may be part-way through a light drain. Its copy can
+        // be read back from the write queue, and has to look settled.
+        chunk.light.leave_drain();
+        self.request(Request::Save {
+            pos,
+            chunk,
+            time,
+            copy: Some(copy),
+        });
+    }
+
+    /// Waits until the copies are under [`COPY_BYTES`], for a save that
+    /// holds the game until it is on disk anyway: copying a whole world for
+    /// it at once would hold a second one in memory.
+    pub fn wait_for_room(&self) {
+        let start = Instant::now();
+        let mut warned = false;
+        // A stopped IO thread drops its requests, which frees their places.
+        while self.copies.is_over_limit() {
+            std::thread::sleep(Duration::from_micros(200));
+            if !warned && start.elapsed() >= Duration::from_secs(1) {
+                warned = true;
+                warn!("the game is waiting for the chunk IO thread to write a save's copies");
+            }
+        }
+    }
+
+    fn request(&self, request: Request) {
+        if self.requests.send(request).is_err() {
+            error!("the chunk IO thread has stopped; a chunk wasn't saved");
+        }
+    }
+}
+
 pub enum Loaded {
     Chunk {
         pos: ChunkPos,
@@ -135,6 +271,7 @@ pub struct PlayerRead {
 pub struct Io {
     requests: Sender<Request>,
     loaded: Receiver<Loaded>,
+    copies: Copies,
     thread: JoinHandle<()>,
 }
 
@@ -151,6 +288,8 @@ impl Io {
         let (requests, requests_rx) = channel();
         let (loaded_tx, loaded) = channel();
         let done = requests.clone();
+        let copies = Copies::default();
+        let waiting = copies.clone();
         let thread = std::thread::Builder::new()
             .name("chunk-io".into())
             .spawn(move || {
@@ -174,6 +313,7 @@ impl Io {
                     placed_rooms: HashMap::new(),
                     cave_spawners: HashMap::new(),
                     order: VecDeque::new(),
+                    copies: waiting,
                     written: 0,
                     loaded: loaded_tx,
                 };
@@ -183,6 +323,7 @@ impl Io {
         Self {
             requests,
             loaded,
+            copies,
             thread,
         }
     }
@@ -190,6 +331,18 @@ impl Io {
     /// A second handle on the request queue, for the level's files.
     pub fn requests(&self) -> Sender<Request> {
         self.requests.clone()
+    }
+
+    /// Copies of loaded chunks the IO thread has yet to write.
+    #[cfg(test)]
+    pub fn copies(&self) -> usize {
+        self.copies.waiting()
+    }
+
+    /// The heap those copies hold.
+    #[cfg(test)]
+    pub fn copy_bytes(&self) -> usize {
+        self.copies.bytes()
     }
 
     /// Holds the IO thread up, once it has handled every request sent so
@@ -206,6 +359,14 @@ impl Io {
         resume
     }
 
+    /// The way in for chunks to write.
+    pub fn saves(&self) -> Saves {
+        Saves {
+            requests: self.requests.clone(),
+            copies: self.copies.clone(),
+        }
+    }
+
     pub fn send(&self, request: Request) {
         debug_assert!(!matches!(
             request,
@@ -214,6 +375,14 @@ impl Io {
         if self.requests.send(request).is_err() {
             error!("the chunk IO thread has stopped; a request was lost");
         }
+    }
+
+    /// Asks the IO thread to write everything it has been sent so far. The
+    /// returned channel hears from it, or closes, once that is on disk.
+    pub fn flush(&self) -> Receiver<()> {
+        let (done, flushed) = channel();
+        self.send(Request::Flush(done));
+        flushed
     }
 
     /// Chunks that finished loading since the last call.
@@ -239,8 +408,9 @@ enum Generation {
     Staged(Box<Pipeline>),
 }
 
-/// A chunk waiting to be written, and its stage if it isn't finished.
-type Pending = (Box<Chunk>, i64, Option<Stage>);
+/// A chunk waiting to be written, its stage if it isn't finished, and its
+/// place among the copies if it is one.
+type Pending = (Box<Chunk>, i64, Option<Stage>, Option<Reserved>);
 
 struct Worker {
     world: PathBuf,
@@ -254,9 +424,11 @@ struct Worker {
     placed_rooms: HashMap<ChunkPos, Vec<ChunkPos>>,
     /// Spawners whose chunks are still waiting to be written.
     cave_spawners: HashMap<ChunkPos, Vec<[i32; 3]>>,
-    /// Pending writes, oldest first.
+    /// Pending writes, the next one first.
     order: VecDeque<ChunkPos>,
-    /// `order`'s length, for the game thread to pace its autosave by.
+    /// The copies of loaded chunks the game thread is waiting to see
+    /// written, here and in the request channel.
+    copies: Copies,
     /// Chunks written since the heap was last trimmed.
     written: usize,
     loaded: Sender<Loaded>,
@@ -265,7 +437,10 @@ struct Worker {
 impl Worker {
     fn run(mut self, requests: Receiver<Request>) {
         loop {
-            let request = if !self.order.is_empty() {
+            let request = if self.copies_come_first() {
+                self.write_next();
+                continue;
+            } else if !self.order.is_empty() {
                 match requests.try_recv() {
                     Ok(request) => request,
                     Err(TryRecvError::Empty) => {
@@ -315,7 +490,8 @@ impl Worker {
                     } = loaded
                         && chunk.needs_saving()
                     {
-                        self.queue_write(pos, chunk, time, promote.then_some(Stage::Decorated));
+                        let stage = promote.then_some(Stage::Decorated);
+                        self.queue_write(pos, chunk, time, stage, None);
                     }
                 }
                 break;
@@ -337,6 +513,21 @@ impl Worker {
         matches!(&self.generation, Generation::Staged(pipeline) if pipeline.is_busy())
     }
 
+    /// Whether the copies are over their limit with one next in line to be
+    /// written. That write goes ahead of the requests: the copies are
+    /// memory the world wouldn't otherwise hold, a `save-all flush` keeps
+    /// the game thread still until there is room for more, and while
+    /// chunks generate their results keep the request channel busy for
+    /// seconds on end.
+    fn copies_come_first(&self) -> bool {
+        self.copies.is_over_limit()
+            && self
+                .order
+                .front()
+                .and_then(|pos| self.pending.get(pos))
+                .is_some_and(|(.., copy)| copy.is_some())
+    }
+
     fn handle(&mut self, request: Request) {
         match request {
             Request::Load(pos) => {
@@ -352,7 +543,12 @@ impl Worker {
                     });
                 }
             }
-            Request::Save { pos, chunk, time } => self.queue_write(pos, chunk, time, None),
+            Request::Save {
+                pos,
+                chunk,
+                time,
+                copy,
+            } => self.queue_write(pos, chunk, time, None, copy),
             Request::SaveEntities(pos, write) => self.entities.save(pos, *write),
             Request::File(file) => file.write(&self.world),
             Request::LoadPlayer { conn, uuid } => {
@@ -367,6 +563,13 @@ impl Worker {
             Request::Generated(done) => self.generated(done),
             Request::FindCaveSpider(spots, claim, reply) => {
                 self.find_cave_spider(spots, claim, reply)
+            }
+            Request::Flush(done) => {
+                while !self.order.is_empty() {
+                    self.write_next();
+                }
+                // The game thread may have stopped waiting.
+                let _ = done.send(());
             }
             Request::Shutdown { .. } => unreachable!("handled by run"),
             #[cfg(test)]
@@ -408,7 +611,7 @@ impl Worker {
             self.cave_spawners
                 .get(&pos)
                 .is_some_and(|spawners| spawners.contains(&at))
-                || if let Some((chunk, _, _)) = self.pending.get(&pos) {
+                || if let Some((chunk, ..)) = self.pending.get(&pos) {
                     storage::cave_spider_spawner(chunk, at)
                 } else {
                     chunks
@@ -425,9 +628,29 @@ impl Worker {
         let _ = reply.send(found);
     }
 
-    fn queue_write(&mut self, pos: ChunkPos, chunk: Box<Chunk>, time: i64, stage: Option<Stage>) {
-        if self.pending.insert(pos, (chunk, time, stage)).is_none() {
-            self.order.push_back(pos);
+    /// Queues a chunk to write. A chunk already waiting at `pos` is older
+    /// and gives way, keeping its turn. A copy goes ahead of the chunks that
+    /// have left the world: it is extra memory until it is written, and the
+    /// game thread may be waiting for it.
+    fn queue_write(
+        &mut self,
+        pos: ChunkPos,
+        chunk: Box<Chunk>,
+        time: i64,
+        stage: Option<Stage>,
+        copy: Option<Reserved>,
+    ) {
+        let is_copy = copy.is_some();
+        if self
+            .pending
+            .insert(pos, (chunk, time, stage, copy))
+            .is_none()
+        {
+            if is_copy {
+                self.order.push_front(pos);
+            } else {
+                self.order.push_back(pos);
+            }
         }
     }
 
@@ -456,7 +679,7 @@ impl Worker {
             let _ = self.loaded.send(loaded);
         }
         for (pos, chunk, stage) in partials {
-            self.queue_write(pos, chunk, 0, Some(stage));
+            self.queue_write(pos, chunk, 0, Some(stage), None);
         }
     }
 
@@ -482,7 +705,7 @@ impl Worker {
         };
         let partial = pipeline.sweep();
         for (pos, chunk, stage) in partial {
-            self.queue_write(pos, chunk, 0, Some(stage));
+            self.queue_write(pos, chunk, 0, Some(stage), None);
         }
     }
 
@@ -548,7 +771,8 @@ impl Worker {
         let Some(pos) = self.order.pop_front() else {
             return;
         };
-        let (chunk, time, stage) = self
+        // A copy keeps its place until it is on disk.
+        let (chunk, time, stage, _copy) = self
             .pending
             .remove(&pos)
             .expect("queued writes are pending");
@@ -658,7 +882,7 @@ fn read(
     pos: ChunkPos,
     height: Height,
 ) -> Result<Option<Box<Chunk>>, ()> {
-    if let Some((chunk, time, stage)) = pending.get(&pos) {
+    if let Some((chunk, time, stage, _)) = pending.get(&pos) {
         let mut chunk = chunk.clone();
         if let Some(ticks) = &mut chunk.ticks {
             ticks.freeze_at(*time);
@@ -785,18 +1009,18 @@ mod tests {
                 .unwrap()
         };
 
-        worker.queue_write(root, start_chunk.clone(), 0, Some(Stage::Terrain));
+        worker.queue_write(root, start_chunk.clone(), 0, Some(Stage::Terrain), None);
         worker.write_next();
-        worker.queue_write(portal, room_chunk.clone(), 0, Some(Stage::Terrain));
+        worker.queue_write(portal, room_chunk.clone(), 0, Some(Stage::Terrain), None);
         worker.write_next();
         assert!(!completed(&mut worker));
 
         worker.placed_rooms.insert(portal, vec![root]);
-        worker.queue_write(portal, room_chunk, 0, Some(Stage::Decorated));
+        worker.queue_write(portal, room_chunk, 0, Some(Stage::Decorated), None);
         worker.write_next();
         assert!(completed(&mut worker));
 
-        worker.queue_write(root, start_chunk, 0, Some(Stage::Terrain));
+        worker.queue_write(root, start_chunk, 0, Some(Stage::Terrain), None);
         worker.write_next();
         assert!(completed(&mut worker));
     }
@@ -826,6 +1050,7 @@ mod tests {
                 placed_rooms: HashMap::new(),
                 cave_spawners: HashMap::new(),
                 order: VecDeque::new(),
+                copies: Copies::default(),
                 written: 0,
                 loaded,
             };
@@ -865,6 +1090,35 @@ mod tests {
         worker.storage.close_all();
     }
 
+    /// Past their limit the copies are written before a request is looked
+    /// at: a flush is standing still for them.
+    #[test]
+    fn copies_over_their_limit_are_written_before_the_next_request() {
+        let world = TestWorld::new();
+        let (mut worker, _generated, _inbox) = world.worker();
+        let copies = worker.copies.clone();
+        let _held = copies.reserve(COPY_BYTES);
+        let copy = Some(copies.reserve(1));
+        worker.queue_write(ORIGIN, Box::new(Chunk::empty()), 0, None, copy);
+        assert_eq!(copies.waiting(), 2);
+
+        // A request is waiting too. It holds the thread up until the
+        // observer has counted the copies still to be written.
+        let (sender, requests) = channel();
+        let (paused, is_paused) = channel();
+        let (resume, resumed) = channel();
+        sender.send(Request::Pause(paused, resumed)).unwrap();
+        drop(sender);
+        let observer = std::thread::spawn(move || {
+            is_paused.recv().unwrap();
+            let waiting = copies.waiting();
+            drop(resume);
+            waiting
+        });
+        worker.run(requests);
+        assert_eq!(observer.join().unwrap(), 1);
+    }
+
     #[test]
     fn handed_off_chunk_stays_full_across_idle_before_saving() {
         let world = TestWorld::new();
@@ -892,6 +1146,7 @@ mod tests {
             pos: ORIGIN,
             chunk,
             time: 10,
+            copy: None,
         });
         flush(&mut worker);
         let saved = disk_chunk(&mut worker.storage, ORIGIN);
@@ -991,6 +1246,7 @@ mod tests {
             pos: ORIGIN,
             chunk,
             time: 10,
+            copy: None,
         });
         flush(&mut worker);
         let full = disk_chunk(&mut worker.storage, ORIGIN);
@@ -1039,7 +1295,7 @@ mod tests {
             .unwrap()
             .post_processing
             .push(marked);
-        worker.queue_write(ORIGIN, Box::new(chunk), 0, Some(Stage::Terrain));
+        worker.queue_write(ORIGIN, Box::new(chunk), 0, Some(Stage::Terrain), None);
 
         let load = |worker: &mut Worker| {
             let Stored::Partial(chunk, Stage::Terrain) = stored(
@@ -1072,7 +1328,7 @@ mod tests {
         let pos = ChunkPos { x: 2, z: -2 };
         assert!(matches!(
             worker.pending.get(&pos),
-            Some((_, _, Some(Stage::Terrain)))
+            Some((_, _, Some(Stage::Terrain), _))
         ));
         flush(&mut worker);
 

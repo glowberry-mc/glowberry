@@ -171,6 +171,9 @@ pub struct Chunk {
     pub(super) generation: Option<Box<GenerationData>>,
     /// Changed since it was last saved.
     pub(super) dirty: bool,
+    /// The save under way has yet to copy this chunk, which is still as the
+    /// save's tick left it (see `chunks.rs`).
+    pub(super) awaits_save: bool,
 }
 
 impl Chunk {
@@ -198,6 +201,7 @@ impl Chunk {
             retained: None,
             generation: None,
             dirty: false,
+            awaits_save: false,
         }
     }
 
@@ -209,6 +213,28 @@ impl Chunk {
     /// One above the highest block y of the chunk's dimension.
     pub fn max_y(&self) -> i32 {
         self.light.height().max_y()
+    }
+
+    /// Roughly the heap a boxed copy of this chunk takes: the chunk, its
+    /// sections, its light and its lists. What block entities and unmodelled
+    /// NBT keep on the heap themselves isn't counted, and is small beside
+    /// the rest.
+    pub fn heap_bytes(&self) -> usize {
+        let sections = self
+            .sections
+            .iter()
+            .map(|section| section.blocks.heap_bytes() + section.biomes.heap_bytes());
+        size_of::<Self>()
+            + size_of_val(&self.sections[..])
+            + sections.sum::<usize>()
+            + self.light.heap_bytes()
+            + size_of_val(&self.block_entities[..])
+            + self.ticks.as_ref().map_or(0, |ticks| ticks.heap_bytes())
+    }
+
+    /// Whether blocks or light changed since the last save.
+    pub fn is_unsaved(&self) -> bool {
+        self.dirty || self.light.is_unsaved()
     }
 
     /// Whether blocks or light changed since the last save, clearing both.
@@ -402,6 +428,14 @@ impl Chunk {
     pub fn block_entity_mut(&mut self, pos: LocalPos) -> Option<&mut BlockEntity> {
         self.dirty = true;
         block_entity::find_mut(&mut self.block_entities, pos)
+    }
+
+    /// A spawner's NBT, to read.
+    pub(super) fn spawner_nbt(&self, pos: LocalPos) -> Option<&patinamc_nbt::Compound> {
+        match &self.block_entity(pos)?.data {
+            BlockEntityData::Unmodelled(nbt) if block_entity::is_spawner(nbt) => Some(nbt),
+            _ => None,
+        }
     }
 
     /// A spawner's NBT, for the timer that changes every tick it has a

@@ -120,6 +120,23 @@ impl ChunkLight {
         }
     }
 
+    /// Whether light changed since it was last saved.
+    pub fn is_unsaved(&self) -> bool {
+        self.unsaved
+    }
+
+    /// Takes a copy of a chunk out of the drain it was made during: out of
+    /// the work area, its layers as compact as a finished drain leaves
+    /// them and with no sections to report. A world that copies a chunk as
+    /// its light is about to change calls this on the copy, which may later
+    /// be read back as a chunk and mustn't look half-drained.
+    pub fn leave_drain(&mut self) {
+        if std::mem::take(&mut self.in_area) {
+            self.compact();
+        }
+        self.changed = [0; 2];
+    }
+
     /// Whether light changed since this was last cleared, so the chunk needs saving.
     pub fn take_unsaved(&mut self) -> bool {
         std::mem::take(&mut self.unsaved)

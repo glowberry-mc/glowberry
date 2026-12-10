@@ -462,7 +462,26 @@ Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. P
 
 Unloading happens at the end of the tick in which the last reason to stay loaded goes away: the chunk is serialised and handed to the IO task. A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
 
-**Saving churn.** Building each chunk's NBT to save it churns through small allocations, and a run of saves (an autosave, or a player leaving an area) leaves the allocator holding the pages. So the IO thread trims the heap two seconds after a run of 64 or more chunk writes ends; without that an autosave left 4 to 9 MiB resident.
+**Autosave.** The IO thread needs its own copy of a chunk to write, and the game thread makes it. Copying every changed chunk in one tick held a second copy of most of the world until the IO thread caught up: with 1,267 fresh chunks that took RSS from 78 MiB to 121 MiB, and the allocator never gave it back. So a save only marks the changed chunks at the end of a tick (a flag in the chunk and 8 B in a list), and each tick after it tops the IO thread's backlog up to eight copies, about 350 KB.
+
+A save still shows one tick. Every mutable access to a loaded chunk goes through `Chunks::get_mut` (`world/chunks.rs`), which copies a marked chunk before handing it out. Each chunk therefore reaches the disk as it stood when the save began, which is when the players, the entities and the level's files were taken, and a block that moves between two chunks during the save is saved in exactly one of them. A chunk that unloads before its turn hasn't changed since the save began, so it goes to the IO thread as the save's copy of it, with its pending ticks counted from the save's time. Vanilla has copied the chunk by then and writes nothing when an unchanged chunk unloads, which leaves the same file.
+
+
+
+| the save's minute | worst tick | RSS before | highest RSS |
+| --- | --- | --- | --- |
+| every chunk copied in one tick | 52 to 61 ms | 69 MiB | 105 MiB |
+| paced, waiting at 64 copies | 367 to 442 ms | 69 MiB | 72 MiB |
+| paced, never waiting | 11 to 14 ms | 69 MiB | 73 to 74 MiB |
+| no save | 11 ms | 69 MiB | 69 MiB |
+
+The 1 to 2 MiB over the waiting version is the early copies it made the game wait for.
+
+`save-all flush` is the one save that waits on purpose. It copies every marked chunk at once, waiting for the IO thread whenever the copies pass 8 MiB, and holds the game thread until each dimension's IO thread has written everything it was sent: chunks, entities, players and the level's files. Every write is synced as it is made, so the answer means the save is on disk. Vanilla's flush holds its server thread the same way.
+
+Vanilla copies each chunk on the server thread as well. Its autosave, every 6,000 ticks, copies every changed chunk in that one tick, so those copies show one tick too, and it writes the players and `level.dat` before the chunks reach the disk. Between autosaves it also saves up to 20 changed chunks a tick, each at most once in ten seconds, so the chunks on its disk come from many different ticks. Neither server commits a save as a whole. Killed part-way through one, each file is whole and is either the old one or the new one, and the level's files can be newer than some of the chunks.
+
+The IO thread syncs each chunk twice as it writes it, the chunk's sectors and then the region's header, so a header on disk never points at sectors that aren't. Vanilla does the same unless told otherwise: with `sync-chunk-writes` on, its default, it opens region files with `DSYNC`, so the write of the sectors and the write of the header each wait for the disk, on its IO thread. With it off, nothing is synced until a region file closes, the server stops or `save-all flush` forces every open region file. Its autosave waits for none of this. Syncing once for a batch of chunks would write a save faster, and was measured by leaving the syncs out altogether, which is the most a batch could gain: the busy save's copies peaked at 1.8 MiB instead of 4.4 MiB, its highest RSS was 71 MiB instead of 73 to 74 MiB, its last chunk was handed over after 6.6 s instead of 7.1 s and its worst tick was the same. That is too little to give up a chunk being safe the moment it is written, so the writes stay as they are.
 
 **Partial chunks.** A new chunk is only finished once its eight neighbours are decorated, so generation holds a ring of partial chunks around the finished ones (see `world/pipeline.rs`). A partial chunk is kept while some wanted chunk still needs it, and up to 64 more stay cached within two chunks of a player's view, nearest first, so a player walking on doesn't regenerate them. Moving a view cancels queued jobs it no longer needs. When a partial chunk leaves, if decoration advanced its stage or wrote into it, the pipeline saves it at vanilla's `terrain` or `features` status and reads it back when needed. Untouched terrain can be regenerated and unchanged copies of saved partials can be dropped. When the game takes a finished chunk, the pipeline keeps its position until the full save reaches disk. Features read the surface and ocean floor heightmaps as they were when terrain finished, so a partial chunk also keeps those two (592 B, boxed). They are saved as `WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG` with a partial chunk, as vanilla does, and dropped when it is finished.
 

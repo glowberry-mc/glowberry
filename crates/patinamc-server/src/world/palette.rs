@@ -237,6 +237,18 @@ impl Packed {
 }
 
 impl Blocks {
+    /// Heap bytes behind these blocks, for measurements.
+    pub fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Uniform(_) => 0,
+            Self::Packed(packed) => {
+                size_of::<Packed>()
+                    + size_of_val(&packed.palette[..])
+                    + size_of_val(&packed.words[..])
+            }
+        }
+    }
+
     pub fn get(&self, index: usize) -> BlockState {
         match self {
             Blocks::Uniform(state) => *state,
@@ -543,6 +555,14 @@ pub enum Biomes {
 }
 
 impl Biomes {
+    /// Heap bytes behind these biomes, for measurements.
+    pub fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Uniform(_) => 0,
+            Self::Mixed(cells) => size_of_val(&**cells),
+        }
+    }
+
     pub fn get(&self, index: usize) -> u16 {
         match self {
             Biomes::Uniform(id) => *id,

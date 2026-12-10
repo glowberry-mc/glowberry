@@ -116,7 +116,9 @@ impl Game {
     }
 
     fn tick_spawner(&mut self, pos: BlockPos) {
-        let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+        // Read only until a player is near: taking the NBT to change makes
+        // a save under way copy the chunk first.
+        let Some(nbt) = self.world.spawner_nbt(pos) else {
             return;
         };
         let settings = Settings::read(nbt);
@@ -133,6 +135,9 @@ impl Game {
         if !near {
             return;
         }
+        let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+            return;
+        };
         complete(nbt);
         let mut delay = settings.delay;
         if delay == -1 {

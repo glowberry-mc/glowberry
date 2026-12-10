@@ -212,6 +212,28 @@ impl Furnace {
         }
     }
 
+    /// What the input would smelt into, if the output slot has room for it.
+    fn smeltable(&self) -> Option<(&'static CookingRecipe, ItemStack)> {
+        let recipe = self.recipe?;
+        let output = &self.items[OUTPUT];
+        let result = ItemStack::new(recipe.result, i32::from(recipe.count), None);
+        let fits = output.is_empty()
+            || (same_kind(output, &result)
+                && output.count() + result.count() <= i32::from(result.max_stack_size()));
+        fits.then_some((recipe, result))
+    }
+
+    /// Whether a tick would leave the furnace exactly as it is: out, with
+    /// no progress to lose and nothing it could start on. The world only
+    /// looks at such a furnace (see `World::tick_furnaces`).
+    pub fn is_at_rest(&self) -> bool {
+        self.burn == 0
+            && self.progress == 0
+            && (self.items[FUEL].is_empty()
+                || self.items[INPUT].is_empty()
+                || self.smeltable().is_none())
+    }
+
     pub fn tick(&mut self) -> Tick {
         let mut change = Tick::default();
         let burning = self.burn > 0;
@@ -226,13 +248,8 @@ impl Furnace {
         } else if self.items[INPUT].is_empty() {
             change.changed |= self.progress != 0;
             self.progress = 0;
-        } else if let Some(recipe) = self.recipe {
-            let output = &self.items[OUTPUT];
-            let result = ItemStack::new(recipe.result, i32::from(recipe.count), None);
-            let fits = output.is_empty()
-                || (same_kind(output, &result)
-                    && output.count() + result.count() <= i32::from(result.max_stack_size()));
-            if fits {
+        } else if self.recipe.is_some() {
+            if let Some((recipe, result)) = self.smeltable() {
                 if self.burn == 0 {
                     let (time, speed) = self.kind.fuel(&self.items[FUEL]).unwrap_or((0, 1.0));
                     change.changed |= self.burn_total != time || self.speed != speed;

@@ -15,10 +15,7 @@ const LAYOUTS: &str = include_str!("../../../../tools/fluid-probe/layouts.txt");
 fn marked_water_flows_once_before_saving() {
     scratch_world("generation-fluid", |world| {
         let at = super::ChunkPos { x: 3, z: -112 };
-        let chunk = world
-            .chunks
-            .entry(at)
-            .or_insert_with(|| Box::new(super::Chunk::empty()));
+        let chunk = world.chunks.or_empty(at);
         chunk.freeze_worldgen_heightmaps();
         // The marked source in seed 4 feeds just the open block to its south.
         for (x, y, z, state) in [
@@ -68,10 +65,7 @@ fn generation_refreshes_marked_plants_and_snow() {
 
     scratch_world("generation-shapes", |world| {
         let at = super::ChunkPos { x: 32, z: -48 };
-        let chunk = world
-            .chunks
-            .entry(at)
-            .or_insert_with(|| Box::new(super::Chunk::empty()));
+        let chunk = world.chunks.or_empty(at);
         chunk.freeze_worldgen_heightmaps();
         let upper = block::TALL_GRASS
             .unwrap();
@@ -164,10 +158,7 @@ fn generation_drops_mushrooms_too_bright_once_lit() {
 fn generation_refreshes_seagrass_over_magma() {
     scratch_world("generation-seagrass", |world| {
         let at = super::ChunkPos { x: 8, z: 7 };
-        let chunk = world
-            .chunks
-            .entry(at)
-            .or_insert_with(|| Box::new(super::Chunk::empty()));
+        let chunk = world.chunks.or_empty(at);
         chunk.freeze_worldgen_heightmaps();
         // Seed 1 grows seagrass across the chunk edge before magma replaces the gravel.
         chunk.set_block(0, 31, 4, block::MAGMA_BLOCK);
@@ -201,10 +192,7 @@ fn generation_refreshes_seagrass_over_magma() {
 fn generated_water_falls_into_deep_lava() {
     scratch_world("generation-water-over-lava", |world| {
         let at = super::ChunkPos { x: 5, z: -8 };
-        let chunk = world
-            .chunks
-            .entry(at)
-            .or_insert_with(|| Box::new(super::Chunk::empty()));
+        let chunk = world.chunks.or_empty(at);
         chunk.freeze_worldgen_heightmaps();
         // Vanilla's direct fluid tick replaces a lava source but keeps level 7.
         for (x, lava) in [(11, block::LAVA), (14, block::LAVA.with(LEVEL, 7).unwrap())] {
@@ -245,10 +233,7 @@ fn generated_water_falls_into_deep_lava() {
 fn generated_water_spreads_sideways_into_deep_lava() {
     scratch_world("generation-water-beside-lava", |world| {
         let at = super::ChunkPos { x: 0, z: 0 };
-        let chunk = world
-            .chunks
-            .entry(at)
-            .or_insert_with(|| Box::new(super::Chunk::empty()));
+        let chunk = world.chunks.or_empty(at);
         chunk.freeze_worldgen_heightmaps();
         // A direct vanilla fluid tick lets water replace lava levels 0 to 4.
         for (z, lava) in [(4, block::LAVA), (8, block::LAVA.with(LEVEL, 5).unwrap())] {
@@ -295,10 +280,7 @@ fn generated_water_solidifies_lava_across_a_chunk_edge() {
         let west = super::ChunkPos { x: 0, z: 0 };
         let east = super::ChunkPos { x: 1, z: 0 };
         for (at, columns, mark) in [(west, 15..=15, 15), (east, 0..=1, 1)] {
-            let chunk = world
-                .chunks
-                .entry(at)
-                .or_insert_with(|| Box::new(super::Chunk::empty()));
+            let chunk = world.chunks.or_empty(at);
             chunk.freeze_worldgen_heightmaps();
             for x in columns {
                 chunk.set_block(x, -54, 8, block::WATER);
@@ -333,10 +315,7 @@ fn generated_water_solidifies_lava_across_a_chunk_edge() {
 fn generated_water_looks_past_dry_dripstone_for_a_drop() {
     scratch_world("generation-water-slope", |world| {
         let at = super::ChunkPos { x: 43, z: -45 };
-        let chunk = world
-            .chunks
-            .entry(at)
-            .or_insert_with(|| Box::new(super::Chunk::empty()));
+        let chunk = world.chunks.or_empty(at);
         chunk.freeze_worldgen_heightmaps();
         // At (699, 16, -706), north and east share a drop one turn away.
         for (x, y, z, state) in [
@@ -371,10 +350,7 @@ fn generated_water_looks_past_dry_dripstone_for_a_drop() {
 fn generation_refreshes_an_unpaired_dripstone_tip() {
     scratch_world("generation-dripstone-tip", |world| {
         let at = super::ChunkPos { x: -47, z: 35 };
-        let chunk = world
-            .chunks
-            .entry(at)
-            .or_insert_with(|| Box::new(super::Chunk::empty()));
+        let chunk = world.chunks.or_empty(at);
         chunk.freeze_worldgen_heightmaps();
         let merged =
             state("pointed_dripstone[thickness=tip_merge,vertical_direction=up,waterlogged=true]");

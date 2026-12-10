@@ -92,7 +92,7 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
         }
         thread::sleep(Duration::from_millis(10));
     }
-    let failed = world.failed.len();
+    let failed = world.chunks.failed();
     shutdown(world);
     if failed > 0 {
         return Err(format!("could not load {failed} chunks"));
@@ -172,7 +172,7 @@ fn generate_in_order(
             storage::Room::Mineshaft { at, .. } => terrain
                 .get(&room.chunk())
                 .map(Box::as_ref)
-                .or_else(|| world.chunks.get(&room.chunk()).map(Box::as_ref))
+                .or_else(|| world.chunks.get(&room.chunk()))
                 .is_some_and(|chunk| storage::cave_spider_spawner(chunk, at)),
         });
         if let Some(ticks) = &mut chunk.ticks {

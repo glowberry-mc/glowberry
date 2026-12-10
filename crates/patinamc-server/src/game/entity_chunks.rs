@@ -192,9 +192,9 @@ pub(super) mod tests {
     };
 
     use patinamc_anvil::{Compression, EntityChunk, RegionStorage, entities::overworld_folder};
-    use patinamc_data::{EntityTypeId, ItemId, WORLD_VERSION};
+    use patinamc_data::{EntityTypeId, ItemId, WORLD_VERSION, block};
     use patinamc_nbt::Tag;
-    use patinamc_protocol::item::ItemStack;
+    use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
     use uuid::Uuid;
 
     use super::*;
@@ -362,6 +362,73 @@ pub(super) mod tests {
         let mob = game.entities.mob(slot);
         assert_eq!(mob.type_id, EntityTypeId::from_name(TYPE).unwrap());
         assert_eq!((mob.uuid, mob.pos, mob.state), expected);
+        game.world.shutdown();
+    }
+
+    fn copy_folder(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_folder(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// `save-all flush` answers once its save is on disk. The world's
+    /// folder is copied while the server is still up, which is what a kill
+    /// at that moment would leave, and the copy holds every chunk, the
+    /// entities, the player and the level's files of that save.
+    #[test]
+    fn save_all_flush_answers_once_its_save_is_on_disk() {
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("patinamc-flush-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        // More chunks than a paced save hands over in a tick.
+        let positions: Vec<_> = (0..12).map(|x| ChunkPos { x, z: 0 }).collect();
+        for &pos in &positions {
+            load(&mut game, pos);
+        }
+        let (out, _packets) = tokio::sync::mpsc::unbounded_channel();
+        let uuid = Uuid::new_v4();
+        assert!(game.shared.admin.write().unwrap().op(uuid, "Saver".into()));
+        game.join(
+            super::super::Joining {
+                conn: 1,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid,
+                name: "Saver".into(),
+                properties: Vec::new(),
+                client: Default::default(),
+                out,
+            },
+            Ok(None),
+        );
+        let glass = |pos: ChunkPos| BlockPos::new(pos.x * 16 + 3, -50, 3);
+        for &pos in &positions {
+            game.world.set_block(glass(pos), block::GLASS);
+        }
+        super::super::commands::execute(&mut game, 0, "summon pig 0.5 -60 0.5 {NoAI:1b}");
+        game.world.set_day_time(4321);
+
+        super::super::commands::execute(&mut game, 0, "save-all flush");
+        let killed = TestWorld(dir.0.with_extension("killed"));
+        copy_folder(&dir.0, &killed.0);
+        game.shutdown_entities();
+        game.world.shutdown();
+
+        let mut game = open_game(&killed.0);
+        for &pos in &positions {
+            load(&mut game, pos);
+            assert_eq!(game.world.block(glass(pos)), block::GLASS, "{pos:?}");
+        }
+        assert_eq!(game.entities.mob_slots().count(), 1);
+        assert_eq!(game.world.day_time(), 4321);
+        let player = patinamc_anvil::PlayerData::read(&killed.0, uuid.as_u128());
+        assert!(player.unwrap().is_some(), "the player's file");
         game.world.shutdown();
     }
 

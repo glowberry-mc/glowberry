@@ -2046,6 +2046,9 @@ impl Game {
             self.finish_dimension_tick();
         }
         self.run_travels();
+        if self.autosave && self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
+            self.save();
+        }
         self.enter(Dimension::Overworld);
         self.close_idle_dimensions();
         if self.ticks.is_multiple_of(20 * 60) {
@@ -2166,7 +2169,7 @@ impl Game {
     }
 
     /// The end of a dimension's tick: chunk sending, keep-alives, unloading
-    /// and autosave.
+    /// and the next chunks of a save under way.
     fn finish_dimension_tick(&mut self) {
         if std::mem::take(&mut self.views_changed) {
             self.world
@@ -2203,10 +2206,48 @@ impl Game {
                     || travels.iter().any(|travel| travel.holds(dimension, pos))
             });
         }
-        if self.autosave && self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
-            self.save_players();
-            self.save_entities();
-            self.world.save_all();
+        self.world.continue_save();
+    }
+
+    /// Begins a save of the whole game as it stands: every open dimension's
+    /// players, entities and changed chunks, then the level's own files.
+    /// Called between ticks, or once a tick's dimensions have all run, so
+    /// what reaches the disk is one moment of the game. Players, entities
+    /// and the level's files are handed over now; the chunks follow a few
+    /// a tick, each as it stands now (see `world/chunks.rs`).
+    pub(crate) fn save(&mut self) {
+        let here = self.dimension();
+        for dimension in Dimension::ALL {
+            if self.is_open(dimension) {
+                self.enter(dimension);
+                self.save_players();
+                self.save_entities();
+                self.world.begin_save();
+            }
+        }
+        self.world.save_level_files();
+        self.enter(here);
+    }
+
+    /// As [`Self::save`], and waits until the save is on disk: every
+    /// chunk, entity and player of every open dimension and the level's
+    /// files. Vanilla's `save-all flush` promises the same, and also stops
+    /// its server thread until the writes are through. The autosave and a
+    /// plain `save-all` never wait like this.
+    pub(crate) fn save_and_flush(&mut self) {
+        self.save();
+        let here = self.dimension();
+        let mut flushed = Vec::new();
+        for dimension in Dimension::ALL {
+            if self.is_open(dimension) {
+                self.enter(dimension);
+                flushed.push(self.world.flush_save());
+            }
+        }
+        self.enter(here);
+        for flushed in flushed {
+            // A stopped IO thread has logged what it lost.
+            let _ = flushed.recv();
         }
     }
 

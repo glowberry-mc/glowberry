@@ -39,7 +39,25 @@ use crate::{
 /// light and has nothing stored for it.
 pub trait LightWorld {
     fn chunk(&self, x: i32, z: i32) -> Option<&Self::Chunk>;
+    /// A chunk whose light is about to change.
     fn chunk_mut(&mut self, x: i32, z: i32) -> Option<&mut Self::Chunk>;
+    /// A chunk to change, if the world has nothing to do before it does.
+    /// A world that copies a chunk before its first change answers `None`
+    /// for one it has yet to copy. The engine then reads that chunk with
+    /// [`Self::chunk`] and asks for it with [`Self::chunk_mut`] only once a
+    /// level in it has to change.
+    fn chunk_mut_ready(&mut self, x: i32, z: i32) -> Option<&mut Self::Chunk> {
+        self.chunk_mut(x, z)
+    }
+    /// A chunk's light, for the engine's own bookkeeping: its work area,
+    /// the blocks it last saw (which sections hold any, where each column
+    /// opens to the sky), which layers are stored or concrete and which
+    /// sections to report.
+    /// That decides how the light is held and written out, never what a
+    /// level is, so a world that copies a chunk before it changes can
+    /// leave the copy out here.
+    fn light_scratch(&mut self, x: i32, z: i32) -> Option<&mut ChunkLight> {
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +179,16 @@ impl Entry {
     }
 }
 
+/// What removing a level does to a voxel beside it.
+#[derive(Clone, Copy)]
+enum Removal {
+    /// It is lit independently, and spreads again over what was cleared.
+    Respread(u8),
+    /// It was lit through the removed level, and drops from `level` to the
+    /// `base` it has on its own.
+    Clear { index: usize, level: u8, base: u8 },
+}
+
 /// Queues and scratch space, reused so a steady state allocates nothing.
     height: Height,
     loads: Vec<[i32; 2]>,
@@ -236,8 +264,8 @@ impl Entry {
             self.add_area(world, x >> 4, z >> 4);
         }
         for &[x, z] in &self.area {
-            if let Some(chunk) = world.chunk_mut(x, z) {
-                chunk.light_mut().make_all_concrete();
+            if let Some(light) = world.light_scratch(x, z) {
+                light.make_all_concrete();
             }
         }
 
@@ -265,12 +293,11 @@ impl Entry {
     fn add_area<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32) {
         for dz in -1..=1 {
             for dx in -1..=1 {
-                if let Some(chunk) = world.chunk_mut(x + dx, z + dz) {
-                    let light = chunk.light_mut();
-                    if !light.in_area {
-                        light.in_area = true;
-                        self.area.push([x + dx, z + dz]);
-                    }
+                if let Some(light) = world.light_scratch(x + dx, z + dz)
+                    && !light.in_area
+                {
+                    light.in_area = true;
+                    self.area.push([x + dx, z + dz]);
                 }
             }
         }
@@ -496,12 +523,19 @@ impl Entry {
                 if light.is_lit() && other.is_lit() {
                     self.seed_saved_face([x, z], direction, light, other);
                 }
-                world.chunk_mut(x, z).unwrap().light_mut().settle_face(bit);
-                world
-                    .chunk_mut(nx, nz)
-                    .unwrap()
-                    .light_mut()
-                    .settle_face(opposite);
+                // Only a face that isn't settled yet changes its chunk.
+                let unsettled = [
+                    light.settled_faces() & bit == 0,
+                    other.settled_faces() & opposite == 0,
+                ];
+                for (settle, [x, z], bit) in [
+                    (unsettled[0], [x, z], bit),
+                    (unsettled[1], [nx, nz], opposite),
+                ] {
+                    if settle && let Some(chunk) = world.chunk_mut(x, z) {
+                        chunk.light_mut().settle_face(bit);
+                    }
+                }
             }
         }
     }
@@ -551,7 +585,7 @@ impl Entry {
         let height = self.height;
         let (cx, cz) = (x >> 4, z >> 4);
         let (lx, lz) = ((x & 15) as usize, (z & 15) as usize);
-        let Some(chunk) = world.chunk_mut(cx, cz) else {
+        let Some(chunk) = world.chunk(cx, cz) else {
             return;
         };
         if !chunk.light().is_lit() || !(height.min_y..height.max_y()).contains(&y) {
@@ -564,7 +598,9 @@ impl Entry {
         let empty = chunk.is_section_empty(section);
         let was_empty = chunk.light().non_empty >> index & 1 == 0;
         if empty != was_empty {
-            chunk.light_mut().non_empty ^= 1 << index;
+            if let Some(light) = world.light_scratch(cx, cz) {
+                light.non_empty ^= 1 << index;
+            }
             if empty {
                 let around = mask_range(index.saturating_sub(1), index + 2);
                 for dz in -1..=1 {
@@ -583,12 +619,16 @@ impl Entry {
         }
 
         // The column's open-sky top.
-        let Some(chunk) = world.chunk_mut(cx, cz) else {
+        let Some(chunk) = world.chunk(cx, cz) else {
             return;
         };
         let old_top = chunk.light().top(lx, lz);
         let new_top = column_top(chunk, height, lx, lz);
-        chunk.light_mut().set_top(lx, lz, new_top);
+        if new_top != old_top
+            && let Some(light) = world.light_scratch(cx, cz)
+        {
+            light.set_top(lx, lz, new_top);
+        }
         for y in old_top.min(new_top)..old_top.max(new_top) {
             let pos = [x, y, z];
             if new_top > old_top {
@@ -617,84 +657,206 @@ impl Entry {
     }
 
     /// Clears what may have been lit through removed levels.
+    ///
+    /// A chunk the world hands out ready to change is worked on in place.
+    /// One it would have to do something for first, such as copy it for a
+    /// save, is read, and only taken to change if a level in it drops: most
+    /// chunks a removal looks into stay as they are.
     fn remove<W: LightWorld>(&mut self, world: &mut W, channel: Channel) {
         while let Some(entry) = self.removals[channel as usize].pop() {
             let from = entry.pos();
-            let Some(chunk) = world.chunk_mut(entry.x >> 4, entry.z >> 4) else {
-                continue;
-            };
+            let (cx, cz) = (entry.x >> 4, entry.z >> 4);
             // Neighbours in the same chunk share its borrow; the rest look theirs up.
             let mut across = [None; 6];
-            for (i, direction) in Direction::ALL.into_iter().enumerate() {
-                let pos = direction.step(from);
-                if same_chunk(from, pos) {
-                    self.remove_at(chunk, channel, entry.level, pos);
-                } else {
-                    across[i] = Some(pos);
+            if let Some(chunk) = world.chunk_mut_ready(cx, cz) {
+                for (i, direction) in Direction::ALL.into_iter().enumerate() {
+                    let pos = direction.step(from);
+                    if !same_chunk(from, pos) {
+                        across[i] = Some(pos);
+                    } else if let Some(removal) = self.removal_at(chunk, channel, entry.level, pos)
+                    {
+                        self.remove_in(chunk, channel, pos, removal);
+                    }
                 }
+            } else if let Some(chunk) = world.chunk(cx, cz) {
+                let mut near = [None; 6];
+                for (i, direction) in Direction::ALL.into_iter().enumerate() {
+                    let pos = direction.step(from);
+                    if same_chunk(from, pos) {
+                        near[i] = self
+                            .removal_at(chunk, channel, entry.level, pos)
+                            .map(|removal| (pos, removal));
+                    } else {
+                        across[i] = Some(pos);
+                    }
+                }
+                for (pos, removal) in near.into_iter().flatten() {
+                    self.remove_through(world, channel, pos, removal);
+                }
+            } else {
+                continue;
             }
             for pos in across.into_iter().flatten() {
-                if let Some(chunk) = world.chunk_mut(pos[0] >> 4, pos[2] >> 4) {
-                    self.remove_at(chunk, channel, entry.level, pos);
+                let (x, z) = (pos[0] >> 4, pos[2] >> 4);
+                if let Some(chunk) = world.chunk_mut_ready(x, z) {
+                    if let Some(removal) = self.removal_at(chunk, channel, entry.level, pos) {
+                        self.remove_in(chunk, channel, pos, removal);
+                    }
+                } else if let Some(removal) = world
+                    .chunk(x, z)
+                    .and_then(|chunk| self.removal_at(chunk, channel, entry.level, pos))
+                {
+                    self.remove_through(world, channel, pos, removal);
                 }
             }
         }
     }
 
+    /// Carries out a removal in a chunk that is ready to change.
+    #[inline(always)]
         &mut self,
         chunk: &mut C,
         channel: Channel,
-        removed: u8,
         pos: [i32; 3],
+        removal: Removal,
     ) {
-        let Some(index) = self.height.light_index(pos[1]) else {
-            return;
-        };
-        let level = chunk.light().get(channel, index, local_at(pos));
-        if level == 0 {
-            return;
-        }
-        let base = base_in(chunk, self.height, channel, pos);
-        if level <= base || level >= removed {
-            // Lit independently: it spreads again over what was cleared.
-            self.spreads[channel as usize][usize::from(level)].push(Entry::new(pos, level));
-            return;
-        }
-        self.set_in(chunk, channel, pos, index, base);
-        self.removals[channel as usize].push(Entry::new(pos, level));
-        if base > 0 {
-            self.spreads[channel as usize][usize::from(base)].push(Entry::new(pos, base));
+        match removal {
+            Removal::Respread(level) => self.respread(channel, pos, level),
+            Removal::Clear { index, level, base } => {
+                self.clear(chunk, channel, pos, index, level, base);
+            }
         }
     }
 
-    /// Spreads light from the brightest queued voxels down.
+    /// Carries out a removal, taking the chunk to change only for a level
+    /// that drops.
+    fn remove_through<W: LightWorld>(
+        &mut self,
+        world: &mut W,
+        channel: Channel,
+        pos: [i32; 3],
+        removal: Removal,
+    ) {
+        match removal {
+            Removal::Respread(level) => self.respread(channel, pos, level),
+            Removal::Clear { index, level, base } => {
+                if let Some(chunk) = world.chunk_mut(pos[0] >> 4, pos[2] >> 4) {
+                    self.clear(chunk, channel, pos, index, level, base);
+                }
+            }
+        }
+    }
+
+    /// What removing a level of `removed` beside `pos` does to it.
+    #[inline(always)]
+        &self,
+        chunk: &C,
+        channel: Channel,
+        removed: u8,
+        pos: [i32; 3],
+    ) -> Option<Removal> {
+        let index = self.height.light_index(pos[1])?;
+        let level = chunk.light().get(channel, index, local_at(pos));
+        if level == 0 {
+            return None;
+        }
+        let base = base_in(chunk, self.height, channel, pos);
+        Some(if level <= base || level >= removed {
+            Removal::Respread(level)
+        } else {
+            Removal::Clear { index, level, base }
+        })
+    }
+
+    fn respread(&mut self, channel: Channel, pos: [i32; 3], level: u8) {
+        self.spreads[channel as usize][usize::from(level)].push(Entry::new(pos, level));
+    }
+
+    /// Drops a voxel to the level it has on its own and queues what it lit.
+        &mut self,
+        chunk: &mut C,
+        channel: Channel,
+        pos: [i32; 3],
+        index: usize,
+        level: u8,
+        base: u8,
+    ) {
+        self.set_in(chunk, channel, pos, index, base);
+        self.removals[channel as usize].push(Entry::new(pos, level));
+        if base > 0 {
+            self.respread(channel, pos, base);
+        }
+    }
+
+    /// Spreads light from the brightest queued voxels down. As in
+    /// [`Self::remove`], a chunk that isn't ready to change is read, and
+    /// only taken to change once a level in it is about to rise.
     fn spread<W: LightWorld>(&mut self, world: &mut W, channel: Channel) {
         for level in (2..16u8).rev() {
             while let Some(entry) = self.spreads[channel as usize][usize::from(level)].pop() {
                 let from = entry.pos();
-                let Some(chunk) = world.chunk_mut(entry.x >> 4, entry.z >> 4) else {
-                    continue;
-                };
-                // Superseded: removed since, or queued again brighter.
-                if level_in(chunk, self.height, channel, from) != Some(level) {
-                    continue;
-                }
-                let source = block_in(chunk, self.height, from);
+                let (cx, cz) = (entry.x >> 4, entry.z >> 4);
+                let source;
                 let mut across = [None; 6];
-                for (i, direction) in Direction::ALL.into_iter().enumerate() {
-                    if entry.directions & direction.bit() == 0 {
+                if let Some(chunk) = world.chunk_mut_ready(cx, cz) {
+                    // Superseded: removed since, or queued again brighter.
+                    if level_in(chunk, self.height, channel, from) != Some(level) {
                         continue;
                     }
-                    let pos = direction.step(from);
-                    if same_chunk(from, pos) {
-                        self.spread_to(chunk, channel, source, level, direction, pos);
-                    } else {
-                        across[i] = Some((direction, pos));
+                    source = block_in(chunk, self.height, from);
+                    for (i, direction) in Direction::ALL.into_iter().enumerate() {
+                        if entry.directions & direction.bit() == 0 {
+                            continue;
+                        }
+                        let pos = direction.step(from);
+                        if !same_chunk(from, pos) {
+                            across[i] = Some((direction, pos));
+                        } else if let Some((index, lit)) =
+                            self.lit_through(chunk, channel, source, level, direction, pos)
+                        {
+                            self.light_up(chunk, channel, direction, pos, index, lit);
+                        }
                     }
+                } else if let Some(chunk) = world.chunk(cx, cz) {
+                    if level_in(chunk, self.height, channel, from) != Some(level) {
+                        continue;
+                    }
+                    source = block_in(chunk, self.height, from);
+                    let mut near = [None; 6];
+                    for (i, direction) in Direction::ALL.into_iter().enumerate() {
+                        if entry.directions & direction.bit() == 0 {
+                            continue;
+                        }
+                        let pos = direction.step(from);
+                        if same_chunk(from, pos) {
+                            near[i] = self
+                                .lit_through(chunk, channel, source, level, direction, pos)
+                                .map(|(index, lit)| (direction, pos, index, lit));
+                        } else {
+                            across[i] = Some((direction, pos));
+                        }
+                    }
+                    for (direction, pos, index, lit) in near.into_iter().flatten() {
+                        if let Some(chunk) = world.chunk_mut(cx, cz) {
+                            self.light_up(chunk, channel, direction, pos, index, lit);
+                        }
+                    }
+                } else {
+                    continue;
                 }
                 for (direction, pos) in across.into_iter().flatten() {
-                    if let Some(chunk) = world.chunk_mut(pos[0] >> 4, pos[2] >> 4) {
-                        self.spread_to(chunk, channel, source, level, direction, pos);
+                    let (x, z) = (pos[0] >> 4, pos[2] >> 4);
+                    if let Some(chunk) = world.chunk_mut_ready(x, z) {
+                        if let Some((index, lit)) =
+                            self.lit_through(chunk, channel, source, level, direction, pos)
+                        {
+                            self.light_up(chunk, channel, direction, pos, index, lit);
+                        }
+                    } else if let Some((index, lit)) = world.chunk(x, z).and_then(|chunk| {
+                        self.lit_through(chunk, channel, source, level, direction, pos)
+                    }) && let Some(chunk) = world.chunk_mut(x, z)
+                    {
+                        self.light_up(chunk, channel, direction, pos, index, lit);
                     }
                 }
             }
@@ -704,31 +866,45 @@ impl Entry {
         self.spreads[channel as usize][1].clear();
     }
 
-        &mut self,
-        chunk: &mut C,
+    /// The level that light of `level`, leaving a block of `from` in
+    /// `direction`, gives the voxel at `pos`, with its light section, if
+    /// that is brighter than what the voxel has.
+    #[inline(always)]
+        &self,
+        chunk: &C,
         channel: Channel,
         from: BlockState,
         level: u8,
         direction: Direction,
         pos: [i32; 3],
-    ) {
-        let Some(index) = self.height.light_index(pos[1]) else {
-            return;
-        };
+    ) -> Option<(usize, u8)> {
+        let index = self.height.light_index(pos[1])?;
         let current = chunk.light().get(channel, index, local_at(pos));
         // Most neighbours are already as bright as this could make them.
         if current >= level - 1 {
-            return;
+            return None;
         }
         let state = block_in(chunk, self.height, pos);
         let lit = level.saturating_sub(state.data().light_block.max(1));
-            self.set_in(chunk, channel, pos, index, lit);
-            if lit >= 2 {
-                // The voxel behind this one has already settled at a brighter level.
-                let directions = Direction::ALL_BITS & !direction.opposite().bit();
-                self.spreads[channel as usize][usize::from(lit)]
-                    .push(Entry::towards(pos, lit, directions));
-            }
+            .then_some((index, lit))
+    }
+
+    /// Lights a voxel that light reached from the other side of `direction`.
+    #[inline(always)]
+        &mut self,
+        chunk: &mut C,
+        channel: Channel,
+        direction: Direction,
+        pos: [i32; 3],
+        index: usize,
+        lit: u8,
+    ) {
+        self.set_in(chunk, channel, pos, index, lit);
+        if lit >= 2 {
+            // The voxel behind this one has already settled at a brighter level.
+            let directions = Direction::ALL_BITS & !direction.opposite().bit();
+            self.spreads[channel as usize][usize::from(lit)]
+                .push(Entry::towards(pos, lit, directions));
         }
     }
 
@@ -737,16 +913,15 @@ impl Entry {
         let height = self.height;
         for &([x, z], candidates) in &self.trims {
             let required = required_sections(world, x, z, height);
-            if let Some(chunk) = world.chunk_mut(x, z) {
-                let light = chunk.light_mut();
+            if let Some(light) = world.light_scratch(x, z) {
                 light.stored &= !(candidates & !required);
             }
         }
         self.trims.clear();
 
         for &([x, z], channel, mask) in &self.reports {
-            if let Some(chunk) = world.chunk_mut(x, z) {
-                mark_changed(&mut self.changed, chunk.light_mut(), [x, z], channel, mask);
+            if let Some(light) = world.light_scratch(x, z) {
+                mark_changed(&mut self.changed, light, [x, z], channel, mask);
             }
         }
         self.reports.clear();
@@ -759,8 +934,7 @@ impl Entry {
         self.fresh.clear();
 
         for &[x, z] in &self.area {
-            if let Some(chunk) = world.chunk_mut(x, z) {
-                let light = chunk.light_mut();
+            if let Some(light) = world.light_scratch(x, z) {
                 light.in_area = false;
                 light.compact();
             }
@@ -772,10 +946,9 @@ impl Entry {
     /// stored layer holds data if it has any light.
     fn store_required<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32) {
         let required = required_sections(world, x, z, self.height);
-        let Some(chunk) = world.chunk_mut(x, z) else {
+        let Some(light) = world.light_scratch(x, z) else {
             return;
         };
-        let light = chunk.light_mut();
         let added = required & !light.stored;
         light.stored |= added;
         for index in bits(added) {
@@ -800,22 +973,17 @@ impl Entry {
             & self.height.light_mask();
         for dz in -2..=2 {
             for dx in -2..=2 {
-                if let Some(chunk) = world.chunk_mut(x + dx, z + dz) {
+                if let Some(light) = world.light_scratch(x + dx, z + dz) {
                     for channel in Channel::BOTH {
-                        mark_changed(
-                            &mut self.changed,
-                            chunk.light_mut(),
-                            [x + dx, z + dz],
-                            channel,
-                            mask,
-                        );
+                        mark_changed(&mut self.changed, light, [x + dx, z + dz], channel, mask);
                     }
                 }
             }
         }
     }
 
-    /// Sets a level and returns the old one.
+    /// Sets a level and returns the old one. The chunk is only taken to
+    /// change if the level does.
     fn set_level<W: LightWorld>(
         &mut self,
         world: &mut W,
@@ -826,11 +994,16 @@ impl Entry {
         let Some(index) = self.height.light_index(pos[1]) else {
             return 0;
         };
-        let Some(chunk) = world.chunk_mut(pos[0] >> 4, pos[2] >> 4) else {
+        let (x, z) = (pos[0] >> 4, pos[2] >> 4);
+        let Some(chunk) = world.chunk(x, z) else {
             return 0;
         };
         let old = chunk.light().get(channel, index, local_at(pos));
-        self.set_in(chunk, channel, pos, index, level);
+        if old != level
+            && let Some(chunk) = world.chunk_mut(x, z)
+        {
+            self.set_in(chunk, channel, pos, index, level);
+        }
         old
     }
 

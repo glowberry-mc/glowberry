@@ -9,7 +9,10 @@ use patinamc_protocol::packets::block::BlockPos;
 
 use crate::block_entity::LocalPos;
 
-use super::{World, chunk::ChunkPos};
+use super::{
+    World,
+    chunk::{Chunk, ChunkPos},
+};
 
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -59,19 +62,38 @@ pub struct ChunkTicks {
 }
 
 impl ChunkTicks {
-    fn insert(&mut self, kind: Kind, tick: Tick) -> bool {
-        let queue = &mut self.queues[kind as usize];
-        if queue
+    /// Heap bytes behind a boxed copy of these queues, for measurements.
+    pub fn heap_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self
+                .queues
+                .iter()
+                .map(|q| size_of_val(&q[..]))
+                .sum::<usize>()
+    }
+
+    /// Whether a tick for this block is waiting. Most queues are small
+    /// enough that scanning for duplicates saves a separate index.
+    fn is_queued(&self, kind: Kind, pos: LocalPos, id: u16) -> bool {
+        self.queues[kind as usize]
             .iter()
-            .any(|other| other.pos == tick.pos && other.id == tick.id)
-        {
+            .any(|other| other.pos == pos && other.id == id)
+    }
+
+    fn insert(&mut self, kind: Kind, tick: Tick) -> bool {
+        if self.is_queued(kind, tick.pos, tick.id) {
             return false;
         }
-        // Keep the earliest at the end for cheap removal. Most queues are
-        // small enough that scanning for duplicates saves a separate index.
+        self.push(kind, tick);
+        true
+    }
+
+    /// Queues a tick that [`Self::is_queued`] has ruled out as a duplicate.
+    fn push(&mut self, kind: Kind, tick: Tick) {
+        let queue = &mut self.queues[kind as usize];
+        // Keep the earliest at the end for cheap removal.
         let index = queue.partition_point(|other| other > &tick);
         queue.insert(index, tick);
-        true
     }
 
     pub fn generated(ticks: &mut Option<Box<Self>>, kind: Kind, pos: LocalPos, id: u16) {
@@ -373,6 +395,18 @@ impl World {
             return;
         };
         let at = ChunkPos::of_block(pos);
+        // A request for a tick that is already waiting changes nothing, and
+        // blocks make many of those. The chunk is only looked at for it:
+        // taking a chunk to change makes a save under way copy it first.
+        let queued = |chunk: &Chunk| {
+            chunk
+                .ticks
+                .as_ref()
+                .is_some_and(|ticks| ticks.is_queued(kind, local, id))
+        };
+        if self.chunks.get(&at).is_none_or(queued) {
+            return;
+        }
         let Some(chunk) = self.chunks.get_mut(&at) else {
             return;
         };
@@ -382,18 +416,19 @@ impl World {
                 ..ChunkTicks::default()
             })
         });
-        let tick = Tick {
-            pos: local,
-            id,
-            due: self.time.saturating_add(i64::from(delay)),
-            priority,
-            order: self.next_tick_order,
-        };
-        if ticks.insert(kind, tick) {
-            self.next_tick_order += 1;
-            self.ticking.insert(at);
-            chunk.dirty = true;
-        }
+        ticks.push(
+            kind,
+            Tick {
+                pos: local,
+                id,
+                due: self.time.saturating_add(i64::from(delay)),
+                priority,
+                order: self.next_tick_order,
+            },
+        );
+        self.next_tick_order += 1;
+        self.ticking.insert(at);
+        chunk.dirty = true;
     }
 
     /// Takes a phase's work before it runs, so ticks scheduled by those
@@ -454,7 +489,7 @@ mod tests {
     use patinamc_data::block;
 
     use super::*;
-    use crate::world::{chunk::Chunk, storage, tests::scratch_world};
+    use crate::world::{storage, tests::scratch_world};
 
     fn saved_tick(name: &str, pos: BlockPos, delay: i32, priority: i32) -> Tag {
         Compound::new()

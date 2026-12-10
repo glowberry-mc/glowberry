@@ -19,6 +19,7 @@
 //! gain structures later.
 
 pub mod chunk;
+mod chunks;
 mod dimension;
 pub(crate) mod entity_storage;
 pub mod flat;
@@ -58,6 +59,7 @@ use std::{
 
 use bytes::Bytes;
 use chunk::{Chunk, ChunkPos};
+use chunks::Chunks;
 use entity_storage::{EntityRead, EntityWrite};
 use flat::FlatGenerator;
 use generation::{Nether, Overworld, Terrain};
@@ -108,25 +110,31 @@ impl Hasher for ChunkHasher {
     }
 }
 
-/// Chunks are boxed: a chunk is 1,680 B inline, and a hash table keeps up
-/// to half its slots empty and holds two tables while it grows.
-
 // Share each light pass across nearby arrivals. Check the budget between
 // passes so the game thread never takes on the whole IO backlog at once.
 const LIGHT_BATCH_SIZE: usize = 4;
 const LIGHT_BUDGET: Duration = Duration::from_millis(12);
 
 /// The loaded chunks, as the light engine sees them.
+struct Loaded<'a>(&'a mut Chunks);
 
 impl LightWorld for Loaded<'_> {
     type Chunk = Chunk;
 
     fn chunk(&self, x: i32, z: i32) -> Option<&Chunk> {
-        self.0.get(&ChunkPos { x, z }).map(Box::as_ref)
+        self.0.get(&ChunkPos { x, z })
     }
 
     fn chunk_mut(&mut self, x: i32, z: i32) -> Option<&mut Chunk> {
-        self.0.get_mut(&ChunkPos { x, z }).map(Box::as_mut)
+        self.0.get_mut(&ChunkPos { x, z })
+    }
+
+    fn chunk_mut_ready(&mut self, x: i32, z: i32) -> Option<&mut Chunk> {
+        self.0.get_mut_ready(&ChunkPos { x, z })
+    }
+
+    fn light_scratch(&mut self, x: i32, z: i32) -> Option<&mut ChunkLight> {
+        self.0.light_scratch(&ChunkPos { x, z })
     }
 }
 
@@ -179,6 +187,7 @@ pub struct World {
     dimension: Dimension,
     height: Height,
     dir: PathBuf,
+    chunks: Chunks,
     furnace_tickers: Vec<BlockPos>,
     /// Loaded monster spawners, which count down while a player is near.
     spawner_tickers: Vec<BlockPos>,
@@ -200,9 +209,6 @@ pub struct World {
     /// Chunks that have come back from the IO thread, ever.
     arrived: u64,
     navigation_revision: u64,
-    /// On disk but unreadable. Shown as empty and never saved, so the stored
-    /// copy survives for repair.
-    failed: HashSet<ChunkPos>,
     io: Io,
     mobs: Arc<MobRegistry>,
     pub block_rules: Arc<crate::block::Rules>,
@@ -341,6 +347,7 @@ impl World {
             dimension,
             height: dimension.height(),
             dir: dir.to_owned(),
+            chunks: Chunks::new(io.saves()),
             furnace_tickers: Vec::new(),
             spawner_tickers: Vec::new(),
             moving_blocks: Vec::new(),
@@ -351,7 +358,6 @@ impl World {
             loading: HashSet::new(),
             arrived: 0,
             navigation_revision: 0,
-            failed: HashSet::new(),
             io,
             mobs,
             block_rules: Arc::new(crate::block::Rules::vanilla()),
@@ -384,10 +390,18 @@ impl World {
         };
         let staged = terrain.staged();
         info!(dimension = dimension.id(), "opening a dimension");
+        let io = Io::start(
+            self.dir.clone(),
+            dimension,
+            terrain,
+            state.worldgen_threads,
+            self.mobs.clone(),
+        );
         Self {
             dimension,
             height: dimension.height(),
             dir: self.dir.clone(),
+            chunks: Chunks::new(io.saves()),
             furnace_tickers: Vec::new(),
             spawner_tickers: Vec::new(),
             moving_blocks: Vec::new(),
@@ -398,14 +412,7 @@ impl World {
             loading: HashSet::new(),
             arrived: 0,
             navigation_revision: 0,
-            failed: HashSet::new(),
-            io: Io::start(
-                self.dir.clone(),
-                dimension,
-                terrain,
-                state.worldgen_threads,
-                self.mobs.clone(),
-            ),
+            io,
             mobs: self.mobs.clone(),
             block_rules: self.block_rules.clone(),
             overworld: None,
@@ -702,11 +709,10 @@ impl World {
                         pos
                     }
                     io::Loaded::Failed(pos) => {
-                        self.failed.insert(pos);
                         let empty = Chunk::empty_in(self.height);
                         // Shown empty, so no portal in it can be a way out.
                         self.portals.chunk_loaded(pos, &empty);
-                        self.chunks.insert(pos, Box::new(empty));
+                        self.chunks.insert_failed(pos, Box::new(empty));
                         pos
                     }
                     io::Loaded::Cancelled(pos) => {
@@ -905,7 +911,7 @@ impl World {
 
     /// A chunk that is already loaded, without asking for it to load.
     pub fn loaded(&self, pos: ChunkPos) -> Option<&Chunk> {
-        self.chunks.get(&pos).map(Box::as_ref)
+        self.chunks.get(&pos)
     }
 
     pub fn entity_reads(&mut self) -> Vec<(ChunkPos, Result<Box<EntityRead>, ()>)> {
@@ -921,7 +927,7 @@ impl World {
     }
 
     pub fn has_entity_chunk(&self, pos: ChunkPos) -> bool {
-        self.chunks.contains_key(&pos) && !self.failed.contains(&pos)
+        self.chunks.contains_key(&pos) && !self.chunks.is_failed(&pos)
     }
 
     pub fn navigation_revision(&self) -> u64 {
@@ -1148,13 +1154,23 @@ impl World {
     /// The loaded monster spawners, dropping any that were broken or whose
     /// chunk has gone.
     pub fn spawner_positions(&mut self) -> Vec<BlockPos> {
-        let chunks = &mut self.chunks;
+        // Only looking: a chunk handed out to change is copied first if a
+        // save is waiting for it.
+        let chunks = &self.chunks;
         self.spawner_tickers.retain(|&pos| {
             LocalPos::from_block(pos)
-                .zip(chunks.get_mut(&ChunkPos::of_block(pos)))
-                .is_some_and(|(local, chunk)| chunk.spawner_nbt_mut(local).is_some())
+                .zip(chunks.get(&ChunkPos::of_block(pos)))
+                .is_some_and(|(local, chunk)| chunk.spawner_nbt(local).is_some())
         });
         self.spawner_tickers.clone()
+    }
+
+    /// A spawner's saved NBT, to read.
+    pub fn spawner_nbt(&self, pos: BlockPos) -> Option<&patinamc_nbt::Compound> {
+        let local = LocalPos::from_block(pos)?;
+        self.chunks
+            .get(&ChunkPos::of_block(pos))?
+            .spawner_nbt(local)
     }
 
     /// A spawner's saved NBT, which doesn't mark its chunk for saving.
@@ -1174,10 +1190,22 @@ impl World {
             let Some(local) = LocalPos::from_block(pos) else {
                 return false;
             };
-            let Some(chunk) = chunks.get_mut(&ChunkPos::of_block(pos)) else {
-                return false;
-            };
-            let Some(change) = chunk.tick_furnace(local) else {
+            let at = ChunkPos::of_block(pos);
+            // Most furnaces are out and a tick leaves them as they are.
+            // Those are only looked at: taking a chunk to change makes a
+            // save under way copy it first.
+            let furnace = chunks
+                .get(&at)
+                .and_then(|chunk| chunk.block_entity(local)?.as_furnace());
+            match furnace {
+                None => return false,
+                Some(furnace) if furnace.is_at_rest() => return true,
+                Some(_) => {}
+            }
+            let Some(change) = chunks
+                .get_mut(&at)
+                .and_then(|chunk| chunk.tick_furnace(local))
+            else {
                 return false;
             };
             if change.changed {
@@ -1201,12 +1229,13 @@ impl World {
         let mut updates = Vec::new();
         for [x, z] in self.light.changed_chunks() {
             let pos = ChunkPos { x, z };
-            let Some(chunk) = self.chunks.get_mut(&pos) else {
+            // Which sections are still to be sent isn't saved.
+            let Some(light) = self.chunks.light_scratch(&pos) else {
                 continue;
             };
-            let changed = chunk.light.take_changed();
+            let changed = light.take_changed();
             if changed != [0, 0] && wanted(pos) {
-                let light = chunk.light.packet_data(changed);
+                let light = light.packet_data(changed);
                 updates.push((
                     pos,
                     encode(&LightUpdate {
@@ -1233,7 +1262,7 @@ impl World {
             }
             return None;
         }
-        self.chunks.get(&pos).map(Box::as_ref)
+        self.chunks.get(&pos)
     }
 
     pub fn loaded_chunks(&self) -> usize {
@@ -1252,18 +1281,11 @@ impl World {
 
     /// Unloads every chunk `keep` says no one needs, saving those that changed.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
-        let unload: Vec<_> = self.chunks.keys().copied().filter(|&p| !keep(p)).collect();
+        let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for pos in unload {
             self.ticking.remove(&pos);
-            let mut chunk = self.chunks.remove(&pos).expect("listed above");
+            self.chunks.unload(pos, self.time);
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
-            if !self.failed.remove(&pos) && chunk.needs_saving() {
-                self.io.send(Request::Save {
-                    pos,
-                    chunk,
-                    time: self.time,
-                });
-            }
         }
         self.furnace_tickers
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
@@ -1273,30 +1295,52 @@ impl World {
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
     }
 
-    /// Saves every changed chunk and `level.dat`, as vanilla's autosave and
-    /// `save-all` do. The game thread only copies the chunks; building the
-    /// NBT and writing happen on the IO thread.
-    pub fn save_all(&mut self) {
-        let mut saved = 0;
-        for (&pos, chunk) in &mut self.chunks {
-            if chunk.needs_saving() && !self.failed.contains(&pos) {
-                self.io.send(Request::Save {
-                    pos,
-                    chunk: chunk.clone(),
-                    time: self.time,
-                });
-                saved += 1;
-            }
-        }
+    /// Begins a save of this dimension as it stands, as vanilla's autosave
+    /// and `save-all` do: every changed chunk will be written as it is now,
+    /// whatever happens to it next. Nothing is copied yet. That is
+    /// [`Self::continue_save`]'s work over the ticks that follow, since
+    /// copying every chunk at once would hold a second copy of the world
+    /// and stall the tick.
+    pub fn begin_save(&mut self) {
+        let chunks = self.chunks.begin_save(self.time);
         self.portals.save(&self.dir, self.dimension);
-        if self.state.is_some() {
-            self.save_level_files();
+        info!(dimension = self.dimension.id(), chunks, "saving the world");
+    }
+
+    /// Hands the IO thread the next few chunks of the save under way. The
+    /// game thread only copies them; building the NBT and writing happen on
+    /// the IO thread.
+    pub fn continue_save(&mut self) {
+        let progress = self.chunks.continue_save();
+        self.log_save(progress);
+    }
+
+    /// Hands the IO thread every chunk the save under way has left, then
+    /// asks it to write all it has been sent. The returned channel hears
+    /// from it, or closes, once the save is on disk: this dimension's
+    /// chunks and entities, and from the overworld the players and the
+    /// level's files too. Until then the game stands still, as vanilla's
+    /// does for `save-all flush`.
+    pub fn flush_save(&mut self) -> std::sync::mpsc::Receiver<()> {
+        let progress = self.chunks.finish_save();
+        self.log_save(progress);
+        self.io.flush()
+    }
+
+    /// Notes that the save under way has handed over its last chunk.
+    /// `early` counts the chunks copied before their turn because
+    /// something was about to change them, on top of the save's pace, and
+    /// `most_waiting_kib` is the most heap the copies held at once.
+    fn log_save(&self, progress: Option<chunks::Progress>) {
+        if let Some(progress) = progress {
+            info!(
+                dimension = self.dimension.id(),
+                chunks = progress.copied,
+                early = progress.early,
+                most_waiting_kib = progress.most_waiting / 1024,
+                "handed the save's chunks to the IO thread"
+            );
         }
-        info!(
-            dimension = self.dimension.id(),
-            chunks = saved,
-            "saving the world"
-        );
     }
 
     /// Saves `level.dat` and the files beside it as they stand now.
@@ -1324,18 +1368,7 @@ impl World {
 
     /// Saves everything and waits for it to reach the disk.
     pub fn shutdown(mut self) {
-        let failed = std::mem::take(&mut self.failed);
-        let mut saved = 0;
-        for (pos, mut chunk) in self.chunks.drain() {
-            if chunk.needs_saving() && !failed.contains(&pos) {
-                self.io.send(Request::Save {
-                    pos,
-                    chunk,
-                    time: self.time,
-                });
-                saved += 1;
-            }
-        }
+        let saved = self.chunks.unload_all(self.time);
         self.portals.save(&self.dir, self.dimension);
         // The dimension holding the level's state stops last, and saves it.
         // The files join the queue behind any an autosave or a command
@@ -1349,9 +1382,10 @@ impl World {
             "saving the world before stopping"
         );
         self.io.finish(self.time);
-        if !failed.is_empty() {
+        let failed = self.chunks.failed();
+        if failed > 0 {
             error!(
-                chunks = failed.len(),
+                chunks = failed,
                 "some chunks failed to load this session and were left as they were on disk"
             );
         }
@@ -1681,7 +1715,7 @@ mod tests {
     }
 
     /// Ticks until every chunk in `positions` has arrived.
-    fn load_all(world: &mut World, positions: &[ChunkPos]) {
+    pub(super) fn load_all(world: &mut World, positions: &[ChunkPos]) {
         let start = std::time::Instant::now();
         while positions.iter().any(|&p| world.chunk(p).is_none()) {
             assert!(start.elapsed().as_secs() < 600, "chunks never arrived");

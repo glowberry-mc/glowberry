@@ -89,7 +89,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
         literal("save-all")
             .requires(4)
             .executes(save_all)
-            .then(literal("flush").executes(save_all)),
+            .then(literal("flush").executes(save_all_flush)),
     );
     commands.register(literal("save-on").requires(4).executes(save_on));
     commands.register(literal("save-off").requires(4).executes(save_off));
@@ -644,9 +644,19 @@ fn save_all(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), Comma
         &game.players[source],
         Text::translate("commands.save.saving", []),
     );
-    game.save_players();
-    game.save_entities();
-    game.world.save_all();
+    game.save();
+    feedback(game, source, Text::translate("commands.save.success", []));
+    Ok(())
+}
+
+/// `save-all flush` answers once the save is on disk, where a plain
+/// `save-all` answers as soon as the save has begun.
+fn save_all_flush(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandError> {
+    system(
+        &game.players[source],
+        Text::translate("commands.save.saving", []),
+    );
+    game.save_and_flush();
     feedback(game, source, Text::translate("commands.save.success", []));
     Ok(())
 }
