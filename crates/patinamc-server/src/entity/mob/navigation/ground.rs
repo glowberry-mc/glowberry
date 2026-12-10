@@ -1,4 +1,6 @@
-use patinamc_data::{Aabb, BlockState, block, property, tag};
+use std::sync::LazyLock;
+
+use patinamc_data::{Aabb, BLOCK_STATE_COUNT, BlockState, block, property, tag};
 
 use super::*;
 use crate::{
@@ -212,12 +214,42 @@ impl View<'_> {
     }
 }
 
-fn tagged(state: BlockState, name: &str) -> bool {
-    tag("minecraft:block", name)
-        .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok())
+/// Every block state's surface, worked out on first use. A search reads
+/// thousands of blocks, and a state's surface takes its tags, found by name.
+static SURFACES: LazyLock<Box<[Surface]>> = LazyLock::new(|| {
+    let tags = [
+        "minecraft:speleothems",
+        "minecraft:trapdoors",
+        "minecraft:doors",
+        "minecraft:rails",
+        "minecraft:fences",
+        "minecraft:walls",
+        "minecraft:fence_gates",
+    ]
+    .map(|name| (name, tag("minecraft:block", name).unwrap_or_default()));
+    per_state(BLOCK_STATE_COUNT, |state| work_out(state, &tags))
+});
+
+/// One entry per state id below `count`. The count is a `u32` because the
+/// registry may fill all 65,536 ids a `BlockState` holds, and that count
+/// doesn't fit a `u16` itself.
+fn per_state<T>(count: u32, f: impl FnMut(BlockState) -> T) -> Box<[T]> {
+    (0..count)
+        .map(|id| BlockState(u16::try_from(id).expect("block state ids fit a u16")))
+        .map(f)
+        .collect()
 }
 
 fn classify(state: BlockState) -> Surface {
+    SURFACES[usize::from(state.0)]
+}
+
+fn work_out(state: BlockState, tags: &[(&str, &[u32])]) -> Surface {
+    let tagged = |state: BlockState, name: &str| {
+        tags.iter()
+            .find(|(tag, _)| *tag == name)
+            .is_some_and(|(_, ids)| ids.binary_search(&u32::from(state.block().0)).is_ok())
+    };
     let data = state.data();
     if data.is_air() {
         return Surface::Air;
@@ -649,6 +681,14 @@ impl Navigation for Ground {
 mod tests {
     use super::*;
     use crate::entity::physics::tests::Grid;
+
+    #[test]
+    fn surface_table_covers_a_full_state_registry() {
+        // docs/extensibility.md allows mods to fill every u16 id.
+        let table = per_state(1 << 16, |state| state.0);
+        assert_eq!(table.len(), 1 << 16);
+        assert_eq!(table.last(), Some(&u16::MAX));
+    }
 
     #[test]
     fn path_costs_match_vanilla_hazards_and_partial_blocks() {
