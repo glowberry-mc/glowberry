@@ -11,6 +11,7 @@ use super::{Game, Mob, Player, Pursuit, Slot, Target, distance_squared, melee_at
 use crate::{
     effects::{Effect, EffectId},
     entity::{
+        Entities,
         mob::{
             AttackGoal, block_at,
             hostile::{Despawn, Hostile, HostileState, Melee},
@@ -135,7 +136,7 @@ impl Game {
         if self.entities.mob(slot).ty.hooks.attack == Some(AttackGoal::Gaze) {
             return self.enderman_goal(slot, hostile);
         }
-        let mob = self.entities.mob_mut(slot);
+        let mob = self.entities.mob(slot);
         let update = mob.goal_update();
         let mut state = mob.goals.hostile();
         let range = mob.follow_range();
@@ -158,6 +159,19 @@ impl Game {
                     .position(|player| player.entity_id == mob.goal_target && valid(player))
             })
             .flatten();
+        let frostbite = mob.ty.hooks.attack == Some(AttackGoal::IceBalls);
+        let mut villager = if frostbite && mob.goal_target != 0 && target.is_none() {
+            self.entities
+                .by_id(mob.goal_target)
+                .filter(|&slot| Entities::is_mob(slot))
+                .filter(|&slot| {
+                    let villager = self.entities.mob(slot);
+                    targetable_villager(villager)
+                        && distance_squared(mob.pos, villager.pos) <= range * range
+                })
+        } else {
+            None
+        };
         if update {
             target = target.filter(|&index| {
                 let player = &self.players[index];
@@ -197,6 +211,9 @@ impl Game {
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, index)| index);
                 sight = target.map(|_| true);
+                if frostbite && target.is_none() && villager.is_none() {
+                    villager = nearest_villager(&self.entities, mob, range);
+                }
             }
             // A spider's bite sometimes gives up on its prey in the light.
             if shy
@@ -207,19 +224,42 @@ impl Game {
                 target = None;
             }
         }
-        let id = target.map_or(0, |index| self.players[index].entity_id);
+        let id = target
+            .map(|index| self.players[index].entity_id)
+            .or_else(|| villager.map(|slot| self.entities.mob(slot).id))
+            .unwrap_or(0);
+        let mob = self.entities.mob_mut(slot);
         if mob.goal_target != id {
             mob.goal_target = id;
             state.unseen = 0;
             state.melee_ticks = 0;
             state.attack_cooldown = 0;
             mob.reset_navigation();
-            if mob.ty.hooks.attack == Some(AttackGoal::IceBalls) {
+            if frostbite {
                 mob.state[4] &= !crate::entity::mob::vanilla::frostbite::THROWING;
             }
             if hostile.ranged.is_some() {
                 super::ranged::clear(mob);
             }
+        }
+        if frostbite {
+            mob.goals.set_hostile(state);
+            let victim = if let Some(index) = target {
+                Living::Player(index)
+            } else if let Some(slot) = villager {
+                Living::Mob(slot)
+            } else {
+                mob.set_aggressive(false);
+                return None;
+            };
+            let visible = sight.unwrap_or_else(|| {
+                let mob = self.entities.mob(slot);
+                match victim {
+                    Living::Player(index) => can_see(mob, &self.players[index]),
+                    Living::Mob(slot) => sees(mob, mob_eyes(self.entities.mob(slot)), &self.world),
+                }
+            });
+            return Some(self.frostbite_attack(slot, victim, visible));
         }
         if let Some(pursue) = mob.ty.hooks.hostile_pursuit {
             let distance =
@@ -285,11 +325,6 @@ impl Game {
             });
         }
         let player = &self.players[index];
-        if mob.ty.hooks.attack == Some(AttackGoal::IceBalls) {
-            let visible = sight.unwrap_or_else(|| can_see(mob, player));
-            mob.goals.set_hostile(state);
-            return Some(self.frostbite_attack(slot, index, visible));
-        }
         let target = Target {
             feet: player.position,
             eyes: Some(player.actor().eye_position()[1]),
@@ -306,41 +341,27 @@ impl Game {
             mob.goals.set_hostile(state);
             return Some(target);
         };
-        Some(self.melee_goal(slot, index, melee, state, sight))
+        Some(self.melee_goal(slot, Living::Player(index), melee, state, sight))
     }
 
-    /// Chases the player at `index` and hits them when in reach, as vanilla's
-    /// melee attack goal does each tick. `sight` is the line of sight if this
-    /// tick already worked it out.
+    /// Chases a living target and hits it when in reach. Reuse the line of
+    /// sight if the target check already worked it out this tick.
     pub(super) fn melee_goal(
         &mut self,
         slot: Slot,
-        index: usize,
+        victim: Living,
         melee: &Melee,
         mut state: HostileState,
         sight: Option<bool>,
     ) -> Target {
+        let (target, eyes, bounds) = self.melee_target(victim);
         let mob = self.entities.mob_mut(slot);
-        let player = &self.players[index];
-        let target = Target {
-            feet: player.position,
-            eyes: Some(player.actor().eye_position()[1]),
-            pursuit: Some(Pursuit::Melee),
-        };
-        let can_see = |mob: &Mob| {
-            let [x, y, z] = mob.pos;
-            !Ray::between(
-                [x, y + mob.dimensions()[2], z],
-                player.actor().eye_position(),
-            )
-            .hits_collision(&self.world)
-        };
-        let in_reach = melee_reach(mob.bbox(), player.hitbox(), melee.reach);
+        let can_see = || sees(mob, eyes, &self.world);
+        let in_reach = melee_reach(mob.bbox(), bounds, melee.reach);
 
         state.melee_ticks = state.melee_ticks.saturating_add(1);
         state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
-        let attacks =
-            state.attack_cooldown == 0 && in_reach && sight.unwrap_or_else(|| can_see(mob));
+        let attacks = state.attack_cooldown == 0 && in_reach && sight.unwrap_or_else(can_see);
         if attacks {
             state.attack_cooldown = if super::nether::is_tusked(mob) && mob.age < 0 {
                 15
@@ -353,16 +374,45 @@ impl Game {
             state.melee_ticks >= melee.raise_arms_after
                 && state.attack_cooldown < melee.interval / 2,
         );
-        if attacks && super::nether::is_tusked(mob) {
-            self.hoglin_attack(slot, index, melee.damage);
-        } else if attacks {
-            self.strike_player(slot, index, melee.damage);
+        if attacks {
+            match victim {
+                Living::Player(index) if super::nether::is_tusked(mob) => {
+                    self.hoglin_attack(slot, index, melee.damage);
+                }
+                _ => self.strike_living(slot, victim, melee.damage),
+            }
         }
         target
     }
 
+    pub(super) fn melee_target(&self, victim: Living) -> (Target, [f64; 3], Aabb) {
+        let (feet, eyes, bounds) = match victim {
+            Living::Player(index) => {
+                let player = &self.players[index];
+                (
+                    player.position,
+                    player.actor().eye_position(),
+                    player.hitbox(),
+                )
+            }
+            Living::Mob(slot) => {
+                let mob = self.entities.mob(slot);
+                (mob.pos, mob_eyes(mob), mob.bbox())
+            }
+        };
+        (
+            Target {
+                feet,
+                eyes: Some(eyes[1]),
+                pursuit: Some(Pursuit::Melee),
+            },
+            eyes,
+            bounds,
+        )
+    }
+
     /// A mob's blow with whatever it holds, at `base` damage bare-handed.
-    pub(super) fn strike_player(&mut self, slot: Slot, index: usize, base: f32) {
+    pub(super) fn strike_living(&mut self, slot: Slot, victim: Living, base: f32) {
         let mob = self.entities.mob(slot);
         let weapon = mob.equipment("mainhand");
         let base = mob.attribute("minecraft:attack_damage", f64::from(base));
@@ -381,19 +431,58 @@ impl Game {
             .hooks
             .hit_effect
             .and_then(|effect| effect(difficulty));
-        let hurt = self.hurt_from(
-            index,
-            DamageKind::MobAttack,
-            mob_damage(damage, difficulty),
-            Some(source),
-        );
+        let hurt = match victim {
+            Living::Player(index) => self.hurt_from(
+                index,
+                DamageKind::MobAttack,
+                mob_damage(damage, difficulty),
+                Some(source),
+            ),
+            Living::Mob(slot) => {
+                self.damage_mob(slot, damage, "minecraft:mob_attack", Some(source), 0, false)
+            }
+        };
         if hurt
             && let Some((name, duration)) = hit_effect
             && let Some(id) = EffectId::named(name)
         {
-            self.add_effect(Living::Player(index), Effect::new(id, duration, 0, true));
+            self.add_effect(victim, Effect::new(id, duration, 0, true));
         }
     }
+}
+
+fn mob_eyes(mob: &Mob) -> [f64; 3] {
+    let [x, y, z] = mob.pos;
+    [x, y + mob.dimensions()[2], z]
+}
+
+fn sees(mob: &Mob, eyes: [f64; 3], world: &crate::world::World) -> bool {
+    !Ray::between(mob_eyes(mob), eyes).hits_collision(world)
+}
+
+fn nearest_villager(entities: &Entities, mob: &Mob, range: f64) -> Option<Slot> {
+    let area = Aabb {
+        min: mob.pos.map(|axis| axis - range),
+        max: mob.pos.map(|axis| axis + range),
+    };
+    let mut nearest = None;
+    let mut best = range * range;
+    entities.visit_sections(&area, |slot| {
+        if !Entities::is_mob(slot) {
+            return;
+        }
+        let villager = entities.mob(slot);
+        let distance = distance_squared(mob.pos, villager.pos);
+        if distance <= best && targetable_villager(villager) {
+            best = distance;
+            nearest = Some(slot);
+        }
+    });
+    nearest
+}
+
+fn targetable_villager(mob: &Mob) -> bool {
+    mob.villager().is_some() && mob.health > 0.0
 }
 
 /// How far away a mob can pick out `player`: less when they crouch, are

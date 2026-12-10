@@ -30,7 +30,7 @@ use crate::{
         },
         physics,
     },
-    game::ray::Ray,
+    game::{effects::Living, ray::Ray},
     world::{Dimension, World, chunk::ChunkPos},
 };
 
@@ -303,7 +303,7 @@ impl Game {
         }
         let melee = hostile.melee.as_ref()?;
         let state = self.entities.mob(slot).goals.hostile();
-        Some(self.melee_goal(slot, index, melee, state, None))
+        Some(self.melee_goal(slot, Living::Player(index), melee, state, None))
     }
 
     /// The leave and take block goals. Each rolls to start on a goal update;

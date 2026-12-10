@@ -1,7 +1,7 @@
-use slabmc_data::tags;
-use slabmc_protocol::{encode, packets::play};
+use slabmc_data::{EquipmentSlot, tags};
+use slabmc_protocol::{encode, item::ItemStack, packets::play};
 
-use super::{Game, Pursuit, Slot, Target, distance_squared};
+use super::{Game, Slot, Target, distance_squared};
 use crate::{
     block::BlockWorld,
     entity::{
@@ -12,22 +12,22 @@ use crate::{
         },
         physics, projectile,
     },
-    game::projectiles::Shot,
+    game::{effects::Living, projectiles::Shot},
+    inventory::equipment_slot,
     vitals::Difficulty,
 };
 
 impl Game {
-    pub(super) fn frostbite_attack(&mut self, slot: Slot, index: usize, visible: bool) -> Target {
-        let player = &self.players[index];
-        let feet = player.position;
-        let eyes = player.actor().eye_position()[1];
+    pub(super) fn frostbite_attack(&mut self, slot: Slot, victim: Living, visible: bool) -> Target {
+        let (target, _, bounds) = self.melee_target(victim);
+        let feet = target.feet;
         let mob = self.entities.mob(slot);
         let melee = mob.ty.hostile.as_ref().unwrap().melee.as_ref().unwrap();
         let weapon = mob.equipment("mainhand");
         let distance = distance_squared(mob.pos, feet);
         let was_throwing = mob.state[4] & frostbite::THROWING != 0;
         let switch_distance = if was_throwing { 9.0 } else { 25.0 };
-        let reachable = super::hostile::melee_reach(mob.bbox(), player.hitbox(), melee.reach);
+        let reachable = super::hostile::melee_reach(mob.bbox(), bounds, melee.reach);
         let throws = weapon.item().name() == crate::entity::fireball::ICE_NAME
             && distance <= 16.0 * 16.0
             && (distance >= switch_distance || !reachable && mob.partial_path_to(block_at(feet)));
@@ -39,7 +39,7 @@ impl Game {
             memory.melee_ticks = 0;
         }
         if !throws {
-            return self.melee_goal(slot, index, melee, memory, Some(visible));
+            return self.melee_goal(slot, victim, melee, memory, Some(visible));
         }
 
         let difficulty = self.world.difficulty();
@@ -69,7 +69,7 @@ impl Game {
         if release {
             let direction = [
                 feet[0] - position[0],
-                feet[1] + (player.hitbox().max[1] - feet[1]) / 3.0 - position[1]
+                feet[1] + (bounds.max[1] - feet[1]) / 3.0 - position[1]
                     + (feet[0] - position[0]).hypot(feet[2] - position[2]) * 0.12,
                 feet[2] - position[2],
             ];
@@ -99,11 +99,7 @@ impl Game {
                 self.entity_sound("minecraft:entity.frostbite.throw", origin, 1.0, pitch);
             }
         }
-        Target {
-            feet,
-            eyes: Some(eyes),
-            pursuit: Some(Pursuit::Melee),
-        }
+        target
     }
 
     pub(super) fn tick_ice_conversion(&mut self, slot: Slot, powder: bool) -> bool {
@@ -144,11 +140,8 @@ impl Game {
 
     pub(super) fn frostbite_pickup(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
-        let preferred = tags::item::FROSTBITE_PREFERRED_WEAPONS;
-        let held = mob.equipment("mainhand");
         if mob.health <= 0.0
             || mob.no_ai
-            || preferred.contains(held.item().0)
             || !frostbite::picks_up_loot(mob)
             || !self
                 .world
@@ -162,15 +155,44 @@ impl Game {
             bounds.min[axis] -= 1.0;
             bounds.max[axis] += 1.0;
         }
-        let Some(item) = self.entities.items_in(&bounds).into_iter().find(|&item| {
-            let item = self.entities.item(item);
-            item.pickup_delay == 0 && preferred.contains(item.stack.item().0)
-        }) else {
+        let Some((item, name, network_slot, held)) = self
+            .entities
+            .items_in(&bounds)
+            .into_iter()
+            .find_map(|slot| {
+                let item = self.entities.item(slot);
+                if item.removed || item.pickup_delay != 0 {
+                    return None;
+                }
+                let equipment = equipment_slot(&item.stack);
+                let (name, network_slot) = match equipment {
+                    None => ("mainhand", 0),
+                    Some(EquipmentSlot::Offhand) => ("offhand", 1),
+                    Some(EquipmentSlot::Feet) => ("feet", 2),
+                    Some(EquipmentSlot::Legs) => ("legs", 3),
+                    Some(EquipmentSlot::Chest) => ("chest", 4),
+                    Some(EquipmentSlot::Head) => ("head", 5),
+                    Some(EquipmentSlot::Body | EquipmentSlot::Saddle) => return None,
+                };
+                let held = mob.equipment(name);
+                better_equipment(equipment, &item.stack, &held).then_some((
+                    slot,
+                    name,
+                    network_slot,
+                    held,
+                ))
+            })
+        else {
             return;
         };
-        let stack = self.entities.item(item).stack.clone();
+        let ground = &self.entities.item(item).stack;
+        let stack = if network_slot == 0 {
+            ground.clone()
+        } else {
+            ground.with_count(1)
+        };
         let drop_old = !held.is_empty()
-            && (self.rng.next_f32() - 0.1).max(0.0) < mob.equipment_drop_chance("mainhand");
+            && (self.rng.next_f32() - 0.1).max(0.0) < mob.equipment_drop_chance(name);
         let at = mob.pos;
         let mob = self.entities.mob_mut(slot);
         let extra = std::sync::Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
@@ -182,15 +204,21 @@ impl Game {
         extra
             .compound_mut("equipment")
             .unwrap()
-            .insert("mainhand", stack.to_nbt(|_| {}).unwrap());
+            .insert(name, stack.to_nbt(|_| {}).unwrap());
         extra
             .compound_mut("drop_chances")
             .unwrap()
-            .insert("mainhand", 2.0_f32);
+            .insert(name, 2.0_f32);
         extra.insert("PersistenceRequired", true);
         let id = mob.id;
         let item = self.entities.item_mut(item);
-        item.removed = true;
+        let remaining = item.stack.count() - stack.count();
+        if remaining == 0 {
+            item.removed = true;
+        } else {
+            item.stack = item.stack.with_count(remaining);
+            item.sync.stack_changed = true;
+        }
         let item_id = item.id;
         self.broadcast_entity(
             item_id,
@@ -204,7 +232,7 @@ impl Game {
             id,
             encode(&play::SetEquipment {
                 entity_id: id,
-                slots: &[(0, stack)],
+                slots: &[(network_slot, stack)],
             }),
         );
         if drop_old {
@@ -213,16 +241,50 @@ impl Game {
     }
 }
 
+fn better_equipment(slot: Option<EquipmentSlot>, candidate: &ItemStack, held: &ItemStack) -> bool {
+    if held.is_empty() {
+        return true;
+    }
+    let order = match slot {
+        None => {
+            let preferred = tags::item::FROSTBITE_PREFERRED_WEAPONS;
+            preferred
+                .contains(candidate.item().0)
+                .cmp(&preferred.contains(held.item().0))
+                .then_with(|| {
+                    candidate
+                        .item()
+                        .melee()
+                        .damage
+                        .total_cmp(&held.item().melee().damage)
+                })
+        }
+        Some(EquipmentSlot::Offhand) => return false,
+        _ => {
+            let [armour, toughness] = candidate.item().armour();
+            let [old_armour, old_toughness] = held.item().armour();
+            armour
+                .total_cmp(&old_armour)
+                .then_with(|| toughness.total_cmp(&old_toughness))
+        }
+    };
+    order.is_gt()
+        || order.is_eq()
+            && candidate.integer_component("minecraft:damage", Some(0))
+                < held.integer_component("minecraft:damage", Some(0))
+}
+
 #[cfg(test)]
 mod tests {
-    use slabmc_data::block;
+    use slabmc_anvil::gamerules::{RuleValue, find_rule};
+    use slabmc_data::{StaticRegistry, block};
     use slabmc_nbt::{Compound, Tag};
     use slabmc_protocol::packets::{block::BlockPos, play::GameMode};
     use uuid::Uuid;
 
     use super::*;
     use crate::{
-        effects::{Effect, EffectId},
+        effects::{Effect, EffectId, FULLY_FROZEN},
         entity::{ICE_BALLS, saved::StoredEntity},
         game::{
             effects::Living,
@@ -280,6 +342,180 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_ice_ball_keeps_no_gravity_through_a_save() {
+        let (_dir, mut game) = setup();
+        let start = [2.5, 90.5, 2.5];
+        game.summon(
+            crate::entity::fireball::ICE_NAME,
+            start,
+            Compound::new().with("NoGravity", true).with(
+                "Motion",
+                vec![Tag::Double(1.5), Tag::Double(0.0), Tag::Double(0.0)],
+            ),
+        )
+        .unwrap();
+        let shot = game.entities.at(0);
+        game.tick_fireball(shot);
+        let ball = game.entities.fireball(shot);
+        assert!((ball.pos[0] - 3.985).abs() < 0.000_01);
+        assert_eq!(ball.pos[1], 90.5);
+        let saved = StoredEntity::Fireball(ball.clone()).into_nbt().unwrap();
+        assert_eq!(saved.bool("NoGravity"), Some(true));
+        let after_one_tick = ball.pos;
+        game.entities.fireball_mut(shot).removed = true;
+        game.sweep_entities();
+
+        game.summon(crate::entity::fireball::ICE_NAME, after_one_tick, saved)
+            .unwrap();
+        let shot = game.entities.at(0);
+        game.tick_fireball(shot);
+        let ball = game.entities.fireball(shot);
+        assert!((ball.pos[0] - 5.45515).abs() < 0.000_01);
+        assert_eq!(ball.pos[1], 90.5);
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn freeze_rule_leaves_players_frozen_without_hurting_them() {
+        let (_dir, mut game) = setup();
+        let pos = [3.5, 80.0, 2.5];
+        join_probe(&mut game, pos);
+        let (out, mut packets) = tokio::sync::mpsc::unbounded_channel();
+        let player = &mut game.players[0];
+        player.out = out;
+        player.game_mode = GameMode::Survival;
+        player.spawn_protection = 0;
+        player.frozen_ticks = FULLY_FROZEN - 1;
+        game.world.set_block(block_at(pos), block::POWDER_SNOW);
+        let rule = find_rule("freeze_damage").unwrap();
+        game.world.set_game_rule(rule, RuleValue::Bool(false));
+        game.ticks = 40;
+        game.tick_player_effects(0);
+        assert_eq!(game.players[0].frozen_ticks, FULLY_FROZEN);
+        assert_eq!(game.players[0].vitals.health, 20.0);
+        let player = &game.players[0];
+        let movement = StaticRegistry::get("minecraft:attribute")
+            .unwrap()
+            .id_of("minecraft:movement_speed")
+            .unwrap();
+        let slowdown = encode(&play::UpdateAttributes {
+            entity_id: player.entity_id,
+            attributes: &[(
+                movement as i32,
+                f64::from(player.walk_speed),
+                &[play::AttributeModifier {
+                    id: "minecraft:powder_snow",
+                    amount: f64::from(-0.05_f32),
+                    operation: 0,
+                }],
+            )],
+        });
+        assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|packet| packet == slowdown));
+
+        game.summon(
+            "minecraft:pig",
+            [4.5, 80.0, 2.5],
+            Compound::new().with("TicksFrozen", i32::from(FULLY_FROZEN)),
+        )
+        .unwrap();
+        let pig = game.entities.mob_slots().next().unwrap();
+        game.tick_mob_freezing(pig, true);
+        assert_eq!(game.entities.mob(pig).health, 9.0);
+
+        game.world.set_game_rule(rule, RuleValue::Bool(true));
+        game.ticks = 80;
+        game.tick_player_effects(0);
+        assert_eq!(game.players[0].vitals.health, 19.0);
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn players_see_each_other_freeze_and_thaw() {
+        let (_dir, mut game) = setup();
+        let subject = [3.5, 80.0, 2.5];
+        join_probe(&mut game, subject);
+        join_probe(&mut game, [3.5, 80.0, 3.5]);
+        let (subject_out, mut subject_packets) = tokio::sync::mpsc::unbounded_channel();
+        let (observer_out, mut observer_packets) = tokio::sync::mpsc::unbounded_channel();
+        game.players[0].out = subject_out;
+        game.players[1].out = observer_out;
+        let id = game.players[0].entity_id;
+        game.world.set_block(block_at(subject), block::POWDER_SNOW);
+        game.tick_player_effects(0);
+        game.world.set_block(block_at(subject), block::AIR);
+        game.tick_player_effects(0);
+
+        let expected = [1, 0].map(|ticks| {
+            encode(&play::SetEntityData {
+                entity_id: id,
+                values: &[(play::ENTITY_TICKS_FROZEN, play::EntityData::VarInt(ticks))],
+            })
+        });
+        for receiver in [&mut subject_packets, &mut observer_packets] {
+            let seen: Vec<_> = std::iter::from_fn(|| receiver.try_recv().ok())
+                .filter(|packet| expected.contains(packet))
+                .collect();
+            assert_eq!(seen, expected);
+        }
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn frostbite_selects_villagers_for_melee_and_ice_balls() {
+        for (weapon, x) in [("minecraft:iron_sword", 9.5), ("minecraft:ice_ball", 2.5)] {
+            let (_dir, mut game) = setup();
+            game.rng = crate::rng::Rng::seeded(42);
+            for x in 1..15 {
+                for z in 9..12 {
+                    game.world.set_block(BlockPos::new(x, 79, z), block::STONE);
+                }
+            }
+            game.summon(
+                "minecraft:villager",
+                [10.5, 80.0, 10.5],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+            game.summon(
+                frostbite::NAME,
+                [x, 80.0, 10.5],
+                Compound::new().with(
+                    "equipment",
+                    Compound::new().with(
+                        "mainhand",
+                        Compound::new().with("id", weapon).with("count", 1_i32),
+                    ),
+                ),
+            )
+            .unwrap();
+            let villager = game.entities.mob_slots().next().unwrap();
+            let attacker = game.entities.mob_slots().last().unwrap();
+            let mut launched = false;
+            for _ in 0..100 {
+                game.tick_entities();
+                launched = game
+                    .entities
+                    .all_slots()
+                    .any(|slot| slot.pool() == ICE_BALLS);
+                if launched || game.entities.mob(villager).health != 20.0 {
+                    break;
+                }
+            }
+            let victim = game.entities.mob(villager);
+            assert_eq!(game.entities.mob(attacker).goal_target, victim.id);
+            if weapon == "minecraft:ice_ball" {
+                assert!(launched);
+                assert_eq!(victim.health, 20.0);
+                assert_eq!(victim.effects.level("minecraft:freezing"), 0);
+            } else {
+                assert_eq!(victim.health, 12.0);
+                assert!(victim.effects.level("minecraft:freezing") > 0);
+            }
+            game.world.shutdown();
+        }
+    }
+
+    #[test]
     fn frostbite_melee_applies_sixty_ticks_of_freezing() {
         let (_dir, mut game) = setup();
         join_probe(&mut game, [3.5, 80.0, 2.5]);
@@ -289,7 +525,7 @@ mod tests {
         game.summon(frostbite::NAME, [2.5, 80.0, 2.5], Compound::new())
             .unwrap();
         let frostbite = game.entities.mob_slots().next().unwrap();
-        game.strike_player(frostbite, 0, 3.0);
+        game.strike_living(frostbite, Living::Player(0), 3.0);
         assert_eq!(game.players[0].vitals.health, 17.0);
         assert_eq!(game.players[0].effects.iter().next().unwrap().duration, 60);
         let effect = Effect::new(EffectId::named("minecraft:freezing").unwrap(), 60, 0, true);
@@ -341,40 +577,85 @@ mod tests {
     }
 
     #[test]
-    fn frostbite_prefers_the_whole_ice_ball_stack_to_a_sword() {
+    fn frostbite_prefers_ice_balls_and_still_picks_up_other_equipment() {
         let (_dir, mut game) = setup();
         let position = [8.5, 80.0, 8.5];
-        let item = |name, count| Compound::new().with("id", name).with("count", count);
         game.summon(
             frostbite::NAME,
             position,
-            Compound::new().with("CanPickUpLoot", true).with(
-                "equipment",
-                Compound::new().with("mainhand", item("minecraft:iron_sword", 1_i32)),
-            ),
+            Compound::new()
+                .with("CanPickUpLoot", true)
+                .with("equipment", Compound::new()),
         )
         .unwrap();
         let mob = game.entities.mob_slots().next().unwrap();
-        game.summon(
-            "minecraft:item",
-            position,
-            Compound::new().with("Item", item("minecraft:ice_ball", 4_i32)),
-        )
-        .unwrap();
-        game.frostbite_pickup(mob);
-        let stack = game.entities.mob(mob).equipment("mainhand");
+        for (candidate, count, equipment, equipped, equipped_count) in [
+            (
+                "minecraft:iron_sword",
+                1,
+                "mainhand",
+                "minecraft:iron_sword",
+                1,
+            ),
+            ("minecraft:ice_ball", 4, "mainhand", "minecraft:ice_ball", 4),
+            (
+                "minecraft:diamond_sword",
+                1,
+                "mainhand",
+                "minecraft:ice_ball",
+                4,
+            ),
+            (
+                "minecraft:carved_pumpkin",
+                4,
+                "head",
+                "minecraft:carved_pumpkin",
+                1,
+            ),
+            (
+                "minecraft:iron_helmet",
+                1,
+                "head",
+                "minecraft:iron_helmet",
+                1,
+            ),
+            (
+                "minecraft:diamond_helmet",
+                1,
+                "head",
+                "minecraft:diamond_helmet",
+                1,
+            ),
+        ] {
+            game.summon(
+                "minecraft:item",
+                position,
+                Compound::new().with(
+                    "Item",
+                    Compound::new().with("id", candidate).with("count", count),
+                ),
+            )
+            .unwrap();
+            let ground = game.entities.slots().last().unwrap();
+            game.frostbite_pickup(mob);
+            let stack = game.entities.mob(mob).equipment(equipment);
+            assert_eq!(
+                (stack.item().name(), stack.count()),
+                (equipped, equipped_count)
+            );
+            if candidate == "minecraft:carved_pumpkin" {
+                assert_eq!(game.entities.item(ground).stack.count(), 3);
+            }
+            game.sweep_entities();
+        }
         assert_eq!(
-            (stack.item().name(), stack.count()),
-            ("minecraft:ice_ball", 4)
-        );
-        assert!(
             game.entities
                 .mob(mob)
                 .extra
                 .as_ref()
                 .unwrap()
-                .bool("PersistenceRequired")
-                .unwrap()
+                .bool("PersistenceRequired"),
+            Some(true)
         );
         game.world.shutdown();
     }

@@ -15,7 +15,9 @@ import java.util.function.Supplier;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.server.level.ClientInformation;
+import net.minecraft.server.level.ServerEntity;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -118,7 +120,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("natural", "suffocation", "path", "frostbite", "winter-data").contains(args[0]);
+            boolean live = List.of("natural", "suffocation", "path", "frostbite", "winter-data", "winter-review").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
@@ -149,6 +151,7 @@ public final class MobProbe {
                     case "path" -> pathRecompute(server.overworld());
                     case "frostbite" -> frostbite(server.overworld());
                     case "winter-data" -> winterData(server.overworld());
+                    case "winter-review" -> winterReview(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -1570,6 +1573,182 @@ public final class MobProbe {
             mob.discard();
         }
         dump.printf("drops maxima %s%n", maxima);
+    }
+
+    static void winterReview(ServerLevel world) throws Exception {
+        world.getChunk(0, 0);
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "time set midnight");
+        var player = new ServerPlayer(server, world, new GameProfile(new UUID(0, 1), "WinterProbe"),
+            ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(player.getGameProfile(), false)) {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {}
+            @Override public boolean hasClientLoaded() { return true; }
+        };
+        player.setGameMode(GameType.SURVIVAL);
+        player.setInvulnerableTime(0);
+
+        var shot = new net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall(
+            world, 2.5, 90.5, 2.5, new ItemStack(Items.ICE_BALL));
+        shot.setNoGravity(true);
+        shot.setDeltaMovement(1.5, 0.0, 0.0);
+        world.tickNonPassenger(shot);
+        var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+        shot.saveWithoutId(output);
+        var saved = output.buildResult();
+        var reloaded = EntityTypes.ICE_BALL.create(world, EntitySpawnReason.COMMAND);
+        reloaded.load(net.minecraft.world.level.storage.TagValueInput.create(
+            ProblemReporter.DISCARDING, world.registryAccess(), saved));
+        world.tickNonPassenger(reloaded);
+        dump.printf("ice-ball-gravity %.5f %.5f %s %.5f %.5f%n", shot.getX(), shot.getY(),
+            saved.getBooleanOr("NoGravity", false), reloaded.getX(), reloaded.getY());
+
+        var freeze = net.minecraft.world.effect.MobEffects.FREEZING;
+        player.setPos(6.5, 84, 6.5);
+        world.setBlockAndUpdate(new BlockPos(6, 83, 6), Blocks.STONE.defaultBlockState());
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 84, 6.5);
+        for (boolean damage : new boolean[] {false, true}) {
+            world.getGameRules().set(GameRules.FREEZE_DAMAGE, damage, server);
+            for (var living : List.<LivingEntity>of(player, pig)) {
+                living.setHealth(living.getMaxHealth());
+                living.setInvulnerableTime(0);
+                living.setTicksFrozen(140);
+                living.addEffect(new net.minecraft.world.effect.MobEffectInstance(freeze, 100));
+                for (int tick = 0; tick < 41; tick++) {
+                    if (living == player) {
+                        player.tick();
+                        player.doTick();
+                    } else {
+                        world.tickNonPassenger(pig);
+                    }
+                }
+                dump.printf("freeze-rule %s %s %d %.1f%n", damage, living.getType(),
+                    living.getTicksFrozen(), living.getHealth());
+                living.removeEffect(freeze);
+            }
+        }
+
+        player.setTicksFrozen(0);
+        player.getEntityData().packDirty();
+        var sync = (ServerEntity.Synchronizer) Proxy.newProxyInstance(
+            ServerEntity.Synchronizer.class.getClassLoader(), new Class<?>[] {ServerEntity.Synchronizer.class},
+            (self, method, values) -> {
+                if (values != null && values[0] instanceof ClientboundSetEntityDataPacket packet) {
+                    for (var entry : packet.packedItems()) {
+                        if (entry.id() == 7) {
+                            dump.printf("frozen-metadata %s %s%n", method.getName(), entry.value());
+                        }
+                    }
+                }
+                return null;
+            });
+        var tracked = new ServerEntity(world, player, net.minecraft.world.entity.UpdateInterval.periodic(2), true, sync);
+        player.setTicksFrozen(1);
+        tracked.sendChanges();
+        player.doTick();
+        tracked.sendChanges();
+
+        var pickup = EntityTypes.FROSTBITE.create(world, EntitySpawnReason.COMMAND);
+        for (var item : List.of(Items.STONE, Items.CARVED_PUMPKIN, Items.IRON_SWORD, Items.DIAMOND_SWORD, Items.ICE_BALL,
+                Items.ICE_BALL, Items.IRON_HELMET, Items.DIAMOND_HELMET, Items.IRON_HELMET)) {
+            var picked = pickup.equipItemIfPossible(world, new ItemStack(item, item == Items.ICE_BALL || item == Items.STONE || item == Items.CARVED_PUMPKIN ? 4 : 1));
+            dump.printf("pickup %s %s %s %s%n", item, picked, pickup.getMainHandItem(),
+                pickup.getItemBySlot(EquipmentSlot.HEAD));
+        }
+
+        var tip = new BlockPos(4, 80, 4);
+        world.setBlockAndUpdate(tip.below(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(tip, Blocks.ICICLE.defaultBlockState()
+            .setValue(BlockStateProperties.VERTICAL_DIRECTION, net.minecraft.core.Direction.UP));
+        var state = world.getBlockState(tip);
+        var fallPig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        fallPig.setPos(4.5, 80.6875, 4.5);
+        state.getBlock().fallOn(world, state, tip, fallPig, 1.25);
+        dump.printf("icicle-fall %.1f%n", fallPig.getMaxHealth() - fallPig.getHealth());
+        var random = RandomSource.create(42);
+        for (boolean wet : new boolean[] {false, true}) {
+            var hanging = new BlockPos(wet ? 6 : 4, 92, 4);
+            world.setBlockAndUpdate(hanging.above(), Blocks.PACKED_ICE.defaultBlockState());
+            world.setBlockAndUpdate(hanging, Blocks.ICICLE.defaultBlockState()
+                .setValue(BlockStateProperties.VERTICAL_DIRECTION, net.minecraft.core.Direction.DOWN)
+                .setValue(BlockStateProperties.WATERLOGGED, wet));
+            for (int sample = 0; sample < 2000 && world.isEmptyBlock(hanging.below()); sample++) {
+                world.getBlockState(hanging).randomTick(world, hanging, random);
+            }
+            dump.printf("icicle-growth %s %s%n", wet, world.getBlockState(hanging.below()));
+        }
+
+        world.setChunkForced(0, 0, true);
+        var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        runTasks.setAccessible(true);
+        long deadline = System.nanoTime() + 15_000_000_000L;
+        while (!world.getChunkSource().isPositionTicking(0)
+                || !world.areEntitiesActuallyLoadedAndTicking(new ChunkPos(0, 0))) {
+            runTasks.invoke(server);
+            for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
+            world.tick(() -> true);
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Fixture chunk never started ticking");
+        }
+        var standingPig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 14.5, 80.1, 5.5);
+        standingPig.getAttribute(Attributes.MOVEMENT_SPEED).setBaseValue(0);
+        for (var living : List.<LivingEntity>of(player, standingPig)) {
+            var brittle = new BlockPos(living == player ? 12 : 14, 79, 5);
+            world.setBlockAndUpdate(brittle, Blocks.BRITTLE_ICE.defaultBlockState());
+            living.setPos(brittle.getX() + 0.5, 80.1, 5.5);
+            living.setDeltaMovement(Vec3.ZERO);
+            living.setNoGravity(false);
+            var previous = "";
+            for (int tick = 0; tick <= 105; tick++) {
+                if (tick != 0) {
+                    var previousAge = living.tickCount;
+                    world.tick(() -> true);
+                    if (living.tickCount == previousAge) world.tickNonPassenger(living);
+                    if (living == player) player.doTick();
+                }
+                var current = world.getBlockState(brittle).toString();
+                if (!current.equals(previous)) {
+                    dump.printf("brittle-stationary %s %d %s%n", living.getType(), tick, current);
+                    previous = current;
+                }
+            }
+        }
+        for (int x = 1; x < 15; x++) {
+            for (int z = 9; z < 12; z++) {
+                world.setBlockAndUpdate(new BlockPos(x, 79, z), Blocks.STONE.defaultBlockState());
+            }
+        }
+        for (var weapon : List.of(Items.IRON_SWORD, Items.ICE_BALL)) {
+            var villager = placeMob(world, EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND), 10.5, 80, 10.5);
+            villager.setNoAi(true);
+            var frostbite = placeMob(world, EntityTypes.FROSTBITE.create(world, EntitySpawnReason.COMMAND),
+                weapon == Items.IRON_SWORD ? 9.5 : 2.5, 80, 10.5);
+            frostbite.setNoGravity(false);
+            frostbite.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(weapon));
+            boolean shotAtVillager = false;
+            for (int tick = 0; tick < 100 && villager.getHealth() == 20; tick++) {
+                frostbite.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(frostbite);
+                var shots = world.getEntitiesOfClass(net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall.class,
+                    frostbite.getBoundingBox().inflate(16));
+                if (!shots.isEmpty()) {
+                    shotAtVillager = true;
+                    shots.forEach(Entity::discard);
+                    break;
+                }
+            }
+            dump.printf("villager %s %s %.1f %s %s%n", weapon, frostbite.getTarget() == villager,
+                villager.getHealth(), villager.hasEffect(freeze), shotAtVillager);
+            if (weapon == Items.IRON_SWORD && villager.getHealth() == 20) {
+                boolean hurt = frostbite.doHurtTarget(world, villager);
+                dump.printf("villager-melee %s %.1f %s%n", hurt, villager.getHealth(), villager.hasEffect(freeze));
+            }
+            frostbite.discard();
+            villager.discard();
+        }
+
+        pig.discard();
     }
 
     static void entity(CompoundTag tag) {

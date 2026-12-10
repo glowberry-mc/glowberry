@@ -7,7 +7,7 @@ use super::{Game, Pursuit, Slot, Target, distance_squared};
 use crate::{
     block::Effect,
     entity::mob::{block_at, vanilla::blaze},
-    game::ray::Ray,
+    game::{effects::Living, ray::Ray},
 };
 
 /// Ticks before it tries another blow, and how close it has to be.
@@ -117,7 +117,7 @@ impl Game {
             self.launch_small_fireball((id, uuid), origin, direction);
         }
         if strike {
-            self.strike_player(slot, index, 6.0);
+            self.strike_living(slot, Living::Player(index), 6.0);
         }
 
         // Rising while the target is above its eyes: the lift that holds it up.

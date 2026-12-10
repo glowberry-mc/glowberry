@@ -1126,11 +1126,11 @@ impl Mob {
             let [x, y, z] = self.pos;
             let tip = distance > 0.0
                 && crate::block::upwards_icicle_tip(terrain.block(block_at([x, y - 0.01, z])));
-            let safe = 3.0 + f64::from(self.effects.level("minecraft:jump_boost"));
+            let safe_bonus = f64::from(self.effects.level("minecraft:jump_boost"));
             let damage = if tip {
-                ((distance + 2.5 - safe) * 2.0).ceil()
+                crate::vitals::fall_damage(distance + 2.5 - safe_bonus, 2.0)
             } else {
-                (distance + 1.0e-6 - safe).floor()
+                crate::vitals::fall_damage(distance - safe_bonus, 1.0)
             };
             self.fall = 0.0;
             if self.ty.fall_damage && !in_lava && distance > 0.0 && damage > 0.0 {
@@ -1140,7 +1140,7 @@ impl Mob {
                     } else {
                         Hazard::Fall
                     },
-                    damage as f32,
+                    damage,
                 ));
             }
             self.step_distance += moved.delta[0].hypot(moved.delta[2]) as f32;

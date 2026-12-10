@@ -524,9 +524,10 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
     } else {
         (play::ENTITY_SHARED_FLAGS, EntityData::Byte(1))
     };
+    let values = [value, (play::ENTITY_NO_GRAVITY, EntityData::Bool(true))];
     let metadata = encode(&play::SetEntityData {
         entity_id: fireball.id,
-        values: &[value],
+        values: &values[..1 + usize::from(fireball.no_gravity)],
     });
     [add, metadata]
 }

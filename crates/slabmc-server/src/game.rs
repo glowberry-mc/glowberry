@@ -2151,6 +2151,7 @@ impl Game {
             self.tick_player_use(i);
             self.tick_player_projectiles(i);
             self.tick_player_cauldron(i);
+            self.tick_player_brittle_ice(i);
             self.tick_player_bubbles(i);
             self.tick_portal(i);
             self.pick_up_items(i);

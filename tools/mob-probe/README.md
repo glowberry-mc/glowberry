@@ -10,13 +10,16 @@ run. The dump is `mobs.txt` inside that directory.
 
 `frostbite` measures melee and Freezing, ice ball flight and impact,
 weapon preference, drops, conversion in water and powder snow, and path
-types around the ice blocks. `winter-data` prints the biome packs, farm
-animal variants and changed trade definitions. Set `SLABMC_SERVER_JAR`
-to use a specific bundled server jar.
+types around the ice blocks. `winter-review` checks ice ball gravity
+across a save, the freeze damage rule and player metadata, frostbite
+targeting and equipment, and contact with brittle ice and icicles.
+`winter-data` prints the biome packs, farm animal variants and changed
+trade definitions. Set `SLABMC_SERVER_JAR` to use a specific bundled server jar.
 
 ```sh
 tools/mob-probe/run.sh "$(mktemp -d)" normal 42 -7 -7 7 7 -36 4 -28 12
 tools/mob-probe/run.sh "$(mktemp -d)" survey 42 440
+tools/mob-probe/run.sh "$(mktemp -d)" winter-review
 tools/mob-probe/run.sh "$(mktemp -d)" flat plains 1 -3 tracelegacy 42
 MOB_PROBE_STRIPES=1 tools/mob-probe/run.sh "$(mktemp -d)" flat plains 1 -3 tracelegacy 21 42 52 765
 ```

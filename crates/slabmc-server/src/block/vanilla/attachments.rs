@@ -416,7 +416,9 @@ static ICICLE: Behaviour = Behaviour {
                 }
                 if current.get(THICKNESS) == Some(Thickness::Tip) {
                     let target = relative(at, Direction::Down);
-                    if level.block(target).data().is_air() {
+                    if current.get(WATERLOGGED) == Some(false)
+                        && level.block(target).data().is_air()
+                    {
                         level.set_block(
                             target,
                             set(block::ICICLE, VERTICAL_DIRECTION, VerticalDirection::Down),

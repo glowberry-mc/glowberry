@@ -40,6 +40,7 @@ pub struct Fireball {
     pub has_been_shot: bool,
     pub removed: bool,
     pub ice_ball: bool,
+    pub no_gravity: bool,
     pub flight_ticks: u8,
     pub explosion_power: Option<i8>,
     pub extra: Option<Arc<Compound>>,
@@ -61,6 +62,7 @@ impl Fireball {
             has_been_shot: false,
             removed: false,
             ice_ball: false,
+            no_gravity: false,
             flight_ticks: 0,
             explosion_power: None,
             extra: None,
@@ -123,11 +125,7 @@ impl Fireball {
     pub fn accelerate(&mut self, wet: bool) {
         if self.ice_ball {
             self.flight_ticks = self.flight_ticks.saturating_add(1);
-            if !self
-                .extra
-                .as_ref()
-                .is_some_and(|nbt| nbt.bool("NoGravity") == Some(true))
-            {
+            if !self.no_gravity {
                 self.velocity[1] -= ICE_FLIGHT.gravity;
             }
             ICE_FLIGHT.apply_drag(&mut self.velocity, wet);

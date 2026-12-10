@@ -704,6 +704,114 @@ mod tests {
         game.world.shutdown();
     }
 
+    #[test]
+    fn stationary_players_and_pigs_crack_brittle_ice_every_24_ticks() {
+        use slabmc_data::property::AGE;
+        use slabmc_protocol::packets::play::GameMode;
+
+        let (_dir, mut game) = new_test_world();
+        let under_pig = position(10, 0, 10);
+        let under_player = position(12, 0, 10);
+        for pos in [under_pig, under_player] {
+            edit(&mut game, pos, block::BRITTLE_ICE);
+        }
+        game.summon(
+            "minecraft:pig",
+            [10.5, 81.0, 10.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+        step(&mut game, 0);
+        super::super::entity_chunks::tests::join_probe(&mut game, [12.5, 81.0, 10.5]);
+        game.players[0].game_mode = GameMode::Survival;
+        game.players[0].on_ground = true;
+        for elapsed in 0..=72 {
+            game.world.tick();
+            game.tick_dimension();
+            let expected = (elapsed < 72).then_some(1 + elapsed / 24);
+            assert_eq!(game.world.block(under_pig).get(AGE), expected, "{elapsed}");
+            assert_eq!(
+                game.world.block(under_player).get(AGE),
+                expected,
+                "{elapsed}"
+            );
+        }
+        assert_eq!(game.world.block(under_player), block::AIR);
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn a_fractional_fall_onto_an_icicle_deals_one_damage() {
+        use slabmc_data::property::{VERTICAL_DIRECTION, VerticalDirection};
+        use slabmc_protocol::packets::play::GameMode;
+
+        let (_dir, mut game) = new_test_world();
+        let tip = position(4, 0, 4);
+        edit(&mut game, relative(tip, Direction::Down), block::STONE);
+        edit(
+            &mut game,
+            tip,
+            block::ICICLE
+                .with(VERTICAL_DIRECTION, VerticalDirection::Up)
+                .unwrap(),
+        );
+        let landed = [4.5, 80.6875, 4.5];
+        let start = [landed[0], landed[1] + 1.25, landed[2]];
+        super::super::entity_chunks::tests::join_probe(&mut game, landed);
+        let player = &mut game.players[0];
+        player.game_mode = GameMode::Survival;
+        player.spawn_protection = 0;
+        player.on_ground = true;
+        game.moved(0, start, false);
+        assert_eq!(game.players[0].vitals.health, 19.0);
+
+        game.summon("minecraft:pig", start, Compound::new().with("NoAI", true))
+            .unwrap();
+        let pig = game.entities.mob_slots().next().unwrap();
+        for _ in 0..20 {
+            game.tick_entities();
+            if game.entities.mob(pig).on_ground {
+                break;
+            }
+        }
+        assert_eq!(game.entities.mob(pig).health, 9.0);
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn a_waterlogged_icicle_tip_cannot_grow() {
+        use slabmc_data::property::{VERTICAL_DIRECTION, VerticalDirection};
+
+        let (_dir, mut game) = new_test_world();
+        let icicle = block::ICICLE
+            .with(VERTICAL_DIRECTION, VerticalDirection::Down)
+            .unwrap();
+        for (x, waterlogged) in [(4, false), (6, true)] {
+            let at = position(x, 10, 4);
+            let extension = relative(at, Direction::Down);
+            edit(&mut game, relative(at, Direction::Up), block::PACKED_ICE);
+            edit(
+                &mut game,
+                at,
+                icicle.with(WATERLOGGED, waterlogged).unwrap(),
+            );
+            let mut rng = Rng::seeded(42);
+            let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+            for _ in 0..2000 {
+                let state = level.block(at);
+                (level.behaviour(state).random_tick)(&mut level, at, state, &mut rng);
+                if level.block(extension) != block::AIR {
+                    break;
+                }
+            }
+            assert_eq!(
+                level.block(extension),
+                if waterlogged { block::AIR } else { icicle }
+            );
+        }
+        game.world.shutdown();
+    }
+
     fn compare_vanilla(trace: &str, path: &Path, decay: &[u32]) {
         let vanilla = std::fs::read_to_string(path).unwrap();
         let actual = trace

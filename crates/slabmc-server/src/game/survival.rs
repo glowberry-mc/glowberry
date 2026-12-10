@@ -792,7 +792,7 @@ impl Game {
             let (kind, damage) = if crate::block::upwards_icicle_tip(floor) {
                 (
                     DamageKind::Stalagmite,
-                    ((distance + 2.5 - safe_bonus - 3.0) * 2.0).ceil() as f32,
+                    vitals::fall_damage(distance + 2.5 - safe_bonus, 2.0),
                 )
             } else {
                 (
@@ -812,8 +812,12 @@ impl Game {
             let boots = player.inventory.slot(8).clone();
             self.frost_walk(to, &boots);
         }
-        if self.players[index].on_ground && self.players[index].game_mode != GameMode::Spectator {
-            self.step_on_brittle_ice(to, Some(index));
+    }
+
+    pub(super) fn tick_player_brittle_ice(&mut self, index: usize) {
+        let player = &self.players[index];
+        if player.on_ground && player.game_mode != GameMode::Spectator && !player.vitals.is_dead() {
+            self.step_on_brittle_ice(player.position, Some(index));
         }
     }
 
@@ -863,6 +867,14 @@ impl Game {
         amount: f32,
         attack: HitSource,
     ) -> bool {
+        if kind == DamageKind::Freeze
+            && !self
+                .world
+                .game_rules()
+                .get_bool("minecraft:freeze_damage", true)
+        {
+            return false;
+        }
         let player = &mut self.players[index];
         if player.credits_pending
             || !kind.bypasses_invulnerability()

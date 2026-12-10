@@ -368,23 +368,25 @@ impl Game {
             return;
         }
         let id = target.id(self);
-        let body = encode(&play::SetEntityData {
+        let packet = play::SetEntityData {
             entity_id: id,
             values: &[(
                 play::ENTITY_TICKS_FROZEN,
                 EntityData::VarInt(i32::from(ticks)),
             )],
-        });
+        };
         match target {
             Living::Player(index) => {
                 let player = &mut self.players[index];
                 player.frozen_ticks = ticks;
-                player.send_bytes(body.clone());
-                player.send_effect_attributes();
+                self.broadcast_in(self.dimension(), &packet);
+                self.players[index].send_effect_attributes();
             }
-            Living::Mob(slot) => self.entities.mob_mut(slot).frozen_ticks = ticks,
+            Living::Mob(slot) => {
+                self.entities.mob_mut(slot).frozen_ticks = ticks;
+                self.broadcast_entity(id, encode(&packet));
+            }
         }
-        self.broadcast_entity(id, body);
     }
 
     pub(super) fn tick_mob_freezing(&mut self, slot: Slot, powder: bool) {

@@ -618,7 +618,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity.ice_ball = name == fireball::ICE_NAME;
     entity.explosion_power =
         (name == fireball::LARGE_NAME).then(|| nbt.byte("ExplosionPower").unwrap_or(1));
-    entity.extra = SavedFields::read(
+    let saved = SavedFields::read(
         nbt,
         &[
             "Owner",
@@ -628,8 +628,9 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             "ExplosionPower",
         ],
         None,
-    )
-    .extra;
+    );
+    entity.no_gravity = saved.no_gravity;
+    entity.extra = saved.extra;
     entity
 }
 
@@ -644,6 +645,7 @@ fn write_fireball(entity: Fireball) -> Compound {
     .write(
         entity.name(),
         SavedFields {
+            no_gravity: entity.no_gravity,
             extra: entity.extra,
             ..SavedFields::default()
         },

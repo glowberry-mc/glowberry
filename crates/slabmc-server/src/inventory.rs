@@ -699,7 +699,7 @@ fn finish_drag<M: MenuSlots + ?Sized>(menu: &mut M, carried: &mut ItemStack, dra
 }
 
 /// The slot a stack is worn in, from its `equippable` component.
-fn equipment_slot(stack: &ItemStack) -> Option<EquipmentSlot> {
+pub(crate) fn equipment_slot(stack: &ItemStack) -> Option<EquipmentSlot> {
     let patched =
         ComponentType::from_name("minecraft:equippable").and_then(|kind| stack.patch()?.get(kind));
     match patched {
