@@ -10,12 +10,11 @@ pub enum Serverbound {
         name: String,
         uuid: Uuid,
     },
-    /// The client's answer to [`Hello`]: the shared secret and the verify
-    /// token, each encrypted with the server's public key.
     Key {
-        secret: Vec<u8>,
-        verify_token: Vec<u8>,
+        public_key: [u8; X25519_DER_LEN],
+        integrity: [u8; 32],
     },
+    OptionsApplied,
     LoginAcknowledged,
     Other(i32),
 }
@@ -23,60 +22,72 @@ pub enum Serverbound {
 impl Serverbound {
     pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
         let (id, mut r) = split_id(body)?;
-        Ok(match id {
+        let packet = match id {
             serverbound::HELLO => Self::Hello {
                 name: r.string(16)?.to_owned(),
                 uuid: r.uuid()?,
             },
             serverbound::KEY => {
-                let mut array = || {
-                    let len = usize::try_from(r.varint()?)
-                        .map_err(|_| DecodeError::Invalid("negative length"))?;
-                    Ok::<_, DecodeError>(r.bytes(len)?.to_vec())
-                };
+                if r.varint()? != X25519_DER_LEN as i32 {
+                    return Err(DecodeError::Invalid("invalid X25519 key length"));
+                }
                 Self::Key {
-                    secret: array()?,
-                    verify_token: array()?,
+                    public_key: r.bytes(X25519_DER_LEN)?.try_into().unwrap(),
+                    integrity: r.bytes(32)?.try_into().unwrap(),
                 }
             }
+            serverbound::OPTIONS_APPLIED => Self::OptionsApplied,
             serverbound::LOGIN_ACKNOWLEDGED => Self::LoginAcknowledged,
-            other => Self::Other(other),
-        })
+            other => return Ok(Self::Other(other)),
+        };
+        if r.remaining() != 0 {
+            return Err(DecodeError::Invalid("extra data in login packet"));
+        }
+        Ok(packet)
     }
 }
 
-pub struct LoginCompression {
+pub struct SetupCompression {
     pub threshold: i32,
 }
 
-impl Clientbound for LoginCompression {
+impl Clientbound for SetupCompression {
     const ID: i32 = clientbound::SETUP_COMPRESSION;
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.threshold);
     }
 }
 
-/// The encryption request. Starts online mode login.
-pub struct Hello<'a> {
-    /// Always empty since 1.7; it still goes into the server hash.
+/// Size of an RFC 8410 SubjectPublicKeyInfo containing an X25519 key.
+pub const X25519_DER_LEN: usize = 44;
+
+pub struct KeyRequest<'a> {
+    pub salt: i64,
     pub server_id: &'a str,
-    /// The server's RSA public key, DER encoded (X.509 `SubjectPublicKeyInfo`).
-    pub public_key: &'a [u8],
-    pub verify_token: &'a [u8],
-    /// Whether the client must tell the session server it is joining.
+    pub public_key: &'a [u8; X25519_DER_LEN],
     pub should_authenticate: bool,
 }
 
-impl Clientbound for Hello<'_> {
-    // 26.4: The key packet still carries the old RSA payload here.
+impl Clientbound for KeyRequest<'_> {
     const ID: i32 = clientbound::KEY;
     fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.salt);
         out.put_string(self.server_id);
-        out.put_varint(self.public_key.len() as i32);
+        out.put_varint(X25519_DER_LEN as i32);
         out.put_slice(self.public_key);
-        out.put_varint(self.verify_token.len() as i32);
-        out.put_slice(self.verify_token);
         out.put_bool(self.should_authenticate);
+    }
+}
+
+pub const ENABLE_ENCRYPTION: u8 = 1;
+pub const ENABLE_COMPRESSION: u8 = 2;
+
+pub struct ApplyOptions(pub u8);
+
+impl Clientbound for ApplyOptions {
+    const ID: i32 = clientbound::APPLY_OPTIONS;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_u8(self.0);
     }
 }
 
@@ -125,6 +136,7 @@ pub struct LoginFinished<'a> {
     pub name: &'a str,
     pub properties: &'a [ProfileProperty],
     pub session_id: Uuid,
+    pub options: u8,
 }
 
 impl Clientbound for LoginFinished<'_> {
@@ -134,6 +146,7 @@ impl Clientbound for LoginFinished<'_> {
         out.put_string(self.name);
         write_properties(out, self.properties);
         out.put_uuid(self.session_id);
+        out.put_u8(self.options);
     }
 }
 
@@ -166,6 +179,7 @@ mod tests {
             name: "jeb_",
             properties: &properties,
             session_id: Uuid::nil(),
+            options: ENABLE_COMPRESSION,
         });
         let mut expected = vec![clientbound::LOGIN_FINISHED as u8];
         expected.extend(1..=16u8);
@@ -173,6 +187,7 @@ mod tests {
         // One property: name, value, then a present signature.
         expected.extend(b"\x01\x08textures\x04dmFs\x01\x04c2ln");
         expected.extend([0; 16]);
+        expected.push(2);
         assert_eq!(body[..], expected[..]);
     }
 
@@ -205,15 +220,24 @@ mod tests {
     }
 
     #[test]
-    fn decodes_key() {
-        let body = vec![serverbound::KEY as u8, 3, 1, 2, 3, 4, 9, 8, 7, 6];
+    fn decodes_key_and_fixed_length_integrity_value() {
+        let key = [1; X25519_DER_LEN];
+        let signature = [9; 32];
+        let mut body = BytesMut::new();
+        body.put_varint(serverbound::KEY);
+        body.put_varint(X25519_DER_LEN as i32);
+        body.put_slice(&key);
+        body.put_slice(&signature);
+
         let Serverbound::Key {
-            secret,
-            verify_token,
+            public_key,
+            integrity,
         } = Serverbound::decode(&body).unwrap()
         else {
             panic!("expected a key packet");
         };
-        assert_eq!((secret, verify_token), (vec![1, 2, 3], vec![9, 8, 7, 6]));
+        assert_eq!(public_key, key);
+        assert_eq!(integrity, signature);
+        assert!(Serverbound::decode(&body[..body.len() - 1]).is_err());
     }
 }

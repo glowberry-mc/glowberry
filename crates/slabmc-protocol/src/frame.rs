@@ -32,9 +32,11 @@ pub enum FrameError {
     BadCompression,
 }
 
-/// The shared secret a client sends in its key packet. Vanilla uses it as
-/// both the AES key and the IV.
-pub type SharedSecret = [u8; 16];
+/// The AES key and initialisation vector for one direction of the connection.
+pub struct StreamKey {
+    pub key: [u8; 16],
+    pub iv: [u8; 16],
+}
 
 /// Splits a byte stream into packet bodies.
 #[derive(Default)]
@@ -49,8 +51,11 @@ impl FrameDecoder {
     }
 
     /// Every byte read after this must go through [`Self::decrypt`].
-    pub fn enable_encryption(&mut self, secret: &SharedSecret) {
-        self.cipher = Some(cfb8::Decryptor::new(secret.into(), secret.into()));
+    pub fn enable_encryption(&mut self, stream: &StreamKey) {
+        self.cipher = Some(cfb8::Decryptor::new(
+            (&stream.key).into(),
+            (&stream.iv).into(),
+        ));
     }
 
     /// Decrypts bytes in place. Call it exactly once on each run of bytes
@@ -119,8 +124,11 @@ impl FrameEncoder {
     }
 
     /// Frames encoded after this are encrypted.
-    pub fn enable_encryption(&mut self, secret: &SharedSecret) {
-        self.cipher = Some(cfb8::Encryptor::new(secret.into(), secret.into()));
+    pub fn enable_encryption(&mut self, stream: &StreamKey) {
+        self.cipher = Some(cfb8::Encryptor::new(
+            (&stream.key).into(),
+            (&stream.iv).into(),
+        ));
     }
 
     /// Appends one framed (and, if enabled, compressed and encrypted) packet to `out`.
@@ -159,13 +167,16 @@ impl FrameEncoder {
 mod tests {
     use super::*;
 
-    const SECRET: SharedSecret = *b"0123456789abcdef";
+    const STREAM: StreamKey = StreamKey {
+        key: *b"0123456789abcdef",
+        iv: *b"fedcba9876543210",
+    };
 
     /// Encodes the bodies, then feeds the wire bytes to a decoder in reads of
     /// `read_len` bytes, the way the connection reader does.
     fn round_trip(
         threshold: Option<usize>,
-        secret: Option<&SharedSecret>,
+        stream: Option<&StreamKey>,
         read_len: usize,
         bodies: &[&[u8]],
     ) {
@@ -175,15 +186,15 @@ mod tests {
             encoder.enable_compression(threshold);
             decoder.enable_compression(threshold);
         }
-        if let Some(secret) = secret {
-            encoder.enable_encryption(secret);
-            decoder.enable_encryption(secret);
+        if let Some(stream) = stream {
+            encoder.enable_encryption(stream);
+            decoder.enable_encryption(stream);
         }
         let mut wire = BytesMut::new();
         for body in bodies {
             encoder.encode(body, &mut wire);
         }
-        if secret.is_some() {
+        if stream.is_some() {
             // Encryption is outermost: not even the first length prefix is readable.
             let mut plain = BytesMut::new();
             let mut plain_encoder = FrameEncoder::default();
@@ -222,10 +233,10 @@ mod tests {
         let big: Vec<u8> = (0..5000u32).map(|i| (i * 31 % 251) as u8).collect();
         // Reads of 7 and 300 bytes split packets mid-frame and mid-length.
         for read_len in [1, 7, 300, 65536] {
-            round_trip(None, Some(&SECRET), read_len, &[b"hello", b"second"]);
+            round_trip(None, Some(&STREAM), read_len, &[b"hello", b"second"]);
             round_trip(
                 Some(256),
-                Some(&SECRET),
+                Some(&STREAM),
                 read_len,
                 &[b"hello", &big, b"second"],
             );

@@ -241,7 +241,6 @@ pub(super) mod tests {
             config,
             online: 0.into(),
             session_id: Uuid::new_v4(),
-            key: None,
             admin: RwLock::new(AdminLists::load(dir, false)),
             shutdown: Default::default(),
         });

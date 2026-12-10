@@ -41,8 +41,6 @@ pub struct Shared {
     pub online: AtomicUsize,
     /// Identifies this server run to clients.
     pub session_id: Uuid,
-    /// The key pair for online mode logins; `None` in offline mode.
-    pub key: Option<auth::ServerKey>,
     /// Operators, whitelist and ban lists shared with the login path.
     pub admin: RwLock<admin::AdminLists>,
     /// Notified by `/stop` to bring down the network listener and save.
@@ -80,7 +78,6 @@ fn main() -> ExitCode {
     if !config.online_mode {
         warn!("Online mode is off: players are not authenticated and anyone can join as anyone");
     }
-    let key = config.online_mode.then(auth::ServerKey::generate);
     let whitelist_enabled = std::env::var("SLABMC_WHITELIST")
         .ok()
         .is_some_and(|v| v.eq_ignore_ascii_case("true"));
@@ -88,7 +85,6 @@ fn main() -> ExitCode {
         config,
         online: AtomicUsize::new(0),
         session_id: Uuid::new_v4(),
-        key,
         admin: RwLock::new(admin::AdminLists::load(".", whitelist_enabled)),
         shutdown: Notify::new(),
     });

@@ -1,6 +1,6 @@
 # SlabMC
 
-An MIT-licensed Minecraft Java Edition server in Rust. Targets 26.3 (protocol 777).
+An MIT-licensed Minecraft Java Edition server in Rust. Targets 26.4 (protocol 778).
 
 Priorities, in order: low RAM, then speed, then vanilla parity. Parity still matters: never trade away vanilla behaviour or update order for a saving without saying so. The codebase has to stay ready for ports of Java mods, so vanilla content and mod content register the same way.
 
@@ -29,6 +29,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 ## Design rules
 
 - One game thread owns the world and runs the 20 TPS tick in vanilla's order. Tokio tasks only do networking. The game thread hands each connection encoded packet bodies as `Bytes`; the connection's writer task frames and compresses them.
+- Online login negotiates X25519 keys per connection, verifies the session with Mojang, then enables directional encryption after the client's options acknowledgement. Online and offline logins enable compression only after the login acknowledgement.
 - Encode a broadcast once and clone the `Bytes`.
 - The game thread works in one dimension at a time. `Game`'s world, players, entities and pending block changes are that dimension's; the other open dimensions wait in `Game::parked` and `Game::enter` swaps them. Each tick runs the overworld, the Nether and the End in vanilla order. Game time, weather, game rules and difficulty belong to the level and move with the swap. Code that handles a packet or ticks a dimension never asks which dimension it is in. Anything that reaches every player (chat, the tab list, commands with selectors) goes through `all_players`.
 - Only the overworld is always open. The Nether and the End each open with their own IO and worldgen threads when a player or a command first needs them. Each closes half a minute after its last player and chunk have gone. An empty Nether or End costs no memory and no threads.

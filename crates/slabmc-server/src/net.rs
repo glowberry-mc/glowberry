@@ -21,7 +21,7 @@ use slabmc_data::{
 };
 use slabmc_protocol::{
     Clientbound, DecodeError, encode,
-    frame::{FrameDecoder, FrameEncoder, FrameError, SharedSecret},
+    frame::{FrameDecoder, FrameEncoder, FrameError, StreamKey},
     packets::{
         config::{self, ClientInformation, KnownPack},
         handshake::{Intent, Intention},
@@ -40,7 +40,10 @@ use uuid::Uuid;
 
 use crate::{
     Shared,
-    auth::{self, ServerKey},
+    auth::{
+        self,
+        exchange::{Exchange, SERVER_ID, Transcript},
+    },
     game::{ConnId, Event, Joining},
 };
 
@@ -132,10 +135,10 @@ impl Conn {
     }
 
     /// Encrypts everything from here on, both ways.
-    fn enable_encryption(&mut self, secret: &SharedSecret) {
-        self.encoder.enable_encryption(secret);
-        self.decoder.enable_encryption(secret);
-        // Anything the client sent after its key packet is already encrypted.
+    fn enable_encryption(&mut self, outbound: &StreamKey, inbound: &StreamKey) {
+        self.encoder.enable_encryption(outbound);
+        self.decoder.enable_encryption(inbound);
+        // Bytes after the acknowledgement may already be in this read.
         self.decoder.decrypt(&mut self.read_buf);
     }
 
@@ -286,10 +289,6 @@ fn is_valid_name(name: &str) -> bool {
     name.len() <= 16 && name.bytes().all(|b| (b'!'..=b'~').contains(&b))
 }
 
-/// Logs a player in, in vanilla's order: hello, then in online mode the
-/// encryption request, key and session check, then compression and the
-/// profile. Everything after the key packet is encrypted.
-// 26.4: Port the key exchange, options acknowledgement and compression timing.
 async fn login(
     conn: &mut Conn,
     peer_ip: IpAddr,
@@ -305,12 +304,11 @@ async fn login(
         return Err(internal_error(conn, ILLEGAL_STATE, "Invalid characters in username").await);
     }
 
-    let (uuid, properties) = match &shared.key {
-        Some(key) => {
-            let joined = authenticate(conn, shared, logins, key, &name, deadline).await?;
-            (joined.uuid, joined.properties)
-        }
-        None => (offline_uuid(&name), Vec::new()),
+    let (uuid, properties) = if shared.config.online_mode {
+        let joined = authenticate(conn, shared, logins, &name, deadline).await?;
+        (joined.uuid, joined.properties)
+    } else {
+        (offline_uuid(&name), Vec::new())
     };
 
     let (access, bypasses_limit) = {
@@ -331,12 +329,10 @@ async fn login(
     }
 
     let threshold = shared.config.compression_threshold;
-    conn.send(&login::LoginCompression {
+    conn.send(&login::SetupCompression {
         threshold: threshold as i32,
     })
     .await?;
-    conn.encoder.enable_compression(threshold);
-    conn.decoder.enable_compression(threshold);
 
     // Vanilla takes whatever the session server sends, then fails to encode
     // a profile its own codec can't carry.
@@ -350,57 +346,64 @@ async fn login(
         name: &name,
         properties: &properties,
         session_id: shared.session_id,
+        options: login::ENABLE_COMPRESSION,
     })
     .await?;
     match login::Serverbound::decode(&conn.read().await?)? {
-        login::Serverbound::LoginAcknowledged => Ok(Profile {
-            uuid,
-            name,
-            properties,
-            client: ClientInformation::default(), // configuration fills this in
-        }),
+        login::Serverbound::LoginAcknowledged => {
+            conn.encoder.enable_compression(threshold);
+            conn.decoder.enable_compression(threshold);
+            Ok(Profile {
+                uuid,
+                name,
+                properties,
+                client: ClientInformation::default(), // configuration fills this in
+            })
+        }
         other => Err(unexpected(conn, other).await),
     }
 }
 
-/// Online mode: agrees a shared secret with the client, switches encryption
-/// on, then asks the session server who the player is.
+/// Verifies the key exchange and session before asking the client to encrypt.
 async fn authenticate(
     conn: &mut Conn,
     shared: &Shared,
     logins: &Logins,
-    key: &ServerKey,
     name: &str,
     deadline: Instant,
 ) -> Result<auth::Joined, ConnError> {
-    let verify_token = getrandom::u32().map_err(io::Error::other)?.to_be_bytes();
-    conn.send(&login::Hello {
-        server_id: "",
-        public_key: key.public_der(),
-        verify_token: &verify_token,
+    let exchange = Exchange::generate().map_err(|_| io::Error::other("generating X25519 key"))?;
+    let salt = getrandom::u64().map_err(io::Error::other)? as i64;
+    let server_key = exchange.public;
+    conn.send(&login::KeyRequest {
+        salt,
+        server_id: SERVER_ID,
+        public_key: &server_key,
         should_authenticate: true,
     })
     .await?;
 
-    let (secret, encrypted_token) = match login::Serverbound::decode(&conn.read().await?)? {
+    let (client_key, integrity) = match login::Serverbound::decode(&conn.read().await?)? {
         login::Serverbound::Key {
-            secret,
-            verify_token,
-        } => (secret, verify_token),
+            public_key,
+            integrity,
+        } => (public_key, integrity),
         other => return Err(unexpected(conn, other).await),
     };
-    if key.decrypt(&encrypted_token).as_deref() != Some(&verify_token[..]) {
-        return Err(internal_error(conn, ILLEGAL_STATE, "Protocol error").await);
-    }
-    // Vanilla uses the secret as the IV too, so only a 16 byte AES key works.
-    let Some(secret) = key
-        .decrypt(&secret)
-        .and_then(|secret| SharedSecret::try_from(secret.as_slice()).ok())
-    else {
+    let transcript = Transcript {
+        salt,
+        client_name: name,
+        server_key: &server_key,
+        client_key: &client_key,
+    };
+    let Ok(keys) = exchange.agree(&client_key, &transcript).and_then(|keys| {
+        transcript.verify(&keys, &integrity)?;
+        Ok(keys)
+    }) else {
         return Err(internal_error(conn, ILLEGAL_STATE, "Protocol error").await);
     };
-    let hash = auth::server_hash("", &secret, key.public_der());
-    conn.enable_encryption(&secret);
+    let (outbound, inbound) = keys.streams(&integrity);
+    let digest = keys.auth_digest;
 
     let (url, player) = (shared.config.session_server.clone(), name.to_owned());
     let lookups = logins.lookups.clone();
@@ -408,7 +411,7 @@ async fn authenticate(
         let permit = lookups.acquire_owned().await.expect("never closed");
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            auth::has_joined(&url, &player, &hash, deadline.into_std())
+            auth::has_joined(&url, &player, &digest, deadline.into_std())
         })
         .await
     };
@@ -424,6 +427,12 @@ async fn authenticate(
     };
     match result {
         Ok(Ok(Some(joined))) => {
+            conn.send(&login::ApplyOptions(login::ENABLE_ENCRYPTION))
+                .await?;
+            match login::Serverbound::decode(&conn.read().await?)? {
+                login::Serverbound::OptionsApplied => conn.enable_encryption(&outbound, &inbound),
+                other => return Err(unexpected(conn, other).await),
+            }
             info!("Authenticated {name} with UUID {}", joined.uuid);
             Ok(joined)
         }
@@ -470,6 +479,7 @@ async fn unexpected(conn: &mut Conn, packet: login::Serverbound) -> ConnError {
     let message = match packet {
         login::Serverbound::Hello { .. } => "Unexpected hello packet",
         login::Serverbound::Key { .. } => "Unexpected key packet",
+        login::Serverbound::OptionsApplied => "Unexpected acknowledgement packet",
         login::Serverbound::LoginAcknowledged => "Unexpected login acknowledgement packet",
         login::Serverbound::Other(login_ids::CUSTOM_QUERY_ANSWER | login_ids::COOKIE_RESPONSE) => {
             let reason = translated("multiplayer.disconnect.unexpected_query_response");
@@ -604,12 +614,11 @@ async fn read_play(
 mod tests {
     use std::{
         io::{BufRead, BufReader, Write},
-        sync::{OnceLock, atomic::AtomicUsize},
+        sync::atomic::AtomicUsize,
         thread,
     };
 
     use bytes::BufMut;
-    use rsa::{PublicKey, pkcs8::DecodePublicKey, traits::PublicKeyParts};
     use slabmc_data::packets::{
         configuration::serverbound as config_ids,
         handshake::serverbound as handshake_ids,
@@ -624,10 +633,7 @@ mod tests {
     /// Where nothing listens: a login that gets this far fails the test.
     const NOWHERE: &str = "http://127.0.0.1:9";
 
-    /// One key for every test: generating RSA keys is slow in debug builds.
     fn shared(session_server: &str) -> Shared {
-        static KEY: OnceLock<ServerKey> = OnceLock::new();
-        let key = KEY.get_or_init(ServerKey::generate);
         Shared {
             config: Config {
                 session_server: session_server.into(),
@@ -635,7 +641,6 @@ mod tests {
             },
             online: AtomicUsize::new(0),
             session_id: Uuid::nil(),
-            key: Some(key.clone()),
             admin: std::sync::RwLock::new(crate::admin::AdminLists::load(
                 std::env::temp_dir().join("slabmc-net-test-empty"),
                 false,
@@ -646,7 +651,10 @@ mod tests {
 
     fn offline() -> Shared {
         Shared {
-            key: None,
+            config: Config {
+                online_mode: false,
+                ..Config::default()
+            },
             ..shared(NOWHERE)
         }
     }
@@ -735,11 +743,15 @@ mod tests {
             serde_json::from_str(Reader::new(&payload).string(262_144).unwrap()).unwrap()
         }
 
-        /// Follows the compression packet, as the client does.
-        async fn compression(&mut self) {
+        async fn compression_threshold(&mut self) -> usize {
             let (id, payload) = self.recv().await;
             assert_eq!(id, clientbound::SETUP_COMPRESSION);
-            let threshold = Reader::new(&payload).varint().unwrap() as usize;
+            Reader::new(&payload).varint().unwrap() as usize
+        }
+
+        /// The acknowledgement and the first compressed packet can share a single write.
+        fn acknowledge_login(&mut self, threshold: usize) {
+            self.send(serverbound::LOGIN_ACKNOWLEDGED, |_| {});
             self.conn.encoder.enable_compression(threshold);
             self.conn.decoder.enable_compression(threshold);
         }
@@ -764,43 +776,49 @@ mod tests {
         (client, server)
     }
 
-    /// Logs in as alice, checks the encryption request, and answers it the
-    /// way the vanilla client does. Returns the shared secret and the
-    /// server's key.
-    async fn handshake(client: &mut Client, tamper_token: bool) -> (SharedSecret, Vec<u8>) {
+    /// Answers the key request but leaves the stream clear until the server asks to encrypt.
+    async fn handshake(client: &mut Client, tamper: bool) -> (StreamKey, StreamKey, String) {
         client.begin(PROTOCOL_VERSION, 2, "alice").await;
         let (id, payload) = client.recv().await;
         assert_eq!(id, clientbound::KEY);
         let mut r = Reader::new(&payload);
-        assert_eq!(r.string(20).unwrap(), "");
-        let mut array = || {
-            let len = r.varint().unwrap() as usize;
-            r.bytes(len).unwrap().to_vec()
-        };
-        let (public_der, mut token) = (array(), array());
-        assert_eq!(token.len(), 4);
-        assert!(r.bool().unwrap(), "should_authenticate");
+        let salt = r.i64().unwrap();
+        assert_eq!(r.string(20).unwrap(), "server");
+        let len = r.varint().unwrap() as usize;
+        let server_key = r.bytes(len).unwrap().try_into().unwrap();
+        assert!(r.bool().unwrap(), "should authenticate");
         assert_eq!(r.remaining(), 0);
 
-        let public = PublicKey::from_public_key_der(&public_der).unwrap();
-        assert_eq!(public.size(), 128, "vanilla uses 1024 bit RSA");
-        let secret: SharedSecret = *b"fedcba9876543210";
-        if tamper_token {
-            token[0] ^= 1;
+        let exchange = Exchange::generate().unwrap();
+        let client_key = exchange.public;
+        let transcript = Transcript {
+            salt,
+            client_name: "alice",
+            server_key: &server_key,
+            client_key: &client_key,
+        };
+        let keys = exchange.agree(&server_key, &transcript).unwrap();
+        let mut signature = transcript.sign(&keys);
+        let (inbound, outbound) = keys.streams(&signature);
+        if tamper {
+            signature[0] ^= 1;
         }
-        let encrypted_secret = public.pkcs1v15_encrypt(&secret).unwrap();
-        let encrypted_token = public.pkcs1v15_encrypt(&token).unwrap();
         client.send(serverbound::KEY, |out| {
-            out.put_varint(encrypted_secret.len() as i32);
-            out.put_slice(&encrypted_secret);
-            out.put_varint(encrypted_token.len() as i32);
-            out.put_slice(&encrypted_token);
+            out.put_varint(client_key.len() as i32);
+            out.put_slice(&client_key);
+            out.put_slice(&signature);
         });
         client.flush().await;
-        // From here the client only understands encrypted bytes, so every
-        // packet it decodes proves the server switched encryption on.
-        client.conn.enable_encryption(&secret);
-        (secret, public_der)
+        (outbound, inbound, keys.auth_digest)
+    }
+
+    async fn accept_encryption(client: &mut Client, outbound: &StreamKey, inbound: &StreamKey) {
+        let (id, options) = client.recv().await;
+        assert_eq!(id, clientbound::APPLY_OPTIONS);
+        assert_eq!(options[..], [1]);
+        client.send(serverbound::OPTIONS_APPLIED, |_| {});
+        client.flush().await;
+        client.conn.enable_encryption(outbound, inbound);
     }
 
     /// Vanilla's disconnect for an exception thrown while handling a packet.
@@ -822,10 +840,11 @@ mod tests {
             r#"{"id":"069a79f444e94726a5befca90e38aaf5","name":"alice","properties":[{"name":"textures","value":"e30=","signature":"c2ln"}]}"#,
         );
         let (mut client, server) = start(shared(&url), Logins::default()).await;
-        let (secret, public_der) = handshake(&mut client, false).await;
+        let (outbound, inbound, hash) = handshake(&mut client, false).await;
+        accept_encryption(&mut client, &outbound, &inbound).await;
 
         // Vanilla sends compression only after the session check, encrypted.
-        client.compression().await;
+        let threshold = client.compression_threshold().await;
         let (id, payload) = client.recv().await;
         assert_eq!(id, clientbound::LOGIN_FINISHED);
         let mut r = Reader::new(&payload);
@@ -837,15 +856,17 @@ mod tests {
         assert_eq!(r.string(32767).unwrap(), "e30=");
         assert!(r.bool().unwrap());
         assert_eq!(r.string(1024).unwrap(), "c2ln");
+        assert_eq!(r.uuid().unwrap(), Uuid::nil());
+        assert_eq!(r.u8().unwrap(), 2);
+        assert_eq!(r.remaining(), 0);
 
-        client.send(serverbound::LOGIN_ACKNOWLEDGED, |_| {});
+        client.acknowledge_login(threshold);
         client.send(config_ids::FINISH_CONFIGURATION, |_| {});
         client.flush().await;
         let profile = server.await.unwrap().unwrap().unwrap();
         assert_eq!((profile.uuid, profile.name.as_str()), (NOTCH, "alice"));
         assert_eq!(profile.properties[0].signature.as_deref(), Some("c2ln"));
 
-        let hash = auth::server_hash("", &secret, &public_der);
         assert_eq!(
             session_server.join().unwrap(),
             format!("GET /session/minecraft/hasJoined?username=alice&serverId={hash} HTTP/1.1")
@@ -869,11 +890,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wrong_verify_token_is_a_protocol_error() {
+    async fn wrong_integrity_value_is_a_protocol_error() {
         let (mut client, server) = start(shared(NOWHERE), Logins::default()).await;
         handshake(&mut client, true).await;
-        // Vanilla rejects the key before switching encryption on.
-        client.conn.decoder = FrameDecoder::default();
         let expected = internal_error(ILLEGAL_STATE, "Protocol error");
         assert_eq!(client.disconnected().await, expected);
         assert!(server.await.unwrap().is_err());
@@ -897,14 +916,17 @@ mod tests {
             out.put_string("alice");
             out.put_uuid(Uuid::nil());
         };
-        let key: Payload = |out| out.put_slice(&[1, 0, 1, 0]);
+        let key: Payload = |out| {
+            out.put_varint(login::X25519_DER_LEN as i32);
+            out.put_slice(&[0; login::X25519_DER_LEN + 32]);
+        };
         for (id, payload, message) in [
             (serverbound::HELLO, hello, "Unexpected hello packet"),
             (serverbound::KEY, key, "Unexpected key packet"),
         ] {
             let (mut client, server) = start(offline(), Logins::default()).await;
             client.begin(PROTOCOL_VERSION, 2, "alice").await;
-            client.compression().await;
+            client.compression_threshold().await;
             assert_eq!(client.recv().await.0, clientbound::LOGIN_FINISHED);
             client.send(id, payload);
             client.send(serverbound::LOGIN_ACKNOWLEDGED, |_| {});
@@ -994,9 +1016,11 @@ mod tests {
         let timeout = Duration::from_millis(300);
         let (mut client, server) = start(offline(), logins(1, timeout)).await;
         client.begin(PROTOCOL_VERSION, 2, "alice").await;
-        client.compression().await;
-        assert_eq!(client.recv().await.0, clientbound::LOGIN_FINISHED);
-        client.send(serverbound::LOGIN_ACKNOWLEDGED, |_| {});
+        let threshold = client.compression_threshold().await;
+        let (id, payload) = client.recv().await;
+        assert_eq!(id, clientbound::LOGIN_FINISHED);
+        assert_eq!(payload.last(), Some(&2));
+        client.acknowledge_login(threshold);
         client.flush().await;
 
         tokio::time::sleep(timeout * 2).await;
@@ -1004,6 +1028,63 @@ mod tests {
         client.flush().await;
         let profile = server.await.unwrap().unwrap().unwrap();
         assert_eq!(profile.uuid, offline_uuid("alice"));
+    }
+
+    #[tokio::test]
+    async fn compressed_offline_login_sends_known_pack_or_full_registries() {
+        use slabmc_data::packets::configuration::clientbound as ids;
+        for known_pack in [true, false] {
+            let (mut client, server) = start(offline(), Logins::default()).await;
+            client.begin(PROTOCOL_VERSION, 2, "alice").await;
+            let threshold = client.compression_threshold().await;
+            let (id, payload) = client.recv().await;
+            assert_eq!(id, clientbound::LOGIN_FINISHED);
+            assert_eq!(payload.last(), Some(&2));
+            client.acknowledge_login(threshold);
+            let core = KnownPack::vanilla_core();
+            client.send(config_ids::SELECT_KNOWN_PACKS, |out| {
+                out.put_varint(i32::from(known_pack));
+                if known_pack {
+                    out.put_string(&core.namespace);
+                    out.put_string(&core.id);
+                    out.put_string(&core.version);
+                }
+            });
+            client.flush().await;
+
+            for expected in [
+                ids::CUSTOM_PAYLOAD,
+                ids::UPDATE_ENABLED_FEATURES,
+                ids::SELECT_KNOWN_PACKS,
+            ] {
+                assert_eq!(client.recv().await.0, expected);
+            }
+            for registry in SYNCED_REGISTRIES {
+                let (id, payload) = client.recv().await;
+                assert_eq!(id, ids::REGISTRY_DATA);
+                let mut r = Reader::new(&payload);
+                assert_eq!(r.string(32767).unwrap(), registry.name);
+                assert_eq!(r.varint().unwrap() as usize, registry.entries.len());
+                for (index, entry) in registry.entries.iter().enumerate() {
+                    assert_eq!(r.string(32767).unwrap(), *entry);
+                    assert_eq!(r.bool().unwrap(), !known_pack);
+                    if !known_pack {
+                        let nbt = registry.entry_nbt(index);
+                        assert!(!nbt.is_empty());
+                        assert_eq!(r.bytes(nbt.len()).unwrap(), nbt);
+                    }
+                }
+                assert_eq!(r.remaining(), 0);
+            }
+            assert_eq!(client.recv().await.0, ids::UPDATE_TAGS);
+            assert_eq!(client.recv().await.0, ids::FINISH_CONFIGURATION);
+            client.send(config_ids::FINISH_CONFIGURATION, |_| {});
+            client.flush().await;
+            assert_eq!(
+                server.await.unwrap().unwrap().unwrap().uuid,
+                offline_uuid("alice")
+            );
+        }
     }
 
     #[tokio::test]
@@ -1015,8 +1096,9 @@ mod tests {
         );
         let (url, session_server) = fake_session_server(200, &body);
         let (mut client, server) = start(shared(&url), Logins::default()).await;
-        handshake(&mut client, false).await;
-        client.compression().await;
+        let (outbound, inbound, _) = handshake(&mut client, false).await;
+        accept_encryption(&mut client, &outbound, &inbound).await;
+        client.compression_threshold().await;
         let message = "Failed to encode packet 'clientbound/minecraft:login_finished'";
         let expected = internal_error("io.netty.handler.codec.EncoderException", message);
         assert_eq!(client.disconnected().await, expected);

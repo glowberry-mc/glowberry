@@ -35,13 +35,12 @@ slabmc-protocol.workspace = true
 slabmc-structures.workspace = true
 slabmc-terrain.workspace = true
 regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
-rsa = { version = "0.10", features = ["pkcs1v15"] }
+ring = "=0.17.14"
 rustix = { version = "1", features = ["fs", "process"], optional = true }
 # ring rather than ureq's default aws-lc-rs: much smaller, and TLS is only used for session checks.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
-sha1 = "0.11"
 sha2 = { version = "0.11", optional = true }
 smallvec = "1"
 target-lexicon = { version = "0.13", optional = true }

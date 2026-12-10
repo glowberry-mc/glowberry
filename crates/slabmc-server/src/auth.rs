@@ -1,78 +1,15 @@
-//! Online mode: the server's key pair, the server hash, and the session
-//! server check that proves a player owns the account they claim.
+//! Checks that an online player owns the account they claim.
 
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use rsa::{PrivateKey, pkcs8::EncodePublicKey};
 use serde_json::Value;
-use sha1::{Digest, Sha1};
 use slabmc_protocol::packets::login::ProfileProperty;
 use uuid::Uuid;
 
-/// The RSA key pair clients encrypt the shared secret with. Vanilla makes a
-/// fresh 1024 bit pair each time it starts.
-#[derive(Clone)]
-pub struct ServerKey {
-    private: PrivateKey,
-    /// X.509 `SubjectPublicKeyInfo`, as Java's `PublicKey.getEncoded` gives it.
-    public_der: Box<[u8]>,
-}
-
-impl ServerKey {
-    pub fn generate() -> Self {
-        let private =
-            PrivateKey::new(&mut getrandom::SysRng, 1024).expect("generating the server's RSA key");
-        let public_der = private
-            .to_public_key()
-            .to_public_key_der()
-            .expect("encoding the server's public key")
-            .into_vec()
-            .into();
-        Self {
-            private,
-            public_der,
-        }
-    }
-
-    pub fn public_der(&self) -> &[u8] {
-        &self.public_der
-    }
-
-    /// RSA PKCS#1 v1.5 decryption, as the client encrypts with.
-    pub fn decrypt(&self, ciphertext: &[u8]) -> Option<Vec<u8>> {
-        self.private.pkcs1v15_decrypt(ciphertext).ok()
-    }
-}
-
-/// The hash both sides send the session server: SHA-1 over the server id, the
-/// shared secret and the public key, printed the way Java's
-/// `new BigInteger(digest).toString(16)` prints it (signed, no leading zeros).
-pub fn server_hash(server_id: &str, secret: &[u8], public_key: &[u8]) -> String {
-    let mut digest: [u8; 20] = Sha1::new()
-        .chain_update(server_id)
-        .chain_update(secret)
-        .chain_update(public_key)
-        .finalize()
-        .into();
-    let negative = digest[0] & 0x80 != 0;
-    if negative {
-        // Two's complement, so the hex below is the magnitude.
-        let mut carry = true;
-        for byte in digest.iter_mut().rev() {
-            (*byte, carry) = (!*byte).overflowing_add(u8::from(carry));
-        }
-    }
-    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    let hex = hex.trim_start_matches('0');
-    format!(
-        "{}{}",
-        if negative { "-" } else { "" },
-        if hex.is_empty() { "0" } else { hex }
-    )
-}
+pub mod exchange;
 
 /// The profile the session server vouches for.
 #[derive(Debug, PartialEq, Eq)]
@@ -90,7 +27,7 @@ pub struct Unavailable;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Asks the session server whether `name` has joined a server with this hash.
+/// Asks the session server whether `name` has joined a server with this digest.
 /// `None` means it hasn't: the session is invalid. Blocks, so run it off the
 /// async workers. Gives up at `deadline`, counted from before the call waited
 /// for a thread, so a backlog can't keep a login's lookup alive after it.
@@ -183,35 +120,6 @@ fn parse_profile(body: &str) -> Option<Joined> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn server_hash_matches_minecraft() {
-        // The well known examples: SHA-1 of the name alone, printed as Java does.
-        assert_eq!(
-            server_hash("Notch", &[], &[]),
-            "4ed1f46bbe04bc756bcb17c0c7ce3e4632f06a48"
-        );
-        assert_eq!(
-            server_hash("jeb_", &[], &[]),
-            "-7c9d5b0044c130109a5d7b5fb5c317c02b4e28c1"
-        );
-        assert_eq!(
-            server_hash("simon", &[], &[]),
-            "88e16a1019277b15d58faf0541e11910eb756f6"
-        );
-    }
-
-    #[test]
-    fn server_hash_covers_id_secret_and_key_in_order() {
-        assert_eq!(
-            server_hash("", b"Not", b"ch"),
-            server_hash("Notch", &[], &[])
-        );
-        assert_ne!(
-            server_hash("", b"ch", b"Not"),
-            server_hash("Notch", &[], &[])
-        );
-    }
 
     #[test]
     fn parses_session_server_profile() {
