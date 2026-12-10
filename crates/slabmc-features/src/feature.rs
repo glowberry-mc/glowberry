@@ -217,7 +217,7 @@ impl Feature {
             | "minecraft:multiface_growth"
             | "minecraft:speleothem"
             | "minecraft:speleothem_cluster"
-            | "minecraft:large_dripstone") => Self::Cave(Cave::parse(kind, json, registries)),
+            | "minecraft:large_speleothem") => Self::Cave(Cave::parse(kind, json, registries)),
             kind @ ("minecraft:huge_red_mushroom" | "minecraft:huge_brown_mushroom") => {
                 Self::Mushroom(Box::new(HugeMushroom::parse(
                     json,

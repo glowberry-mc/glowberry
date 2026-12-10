@@ -51,7 +51,7 @@ impl Cave {
             "minecraft:speleothem_cluster" => {
                 Self::Cluster(Box::new(dripstone::Cluster::parse(json)))
             }
-            "minecraft:large_dripstone" => Self::Large(Box::new(dripstone::Large::parse(json))),
+            "minecraft:large_speleothem" => Self::Large(Box::new(dripstone::Large::parse(json))),
             _ => unreachable!(),
         }
     }

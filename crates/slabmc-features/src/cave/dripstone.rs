@@ -1,7 +1,7 @@
 use serde_json::Value;
 use slabmc_data::{
     BlockState,
-    block::{DRIPSTONE_BLOCK, LAVA, WATER},
+    block::{LAVA, WATER},
 };
 
 use crate::{
@@ -336,6 +336,7 @@ fn scan(
 
 #[derive(Debug)]
 pub struct Large {
+    base: BlockState,
     radius: IntProvider,
     upper_bluntness: FloatProvider,
     lower_bluntness: FloatProvider,
@@ -351,6 +352,7 @@ pub struct Large {
 impl Large {
     pub fn parse(json: &Value) -> Self {
         Self {
+            base: state(&json["base_block"]),
             radius: IntProvider::parse(&json["column_radius"]),
             upper_bluntness: FloatProvider::parse(&json["stalactite_bluntness"]),
             lower_bluntness: FloatProvider::parse(&json["stalagmite_bluntness"]),
@@ -375,7 +377,7 @@ impl Large {
         };
         if [top, bottom].into_iter().any(|at| {
             let state = get(level, at);
-            !self.replaceable.contains(state) && state.block() != DRIPSTONE_BLOCK.block()
+            !self.replaceable.contains(state) && state.block() != self.base.block()
         }) {
             return false;
         }
@@ -417,7 +419,7 @@ impl Large {
         let upper = upper.anchor_in(level, wind);
         let lower = lower.anchor_in(level, wind);
         for formation in [upper, lower].into_iter().flatten() {
-            formation.place(level, random, wind, &self.replaceable);
+            formation.place(level, random, wind, self);
         }
         true
     }
@@ -539,9 +541,9 @@ impl Formation {
                     }
                     let block = get(level, at);
                     if hollow(block) || block.block() == LAVA.block() {
-                        set(level, at, DRIPSTONE_BLOCK);
+                        set(level, at, config.base);
                         entered_cave = true;
-                    } else if entered_cave && rock.contains(block) {
+                    } else if entered_cave && config.replaceable.contains(block) {
                         break;
                     }
                 }
