@@ -9,13 +9,8 @@
 //!   trunk instead.
 //! - Logs and leaves only replace air and the blocks trees replace. Leaves
 //!   in water are waterlogged.
-//! - Last, leaves get their distance from a log, layer by layer outwards
-//!   from the logs and the soil below them. Each layer is a Java hash set
-//!   walked in its own order, and a leaf reached twice keeps the later,
-//!   larger distance, so leaves next to a log can end up at 2. The walk
-//!   takes in other trees' logs and leaves inside the tree's box, and goes
-//!   back a layer whenever it finds one nearer a log. Vanilla saves
-//!   exactly what this walk gives, so we walk the same way.
+//! - Leaves take their nearest distance from the logs and the soil below.
+//!   Existing leaves inside the new tree's box can also get nearer.
 
 mod decorators;
 mod roots;
@@ -334,13 +329,8 @@ struct TrunkBase {
         true
     }
 
-    /// Gives leaves their distance from the logs, as vanilla's walk does.
-    /// It walks one layer at a time, each a Java hash set, taking the first
-    /// position left in the layer. A neighbour joins the next layer, unless
-    /// it is a log (any log) or leaves that already have a smaller distance:
-    /// then it joins the layer for that distance and the walk goes back
-    /// there at once, so the rest of the current leaf's neighbours count
-    /// from it too. Leaves of other trees are walked like this tree's.
+    /// Spread outwards from this tree's logs and soil. An equally near leaf
+    /// still leads to its neighbours when two canopies overlap.
     fn set_distances(&mut self) {
         let (low, high) = (self.low, self.high);
         let inside = |p: [i32; 3]| (0..3).all(|i| (low[i]..=high[i]).contains(&p[i]));
@@ -348,47 +338,37 @@ struct TrunkBase {
         for &pos in &self.shaped {
             shape.fill(pos);
         }
-        let mut seen = std::collections::HashSet::new();
-        let mut layers: [JavaSet; 7] = Default::default();
-        layers[0] = std::mem::take(&mut self.sources);
-        let mut distance = 0;
-        while distance < layers.len() {
-            if layers[distance].len == 0 {
-                distance += 1;
-                continue;
-            }
-            let pos = layers[distance].pop_first();
+        let mut layer = std::mem::take(&mut self.sources);
+        let mut next = JavaSet::default();
+        for pos in layer.iter() {
             shape.fill(pos);
-            if distance > 0 {
-                const DISTANCES: [&str; 8] = ["0", "1", "2", "3", "4", "5", "6", "7"];
-                let state = self.get(pos);
-                if let Some(state) = state.with_str("distance", DISTANCES[distance]) {
-                    self.level.set_block(pos[0], pos[1], pos[2], state);
+        }
+        for distance in ["1", "2", "3", "4", "5", "6"] {
+            while layer.len != 0 {
+                let pos = layer.pop_first();
+                for [dx, dy, dz] in NEIGHBOURS {
+                    let near = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+                    if !inside(near) {
+                        continue;
+                    }
+                    let state = self.get(near);
+                    if !is_leaves(state) {
+                        continue;
+                    }
+                    let Some(known) = state.get_str("distance") else {
+                        continue;
+                    };
+                    if known >= distance {
+                        if known != distance {
+                            let leaf = state.with_str("distance", distance).unwrap();
+                            self.level.set_block(near[0], near[1], near[2], leaf);
+                        }
+                        shape.fill(near);
+                        next.insert(near);
+                    }
                 }
             }
-            seen.insert(pos);
-            for [dx, dy, dz] in NEIGHBOURS {
-                let near = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
-                if !inside(near) || seen.contains(&near) {
-                    continue;
-                }
-                let state = self.get(near);
-                let known = if is_log(state) {
-                    0
-                } else if is_leaves(state) {
-                    state
-                        .get_str("distance")
-                        .and_then(|d| d.parse().ok())
-                        .unwrap_or(7)
-                } else {
-                    continue;
-                };
-                let layer = known.min(distance + 1);
-                distance = distance.min(layer);
-                if let Some(layer) = layers.get_mut(layer) {
-                    layer.insert(near);
-                }
-            }
+            std::mem::swap(&mut layer, &mut next);
         }
         self.update_edges(&shape);
     }

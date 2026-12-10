@@ -23,11 +23,11 @@ fn step_sine(step: i64) -> f32 {
 }
 
 pub fn sin(angle: f64) -> f32 {
-    step_sine((angle * STEPS_PER_RADIAN) as i64)
+    step_sine((angle * STEPS_PER_RADIAN).round() as i64)
 }
 
 pub fn cos(angle: f64) -> f32 {
-    step_sine((angle * STEPS_PER_RADIAN + 16384.0) as i64)
+    step_sine(((angle * STEPS_PER_RADIAN).round() as i64).wrapping_add(16_384))
 }
 
 #[cfg(test)]

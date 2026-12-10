@@ -104,12 +104,9 @@ SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
   radius. Each trunk and foliage placer's shape, draws and order came from
   `place` traces, as did the decorators. The fancy oak's crown is measured
   in `slabmc-features`' `tree.rs`.
-- **Leaf distance.** Last, a tree walks its leaves outwards from its logs
-  and the soil under them, one layer at a time. Each layer is a Java hash
-  set, taken first position first, and a leaf reached twice keeps the later
-  distance. The walk also takes in other trees' logs and leaves inside the
-  tree's box: a log, or leaves that already have a smaller distance, joins
-  that layer, and the walk goes back to it at once.
+- **Leaf distance.** In 26.4 each leaf takes its nearest distance from the
+  new logs and their soil. The walk crosses existing leaves in overlapping
+  canopies when the new path is equally short or shorter.
 - **Leaf litter on slopes.** Ground decoration centres its vertical range
   one block above the lowest trunk or soil write. A poplar that leaves
   existing dirt beneath its trunk draws one block higher than a tree that

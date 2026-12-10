@@ -189,10 +189,10 @@ pub(crate) fn is_full_occluder(state: BlockState) -> bool {
 /// Whether `state` fully supports face `direction`, so something can hang
 /// from or stand on it. That is its collision shape covering the face,
 /// apart from the few blocks whose support shape differs.
-    use slabmc_data::block::{CHORUS_FLOWER, MUD, SNOW, SOUL_SAND};
+    use slabmc_data::block::{CHORUS_FLOWER, HONEY_BLOCK, MUD, SNOW, SOUL_SAND};
     static LEAVES: OnceLock<Blocks> = OnceLock::new();
     let block = state.block();
-    if block == SOUL_SAND.block() || block == MUD.block() {
+    if [SOUL_SAND.block(), MUD.block(), HONEY_BLOCK.block()].contains(&block) {
         return true;
     }
     if block == SNOW.block() {

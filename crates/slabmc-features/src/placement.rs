@@ -276,13 +276,13 @@ impl Modifier {
                 let sy = height.sample(random);
                 let sx = xz.sample(random);
                 let sz = xz.sample(random);
-                for dx in 0..=sx {
-                    for dy in 0..=sy {
-                        for dz in 0..=sz {
+                for dx in 0..sx {
+                    for dy in 0..sy {
+                        for dz in 0..sz {
                             let bounds = [
-                                dx == 0 || dx == sx,
-                                dy == 0 || dy == sy,
-                                dz == 0 || dz == sz,
+                                dx == 0 || dx + 1 == sx,
+                                dy == 0 || dy + 1 == sy,
+                                dz == 0 || dz + 1 == sz,
                             ];
                             let wanted = match bounds.iter().filter(|&&b| b).count() {
                                 0 => *interior,
