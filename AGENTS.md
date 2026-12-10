@@ -160,7 +160,8 @@ vanilla uses the plains biome and matching bedrock, dirt and grass layers. Both
 servers run with structures disabled and peaceful difficulty. The servers use loopback ports 25731 and 25732. The benchmark
 removes its trial directories and stops its children on exit or Ctrl-C.
 
-The bots teleport to fixed positions 12 chunks apart. A trial samples once
+The bots teleport to fixed positions 12 chunks apart. On normal terrain they
+start in creative at y 320 and fall to the surface. A trial samples once
 they are in place, have received the inner 13 by 13 chunks and four view-edge
 chunks, and have seen no new chunks for 10 seconds. SlabMC also waits for its
 chunk count from the status line, which prints once per minute. RSS and peak RSS

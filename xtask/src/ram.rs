@@ -347,6 +347,12 @@ impl Benchmark {
         }
         fs::write(dir.join("ops.json"), serde_json::to_vec(&operators)?)?;
 
+        // A normal world's surface depends on the seed and the column. Start
+        // above it in creative so the bot can land without taking damage.
+        let (game_mode, bot_height) = match self.level {
+            Level::Flat => ("survival", "-60"),
+            Level::Normal => ("creative", "320"),
+        };
         let mut command = Command::new("nice");
         command.args(["-n", "15"]);
         let ready = match server {
@@ -357,6 +363,7 @@ impl Benchmark {
                     .env("SLABMC_ONLINE_MODE", "false")
                     .env("SLABMC_VIEW_DISTANCE", "10")
                     .env("SLABMC_WORLD", "world")
+                    .env("SLABMC_GAMEMODE", game_mode)
                     .env(
                         "SLABMC_LEVEL_TYPE",
                         match self.level {
@@ -386,7 +393,7 @@ impl Benchmark {
                     dir.join("server.properties"),
                     format!(
                         "server-ip=127.0.0.1\nserver-port=25732\nonline-mode=false\n\
-                         {level}\nlevel-seed={}\nview-distance=10\nsimulation-distance=10\n\
+                         {level}\nlevel-seed={}\ngamemode={game_mode}\nview-distance=10\nsimulation-distance=10\n\
                          generate-structures=false\ndifficulty=peaceful\n",
                         self.seed
                     ),
@@ -434,6 +441,7 @@ impl Benchmark {
                 "--ram",
                 &format!("{x}.5"),
                 &format!("{z}.5"),
+                bot_height,
             ]);
             bots.push((Process::logged(command, dir, &log)?, log, 0));
         }
