@@ -24,6 +24,7 @@ pub enum BlockPredicate {
     WouldSurvive([i32; 3], BlockState),
     Sturdy([i32; 3], Direction),
     InsideWorld([i32; 3]),
+    BelowHeightmap([i32; 3], Heightmap),
     /// Between two heights, either of which may be left open.
     Height([i32; 3], Option<Edge>, Option<Edge>),
     All(Box<[BlockPredicate]>),
@@ -74,6 +75,9 @@ impl BlockPredicate {
                 .collect()
         };
         match json["type"].as_str().expect("a predicate type") {
+            "minecraft:below_heightmap" => {
+                Self::BelowHeightmap(at, Heightmap::parse(&json["heightmap"]))
+            }
             "minecraft:true" => Self::True,
             "minecraft:matching_blocks" => Self::Blocks(at, Blocks::parse(&json["blocks"])),
             "minecraft:matching_block_tag" => {
@@ -127,6 +131,10 @@ impl BlockPredicate {
             Self::Solid(d) => block::is_solid(block(*d)),
             Self::Replaceable(d) => block(*d).data().is_replaceable(),
             Self::WouldSurvive(d, state) => survives(*state, level, at(*d)),
+            Self::BelowHeightmap(d, heightmap) => {
+                let [x, y, z] = at(*d);
+                y < level.height(*heightmap, x, z)
+            }
             Self::InsideWorld(d) => level.bounds().contains(at(*d)[1]),
             Self::Height(d, min, max) => {
                 let y = at(*d)[1];
@@ -158,9 +166,6 @@ enum Support {
     /// On cactus or a block in this tag, with no solid or lava neighbours and
     /// no fluid directly above.
     Cactus(Blocks),
-    /// On a full opaque block in low light, or on a block in the tag that
-    /// bypasses the light and shape checks.
-    Mushroom(Blocks),
     SturdyTop,
     WallCoral,
     SeaPickle,
@@ -232,7 +237,7 @@ fn support(state: BlockState) -> Option<&'static Support> {
                     "minecraft:brown_mushroom",
                     "minecraft:red_mushroom",
                 ])),
-                Support::Mushroom(tag("minecraft:overrides_mushroom_light_requirement")),
+                Support::SturdyTop,
             ),
             (
                 Blocks::parse(&serde_json::json!("minecraft:leaf_litter")),
@@ -298,18 +303,6 @@ fn support(state: BlockState) -> Option<&'static Support> {
         .map(|(_, support)| support)
 }
 
-/// Whether a mushroom keeps its place over `below` in this much light, or
-/// `None` for any other block. Vanilla asks again once a new chunk is lit,
-/// which is when a mushroom placed beside lava goes.
-pub fn mushroom_survives(state: BlockState, below: BlockState, light: u8) -> Option<bool> {
-    match support(state)? {
-        Support::Mushroom(ground) => {
-            Some(ground.contains(below) || light < 13 && block::is_full_occluder(below))
-        }
-        _ => None,
-    }
-}
-
 /// Whether `state` would stay put at `pos`.
     if state.block() == slabmc_data::block::SMALL_DRIPLEAF.block() {
         return crate::cave::small_dripleaf_survives(state, level, [x, y, z]);
@@ -340,9 +333,6 @@ pub fn mushroom_survives(state: BlockState, below: BlockState, light: u8) -> Opt
                     !block::is_solid(neighbour)
                         && neighbour.data().fluid.kind() != LAVA.data().fluid.kind()
                 })
-        }
-        Some(Support::Mushroom(_)) => {
-            mushroom_survives(state, below, level.light_level([x, y, z])).unwrap_or(true)
         }
         Some(Support::WallCoral) => {
             let facing = Direction::parse(state.get_str("facing").unwrap_or("north"));

@@ -39,11 +39,10 @@ use slabmc_data::{BlockId, BlockState, FluidId, SyncedRegistry, block, property:
 use slabmc_features::{
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
-    mushroom_survives,
     random::FeatureRandom,
     value::{Bounds as Heights, OVERWORLD},
 };
-use slabmc_light::{Channel, Height};
+use slabmc_light::Height;
 use slabmc_nbt::{Compound, Tag};
 use slabmc_protocol::packets::block::BlockPos;
 use slabmc_structures::{Bounds, LevelRandoms, Start, Structures};
@@ -75,7 +74,6 @@ impl World {
         let updates = self.chunks.get_mut(&at).unwrap().take_generation_updates();
         let bases: smallvec::SmallVec<[_; 8]> = self.chunks[&at].bubble_bases(&rules).collect();
         let mut changes = Changes::default();
-        let mut mushrooms = Vec::new();
         for local in updates {
             let pos = local.world_pos(at);
             let state = self.block(pos);
@@ -98,11 +96,6 @@ impl World {
                 || before.block() == block::WATER.block()
                 || before.block() == block::LAVA.block()
             {
-                continue;
-            }
-            if mushroom_survives(before, block::AIR, 0).is_some() {
-                // Its light isn't known yet: see `drop_bright_mushrooms`.
-                mushrooms.push(local);
                 continue;
             }
             if before.block() == block::GLOW_LICHEN.block()
@@ -193,30 +186,6 @@ impl World {
             (crate::block::bubble::COLUMN_WATER.scheduled_tick)(&mut level, pos, block::WATER);
             let effects = level.effects;
             self.schedule_generation_effects(effects);
-        }
-        // The mushrooms wait in the chunk's list for their light.
-        if let Some(proto) = &mut self.chunks.get_mut(&at).unwrap().generation {
-            proto.post_processing = mushrooms;
-        }
-    }
-
-    /// Removes the new chunk's mushrooms that are too brightly lit to stay,
-    /// once it is lit. Features place them with no block light to go by.
-    pub(super) fn drop_bright_mushrooms(&mut self, at: ChunkPos) {
-        let sky = self.height.sky;
-        for local in self.chunks.get_mut(&at).unwrap().take_generation_updates() {
-            let pos = local.world_pos(at);
-            let chunk = &self.chunks[&at];
-            let level = |channel| chunk.light.level(channel, local.x(), local.y(), local.z());
-            let light = if sky {
-                level(Channel::Sky).max(level(Channel::Block))
-            } else {
-                level(Channel::Block)
-            };
-            let below = self.block(relative(pos, Direction::Down));
-            if mushroom_survives(self.block(pos), below, light) == Some(false) {
-                self.set_block(pos, block::AIR);
-            }
         }
     }
 
@@ -1329,8 +1298,7 @@ impl slabmc_structures::World for Region<'_> {
 
     fn light_level(&self, _: [i32; 3]) -> u8 {
         // Before the light stage, missing sky light reads as full light and
-        // missing block light as none, as in vanilla. A mushroom a feature
-        // puts beside lava goes once the chunk is lit.
+        // missing block light as none, as in vanilla.
         if self.sky { 15 } else { 0 }
     }
 

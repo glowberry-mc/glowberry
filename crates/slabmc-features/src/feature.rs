@@ -364,9 +364,12 @@ fn simple_block(
         level.set_block(x, y + 1, z, upper);
     } else {
         level.set_block(x, y, z, state);
-        // A mushroom is looked at again once its chunk is lit.
-        let below = level.block(x, y - 1, z);
-        if crate::predicate::mushroom_survives(state, below, 0).is_some() {
+        if [
+            slabmc_data::block::RED_MUSHROOM,
+            slabmc_data::block::BROWN_MUSHROOM,
+        ]
+        .contains(&state)
+        {
             level.mark_post_processing(x, y, z);
         }
     }

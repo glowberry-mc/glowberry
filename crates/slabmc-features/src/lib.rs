@@ -31,4 +31,4 @@ mod trig;
 mod underground;
 pub mod value;
 
-pub use predicate::{mushroom_survives, survives};
+pub use predicate::survives;

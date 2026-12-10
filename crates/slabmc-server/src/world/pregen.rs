@@ -186,9 +186,6 @@ fn generate_in_order(
         world.finish_generated_shapes(pos);
     }
     world.light.drain(&mut Loaded(&mut world.chunks));
-    for pos in finished.clone() {
-        world.drop_bright_mushrooms(pos);
-    }
     world.light.drain(&mut Loaded(&mut world.chunks));
     for pos in finished {
         let chunk = world.chunks.get_mut(&pos).unwrap();

@@ -276,9 +276,9 @@ fn single_block_features_require_support() {
         ("lily_pad", "frosted_ice", true),
         ("brown_mushroom", "water", false),
         ("brown_mushroom", "mud", true),
-        ("brown_mushroom", "glass", false),
+        ("brown_mushroom", "glass", true),
         ("red_mushroom", "podzol", true),
-        ("red_mushroom", "oak_slab[type=top]", false),
+        ("red_mushroom", "oak_slab[type=top]", true),
         ("leaf_litter", "oak_leaves", false),
         ("leaf_litter", "stone", true),
         ("seagrass", "air,water", false),
@@ -315,13 +315,13 @@ fn single_block_features_require_support() {
 }
 
 #[test]
-fn small_mushrooms_check_brightness_unless_the_ground_overrides_it() {
+fn small_mushrooms_survive_on_sturdy_ground_in_bright_light() {
     for block in ["brown_mushroom", "red_mushroom"] {
         let mushroom = Feature::SimpleBlock(StateProvider::Simple(block.parse().unwrap()));
         for (ground, brightness, grows) in [
             ("grass_block", 12, true),
-            ("grass_block", 13, false),
-            ("snow_block", 15, false),
+            ("grass_block", 13, true),
+            ("snow_block", 15, true),
             ("podzol", 15, true),
             ("mycelium", 15, true),
         ] {
@@ -338,13 +338,12 @@ fn small_mushrooms_check_brightness_unless_the_ground_overrides_it() {
     }
 }
 
-/// Vanilla's tree edge shape update drops an adjacent fallen-log mushroom in
-/// bright light (verified with `PROBE_BRIGHTNESS=15` against `0`).
+/// A supported fallen-log mushroom survives the neighbouring canopy's shape update.
 #[test]
-fn tree_edge_refresh_drops_bright_mushroom_beside_leaf_litter() {
+fn tree_edge_refresh_keeps_a_supported_mushroom_beside_leaf_litter() {
     let fallen = configured_feature("minecraft:fallen_oak_tree");
     let oak = configured_feature("minecraft:oak_leaf_litter");
-    for (brightness, survives) in [(0, true), (15, false)] {
+    for brightness in [0, 15] {
         let mut level = Layered::new("bedrock,stone*124,dirt*3,grass_block", "minecraft:forest");
         level.brightness = brightness;
         let mut random = FeatureRandom::new(3);
@@ -355,8 +354,8 @@ fn tree_edge_refresh_drops_bright_mushroom_beside_leaf_litter() {
         );
         oak.place(&mut level, &mut random, [2, 65, 0], &|_, _| false);
         assert_eq!(
-            level.block(0, 66, -3).block().name() == "minecraft:red_mushroom",
-            survives,
+            level.block(0, 66, -3).block().name(),
+            "minecraft:red_mushroom",
             "red_mushroom at brightness {brightness}"
         );
     }

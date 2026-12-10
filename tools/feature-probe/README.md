@@ -138,35 +138,11 @@ SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
   `supports_sugar_cane` with water or frosted ice beside that substrate.
   The placed patch has a separate fluid filter, so frosted ice alone is
   insufficient for worldgen placement. Plain ice failed the survival probe.
-- **Small mushrooms.** Both colours survive on opaque full blocks at raw
-  brightness 12 and fail at 13. Podzol and mycelium pass at 15. In a real
-  seed 4 world, a probe replaced the freeze feature with sequences that
-  wrote a marker only if a mushroom placed successfully. Grass failed
-  both in the open and under a stone roof, while podzol succeeded. A chunk
-  reads full raw brightness during decoration as long as no chunk near it
-  has been lit, and SlabMC always decorates that way.
-- **Mushrooms on dark ground.** Vanilla still leaves a few small mushrooms
-  on plain grass, and SlabMC leaves none: on seed 42, radius 16, vanilla
-  had 11 brown mushrooms on grass and SlabMC 0. They come from the
-  ordinary `brown_mushroom_normal` and `red_mushroom_normal` patches, not
-  from fallen trees. Vanilla's light engine spreads sky light out of lit
-  chunks into their unlit neighbours, and a chunk that decorates late
-  seems to read those half-filled layers instead of full brightness. A
-  decorated but unlit chunk saved beside a lit one holds sky light falling
-  from 13 to 0 across its width. With nearly every column tried (a data
-  pack with the red patch's rarity filter removed and 1,536 tries a chunk
-  on `OCEAN_FLOOR`), on seed 42 with chunks 0,-8 to 7,-1 forceloaded:
-  - The 64 forceloaded chunks kept 67 mushrooms and the ring around them
-    63. Nearly all are within three blocks of a chunk's east or south edge
-    and sit where the finished world's sky light is 12 or less.
-  - The 44 chunks of the next ring out kept 3,012, from none to all 256
-    columns of a chunk, mostly under open sky.
-
-  Which chunks decorate late depends on the order tickets are served, so
-  two vanilla runs of one seed disagree (3 mushrooms and 1, in different
-  places, on seed 42 with reversed forceload tiles). Matching this would
-  take vanilla's light engine state for unlit chunks and its chunk
-  scheduling, so it is left alone.
+- **Small mushrooms.** In 26.4 both colours survive on a sturdy upper face.
+  A top slab, glass and glowstone all passed the support probe at full light.
+  Leaves and farmland failed. Overworld patches test the configured heightmap
+  separately. A position at the heightmap itself failed and the block below
+  passed.
 - **Mushrooms on fallen logs.** `attached_to_logs` puts its block on a log
   whatever the brightness, and vanilla keeps it: in a real seed 42 world
   with fallen oaks made common and their mushroom chance set to 1, 81 of
@@ -307,12 +283,8 @@ SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
     replace, and its cap runs one step back from where it stopped, even
     when it placed nothing. The patchy square keeps a column when a draw
     below ten plus the product of its two offsets stays within nine.
-  - **Mushrooms and light.** A feature sees no block light before the
-    light stage, so a patch puts mushrooms beside lava. Vanilla lists
-    each one for post-processing and drops those lit to 13 or more once
-    the chunk is finished. A vanilla chunk saved before lighting held 12
-    mushrooms, all 12 in its `PostProcessing` list. Until then they are
-    in the way of later features: on seed 42 two of them kept a delta's
-    rim off a ledge at -350 46 -266. A chunk at the edge of a headless
-    sample keeps its marks, since its outer neighbours never finish, so a
-    lit mushroom there stays in vanilla's save.
+  - **Mushrooms.** A 26.4 feature marks each small mushroom for a support
+    check. It can stay on a sturdy upper face at any light level. Seven red
+    mushrooms in the seed 42 Nether sample survive post-processing at block
+    light 13 or 14. Overworld placements filter by the motion-blocking
+    heightmap unless the ground belongs to the light-override tag.

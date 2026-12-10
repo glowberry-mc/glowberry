@@ -184,13 +184,12 @@ static PITCHER_CROP: Behaviour = Behaviour {
 
 static MUSHROOM: Behaviour = Behaviour {
     supported: |level, pos, _| {
-        let base = below(level, pos);
-        tag!(OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT, base)
-                && crate::block::is_full_block(base.data().occlusion.boxes())
-                && level.brightness(pos) < 13
+            below(level, pos),
+            slabmc_features::block::Direction::Up,
+        )
     },
     reshape: reshape_unsupported,
-    ..LIVE
+    ..Behaviour::DEFAULT
 };
 
 static COCOA: Behaviour = Behaviour {

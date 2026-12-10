@@ -116,10 +116,9 @@ fn generation_refreshes_marked_plants_and_snow() {
     });
 }
 
-/// Vanilla's features place mushrooms with no block light to go by, and the
-/// finished chunk loses those lit to 13 or more, unless mycelium holds them.
+/// The 26.4 post-processing pass keeps supported mushrooms beside lava.
 #[test]
-fn generation_drops_mushrooms_too_bright_once_lit() {
+fn generated_mushrooms_survive_next_to_lava() {
     scratch_world("generation-mushrooms", |world| {
         let at = super::ChunkPos { x: 0, z: 0 };
         let chunk = world.chunks.get_mut(&at).unwrap();
@@ -143,12 +142,11 @@ fn generation_drops_mushrooms_too_bright_once_lit() {
         world.light.chunk_loaded(at.x, at.z);
         world.finish_generated_shapes(at);
         world.light.drain(&mut super::Loaded(&mut world.chunks));
-        world.drop_bright_mushrooms(at);
 
         let chunk = &world.chunks[&at];
         // Light 14 on mycelium, then 13, 12 and 11 on stone.
         assert_eq!(chunk.block(4, 11, 8), block::RED_MUSHROOM);
-        assert_eq!(chunk.block(5, 11, 8), block::AIR);
+        assert_eq!(chunk.block(5, 11, 8), block::RED_MUSHROOM);
         assert_eq!(chunk.block(6, 11, 8), block::RED_MUSHROOM);
         assert_eq!(chunk.block(7, 11, 8), block::RED_MUSHROOM);
     });
