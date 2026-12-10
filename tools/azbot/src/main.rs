@@ -83,11 +83,17 @@ async fn main() -> AppExit {
                     let z = args.next()?;
                     Some((x.parse().ok()?, z.parse().ok()?))
                 });
-                let Some(coordinates) = coordinates else {
-                    eprintln!("usage: azbot <name> <address> --ram <x> <z>");
+                let Some((x, z)) = coordinates else {
+                    eprintln!("usage: azbot <name> <address> --ram <x> <z> [y]");
                     std::process::exit(2);
                 };
-                state.ram_position = Some(coordinates);
+                // The RAM benchmark stands on a flat world's surface. A load
+                // run on normal terrain names a height above the ground.
+                let y = args.peek().and_then(|y| y.parse::<f64>().ok());
+                if y.is_some() {
+                    args.next();
+                }
+                state.ram_position = Some((x, y.unwrap_or(-60.0), z));
             }
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
@@ -172,14 +178,14 @@ pub struct State {
     enderman: bool,
     villager: bool,
     villager_wire: villager::Wire,
-    ram_position: Option<(f64, f64)>,
+    ram_position: Option<(f64, f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
     stay: bool,
 }
 
 async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
-    if let Some((x, z)) = state.ram_position {
+    if let Some((x, y, z)) = state.ram_position {
         match event {
             Event::Init | Event::Spawn => {
                 // The configuration packet can go out before the Init handler.
@@ -189,7 +195,7 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
                     ..Default::default()
                 })?;
                 if matches!(event, Event::Spawn) {
-                    bot.write_command_packet(&format!("tp {x} -60 {z}"));
+                    bot.write_command_packet(&format!("tp {x} {y} {z}"));
                 }
             }
             Event::Tick => {
