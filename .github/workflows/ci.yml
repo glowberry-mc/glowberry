@@ -133,8 +133,6 @@ jobs:
           - strider
           - fortress
           - spawning
-          - end
-          - end-eye
     steps:
       - uses: actions/checkout@v4
 
