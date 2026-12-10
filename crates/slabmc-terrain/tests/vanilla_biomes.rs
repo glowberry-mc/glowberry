@@ -15,6 +15,7 @@ use slabmc_anvil::{ChunkData, Paletted, RegionFile, WorldGenSettings};
 type Cells = HashMap<i8, Vec<u16>>;
 
 const UNKNOWN: u16 = u16::MAX;
+const TOP_CLAMPED: u16 = 1 << 15;
 
 fn expand(container: &Paletted<Box<str>>, entries: usize, names: &mut Vec<Box<str>>) -> Vec<u16> {
     let palette: Vec<u16> = container
@@ -64,9 +65,10 @@ fn chunks(region: &Path) -> Vec<ChunkData> {
     chunks
 }
 
-/// Checks every `terrain` chunk of one dimension, whose quart cells run
-/// from `low` to `high`, and returns how many blocks were decided.
-fn check(region: &Path, seed: i64, low: i32, high: i32) -> usize {
+/// Checks the dimension's `terrain` chunks and counts compared blocks,
+/// including those whose winning quart cell was clamped at the top.
+fn check(region: &Path, seed: i64, min_y: i32, max_y: i32) -> (usize, usize) {
+    let (low, high) = (min_y.div_euclid(4), max_y.div_euclid(4));
     let chunks = chunks(region);
     let mut names = Vec::new();
     let mut cells: HashMap<(i32, i32), Cells> = HashMap::new();
@@ -81,7 +83,7 @@ fn check(region: &Path, seed: i64, low: i32, high: i32) -> usize {
         }
     }
     let zoom_seed = slabmc_terrain::zoom_seed(seed);
-    let (mut decided, mut wrong) = (0, Vec::new());
+    let (mut decided, mut top_clamped, mut wrong) = (0, 0, Vec::new());
     for chunk in chunks.iter().filter(|c| &*c.status == "minecraft:terrain") {
         for section in &chunk.sections {
             let Some(saved) = &section.biomes else {
@@ -90,13 +92,19 @@ fn check(region: &Path, seed: i64, low: i32, high: i32) -> usize {
             let saved = expand(saved, 4096, &mut names);
             let origin = [chunk.x * 16, i32::from(section.y) * 16, chunk.z * 16];
             let zoomed = slabmc_terrain::zoom_section(zoom_seed, origin, |[qx, qy, qz]| {
-                let qy = qy.clamp(low, high);
-                cells
+                let clamped_y = qy.clamp(low, high);
+                let biome = cells
                     .get(&(qx >> 2, qz >> 2))
-                    .and_then(|chunk| chunk.get(&((qy >> 2) as i8)))
+                    .and_then(|chunk| chunk.get(&((clamped_y >> 2) as i8)))
                     .map_or(UNKNOWN, |section| {
-                        section[(((qy & 3) * 4 + (qz & 3)) * 4 + (qx & 3)) as usize]
-                    })
+                        section[(((clamped_y & 3) * 4 + (qz & 3)) * 4 + (qx & 3)) as usize]
+                    });
+                // Mark the lookup so only blocks that pick this cell count.
+                if qy > high && biome != UNKNOWN {
+                    biome | TOP_CLAMPED
+                } else {
+                    biome
+                }
             });
             for (i, &theirs) in saved.iter().enumerate() {
                 let ours = match &zoomed {
@@ -107,6 +115,8 @@ fn check(region: &Path, seed: i64, low: i32, high: i32) -> usize {
                     continue;
                 }
                 decided += 1;
+                top_clamped += usize::from(ours & TOP_CLAMPED != 0);
+                let ours = ours & !TOP_CLAMPED;
                 if ours != theirs {
                     wrong.push(format!(
                         "chunk {} {} section {} block {i}: {} where vanilla has {}",
@@ -122,7 +132,7 @@ fn check(region: &Path, seed: i64, low: i32, high: i32) -> usize {
         wrong.len(),
         wrong[..wrong.len().min(20)].join("\n")
     );
-    decided
+    (decided, top_clamped)
 }
 
 #[test]
@@ -137,14 +147,16 @@ fn zoom_matches_vanilla_terrain_chunks() {
         .and_then(|settings| settings.seed())
         .expect("a seed");
     let dimensions = world.join("dimensions/minecraft");
-    let mut decided = 0;
-    for (name, low, high) in [("overworld", -16, 95), ("the_nether", 0, 63)] {
+    let (mut decided, mut top_clamped) = (0, 0);
+    for (name, min_y, max_y) in [("overworld", -64, 319), ("the_nether", 0, 255)] {
         let region = dimensions.join(name).join("region");
         if region.exists() {
-            let blocks = check(&region, seed, low, high);
-            eprintln!("{name}: {blocks} blocks decided by the zoom");
+            let (blocks, clamped) = check(&region, seed, min_y, max_y);
+            eprintln!("{name}: {blocks} blocks decided by the zoom, {clamped} clamped at the top");
             decided += blocks;
+            top_clamped += clamped;
         }
     }
     assert!(decided > 0, "no terrain chunks in {}", world.display());
+    assert!(top_clamped > 0, "no top-clamped blocks checked");
 }
