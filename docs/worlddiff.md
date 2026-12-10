@@ -160,7 +160,8 @@ and placed blocks with the same decoration order on both servers. The probe
 opens a fresh vanilla world without a listener or a tick loop. It waits for
 each chunk to reach the features stage,
 in rows from north to south and west to east. Once decoration has finished,
-the probe requests full chunks and runs their generation post-processing.
+the probe requests full chunks, runs their generation post-processing and
+waits for the resulting light updates before saving.
 Flight Recorder records the features stages vanilla actually ran. The probe
 checks that every chunk able to write into the full sample finished in
 the requested order before lighting began. Finishing the sample can prompt

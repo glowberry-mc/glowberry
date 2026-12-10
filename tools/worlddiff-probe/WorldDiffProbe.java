@@ -5,6 +5,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.locks.LockSupport;
 import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordingFile;
 import net.minecraft.SharedConstants;
@@ -88,6 +90,17 @@ public final class WorldDiffProbe {
                   ((LevelChunk) chunks.getChunk(x, z, ChunkStatus.FULL, true)).postProcessGeneration(level);
                }
             }
+            // A post-processed fluid can cover a sky opening or extinguish lava.
+            var light = chunks.getLightEngine();
+            var settled = CompletableFuture.allOf(requested.stream()
+               .map(pos -> light.waitForPendingTasks(pos.x(), pos.z()))
+               .toArray(CompletableFuture<?>[]::new));
+            while (!settled.isDone()) {
+               light.tryScheduleUpdate();
+               chunks.pollTask();
+               LockSupport.parkNanos(1_000_000L);
+            }
+            settled.join();
          } finally {
             server.close();
          }
