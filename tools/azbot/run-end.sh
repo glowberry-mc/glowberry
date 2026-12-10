@@ -10,7 +10,7 @@ server="$(realpath "$2")"
 bot="$(realpath "$3")"
 address="127.0.0.1:${GLOWBERRY_TEST_PORT:-25650}"
 
-work="$(mktemp -d /tmp/glowberry-end-probe.XXXXXX)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/glowberry-end-probe.XXXXXX")"
 cd "$work"
 echo "End probe world and server log are in $work"
 # Offline UUID for endcheck.
@@ -33,7 +33,7 @@ GLOWBERRY_EXPERIMENTAL_END=true GLOWBERRY_ONLINE_MODE=false GLOWBERRY_BIND="$add
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 for ((i = 0; i < 300; i++)); do
-    if rg -q 'listening on' server.log; then
+    if grep -Fq 'listening on' server.log; then
         timeout 300 "$bot" endcheck "$address" "$mode"
         exit
     fi

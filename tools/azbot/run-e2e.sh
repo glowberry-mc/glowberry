@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Run one bot mode against a fresh offline world.
+set -euo pipefail
+
+if [[ $# != 3 ]]; then
+    echo "Usage: $0 <mode> <glowberry binary> <azbot binary>" >&2
+    exit 2
+fi
+mode=$1
+server=$(realpath "$2")
+bot=$(realpath "$3")
+end_runner=$(dirname "$(realpath "$0")")/run-end.sh
+
+level=flat
+structures=true
+args=("--$mode")
+case "$mode" in
+    walk-flat) args=() ;;
+    walk-seed-42) level=normal; args=() ;;
+    nether) level=normal; structures=false ;;
+    piglin|ghast|strider|spawning) level=normal ;;
+    survival|craft|smelt|bucket|hopper|cauldron|plants|gravity|villager|villager-breed|breed|mob|path|zombie|creeper|skeleton|spider|enderman|redstone|fortress|recipe|end|end-eye) ;;
+    *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
+esac
+
+work=$(mktemp -d)
+pid=
+cleanup() {
+    local status=$?
+    if [[ -n $pid ]]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        wait "$pid" || true
+    fi
+    if (( status != 0 )); then
+        find "$work" \( -name server.log -o -name pregen.log \) -print -exec tail -50 {} \; >&2
+    fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cd "$work"
+export GLOWBERRY_ONLINE_MODE=false GLOWBERRY_GAMEMODE=survival GLOWBERRY_EXPERIMENTAL_END=false
+export GLOWBERRY_VIEW_DISTANCE=6 GLOWBERRY_WORLDGEN_THREADS=2
+export RUST_LOG=info NO_COLOR=1
+address="127.0.0.1:${GLOWBERRY_TEST_PORT:-25650}"
+
+status=0
+if [[ $mode == end || $mode == end-eye ]]; then
+    TMPDIR="$work" "$end_runner" "${args[0]}" "$server" "$bot" > bot.log 2>&1 || status=$?
+else
+    # Offline UUID for alice. The two walks and unaided survival use a regular player.
+    if [[ $mode != walk-* && $mode != survival ]]; then
+        cat > ops.json <<'JSON'
+[{"uuid":"40f5db53-a47a-33ee-b1f6-db0e20deded4","name":"alice","level":4,"bypassesPlayerLimit":false}]
+JSON
+    fi
+
+    GLOWBERRY_BIND="$address" GLOWBERRY_WORLD="$work/world" GLOWBERRY_LEVEL_TYPE="$level" \
+        GLOWBERRY_SEED=42 GLOWBERRY_GENERATE_STRUCTURES="$structures" "$server" > server.log 2>&1 &
+    pid=$!
+    deadline=$((SECONDS + 300))
+    until grep -Fq 'listening on' server.log; do
+        if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
+            echo 'Glowberry did not start listening' >&2
+            exit 1
+        fi
+        sleep 1
+    done
+
+    timeout 300 "$bot" alice "$address" "${args[@]}" > bot.log 2>&1 || status=$?
+    if ! kill -TERM "$pid" 2>/dev/null || ! wait "$pid"; then
+        echo 'Glowberry exited unexpectedly' >&2
+        status=1
+    fi
+    pid=
+fi
+
+# Strip terminal colours before matching the tracing level and the bot's own errors.
+sed -E $'s/\x1b\\[[0-9;]*m//g' bot.log > bot.txt
+cat bot.txt
+if grep -Eq '(^|[[:space:]])ERROR([[:space:]]|:|$)|^\[[^]]+\] (.* )?(failed[: ]|disconnected:)' bot.txt; then
+    echo "Bot reported an error in $mode" >&2
+    status=1
+fi
+if grep -rEq --include=server.log --include=pregen.log 'panicked' .; then
+    echo "Glowberry panicked in $mode" >&2
+    status=1
+fi
+if (( status != 0 )); then
+    echo "Bot run failed in $mode (exit $status)" >&2
+    exit "$status"
+fi
+
+case "$mode" in
+    walk-flat|walk-seed-42)
+        if [[ $mode == walk-flat ]]; then
+            spawn='x: 0.5, y: -60.0, z: 0.5'
+            finish='x: 0\.5, y: -60\.0, z: (19|2[0-3])\.'
+        else
+            spawn='x: -31.5, y: 71.0, z: 0.5'
+            finish='x: -31\.5, y: 71\.0, z: 1\.[67]'
+        fi
+        if ! grep -Fxq "[alice] spawned at Ok(Vec3 { $spawn })" bot.txt ||
+            ! grep -Fxq '[alice] chat: <alice> hello from alice' bot.txt ||
+            ! grep -Eq "^\[alice\] after walking: Ok\(Vec3 \{ $finish" bot.txt ||
+            ! grep -Fxq '[alice] done' bot.txt; then
+            echo "Bot did not complete the expected walk in $mode" >&2
+            exit 1
+        fi
+        ;;
+    survival)
+        if ! grep -Fq '[alice] inventory ["minecraft:dirt x1"],' bot.txt; then
+            echo 'Bot did not collect the dirt block' >&2
+            exit 1
+        fi
+        ;;
+esac

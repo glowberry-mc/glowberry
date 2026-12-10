@@ -8,19 +8,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # Set the repository's CI_RUNNER variable to ubuntu-latest to use GitHub-hosted runners.
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        run: rustup toolchain install --profile minimal --component clippy,rustfmt
+        run: rustup toolchain install --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
 
       - name: Check formatting
         run: |
           cargo fmt --all --check
           cargo fmt --manifest-path tools/glowberry-plugc/Cargo.toml --check
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v5
+        with: &cargo-cache
+          # Blacksmith backs this action with its own cache. Build outputs can contain vanilla data.
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ github.job }}-${{ hashFiles('Cargo.lock', 'tools/*/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ github.job }}-
 
       - uses: actions/setup-java@v4
         with:
@@ -35,7 +51,7 @@ jobs:
       - name: Compile the Java tools
         run: |
           data=data/datagen-work
-          classpath="$(find "$data/versions" -name 'server-*.jar' | head -n 1):$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
+          classpath="$(find "$data/versions" -name 'server-*.jar' -print -quit):$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
           for source in tools/*/*.java; do
             javac -nowarn -cp "$classpath" -d "target/tools-check/$(basename "$source" .java)" "$source"
           done
@@ -51,6 +67,104 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace
+
+  build:
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchains
+        run: rustup toolchain install stable nightly --profile minimal
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v5
+        with: *cargo-cache
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Generate vanilla data
+        run: cargo xtask datagen
+
+      - name: Build Glowberry
+        run: cargo build --locked --release -p glowberry-server
+
+      - name: Fetch the patched Azalea checkout
+        run: tools/azbot/azalea/fetch.sh
+
+      - name: Build the bot
+        working-directory: tools/azbot
+        run: cargo build --locked --release
+
+      - name: Pack the binaries
+        run: tar -cf e2e-binaries.tar -C target/release glowberry -C "$PWD/tools/azbot/target/release" azbot
+
+  e2e:
+    name: e2e (${{ matrix.mode }})
+    needs: build
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode:
+          - walk-flat
+          - walk-seed-42
+          - survival
+          - craft
+          - smelt
+          - hopper
+          - cauldron
+          - plants
+          - gravity
+          - villager
+          - villager-breed
+          - breed
+          - mob
+          - path
+          - zombie
+          - creeper
+          - spider
+          - enderman
+          - redstone
+          - ghast
+          - strider
+          - fortress
+          - spawning
+          - end
+          - end-eye
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the bot
+        env:
+          BOT_MODE: ${{ matrix.mode }}
+        run: |
+          mkdir -p e2e-bin
+          tar -xf e2e-binaries.tar -C e2e-bin
+          tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
+
+  gate:
+    name: CI passed
+    needs: [check, build, e2e, docs]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    steps:
+      - name: Require all checks and bot modes to pass
+        env:
+          CHECK_RESULT: ${{ needs.check.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
+        run: |
+          test "$CHECK_RESULT" = success
+          test "$BUILD_RESULT" = success
+          test "$E2E_RESULT" = success
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            test "$DOCS_RESULT" = success
+          fi
 
   docs:
     name: Build documentation
