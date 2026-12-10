@@ -55,7 +55,9 @@ impl Transcript<'_> {
     fn derive(&self, shared_secret: &[u8]) -> SessionKeys {
         let mut salt = [0; 32];
         for (bytes, value) in salt
-            .chunks_exact_mut(8)
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
             .zip([self.salt].into_iter().chain(PROTOCOL_SALT))
         {
             bytes.copy_from_slice(&value.to_be_bytes());
@@ -80,7 +82,7 @@ impl Transcript<'_> {
                 hmac::HMAC_SHA256,
                 &expand::<32>(&prk, &[b"verify;", names.as_bytes()]),
             ),
-            auth_digest: base32hex(&digest.as_ref()[..25]),
+            auth_digest: base32hex(digest.as_ref().first_chunk::<25>().unwrap()),
         }
     }
 
@@ -147,9 +149,9 @@ impl SessionKeys {
         let mut seed = (hash as u64 ^ MULTIPLIER) & MASK;
         let mut next_iv = || {
             let mut iv = [0; 16];
-            for word in iv.chunks_exact_mut(4) {
+            for word in iv.as_chunks_mut::<4>().0 {
                 seed = (seed.wrapping_mul(MULTIPLIER) + 11) & MASK;
-                word.copy_from_slice(&((seed >> 16) as u32).to_le_bytes());
+                *word = ((seed >> 16) as u32).to_le_bytes();
             }
             iv
         };
@@ -167,9 +169,9 @@ impl SessionKeys {
 }
 
 /// The 25-byte digest fills exactly 40 base32hex characters, without padding.
-fn base32hex(digest: &[u8]) -> String {
+fn base32hex(digest: &[u8; 25]) -> String {
     let mut text = String::with_capacity(40);
-    for chunk in digest.chunks_exact(5) {
+    for chunk in digest.as_chunks::<5>().0 {
         let mut word = [0; 8];
         word[3..].copy_from_slice(chunk);
         let word = u64::from_be_bytes(word);
