@@ -247,7 +247,9 @@ impl Cluster {
         }
         let ceiling = self.anchor(level, pos, Direction::Up);
         let mut floor = self.anchor(level, pos, Direction::Down);
-        if ceiling.is_none() && floor.is_none() {
+        // A ceiling-only cluster gives up on a column without a ceiling
+        // before drawing anything for it.
+        if ceiling.is_none() && (floor.is_none() || self.ceiling_only) {
             return;
         }
         if random.next_f32() < wetness
