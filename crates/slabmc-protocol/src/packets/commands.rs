@@ -16,7 +16,7 @@ pub enum CommandArgument {
     Entity { single: bool, players_only: bool },
     GameProfile,
     BlockPos,
-    Vec3,
+    Vec3 { auto_center: bool },
     BlockState,
     BlockPredicate,
     Component,
@@ -44,7 +44,7 @@ impl CommandArgument {
             Self::Entity { .. } => "minecraft:entity",
             Self::GameProfile => "minecraft:game_profile",
             Self::BlockPos => "minecraft:block_pos",
-            Self::Vec3 => "minecraft:vec3",
+            Self::Vec3 { .. } => "minecraft:vec3",
             Self::BlockState => "minecraft:block_state",
             Self::BlockPredicate => "minecraft:block_predicate",
             Self::Component => "minecraft:component",
@@ -88,6 +88,7 @@ impl CommandArgument {
             } => {
                 out.put_u8(u8::from(single) | (u8::from(players_only) << 1));
             }
+            Self::Vec3 { auto_center } => out.put_bool(auto_center),
             Self::Time { min } => {
                 out.put_bool(min != i32::MIN);
                 if min != i32::MIN {

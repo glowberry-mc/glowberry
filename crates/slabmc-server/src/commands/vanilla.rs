@@ -59,12 +59,15 @@ pub(super) fn register(commands: &mut Dispatcher) {
     let teleport_node = commands.register(
         literal("teleport")
             .requires(2)
-            .then(argument("location", CommandArgument::Vec3).executes(teleport))
+            .then(
+                argument("location", CommandArgument::Vec3 { auto_center: true })
+                    .executes(teleport),
+            )
             .then(entity("destination", ENTITY).executes(teleport))
             .then(
                 entity("targets", ENTITIES)
                     .then(
-                        argument("location", CommandArgument::Vec3)
+                        argument("location", CommandArgument::Vec3 { auto_center: true })
                             .executes(teleport)
                             .then(
                                 argument("rotation", CommandArgument::Rotation).executes(teleport),
@@ -83,8 +86,11 @@ pub(super) fn register(commands: &mut Dispatcher) {
                                         ),
                                     )
                                     .then(
-                                        argument("facingLocation", CommandArgument::Vec3)
-                                            .executes(teleport),
+                                        argument(
+                                            "facingLocation",
+                                            CommandArgument::Vec3 { auto_center: true },
+                                        )
+                                        .executes(teleport),
                                     ),
                             ),
                     )

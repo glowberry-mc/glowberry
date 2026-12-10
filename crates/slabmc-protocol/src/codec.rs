@@ -169,6 +169,15 @@ impl<'a> Reader<'a> {
         Err(DecodeError::VarIntTooLong)
     }
 
+    pub(crate) fn identifier(&mut self) -> Result<&'a str, DecodeError> {
+        let id = self.string(32_767)?;
+        if valid_identifier(id) {
+            Ok(id)
+        } else {
+            Err(DecodeError::Invalid("invalid resource identifier"))
+        }
+    }
+
     /// A string of at most `max_chars` UTF-16 code units, as vanilla counts them.
     pub fn string(&mut self, max_chars: usize) -> Result<&'a str, DecodeError> {
         let len = self.varint()?;
@@ -183,6 +192,14 @@ impl<'a> Reader<'a> {
         }
         Ok(text)
     }
+}
+
+pub(crate) fn valid_identifier(id: &str) -> bool {
+    let (namespace, path) = id.split_once(':').unwrap_or(("", id));
+    let common = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-".contains(&c);
+    namespace != ".."
+        && namespace.bytes().all(common)
+        && path.bytes().all(|c| common(c) || c == b'/')
 }
 
 #[cfg(test)]

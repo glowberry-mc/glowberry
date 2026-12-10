@@ -29,7 +29,8 @@ pub struct PositionStep<T> {
 pub enum PositionPath<'a> {
     Linear([f64; 3]),
     Stepped {
-        steps: &'a [PositionStep<[f64; 3]>],
+        first: PositionStep<[f64; 3]>,
+        rest: &'a [PositionStep<[f64; 3]>],
         start_immediately: bool,
     },
 }
@@ -44,12 +45,13 @@ impl PositionPath<'_> {
                 }
             }
             Self::Stepped {
-                steps,
+                first,
+                rest,
                 start_immediately,
             } => {
                 out.put_varint(1);
-                out.put_varint(steps.len() as i32);
-                for step in steps {
+                out.put_varint(rest.len() as i32 + 1);
+                for step in std::iter::once(&first).chain(rest) {
                     for axis in step.position {
                         out.put_f64(axis);
                     }
@@ -66,7 +68,8 @@ impl PositionPath<'_> {
 pub enum PositionDelta<'a> {
     Linear([i16; 3]),
     Stepped {
-        steps: &'a [PositionStep<[i16; 3]>],
+        first: PositionStep<[i16; 3]>,
+        rest: &'a [PositionStep<[i16; 3]>],
         start_immediately: bool,
     },
 }
@@ -82,12 +85,13 @@ impl PositionDelta<'_> {
                 }
             }
             Self::Stepped {
-                steps,
+                first,
+                rest,
                 start_immediately,
             } => {
-                out.put_varint((steps.len() as i32) << 1 | ground);
+                out.put_varint((rest.len() as i32 + 1) << 1 | ground);
                 out.put_bool(start_immediately);
-                for step in steps {
+                for step in std::iter::once(&first).chain(rest) {
                     out.put_varint(step.ticks);
                     for axis in step.position {
                         out.put_i16(axis);

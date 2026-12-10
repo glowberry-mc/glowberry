@@ -9,7 +9,7 @@ pub struct Food {
     pub saturation: f32,
     pub always: bool,
     pub ticks: u16,
-    pub sound: &'static str,
+    pub sound: Option<&'static str>,
     pub remainder: Option<&'static str>,
     pub effects: &'static [EffectGroup],
 }

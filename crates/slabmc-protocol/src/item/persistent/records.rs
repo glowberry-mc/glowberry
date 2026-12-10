@@ -414,9 +414,10 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                 .collect::<Option<Vec<_>>>()?))
         }
         "dispense_behavior" => {
-            let Value::Nbt(tag @ (Tag::String(_) | Tag::List(_))) = value else {
+            let Value::Nbt(tag) = value else {
                 return None;
             };
+            // The component reader has already normalised the holder and its inline fields.
             Some(nbt_value(tag))
         }
         "container_loot" => {

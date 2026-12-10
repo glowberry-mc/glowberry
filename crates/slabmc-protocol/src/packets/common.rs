@@ -36,7 +36,10 @@ impl Clientbound for ConfigurationTransfer<'_> {
 
 /// Validates the mod list. SlabMC needs no client mod state.
 pub(super) fn read_mod_list(r: &mut Reader<'_>) -> Result<bool, DecodeError> {
-    if r.string(32767)? != "minecraft:mod_list" {
+    if !matches!(
+        r.identifier()?,
+        "minecraft:mod_list" | ":mod_list" | "mod_list"
+    ) {
         return Ok(false);
     }
     let mods = r.varint()?;
@@ -44,15 +47,18 @@ pub(super) fn read_mod_list(r: &mut Reader<'_>) -> Result<bool, DecodeError> {
         return Err(DecodeError::Invalid("invalid mod count"));
     }
     for _ in 0..mods {
-        r.string(32767)?;
+        r.identifier()?;
         let properties = r.varint()?;
         if !(0..=32).contains(&properties) {
             return Err(DecodeError::Invalid("invalid mod property count"));
         }
         for _ in 0..properties {
-            r.string(32767)?;
+            r.identifier()?;
             r.string(128)?;
         }
+    }
+    if r.remaining() != 0 {
+        return Err(DecodeError::Invalid("trailing mod list payload"));
     }
     Ok(true)
 }
@@ -60,6 +66,20 @@ pub(super) fn read_mod_list(r: &mut Reader<'_>) -> Result<bool, DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mod_list_requires_identifiers_and_consumes_its_payload() {
+        // Captured with vanilla 26.4's mod list codec.
+        let valid = b"\x12minecraft:mod_list\x01\x0eexample:client\x01\x0fexample:version\x051.2.3";
+        assert!(read_mod_list(&mut Reader::new(valid)).unwrap());
+        for invalid in [
+            &b"\x12minecraft:mod_list\x01\x0eexample:Client\x01\x0fexample:version\x051.2.3"[..],
+            b"\x12minecraft:mod_list\x01\x0eexample:client\x01\x0fexample:Version\x051.2.3",
+            b"\x12minecraft:mod_list\x01\x0eexample:client\x01\x0fexample:version\x051.2.3\x00",
+        ] {
+            assert!(read_mod_list(&mut Reader::new(invalid)).is_err());
+        }
+    }
 
     #[test]
     fn transfer_properties_match_vanilla_26_4() {

@@ -845,8 +845,10 @@ fn parse_arg<'a>(
             Argument::Particle(id, name)
         }
         CommandArgument::BlockPos => Argument::Position(Coordinates::parse_block_pos(reader)?),
-        CommandArgument::Vec3 => Argument::Position(Coordinates::parse(reader)?),
-        CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader)?),
+        CommandArgument::Vec3 { auto_center } => {
+            Argument::Position(Coordinates::parse(reader, auto_center)?)
+        }
+        CommandArgument::Rotation => Argument::Rotation(Coordinates::parse(reader, false)?),
         CommandArgument::BlockState => {
             let (state, nbt) = arguments::parse_block_state(reader)?;
             Argument::BlockState(state, nbt)
@@ -979,5 +981,37 @@ pub(super) fn wrap_degrees(angle: f32) -> f32 {
         angle + 360.0
     } else {
         angle
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::BytesMut;
+    use slabmc_protocol::WriteExt;
+
+    use super::*;
+
+    #[test]
+    fn level_two_command_tree_matches_vanilla_vec3_payloads() {
+        let commands = Commands::load();
+        let nodes = commands.dispatcher.visible_nodes(2);
+        let packet = encode(&DeclareCommands {
+            nodes: &nodes,
+            root: 0,
+        });
+
+        let delta = nodes
+            .iter()
+            .position(|node| matches!(node.kind, NodeKind::Argument("delta", _)))
+            .unwrap();
+        // Vanilla 26.4 sends the executable position node with its child index,
+        // then the argument name, vec3 parser ID and auto-centre flag.
+        let mut pos = BytesMut::from(&b"\x06\x01"[..]);
+        pos.put_varint(delta as i32);
+        pos.extend_from_slice(b"\x03pos\x3d\x01");
+        assert!(packet.windows(pos.len()).any(|bytes| bytes == pos));
+
+        let delta = b"\x05delta\x3d\x00";
+        assert!(packet.windows(delta.len()).any(|bytes| bytes == delta));
     }
 }

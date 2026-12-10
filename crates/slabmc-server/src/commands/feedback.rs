@@ -56,7 +56,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
         playsound_sound = playsound_sound.then(
             literal(source_name).then(
                 players("targets").executes(playsound).then(
-                    argument("pos", CommandArgument::Vec3)
+                    argument("pos", CommandArgument::Vec3 { auto_center: true })
                         .executes(playsound)
                         .then(
                             argument(
@@ -109,10 +109,10 @@ pub(super) fn register(commands: &mut Dispatcher) {
             argument("name", CommandArgument::Particle)
                 .executes(particle)
                 .then(
-                    argument("pos", CommandArgument::Vec3)
+                    argument("pos", CommandArgument::Vec3 { auto_center: true })
                         .executes(particle)
                         .then(
-                            argument("delta", CommandArgument::Vec3).then(
+                            argument("delta", CommandArgument::Vec3 { auto_center: false }).then(
                                 argument(
                                     "speed",
                                     CommandArgument::Float {
@@ -346,6 +346,7 @@ fn playsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<()
         };
         player.send(&Sound {
             id: &sound_id,
+            fixed_range: None,
             source: sound_source,
             position: play_pos,
             volume: play_volume,

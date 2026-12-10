@@ -185,7 +185,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "consumable" => Component::Other(consumable(tag.as_compound()?)?),
         "equippable" => Component::Other(equippable(tag.as_compound()?)?),
         "tooltip_display" => Component::Other(tooltip(tag.as_compound()?)?),
-        "dispense_behavior" => Component::Other(ComponentValue::Nbt(tag.clone())),
+        "dispense_behavior" => {
+            Component::Other(ComponentValue::Nbt(super::dispense::canonical(tag)?))
+        }
         "potion_duration_scale" => {
             Component::Other(ComponentValue::Float(tag.as_float()?.to_bits()))
         }

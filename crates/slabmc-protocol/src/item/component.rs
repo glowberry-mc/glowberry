@@ -138,6 +138,13 @@ impl ComponentType {
                     value: r.string(32_767)?.into(),
                 })
             })?),
+            "dispense_behavior" => {
+                let tag = read_nbt(r, context, Limits::network())?;
+                let canonical = super::dispense::canonical(&tag).ok_or(DecodeError::Invalid(
+                    "invalid dispenser behaviour component",
+                ))?;
+                Component::Other(ComponentValue::Nbt(canonical))
+            }
             name => Component::Other(schema::component_shape(name)?.read(r, context, depth)?),
         };
         Ok(component)
@@ -345,16 +352,5 @@ fn read_text(
             Ok(text)
         }
         _ => Err(DecodeError::Invalid("invalid item text component")),
-    }
-}
-
-fn read_identifier<'a>(r: &mut Reader<'a>) -> Result<&'a str, DecodeError> {
-    let id = r.string(32_767)?;
-    let (namespace, path) = id.split_once(':').unwrap_or(("", id));
-    let common = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-".contains(&c);
-    if namespace.bytes().all(common) && path.bytes().all(|c| common(c) || c == b'/') {
-        Ok(id)
-    } else {
-        Err(DecodeError::Invalid("invalid item component identifier"))
     }
 }

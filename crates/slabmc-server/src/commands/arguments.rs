@@ -141,7 +141,7 @@ pub(super) struct Coordinates<const N: usize> {
 }
 
 impl<const N: usize> Coordinates<N> {
-    pub fn parse(reader: &mut Cursor<'_>) -> Result<Self, CommandError> {
+    pub fn parse(reader: &mut Cursor<'_>, auto_center: bool) -> Result<Self, CommandError> {
         let start = reader.pos;
         let local = N == 3 && reader.peek() == Some('^');
         let incomplete = if N == 3 {
@@ -169,7 +169,7 @@ impl<const N: usize> Coordinates<N> {
                 None | Some(' ') => 0.0,
                 Some(_) => reader.number()?,
             };
-            if N == 3
+            if auto_center
                 && index != 1
                 && !relative
                 && !reader.input[number_start..reader.pos].contains('.')
@@ -1397,14 +1397,17 @@ mod tests {
     #[test]
     fn vec3_matches_vanilla_coordinate_reader() {
         let origin = [10.0, 20.0, 30.0];
-        for (input, position, relative) in [
-            ("1 -60 ~", [1.5, -60.0, 30.0], [false, false, true]),
-            ("1.0 2 3.0", [1.0, 2.0, 3.0], [false; 3]),
-            ("~ ~1 ~-2", [10.0, 21.0, 28.0], [true; 3]),
-            ("^1 ^2 ^3", [11.0, 22.0, 33.0], [true; 3]),
+        for (input, auto_center, position, relative) in [
+            ("1 -60 ~", true, [1.5, -60.0, 30.0], [false, false, true]),
+            ("1.0 2 3.0", true, [1.0, 2.0, 3.0], [false; 3]),
+            ("1 2 3", false, [1.0, 2.0, 3.0], [false; 3]),
+            ("~ ~1 ~-2", true, [10.0, 21.0, 28.0], [true; 3]),
+            ("^1 ^2 ^3", true, [11.0, 22.0, 33.0], [true; 3]),
         ] {
             let mut reader = Cursor::new(input, 0);
-            let parsed = Coordinates::<3>::parse(&mut reader).ok().unwrap();
+            let parsed = Coordinates::<3>::parse(&mut reader, auto_center)
+                .ok()
+                .unwrap();
             assert_eq!(parsed.position(origin, 0.0, 0.0), position, "{input}");
             assert_eq!(parsed.relative(), relative, "{input}");
             assert_eq!(reader.pos, input.len());
@@ -1418,7 +1421,7 @@ mod tests {
             ("nope 0 0", "parsing.double.expected", 0),
             ("1e2 0 0", "argument.pos3d.incomplete", 0),
         ] {
-            let error = Coordinates::<3>::parse(&mut Cursor::new(input, 0))
+            let error = Coordinates::<3>::parse(&mut Cursor::new(input, 0), true)
                 .err()
                 .unwrap();
             assert_eq!(error.key, key, "{input}");

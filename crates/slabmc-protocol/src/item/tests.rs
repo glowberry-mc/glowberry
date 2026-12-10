@@ -208,6 +208,89 @@ fn component_hashes_match_vanilla_26_4() {
 }
 
 #[test]
+fn dispenser_behaviours_validate_before_reaching_clients() {
+    let ty = ComponentType::from_name("minecraft:dispense_behavior").unwrap();
+    let entry = |data: Compound| Tag::list([Tag::compound(data)]);
+    let projectile = Compound::new()
+        .with("type", "shoot_projectile")
+        .with("offset", vec![0, 1, 2])
+        .with("scale", 1)
+        .with("uncertainty", 6)
+        .with("power", 1.5f32);
+    for tag in [
+        Tag::from("minecraft:missing"),
+        entry(Compound::new().with("type", "unknown")),
+        entry(Compound::new().with("type", "shoot_projectile")),
+        entry(projectile.clone().with("power", 129)),
+        entry(
+            projectile
+                .clone()
+                .with("sound", "minecraft:entity.generic.eat"),
+        ),
+        entry(
+            Compound::new()
+                .with("type", "transform_block")
+                .with("transformer", "minecraft:missing"),
+        ),
+    ] {
+        let mut payload = Vec::new();
+        tag.write_network(&mut payload);
+        let mut creative = hex("01010100");
+        ty.write(&mut creative);
+        creative.put_varint(payload.len() as i32);
+        creative.extend(payload);
+        assert!(
+            ItemStack::decode_optional(&mut Reader::new(&creative), StackCodec::Untrusted).is_err()
+        );
+
+        let saved = Compound::new()
+            .with("id", "minecraft:stone")
+            .with("count", 1)
+            .with("components", Compound::new().with(ty.name(), tag));
+        let stack = ItemStack::from_nbt(&saved).unwrap();
+        assert_eq!(stack.to_nbt(|_| panic!()), Some(saved));
+        let mut wire = Vec::new();
+        stack.encode_optional(&mut wire, StackCodec::Trusted);
+        assert_eq!(wire, hex("01010000"));
+    }
+
+    // Vanilla's codec expands identifiers, converts numbers to their declared
+    // types, and writes constant float providers as scalars.
+    let direct = Tag::list([
+        Tag::compound(
+            projectile.with(
+                "sound",
+                Compound::new()
+                    .with("sound", "entity.blaze.shoot")
+                    .with(
+                        "volume",
+                        Compound::new().with("type", "constant").with("value", 2),
+                    )
+                    .with(
+                        "pitch",
+                        Compound::new()
+                            .with("type", "trapezoid")
+                            .with("min", 0.8)
+                            .with("max", 1.2)
+                            .with("plateau", 0),
+                    ),
+            ),
+        ),
+        Tag::compound(
+            Compound::new()
+                .with("type", "transform_block")
+                .with("transformer", "honeycomb"),
+        ),
+    ]);
+    let patch =
+        ComponentPatch::from_changes([(ty, Some(Component::Other(ComponentValue::Nbt(direct))))])
+            .unwrap()
+            .unwrap();
+    let component = patch.get(ty).flatten().unwrap();
+    assert_eq!(super::hashed::component_hash(ty, component), Ok(0x5f4aa1c6));
+}
+
+#[test]
 fn hostile_creative_components_are_rejected() {
     for wire in [
         "ffffffff07010000",       // stack count outside the persistent range

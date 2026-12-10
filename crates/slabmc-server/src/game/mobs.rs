@@ -890,22 +890,31 @@ impl Game {
         let Some(sound) = SoundEventId::from_name(name) else {
             return;
         };
+        self.broadcast_entity_sound(pos, 16.0, |seed| {
+            encode(&Sound {
+                sound,
+                source,
+                position: pos,
+                volume,
+                pitch,
+                seed,
+            })
+        });
+    }
+
+    pub(super) fn broadcast_entity_sound(
+        &mut self,
+        pos: [f64; 3],
+        range: f64,
+        encode_sound: impl Fn(i64) -> Bytes,
+    ) {
         let mut packet = None;
         for player in self
             .players
             .iter()
-            .filter(|p| distance_squared(pos, p.position) < 256.0)
+            .filter(|p| distance_squared(pos, p.position) < range * range)
         {
-            let body = packet.get_or_insert_with(|| {
-                encode(&Sound {
-                    sound,
-                    source,
-                    position: pos,
-                    volume,
-                    pitch,
-                    seed: self.rng.next_u64() as i64,
-                })
-            });
+            let body = packet.get_or_insert_with(|| encode_sound(self.rng.next_u64() as i64));
             player.send_bytes(body.clone());
         }
     }

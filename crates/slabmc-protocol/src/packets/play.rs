@@ -887,6 +887,7 @@ impl SoundSource {
 
 pub struct Sound<'a> {
     pub id: &'a str,
+    pub fixed_range: Option<f32>,
     pub source: SoundSource,
     pub position: [f64; 3],
     pub volume: f32,
@@ -897,9 +898,13 @@ pub struct Sound<'a> {
 impl Clientbound for Sound<'_> {
     const ID: i32 = clientbound::SOUND;
     fn write(&self, out: &mut BytesMut) {
+        // Direct sound holder.
         out.put_varint(0);
         out.put_string(self.id);
-        out.put_bool(false);
+        out.put_bool(self.fixed_range.is_some());
+        if let Some(range) = self.fixed_range {
+            out.put_f32(range);
+        }
         out.put_varint(self.source as i32);
         out.put_i32((self.position[0] * 8.0) as i32);
         out.put_i32((self.position[1] * 8.0) as i32);
@@ -1320,10 +1325,11 @@ mod tests {
             body(&EntityPositionSync {
                 entity_id: 42,
                 path: PositionPath::Stepped {
-                    steps: &[PositionStep {
+                    first: PositionStep {
                         position: [1.0, 2.0, 3.0],
                         ticks: 5
-                    }],
+                    },
+                    rest: &[],
                     start_immediately: true,
                 },
                 yaw: 10.0,
@@ -1339,10 +1345,11 @@ mod tests {
             body(&MoveEntityPos {
                 entity_id: 42,
                 delta: PositionDelta::Stepped {
-                    steps: &[PositionStep {
+                    first: PositionStep {
                         position: [128, -64, 256],
                         ticks: 5
-                    }],
+                    },
+                    rest: &[],
                     start_immediately: true,
                 },
                 on_ground: true,

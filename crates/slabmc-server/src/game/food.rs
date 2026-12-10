@@ -2,8 +2,12 @@
 
 use slabmc_data::{ItemId, StaticRegistry, food};
 use slabmc_protocol::{
+    encode,
     item::{Component, ComponentType, ComponentValue as V, ItemStack},
-    packets::block::Hand,
+    packets::{
+        block::Hand,
+        play::{Sound, SoundSource},
+    },
 };
 use smallvec::SmallVec;
 
@@ -84,7 +88,8 @@ impl Game {
             }
         }
         let target = Living::Player(index);
-        match component(stack, "minecraft:consumable") {
+        let consumable = component(stack, "minecraft:consumable");
+        match consumable {
             Some(Some(Component::Other(V::Record(values)))) => {
                 if let Some(V::List(effects)) = values.get(4) {
                     let registry = StaticRegistry::get("minecraft:consume_effect_type")
@@ -137,15 +142,65 @@ impl Game {
                 }
             }
         }
-        let pitch = 0.9 + self.rng.next_f32() * 0.2;
-        self.entity_sound_from(
-            default.map_or("minecraft:entity.generic.eat", |food| food.sound),
-            position,
-            1.0,
-            pitch,
-            7,
-        );
+        match consumable {
+            None => {
+                if let Some(sound) = default.and_then(|food| food.sound) {
+                    let pitch = 0.9 + self.rng.next_f32() * 0.2;
+                    self.entity_sound_from(
+                        sound,
+                        position,
+                        1.0,
+                        pitch,
+                        SoundSource::Players as i32,
+                    );
+                }
+            }
+            Some(Some(Component::Other(V::Record(values)))) => {
+                if let Some(V::Optional(Some(sound))) = values.get(2) {
+                    self.play_consume_sound(position, sound);
+                }
+            }
+            _ => {}
+        }
         self.throw_from_inventory(index);
+    }
+
+    fn play_consume_sound(&mut self, position: [f64; 3], sound: &V) {
+        let pitch = 0.9 + self.rng.next_f32() * 0.2;
+        match sound {
+            V::VarInt(id) => {
+                let sounds = StaticRegistry::get("minecraft:sound_event").expect("sound events");
+                if let Some(&name) = sounds.entries.get((*id - 1) as usize) {
+                    self.entity_sound_from(name, position, 1.0, pitch, SoundSource::Players as i32);
+                }
+            }
+                    return;
+                };
+                let [V::String(id), V::Optional(range)] = event.as_ref() else {
+                    return;
+                };
+                let fixed_range = match range.as_deref() {
+                    Some(V::Float(range)) => Some(f32::from_bits(*range)),
+                    _ => None,
+                };
+                self.broadcast_entity_sound(
+                    position,
+                    f64::from(fixed_range.unwrap_or(16.0)),
+                    |seed| {
+                        encode(&Sound {
+                            id,
+                            fixed_range,
+                            source: SoundSource::Players,
+                            position,
+                            volume: 1.0,
+                            pitch,
+                            seed,
+                        })
+                    },
+                );
+            }
+            _ => {}
+        }
     }
 }
 

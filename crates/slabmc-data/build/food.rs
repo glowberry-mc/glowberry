@@ -23,9 +23,7 @@ pub(super) fn generate(out_dir: &Path, reports: &Path, registries: &Value) {
         let always = food["can_always_eat"].as_bool().unwrap_or(false);
         let seconds = consumable["consume_seconds"].as_f64().unwrap_or(1.6) as f32;
         let ticks = (seconds * 20.0) as u16;
-        let sound = consumable["sound"]
-            .as_str()
-            .unwrap_or("minecraft:entity.generic.eat");
+        let sound = consumable["sound"].as_str();
         let remainder = components["minecraft:use_remainder"]["id"].as_str();
         writeln!(&mut out, "    ({id}, Food {{ nutrition: {nutrition}, saturation: {saturation:?}, always: {always}, ticks: {ticks}, sound: {sound:?}, remainder: {remainder:?}, effects: &[").unwrap();
         for group in consumable["on_consume_effects"]

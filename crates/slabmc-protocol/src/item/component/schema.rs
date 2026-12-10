@@ -3,8 +3,8 @@
 
 use super::{
     ComponentType, ComponentValue as Value, DecodeError, ItemStack, Limits, ReadContext, Reader,
-    check_registry_id, read_compound, read_elements, read_identifier, read_integer, read_len,
-    read_list, read_nbt, read_registry_id, read_text, registry_entries,
+    check_registry_id, read_compound, read_elements, read_integer, read_len, read_list, read_nbt,
+    read_registry_id, read_text, registry_entries,
 };
 
 #[derive(Clone, Copy)]
@@ -96,8 +96,7 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
         | "debug_stick_state"
         | "recipes"
         | "lock"
-        | "container_loot"
-        | "dispense_behavior" => Nbt,
+        | "container_loot" => Nbt,
         "enchantment_glint_override" => Bool,
         "use_effects" => record!(Bool, Bool, Float),
         "minimum_attack_charge" | "potion_duration_scale" => Float,
@@ -292,7 +291,7 @@ impl Shape {
             Float => Value::Float(r.f32()?.to_bits()),
             Double => Value::Double(r.f64()?.to_bits()),
             String(max) => Value::String(r.string(max)?.into()),
-            Identifier => Value::String(read_identifier(r)?.into()),
+            Identifier => Value::String(r.identifier()?.into()),
             Uuid => Value::Uuid(r.uuid()?),
             Nbt => Value::Nbt(read_nbt(r, context, Limits::network())?),
             Compound => Value::Nbt(read_compound(r, context)?.0),

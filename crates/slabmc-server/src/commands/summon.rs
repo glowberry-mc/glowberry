@@ -8,7 +8,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
                 .suggests(suggest_types)
                 .executes(summon)
                 .then(
-                    Builder::argument("pos", CommandArgument::Vec3)
+                    Builder::argument("pos", CommandArgument::Vec3 { auto_center: true })
                         .executes(summon)
                         .then(
                             Builder::argument("nbt", CommandArgument::NbtCompound).executes(summon),

@@ -1,6 +1,7 @@
 //! Item stacks carry a patch relative to the item type's default components.
 
 mod component;
+mod dispense;
 mod hashed;
 mod persistent;
 mod saved;
