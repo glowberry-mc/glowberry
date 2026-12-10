@@ -527,9 +527,9 @@ enum Removal {
                 if light.is_lit() && other.is_lit() {
                     self.seed_saved_face([x, z], direction, light, other);
                 }
-                // Record unsettled faces after spreading: a face with matching
-                // light never changes its chunks, and one that does copies any
-                // marked chunk before its light or settled mask changes.
+                // Record settled faces in memory only: a face with matching
+                // light never dirties or copies either chunk, and face bits are
+                // never persisted to disk.
                 if light.settled_faces() & bit == 0 {
                     self.settled.push(([x, z], bit));
                 }

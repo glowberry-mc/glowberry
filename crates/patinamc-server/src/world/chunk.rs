@@ -482,11 +482,13 @@ impl Chunk {
         }
     }
 
-    /// A spawner's NBT, for the timer that changes every tick it has a
-    /// player nearby. This doesn't mark the chunk for saving.
+    /// A spawner's NBT, to change, marking the chunk for saving.
     pub(super) fn spawner_nbt_mut(&mut self, pos: LocalPos) -> Option<&mut patinamc_nbt::Compound> {
         match &mut block_entity::find_mut(&mut self.block_entities, pos)?.data {
-            BlockEntityData::Unmodelled(nbt) if block_entity::is_spawner(nbt) => Some(nbt),
+            BlockEntityData::Unmodelled(nbt) if block_entity::is_spawner(nbt) => {
+                self.dirty = true;
+                Some(nbt)
+            }
             _ => None,
         }
     }

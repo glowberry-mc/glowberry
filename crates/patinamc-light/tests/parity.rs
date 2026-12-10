@@ -353,7 +353,6 @@ fn separately_saved_chunks_match_vanilla_at_the_shared_face() {
         chunk.light = ChunkLight::from_saved(
             apart.height,
             true,
-            0,
             arrays(Channel::Sky),
             arrays(Channel::Block),
         );
@@ -389,7 +388,6 @@ fn separately_saved_chunks_match_vanilla_at_the_shared_face() {
         chunk.light = ChunkLight::from_saved(
             apart.height,
             true,
-            0,
             arrays(Channel::Sky),
             arrays(Channel::Block),
         );

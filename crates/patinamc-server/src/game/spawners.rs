@@ -81,6 +81,12 @@ impl Settings {
     }
 }
 
+/// Whether [`complete`] would add any missing keys to `nbt`.
+fn needs_complete(nbt: &Compound) -> bool {
+    DEFAULTS.iter().any(|(key, _)| !nbt.contains(key))
+        || (!nbt.contains("SpawnPotentials") && nbt.contains("SpawnData"))
+}
+
 /// Writes out what vanilla would have saved: every setting, and the weighted
 /// list the next mob is picked from.
 fn complete(nbt: &mut Compound) {
@@ -122,6 +128,7 @@ impl Game {
             return;
         };
         let settings = Settings::read(nbt);
+        let fill_defaults = needs_complete(nbt);
         let centre = [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5);
         let range = f64::from(settings.player_range);
         let near = self.players.iter().any(|player| {
@@ -135,10 +142,12 @@ impl Game {
         if !near {
             return;
         }
-        let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
-            return;
-        };
-        complete(nbt);
+        if fill_defaults {
+            let Some(nbt) = self.world.spawner_nbt_mut(pos) else {
+                return;
+            };
+            complete(nbt);
+        }
         let mut delay = settings.delay;
         if delay == -1 {
             delay = self.restart_spawner(pos);
@@ -152,7 +161,7 @@ impl Game {
 
         let entity = self
             .world
-            .spawner_nbt_mut(pos)
+            .spawner_nbt(pos)
             .and_then(|nbt| nbt.compound("SpawnData")?.compound("entity").cloned());
         let mut spawned = false;
         for _ in 0..settings.count.max(0) {
@@ -473,5 +482,92 @@ mod tests {
             (settings.delay, settings.count, settings.player_range),
             (7, 2, 40)
         );
+    }
+
+    /// An inactive spawner keeps its chunk clean, while an active countdown
+    /// or restart marks it dirty and persists across a clean shutdown.
+    #[test]
+    fn spawner_countdown_persists_across_reopen_while_inactive_stays_clean() {
+        use crate::{
+            block_entity::BlockEntityData,
+            game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        };
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-spawner-save-{}", uuid::Uuid::new_v4())),
+        );
+        let pos = BlockPos::new(8, -55, 8);
+        let origin = ChunkPos { x: 0, z: 0 };
+
+        let mut setup = open_game(&dir.0);
+        load(&mut setup, origin);
+        setup.world.set_block(pos, block::SPAWNER);
+        let mut nbt = Compound::new()
+            .with("id", "minecraft:mob_spawner")
+            .with("x", pos.x)
+            .with("y", pos.y)
+            .with("z", pos.z)
+            .with("Delay", 100_i16)
+            .with(
+                "SpawnData",
+                Compound::new().with("entity", Compound::new().with("id", "minecraft:zombie")),
+            );
+        complete(&mut nbt);
+        setup
+            .world
+            .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+        setup.shutdown();
+
+        // Reopen with no player nearby: ticking leaves the chunk clean.
+        let mut game = open_game(&dir.0);
+        load(&mut game, origin);
+        assert_eq!(
+            Settings::read(game.world.spawner_nbt(pos).unwrap()).delay,
+            100
+        );
+        game.tick_spawners();
+        assert!(
+            !game
+                .world
+                .loaded(origin)
+                .unwrap()
+                .is_unsaved(game.world.game_time())
+        );
+
+        // A player out of range also leaves the chunk clean.
+        join_probe(&mut game, [80.5, -60.0, 80.5]);
+        game.tick_spawners();
+        assert!(
+            !game
+                .world
+                .loaded(origin)
+                .unwrap()
+                .is_unsaved(game.world.game_time())
+        );
+
+        // Move the player within range and count down five ticks.
+        game.players[0].position = [8.5, -60.0, 12.5];
+        for _ in 0..5 {
+            game.tick_spawners();
+        }
+        assert!(
+            game.world
+                .loaded(origin)
+                .unwrap()
+                .is_unsaved(game.world.game_time())
+        );
+        assert_eq!(
+            Settings::read(game.world.spawner_nbt(pos).unwrap()).delay,
+            95
+        );
+        game.shutdown();
+
+        // Reopen and confirm the decremented delay reached disk.
+        let mut reopened = open_game(&dir.0);
+        load(&mut reopened, origin);
+        assert_eq!(
+            Settings::read(reopened.world.spawner_nbt(pos).unwrap()).delay,
+            95
+        );
+        reopened.shutdown();
     }
 }

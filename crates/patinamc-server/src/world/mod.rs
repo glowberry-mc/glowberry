@@ -874,6 +874,16 @@ impl World {
                 break;
             }
         }
+        self.drain_failed_saves();
+    }
+
+    /// Marks any still-loaded chunk whose background write failed dirty again
+    /// so a later save or shutdown retries it.
+    fn drain_failed_saves(&mut self) {
+        let loading = &self.loading;
+        let chunks = &mut self.chunks;
+        self.io
+            .drain_failed_saves(|pos| loading.contains(&pos), |pos| chunks.mark_dirty(pos));
     }
 
     fn generated_mobs(&self, pos: ChunkPos) -> Vec<crate::entity::saved::StoredEntity> {
@@ -1344,12 +1354,12 @@ impl World {
             .spawner_nbt(local)
     }
 
-    /// A spawner's saved NBT, which doesn't mark its chunk for saving.
+    /// A spawner's saved NBT, to change, marking its chunk for saving.
     pub fn spawner_nbt_mut(&mut self, pos: BlockPos) -> Option<&mut patinamc_nbt::Compound> {
         let local = LocalPos::from_block(pos)?;
-        self.chunks
-            .get_mut(&ChunkPos::of_block(pos))?
-            .spawner_nbt_mut(local)
+        let at = ChunkPos::of_block(pos);
+        self.chunks.get(&at)?.spawner_nbt(local)?;
+        self.chunks.get_mut(&at)?.spawner_nbt_mut(local)
     }
 
     pub fn has_inventory_tickers(&self) -> bool {
@@ -1505,6 +1515,7 @@ impl World {
 
     /// Unloads every chunk `keep` says no one needs, saving those that changed.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
+        self.drain_failed_saves();
         let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for pos in unload {
             self.ticking.remove(&pos);
@@ -1526,6 +1537,7 @@ impl World {
     /// copying every chunk at once would hold a second copy of the world
     /// and stall the tick.
     pub fn begin_save(&mut self) {
+        self.drain_failed_saves();
         let chunks = self.chunks.begin_save(self.time);
         self.save_portals();
         info!(dimension = self.dimension.id(), chunks, "saving the world");
@@ -1601,6 +1613,7 @@ impl World {
 
     /// Saves everything and waits for it to reach the disk.
     pub fn shutdown(mut self) {
+        self.drain_failed_saves();
         let saved = self.chunks.unload_all(self.time);
         self.save_portals();
         // The dimension holding the level's state stops last, and saves it.
@@ -1920,13 +1933,14 @@ mod tests {
             [(-1, -1), (-1, 0), (0, -1), (0, 0), (0, 1), (1, 0)]
         );
 
-        // Saving preserves the light and which neighbours settled with it.
+        // Saving preserves the light; settled face bits stay in memory only.
         let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
+        assert_eq!(center.light.settled_faces(), 0b1111);
         let data = storage::save(ChunkPos { x: 0, z: 0 }, center, 0);
         assert!(data.light_on);
         let loaded = storage::load(data, Height::OVERWORLD).unwrap();
         assert!(loaded.light.is_lit());
-        assert_eq!(loaded.light.settled_faces(), 0b1111);
+        assert_eq!(loaded.light.settled_faces(), 0);
         for y in [-62, -61, -60, -59, -50, 0, 319] {
             for channel in Channel::BOTH {
                 assert_eq!(

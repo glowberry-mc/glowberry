@@ -22,7 +22,8 @@ use super::{
 };
 
 const FULL: &str = "minecraft:full";
-/// A PatinaMC tag that vanilla ignores. Missing on vanilla and older saves.
+/// Legacy PatinaMC tag dropped on load now that settled light faces live in
+/// memory only.
 const SETTLED_LIGHT_FACES: &str = "patinamc:settled_light_faces";
 /// The y of light section 0, one below the world.
 fn lowest_light_y(height: Height) -> i32 {
@@ -643,12 +644,8 @@ pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
         chunk.prime_heightmaps(missing);
     }
 
-    let settled_faces = match retained.extra.remove(SETTLED_LIGHT_FACES) {
-        Some(Tag::Byte(mask @ 0..=15)) => mask as u8,
-        _ => 0,
-    };
-    chunk.light =
-        ChunkLight::from_saved(height, data.light_on, settled_faces, sky_light, block_light);
+    retained.extra.remove(SETTLED_LIGHT_FACES);
+    chunk.light = ChunkLight::from_saved(height, data.light_on, sky_light, block_light);
     chunk.inhabited_time = data.inhabited_time;
     crate::block_entity::load_from_extra(&mut retained.extra, &mut chunk.block_entities);
     chunk.ticks = ChunkTicks::load(
@@ -749,10 +746,6 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
     };
     crate::block_entity::save_into_extra(pos, &chunk.block_entities, time, &mut extra);
     ChunkTicks::save(chunk.ticks.as_deref(), pos, time, &mut extra);
-    let settled_faces = chunk.light.settled_faces();
-    if chunk.light.is_lit() && settled_faces != 0 {
-        extra.insert(SETTLED_LIGHT_FACES, Tag::Byte(settled_faces as i8));
-    }
 
     ChunkData {
         data_version: WORLD_VERSION,

@@ -64,10 +64,10 @@ impl ChunkLight {
     /// Light as Anvil stores it, one optional 2,048 byte array per light
     /// section and channel, lowest first. With `lit` false the arrays are
     /// dropped and the engine lights the chunk afresh, as vanilla does.
+    /// Settled face bits live in memory only and always start unset on load.
     pub fn from_saved(
         height: Height,
         lit: bool,
-        settled_faces: u8,
         sky: Vec<Option<Box<[u8; 2048]>>>,
         block: Vec<Option<Box<[u8; 2048]>>>,
     ) -> Self {
@@ -76,7 +76,6 @@ impl ChunkLight {
             return light;
         }
         light.lit = true;
-        light.settled_faces = settled_faces & 0b1111;
         for (channel, arrays) in [(Channel::Sky, sky), (Channel::Block, block)] {
             for (index, array) in arrays.into_iter().enumerate() {
                 let layer = &mut light.layers[channel as usize][index];
@@ -116,10 +115,17 @@ impl ChunkLight {
         self.settled_faces
     }
 
-    /// Records a face whose seam has been checked. This is only a cache for
-    /// future loads and does not mark an otherwise unchanged chunk unsaved.
+    /// Records a face whose seam has been checked while both neighbours are
+    /// loaded. Kept in memory only, so it never marks a chunk unsaved and is
+    /// never persisted to disk.
     pub(crate) fn settle_face(&mut self, bit: u8) {
         self.settled_faces |= bit;
+    }
+
+    /// Clears the in-memory settled face cache, as if the chunk were loaded
+    /// fresh from disk.
+    pub fn clear_settled_faces(&mut self) {
+        self.settled_faces = 0;
     }
 
     /// Whether light changed since it was last saved.

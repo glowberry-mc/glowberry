@@ -20,11 +20,11 @@
 //! same way.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
     },
     thread::JoinHandle,
@@ -273,10 +273,75 @@ pub struct PlayerRead {
     pub data: Result<Option<PlayerData>, String>,
 }
 
+/// Chunks whose last disk write failed, so a live clean copy on the game
+/// thread (or one still in flight in `loaded`) is marked dirty to retry.
+#[derive(Clone, Default)]
+struct FailedSaves(Arc<FailedSavesInner>);
+
+#[derive(Default)]
+struct FailedSavesInner {
+    any: AtomicBool,
+    positions: Mutex<HashSet<ChunkPos>>,
+}
+
+impl FailedSaves {
+    fn insert(&self, pos: ChunkPos) {
+        let mut positions = self.0.positions.lock().unwrap();
+        positions.insert(pos);
+        self.0.any.store(true, Ordering::Release);
+    }
+
+    fn remove(&self, pos: ChunkPos) {
+        if !self.0.any.load(Ordering::Acquire) {
+            return;
+        }
+        let mut positions = self.0.positions.lock().unwrap();
+        positions.remove(&pos);
+        self.0.any.store(!positions.is_empty(), Ordering::Release);
+    }
+
+    fn take(&self, pos: ChunkPos) -> bool {
+        if !self.0.any.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut positions = self.0.positions.lock().unwrap();
+        let hit = positions.remove(&pos);
+        self.0.any.store(!positions.is_empty(), Ordering::Release);
+        hit
+    }
+
+    fn drain_ready(
+        &self,
+        mut still_loading: impl FnMut(ChunkPos) -> bool,
+        mut on_failed: impl FnMut(ChunkPos),
+    ) {
+        if !self.0.any.load(Ordering::Acquire) {
+            return;
+        }
+        let mut ready = Vec::new();
+        {
+            let mut positions = self.0.positions.lock().unwrap();
+            positions.retain(|&pos| {
+                if still_loading(pos) {
+                    true
+                } else {
+                    ready.push(pos);
+                    false
+                }
+            });
+            self.0.any.store(!positions.is_empty(), Ordering::Release);
+        }
+        for pos in ready {
+            on_failed(pos);
+        }
+    }
+}
+
 pub struct Io {
     requests: Sender<Request>,
     loaded: Receiver<Loaded>,
     copies: Copies,
+    failed_saves: FailedSaves,
     thread: JoinHandle<()>,
 }
 
@@ -295,6 +360,8 @@ impl Io {
         let done = requests.clone();
         let copies = Copies::default();
         let waiting = copies.clone();
+        let failed_saves = FailedSaves::default();
+        let worker_failed_saves = failed_saves.clone();
         let thread = std::thread::Builder::new()
             .name("chunk-io".into())
             .spawn(move || {
@@ -320,6 +387,7 @@ impl Io {
                     cave_spawners: HashMap::new(),
                     order: VecDeque::new(),
                     copies: waiting,
+                    failed_saves: worker_failed_saves,
                     written: 0,
                     loaded: loaded_tx,
                 };
@@ -330,6 +398,7 @@ impl Io {
             requests,
             loaded,
             copies,
+            failed_saves,
             thread,
         }
     }
@@ -396,6 +465,16 @@ impl Io {
         self.loaded.try_iter()
     }
 
+    /// Reports any chunks whose write failed and that are no longer in flight
+    /// for loading, so live copies become dirty again for a later save.
+    pub fn drain_failed_saves(
+        &self,
+        still_loading: impl FnMut(ChunkPos) -> bool,
+        on_failed: impl FnMut(ChunkPos),
+    ) {
+        self.failed_saves.drain_ready(still_loading, on_failed);
+    }
+
     /// Gives the IO thread the remaining replies to save and waits for it.
     pub fn finish(self, time: i64) {
         let _ = self.requests.send(Request::Shutdown {
@@ -436,6 +515,7 @@ struct Worker {
     /// The copies of loaded chunks the game thread is waiting to see
     /// written, here and in the request channel.
     copies: Copies,
+    failed_saves: FailedSaves,
     /// Chunks written since the heap was last trimmed.
     written: usize,
     loaded: Sender<Loaded>,
@@ -495,7 +575,7 @@ impl Worker {
                         promote,
                         ..
                     } = loaded
-                        && chunk.needs_saving(time)
+                        && (chunk.needs_saving(time) || self.failed_saves.take(pos))
                     {
                         let stage = promote.then_some(Stage::Decorated);
                         self.queue_write(pos, chunk, time, stage, None);
@@ -797,6 +877,9 @@ impl Worker {
             .and_then(|bytes| self.storage.write(pos.x, pos.z, &bytes));
         match result {
             Ok(()) => {
+                if stage.is_none() {
+                    self.failed_saves.remove(pos);
+                }
                 if stage != Some(Stage::Terrain) {
                     self.cave_spawners.remove(&pos);
                 }
@@ -818,7 +901,12 @@ impl Worker {
                     pipeline.full_saved(pos);
                 }
             }
-            Err(e) => error!(x = pos.x, z = pos.z, "saving chunk: {e}"),
+            Err(e) => {
+                error!(x = pos.x, z = pos.z, "saving chunk: {e}");
+                if stage.is_none() {
+                    self.failed_saves.insert(pos);
+                }
+            }
         }
     }
 
@@ -907,6 +995,7 @@ fn read(
         // As if read back from disk once the write lands.
         chunk.dirty = false;
         chunk.light.take_unsaved();
+        chunk.light.clear_settled_faces();
         if let Some(stage) = stage {
             storage::mark_generating(&mut chunk, *stage);
         }
@@ -1070,6 +1159,7 @@ mod tests {
                 cave_spawners: HashMap::new(),
                 order: VecDeque::new(),
                 copies: Copies::default(),
+                failed_saves: FailedSaves::default(),
                 written: 0,
                 loaded,
             };

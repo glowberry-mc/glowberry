@@ -462,6 +462,22 @@ fn place_furnace(world: &mut World, pos: BlockPos) {
     );
 }
 
+/// Ticks every furnace via the world's inventory ticker pass and returns how
+/// many furnaces changed state.
+fn tick_furnaces(world: &mut World) -> usize {
+    let mut changed = 0;
+    for index in 0..world.begin_inventory_ticks() {
+        let pos = world.inventory_ticker(index);
+        if let Some(InventoryTick::Furnace(effect)) = world.tick_inventory(pos)
+            && effect.changed
+        {
+            changed += 1;
+        }
+    }
+    world.finish_inventory_ticks();
+    changed
+}
+
 /// Only the furnace that burns changes its chunk. The others are looked at
 /// and left, so the save copies their chunks in its own time.
 #[test]
@@ -690,7 +706,7 @@ fn idle_loaded_world_does_not_rewrite_region_files() {
     for _ in 0..40 {
         world.tick();
         assert!(world.due_ticks(Kind::Fluid).is_empty());
-        assert!(world.tick_furnaces().is_empty());
+        assert_eq!(tick_furnaces(&mut world), 0);
     }
     assert_eq!(world.chunks.begin_save(world.game_time()), 0);
     finish_save(&mut world);
@@ -732,9 +748,10 @@ fn chunk_reloaded_from_pending_write_queue_starts_clean() {
 }
 
 /// Every real kind of change on a clean loaded chunk still gets saved:
-/// blocks, block entities (add, edit, burning furnace, remove), light
-/// changes on load (unlit chunk and repaired seam), and scheduled ticks
-/// (newly scheduled, elapsed delay, and drained).
+/// blocks, block entities (isolated add, inventory edit, light-up tick,
+/// burn-only tick, and remove), light changes on load (unlit chunk and
+/// repaired seam), and scheduled ticks (newly scheduled, elapsed delay,
+/// and drained).
 #[test]
 fn real_changes_on_clean_loaded_chunks_are_saved() {
     let dir = temp_world("save-real-changes");
@@ -742,10 +759,11 @@ fn real_changes_on_clean_loaded_chunks_are_saved() {
     let east = ChunkPos { x: 1, z: 0 };
     let far = ChunkPos { x: 2, z: 0 };
 
-    // Initial world with ORIGIN, east (glowstone seam), and far (unlit).
+    // Initial world with ORIGIN (furnace block only, no block entity yet),
+    // east (glowstone seam), and far (unlit).
     let mut setup = World::open(&config).unwrap();
     load_all(&mut setup, &[ORIGIN, far]);
-    place_furnace(&mut setup, here(ORIGIN));
+    setup.set_block(here(ORIGIN), block::FURNACE);
     setup.shutdown();
 
     let mut setup_east = World::open(&config).unwrap();
@@ -754,21 +772,13 @@ fn real_changes_on_clean_loaded_chunks_are_saved() {
     setup_east.tick();
     setup_east.shutdown();
 
-    // Mark `far` unlit on disk and strip settled-faces from ORIGIN/east.
+    // Mark `far` unlit on disk.
     {
         let mut regions = RegionStorage::new(
             Dimension::Overworld.folder(&dir).join("region"),
             Compression::default(),
             1,
         );
-        for pos in [ORIGIN, east] {
-            let mut data =
-                ChunkData::from_bytes(&regions.read(pos.x, pos.z).unwrap().unwrap()).unwrap();
-            data.extra.remove("patinamc:settled_light_faces");
-            regions
-                .write(pos.x, pos.z, &data.to_bytes().unwrap())
-                .unwrap();
-        }
         let mut far_data =
             ChunkData::from_bytes(&regions.read(far.x, far.z).unwrap().unwrap()).unwrap();
         far_data.light_on = false;
@@ -802,14 +812,34 @@ fn real_changes_on_clean_loaded_chunks_are_saved() {
         14
     );
 
-    // 2. Block change, block entity edit, burning furnace, and scheduled ticks.
+    // 2. Block entity insertion on a clean reloaded chunk, plus block edit in
+    // `east` and scheduled ticks in `far`.
     let mut world = World::open(&config).unwrap();
     load_all(&mut world, &[ORIGIN, east, far]);
     assert_eq!(world.chunks.begin_save(world.game_time()), 0);
+    assert!(world.block_entity(here(ORIGIN)).is_none());
 
-    // Block edit in `east`.
+    world.set_block_entity(
+        here(ORIGIN),
+        BlockEntityData::Furnace(Box::new(Furnace::new(FurnaceKind::Furnace))),
+    );
     world.set_block(here(east), block::DIAMOND_BLOCK);
-    // Block entity mutation + furnace burn in `ORIGIN`.
+    world.schedule_tick(Kind::Block, here(far), block::STONE.block().0, 100, 0);
+    world.schedule_tick(
+        Kind::Fluid,
+        there(far),
+        block::WATER.data().fluid.kind().0,
+        80,
+        0,
+    );
+    world.shutdown();
+
+    // 3. Reopen cleanly: verify inserted furnace, block edit and ticks saved.
+    // Mutate only the furnace inventory (no tick) on a clean chunk.
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN, east, far]);
+    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
+    assert_eq!(world.block(here(east)), block::DIAMOND_BLOCK);
     let furnace = world
         .block_entity_mut(here(ORIGIN))
         .unwrap()
@@ -823,44 +853,69 @@ fn real_changes_on_clean_loaded_chunks_are_saved() {
         1,
         ItemStack::new(ItemId::from_name("coal").unwrap(), 1, None),
     );
-    assert_eq!(world.tick_furnaces().len(), 1);
-    // Scheduled block and fluid ticks in `far`.
-    world.schedule_tick(Kind::Block, here(far), block::STONE.block().0, 100, 0);
-    world.schedule_tick(
-        Kind::Fluid,
-        there(far),
-        block::WATER.data().fluid.kind().0,
-        80,
-        0,
-    );
     world.shutdown();
 
-    // 3. Reopen: verify block, burning furnace, and ticks persisted; then
-    // advance time without firing the ticks and verify the shorter remaining
-    // delay is saved even without scheduling anything new.
+    // 4. Reopen cleanly: confirm inventory persisted without burning yet, then
+    // light the furnace with one tick on a clean chunk.
     let mut world = World::open(&config).unwrap();
-    load_all(&mut world, &[ORIGIN, east, far]);
-    assert_eq!(world.block(here(east)), block::DIAMOND_BLOCK);
+    load_all(&mut world, &[ORIGIN]);
+    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
+    {
+        let furnace = world
+            .block_entity(here(ORIGIN))
+            .unwrap()
+            .as_furnace()
+            .unwrap();
+        assert_eq!(furnace.items[0].item().name(), "minecraft:raw_iron");
+        assert_eq!(furnace.items[1].item().name(), "minecraft:coal");
+        assert_eq!(furnace.properties()[0], 0);
+    }
+    assert_eq!(tick_furnaces(&mut world), 1);
+    let burn_after_light = world
+        .block_entity(here(ORIGIN))
+        .unwrap()
+        .as_furnace()
+        .unwrap()
+        .properties()[0];
+    assert!(burn_after_light > 0);
+    world.shutdown();
+
+    // 5. Reopen cleanly: run a burn-only furnace tick (no inventory edit) and
+    // advance time on `far` so its pending delays elapse without firing.
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN, far]);
+    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
     let burn_before = world
         .block_entity(here(ORIGIN))
         .unwrap()
         .as_furnace()
         .unwrap()
         .properties()[0];
-    assert!(burn_before > 0);
-    // Advance the burning furnace one tick and check the chunk saves it.
+    assert_eq!(burn_before, burn_after_light);
     world.tick_at(world.game_time() + 30);
-    world.tick_furnaces();
-    assert!(
+    assert_eq!(tick_furnaces(&mut world), 1);
+    let burn_after_tick = world
+        .block_entity(here(ORIGIN))
+        .unwrap()
+        .as_furnace()
+        .unwrap()
+        .properties()[0];
+    assert!(burn_after_tick < burn_before);
+    assert!(world.chunks[&far].is_unsaved(world.game_time()));
+    world.shutdown();
+
+    // Confirm both the burn-only timer and elapsed tick delays reached disk.
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    assert_eq!(
         world
             .block_entity(here(ORIGIN))
             .unwrap()
             .as_furnace()
             .unwrap()
-            .properties()[0]
-            < burn_before
+            .properties()[0],
+        burn_after_tick
     );
-    assert!(world.chunks[&far].is_unsaved(world.game_time()));
     world.shutdown();
 
     let far_after_elapsed = stored_chunk(&dir, far);
@@ -877,13 +932,16 @@ fn real_changes_on_clean_loaded_chunks_are_saved() {
     assert_eq!(block_delay, 70);
     assert_eq!(fluid_delay, 50);
 
-    // 4. Remove the block entity and drain the remaining ticks; both must save.
+    // 6. Remove the block entity and drain the remaining ticks on clean chunks.
     let mut world = World::open(&config).unwrap();
     let ring: Vec<_> = (1..=3)
         .flat_map(|x| (-1..=1).map(move |z| ChunkPos { x, z }))
         .collect();
     load_all(&mut world, &[ORIGIN]);
     load_all(&mut world, &ring);
+    world.begin_save();
+    finish_save(&mut world);
+    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
     assert!(world.remove_block_entity(here(ORIGIN)).is_some());
     world.tick_at(world.game_time() + 100);
     assert_eq!(world.due_ticks(Kind::Block).len(), 1);
@@ -897,6 +955,165 @@ fn real_changes_on_clean_loaded_chunks_are_saved() {
     assert!(saved_far.extra.list("block_ticks").unwrap().is_empty());
     assert!(saved_far.extra.list("fluid_ticks").unwrap().is_empty());
     world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A clean reloaded chunk marked for a paced save solely because a positive
+/// pending tick delay elapsed still saves against the original save clock if
+/// it unloads before its turn.
+#[test]
+fn reloaded_chunk_with_elapsed_tick_leaving_before_its_turn_uses_saves_clock() {
+    let dir = temp_world("save-reloaded-elapsed-unload");
+    let config = flat(&dir);
+
+    let mut setup = World::open(&config).unwrap();
+    load_all(&mut setup, &[ORIGIN]);
+    setup.schedule_tick(Kind::Block, here(ORIGIN), block::STONE.block().0, 100, 0);
+    setup.shutdown();
+
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
+
+    // Advance time without firing or adding ticks so only the elapsed delay
+    // makes the chunk unsaved.
+    let save_time = world.game_time() + 20;
+    world.tick_at(save_time);
+    assert!(world.chunks[&ORIGIN].is_unsaved(save_time));
+    world.begin_save();
+    world.save_level_files();
+
+    // Advance further, then unload before `continue_save` reaches ORIGIN.
+    world.tick_at(save_time + 30);
+    world.unload_unless(|_| false);
+    finish_save(&mut world);
+    crash(world);
+
+    let chunk = stored_chunk(&dir, ORIGIN);
+    let delay = chunk.extra.list("block_ticks").unwrap()[0]
+        .as_compound()
+        .unwrap()
+        .int("t")
+        .unwrap();
+    assert_eq!((chunk.last_update, delay), (save_time, 80));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A paced save of chunk A while neighbour B arrives with stale dark light
+/// must not persist a settled face bit that makes a later reopen skip
+/// repairing B when B wasn't saved.
+#[test]
+fn paced_save_does_not_skip_light_repair_across_asymmetric_seam() {
+    let dir = temp_world("save-asymmetric-light-seam");
+    let config = flat(&dir);
+    let east = ChunkPos { x: 1, z: 0 };
+
+    // Save A alone with a glowstone at its east border, and B alone dark.
+    let mut setup_a = World::open(&config).unwrap();
+    load_all(&mut setup_a, &[ORIGIN]);
+    setup_a.set_block(BlockPos::new(15, -60, 3), block::GLOWSTONE);
+    setup_a.tick();
+    setup_a.shutdown();
+
+    let mut setup_b = World::open(&config).unwrap();
+    load_all(&mut setup_b, &[east]);
+    setup_b.shutdown();
+
+    // Simulate an earlier save where B had its west face bit set on disk while
+    // A's east bit was clear.
+    {
+        let mut regions = RegionStorage::new(
+            Dimension::Overworld.folder(&dir).join("region"),
+            Compression::default(),
+            1,
+        );
+        let mut a_data = ChunkData::from_bytes(&regions.read(0, 0).unwrap().unwrap()).unwrap();
+        a_data.extra.remove("patinamc:settled_light_faces");
+        regions.write(0, 0, &a_data.to_bytes().unwrap()).unwrap();
+
+        let mut b_data = ChunkData::from_bytes(&regions.read(1, 0).unwrap().unwrap()).unwrap();
+        b_data.extra.insert(
+            "patinamc:settled_light_faces",
+            patinamc_nbt::Tag::Byte(0b0100),
+        );
+        regions.write(1, 0, &b_data.to_bytes().unwrap()).unwrap();
+    }
+
+    // Load only A, dirty it, and begin a paced save leaving A marked.
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    world.set_block(here(ORIGIN), block::STONE);
+    world.tick();
+    world.begin_save();
+
+    // Load B: spreading lights B alone, leaving A marked while A records the
+    // seam in memory. Finish the paced save (writing A, not B) and crash so B
+    // stays dark on disk.
+    load_all(&mut world, &[east]);
+    assert_eq!(world.chunks.early_copies(), 0);
+    assert_eq!(
+        world.chunks[&east]
+            .light
+            .level(patinamc_light::Channel::Block, 0, -60, 3),
+        14
+    );
+    finish_save(&mut world);
+    crash(world);
+
+    // Reopen without saving B: B must still be repaired from A's glowstone.
+    let mut reopened = World::open(&config).unwrap();
+    load_all(&mut reopened, &[ORIGIN, east]);
+    assert_eq!(
+        reopened.chunks[&east]
+            .light
+            .level(patinamc_light::Channel::Block, 0, -60, 3),
+        14
+    );
+    reopened.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// If an edited chunk unloads, reloads clean from the IO write queue, and
+/// that queued write then hits a transient disk error, the live chunk becomes
+/// dirty again so a later save or clean shutdown persists the edit once the
+/// disk recovers.
+#[test]
+fn failed_write_after_pending_queue_reload_retries_on_later_save() {
+    let dir = temp_world("save-failed-write-retry");
+    let config = flat(&dir);
+    let target = ChunkPos { x: 32, z: 0 };
+    let target_region = Dimension::Overworld.folder(&dir).join("region/r.1.0.mca");
+
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[target]);
+    world.set_block(here(target), block::DIAMOND_BLOCK);
+
+    // Block creation of r.1.0.mca with a directory so writing `target` fails
+    // with EISDIR regardless of user permissions.
+    fs::create_dir_all(&target_region).unwrap();
+
+    let resume = world.io.pause();
+    world.unload_unless(|_| false);
+    // Re-request while paused so the reload is served clean from `pending`.
+    let _ = world.chunk(target);
+    drop(resume);
+    load_all(&mut world, &[target]);
+
+    // Wait for the queued write to run and fail.
+    world.io.flush().recv().unwrap();
+
+    // Recover the disk and save again.
+    fs::remove_dir(&target_region).unwrap();
+    world.begin_save();
+    finish_save(&mut world);
+    world.io.flush().recv().unwrap();
+    world.shutdown();
+
+    let mut reopened = World::open(&config).unwrap();
+    load_all(&mut reopened, &[target]);
+    assert_eq!(reopened.block(here(target)), block::DIAMOND_BLOCK);
+    assert_eq!(reopened.chunks.begin_save(reopened.game_time()), 0);
+    reopened.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
 
