@@ -727,26 +727,6 @@ fn idle_loaded_world_does_not_rewrite_region_files() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Reloading a chunk straight from the IO thread's pending write queue gives
-/// a clean chunk, as if it had been read back from disk.
-#[test]
-fn chunk_reloaded_from_pending_write_queue_starts_clean() {
-    let dir = temp_world("save-pending-clean");
-    let mut world = World::open(&flat(&dir)).unwrap();
-    load_all(&mut world, &[ORIGIN]);
-
-    let resume = world.io.pause();
-    world.unload_unless(|_| false);
-    // Re-request while the IO thread is paused, so the load hits `pending`.
-    let _ = world.chunk(ORIGIN);
-    drop(resume);
-    load_all(&mut world, &[ORIGIN]);
-
-    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
-    world.shutdown();
-    let _ = fs::remove_dir_all(&dir);
-}
-
 /// Every real kind of change on a clean loaded chunk still gets saved:
 /// blocks, block entities (isolated add, inventory edit, light-up tick,
 /// burn-only tick, and remove), light changes on load (unlit chunk and
@@ -1073,13 +1053,12 @@ fn paced_save_does_not_skip_light_repair_across_asymmetric_seam() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// If an edited chunk unloads, reloads clean from the IO write queue, and
-/// that queued write then hits a transient disk error, the live chunk becomes
-/// dirty again so a later save or clean shutdown persists the edit once the
-/// disk recovers.
+/// Reloading a full chunk straight from the IO thread's pending write queue
+/// keeps it marked changed so the next save writes it even if the queued write
+/// failed.
 #[test]
-fn failed_write_after_pending_queue_reload_retries_on_later_save() {
-    let dir = temp_world("save-failed-write-retry");
+fn chunk_reloaded_from_pending_write_queue_is_saved_by_next_save() {
+    let dir = temp_world("save-pending-dirty");
     let config = flat(&dir);
     let target = ChunkPos { x: 32, z: 0 };
     let target_region = Dimension::Overworld.folder(&dir).join("region/r.1.0.mca");
@@ -1088,13 +1067,13 @@ fn failed_write_after_pending_queue_reload_retries_on_later_save() {
     load_all(&mut world, &[target]);
     world.set_block(here(target), block::DIAMOND_BLOCK);
 
-    // Block creation of r.1.0.mca with a directory so writing `target` fails
+    // Block creation of r.1.0.mca with a directory so the queued write fails
     // with EISDIR regardless of user permissions.
     fs::create_dir_all(&target_region).unwrap();
 
     let resume = world.io.pause();
     world.unload_unless(|_| false);
-    // Re-request while paused so the reload is served clean from `pending`.
+    // Re-request while paused so the reload is served from `pending`.
     let _ = world.chunk(target);
     drop(resume);
     load_all(&mut world, &[target]);
@@ -1102,9 +1081,9 @@ fn failed_write_after_pending_queue_reload_retries_on_later_save() {
     // Wait for the queued write to run and fail.
     world.io.flush().recv().unwrap();
 
-    // Recover the disk and save again.
+    // Recover the disk; the reloaded chunk is still marked changed and saved.
     fs::remove_dir(&target_region).unwrap();
-    world.begin_save();
+    assert_eq!(world.chunks.begin_save(world.game_time()), 1);
     finish_save(&mut world);
     world.io.flush().recv().unwrap();
     world.shutdown();

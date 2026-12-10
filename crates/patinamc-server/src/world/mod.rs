@@ -874,16 +874,6 @@ impl World {
                 break;
             }
         }
-        self.drain_failed_saves();
-    }
-
-    /// Marks any still-loaded chunk whose background write failed dirty again
-    /// so a later save or shutdown retries it.
-    fn drain_failed_saves(&mut self) {
-        let loading = &self.loading;
-        let chunks = &mut self.chunks;
-        self.io
-            .drain_failed_saves(|pos| loading.contains(&pos), |pos| chunks.mark_dirty(pos));
     }
 
     fn generated_mobs(&self, pos: ChunkPos) -> Vec<crate::entity::saved::StoredEntity> {
@@ -1515,7 +1505,6 @@ impl World {
 
     /// Unloads every chunk `keep` says no one needs, saving those that changed.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
-        self.drain_failed_saves();
         let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for pos in unload {
             self.ticking.remove(&pos);
@@ -1537,7 +1526,6 @@ impl World {
     /// copying every chunk at once would hold a second copy of the world
     /// and stall the tick.
     pub fn begin_save(&mut self) {
-        self.drain_failed_saves();
         let chunks = self.chunks.begin_save(self.time);
         self.save_portals();
         info!(dimension = self.dimension.id(), chunks, "saving the world");
@@ -1613,7 +1601,6 @@ impl World {
 
     /// Saves everything and waits for it to reach the disk.
     pub fn shutdown(mut self) {
-        self.drain_failed_saves();
         let saved = self.chunks.unload_all(self.time);
         self.save_portals();
         // The dimension holding the level's state stops last, and saves it.

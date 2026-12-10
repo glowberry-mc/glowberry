@@ -149,16 +149,6 @@ impl Chunks {
             .or_insert_with(|| Box::new(Chunk::empty()))
     }
 
-    /// Marks a loaded chunk dirty without triggering an early copy, used when
-    /// a background write fails so the next save retries it.
-    pub fn mark_dirty(&mut self, pos: ChunkPos) {
-        if !self.failed.contains(&pos)
-            && let Some(chunk) = self.map.get_mut(&pos)
-        {
-            chunk.dirty = true;
-        }
-    }
-
     /// Shows `empty` where the stored chunk can't be read. Nothing saves it,
     /// whatever happens to it while it is loaded.
     pub fn insert_failed(&mut self, pos: ChunkPos, empty: Box<Chunk>) {
