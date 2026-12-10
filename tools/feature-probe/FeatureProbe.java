@@ -293,31 +293,51 @@ public final class FeatureProbe {
          double z = chunk.getMinBlockZ() + pick.nextDouble() * 48 - 16;
          double hr = pick.nextDouble() * 8;
          double vr = pick.nextDouble() * 8;
-         StringBuilder sb = new StringBuilder("ellipsoid " + chunk.x() + " " + chunk.z() + " " + x + " " + y + " " + z + " " + hr + " " + vr + " :");
-         CarverOutput output = new CarverOutput() {
-            public void carve(int cx, int cy, int cz) { sb.append(' ').append(cx).append(',').append(cy).append(',').append(cz); }
-            public int minY() { return -64; }
-            public int maxY() { return 319; }
-         };
-         WorldCarver.carveEllipsoid(chunk, x, y, z, hr, vr, output, (dx, dy, dz, by) -> dx * dx + dy * dy + dz * dz >= 1.0);
-         System.out.println(sb);
-         // Again with nothing refused, to show which cells the helper offers and the y it gives the test.
-         StringBuilder offered = new StringBuilder("offered " + chunk.x() + " " + chunk.z() + " " + x + " " + y + " " + z + " " + hr + " " + vr + " :");
-         CarverOutput all = new CarverOutput() {
-            public void carve(int cx, int cy, int cz) { offered.append(' ').append(cx).append(',').append(cy).append(',').append(cz); }
-            public int minY() { return -64; }
-            public int maxY() { return 319; }
-         };
-         WorldCarver.carveEllipsoid(chunk, x, y, z, hr, vr, all, (dx, dy, dz, by) -> {
-            offered.append(" y").append(by);
-            return false;
-         });
-         System.out.println(offered);
+         ellipsoid(chunk, x, y, z, hr, vr);
          int step = pick.nextInt(50);
          int length = 50 + pick.nextInt(60);
          boolean reach = WorldCarver.canReach(chunk, x, z, step, length, (float)hr);
          System.out.println("reach " + chunk.x() + " " + chunk.z() + " " + x + " " + z + " " + step + " " + length + " " + (float)hr + " : " + reach);
       }
+      // Zero radii, centred on a column, a cell's floor or neither, and inside, on and past the chunk's edges,
+      // where an offset in radii divides by zero.
+      double[][] zero = {
+         {8.5, 64, 8.5, 0, 1}, {8.5, 64, 8.3, 0, 1}, {8.0, 64, 8.0, 0, 1}, {8.3, 64, 8.5, 0, 2},
+         {0.5, 64, 0.5, 0, 1}, {15.5, 64, 15.5, 0, 1}, {16.5, 64, 8.5, 0, 1}, {8.5, 64, 16.5, 0, 1},
+         {-0.5, 64, 8.5, 0, 1}, {8.5, 64, -0.5, 0, 1}, {16.5, 64, 16.5, 0, 1}, {-0.5, 64, -0.5, 0, 1},
+         {8.5, 64, 8.5, 2, 0}, {8.5, 64.5, 8.5, 2, 0}, {8.5, 64.25, 8.5, 2, 0}, {8.5, 64, 8.5, 0, 0},
+         {8.5, 64.5, 8.5, 0, 0}, {8.5, -63.5, 8.5, 0, 1}, {8.5, 319, 8.5, 0, 1}, {24.5, 64, 8.5, 0, 1},
+      };
+      for (double[] c : zero) {
+         ellipsoid(new ChunkPos(0, 0), c[0], c[1], c[2], c[3], c[4]);
+      }
+   }
+
+   /**
+    * Prints the cells one ellipsoid hands out to a unit ball test, then every cell it offers when nothing is
+    * refused, each after the y the test was given.
+    */
+   static void ellipsoid(ChunkPos chunk, double x, double y, double z, double hr, double vr) {
+      String shape = chunk.x() + " " + chunk.z() + " " + x + " " + y + " " + z + " " + hr + " " + vr + " :";
+      StringBuilder sb = new StringBuilder("ellipsoid " + shape);
+      CarverOutput output = new CarverOutput() {
+         public void carve(int cx, int cy, int cz) { sb.append(' ').append(cx).append(',').append(cy).append(',').append(cz); }
+         public int minY() { return -64; }
+         public int maxY() { return 319; }
+      };
+      WorldCarver.carveEllipsoid(chunk, x, y, z, hr, vr, output, (dx, dy, dz, by) -> dx * dx + dy * dy + dz * dz >= 1.0);
+      System.out.println(sb);
+      StringBuilder offered = new StringBuilder("offered " + shape);
+      CarverOutput all = new CarverOutput() {
+         public void carve(int cx, int cy, int cz) { offered.append(' ').append(cx).append(',').append(cy).append(',').append(cz); }
+         public int minY() { return -64; }
+         public int maxY() { return 319; }
+      };
+      WorldCarver.carveEllipsoid(chunk, x, y, z, hr, vr, all, (dx, dy, dz, by) -> {
+         offered.append(" y").append(by);
+         return false;
+      });
+      System.out.println(offered);
    }
 
    /** The carvers' reach test, for walks spread out to well beyond where it gives up on a chunk. */

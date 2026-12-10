@@ -176,7 +176,76 @@ fn swell(step: i32, length: i32, thickness: f32) -> f64 {
     1.5 + f64::from(sin(f64::from(PI * step as f32 / length as f32)) * thickness)
 }
 
+impl<F> Target<'_, F> {
+    /// Whether a walk at `at` could still carve anything in this chunk
+    /// with `steps_left` steps to go and swelling to at most `thickness`.
+    ///
+    /// Fitted to the probe's `reach` dump: the walk's flat distance from the
+    /// chunk's middle has to be within the hypotenuse of the steps left and
+    /// a margin of the thickness plus 18, compared squared. The margin is
+    /// added up in single precision as 2 and then 16: the dump's walks on
+    /// the edge between that and the other ways of adding it up all fit
+    /// only this one.
+    fn within_reach(&self, at: &Heading, steps_left: i32, thickness: f32) -> bool {
+        let middle = |corner: i32| f64::from(corner * 16 + 8);
+        let (east, south) = (at.x - middle(self.chunk.0), at.z - middle(self.chunk.1));
+        let travel = f64::from(steps_left);
+        let girth = f64::from(thickness + 2.0 + 16.0);
+        east * east + south * south <= travel * travel + girth * girth
+    }
+}
 
+/// Hands out the cells of an ellipsoid inside the target chunk, column by
+/// column along x then z and top down in each, skipping those `skip`
+/// rejects. `skip` sees the cell's offset from the centre in radii, and the
+/// cell's y.
+///
+/// From the probe's `ellipsoids` dumps: only columns whose middle lies
+/// inside the ellipse are offered (with a zero radius, also those whose
+/// offset on one axis is 0/0), each from one above the highest whole y
+/// the ellipsoid reaches down to the lowest, kept between the layer above
+/// the floor and `target.top`. A cell's vertical offset is taken half a
+/// block below its floor, its horizontal ones from the middle of the column.
+pub fn ellipsoid<F: FnMut(i32, i32, i32)>(
+    target: &mut Target<'_, F>,
+    centre: [f64; 3],
+    horizontal: f64,
+    vertical: f64,
+    skip: impl Fn(f64, f64, f64, i32) -> bool,
+) {
+    let [x, y, z] = centre;
+    let (west, north) = (target.chunk.0 * 16, target.chunk.1 * 16);
+    // Columns of the chunk that the ellipse's bounding square touches, and
+    // the one before them. That column's middle is outside the ellipse
+    // unless the radius is zero and the centre sits mid column on the other
+    // axis: then the offset there is 0/0, which no test refuses, and the
+    // probe shows vanilla offering it.
+    let span = |middle: f64, corner: i32| {
+        let low = ((middle - horizontal).floor() as i32 - 1 - corner).max(0);
+        let high = ((middle + horizontal).floor() as i32 - corner).min(15);
+        low..=high
+    };
+    let lowest = ((y - vertical).floor() as i32).max(target.bounds.min_y + 1);
+    let highest = ((y + vertical).floor() as i32 + 1).min(target.top);
+    if lowest > highest {
+        return;
+    }
+    for local_x in span(x, west) {
+        let dx = (f64::from(west + local_x) + 0.5 - x) / horizontal;
+        for local_z in span(z, north) {
+            let dz = (f64::from(north + local_z) + 0.5 - z) / horizontal;
+            if dx * dx + dz * dz >= 1.0 {
+                continue;
+            }
+            for cell_y in (lowest..=highest).rev() {
+                let dy = (f64::from(cell_y) - 0.5 - y) / vertical;
+                if !skip(dx, dy, dz, cell_y) {
+                    (target.carve)(local_x, cell_y, local_z);
+                }
+            }
+        }
+    }
+}
 
 /// Outside the unit ball, or at or below the floor.
 fn cave_skip(floor: f64) -> impl Fn(f64, f64, f64, i32) -> bool {
@@ -292,6 +361,7 @@ impl CaveWalk {
             if random.below(4) == 0 {
                 continue;
             }
+            if !target.within_reach(&at, self.length - step, thickness) {
                 return;
             }
             ellipsoid(
@@ -375,6 +445,7 @@ impl Canyon {
             if random.below(4) == 0 {
                 continue;
             }
+            if !target.within_reach(&at, length - step, thickness) {
                 return;
             }
             let min_y = target.bounds.min_y;
@@ -419,8 +490,20 @@ mod tests {
             return;
         }
         let n = |i: usize| fields[i].parse::<f64>().unwrap();
-        let chunk = (n(1) as i32, n(2) as i32);
-        let thickness = fields[7].parse().unwrap();
+        let target = Target {
+            chunk: (n(1) as i32, n(2) as i32),
+            bounds: OVERWORLD,
+            top: OVERWORLD.max_y,
+            carve: &mut |_: i32, _: i32, _: i32| {},
+        };
+        let at = Heading {
+            x: n(3),
+            y: 0.0,
+            z: n(4),
+            yaw: 0.0,
+            pitch: 0.0,
+        };
+        let got = target.within_reach(&at, (n(6) - n(5)) as i32, fields[7].parse().unwrap());
         assert_eq!(got.to_string(), output, "{input}");
     }
 
@@ -469,6 +552,29 @@ mod tests {
             );
             assert_eq!(got, output, "{input}");
         }
+    }
+
+    /// A zero radius centred mid column: vanilla's probe offered the
+    /// columns west and north of it too, since 0/0 passes the unit ball.
+    #[test]
+    fn zero_radius_offers_undecided_columns() {
+        let mut got = Vec::new();
+        let mut carve = |x, y, z| got.push((x, y, z));
+        let mut target = Target {
+            chunk: (0, 0),
+            bounds: OVERWORLD,
+            top: OVERWORLD.max_y,
+            carve: &mut carve,
+        };
+        ellipsoid(&mut target, [8.5, 64.0, 8.5], 0.0, 1.0, |dx, dy, dz, _| {
+            dx * dx + dy * dy + dz * dz >= 1.0
+        });
+        let column = |x, z| (63..=66).rev().map(move |y| (x, y, z));
+        let expected: Vec<_> = column(7, 8)
+            .chain(column(8, 7))
+            .chain(column(8, 8))
+            .collect();
+        assert_eq!(got, expected);
     }
 
     #[test]

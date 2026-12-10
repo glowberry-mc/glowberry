@@ -145,8 +145,8 @@ impl Ore {
                 f64::from(z) - dz,
             ],
         ];
-        // The box every blob fits in.
-        let margin = ((size / 16.0 * 2.0 + 1.0) / 2.0).ceil() as i32;
+        // The box every ball fits in.
+        let margin = self.ball_reach();
         let reach = spread.ceil() as i32 + margin;
         let low = [x - reach, y - 2 - margin, z - reach];
         let width = 2 * reach;
@@ -243,6 +243,13 @@ impl Ore {
         placed
     }
 
+    /// How far past its centre the fattest ball of the vein can reach, in
+    /// whole blocks. A ball's radius is under `size / 16 + 1/2`, so that
+    /// rounded up is enough for the box `place` checks and fills.
+    fn ball_reach(&self) -> i32 {
+        (self.size as f32 / 16.0 + 0.5).ceil() as i32
+    }
+
     /// Up to `size` single blocks. Each may land one block further from
     /// the origin than the one before, up to seven.
     fn scatter(
@@ -281,5 +288,32 @@ impl Ore {
                 let [dx, dy, dz] = d.offset();
                 level.block(x + dx, y + dy, z + dz).data().is_air()
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The box margin for every size vanilla accepts, 0 to 64, as recorded
+    /// from the expression this replaced, which the `places` replays pin.
+    #[test]
+    fn ball_reach_covers_every_size() {
+        for size in 0..=64 {
+            let ore = Ore {
+                size,
+                discard_on_air: 0.0,
+                targets: Box::new([]),
+                scattered: false,
+            };
+            let expected = match size {
+                0..=8 => 1,
+                9..=24 => 2,
+                25..=40 => 3,
+                41..=56 => 4,
+                _ => 5,
+            };
+            assert_eq!(ore.ball_reach(), expected, "size {size}");
+        }
     }
 }

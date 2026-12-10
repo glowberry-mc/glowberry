@@ -101,14 +101,19 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   middle, squared, passes the steps it has left squared plus its thickness
   and 18 squared. The margin is added up in single precision, 2 and then 16:
   the last part of the `reach` dump puts walks between the ways of adding it
-  up, and only that one fits all of them. An ellipsoid offers only
-  columns whose middle is inside its ellipse, each from one above the highest
-  whole y it reaches down to the lowest, above the world's floor and no
-  higher than the top it is given. Its vertical offset is taken half a block
-  below the cell, which is why a canyon's widths are read one layer down. They only mark cells. Each column is then carved top down: a marked
-  cell becomes what the aquifer holds there at density zero, bedrock and the
-  two lowest layers stay, and dirt under a run of marked cells that began at
-  grass or mycelium takes the surface rule's top block.
+  up, and only that one fits all of them. An ellipsoid offers only columns
+  whose middle is inside its ellipse, each from one above the highest whole
+  y it reaches down to the lowest, above the world's floor and no higher
+  than the top it is given. With a horizontal radius of zero, a column's
+  offset on an axis whose middle the centre sits on is 0/0, which no test
+  refuses: the dump's zero radius cases show vanilla then offering the
+  column to the west or north as well as the one under the centre. Its
+  vertical offset is taken half a block below the cell, which is why a
+  canyon's widths are read one layer down. They only mark cells. Each
+  column is then carved top down: a marked cell becomes what the aquifer
+  holds there at density zero, bedrock and the two lowest layers stay, and
+  dirt under a run of marked cells that began at grass or mycelium takes
+  the surface rule's top block.
 - **Trees.** The trunk height is drawn first, then the foliage's height and
   radius. Each trunk and foliage placer's shape, draws and order came from
   `place` traces, as did the decorators. The fancy oak's crown is measured
@@ -207,7 +212,9 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   which air exposure draw each block takes. A block goes to the first target
   that accepts it, and losing the exposure draw doesn't pass it to the next:
   tuff above y 4 matches two of coal's targets. Blocks outside the world
-  draw nothing, even for a target that takes anything. Leaving out balls
+  draw nothing, even for a target that takes anything: the last cases in
+  `places/ore_exposure.txt` fill the column to the build limit and put
+  balls over it. Leaving out balls
   that sit inside others can't change the result, so Glowberry doesn't.
   The rounding decides a block on a vein's edge now and then, so it was
   pinned down with veins picked to tell the candidates apart: a search
