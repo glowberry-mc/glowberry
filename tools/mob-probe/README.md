@@ -1,12 +1,18 @@
 # Mob population probe
 
-This probe runs Mojang's 26.3 population as a black box. It prints the
+This probe runs Mojang's 26.4 population as a black box. It prints the
 entities held by each protochunk at the spawn stage, before the chunk or
 its animals can tick. The game-test server never opens a network listener.
 The normal world uses vanilla's generator with structures disabled.
 
 Run `cargo xtask datagen` first. Use a fresh directory under `/tmp` for each
 run. The dump is `mobs.txt` inside that directory.
+
+`frostbite` measures melee and Freezing, ice ball flight and impact,
+weapon preference, drops, conversion in water and powder snow, and path
+types around the ice blocks. `winter-data` prints the biome packs, farm
+animal variants and changed trade definitions. Set `SLABMC_SERVER_JAR`
+to use a specific bundled server jar.
 
 ```sh
 tools/mob-probe/run.sh "$(mktemp -d)" normal 42 -7 -7 7 7 -36 4 -28 12

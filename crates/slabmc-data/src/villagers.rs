@@ -124,6 +124,33 @@ mod tests {
     }
 
     #[test]
+    fn farmer_and_weaponsmith_use_the_26_4_offers() {
+        let cake = trade_sets("minecraft:farmer").unwrap()[3]
+            .trades
+            .iter()
+            .find(|trade| trade.gives.item.name() == "minecraft:cake")
+            .unwrap();
+        assert_eq!(
+            (cake.wants.item.name(), cake.wants.count, cake.max_uses),
+            ("minecraft:emerald", 1, 12)
+        );
+        let sword = trade_sets("minecraft:weaponsmith").unwrap()[0]
+            .trades
+            .iter()
+            .find(|trade| trade.gives.item.name() == "minecraft:iron_sword")
+            .unwrap();
+        assert_eq!(sword.max_uses, 3);
+        assert!(matches!(
+            sword.modifier,
+            Modifier::EnchantWithLevels {
+                min: 5,
+                max: 19,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn schedule_follows_the_villager_timeline() {
         assert_eq!(activity(5, false), Activity::Rest);
         assert_eq!(activity(2000, false), Activity::Work);

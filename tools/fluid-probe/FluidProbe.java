@@ -61,6 +61,18 @@ public final class FluidProbe {
             Thread.sleep(1);
         }
         String inspect = System.getenv("SLABMC_PROBE_TICK_ORDER");
+        var report = new ArrayList<String>();
+        for (var state : Block.BLOCK_STATE_REGISTRY) {
+            var name = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+            if (name.endsWith("_wall_head") || name.endsWith("_wall_skull")) {
+                report.add("wall-head " + Block.getId(state) + " " + name + " " + state.getOcclusionShape().isEmpty());
+            }
+            if (name.endsWith("copper_grate") && !state.getFluidState().isEmpty()) {
+                report.add("copper-grate " + Block.getId(state) + " " + name
+                    + " " + state.getFluidState().isSource() + " " + state.getFluidState().isFalling());
+            }
+        }
+        Files.write(Path.of(args[1]).resolveSibling("winter-states.txt"), report);
         try (var trace = Files.newBufferedWriter(Path.of(args[1]))) {
             for (Layout layout : layouts(Path.of(args[0]))) {
                 world.getGameRules().set(GameRules.WATER_SOURCE_CONVERSION, layout.sources(), server);

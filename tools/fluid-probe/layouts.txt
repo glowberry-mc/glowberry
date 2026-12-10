@@ -111,3 +111,13 @@ case bubble_columns 310 98 -1 7 true
 75 6 -1 7 soul_sand
 83 9 1 7 air
 83 9 2 7 air
+
+case winter_waterlogging 262 25 -1 2 true
+0 4 -1 4 10 2 10 stone
+0 6 0 6 ice_crystal[facing=up]
+0 6 1 6 water
+0 8 0 6 icicle[vertical_direction=down]
+0 8 0 7 water[level=1]
+0 8 0 8 water
+10 6 -1 6 air
+12 8 1 6 air

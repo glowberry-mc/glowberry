@@ -133,3 +133,77 @@ impl VariantRule {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SyncedRegistry;
+
+    #[test]
+    fn winter_packs_match_vanilla() {
+        let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+        let mut actual = biomes
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(biome, name)| {
+                let list = natural(biome as u16, Category::Monster);
+                let frostbite = list
+                    .entries
+                    .iter()
+                    .find(|entry| entry.entity.name() == "minecraft:frostbite")?;
+                let stray = list
+                    .entries
+                    .iter()
+                    .find(|entry| entry.entity.name() == "minecraft:stray")
+                    .unwrap();
+                for entry in [frostbite, stray] {
+                    assert_eq!([entry.min, entry.max], [4, 4]);
+                }
+                Some((
+                    name.strip_prefix("minecraft:").unwrap(),
+                    frostbite.weight,
+                    stray.weight,
+                ))
+            })
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [
+                ("deep_frozen_ocean", 25, 95),
+                ("frozen_ocean", 25, 95),
+                ("frozen_peaks", 25, 95),
+                ("frozen_river", 25, 95),
+                ("ice_caves", 50, 10),
+                ("ice_spikes", 25, 80),
+                ("jagged_peaks", 10, 95),
+                ("snowy_plains", 10, 80),
+                ("snowy_slopes", 10, 95),
+            ]
+        );
+    }
+
+    #[test]
+    fn vanilla_farm_animals_take_their_appearance_from_the_spawn_biome() {
+        let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+        for name in ["pig_variant", "cow_variant", "chicken_variant"] {
+            let registry = format!("minecraft:{name}");
+            let variants = SyncedRegistry::get(&registry).unwrap();
+            for (biome, expected) in [
+                ("minecraft:ice_caves", "minecraft:cold"),
+                ("minecraft:snowy_plains", "minecraft:cold"),
+                ("minecraft:plains", "minecraft:temperate"),
+                ("minecraft:desert", "minecraft:warm"),
+            ] {
+                let biome = biomes.id_of(biome).unwrap() as u16;
+                let rule = super::variants(&registry)
+                    .iter()
+                    .filter(|rule| rule.matches(biome))
+                    .max_by_key(|rule| rule.priority)
+                    .unwrap();
+                assert_eq!(variants.entries[usize::from(rule.id)], expected);
+            }
+        }
+    }
+}

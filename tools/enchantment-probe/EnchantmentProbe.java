@@ -56,10 +56,14 @@ public final class EnchantmentProbe {
                 CommonListenerCookie.createInitial(profile, false));
             player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
             try (var out = new PrintWriter("vanilla.tsv")) {
-                offers(out, world, player);
-                anvil(out, player, world);
-                grindstone(out, player, world);
-                combat(out, world, player);
+                if (args.length > 0 && args[0].equals("frost-walker")) {
+                    frostWalker(out, world, player);
+                } else {
+                    offers(out, world, player);
+                    anvil(out, player, world);
+                    grindstone(out, player, world);
+                    combat(out, world, player);
+                }
             }
             server.close();
         } catch (Exception failure) {
@@ -67,6 +71,36 @@ public final class EnchantmentProbe {
             System.exit(1);
         }
         System.exit(0);
+    }
+
+    private static void frostWalker(PrintWriter out, ServerLevel world, ServerPlayer player) {
+        world.getChunk(0, 0);
+        var centre = new BlockPos(6, 80, 6);
+        var level = net.minecraft.world.level.block.state.properties.BlockStateProperties.LEVEL;
+        var waterlogged = net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED;
+        world.setBlockAndUpdate(centre, Blocks.STONE.defaultBlockState());
+        var source = centre.north();
+        var flowing = centre.south();
+        var grate = centre.east();
+        var covered = centre.west();
+        var occupied = covered.north();
+        world.setBlockAndUpdate(source, Blocks.WATER.defaultBlockState());
+        world.setBlockAndUpdate(flowing, Blocks.WATER.defaultBlockState().setValue(level, 1));
+        var copperGrate = BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.parse("minecraft:copper_grate"));
+        world.setBlockAndUpdate(grate, copperGrate.defaultBlockState().setValue(waterlogged, true));
+        world.setBlockAndUpdate(covered, Blocks.WATER.defaultBlockState());
+        world.setBlockAndUpdate(covered.above(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(occupied, Blocks.WATER.defaultBlockState());
+        var pig = EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+        pig.setPos(5.5, 80, 5.5);
+        world.addFreshEntity(pig);
+        player.setPos(6.5, 81, 6.5);
+        player.setOnGround(true);
+        player.setItemSlot(EquipmentSlot.FEET, enchanted(world, Items.IRON_BOOTS, Enchantments.FROST_WALKER, 1));
+        EnchantmentHelper.runLocationChangedEffects(world, player);
+        for (var position : new BlockPos[] {source, flowing, grate, covered, occupied}) {
+            out.printf("frost-walker\t%s\t%s%n", position, world.getBlockState(position));
+        }
     }
 
     private static void offers(PrintWriter out, ServerLevel world, ServerPlayer player) throws Exception {

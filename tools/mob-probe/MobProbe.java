@@ -118,7 +118,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("natural") || args[0].equals("suffocation") || args[0].equals("path");
+            boolean live = List.of("natural", "suffocation", "path", "frostbite", "winter-data").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
@@ -147,6 +147,8 @@ public final class MobProbe {
                     case "ghast" -> ghast(server.overworld());
                     case "strider" -> strider(server.getLevel(Level.NETHER));
                     case "path" -> pathRecompute(server.overworld());
+                    case "frostbite" -> frostbite(server.overworld());
+                    case "winter-data" -> winterData(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -1395,6 +1397,179 @@ public final class MobProbe {
             dump.printf("%s %s %s %s %s%n", args[i], SpawnPlacements.getHeightmapType(type),
                 type.getWidth(), type.getHeight(), location);
         }
+    }
+
+    static void winterData(ServerLevel world) {
+        var attribute = net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS;
+        var biomes = world.registryAccess().lookupOrThrow(Registries.BIOME);
+        for (var biome : biomes.listElements().toList()) {
+            var entry = biome.value().getAttributes().get(attribute);
+            if (entry == null) continue;
+            var mobs = entry.applyModifier(net.minecraft.world.level.biome.MobSpawnSettings.EMPTY)
+                .getMobsToSpawn(MobCategory.MONSTER).unwrap();
+            if (mobs.stream().noneMatch(row -> row.value().type() == EntityTypes.FROSTBITE)) continue;
+            for (var row : mobs) {
+                var spawn = row.value();
+                if (spawn.type() == EntityTypes.FROSTBITE || spawn.type() == EntityTypes.STRAY) {
+                    dump.printf("pack %s %s %d %d %d%n", biome.getRegisteredName(),
+                        spawn.type(), row.weight(), spawn.count().minInclusive(), spawn.count().maxInclusive());
+                }
+            }
+        }
+        var trades = world.registryAccess().lookupOrThrow(Registries.VILLAGER_TRADE);
+        var ops = world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+        for (var name : List.of("farmer/4/emerald_cake", "weaponsmith/1/emerald_enchanted_iron_sword",
+                "wandering_trader/emerald_ice_crystal", "wandering_trader/emerald_icicle")) {
+            var id = ResourceKey.create(Registries.VILLAGER_TRADE, Identifier.parse(name));
+            trades.get(id).ifPresent(row -> dump.printf("trade %s %s%n", name,
+                net.minecraft.world.item.trading.VillagerTrade.CODEC.encodeStart(ops, row.value()).getOrThrow()));
+        }
+        var source = world.getServer().createCommandSourceStack();
+        world.getChunk(0, 0);
+        for (String biome : List.of("ice_caves", "snowy_plains", "plains", "desert")) {
+            world.getServer().getCommands().performPrefixedCommand(source,
+                "fillbiome 0 76 0 15 83 15 minecraft:" + biome);
+            var at = new BlockPos(8, 80, 8);
+            for (var type : List.of(EntityTypes.PIG, EntityTypes.COW, EntityTypes.CHICKEN, EntityTypes.SHEEP)) {
+                var mob = type.create(world, EntitySpawnReason.NATURAL);
+                mob.setPos(8.5, 80, 8.5);
+                mob.finalizeSpawn(world, world.getCurrentDifficultyAt(at), EntitySpawnReason.NATURAL, null);
+                var nbt = saveMob(world, mob);
+                dump.printf("variant %s %s %s %s%n", biome, type,
+                    nbt.getStringOr("variant", "-"), nbt.getStringOr("sound_variant", "-"));
+            }
+        }
+    }
+
+    static void frostbite(ServerLevel world) throws Exception {
+        world.getChunk(0, 0);
+        var source = world.getServer().createCommandSourceStack();
+        world.getServer().getCommands().performPrefixedCommand(source, "time set midnight");
+        var frozen = placeMob(world, EntityTypes.FROSTBITE.create(world, EntitySpawnReason.COMMAND), 2.5, 80, 2.5);
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 3.5, 80, 2.5);
+        var freeze = net.minecraft.world.effect.MobEffects.FREEZING;
+        dump.printf("attributes %.1f %.2f %.1f %.1f %.1f%n", frozen.getMaxHealth(),
+            frozen.getAttributeValue(Attributes.MOVEMENT_SPEED), frozen.getAttributeValue(Attributes.ATTACK_DAMAGE),
+            frozen.getAttributeValue(Attributes.ARMOR), frozen.getAttributeValue(Attributes.FOLLOW_RANGE));
+        frozen.doHurtTarget(world, pig);
+        dump.printf("melee health %.1f duration %d%n", pig.getHealth(), pig.getEffect(freeze).getDuration());
+        for (int tick = 1; tick <= 61; tick++) {
+            world.tickNonPassenger(pig);
+            if (tick == 1 || tick == 59 || tick == 60 || tick == 61) {
+                dump.printf("freezing %d %d %.1f%n", tick, pig.getTicksFrozen(), pig.getHealth());
+            }
+        }
+        dump.printf("immunity zombie %s frostbite %s pig %s%n",
+            EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND).canBeAffected(new net.minecraft.world.effect.MobEffectInstance(freeze, 60)),
+            frozen.canBeAffected(new net.minecraft.world.effect.MobEffectInstance(freeze, 60)),
+            pig.canBeAffected(new net.minecraft.world.effect.MobEffectInstance(freeze, 60)));
+        var ranged = EntityTypes.FROSTBITE.create(world, EntitySpawnReason.COMMAND);
+        ranged.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+        var equipped = ranged.equipItemIfPossible(world, new ItemStack(Items.ICE_BALL, 4));
+        var rejected = ranged.equipItemIfPossible(world, new ItemStack(Items.DIAMOND_SWORD));
+        dump.printf("preferred %s %s %s%n", equipped, rejected, ranged.getMainHandItem());
+        placeMob(world, ranged, 2.5, 90, 2.5);
+        var target = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 10.5, 90, 2.5);
+        ranged.setTarget(target);
+        for (int tick = 1; tick <= 65; tick++) {
+            ranged.setPos(2.5, 90, 2.5);
+            ranged.setDeltaMovement(Vec3.ZERO);
+            world.tickNonPassenger(ranged);
+            var shots = world.getEntitiesOfClass(net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall.class,
+                ranged.getBoundingBox().inflate(16));
+            if (!shots.isEmpty()) {
+                dump.printf("ranged-goal %d %.4f %d%n", tick,
+                    shots.getFirst().getDeltaMovement().length(), ranged.getMainHandItem().getCount());
+                shots.forEach(Entity::discard);
+                break;
+            }
+        }
+        ranged.discard();
+        target.discard();
+
+        var a = net.minecraft.world.effect.MobEffects.POISON;
+        var b = net.minecraft.world.effect.MobEffects.REGENERATION;
+        var c = net.minecraft.world.effect.MobEffects.WITHER;
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.FROSTBITE, EntityTypes.PIG,
+                EntityTypes.SPIDER, EntityTypes.WITHER_SKELETON)) {
+            var mob = type.create(world, EntitySpawnReason.COMMAND);
+            dump.printf("effect-accepts %s %s %s %s%n", type,
+                mob.canBeAffected(new net.minecraft.world.effect.MobEffectInstance(a, 60)),
+                mob.canBeAffected(new net.minecraft.world.effect.MobEffectInstance(b, 60)),
+                mob.canBeAffected(new net.minecraft.world.effect.MobEffectInstance(c, 60)));
+        }
+
+        var victim = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 4.5);
+        var shot = new net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall(
+            world, 5.5, 80.5, 4.5, new ItemStack(Items.ICE_BALL));
+        shot.setDeltaMovement(1.5, 0.0, 0.0);
+        world.addFreshEntity(shot);
+        for (int tick = 1; tick <= 4 && !shot.isRemoved(); tick++) {
+            world.tickNonPassenger(shot);
+            dump.printf("ice-ball %d %.5f %.5f %.5f %.1f %s %s%n", tick, shot.getX(), shot.getY(),
+                shot.getDeltaMovement().length(), victim.getHealth(), victim.hasEffect(freeze), shot.isRemoved());
+        }
+
+        var zombie = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 10.5, 80, 10.5);
+        var at = zombie.blockPosition();
+        world.setBlockAndUpdate(at, Blocks.POWDER_SNOW.defaultBlockState());
+        world.setBlockAndUpdate(at.above(), Blocks.POWDER_SNOW.defaultBlockState());
+        var inWater = placeMob(world, EntityTypes.FROSTBITE.create(world, EntitySpawnReason.COMMAND), 13.5, 80, 13.5);
+        world.setBlockAndUpdate(inWater.blockPosition(), Blocks.WATER.defaultBlockState());
+        world.setBlockAndUpdate(inWater.blockPosition().above(), Blocks.WATER.defaultBlockState());
+        inWater.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.ICE_BALL));
+        for (int tick = 1; tick <= 902; tick++) {
+            if (!zombie.isRemoved()) {
+                zombie.setPos(10.5, 80, 10.5);
+                zombie.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(zombie);
+                if (tick == 139 || tick == 140 || tick == 440 || zombie.isRemoved()) {
+                    var nbt = saveMob(world, zombie);
+                    dump.printf("conversion snow %d %d %d %s%n", tick, nbt.getIntOr("FreezingTime", -1),
+                        nbt.getIntOr("FrostbiteConversionTime", -1), zombie.isRemoved());
+                }
+            }
+            if (!inWater.isRemoved()) {
+                inWater.setPos(13.5, 80, 13.5);
+                inWater.setDeltaMovement(Vec3.ZERO);
+                world.tickNonPassenger(inWater);
+                if (tick == 599 || tick == 600 || tick == 900 || inWater.isRemoved()) {
+                    var nbt = saveMob(world, inWater);
+                    dump.printf("conversion water %d %d %d %s%n", tick, nbt.getIntOr("InWaterTime", -1),
+                        nbt.getIntOr("DrownedConversionTime", -1), inWater.isRemoved());
+                }
+            }
+        }
+        for (var mob : world.getEntitiesOfClass(Mob.class, new net.minecraft.world.phys.AABB(9, 79, 9, 15, 83, 15))) {
+            dump.printf("converted %s %.1f %s%n", mob.getType(), mob.getHealth(), mob.getMainHandItem());
+        }
+
+        var hazards = new BlockPos(1, 80, 10);
+        for (var block : List.of(Blocks.ICICLE, Blocks.ICE_CRYSTAL, Blocks.BRITTLE_ICE, Blocks.POWDER_SNOW,
+                Blocks.MAGMA_BLOCK, Blocks.CACTUS, Blocks.WITHER_ROSE)) {
+            world.setBlockAndUpdate(hazards.below(), Blocks.STONE.defaultBlockState());
+            world.setBlock(hazards, block.defaultBlockState(), Block.UPDATE_CLIENTS);
+            var type = net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getPathTypeStatic(pig, hazards);
+            var above = net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getPathTypeStatic(pig, hazards.above());
+            dump.printf("hazard %s %s %s %.1f%n", block, type, above, frozen.getPathfindingMalus(above));
+            hazards = hazards.east(2);
+        }
+
+        var origin = new BlockPos(2, 100, 2);
+        java.util.TreeMap<String, Integer> maxima = new java.util.TreeMap<>();
+        for (int seed = 0; seed < 32; seed++) {
+            var mob = placeMob(world, EntityTypes.FROSTBITE.create(world, EntitySpawnReason.COMMAND),
+                2.5, 100, 2.5);
+            mob.hurtServer(world, world.damageSources().genericKill(), 100);
+            for (var item : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(origin).inflate(2))) {
+                var stack = item.getItem();
+                maxima.merge(BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath(), stack.getCount(), Math::max);
+                item.discard();
+            }
+            mob.discard();
+        }
+        dump.printf("drops maxima %s%n", maxima);
     }
 
     static void entity(CompoundTag tag) {

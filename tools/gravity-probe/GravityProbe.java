@@ -53,10 +53,11 @@ public final class GravityProbe {
         var world = server.overworld();
         world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
         world.setChunkForced(0, 0, true);
+        world.getChunk(0, 0);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
         long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!world.isPositionTickingWithEntitiesLoaded(0)) {
+        while (!world.getChunkSource().isPositionTicking(0)) {
             runTasks.invoke(server);
             for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
             world.tick(() -> true);
@@ -85,10 +86,52 @@ public final class GravityProbe {
             gravity(world, trace, "slab", 6, 10);
             gravity(world, trace, "suspicious", 10, 10);
             gravity(world, trace, "dragon_egg", 13, 2);
+            ice(world, trace);
             world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 96, server);
             leaves(world, trace);
         }
         server.close();
+    }
+
+    static void ice(ServerLevel world, PrintWriter trace) {
+        var pos = new BlockPos(13, FLOOR + 8, 10);
+        var down = net.minecraft.core.Direction.DOWN;
+        var icicle = Blocks.ICICLE.defaultBlockState().setValue(PointedDripstoneBlock.TIP_DIRECTION, down);
+        world.setBlockAndUpdate(pos.above(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(pos, icicle);
+        world.setBlockAndUpdate(pos.below(), icicle);
+        world.setBlockAndUpdate(pos.above(), Blocks.AIR.defaultBlockState());
+        var area = new AABB(pos.below(5)).expandTowards(0, 7, 0);
+        for (int tick = 0; tick <= 3; tick++) {
+            if (tick > 0) world.tick(() -> true);
+            trace.printf("icicle %d %s %s falls=%d%n", tick, world.getBlockState(pos),
+                world.getBlockState(pos.below()), world.getEntitiesOfClass(FallingBlockEntity.class, area).size());
+        }
+        var crystal = Blocks.ICE_CRYSTAL.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true);
+        var support = pos.east(1);
+        world.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(support.above(), crystal);
+        world.setBlockAndUpdate(support, Blocks.AIR.defaultBlockState());
+        trace.printf("ice_crystal support %s%n", world.getBlockState(support.above()));
+
+        var warm = pos.south(2);
+        world.setBlockAndUpdate(warm.above(), Blocks.STONE.defaultBlockState());
+        world.setBlockAndUpdate(warm, icicle);
+        world.setBlockAndUpdate(warm.below(), icicle);
+        world.setBlockAndUpdate(warm.below(3), Blocks.MAGMA_BLOCK.defaultBlockState());
+        world.getBlockState(warm).randomTick(world, warm, world.getRandom());
+        world.getBlockState(warm.below()).randomTick(world, warm.below(), world.getRandom());
+        trace.printf("icicle magma %s %s%n", world.getBlockState(warm), world.getBlockState(warm.below()));
+
+        var brittle = pos.north(2);
+        world.setBlockAndUpdate(brittle, Blocks.BRITTLE_ICE.defaultBlockState());
+        for (var type : java.util.List.of(EntityTypes.STRAY, EntityTypes.FROSTBITE, EntityTypes.PIG)) {
+            var mob = type.create(world, EntitySpawnReason.COMMAND);
+            var state = world.getBlockState(brittle);
+            state.getBlock().stepOn(world, brittle, state, mob);
+            trace.printf("brittle %s %s%n", type, world.getBlockState(brittle));
+        }
     }
 
     static void gravity(ServerLevel world, PrintWriter trace, String name, int x, int z) throws Exception {

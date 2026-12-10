@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Usage: run.sh seeds <seed>... | trace <seed> | placements <entity>... | score <x,z>... <continents> <ridges>
+# Usage: run.sh seeds <seed>... | trace <seed> | placements <entity>... | winter-data | score <x,z>... <continents> <ridges>
 set -euo pipefail
 here="$(dirname "$0")"
-if [ "${1:-}" = placements ]; then
+if [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ]; then
     work="$(mktemp -d)"
     trap 'rm -rf -- "$work"' EXIT
     "$here/../mob-probe/run.sh" "$work" "$@" >&2

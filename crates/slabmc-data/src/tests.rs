@@ -38,6 +38,26 @@ fn collision_and_occlusion_match_vanilla() {
 }
 
 #[test]
+fn vanilla_26_4_wall_heads_and_copper_grates() {
+    let mut counts = [0, 0];
+    for id in 0..crate::BLOCK_STATE_COUNT {
+        let state = BlockState(u16::try_from(id).unwrap());
+        let name = state.block().name();
+        let data = state.data();
+        if name.ends_with("_wall_head") || name.ends_with("_wall_skull") {
+            assert!(data.occlusion.boxes().is_empty(), "{name}");
+            counts[0] += 1;
+        }
+        if name.ends_with("copper_grate") && state.get(WATERLOGGED) == Some(true) {
+            assert!(data.fluid.is_water() && data.fluid.is_source(), "{name}");
+            assert!(!data.fluid.is_falling(), "{name}");
+            counts[1] += 1;
+        }
+    }
+    assert_eq!(counts, [56, 8]);
+}
+
+#[test]
 fn light_and_heightmap_predicates_match_vanilla() {
     assert_eq!(block::TORCH.data().light_emission, 14);
     assert_eq!(block::GLOWSTONE.data().light_emission, 15);
