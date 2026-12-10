@@ -1,0 +1,61 @@
+[package]
+name = "slabmc-server"
+description = "The SlabMC Minecraft server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "slabmc"
+path = "src/main.rs"
+
+[features]
+default = ["plugins"]
+plugins = [
+    "dep:slabmc-plugin",
+    "dep:rustix",
+    "dep:sha2",
+    "dep:target-lexicon",
+    "dep:wasmtime",
+]
+
+[dependencies]
+bytes.workspace = true
+flate2.workspace = true
+getrandom = { version = "0.4", features = ["sys_rng"] }
+md-5 = "0.10"
+slabmc-anvil.workspace = true
+slabmc-data.workspace = true
+slabmc-features.workspace = true
+slabmc-light.workspace = true
+slabmc-nbt.workspace = true
+slabmc-plugin = { workspace = true, optional = true }
+slabmc-protocol.workspace = true
+slabmc-structures.workspace = true
+slabmc-terrain.workspace = true
+regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+rustix = { version = "1", features = ["fs", "process"], optional = true }
+# ring rather than ureq's default aws-lc-rs: much smaller, and TLS is only used for session checks.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+sha1 = "0.11"
+sha2 = { version = "0.11", optional = true }
+smallvec = "1"
+target-lexicon = { version = "0.13", optional = true }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+uuid.workspace = true
+wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "std"], optional = true }
+
+[dev-dependencies]
+wasmtime = { version = "=51.0.1", default-features = false, features = ["cranelift"] }
+wat = "1"
+
+[lints]
+workspace = true

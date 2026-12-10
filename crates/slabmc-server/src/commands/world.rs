@@ -1,0 +1,748 @@
+//! World editing and environment commands: `setblock`, `fill`, `clone`,
+//! `setworldspawn`, `spawnpoint`, `time`, `weather` and `gamerule`.
+
+use slabmc_anvil::{RespawnPoint, RuleKind, RuleValue, VANILLA_RULES, gamerules, level::Spawn};
+use slabmc_data::BlockState;
+use slabmc_protocol::packets::block::BlockPos;
+
+use super::*;
+use crate::{
+    block::{self, BlockWorld},
+    block_entity::BlockEntityData,
+    player_data::OVERWORLD,
+    world::chunk::ChunkPos,
+};
+
+const PLAYERS: CommandArgument = CommandArgument::Entity {
+    single: false,
+    players_only: true,
+};
+
+pub(super) fn register(commands: &mut Dispatcher) {
+    let literal = Builder::literal;
+    let argument = Builder::argument;
+
+    commands.register(
+        literal("setblock").requires(2).then(
+            argument("pos", CommandArgument::BlockPos).then(
+                argument("block", CommandArgument::BlockState)
+                    .executes(setblock)
+                    .then(literal("replace").executes(setblock))
+                    .then(literal("destroy").executes(setblock))
+                    .then(literal("keep").executes(setblock)),
+            ),
+        ),
+    );
+
+    commands.register(
+        literal("fill").requires(2).then(
+            argument("from", CommandArgument::BlockPos).then(
+                argument("to", CommandArgument::BlockPos).then(
+                    argument("block", CommandArgument::BlockState)
+                        .executes(fill)
+                        .then(literal("replace").executes(fill).then(
+                            argument("filter", CommandArgument::BlockPredicate).executes(fill),
+                        ))
+                        .then(literal("keep").executes(fill))
+                        .then(literal("hollow").executes(fill))
+                        .then(literal("outline").executes(fill))
+                        .then(literal("destroy").executes(fill)),
+                ),
+            ),
+        ),
+    );
+
+    let clone_modes = |branch: Builder| {
+        branch
+            .executes(clone_blocks)
+            .then(literal("normal").executes(clone_blocks))
+            .then(literal("force").executes(clone_blocks))
+            .then(literal("move").executes(clone_blocks))
+    };
+    commands.register(
+        literal("clone").requires(2).then(
+            argument("begin", CommandArgument::BlockPos).then(
+                argument("end", CommandArgument::BlockPos).then(
+                    argument("destination", CommandArgument::BlockPos)
+                        .executes(clone_blocks)
+                        .then(clone_modes(literal("replace")))
+                        .then(clone_modes(literal("masked")))
+                        .then(literal("filtered").then(clone_modes(argument(
+                            "filter",
+                            CommandArgument::BlockPredicate,
+                        )))),
+                ),
+            ),
+        ),
+    );
+
+    commands.register(
+        literal("setworldspawn")
+            .requires(2)
+            .executes(setworldspawn)
+            .then(
+                argument("pos", CommandArgument::BlockPos)
+                    .executes(setworldspawn)
+                    .then(argument("rotation", CommandArgument::Rotation).executes(setworldspawn)),
+            ),
+    );
+
+    commands.register(
+        literal("spawnpoint").requires(2).executes(spawnpoint).then(
+            argument("targets", PLAYERS)
+                .suggests(suggest_entities)
+                .executes(spawnpoint)
+                .then(
+                    argument("pos", CommandArgument::BlockPos)
+                        .executes(spawnpoint)
+                        .then(argument("rotation", CommandArgument::Rotation).executes(spawnpoint)),
+                ),
+        ),
+    );
+
+    commands.register(
+        literal("time")
+            .requires(2)
+            .then(
+                literal("set")
+                    .then(literal("day").executes(time_set))
+                    .then(literal("noon").executes(time_set))
+                    .then(literal("night").executes(time_set))
+                    .then(literal("midnight").executes(time_set))
+                    .then(argument("time", CommandArgument::Time { min: 0 }).executes(time_set)),
+            )
+            .then(
+                literal("add").then(
+                    argument("time", CommandArgument::Time { min: i32::MIN }).executes(time_add),
+                ),
+            )
+            .then(
+                literal("query")
+                    .then(literal("daytime").executes(time_query))
+                    .then(literal("gametime").executes(time_query))
+                    .then(literal("day").executes(time_query))
+                    .then(literal("time").executes(time_query)),
+            ),
+    );
+
+    let weather_branch = |name: &'static str| {
+        literal(name)
+            .executes(weather)
+            .then(argument("duration", CommandArgument::Time { min: 1 }).executes(weather))
+    };
+    commands.register(
+        literal("weather")
+            .requires(2)
+            .then(weather_branch("clear"))
+            .then(weather_branch("rain"))
+            .then(weather_branch("thunder")),
+    );
+
+    let mut gamerule_root = literal("gamerule").requires(2);
+    for rule in VANILLA_RULES {
+        let value_arg = match rule.kind {
+            RuleKind::Bool(_) => CommandArgument::Bool,
+            RuleKind::Int { min, max, .. } => CommandArgument::Integer {
+                min: Some(min),
+                max,
+            },
+        };
+        gamerule_root = gamerule_root.then(
+            literal(rule.name)
+                .executes(gamerule_query)
+                .then(argument("value", value_arg).executes(gamerule_set)),
+        );
+    }
+    commands.register(gamerule_root);
+}
+
+fn sender_block_pos(game: &Game, source: usize) -> BlockPos {
+    let p = game.players[source].position;
+    BlockPos::new(
+        p[0].floor() as i32,
+        p[1].floor() as i32,
+        p[2].floor() as i32,
+    )
+}
+
+fn resolve_block_pos(
+    game: &Game,
+    source: usize,
+    context: &Context<'_>,
+    name: &str,
+) -> Option<BlockPos> {
+    let Some(Argument::Position(coords)) = context.get(name) else {
+        return None;
+    };
+    let player = &game.players[source];
+    Some(coords.block_pos(player.position, player.yaw, player.pitch))
+}
+
+fn check_pos_loaded(game: &Game, pos: BlockPos) -> Result<(), CommandError> {
+    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
+        return Err(CommandError::new("argument.pos.outofworld"));
+    }
+    if game.world.loaded(ChunkPos::of_block(pos)).is_none() {
+        return Err(CommandError::new("argument.pos.unloaded"));
+    }
+    Ok(())
+}
+
+fn check_region_loaded(game: &Game, min: BlockPos, max: BlockPos) -> Result<(), CommandError> {
+    if min.y < game.world.min_y() || max.y > game.world.max_y() {
+        return Err(CommandError::new("argument.pos.outofworld"));
+    }
+    let min_cx = min.x >> 4;
+    let max_cx = max.x >> 4;
+    let min_cz = min.z >> 4;
+    let max_cz = max.z >> 4;
+    for cx in min_cx..=max_cx {
+        for cz in min_cz..=max_cz {
+            if game.world.loaded(ChunkPos { x: cx, z: cz }).is_none() {
+                return Err(CommandError::new("argument.pos.unloaded"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bounding_box(a: BlockPos, b: BlockPos) -> (BlockPos, BlockPos) {
+    (
+        BlockPos::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z)),
+        BlockPos::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z)),
+    )
+}
+
+fn box_volume(min: BlockPos, max: BlockPos) -> i64 {
+    let dx = i64::from(max.x) - i64::from(min.x) + 1;
+    let dy = i64::from(max.y) - i64::from(min.y) + 1;
+    let dz = i64::from(max.z) - i64::from(min.z) + 1;
+    dx.saturating_mul(dy).saturating_mul(dz)
+}
+
+fn setblock(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let pos = resolve_block_pos(game, source, context, "pos").expect("pos argument");
+    let Some(&Argument::BlockState(state, ref nbt)) = context.get("block") else {
+        unreachable!()
+    };
+    check_pos_loaded(game, pos)?;
+    if context.has_literal("keep") && !game.world.block(pos).data().is_air() {
+        return Err(CommandError::new("commands.setblock.failed"));
+    }
+    // `destroy` behaves as `replace` until item drops exist.
+    let changed = {
+        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let changed = level.set_block(pos, state, block::flags::DEFAULT);
+        let effects = level.effects;
+        game.apply_effects(effects);
+        changed
+    };
+    // Block entity data only lands on a block that has one.
+    let kind = state.block().data().block_entity_type();
+    let stored = match (nbt, kind) {
+        (Some(data), Some(kind)) => {
+            let mut data = data.clone();
+            data.insert("id", kind.name());
+            data.insert("x", pos.x);
+            data.insert("y", pos.y);
+            data.insert("z", pos.z);
+            game.world
+                .set_block_entity(pos, BlockEntityData::from_nbt(data));
+            true
+        }
+        _ => false,
+    };
+    if !changed && !stored {
+        return Err(CommandError::new("commands.setblock.failed"));
+    }
+    feedback(
+        game,
+        source,
+        Text::translate(
+            "commands.setblock.success",
+            [pos.x.into(), pos.y.into(), pos.z.into()],
+        ),
+    );
+    Ok(())
+}
+
+fn fill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let from = resolve_block_pos(game, source, context, "from").expect("from argument");
+    let to = resolve_block_pos(game, source, context, "to").expect("to argument");
+    let Some(&Argument::BlockState(block_state, _)) = context.get("block") else {
+        unreachable!()
+    };
+    let (min, max) = bounding_box(from, to);
+    let volume = box_volume(min, max);
+    let limit = game.world.game_rules().max_block_modifications();
+    if volume > i64::from(limit) {
+        return Err(CommandError::with_args(
+            "commands.fill.toobig",
+            [
+                limit.into(),
+                (volume.min(i64::from(i32::MAX)) as i32).into(),
+            ],
+            None,
+        ));
+    }
+    check_region_loaded(game, min, max)?;
+
+    let filter = match context.get("filter") {
+        Some(Argument::BlockPredicate(predicate)) => Some(predicate),
+        _ => None,
+    };
+    let keep = context.has_literal("keep");
+    let hollow = context.has_literal("hollow");
+    let outline = context.has_literal("outline");
+
+    let mut changed = 0i32;
+    {
+        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        for y in min.y..=max.y {
+            let on_y_edge = y == min.y || y == max.y;
+            for z in min.z..=max.z {
+                let on_z_edge = z == min.z || z == max.z;
+                for x in min.x..=max.x {
+                    let pos = BlockPos::new(x, y, z);
+                    let on_shell = on_y_edge || on_z_edge || x == min.x || x == max.x;
+                    let target = if hollow {
+                        if on_shell {
+                            block_state
+                        } else {
+                            BlockState::AIR
+                        }
+                    } else if outline {
+                        if !on_shell {
+                            continue;
+                        }
+                        block_state
+                    } else if keep {
+                        if !level.block(pos).data().is_air() {
+                            continue;
+                        }
+                        block_state
+                    } else if let Some(filter) = filter {
+                        if !filter.matches(level.block(pos)) {
+                            continue;
+                        }
+                        block_state
+                    } else {
+                        block_state
+                    };
+                    if level.set_block(
+                        pos,
+                        target,
+                        block::flags::DEFAULT | block::flags::NO_RESHAPE,
+                    ) {
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        let effects = level.effects;
+        game.apply_effects(effects);
+    }
+    if changed == 0 {
+        return Err(CommandError::new("commands.fill.failed"));
+    }
+    feedback(
+        game,
+        source,
+        Text::translate("commands.fill.success", [changed.into()]),
+    );
+    Ok(())
+}
+
+fn clone_blocks(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let begin = resolve_block_pos(game, source, context, "begin").expect("begin argument");
+    let end = resolve_block_pos(game, source, context, "end").expect("end argument");
+    let dest =
+        resolve_block_pos(game, source, context, "destination").expect("destination argument");
+
+    let (src_min, src_max) = bounding_box(begin, end);
+    let size = BlockPos::new(
+        src_max.x - src_min.x,
+        src_max.y - src_min.y,
+        src_max.z - src_min.z,
+    );
+    let dst_min = dest;
+    let dst_max = BlockPos::new(dest.x + size.x, dest.y + size.y, dest.z + size.z);
+
+    let force = context.has_literal("force");
+    let move_mode = context.has_literal("move");
+    let overlaps = src_min.x <= dst_max.x
+        && src_max.x >= dst_min.x
+        && src_min.y <= dst_max.y
+        && src_max.y >= dst_min.y
+        && src_min.z <= dst_max.z
+        && src_max.z >= dst_min.z;
+    if overlaps && !force && !move_mode {
+        return Err(CommandError::new("commands.clone.overlap"));
+    }
+
+    let volume = box_volume(src_min, src_max);
+    let limit = game.world.game_rules().max_block_modifications();
+    if volume > i64::from(limit) {
+        return Err(CommandError::with_args(
+            "commands.clone.toobig",
+            [
+                limit.into(),
+                (volume.min(i64::from(i32::MAX)) as i32).into(),
+            ],
+            None,
+        ));
+    }
+    check_region_loaded(game, src_min, src_max)?;
+    check_region_loaded(game, dst_min, dst_max)?;
+
+    let masked = context.has_literal("masked");
+    let filter = match context.get("filter") {
+        Some(Argument::BlockPredicate(predicate)) => Some(predicate),
+        _ => None,
+    };
+
+    let mut copies = Vec::new();
+    let offset = [
+        dst_min.x - src_min.x,
+        dst_min.y - src_min.y,
+        dst_min.z - src_min.z,
+    ];
+    for y in src_min.y..=src_max.y {
+        for z in src_min.z..=src_max.z {
+            for x in src_min.x..=src_max.x {
+                let from = BlockPos::new(x, y, z);
+                let state = game.world.block(from);
+                if masked && state.data().is_air() {
+                    continue;
+                }
+                if let Some(filter) = filter
+                    && !filter.matches(state)
+                {
+                    continue;
+                }
+                let to = BlockPos::new(x + offset[0], y + offset[1], z + offset[2]);
+                copies.push((from, to, state));
+            }
+        }
+    }
+
+    let mut changed = 0i32;
+    {
+        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        if move_mode {
+            for &(from, _, _) in &copies {
+                level.set_block(
+                    from,
+                    BlockState::AIR,
+                    block::flags::DEFAULT | block::flags::NO_RESHAPE,
+                );
+            }
+        }
+        for &(_, to, state) in &copies {
+            if level.set_block(to, state, block::flags::DEFAULT | block::flags::NO_RESHAPE) {
+                changed += 1;
+            }
+        }
+        let effects = level.effects;
+        game.apply_effects(effects);
+    }
+    if changed == 0 {
+        return Err(CommandError::new("commands.clone.failed"));
+    }
+    feedback(
+        game,
+        source,
+        Text::translate("commands.clone.success", [changed.into()]),
+    );
+    Ok(())
+}
+
+fn setworldspawn(
+    game: &mut Game,
+    source: usize,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
+    let pos = resolve_block_pos(game, source, context, "pos")
+        .unwrap_or_else(|| sender_block_pos(game, source));
+    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
+        return Err(CommandError::new("argument.pos.outofbounds"));
+    }
+    let [yaw, pitch] = match context.get("rotation") {
+        Some(Argument::Rotation(rot)) => {
+            let p = &game.players[source];
+            rot.rotation([p.yaw, p.pitch])
+        }
+        _ => [0.0, 0.0],
+    };
+    let spawn = Spawn {
+        pos: [pos.x, pos.y, pos.z],
+        yaw,
+        pitch,
+    };
+    game.world.set_spawn(spawn);
+    game.spawn = [
+        f64::from(pos.x) + 0.5,
+        f64::from(pos.y),
+        f64::from(pos.z) + 0.5,
+    ];
+    game.broadcast(&play::SetDefaultSpawnPosition {
+        dimension: OVERWORLD,
+        pos,
+        yaw,
+        pitch,
+    });
+    feedback(
+        game,
+        source,
+        Text::translate(
+            "commands.setworldspawn.success.new",
+            [
+                pos.x.into(),
+                pos.y.into(),
+                pos.z.into(),
+                format!("{yaw}").into(),
+                format!("{pitch}").into(),
+                OVERWORLD.to_owned().into(),
+            ],
+        ),
+    );
+    Ok(())
+}
+
+fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let targets = match context.get("targets") {
+        Some(Argument::Entity(selector, _)) => {
+            let found = selector.select(game, source);
+            if found.is_empty() {
+                return Err(CommandError::new("argument.entity.notfound.player"));
+            }
+            found
+        }
+        _ => vec![source],
+    };
+    let pos = resolve_block_pos(game, source, context, "pos")
+        .unwrap_or_else(|| sender_block_pos(game, source));
+    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
+        return Err(CommandError::new("argument.pos.outofbounds"));
+    }
+    let [yaw, pitch] = match context.get("rotation") {
+        Some(Argument::Rotation(rot)) => {
+            let p = &game.players[source];
+            rot.rotation([p.yaw, p.pitch])
+        }
+        _ => [0.0, 0.0],
+    };
+    let dimension = game.world.dimension().id();
+    let point = RespawnPoint {
+        pos: [pos.x, pos.y, pos.z],
+        yaw,
+        pitch,
+        dimension: dimension.to_owned(),
+        forced: true,
+    };
+    for &index in &targets {
+        if let Some(data) = game.players[index].data.as_mut() {
+            data.set_respawn(Some(&point));
+        }
+    }
+    let response = if targets.len() == 1 {
+        let who = display_name(&game.players[targets[0]]);
+        Text::translate(
+            "commands.spawnpoint.success.single.new",
+            [
+                pos.x.into(),
+                pos.y.into(),
+                pos.z.into(),
+                format!("{yaw}").into(),
+                format!("{pitch}").into(),
+                dimension.to_owned().into(),
+                who.into(),
+            ],
+        )
+    } else {
+        Text::translate(
+            "commands.spawnpoint.success.multiple.new",
+            [
+                pos.x.into(),
+                pos.y.into(),
+                pos.z.into(),
+                format!("{yaw}").into(),
+                format!("{pitch}").into(),
+                dimension.to_owned().into(),
+                (targets.len() as i32).into(),
+            ],
+        )
+    };
+    feedback(game, source, response);
+    Ok(())
+}
+
+fn time_set(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let ticks = if let Some(&Argument::Int(ticks)) = context.get("time") {
+        i64::from(ticks)
+    } else if context.has_literal("day") {
+        1_000
+    } else if context.has_literal("noon") {
+        6_000
+    } else if context.has_literal("night") {
+        13_000
+    } else if context.has_literal("midnight") {
+        18_000
+    } else {
+        unreachable!()
+    };
+    game.world.set_day_time(ticks);
+    game.broadcast_time();
+    feedback(
+        game,
+        source,
+        Text::translate("commands.time.set", [(ticks as i32).into()]),
+    );
+    Ok(())
+}
+
+fn time_add(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let Some(&Argument::Int(delta)) = context.get("time") else {
+        unreachable!()
+    };
+    game.world.add_day_time(i64::from(delta));
+    game.broadcast_time();
+    let current = (game.world.day_time() % 24_000) as i32;
+    feedback(
+        game,
+        source,
+        Text::translate("commands.time.set", [current.into()]),
+    );
+    Ok(())
+}
+
+fn time_query(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let (key, value) = if context.has_literal("gametime") {
+        (
+            "commands.time.query.gametime",
+            (game.world.game_time() % i64::from(i32::MAX)) as i32,
+        )
+    } else if context.has_literal("day") {
+        (
+            "commands.time.query",
+            ((game.world.day_time() / 24_000) % i64::from(i32::MAX)) as i32,
+        )
+    } else if context.has_literal("time") {
+        (
+            "commands.time.query",
+            (game.world.day_time() % i64::from(i32::MAX)) as i32,
+        )
+    } else {
+        (
+            "commands.time.query",
+            (game.world.day_time() % 24_000) as i32,
+        )
+    };
+    system(&game.players[source], Text::translate(key, [value.into()]));
+    Ok(())
+}
+
+fn weather(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let explicit = match context.get("duration") {
+        Some(&Argument::Int(ticks)) => Some(ticks),
+        _ => None,
+    };
+    let rand_ticks = |min: i32, max: i32| {
+        let span = (max - min).max(1) as u64;
+        min + (getrandom::u64().unwrap_or(0) % span) as i32
+    };
+    let (step, key) = if context.has_literal("rain") {
+        let duration = explicit.unwrap_or_else(|| rand_ticks(12_000, 24_000));
+        (
+            game.world.set_weather(0, duration, true, false),
+            "commands.weather.set.rain",
+        )
+    } else if context.has_literal("thunder") {
+        let duration = explicit.unwrap_or_else(|| rand_ticks(3_600, 15_600));
+        (
+            game.world.set_weather(0, duration, true, true),
+            "commands.weather.set.thunder",
+        )
+    } else {
+        let duration = explicit.unwrap_or_else(|| rand_ticks(12_000, 180_000));
+        (
+            game.world.set_weather(duration, 0, false, false),
+            "commands.weather.set.clear",
+        )
+    };
+    game.apply_time_weather(step);
+    feedback(game, source, Text::translate(key, []));
+    Ok(())
+}
+
+fn matched_rule(context: &Context<'_>) -> &'static slabmc_anvil::RuleDef {
+    context
+        .literals
+        .iter()
+        .find_map(|name| gamerules::find_rule(name))
+        .expect("gamerule literal matched")
+}
+
+fn gamerule_query(
+    game: &mut Game,
+    source: usize,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
+    let rule = matched_rule(context);
+    let value = game.world.game_rules().get(rule);
+    system(
+        &game.players[source],
+        Text::translate(
+            "commands.gamerule.query",
+            [rule.id.to_owned().into(), value.to_string().into()],
+        ),
+    );
+    Ok(())
+}
+
+fn gamerule_set(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
+    let rule = matched_rule(context);
+    let value = match context.get("value") {
+        Some(&Argument::Bool(v)) => RuleValue::Bool(v),
+        Some(&Argument::Int(v)) => RuleValue::Int(v),
+        _ => unreachable!(),
+    };
+    game.world.set_game_rule(rule, value);
+    match (rule.name, value) {
+        ("advance_time", _) => game.broadcast_time(),
+        ("reduced_debug_info", RuleValue::Bool(reduced)) => {
+            let event = if reduced { 22 } else { 23 };
+            for player in &game.players {
+                player.send(&play::EntityEvent {
+                    entity_id: player.entity_id,
+                    event,
+                });
+            }
+        }
+        ("immediate_respawn", RuleValue::Bool(immediate)) => {
+            game.broadcast(&play::GameEvent {
+                kind: play::GameEventKind::ImmediateRespawn,
+                param: if immediate { 1.0 } else { 0.0 },
+            });
+        }
+        ("limited_crafting", RuleValue::Bool(limited)) => {
+            for player in &mut game.players {
+                player.inventory.recipe_book_mut().limited = limited;
+            }
+            game.broadcast(&play::GameEvent {
+                kind: play::GameEventKind::LimitedCrafting,
+                param: if limited { 1.0 } else { 0.0 },
+            });
+        }
+        _ => {}
+    }
+    feedback(
+        game,
+        source,
+        Text::translate(
+            "commands.gamerule.set",
+            [rule.id.to_owned().into(), value.to_string().into()],
+        ),
+    );
+    Ok(())
+}

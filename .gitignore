@@ -10,6 +10,6 @@
 /site/node_modules/
 # Runtime plugin inputs, cached native artifacts, and the helper's build output.
 /plugins/
-/tools/patinamc-plugc/target/
+/tools/slabmc-plugc/target/
 *.wasm
 *.cwasm

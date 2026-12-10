@@ -1,0 +1,668 @@
+//! Bounded path searches share their working memory on the game thread.
+
+mod ground;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    cmp::Ordering,
+    collections::{BinaryHeap, HashMap},
+};
+
+use slabmc_protocol::packets::block::BlockPos;
+use smallvec::SmallVec;
+
+use super::{Mob, Pursuit, Target, block_at};
+use crate::{entity::physics::Terrain, rng::Rng, world::chunk::ChunkPos};
+
+pub use ground::{ENDER_GROUND, FARM_GROUND, VILLAGE_GROUND};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Intent {
+    Stroll,
+    Visit,
+    Panic,
+    Tempt,
+    Breed,
+    Parent,
+    Walk,
+    Melee,
+    Ranged,
+}
+
+#[derive(Clone)]
+pub(super) struct Path {
+    nodes: Box<[i64]>,
+    target: BlockPos,
+    checkpoint: [f32; 3],
+    revision: u64,
+    planned_at: u32,
+    cursor: u16,
+    node_ticks: u16,
+    node_timeout: u16,
+    progress_ticks: u8,
+    goal: Intent,
+    edited: bool,
+    invalid: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Step {
+    pub point: [f64; 3],
+    pub speed: f64,
+}
+
+/// The search operates on weighted edges supplied by the registered movement type.
+/// Ground rules live in the evaluator, including which positions are safe goals.
+pub trait Navigation: Sync {
+    fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool;
+    fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos>;
+    fn project(&self, view: &mut View<'_>, target: BlockPos) -> Option<BlockPos>;
+    fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges;
+    fn waypoint(&self, terrain: &dyn Terrain, mob: &Mob, node: BlockPos) -> [f64; 3];
+    fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations;
+    fn step_height(&self) -> f64;
+}
+
+pub type Edges = SmallVec<[(BlockPos, f32); 8]>;
+pub type Destinations = SmallVec<[BlockPos; 10]>;
+
+/// The terrain view lasts for one search or route check.
+pub struct View<'a> {
+    pub terrain: &'a dyn Terrain,
+    cells: &'a mut ground::Cache,
+}
+
+impl View<'_> {
+    pub fn loaded(&self, pos: BlockPos) -> bool {
+        self.terrain.is_loaded(ChunkPos::of_block(pos))
+    }
+}
+
+#[derive(Default)]
+pub struct SearchScratch {
+    cells: ground::Cache,
+    seen: HashMap<BlockPos, usize>,
+    nodes: Vec<SearchNode>,
+    open: BinaryHeap<Frontier>,
+    route: Vec<i64>,
+    #[cfg(test)]
+    pub(crate) slowest_search: std::time::Duration,
+    #[cfg(test)]
+    pub(crate) most_expanded: usize,
+}
+
+struct SearchNode {
+    pos: BlockPos,
+    parent: usize,
+    distance: f32,
+    cost: f32,
+    expanded: bool,
+}
+
+#[derive(PartialEq)]
+struct Frontier {
+    score: f32,
+    cost: f32,
+    node: usize,
+}
+
+impl Eq for Frontier {}
+
+impl Ord for Frontier {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .score
+            .total_cmp(&self.score)
+            .then_with(|| other.node.cmp(&self.node))
+            .then_with(|| other.cost.total_cmp(&self.cost))
+    }
+}
+
+impl PartialOrd for Frontier {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl SearchScratch {
+    /// Checks a point of interest without replacing the mob's walk target.
+    pub fn can_reach_place(&mut self, terrain: &dyn Terrain, mob: &Mob, place: BlockPos) -> bool {
+        let evaluator = mob.ty.navigation;
+        let mut view = self.view(terrain);
+        let Some(start) = evaluator.start(&mut view, mob) else {
+            return false;
+        };
+        let Some(target) = evaluator.project(&mut view, place) else {
+            return false;
+        };
+        let (end, _) = self.search(terrain, mob, start, &[target], 48.0, Some(1));
+        end.is_some_and(|end| manhattan(self.nodes[end].pos, target) <= 1)
+    }
+
+    fn view<'a>(&'a mut self, terrain: &'a dyn Terrain) -> View<'a> {
+        self.cells.prepare(terrain.navigation_revision());
+        View {
+            terrain,
+            cells: &mut self.cells,
+        }
+    }
+
+    fn find(
+        &mut self,
+        terrain: &dyn Terrain,
+        mob: &Mob,
+        goal: Intent,
+        target: Option<BlockPos>,
+        rng: &mut Rng,
+    ) -> Option<Box<Path>> {
+        #[cfg(test)]
+        let started = std::time::Instant::now();
+        let evaluator = mob.ty.navigation;
+        let mut view = self.view(terrain);
+        let start = evaluator.start(&mut view, mob)?;
+        let destinations = if let Some(target) = target {
+            smallvec::smallvec![evaluator.project(&mut view, target)?]
+        } else {
+            evaluator.sample(&mut view, mob, rng, goal == Intent::Panic)
+        };
+        if destinations.is_empty() {
+            return None;
+        }
+
+        // Animal navigation requires at least 16 blocks of path length even
+        // when the individual's spawn attribute modifier is negative.
+        let range = mob.follow_range().max(16.0) as f32;
+        let pursuit = matches!(
+            goal,
+            Intent::Parent | Intent::Tempt | Intent::Breed | Intent::Melee | Intent::Ranged
+        );
+        // Melee routes end at the target block. Falling short is still useful
+        // when the target is standing somewhere the mob cannot enter.
+        let reach = pursuit.then_some(u32::from(goal != Intent::Melee));
+        let (end, expanded) = self.search(terrain, mob, start, &destinations, range, reach);
+        #[cfg(test)]
+        {
+            self.slowest_search = self.slowest_search.max(started.elapsed());
+            self.most_expanded = self.most_expanded.max(expanded);
+        }
+        let _ = expanded;
+        let end = end?;
+        if end == 0 {
+            return None;
+        }
+
+        self.route.clear();
+        let mut index = end;
+        loop {
+            let node = &self.nodes[index];
+            self.route.push(node.pos.packed());
+            if index == 0 {
+                break;
+            }
+            index = node.parent;
+        }
+        self.route.reverse();
+        Some(Box::new(Path {
+            nodes: self.route.as_slice().into(),
+            target: target.unwrap_or(self.nodes[end].pos),
+            checkpoint: relative_position(start, mob.pos),
+            revision: terrain.navigation_revision(),
+            planned_at: mob.ticks,
+            cursor: 0,
+            node_ticks: 0,
+            node_timeout: 0,
+            progress_ticks: 0,
+            goal,
+            edited: false,
+            invalid: false,
+        }))
+    }
+
+    fn search(
+        &mut self,
+        terrain: &dyn Terrain,
+        mob: &Mob,
+        start: BlockPos,
+        destinations: &[BlockPos],
+        range: f32,
+        reach: Option<u32>,
+    ) -> (Option<usize>, usize) {
+        let Self {
+            cells,
+            seen,
+            nodes,
+            open,
+            ..
+        } = self;
+        let mut view = View { terrain, cells };
+        let (preferred, alternatives) = destinations
+            .split_first()
+            .expect("search has a destination");
+        let remaining = |pos| distance(pos, *preferred);
+        seen.clear();
+        nodes.clear();
+        open.clear();
+        seen.insert(start, 0);
+        nodes.push(SearchNode {
+            pos: start,
+            parent: 0,
+            distance: 0.0,
+            cost: 0.0,
+            expanded: false,
+        });
+        open.push(Frontier {
+            score: remaining(start),
+            cost: 0.0,
+            node: 0,
+        });
+
+        let mut closest = (remaining(start), 0);
+        let mut fallback: Option<(usize, usize)> = None;
+        let mut expanded = 0;
+        let limit = (range * 16.0) as usize;
+        while expanded + 1 < limit {
+            let Some(entry) = open.pop() else { break };
+            let current = &mut nodes[entry.node];
+            if current.expanded || current.cost != entry.cost {
+                continue;
+            }
+            expanded += 1;
+            current.expanded = true;
+            let (from, walked) = (current.pos, current.distance);
+            if manhattan(from, *preferred) <= reach.unwrap_or(0) {
+                return (Some(entry.node), expanded);
+            }
+            if let Some(rank) = alternatives.iter().position(|&candidate| from == candidate)
+                && fallback.is_none_or(|(old_rank, _)| rank < old_rank)
+            {
+                fallback = Some((rank, entry.node));
+            }
+            for (pos, penalty) in mob.ty.navigation.edges(&mut view, mob, from) {
+                let length = distance(from, pos);
+                let walked = walked + length;
+                if walked >= range {
+                    continue;
+                }
+                let cost = entry.cost + length + penalty;
+                let index = *seen.entry(pos).or_insert(nodes.len());
+                if let Some(old) = nodes.get(index)
+                    && (old.expanded || old.cost <= cost)
+                {
+                    continue;
+                }
+                let node = SearchNode {
+                    pos,
+                    parent: entry.node,
+                    distance: walked,
+                    cost,
+                    expanded: false,
+                };
+                if index == nodes.len() {
+                    nodes.push(node);
+                } else {
+                    nodes[index] = node;
+                }
+                let gap = remaining(pos);
+                if gap < closest.0 {
+                    closest = (gap, index);
+                }
+                open.push(Frontier {
+                    score: cost + 1.5 * gap,
+                    cost,
+                    node: index,
+                });
+            }
+        }
+        let end = fallback.map(|(_, node)| node).or(reach.map(|_| closest.1));
+        (end, expanded)
+    }
+}
+
+impl Mob {
+    #[cfg(test)]
+    pub fn path_layout(&self) -> Option<(usize, usize)> {
+        let path = self.path.as_ref()?;
+        Some((
+            std::mem::size_of::<Path>(),
+            std::mem::size_of_val(path.nodes.as_ref()),
+        ))
+    }
+
+    pub fn can_tempt(&self) -> bool {
+        matches!(self.tempt_ticks, 0 | u8::MAX)
+    }
+
+    pub fn navigate(
+        &mut self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        target: Option<&Target>,
+        rng: &mut Rng,
+    ) -> Option<Step> {
+        if self.no_ai || self.health <= 0.0 {
+            self.path = None;
+            return None;
+        }
+        self.nav_delay = self.nav_delay.saturating_sub(1);
+        let pursuit =
+            target.and_then(|target| target.pursuit.map(|pursuit| (target.feet, pursuit)));
+        let panic = self.panicking();
+        let tempting = !panic && matches!(pursuit, Some((_, Pursuit::Tempt)));
+        self.tempt_ticks = match self.tempt_ticks {
+            _ if tempting => u8::MAX,
+            u8::MAX => 100,
+            ticks => ticks.saturating_sub(1),
+        };
+        let (goal, speed, target) = if panic {
+            (Intent::Panic, self.ty.panic_speed, None)
+        } else if let Some((feet, pursuit)) = pursuit {
+            let (goal, speed) = match pursuit {
+                Pursuit::Tempt => {
+                    if distance_squared(self.pos, feet) < 2.5 * 2.5 {
+                        self.path = None;
+                        self.nav_delay = 0;
+                        return None;
+                    }
+                    (Intent::Tempt, self.ty.tempt_speed)
+                }
+                Pursuit::Melee => (
+                    Intent::Melee,
+                    self.ty
+                        .hostile
+                        .as_ref()
+                        .unwrap()
+                        .melee
+                        .as_ref()
+                        .map_or(1.0, |melee| melee.speed),
+                ),
+                Pursuit::Ranged => (
+                    Intent::Ranged,
+                    self.ty
+                        .hostile
+                        .as_ref()
+                        .unwrap()
+                        .ranged
+                        .as_ref()
+                        .unwrap()
+                        .speed,
+                ),
+                Pursuit::Strafe {
+                    backwards,
+                    clockwise,
+                } => {
+                    self.reset_navigation();
+                    let x = feet[0] - self.pos[0];
+                    let z = feet[2] - self.pos[2];
+                    let progress = if backwards { -1.0 } else { 1.0 };
+                    let side = if clockwise { 1.0 } else { -1.0 };
+                    return Some(Step {
+                        point: [
+                            self.pos[0] + x * progress - z * side,
+                            self.pos[1],
+                            self.pos[2] + z * progress + x * side,
+                        ],
+                        speed: self.speed() * 0.25,
+                    });
+                }
+                Pursuit::Walk { speed } => (Intent::Walk, speed),
+                Pursuit::Visit { speed, close } => {
+                    if distance_squared(self.pos, feet) < f64::from(close * close) {
+                        self.path = None;
+                        self.nav_delay = 0;
+                        return None;
+                    }
+                    (Intent::Visit, f64::from(speed))
+                }
+                Pursuit::Hold => {
+                    self.path = None;
+                    return None;
+                }
+                Pursuit::Hop { yaw, speed } => {
+                    self.reset_navigation();
+                    let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+                    return Some(Step {
+                        point: [self.pos[0] - sin, self.pos[1], self.pos[2] + cos],
+                        speed,
+                    });
+                }
+                Pursuit::Direct => {
+                    self.reset_navigation();
+                    return Some(Step {
+                        point: feet,
+                        speed: self.speed(),
+                    });
+                }
+                Pursuit::Breed => (Intent::Breed, 1.0),
+                Pursuit::Parent => (
+                    Intent::Parent,
+                    self.ty.breeding.as_ref().unwrap().follow_speed,
+                ),
+            };
+            (goal, speed, Some(block_at(feet)))
+        } else {
+            if let Some(hostile) = &self.ty.hostile
+                && target.is_some()
+                && (hostile.melee.is_some() || self.ty.hooks.hostile_pursuit.is_some())
+            {
+                if self
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| path.goal == Intent::Melee)
+                {
+                    self.path = None;
+                }
+                return None;
+            }
+            (
+                Intent::Stroll,
+                self.ty.hooks.stroll_speed.unwrap_or(1.0),
+                None,
+            )
+        };
+
+        if self.path.as_ref().is_some_and(|path| path.goal != goal) {
+            self.path = None;
+            self.nav_delay = 0;
+        }
+        let can_search = self.nav_delay == 0 && self.ty.navigation.can_plan(terrain, self);
+        let update = self.goal_update();
+        let wants_route = if let Some(path) = &self.path {
+            if path.invalid {
+                self.ticks.wrapping_sub(path.planned_at) > 20
+            } else {
+                target.is_some_and(|target| target != path.target)
+            }
+        } else {
+            match goal {
+                Intent::Stroll => can_search && update && rng.below(60) == 0,
+                _ => true,
+            }
+        };
+        if can_search && wants_route && update {
+            self.nav_delay = match goal {
+                Intent::Parent | Intent::Walk => 10,
+                Intent::Melee | Intent::Ranged => {
+                    let distance = distance_squared(
+                        self.pos,
+                        target.map_or(self.pos, |pos| [pos.x, pos.y, pos.z].map(f64::from)),
+                    );
+                    4 + rng.below(7) as u8
+                        + if distance > 1024.0 {
+                            10
+                        } else if distance > 256.0 {
+                            5
+                        } else {
+                            0
+                        }
+                }
+                Intent::Panic | Intent::Tempt | Intent::Breed => 2,
+                // A place out of reach isn't searched for every tick.
+                Intent::Visit => 20,
+                Intent::Stroll => 0,
+            };
+            let invalid = self.path.as_ref().filter(|path| path.invalid);
+            let destination = target.or_else(|| invalid.map(|path| path.target));
+            let route = finder.find(terrain, self, goal, destination, rng);
+            if matches!(goal, Intent::Melee | Intent::Ranged) && route.is_none() {
+                self.nav_delay += 15;
+            }
+            if route.is_some() || invalid.is_some() {
+                self.path = route;
+            }
+        }
+
+        // Temporarily take ownership so the evaluator can read the mob while
+        // the path advances, and free the route immediately when it ends.
+        let step = self.path.take().and_then(|mut path| {
+            let step = path.follow(terrain, finder, self, speed);
+            if step.is_some() || path.invalid {
+                self.path = Some(path);
+            }
+            step
+        });
+        match target {
+            Some(target)
+                if step.is_none() && goal == Intent::Melee && self.ty.hooks.climbs_walls =>
+            {
+                self.climb_towards(target, speed)
+            }
+            _ => step,
+        }
+    }
+
+    /// A climber with no route left heads straight for the target's block,
+    /// up any wall on the way, until it is within its own width of it.
+    fn climb_towards(&self, target: BlockPos, speed: f64) -> Option<Step> {
+        let width = self.dimensions()[0];
+        let near = |y: i32| {
+            let centre = [target.x, y, target.z].map(|axis| f64::from(axis) + 0.5);
+            distance_squared(centre, self.pos) < width * width
+        };
+        let arrived = near(target.y)
+            || (self.pos[1] > f64::from(target.y) && near(self.pos[1].floor() as i32));
+        // Like any wanted position, this aims at the block's corner.
+        (!arrived).then(|| Step {
+            point: [target.x, target.y, target.z].map(f64::from),
+            speed: self.speed() * speed,
+        })
+    }
+}
+
+impl Mob {
+    /// The node its path last passed and the one it is heading for, while
+    /// it follows one.
+    pub fn path_doorway(&self) -> Option<(BlockPos, BlockPos)> {
+        let path = self.path.as_ref().filter(|path| !path.invalid)?;
+        let cursor = usize::from(path.cursor);
+        let next = BlockPos::from_packed(*path.nodes.get(cursor)?);
+        let previous = cursor
+            .checked_sub(1)
+            .map_or(next, |index| BlockPos::from_packed(path.nodes[index]));
+        Some((previous, next))
+    }
+}
+
+impl Path {
+    fn follow(
+        &mut self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        mob: &Mob,
+        speed: f64,
+    ) -> Option<Step> {
+        if self.invalid {
+            return None;
+        }
+        let evaluator = mob.ty.navigation;
+        let mut node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
+        let mut point = evaluator.waypoint(terrain, mob, node);
+        let width = mob.dimensions()[0];
+        let tolerance = if width > 0.75 {
+            width / 2.0
+        } else {
+            0.75 - width / 2.0
+        };
+        let reached = (mob.pos[0] - point[0]).abs() < tolerance
+            && (mob.pos[2] - point[2]).abs() < tolerance
+            && (mob.pos[1] - point[1]).abs() < 0.5;
+        if reached {
+            self.cursor += 1;
+            self.node_timeout = 0;
+            node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
+            point = evaluator.waypoint(terrain, mob, node);
+        }
+
+        let revision = terrain.navigation_revision();
+        let needs_check = revision != self.revision || (self.edited && reached);
+        if !terrain.is_loaded(ChunkPos::of_block(node)) {
+            self.invalid = true;
+            return None;
+        }
+        if needs_check {
+            self.edited = true;
+            self.revision = revision;
+            if self.cursor != 0 {
+                let from = BlockPos::from_packed(self.nodes[usize::from(self.cursor) - 1]);
+                let mut view = finder.view(terrain);
+                if !evaluator
+                    .edges(&mut view, mob, from)
+                    .iter()
+                    .any(|&(pos, _)| pos == node)
+                {
+                    self.invalid = true;
+                    return None;
+                }
+            }
+        }
+
+        let speed = mob.speed() * speed;
+        self.progress_ticks += 1;
+        if self.progress_ticks > 100 {
+            let minimum = speed.min(speed * speed) * 25.0;
+            let start = BlockPos::from_packed(self.nodes[0]);
+            let relative = relative_position(start, mob.pos);
+            if distance_squared(relative.map(f64::from), self.checkpoint.map(f64::from))
+                < minimum * minimum
+            {
+                return None;
+            }
+            self.progress_ticks = 0;
+            self.checkpoint = relative;
+        }
+        if self.node_timeout == 0 {
+            self.node_ticks = 0;
+            self.node_timeout =
+                (distance_squared(mob.pos, point).sqrt() / speed * 60.0).ceil() as u16;
+        } else {
+            self.node_ticks = self.node_ticks.saturating_add(1);
+            if self.node_ticks >= self.node_timeout {
+                return None;
+            }
+        }
+        Some(Step { point, speed })
+    }
+}
+
+fn distance(a: BlockPos, b: BlockPos) -> f32 {
+    let [x, y, z] = [a.x - b.x, a.y - b.y, a.z - b.z].map(|d| d as f32);
+    (x * x + y * y + z * z).sqrt()
+}
+
+fn manhattan(a: BlockPos, b: BlockPos) -> u32 {
+    a.x.abs_diff(b.x) + a.y.abs_diff(b.y) + a.z.abs_diff(b.z)
+}
+
+// Subtract the block origin before narrowing, including far from spawn.
+fn relative_position(origin: BlockPos, pos: [f64; 3]) -> [f32; 3] {
+    let origin = [origin.x, origin.y, origin.z].map(f64::from);
+    std::array::from_fn(|axis| (pos[axis] - origin[axis]) as f32)
+}
+
+fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+fn shift(pos: BlockPos, x: i32, y: i32, z: i32) -> BlockPos {
+    BlockPos::new(pos.x + x, pos.y + y, pos.z + z)
+}

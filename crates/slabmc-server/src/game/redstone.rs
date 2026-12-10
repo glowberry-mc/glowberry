@@ -1,0 +1,284 @@
+//! The game thread's side of redstone: what blocks can't do alone.
+
+#[cfg(test)]
+mod tests;
+
+use slabmc_data::{Aabb, property::Direction};
+use slabmc_protocol::{item::ItemStack, packets::block::BlockPos};
+
+use super::{GameMode, Player, projectiles::Shot};
+use crate::{
+    block::{
+        BlockWorld, DirectionExt, Dispense, EntityView, advance_moving_block, dispense_slot,
+        entered_tripwire, hit_target, is_plate, is_target, is_tripwire, redstone, stepped_on,
+    },
+    entity::{Entities, arrow::Pickup, intersects, projectile},
+};
+
+#[cfg(test)]
+pub(super) use tests::trace_effect;
+
+/// The players and entities, as blocks see them.
+pub(super) struct Present<'a> {
+    pub entities: &'a Entities,
+    pub players: &'a [Player],
+}
+
+impl EntityView for Present<'_> {
+    fn count_in(&self, area: &Aabb, living: bool) -> u32 {
+        let players = self
+            .players
+            .iter()
+            .filter(|player| player.game_mode != GameMode::Spectator)
+            .filter(|player| intersects(area, &player.hitbox()))
+            .count();
+        players as u32 + self.entities.count_in(area, living)
+    }
+}
+
+impl super::Game {
+    /// Presses the idle pressure plates that players and entities stand in,
+    /// and the slack tripwire they touch.
+    pub(super) fn step_on_plates(&mut self) {
+        let view = Present {
+            entities: &self.entities,
+            players: &self.players,
+        };
+        let mut level =
+            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(&view);
+        let players = view
+            .players
+            .iter()
+            .filter(|player| player.game_mode != GameMode::Spectator)
+            .map(Player::hitbox);
+        let entities = (0..view.entities.len())
+            .filter_map(|index| view.entities.bounds(view.entities.at(index)));
+        for bounds in players.chain(entities) {
+            let span = |axis: usize| {
+                (bounds.min[axis] + 1e-5).floor() as i32..=(bounds.max[axis] - 1e-5).floor() as i32
+            };
+            // A plate is felt in the block the feet are in, a tripwire in
+            // any block the body reaches.
+            let feet = bounds.min[1].floor() as i32;
+            for y in feet.min(*span(1).start())..=*span(1).end() {
+                for x in span(0) {
+                    for z in span(2) {
+                        let pos = BlockPos::new(x, y, z);
+                        let state = level.block(pos);
+                        if y == feet && is_plate(state) {
+                            stepped_on(&mut level, pos, state);
+                        } else if is_tripwire(state) {
+                            entered_tripwire(&mut level, pos, state);
+                        }
+                    }
+                }
+            }
+        }
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+
+    /// Tells the comparators beside each container whose contents changed.
+    pub(super) fn notify_container_changes(&mut self) {
+        if self.world.container_changes.is_empty() {
+            return;
+        }
+        let mut changed = std::mem::take(&mut self.world.container_changes);
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        for pos in changed.drain(..) {
+            redstone::notify_comparators(&mut level, pos);
+        }
+        let effects = level.effects;
+        self.world.container_changes = changed;
+        self.apply_effects(effects);
+    }
+
+    /// An arrow that sticks in a target block lights it for a second.
+    pub(super) fn hit_target_block(&mut self, pos: BlockPos, point: [f64; 3]) {
+        let state = self.world.block(pos);
+        if !is_target(state) {
+            return;
+        }
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        hit_target(&mut level, pos, state, point, 20);
+        let effects = level.effects;
+        self.apply_effects(effects);
+    }
+
+    /// Sends what a dispenser or dropper let go of on its way.
+    pub(super) fn dispense(&mut self, pos: BlockPos, facing: Direction, item: Dispense) {
+        let step = facing.step().map(f64::from);
+        let mut position = dispense_slot(pos, facing);
+        match item {
+            Dispense::Drop(stack) => {
+                position[1] -= if facing.is_horizontal() {
+                    0.15625
+                } else {
+                    0.125
+                };
+                let speed = self.rng.next_f64() * 0.1 + 0.2;
+                let rng = &mut self.rng;
+                let mut spread =
+                    |centre: f64| centre + 0.103365 * (rng.next_f64() - rng.next_f64());
+                let velocity = [
+                    spread(step[0] * speed),
+                    spread(0.2),
+                    spread(step[2] * speed),
+                ];
+                self.spawn_item(position, velocity, stack, 0, None);
+            }
+            Dispense::Shoot(ammunition) => self.launch_projectile(
+                &projectile::ARROW,
+                Shot {
+                    owner: (0, 0),
+                    position,
+                    direction: [step[0], step[1] + 0.1, step[2]],
+                    inherited: [0.0; 3],
+                    speed: 1.1,
+                    spread: 6.0,
+                    base_damage: 2.0,
+                    critical: false,
+                    pickup: Pickup::Allowed,
+                    ammunition,
+                    weapon: ItemStack::EMPTY,
+                },
+            ),
+        }
+    }
+
+    /// Carries every block a piston is moving half a block on, or sets it
+    /// down, in the order the blocks set off.
+    pub(super) fn tick_moving_blocks(&mut self) {
+        if self.world.moving_blocks.is_empty() {
+            return;
+        }
+        let mut moving = std::mem::take(&mut self.world.moving_blocks);
+        let now = self.world.game_time() as u32;
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        moving.retain(|&pos| {
+            // A second entry for a block that already moved this tick is stale.
+            if level
+                .moving_block(pos)
+                .is_none_or(|block| block.ticked == now)
+            {
+                return false;
+            }
+            advance_moving_block(&mut level, pos);
+            level.moving_block(pos).is_some()
+        });
+        let effects = level.effects;
+        moving.append(&mut self.world.moving_blocks);
+        self.world.moving_blocks = moving;
+        self.apply_effects(effects);
+    }
+}
+
+#[cfg(test)]
+impl super::Game {
+    /// Summons what a layout asks for, as the probe's `summon` does.
+    pub(super) fn summon_for_trace(&mut self, kind: &str, position: [f64; 3], nbt: &str) {
+        if kind == "arrow" {
+            let motion = &nbt[nbt.find("Motion:[").expect("the arrow's motion") + 8..];
+            let mut motion = motion
+                .split([',', ']'])
+                .map(|part| part.trim_end_matches('d').parse::<f64>().unwrap());
+            let velocity = std::array::from_fn(|_| motion.next().unwrap());
+            let mut arrow = crate::entity::arrow::Arrow::new(
+                uuid::Uuid::new_v4().as_u128(),
+                position,
+                velocity,
+            );
+            arrow.id = self.next_entity_id;
+            self.next_entity_id += 1;
+            self.entities.add_arrow(arrow);
+            return;
+        }
+        assert_eq!(kind, "item", "the harness only summons items and arrows");
+        let field = |key: &str| {
+            let rest = &nbt[nbt.find(key).expect("the item's NBT") + key.len()..];
+            rest.trim_start_matches('"')
+                .split(['"', ',', '}'])
+                .next()
+                .unwrap()
+        };
+        let item = slabmc_data::ItemId::from_name(field("id:")).expect("a known item");
+        let stack = ItemStack::new(item, field("count:").parse().unwrap(), None);
+        self.spawn_item(position, [0.0; 3], stack, 0, None);
+    }
+
+    /// The moving piston blocks in a layout's bounds, as the probe lists them.
+    pub(super) fn moving_for_trace(
+        &self,
+        &[min_x, min_z, max_x, max_z]: &[i32; 4],
+        base: i32,
+        heights: std::ops::RangeInclusive<i32>,
+    ) -> Vec<String> {
+        let mut found: Vec<_> = self
+            .world
+            .moving_blocks
+            .iter()
+            .filter(|pos| {
+                (min_x..=max_x).contains(&pos.x)
+                    && (min_z..=max_z).contains(&pos.z)
+                    && heights.contains(&(pos.y - base))
+            })
+            .filter_map(|&pos| Some((pos, self.world.moving_block(pos)?)))
+            .collect();
+        found.sort_by_key(|(pos, _)| (pos.y, pos.z, pos.x));
+        found.dedup_by_key(|(pos, _)| *pos);
+        found
+            .into_iter()
+            .map(|(pos, moving)| {
+                format!(
+                    "m {},{},{} {} {} {} {} {:?}",
+                    pos.x,
+                    pos.y - base,
+                    pos.z,
+                    moving.state.id(),
+                    format!("{:?}", moving.facing).to_lowercase(),
+                    moving.extending,
+                    moving.source,
+                    f32::from(moving.steps) / 2.0,
+                )
+            })
+            .collect()
+    }
+
+    /// The entities a layout left, as the probe lists them.
+    pub(super) fn entities_for_trace(&mut self, base: i32) -> Vec<String> {
+        use crate::entity::saved::StoredEntity;
+        let slots: Vec<_> = self.entities.all_slots().collect();
+        let mut lines: Vec<String> = slots
+            .into_iter()
+            .filter_map(|slot| self.entities.snapshot(slot))
+            .filter_map(|entity| {
+                let place =
+                    |pos: [f64; 3]| format!("{} {} {}", pos[0], pos[1] - f64::from(base), pos[2]);
+                Some(match entity {
+                    StoredEntity::Item(item) => format!(
+                        "n item {} {}x{}",
+                        place(item.pos),
+                        item.stack.item().name().trim_start_matches("minecraft:"),
+                        item.stack.count()
+                    ),
+                    StoredEntity::Arrow(arrow) => format!("n arrow {}", place(arrow.pos)),
+                    StoredEntity::Tnt(tnt) => {
+                        format!("n tnt {} fuse={}", place(tnt.pos), tnt.fuse)
+                    }
+                    StoredEntity::FallingBlock(block) => format!(
+                        "n falling_block {} state={}",
+                        place(block.pos),
+                        block.state.id()
+                    ),
+                    _ => return None,
+                })
+            })
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    pub(super) fn discard_entities_for_trace(&mut self) {
+        self.entities.remove_where(|_, _| true);
+    }
+}

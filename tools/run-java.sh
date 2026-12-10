@@ -3,15 +3,15 @@
 # it. Usage: run-java.sh <Tool.java> <working directory> [arguments...]
 #
 # The classes come from `cargo xtask datagen`'s download under data/, or from
-# next to PATINAMC_DATA_DIR when that is set. Mojang's logging writes logs/
+# next to SLABMC_DATA_DIR when that is set. Mojang's logging writes logs/
 # into the working directory, so keep that out of the repository.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 source="$(realpath "$1")"
 work="$(realpath -m "$2")"
 shift 2
-if [ -n "${PATINAMC_DATA_DIR:-}" ]; then
-    data="$(dirname "$(realpath "$PATINAMC_DATA_DIR")")/datagen-work"
+if [ -n "${SLABMC_DATA_DIR:-}" ]; then
+    data="$(dirname "$(realpath "$SLABMC_DATA_DIR")")/datagen-work"
 else
     data="$repo/data/datagen-work"
 fi

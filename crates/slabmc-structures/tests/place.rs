@@ -1,0 +1,724 @@
+//! Placement against vanilla: each `tools/structure-probe place` dump under
+//! `$SLABMC_STRUCTURE_PROBE/place/` is replayed on the same layered
+//! terrain with the same seeds, and must leave the blocks vanilla left.
+//!
+//! Chests must match in loot table and seed. Other block entities are
+//! checked for where they are and what they are: vanilla rewrites their
+//! data as it loads it, SlabMC keeps the template's. Entities are checked
+//! for kind, position and rotation; their identities are random. A ruin's
+//! drowned is also checked for what the level's random gave it: its hand,
+//! its age, what it holds and what it rides. Ticks are checked for where
+//! they are and what they are for. A swamp hut's
+//! fences are checked for where they are: vanilla joins them to their
+//! neighbours once the chunk is finished, after the probe has stopped, so
+//! only a real world (`cargo xtask worlddiff --structures`) shows their
+//! sides.
+//!
+//! `$SLABMC_STRUCTURE_PROBE/spawn/` holds `spawn` dumps: thousands of
+//! drowned, each from a level random seeded with its number, which must
+//! come out as vanilla's did.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use slabmc_data::{BlockId, BlockState, FluidId, SyncedRegistry, block};
+use slabmc_features::{
+    block_entity::{default_data, with_metadata},
+    random::{CarverRandom, FeatureRandom},
+};
+use slabmc_nbt::{Compound, Limits, Tag, read_disk_compound_slice};
+use slabmc_structures::{
+    Bounds, LevelRandoms, Start, Terrain, World,
+    definition::{Kind, STRUCTURES},
+    pieces, spawn,
+};
+use slabmc_terrain::{Estimate, random::Xoroshiro};
+
+/// The heights of the probe's fake level and of the generator behind it.
+#[derive(Clone, Copy)]
+struct Heights {
+    bottom: i32,
+    /// One above the highest block.
+    top: i32,
+    sea_level: i32,
+    /// The highest block the generator fills.
+    generated: i32,
+}
+
+const OVERWORLD: Heights = Heights {
+    bottom: -64,
+    top: 320,
+    sea_level: 63,
+    generated: 319,
+};
+
+/// What the probe has under `PROBE_DIMENSION=the_nether`.
+const NETHER: Heights = Heights {
+    bottom: 0,
+    top: 256,
+    sea_level: 32,
+    generated: 127,
+};
+
+/// The probe's fake level: layers of blocks from the bottom of the world,
+/// the same in every column but for boxes of columns with layers of their
+/// own, `layers / x1..x2 z1..z2 : layers`.
+struct Layered {
+    heights: Heights,
+    layers: Vec<BlockState>,
+    boxes: Vec<([i32; 4], Vec<BlockState>)>,
+    changed: HashMap<[i32; 3], BlockState>,
+    non_air: HashMap<[i32; 3], usize>,
+    block_entities: BTreeMap<[i32; 3], Compound>,
+    entities: Vec<Compound>,
+    /// Every tick asked for, as the probe prints them.
+    ticks: BTreeSet<String>,
+    biome: u16,
+    seed: i64,
+    flat_depth: bool,
+    peaceful: bool,
+    brightness: u8,
+    /// The level's own random for the chunk being placed.
+    random: Xoroshiro,
+}
+
+impl Layered {
+    fn new(spec: &str, biome: &str, seed: i64) -> Self {
+        let layers = |spec: &str| {
+            let mut layers = Vec::new();
+            let mut properties = false;
+            for layer in spec.trim().split(|character| match character {
+                '[' => {
+                    properties = true;
+                    false
+                }
+                ']' => {
+                    properties = false;
+                    false
+                }
+                ',' => !properties,
+                _ => false,
+            }) {
+                let (name, count) = layer.split_once('*').unwrap_or((layer, "1"));
+                let state: BlockState = name
+                    .trim()
+                    .parse()
+                    .unwrap_or_else(|_| panic!("block {name}"));
+                layers.extend(std::iter::repeat_n(state, count.parse().unwrap()));
+            }
+            layers
+        };
+        let mut columns = spec.split('/');
+        let base = layers(columns.next().unwrap());
+        let boxes = columns
+            .map(|column| {
+                let (spans, spec) = column.split_once(':').expect("a box and its layers");
+                let mut ends = spans
+                    .split_whitespace()
+                    .flat_map(|span| span.split(".."))
+                    .map(|end| end.parse().unwrap());
+                (std::array::from_fn(|_| ends.next().unwrap()), layers(spec))
+            })
+            .collect();
+        let biomes = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+        Self {
+            heights: OVERWORLD,
+            layers: base,
+            boxes,
+            changed: HashMap::new(),
+            non_air: HashMap::new(),
+            block_entities: BTreeMap::new(),
+            entities: Vec::new(),
+            ticks: BTreeSet::new(),
+            biome: biomes.id_of(biome).unwrap() as u16,
+            seed,
+            flat_depth: false,
+            peaceful: false,
+            brightness: 0,
+            random: Xoroshiro::from_seed(0),
+        }
+    }
+
+    /// The block the terrain has at a position before anything is placed.
+    fn layer(&self, [x, y, z]: [i32; 3]) -> BlockState {
+        let column = self
+            .boxes
+            .iter()
+            .rfind(|([x1, x2, z1, z2], _)| (*x1..=*x2).contains(&x) && (*z1..=*z2).contains(&z))
+            .map_or(&self.layers, |(_, layers)| layers);
+        usize::try_from(y - self.heights.bottom)
+            .ok()
+            .and_then(|i| column.get(i).copied())
+            .unwrap_or(block::AIR)
+    }
+}
+
+    fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
+        self.changed
+            .get(&[x, y, z])
+            .copied()
+            .unwrap_or_else(|| self.layer([x, y, z]))
+    }
+
+    fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
+        if (self.heights.bottom..self.heights.top).contains(&y) {
+            let section = [x >> 4, y >> 4, z >> 4];
+            let old = self.block(x, y, z);
+            let old_air = old.data().is_air();
+            let new_air = state.data().is_air();
+            let count = self.non_air.get(&section).copied().unwrap_or_else(|| {
+                let [sx, sy, sz] = section.map(|part| part << 4);
+                let count = (0..4096)
+                    .filter(|index| {
+                        !self
+                            .layer([
+                                sx + (index & 15),
+                                sy + (index >> 8),
+                                sz + ((index >> 4) & 15),
+                            ])
+                            .data()
+                            .is_air()
+                    })
+                    .count();
+                self.non_air.insert(section, count);
+                count
+            });
+            if old_air != new_air {
+                self.non_air.insert(
+                    section,
+                    count + usize::from(!new_air) - usize::from(!old_air),
+                );
+            }
+            if old.block() != state.block() {
+                self.block_entities.remove(&[x, y, z]);
+                if let Some((id, data)) = default_data(state) {
+                    self.set_block_entity([x, y, z], id, data);
+                }
+            }
+            self.changed.insert([x, y, z], state);
+        }
+    }
+
+    fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound) {
+        self.block_entities
+            .insert(pos, with_metadata(pos, id, data));
+    }
+
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, id: BlockId) {
+        self.ticks
+            .insert(format!("{x} {y} {z} block {}", id.name()));
+    }
+
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, id: FluidId) {
+        self.ticks
+            .insert(format!("{x} {y} {z} fluid {}", id.name()));
+    }
+
+    fn mark_post_processing(&mut self, _: i32, _: i32, _: i32) {}
+
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+        let counts = |state: BlockState| {
+            let data = state.data();
+            match heightmap.kept() {
+                Heightmap::OceanFloor => data.is_ocean_floor(),
+                Heightmap::MotionBlocking => data.is_motion_blocking(),
+                Heightmap::MotionBlockingNoLeaves => data.is_motion_blocking_no_leaves(),
+                _ => !data.is_air(),
+            }
+        };
+        // The worldgen heightmaps stay as terrain left them.
+        let frozen = matches!(
+            heightmap,
+            Heightmap::WorldSurfaceWg | Heightmap::OceanFloorWg
+        );
+        (self.heights.bottom..self.heights.top)
+            .rev()
+            .find(|&y| {
+                counts(if frozen {
+                    self.layer([x, y, z])
+                } else {
+                    self.block(x, y, z)
+                })
+            })
+            .map_or(self.heights.bottom, |y| y + 1)
+    }
+
+    fn light_level(&self, _: [i32; 3]) -> u8 {
+        self.brightness
+    }
+
+    fn biome(&self, _: i32, _: i32, _: i32) -> u16 {
+        self.biome
+    }
+
+    fn is_cold(&self, _: u16, _: [i32; 3]) -> bool {
+        false
+    }
+
+    fn sea_level(&self) -> i32 {
+        self.heights.sea_level
+    }
+
+    fn bounds(&self) -> slabmc_features::value::Bounds {
+        slabmc_features::value::Bounds {
+            min_y: self.heights.bottom,
+            max_y: self.heights.top - 1,
+        }
+    }
+
+    fn biomes_near(&self, _: (i32, i32)) -> Vec<u16> {
+        vec![self.biome]
+    }
+
+    fn seed(&self) -> i64 {
+        self.seed
+    }
+}
+
+impl World for Layered {
+    fn add_entity(&mut self, data: Compound) {
+        self.entities.push(data);
+    }
+
+    fn random(&mut self) -> &mut Xoroshiro {
+        &mut self.random
+    }
+
+    fn peaceful(&self) -> bool {
+        self.peaceful
+    }
+}
+
+impl Terrain for Layered {
+    fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+    }
+
+    fn biome(&self, _: [i32; 3]) -> u16 {
+        self.biome
+    }
+
+    fn sea_level(&self) -> i32 {
+        if self.flat_depth {
+            -63
+        } else {
+        }
+    }
+
+    fn min_y(&self) -> i32 {
+        if self.flat_depth {
+            0
+        } else {
+            self.heights.bottom
+        }
+    }
+
+    fn top_y(&self) -> i32 {
+        self.heights.generated
+    }
+
+    fn column(&self, x: i32, z: i32) -> Box<[Estimate]> {
+        (self.heights.bottom..self.heights.top)
+            .map(|y| {
+                let state = self.layer([x, y, z]);
+                if state.data().is_air() {
+                    Estimate::Air
+                } else if state.block() == block::LAVA.block() {
+                    Estimate::Lava
+                } else if state.block() == block::WATER.block() {
+                    Estimate::Water
+                } else {
+                    Estimate::Solid
+                }
+            })
+            .collect()
+    }
+
+    fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
+    }
+}
+
+fn unhex(text: &str) -> Compound {
+    let bytes: Vec<u8> = (0..text.len() / 2)
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
+        .collect();
+    read_disk_compound_slice(&mut &bytes[..], Limits::unlimited()).unwrap()
+}
+
+fn describe(state: BlockState) -> String {
+    let mut out = state.block().name().to_owned();
+    let properties: Vec<String> = state
+        .properties()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    if !properties.is_empty() {
+        out += &format!("[{}]", properties.join(","));
+    }
+    out
+}
+
+/// What of an entity must match: its kind, where it is and how it faces,
+/// and for a ruin's drowned and what it rides, what [`mob_summary`] lists.
+fn entity_summary(nbt: &Compound, kind: Kind) -> String {
+    let id = nbt.str("id").unwrap_or("?");
+    let mob = match id {
+        "minecraft:drowned" | "minecraft:zombie_nautilus" | "minecraft:chicken" => {
+            mob_summary(nbt, true)
+        }
+        "minecraft:chest_minecart" => {
+            format!("{:?} {:?}", nbt.str("LootTable"), nbt.long("LootTableSeed"))
+        }
+        "minecraft:elder_guardian" | "minecraft:vindicator" | "minecraft:evoker" => {
+            format!("{:?} {}", nbt.float("Health"), mob_summary(nbt, true))
+        }
+        "minecraft:allay" if kind == Kind::Mansion => {
+            format!("{:?} {}", nbt.float("Health"), mob_summary(nbt, true))
+        }
+        _ => String::new(),
+    };
+    format!(
+        "{id} {:?} {:?} {mob}",
+        nbt.list("Pos"),
+        nbt.list("Rotation")
+    )
+}
+
+/// What the level's random decides about a spawned mob and its riders.
+/// `persistence` leaves out whether it is kept for good, which the piece
+/// that spawns it decides.
+fn mob_summary(nbt: &Compound, persistence: bool) -> String {
+    let flag = |key: &str| nbt.bool(key).unwrap_or(false);
+    let held = |slot: &str| {
+        let item = nbt.compound("equipment")?.compound(slot)?;
+        item.str("id")
+    };
+    let cooldown = nbt
+        .compound("Brain")
+        .and_then(|brain| brain.compound("memories"))
+        .and_then(|memories| memories.compound("minecraft:attack_target_cooldown"))
+        .and_then(|memory| memory.int("value"));
+    // A chicken is logged as it is added, before its rider is given
+    // anything to hold.
+    let chicken = nbt.str("id") == Some("minecraft:chicken");
+    let riders: Vec<String> = nbt
+        .compound_list("Passengers")
+        .into_iter()
+        .flatten()
+        .map(|rider| {
+            let mut rider = rider.clone();
+            if chicken {
+                rider.remove("equipment");
+            }
+            mob_summary(&rider, persistence)
+        })
+        .collect();
+    format!(
+        "{} left={} baby={} jockey={} kept={} {:?} {:?} {:?} {:?} {cooldown:?} {riders:?}",
+        nbt.str("id").unwrap_or("?"),
+        flag("LeftHanded"),
+        flag("IsBaby"),
+        flag("IsChickenJockey"),
+        persistence && flag("PersistenceRequired"),
+        held("mainhand"),
+        held("offhand"),
+        nbt.str("variant"),
+        nbt.str("sound_variant"),
+    )
+}
+
+/// What of a block entity must match.
+fn block_entity_summary(nbt: &Compound) -> (String, Compound) {
+    let id = nbt.str("id").unwrap_or("?");
+    let loot = format!(
+        "{id} {:?} {:?}",
+        nbt.str("LootTable"),
+        nbt.long("LootTableSeed")
+    );
+    let keys: &[&str] = match id {
+        "minecraft:trial_spawner" => &["normal_config", "ominous_config"],
+        "minecraft:vault" => &["config"],
+        "minecraft:decorated_pot" => &["sherds"],
+        "minecraft:mob_spawner" => &["SpawnData", "SpawnPotentials"],
+        _ => &[],
+    };
+    let mut data = Compound::new();
+    for &key in keys {
+        if key == "config"
+            && let Some(config) = nbt.compound(key)
+        {
+            // Vanilla leaves the standard vault loot table out when it saves.
+            let mut config = config.clone();
+            if config.str("loot_table").is_none() {
+                config.insert("loot_table", "minecraft:chests/trial_chambers/reward");
+            }
+            data.insert(key, Tag::compound(config));
+        } else if let Some(value) = nbt.get(key) {
+            data.insert(key, value.clone());
+        }
+    }
+    (loot, data)
+}
+
+/// Replays one dump, returning what differs.
+fn replay(name: &str, text: &str) -> Vec<String> {
+    let mut lines = text.lines();
+    // run <structure> <seed> <cx> <cz> | <terrain> | <biome>
+    let header = lines
+        .next()
+        .unwrap()
+        .strip_prefix("run ")
+        .expect("a run line");
+    let mut parts = header.split(" | ");
+    let fields: Vec<&str> = parts.next().unwrap().split(' ').collect();
+    let (terrain, biome) = (parts.next().unwrap(), parts.next().unwrap());
+    let seed: i64 = fields[1].parse().unwrap();
+    let structure = STRUCTURES
+        .iter()
+        .position(|entry| entry.id == fields[0])
+        .unwrap();
+    let step = STRUCTURES[structure].step;
+    let kind = STRUCTURES[structure].kind;
+    let index = STRUCTURES[..structure]
+        .iter()
+        .filter(|entry| entry.step == step)
+        .count();
+
+    let mut lines = lines.peekable();
+    let mut world = Layered::new(terrain, biome, seed);
+    // A dump of the Nether says so on its second line.
+    if lines.next_if_eq(&"dimension the_nether").is_some() {
+        world.heights = NETHER;
+    }
+    world.peaceful = parts.next() == Some("peaceful");
+    world.brightness = parts.next().map_or(0, |value| value.parse().unwrap());
+    // The probe's flat generator supplies the depth of built underground structures.
+    world.flat_depth = matches!(
+        STRUCTURES[structure].kind,
+        Kind::Stronghold | Kind::Mineshaft { .. }
+    );
+    let level_randoms = LevelRandoms::new(seed);
+    let mut start: Option<Start> = None;
+    let mut wrong = Vec::new();
+    let mut last_tag = None;
+    let mut blocks: BTreeMap<[i32; 3], String> = BTreeMap::new();
+    let mut block_entities = BTreeMap::new();
+    let mut entities = Vec::new();
+    let mut ticks = BTreeSet::new();
+    for line in lines {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let pos =
+            |at: usize| -> [i32; 3] { std::array::from_fn(|i| fields[at + i].parse().unwrap()) };
+        match fields[0] {
+            "nbt" if start.is_none() && fields.len() == 2 => {
+                let tag = unhex(fields[1]);
+                let vanilla = Start::from_nbt(&tag).expect("a start this crate builds");
+                if matches!(
+                    kind,
+                    Kind::Jigsaw(_)
+                        | Kind::Stronghold
+                        | Kind::Fortress
+                        | Kind::Mineshaft { .. }
+                        | Kind::Monument
+                        | Kind::Mansion
+                        | Kind::NetherFossil { .. }
+                ) {
+                    let mut random = CarverRandom::default();
+                    random.chunk_seed(seed, vanilla.chunk.0, vanilla.chunk.1);
+                    let ours =
+                        pieces::begin(&kind, &world, &mut random, vanilla.chunk, seed, |_| true)
+                            .expect("a start on the probe's flat generator");
+                    if ours.pieces != vanilla.pieces {
+                        let first = ours
+                            .pieces
+                            .iter()
+                            .zip(&vanilla.pieces)
+                            .position(|(a, b)| a != b);
+                        wrong.push(format!(
+                            "start has {} pieces, vanilla has {}, first differing piece: {first:?}",
+                            ours.pieces.len(),
+                            vanilla.pieces.len()
+                        ));
+                    }
+                }
+                start = Some(vanilla);
+            }
+            "chunk" => {
+                let chunk: (i32, i32) = (fields[1].parse().unwrap(), fields[2].parse().unwrap());
+                let mut random = FeatureRandom::default();
+                let decoration = random.decoration_seed(seed, chunk.0 * 16, chunk.1 * 16);
+                random.feature_seed(decoration, index, step);
+                world.random = level_randoms.of_chunk(chunk);
+                start.as_mut().expect("a start before its chunks").place(
+                    &mut world,
+                    &mut random,
+                    &Bounds::of_chunk(chunk),
+                );
+            }
+            "nbt" if fields[1] == "after" => last_tag = Some(unhex(fields[2])),
+            // A rider is saved by what it rides, and alone comes out empty.
+            "final" if fields[1] == "entity" => {
+                let entity = unhex(fields[2]);
+                if !entity.is_empty() {
+                    entities.push(entity_summary(&entity, kind));
+                }
+            }
+            "final" if fields[1] == "tick" => {
+                ticks.insert(fields[2..].join(" "));
+            }
+            "final" => {
+                blocks.insert(pos(1), fields[4].to_owned());
+            }
+            "block" if fields[1] == "entity" => {
+                block_entities.insert(pos(2), block_entity_summary(&unhex(fields[5])));
+            }
+            _ => {}
+        }
+    }
+
+    let ours: BTreeMap<[i32; 3], String> = world
+        .changed
+        .iter()
+        // The probe reads ordinary air from a section with no non-air blocks,
+        // even if a piece has written cave air into it.
+        .filter(|&(&pos, &state)| {
+            world.non_air[&pos.map(|axis| axis >> 4)] != 0 && state != world.layer(pos)
+        })
+        .map(|(&pos, &state)| (pos, describe(state)))
+        .collect();
+    for (pos, theirs) in &blocks {
+        match ours.get(pos) {
+            Some(ours) if ours == theirs => {}
+            ours => wrong.push(format!("{pos:?}: ours {ours:?}, theirs {theirs}")),
+        }
+    }
+    for (pos, ours) in &ours {
+        if !blocks.contains_key(pos) {
+            wrong.push(format!("{pos:?}: ours {ours}, theirs untouched"));
+        }
+    }
+    let ours: BTreeMap<_, _> = world
+        .block_entities
+        .iter()
+        .map(|(&pos, nbt)| (pos, block_entity_summary(nbt)))
+        .collect();
+    if ours != block_entities {
+        wrong.push(format!(
+            "block entities: ours {ours:?}, theirs {block_entities:?}"
+        ));
+    }
+    let mut ours: Vec<String> = world
+        .entities
+        .iter()
+        .map(|entity| entity_summary(entity, kind))
+        .collect();
+    ours.sort();
+    entities.sort();
+    if ours != entities {
+        wrong.push(format!("entities: ours {ours:?}, theirs {entities:?}"));
+    }
+    for tick in world.ticks.symmetric_difference(&ticks) {
+        let side = if ticks.contains(tick) {
+            "theirs"
+        } else {
+            "ours"
+        };
+        wrong.push(format!("tick only in {side}: {tick}"));
+    }
+    let start = start.expect("a start");
+    if Some(start.nbt()) != last_tag {
+        wrong.push(format!(
+            "start: ours {:?}, theirs {last_tag:?}",
+            start.nbt()
+        ));
+    }
+    let total = wrong.len();
+    // `SLABMC_STRUCTURE_WRONG` lists more than the first dozen.
+    let listed = std::env::var("SLABMC_STRUCTURE_WRONG").ok();
+    wrong.truncate(listed.and_then(|count| count.parse().ok()).unwrap_or(12));
+    wrong
+        .into_iter()
+        .map(|line| format!("{name} ({total} wrong): {line}"))
+        .collect()
+}
+
+#[test]
+fn places_match_vanilla() {
+    let Some(dir) = std::env::var_os("SLABMC_STRUCTURE_PROBE") else {
+        eprintln!("SLABMC_STRUCTURE_PROBE unset: structure placement not checked");
+        return;
+    };
+    let only = std::env::var("SLABMC_STRUCTURE_ONLY").ok();
+    let mut files: Vec<_> = std::fs::read_dir(std::path::Path::new(&dir).join("place"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.sort();
+    let mut wrong = Vec::new();
+    let mut replayed = 0;
+    for path in files {
+        let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        if only.as_deref().is_some_and(|only| !name.contains(only)) {
+            continue;
+        }
+        wrong.extend(replay(&name, &std::fs::read_to_string(&path).unwrap()));
+        replayed += 1;
+    }
+    eprintln!("{replayed} placements replayed");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(replayed > 0, "no placement dumps");
+}
+
+#[test]
+fn spawned_mobs_match_vanilla() {
+    let Some(dir) = std::env::var_os("SLABMC_STRUCTURE_PROBE") else {
+        eprintln!("SLABMC_STRUCTURE_PROBE unset: spawned mobs not checked");
+        return;
+    };
+    let Ok(files) = std::fs::read_dir(std::path::Path::new(&dir).join("spawn")) else {
+        eprintln!("no spawn dumps: spawned mobs not checked");
+        return;
+    };
+    let mut wrong = Vec::new();
+    let mut spawned = 0;
+    for file in files {
+        let path = file.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        // mob <id> <biome>, then for each turn: spawn <number>, the draws
+        // and `spawned <nbt as hex> <nbt as text>`.
+        let mut lines = text.lines().skip_while(|line| !line.starts_with("mob "));
+        let header: Vec<&str> = lines.next().expect("a mob line").split(' ').collect();
+        assert_eq!(header[1], "minecraft:drowned");
+        let mut world = Layered::new("bedrock,stone*90,gravel*3,water*33", header[2], 0);
+        let mut turn = 0;
+        for line in lines {
+            let fields: Vec<&str> = line.split(' ').collect();
+            match fields[0] {
+                "spawn" => turn = fields[1].parse().unwrap(),
+                "spawned" => {
+                    world.random = Xoroshiro::from_seed(turn);
+                    let ours = spawn::drowned(&mut world, [48, 31, 80]).expect("not peaceful");
+                    let [ours, theirs] = [&ours, &unhex(fields[1])].map(|mob| {
+                        let chicken = mob.str("id") == Some("minecraft:chicken");
+                        // The whole of a chicken's rider is there by now.
+                        let riders: Vec<String> = mob
+                            .compound_list("Passengers")
+                            .into_iter()
+                            .flatten()
+                            .filter(|_| chicken)
+                            .map(|rider| mob_summary(rider, false))
+                            .collect();
+                        format!("{} {riders:?}", mob_summary(mob, false))
+                    });
+                    spawned += 1;
+                    if ours != theirs && wrong.len() < 12 {
+                        wrong.push(format!(
+                            "{} turn {turn}: ours {ours}, theirs {theirs}",
+                            path.display()
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    eprintln!("{spawned} mobs spawned");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

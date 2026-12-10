@@ -6,9 +6,9 @@ use std::{
     path::Path,
 };
 
-use patinamc_anvil::{ChunkData, Compression, EntityChunk, RegionStorage, chunk::Kind};
-use patinamc_nbt::{Compound, Tag};
 use serde::Serialize;
+use slabmc_anvil::{ChunkData, Compression, EntityChunk, RegionStorage, chunk::Kind};
+use slabmc_nbt::{Compound, Tag};
 
 use super::{
     Square,

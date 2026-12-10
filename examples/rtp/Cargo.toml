@@ -1,6 +1,6 @@
 [package]
-name = "patinamc-rtp"
-description = "PatinaMC's random teleport example plugin."
+name = "slabmc-rtp"
+description = "SlabMC's random teleport example plugin."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ name = "rtp"
 crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-patinamc-plugin.workspace = true
+slabmc-plugin.workspace = true
 
 [lints]
 workspace = true

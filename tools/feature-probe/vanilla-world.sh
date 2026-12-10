@@ -11,9 +11,9 @@ dir="$(realpath -m "$1")"
 seed="$2"
 x1="$3" z1="$4" x2="$5" z2="$6"
 pack="${7:-}"
-port="${PATINAMC_PROBE_PORT:-25791}"
-if [ -n "${PATINAMC_DATA_DIR:-}" ]; then
-    jar="$(dirname "$(realpath "$PATINAMC_DATA_DIR")")/server-26.3.jar"
+port="${SLABMC_PROBE_PORT:-25791}"
+if [ -n "${SLABMC_DATA_DIR:-}" ]; then
+    jar="$(dirname "$(realpath "$SLABMC_DATA_DIR")")/server-26.3.jar"
 else
     jar="$repo/data/server-26.3.jar"
 fi

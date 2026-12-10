@@ -18,13 +18,13 @@ use uuid::Uuid;
 
 use crate::{MC_VERSION, Result, workspace_root};
 
-const PATINAMC_ADDRESS: &str = "127.0.0.1:25731";
+const SLABMC_ADDRESS: &str = "127.0.0.1:25731";
 const VANILLA_ADDRESS: &str = "127.0.0.1:25732";
 const HEAP_STEP_MIB: u32 = 32;
 const QUIET: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(90);
-/// How long PatinaMC gets after the workload settles before its settled
+/// How long SlabMC gets after the workload settles before its settled
 /// reading. Idle worldgen workers drop their scratch and trim one after
 /// another, 10 seconds apart, and there are at most four.
 const SETTLE: Duration = Duration::from_secs(45);
@@ -33,7 +33,7 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut runs = 3;
     let mut scenarios = vec![0, 1, 5];
-    let mut patinamc_only = false;
+    let mut slabmc_only = false;
     let mut structures = false;
     let mut level = Level::Flat;
     let mut seed = 1;
@@ -58,7 +58,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                 scenarios.sort_unstable();
                 scenarios.dedup();
             }
-            "--patinamc-only" => patinamc_only = true,
+            "--slabmc-only" => slabmc_only = true,
             "--structures" => structures = true,
             "--level" => {
                 level = match args.next().as_deref() {
@@ -70,7 +70,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             "--seed" => seed = args.next().ok_or("--seed needs a number")?.parse()?,
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--patinamc-only [--structures]] [--level flat|normal] [--seed N]"
+                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--slabmc-only [--structures]] [--level flat|normal] [--seed N]"
                 );
                 return Ok(());
             }
@@ -78,34 +78,34 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
     }
 
-    if structures && !patinamc_only {
-        return Err("--structures needs --patinamc-only".into());
+    if structures && !slabmc_only {
+        return Err("--structures needs --slabmc-only".into());
     }
 
     ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))?;
     let root = workspace_root();
-    let jar = if patinamc_only {
+    let jar = if slabmc_only {
         None
     } else {
-        let path = env::var_os("PATINAMC_SERVER_JAR")
+        let path = env::var_os("SLABMC_SERVER_JAR")
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
         Some(path.canonicalize().map_err(|error| {
             format!(
-                "{}: {error}. Run cargo xtask datagen or set PATINAMC_SERVER_JAR",
+                "{}: {error}. Run cargo xtask datagen or set SLABMC_SERVER_JAR",
                 path.display()
             )
         })?)
     };
 
     let target = root.join("target");
-    build(&root, &target, &["-p", "patinamc-server"])?;
+    build(&root, &target, &["-p", "slabmc-server"])?;
     let bot_target = target.join("azbot-ram");
     if scenarios.iter().any(|&count| count != 0) {
         build(&root.join("tools/azbot"), &bot_target, &[])?;
     }
     let bench = Benchmark {
-        patinamc: target.join("release/patinamc"),
+        slabmc: target.join("release/slabmc"),
         bot: bot_target.join("release/azbot"),
         runs,
         level,
@@ -150,12 +150,12 @@ fn build(dir: &Path, target: &Path, args: &[&str]) -> Result<()> {
 }
 
 struct Benchmark {
-    patinamc: PathBuf,
+    slabmc: PathBuf,
     bot: PathBuf,
     runs: usize,
     level: Level,
     seed: i64,
-    /// Whether PatinaMC generates structures.
+    /// Whether SlabMC generates structures.
     structures: bool,
 }
 
@@ -169,7 +169,7 @@ enum Level {
 
 #[derive(Clone, Copy)]
 enum Server<'a> {
-    PatinaMC,
+    SlabMC,
     Vanilla {
         jar: &'a Path,
         heap_mib: Option<u32>,
@@ -179,14 +179,14 @@ enum Server<'a> {
 impl Server<'_> {
     fn address(self) -> &'static str {
         match self {
-            Self::PatinaMC => PATINAMC_ADDRESS,
+            Self::SlabMC => SLABMC_ADDRESS,
             Self::Vanilla { .. } => VANILLA_ADDRESS,
         }
     }
 
     fn label(self) -> String {
         match self {
-            Self::PatinaMC => "PatinaMC".into(),
+            Self::SlabMC => "SlabMC".into(),
             Self::Vanilla { heap_mib: None, .. } => "Vanilla defaults".into(),
             Self::Vanilla {
                 heap_mib: Some(heap),
@@ -199,7 +199,7 @@ impl Server<'_> {
 #[derive(Clone, Copy)]
 struct Reading {
     rss_kib: u64,
-    /// RSS once idle worldgen memory has been returned. PatinaMC only.
+    /// RSS once idle worldgen memory has been returned. SlabMC only.
     settled_kib: Option<u64>,
     peak_kib: u64,
     chunks: Option<u64>,
@@ -237,31 +237,31 @@ impl Benchmark {
             SETTLE.as_secs(),
         );
         println!(
-            "| Bots | Server | RSS (MiB) | Settled RSS (MiB) | Peak RSS (MiB) | Loaded chunks | Extra RSS per chunk (KiB) | Settled per chunk (KiB) | RSS / PatinaMC |"
+            "| Bots | Server | RSS (MiB) | Settled RSS (MiB) | Peak RSS (MiB) | Loaded chunks | Extra RSS per chunk (KiB) | Settled per chunk (KiB) | RSS / SlabMC |"
         );
         println!("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 
         let mut idle = None;
         for &bots in scenarios {
-            let patinamc = self.measure(Server::PatinaMC, bots)?;
+            let slabmc = self.measure(Server::SlabMC, bots)?;
             if bots == 0 {
-                idle = Some(patinamc);
+                idle = Some(slabmc);
             }
-            print_row(bots, Server::PatinaMC, &patinamc, patinamc.rss_kib, idle);
+            print_row(bots, Server::SlabMC, &slabmc, slabmc.rss_kib, idle);
             if let Some(jar) = jar {
                 let defaults = Server::Vanilla {
                     jar,
                     heap_mib: None,
                 };
                 let reading = self.measure(defaults, bots)?;
-                print_row(bots, defaults, &reading, patinamc.rss_kib, None);
+                print_row(bots, defaults, &reading, slabmc.rss_kib, None);
 
                 let (heap, reading) = self.smallest_heap(jar, bots)?;
                 let server = Server::Vanilla {
                     jar,
                     heap_mib: Some(heap),
                 };
-                print_row(bots, server, &reading, patinamc.rss_kib, None);
+                print_row(bots, server, &reading, slabmc.rss_kib, None);
             }
         }
         Ok(())
@@ -350,24 +350,24 @@ impl Benchmark {
         let mut command = Command::new("nice");
         command.args(["-n", "15"]);
         let ready = match server {
-            Server::PatinaMC => {
+            Server::SlabMC => {
                 command
-                    .arg(&self.patinamc)
-                    .env("PATINAMC_BIND", PATINAMC_ADDRESS)
-                    .env("PATINAMC_ONLINE_MODE", "false")
-                    .env("PATINAMC_VIEW_DISTANCE", "10")
-                    .env("PATINAMC_WORLD", "world")
+                    .arg(&self.slabmc)
+                    .env("SLABMC_BIND", SLABMC_ADDRESS)
+                    .env("SLABMC_ONLINE_MODE", "false")
+                    .env("SLABMC_VIEW_DISTANCE", "10")
+                    .env("SLABMC_WORLD", "world")
                     .env(
-                        "PATINAMC_LEVEL_TYPE",
+                        "SLABMC_LEVEL_TYPE",
                         match self.level {
                             Level::Flat => "flat",
                             Level::Normal => "normal",
                         },
                     )
-                    .env("PATINAMC_SEED", self.seed.to_string())
-                    // Vanilla runs without structures, so PatinaMC does too
+                    .env("SLABMC_SEED", self.seed.to_string())
+                    // Vanilla runs without structures, so SlabMC does too
                     // unless it is measured on its own.
-                    .env("PATINAMC_GENERATE_STRUCTURES", self.structures.to_string())
+                    .env("SLABMC_GENERATE_STRUCTURES", self.structures.to_string())
                     .env("RUST_LOG", "info")
                     .env("NO_COLOR", "1");
                 "listening on 127.0.0.1:25731"
@@ -467,13 +467,13 @@ impl Benchmark {
 
             if last_activity.elapsed() >= QUIET {
                 if chunks.is_none() && log.matches("status players=").count() > stale_statuses {
-                    chunks = patinamc_chunks(&log, count);
+                    chunks = slabmc_chunks(&log, count);
                 }
                 if reading.is_none() {
                     reading = Some((Instant::now(), Reading::read(process.0.id())?));
                 }
                 let (sampled_at, mut sample) = reading.expect("sampled above");
-                if !matches!(server, Server::PatinaMC) {
+                if !matches!(server, Server::SlabMC) {
                     return Ok(Ok(sample));
                 }
                 if chunks.is_some() && sampled_at.elapsed() >= SETTLE {
@@ -483,7 +483,7 @@ impl Benchmark {
                 }
                 if chunks.is_none() && sampled_at.elapsed() >= STATUS_TIMEOUT {
                     return Ok(Err(log_tail(
-                        "PatinaMC stopped reporting its chunk count",
+                        "SlabMC stopped reporting its chunk count",
                         &log,
                     )));
                 }
@@ -518,7 +518,7 @@ fn check_interrupt() -> Result<()> {
     Ok(())
 }
 
-fn patinamc_chunks(log: &str, bots: usize) -> Option<u64> {
+fn slabmc_chunks(log: &str, bots: usize) -> Option<u64> {
     let status = log
         .lines()
         .rev()
@@ -587,7 +587,7 @@ fn print_row(
     bots: usize,
     server: Server<'_>,
     reading: &Reading,
-    patinamc_rss: u64,
+    slabmc_rss: u64,
     idle: Option<Reading>,
 ) {
     let mib = |kib: Option<u64>| {
@@ -618,7 +618,7 @@ fn print_row(
             .map_or_else(|| "n/a".into(), |chunks| chunks.to_string()),
         per_chunk(Some(reading.rss_kib), idle.map(|idle| idle.rss_kib)),
         per_chunk(reading.settled_kib, idle.and_then(|idle| idle.settled_kib)),
-        reading.rss_kib as f64 / patinamc_rss as f64
+        reading.rss_kib as f64 / slabmc_rss as f64
     );
 }
 
@@ -649,7 +649,7 @@ struct TrialDir(PathBuf);
 
 impl TrialDir {
     fn new() -> Result<Self> {
-        let path = Path::new("/tmp").join(format!("patinamc-ram-{}", Uuid::new_v4()));
+        let path = Path::new("/tmp").join(format!("slabmc-ram-{}", Uuid::new_v4()));
         match fs::create_dir(&path) {
             Ok(()) => Ok(Self(path)),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => Self::new(),

@@ -1226,135 +1226,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "patinamc-anvil"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "lz4_flex",
- "patinamc-nbt",
- "thiserror",
- "tracing",
- "xxhash-rust",
-]
-
-[[package]]
-name = "patinamc-data"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "patinamc-features"
-version = "0.1.0"
-dependencies = [
- "patinamc-data",
- "patinamc-nbt",
- "patinamc-terrain",
- "serde_json",
-]
-
-[[package]]
-name = "patinamc-light"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "patinamc-data",
- "patinamc-protocol",
-]
-
-[[package]]
-name = "patinamc-nbt"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "flate2",
- "thiserror",
-]
-
-[[package]]
-name = "patinamc-plugin"
-version = "0.1.0"
-
-[[package]]
-name = "patinamc-protocol"
-version = "0.1.0"
-dependencies = [
- "aes",
- "bytes",
- "cfb8",
- "flate2",
- "patinamc-data",
- "patinamc-nbt",
- "thiserror",
- "uuid",
-]
-
-[[package]]
-name = "patinamc-rtp"
-version = "0.1.0"
-dependencies = [
- "patinamc-plugin",
-]
-
-[[package]]
-name = "patinamc-server"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "flate2",
- "getrandom 0.4.3",
- "md-5",
- "patinamc-anvil",
- "patinamc-data",
- "patinamc-features",
- "patinamc-light",
- "patinamc-nbt",
- "patinamc-plugin",
- "patinamc-protocol",
- "patinamc-structures",
- "patinamc-terrain",
- "regex-syntax",
- "rsa",
- "rustix",
- "rustls",
- "serde",
- "serde_json",
- "sha1",
- "sha2 0.11.3",
- "smallvec",
- "target-lexicon",
- "thiserror",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "ureq",
- "uuid",
- "wasmtime",
- "wat",
-]
-
-[[package]]
-name = "patinamc-structures"
-version = "0.1.0"
-dependencies = [
- "patinamc-data",
- "patinamc-features",
- "patinamc-nbt",
- "patinamc-terrain",
- "serde_json",
-]
-
-[[package]]
-name = "patinamc-terrain"
-version = "0.1.0"
-dependencies = [
- "patinamc-data",
- "serde_json",
-]
-
-[[package]]
 name = "pem-rfc7468"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1777,6 +1648,135 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "slabmc-anvil"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "lz4_flex",
+ "slabmc-nbt",
+ "thiserror",
+ "tracing",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "slabmc-data"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "slabmc-features"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "slabmc-data",
+ "slabmc-nbt",
+ "slabmc-terrain",
+]
+
+[[package]]
+name = "slabmc-light"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "slabmc-data",
+ "slabmc-protocol",
+]
+
+[[package]]
+name = "slabmc-nbt"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "thiserror",
+]
+
+[[package]]
+name = "slabmc-plugin"
+version = "0.1.0"
+
+[[package]]
+name = "slabmc-protocol"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "bytes",
+ "cfb8",
+ "flate2",
+ "slabmc-data",
+ "slabmc-nbt",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "slabmc-rtp"
+version = "0.1.0"
+dependencies = [
+ "slabmc-plugin",
+]
+
+[[package]]
+name = "slabmc-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "md-5",
+ "regex-syntax",
+ "rsa",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.3",
+ "slabmc-anvil",
+ "slabmc-data",
+ "slabmc-features",
+ "slabmc-light",
+ "slabmc-nbt",
+ "slabmc-plugin",
+ "slabmc-protocol",
+ "slabmc-structures",
+ "slabmc-terrain",
+ "smallvec",
+ "target-lexicon",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "uuid",
+ "wasmtime",
+ "wat",
+]
+
+[[package]]
+name = "slabmc-structures"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "slabmc-data",
+ "slabmc-features",
+ "slabmc-nbt",
+ "slabmc-terrain",
+]
+
+[[package]]
+name = "slabmc-terrain"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "slabmc-data",
+]
 
 [[package]]
 name = "smallvec"
@@ -2550,12 +2550,12 @@ version = "0.1.0"
 dependencies = [
  "ctrlc",
  "md-5",
- "patinamc-anvil",
- "patinamc-nbt",
  "png",
  "serde",
  "serde_json",
  "sha1_smol",
+ "slabmc-anvil",
+ "slabmc-nbt",
  "ureq",
  "uuid",
  "zip",

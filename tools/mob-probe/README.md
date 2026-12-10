@@ -27,21 +27,21 @@ legacy stream from the stream used for features.
 Set `MOB_PROBE_TERRAIN=1` with `normal` to save the vanilla protochunks
 alongside the dump. Replaying that dump uses vanilla terrain, which lets
 the comparison isolate population from differences in generated blocks.
-Without snapshots the test asks PatinaMC to generate the requested chunks.
+Without snapshots the test asks SlabMC to generate the requested chunks.
 
 Each entity row includes its exact position, rotation, variants, age and
-wool colour, followed by its complete SNBT. Set `PATINAMC_MOB_TRACE` to one
+wool colour, followed by its complete SNBT. Set `SLABMC_MOB_TRACE` to one
 or more normal or legacy flat dumps separated by colons to replay them in Rust.
 The test compares type, position, rotation and biome appearance. The other
 fields are available in the dump for repeat runs and distribution checks.
 
 In the seed 42 snapshot comparison over chunks `-5,-5` through `5,5`,
-PatinaMC matched all 13 vanilla animals and placed eight extra animals in
+SlabMC matched all 13 vanilla animals and placed eight extra animals in
 three dark forest chunks. The same three differences reproduced on
 `8426e06` before natural spawning. All four striped flat fixtures matched.
 
 ```sh
-PATINAMC_MOB_TRACE=/tmp/example/mobs.txt cargo test --release -p patinamc-server population_matches_vanilla_probe -- --nocapture
+SLABMC_MOB_TRACE=/tmp/example/mobs.txt cargo test --release -p slabmc-server population_matches_vanilla_probe -- --nocapture
 ```
 
 ## Observations
@@ -105,7 +105,7 @@ same `MOB_PROBE_BIOME` for the snow sample.
 tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-night
 tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-day
 MOB_PROBE_BIOME=minecraft:snowy_plains tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-night
-cargo test -p patinamc-server natural_distribution_sample -- --ignored --nocapture
+cargo test -p slabmc-server natural_distribution_sample -- --ignored --nocapture
 ```
 
 ### Observations from 26.3
@@ -120,7 +120,7 @@ cargo test -p patinamc-server natural_distribution_sample -- --ignored --nocaptu
   had 193 eligible chunks at simulation distance 10, with their centres
   strictly inside the 128-block horizontal radius. A lone spectator
   still yielded 289 in vanilla's cap counter but produced no eligible
-  chunks. PatinaMC also includes chunk-loading spectators in the global
+  chunks. SlabMC also includes chunk-loading spectators in the global
   cap area. They supply neither local cap slots nor spawn attempts.
 - The per-category limits at 289 chunks were 70 monsters, 10 creatures,
   15 ambient, 5 axolotls, 5 underground water creatures, 5 water creatures
@@ -167,7 +167,7 @@ cargo test -p patinamc-server natural_distribution_sample -- --ignored --nocaptu
   used the witch list inside its piece. Both returned to the biome list
   three blocks out in the test fixture. An outpost used its pillager list
   in the piece and at the same outside point, inside the padded bounds.
-  PatinaMC reads these boxes from loaded structure starts and uses the
+  SlabMC reads these boxes from loaded structure starts and uses the
   biome list when a referenced start is unavailable.
 
 ### Flat-world samples
@@ -178,7 +178,7 @@ midnight. The values after `±` give the margin of error for an approximate
 95% confidence interval around each mean.
 The distances are medians in blocks.
 
-| Fixture | Vanilla spawns per pass | PatinaMC spawns per pass | Vanilla distance | PatinaMC distance |
+| Fixture | Vanilla spawns per pass | SlabMC spawns per pass | Vanilla distance | SlabMC distance |
 | --- | ---: | ---: | ---: | ---: |
 | Plains, noon | 10.64 ± 0.45 | 11.99 ± 0.03 | 88.67 | 92.73 |
 | Plains, midnight | 51.82 ± 1.11 | 60.71 ± 1.71 | 88.89 | 88.90 |
@@ -186,17 +186,17 @@ The distances are medians in blocks.
 
 Of supported night spawns in plains, creepers, skeletons and zombies made
 up 34.5%, 34.6% and 30.9% in vanilla and 35.2%, 33.8% and 31.1% in
-PatinaMC. Strays made up 26.9% and 26.7% of the respective snowy samples.
-All 2,974 PatinaMC skeletons and 1,959 strays in the two night samples held
+SlabMC. Strays made up 26.9% and 26.7% of the respective snowy samples.
+All 2,974 SlabMC skeletons and 1,959 strays in the two night samples held
 bows. On both servers, sampled monster spawns were within 24.01 to 127.99
 blocks. The vanilla trace is taken after the first entity tick, which can
 move a jockey's passengers vertically.
 
 Spiders take a full share of the plains night list. In a later 120 pass
-midnight sample, vanilla placed 70.6 mobs per pass and PatinaMC 69.5 once
+midnight sample, vanilla placed 70.6 mobs per pass and SlabMC 69.5 once
 spiders spawned too. Spiders, creepers, skeletons and zombies made up 25.8%,
 25.6%, 25.1% and 23.5% of those four in vanilla, and 24.9%, 26.6%, 25.6% and
-22.9% in PatinaMC. Vanilla placed 150 endermen in those passes; a PatinaMC
+22.9% in SlabMC. Vanilla placed 150 endermen in those passes; a SlabMC
 sample with endermen placed 144, among 69.6 mobs a pass.
 
 ### Spawn rules
@@ -207,7 +207,7 @@ and dungeon spawner mobs. Add `nether` after `rules` to ask the same
 questions in the Nether. A line
 is a spawn reason (natural or spawner), the mob, the difficulty, the block
 below, the block light, and how many of 400 draws passed. Sky light is zero
-there. PatinaMC's spawner and Nether passes follow it:
+there. SlabMC's spawner and Nether passes follow it:
 
 - Spiders, cave spiders and endermen get exactly the zombie's answers, in
   both dimensions and for both spawn reasons.
@@ -229,7 +229,7 @@ piglin packs share one baby roll. It records the equipment they spawn with.
 
 ### Unsupported overworld entries
 
-PatinaMC keeps the biome weights, draws the group count and consumes the
+SlabMC keeps the biome weights, draws the group count and consumes the
 walk draws for unregistered entries in the categories it attempts. It
 skips their placement and initialisation draws. Saved dormant mobs can
 occupy cap slots. When missing species leave slots open, supported species
@@ -257,7 +257,7 @@ any damage on that tick. The probe disables natural healing.
 ```sh
 probe="$(mktemp -d)"
 tools/mob-probe/run.sh "$probe" suffocation
-PATINAMC_SUFFOCATION_TRACE="$probe/mobs.txt" cargo test -p patinamc-server suffocation_matches_vanilla_trace
+SLABMC_SUFFOCATION_TRACE="$probe/mobs.txt" cargo test -p slabmc-server suffocation_matches_vanilla_trace
 ```
 
 Vanilla takes 1 HP on the first trapped tick and every 10 ticks thereafter.
@@ -269,7 +269,7 @@ the first hit and then crawls under the block.
 Run `tools/mob-probe/run.sh /tmp/nether-mob-probe nether-mobs`. The probe hits a
 zombified piglin near four others and records which ones acquire the attacker
 as their target and how much anger time remains. It also checks Overworld conversion on ticks 300 and 301,
-and exports five entities as `nether-mobs.nbt`. Set `PATINAMC_NETHER_MOB_PROBE`
+and exports five entities as `nether-mobs.nbt`. Set `SLABMC_NETHER_MOB_PROBE`
 to that directory when running `nether_mob_nbt_matches_vanilla_probe`.
 
 
@@ -284,7 +284,7 @@ Peaceful.
 `tools/mob-probe/run.sh <directory> ghast` records a player's return of
 a ghast's fireball. The shot reversed at 1 block per tick, hit in five ticks
 at x=10.35 and reduced the ghast from 10 health to zero.
-Set `PATINAMC_GHAST_PROBE` to the same directory when
+Set `SLABMC_GHAST_PROBE` to the same directory when
 running `ghast_nbt_matches_vanilla_probe` to compare the saved ghast and
 large fireball.
 
@@ -298,5 +298,5 @@ point must contain lava, including flowing lava. Going up from the block over
 it, past any lava however tall, the next block must be air (cave and void
 air too); the top of the world counts as air. The standing surface is half
 a block above the base of the exposed lava. Dry speed is 0.11550 against
-0.17500 on lava. Set `PATINAMC_STRIDER_PROBE` to the probe directory for
+0.17500 on lava. Set `SLABMC_STRIDER_PROBE` to the probe directory for
 `strider_nbt_matches_vanilla_probe`, covering a saddled adult and a baby.

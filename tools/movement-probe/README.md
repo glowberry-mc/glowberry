@@ -14,16 +14,16 @@ Run `cargo xtask datagen` first, then use a fresh directory under `/tmp`.
 ```sh
 work="$(mktemp -d)"
 tools/movement-probe/run.sh "$work"
-cargo test -p patinamc-server mob_movement_trace -- --ignored --nocapture > "$work/patinamc.txt"
+cargo test -p slabmc-server mob_movement_trace -- --ignored --nocapture > "$work/slabmc.txt"
 ```
 
-`vanilla.txt` and `patinamc.txt` record the position and velocity after each
+`vanilla.txt` and `slabmc.txt` record the position and velocity after each
 movement tick. Hit rows record the attacker's pre-movement Z position, centre
 distance, nearest hitbox distance and distance to the last sent position.
 Vanilla also measures the melee boundary by moving the target along an axis,
 towards a corner, above and below the zombie.
 
-Vanilla packet rows show the decoded position supplied to the client. PatinaMC
+Vanilla packet rows show the decoded position supplied to the client. SlabMC
 packet rows show its full-precision base for relative packets. They measure
 position delivery separately from the client's rendering and interpolation.
 Compare horizontal movement relative to the first moving tick for wandering,

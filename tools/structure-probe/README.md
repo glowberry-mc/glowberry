@@ -3,12 +3,12 @@
 
 ```sh
 tools/structure-probe/run.sh <command> [arguments...] > out.txt
-PATINAMC_STRUCTURE_PROBE=/tmp/probe cargo test --release -p patinamc-structures
+SLABMC_STRUCTURE_PROBE=/tmp/probe cargo test --release -p slabmc-structures
 ```
 
 Server log prefixes go to stdout too; strip them with
 `sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //'`. The tests read these files
-from `PATINAMC_STRUCTURE_PROBE` and skip when it is unset. Keep the dumps
+from `SLABMC_STRUCTURE_PROBE` and skip when it is unset. Keep the dumps
 under `/tmp`: they never go in the repository.
 
 | Command | File | What it shows |

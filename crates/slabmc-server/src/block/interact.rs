@@ -1,0 +1,331 @@
+//! What a player's clicks do to blocks: using, placing and breaking.
+
+use slabmc_data::{Aabb, BlockId, BlockState, block, property::Direction};
+use slabmc_protocol::{
+    item::{Component, ComponentType, ComponentValue, ItemStack},
+    packets::block::{BlockHit, BlockPos, Hand, LevelEvent},
+};
+
+use super::{BlockWorld, DirectionExt, ItemPlacement, Placing, level::flags, relative};
+
+/// The player as block logic sees them.
+pub struct Actor<'a> {
+    pub entity_id: i32,
+    /// Feet position.
+    pub position: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Holding sneak, which vanilla calls secondary use.
+    pub sneaking: bool,
+    /// Sneaking while not flying, which lowers the eyes and the hitbox.
+    pub crouching: bool,
+    pub main_hand: &'a ItemStack,
+    pub off_hand: &'a ItemStack,
+    /// Creative players reach further and break blocks outright.
+    pub creative: bool,
+    /// Survival and creative players may place blocks and retune repeaters;
+    /// adventure and spectator players may not.
+    pub may_build: bool,
+}
+
+impl Actor<'_> {
+    pub fn eye_position(&self) -> [f64; 3] {
+        let eye = if self.crouching { 1.27f32 } else { 1.62f32 };
+        let [x, y, z] = self.position;
+        [x, y + f64::from(eye), z]
+    }
+
+    /// Whether the nearest point of the block at `pos` is within reach of the
+    /// player's eyes: 4.5 blocks, or 5 in creative, with the extra block of
+    /// slack vanilla's server allows.
+    pub fn can_reach(&self, pos: BlockPos) -> bool {
+        let reach = if self.creative { 5.0 } else { 4.5 } + 1.0;
+        let eye = self.eye_position();
+        let min = [pos.x, pos.y, pos.z].map(f64::from);
+        let distance_sq: f64 = (0..3)
+            .map(|i| (min[i] - eye[i]).max(eye[i] - (min[i] + 1.0)).max(0.0))
+            .map(|d| d * d)
+            .sum();
+        distance_sq < reach * reach
+    }
+}
+
+pub fn bounding_box(position: [f64; 3], height: f32) -> Aabb {
+    let half = f64::from(0.6f32) / 2.0;
+    let [x, y, z] = position;
+    Aabb {
+        min: [x - half, y, z - half],
+        max: [x + half, y + f64::from(height), z + half],
+    }
+}
+
+/// What came of a right click on a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UseResult {
+    /// Nothing happened; the client may try using the item in the air.
+    Ignored,
+    /// The click was refused.
+    Refused,
+    /// The block reacted, as doors and levers do.
+    Done,
+    /// A block was placed, so a survival player's stack shrinks.
+    Placed,
+    /// Flint and steel or a fire charge lit a fire, which costs the item.
+    Ignited,
+    /// A survival player used up one of the held items.
+    Consumed,
+}
+
+/// A player right clicks a block. `obstacles` are the hitboxes of everyone a
+/// new block mustn't overlap, the player's included.
+pub fn use_item_on(
+    level: &mut BlockWorld<'_>,
+    actor: &Actor<'_>,
+    item: &ItemStack,
+    hand: Hand,
+    hit: BlockHit,
+    obstacles: &[Aabb],
+) -> UseResult {
+    // The clicked block reacts first (doors open, chests take the click),
+    // unless the player sneaks holding something.
+    let holding = !actor.main_hand.is_empty() || !actor.off_hand.is_empty();
+    if !(actor.sneaking && holding) {
+        let state = level.block(hit.pos);
+        if (level.rules.behaviour(state).interact_item)(level, hit.pos, state, actor, hand, item)
+            || (level.rules.interact(state))(level, hit.pos, state, actor)
+        {
+            return UseResult::Done;
+        }
+    }
+    if item.is_empty() {
+        return UseResult::Ignored;
+    }
+    if !actor.may_build {
+        // Adventure players can only place on blocks an item names; no item
+        // names any yet.
+        return UseResult::Ignored;
+    }
+    let state = level.block(hit.pos);
+    if let Some(result) = (level.behaviour(state).use_item)(level, hit.pos, state, item) {
+        return result;
+    }
+    if let Some(result) = super::vanilla::ignite(level, actor, item, hit) {
+        return result;
+    }
+    place(
+        level,
+        actor,
+        item,
+        hit,
+        obstacles,
+        level.rules.item(item.item()),
+    )
+}
+
+pub fn place_on_water(
+    level: &mut BlockWorld<'_>,
+    actor: &Actor<'_>,
+    item: &ItemStack,
+    hit: BlockPos,
+    obstacles: &[Aabb],
+) -> UseResult {
+    let ItemPlacement::OnWater(block) = level.rules.item(item.item()) else {
+        return UseResult::Ignored;
+    };
+    let hit = BlockHit {
+        pos: relative(hit, Direction::Up),
+        face: Direction::Up,
+        cursor: [0.5, 0.0, 0.5],
+        inside: false,
+        world_border: false,
+    };
+    if !Placing::new(level, actor, item, hit).into_clicked {
+        return UseResult::Refused;
+    }
+    place(
+        level,
+        actor,
+        item,
+        hit,
+        obstacles,
+        ItemPlacement::Block(block),
+    )
+}
+
+/// Puts a block item's block in the world, if it fits and can stay there.
+fn place(
+    level: &mut BlockWorld<'_>,
+    actor: &Actor<'_>,
+    item: &ItemStack,
+    hit: BlockHit,
+    obstacles: &[Aabb],
+    placement: ItemPlacement,
+) -> UseResult {
+    let Some((pos, state)) = choose_state(level, actor, item, hit, placement, obstacles) else {
+        return match placement {
+            ItemPlacement::None | ItemPlacement::OnWater(_) => UseResult::Ignored,
+            _ => UseResult::Refused,
+        };
+    };
+
+    if let ItemPlacement::TwoTall(_) = placement {
+        // Make room for the upper half without disturbing the neighbours.
+        let above = relative(pos, Direction::Up);
+        let room = if level.is_water(above) {
+            block::WATER
+        } else {
+            block::AIR
+        };
+        level.set_block(above, room, flags::DEFAULT | flags::NO_RESHAPE);
+    }
+    if !level.set_block(pos, state, flags::DEFAULT) {
+        return UseResult::Refused;
+    }
+    // A neighbour may have broken the new block straight away.
+    let placed = level.block(pos);
+    if placed.block() == state.block() {
+        let placed = apply_block_state_component(level, pos, item, placed);
+        (level.rules.behaviour(placed).after_place)(level, pos, placed);
+    }
+    UseResult::Placed
+}
+
+/// Where the block goes and in what state, or `None` if it can't go anywhere.
+fn choose_state(
+    level: &BlockWorld<'_>,
+    actor: &Actor<'_>,
+    item: &ItemStack,
+    hit: BlockHit,
+    placement: ItemPlacement,
+    obstacles: &[Aabb],
+) -> Option<(BlockPos, BlockState)> {
+    let context = Placing::new(level, actor, item, hit);
+    if !context.fits() {
+        return None;
+    }
+    let pos = context.pos();
+    let stays = |state: BlockState| (level.rules.behaviour(state).supported)(level, pos, state);
+    let state = match placement {
+        ItemPlacement::None | ItemPlacement::OnWater(_) => None,
+        // SlabMC has no operators yet, so nobody may place these.
+        ItemPlacement::OperatorOnly(_) => None,
+        ItemPlacement::UprightOrWall {
+            upright,
+            wall,
+            attachment,
+        } => upright_or_wall(&context, upright, wall, attachment, stays)
+            .filter(|&state| clear_of(state, pos, obstacles)),
+        ItemPlacement::Block(block) | ItemPlacement::TwoTall(block) => {
+            (level.rules.behaviour(block.default_state()).placement)(&context, block)
+                .filter(|&state| stays(state) && clear_of(state, pos, obstacles))
+        }
+    }?;
+    Some((pos, state))
+}
+
+/// Picks the upright or the wall form by the directions the player looks
+/// along, skipping the one straight away from the upright form's support,
+/// and takes the first that can stay.
+fn upright_or_wall(
+    context: &Placing<'_, '_>,
+    upright: BlockId,
+    wall: BlockId,
+    attachment: Direction,
+    stays: impl Fn(BlockState) -> bool,
+) -> Option<BlockState> {
+    let rules = context.level.rules;
+    let on_wall = (rules.behaviour(wall.default_state()).placement)(context, wall);
+    context
+        .look_order()
+        .into_iter()
+        .filter(|&direction| direction != attachment.opposite())
+        .filter_map(|direction| match direction == attachment {
+            true => (rules.behaviour(upright.default_state()).placement)(context, upright),
+            false => on_wall,
+        })
+        .find(|&state| stays(state))
+}
+
+/// Whether the block's collision shape at `pos` stays clear of every obstacle.
+fn clear_of(state: BlockState, pos: BlockPos, obstacles: &[Aabb]) -> bool {
+    let origin = [pos.x, pos.y, pos.z].map(f64::from);
+    let overlaps = |b: &Aabb, o: &Aabb| {
+        (0..3).all(|i| b.min[i] + origin[i] < o.max[i] && b.max[i] + origin[i] > o.min[i])
+    };
+    let boxes = state.data().collision.boxes();
+    !boxes
+        .iter()
+        .any(|b| obstacles.iter().any(|o| overlaps(b, o)))
+}
+
+/// The stack's `block_state` component overrides properties of the placed
+/// block. Unknown properties and values are ignored.
+fn apply_block_state_component(
+    level: &mut BlockWorld<'_>,
+    pos: BlockPos,
+    item: &ItemStack,
+    placed: BlockState,
+) -> BlockState {
+    let kind = ComponentType::from_name("minecraft:block_state");
+    let properties = match kind.and_then(|kind| item.patch()?.get(kind)) {
+        Some(Some(Component::BlockState(properties))) => properties,
+        _ => return placed,
+    };
+    let modified = properties.iter().fold(placed, |state, property| {
+        state
+            .with_str(&property.name, &property.value)
+            .unwrap_or(state)
+    });
+    if modified != placed {
+        level.set_block(pos, modified, flags::SEND);
+    }
+    modified
+}
+
+/// Whether a creative player holding `item` breaks blocks at all. Weapons
+/// such as swords, tridents and maces turn it off in their `tool` component.
+pub fn breaks_in_creative(item: &ItemStack) -> bool {
+    if item.is_empty() {
+        return true;
+    }
+    let tool = ComponentType::from_name("minecraft:tool");
+    match tool.and_then(|tool| item.patch()?.get(tool)) {
+        // Removed from the stack: nothing stops the player.
+        Some(None) => true,
+        // `can_destroy_blocks_in_creative` is the record's fourth field.
+        Some(Some(Component::Other(ComponentValue::Record(fields)))) => {
+            !matches!(fields.get(3), Some(ComponentValue::Bool(false)))
+        }
+        _ => item.item().data().creative_breaking,
+    }
+}
+
+/// Whether a player holding `item` may break blocks at all. Only creative
+/// players are stopped, by weapons.
+pub fn can_destroy(item: &ItemStack, creative: bool) -> bool {
+    !creative || breaks_in_creative(item)
+}
+
+/// A player breaks the block at `pos`. Returns the block that was there and
+/// whether it was still there to take away (breaking one half of a door can
+/// take the other first), or `None` if the player may not break it, when
+/// the caller resends the block so the client puts it back.
+pub fn player_break(
+    level: &mut BlockWorld<'_>,
+    actor: &Actor<'_>,
+    pos: BlockPos,
+) -> Option<(BlockState, bool)> {
+    let state = level.block(pos);
+    // Command, structure and jigsaw blocks need an operator, and there are none.
+    if !can_destroy(actor.main_hand, actor.creative)
+        || !actor.creative && state.block().data().destroy_speed < 0.0
+        || level.rules.needs_operator(state)
+    {
+        return None;
+    }
+    (level.rules.behaviour(state).before_break)(level, pos, state, actor);
+    // The breaker's client shows its own effect.
+    let id = i32::from(state.id());
+    level.level_event(Some(actor.entity_id), LevelEvent::DESTROY_BLOCK, pos, id);
+    Some((state, level.clear_block(pos)))
+}

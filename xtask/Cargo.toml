@@ -8,8 +8,8 @@ publish.workspace = true
 [dependencies]
 ctrlc = "3"
 md-5 = "0.10"
-patinamc-anvil.workspace = true
-patinamc-nbt.workspace = true
+slabmc-anvil.workspace = true
+slabmc-nbt.workspace = true
 png = "0.18"
 serde.workspace = true
 serde_json.workspace = true

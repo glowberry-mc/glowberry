@@ -168,7 +168,7 @@ public final class RedstoneProbe {
                 return GameType.CREATIVE;
             }
         };
-        String inspect = System.getenv("PATINAMC_PROBE_TICK_ORDER");
+        String inspect = System.getenv("SLABMC_PROBE_TICK_ORDER");
         try (var trace = Files.newBufferedWriter(Path.of(args[2]))) {
             for (Layout layout : layouts(Path.of(args[1]))) {
                 Recorder.layout = layout;

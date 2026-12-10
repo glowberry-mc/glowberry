@@ -36,4 +36,4 @@ checks the ground, light and difficulty against vanilla in the Nether. The
 same probe's `strider` mode checks the lava columns that accept a strider.
 
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
-`PATINAMC_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.
+`SLABMC_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.

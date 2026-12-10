@@ -56,7 +56,7 @@ impl Samples {
             "# Exact-order sweep\n\n\
              Minecraft {MC_VERSION}, sweep seed `{}`, {} samples, radius {radius}. \
              Tick counts are chunks with differing queues. Light counts are positions. \
-             Substitutions list vanilla → PatinaMC.\n\n\
+             Substitutions list vanilla → SlabMC.\n\n\
              | Sample | Seed | Centre | Block states different | Top block ID substitutions | Block ticks | Fluid ticks | Sky light | Block light |\n\
              | --- | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: |",
             self.seed,

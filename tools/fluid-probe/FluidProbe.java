@@ -58,7 +58,7 @@ public final class FluidProbe {
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not become ready. Chunk ticking " + world.getChunkSource().isPositionTicking(0) + ", entities loaded " + world.areEntitiesLoaded(0));
             Thread.sleep(1);
         }
-        String inspect = System.getenv("PATINAMC_PROBE_TICK_ORDER");
+        String inspect = System.getenv("SLABMC_PROBE_TICK_ORDER");
         try (var trace = Files.newBufferedWriter(Path.of(args[1]))) {
             for (Layout layout : layouts(Path.of(args[0]))) {
                 world.getGameRules().set(GameRules.WATER_SOURCE_CONVERSION, layout.sources(), server);

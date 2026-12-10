@@ -5,22 +5,22 @@ driver starts vanilla's game-test overworld with a forced chunk, disables
 random ticks, places the blocks in `layouts.txt` and advances the world one
 game tick at a time. It samples block state IDs after each tick, including
 states that change to air, and records a line even when nothing changes.
-It opens no network socket. PatinaMC's implementation was written without
+It opens no network socket. SlabMC's implementation was written without
 reading the decompiled fluid flow code.
 
 Run both sides from the repository root with Java 25 and the server jar from
 `cargo xtask datagen`.
 
 ```sh
-work="$(mktemp -d /tmp/patinamc-fluid-probe.XXXXXX)"
+work="$(mktemp -d /tmp/slabmc-fluid-probe.XXXXXX)"
 tools/fluid-probe/run.sh "$work"
-PATINAMC_FLUID_TRACE="$work/vanilla.txt" \
-  cargo test -p patinamc-server world::fluid_test::matches_vanilla_fluid_traces
+SLABMC_FLUID_TRACE="$work/vanilla.txt" \
+  cargo test -p slabmc-server world::fluid_test::matches_vanilla_fluid_traces
 ```
 
 The Rust test uses the same edits and compares every changed state in the
-sampled chunk. Set `PATINAMC_FLUID_ACTUAL` to a scratch file to save PatinaMC's
-trace for a full diff. Set `PATINAMC_PROBE_TICK_ORDER` to a layout name when
+sampled chunk. Set `SLABMC_FLUID_ACTUAL` to a scratch file to save SlabMC's
+trace for a full diff. Set `SLABMC_PROBE_TICK_ORDER` to a layout name when
 running the Java side to inspect vanilla's queued fluid ticks for that layout.
 Keep trace output and both games' test worlds outside the repository.
 

@@ -1,0 +1,944 @@
+use std::collections::{BTreeSet, HashMap};
+
+use slabmc_data::{Aabb, BlockId, FluidId, SoundEventId};
+use slabmc_data::{
+    BlockState, block,
+    property::{LEVEL, WATERLOGGED},
+};
+use slabmc_nbt::Compound;
+use slabmc_protocol::{
+    item::ItemStack,
+    packets::block::{BlockPos, Hand, LevelEvent, Sound},
+};
+
+use super::{Behaviour, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
+use crate::{
+    block_entity::{
+        BlockEntityData,
+        furnace::{Furnace, FurnaceKind},
+    },
+    world::{
+        World,
+        chunk::{ChunkPos, HEIGHT, MIN_Y},
+        fluid,
+    },
+};
+use slabmc_data::property::Direction;
+
+use super::redstone;
+use super::vanilla::redstone::Structure;
+
+/// What a block write does besides changing the block. Values match
+/// vanilla's, which decide what reaches neighbours.
+pub mod flags {
+    /// Vanilla's direct neighbour notification flag. Shape updates have their own flag.
+    pub const NOTIFY: u32 = 1;
+    /// Send the change to clients.
+    pub const SEND: u32 = 2;
+    /// Leave the neighbours' shapes alone.
+    pub const NO_RESHAPE: u32 = 16;
+    /// A neighbour that breaks because of this drops nothing.
+    pub const NO_DROPS: u32 = 32;
+    /// A piston is moving the block, so it keeps quiet about coming and going.
+    pub const MOVED: u32 = 64;
+    /// Redstone wire keeps its shape through the shape updates this causes.
+    pub const KEEP_WIRE_SHAPE: u32 = 128;
+    /// The new block's own reaction to being written doesn't run.
+    pub const NO_ON_WRITE: u32 = 512;
+    pub const DEFAULT: u32 = NOTIFY | SEND;
+}
+
+/// How far one write may ripple through shape updates before it stops, as in vanilla.
+const RIPPLE_BUDGET: u32 = 512;
+
+/// How many neighbour and shape updates one change may set off, vanilla's
+/// default for `max-chained-neighbor-updates`.
+const MAX_CHAINED_UPDATES: u32 = 1_000_000;
+
+/// One neighbour's turn to hear about a change.
+#[derive(Clone, Copy)]
+enum Update {
+    /// The neighbours of `pos` hear that it changed, one per step, skipping
+    /// `skip`. `next` indexes [`fluid::NOTIFY_ORDER`].
+    Neighbours {
+        pos: BlockPos,
+        skip: Option<Direction>,
+        next: u8,
+        source: BlockId,
+    },
+    /// `pos` alone hears that a neighbour changed.
+    Neighbour { pos: BlockPos, source: BlockId },
+    /// `pos` hears that its neighbour towards `direction` became `neighbour`.
+    Shape {
+        pos: BlockPos,
+        direction: Direction,
+        neighbour: BlockState,
+        flags: u32,
+        limit: u32,
+    },
+}
+
+/// Vanilla's neighbour updater. A block reacting to an update finishes
+/// before the updates it caused begin, and those run before anything queued
+/// earlier: depth first, but never re-entrant. Redstone depends on exactly
+/// this order.
+#[derive(Default)]
+struct Updates {
+    stack: Vec<Update>,
+    /// Queued by the update that is running, in the order they were asked for.
+    added: Vec<Update>,
+    /// Updates since the stack was last empty. Zero means nothing is running.
+    count: u32,
+}
+
+/// Block changes waiting for the end of the tick, which is when vanilla sends
+/// them, by chunk.
+#[derive(Default)]
+pub struct Changes {
+    /// Chunks with any change, so their light gets rebuilt, and the changes
+    /// clients need to see, as section y then section-relative position.
+    pub chunks: HashMap<ChunkPos, BTreeSet<(i32, u16)>>,
+    /// Kept between changes so the queue's storage is reused.
+    updates: Updates,
+    /// A piston's working lists, kept for the same reason.
+    structure: Structure,
+    /// Which wires hold the level they should, so the many updates that
+    /// reach a wire nothing has changed for cost almost nothing.
+    wires: SettledWires,
+}
+
+/// A wire's level follows from the blocks around it. One that has just
+/// worked its level out would get the same answer until something it reads
+/// changes: any change at all, or another wire's level changing close enough
+/// to feed it. This remembers which wires are in that position.
+///
+/// It only ever skips a recalculation whose answer is already known, so the
+/// order and content of every update stays as it was.
+struct SettledWires {
+    /// Counts the changes any wire might read: every one that isn't just a
+    /// wire changing level.
+    epoch: u32,
+    /// Counts wire level changes. The last few are kept in `recent`.
+    writes: u32,
+    recent: [BlockPos; RECENT_WRITES],
+    /// The wire, and the two counts when it settled.
+    settled: [(BlockPos, u32, u32); SETTLED_WIRES],
+}
+
+const RECENT_WRITES: usize = 16;
+const SETTLED_WIRES: usize = 256;
+
+impl Default for SettledWires {
+    fn default() -> Self {
+        let nowhere = BlockPos::new(0, 0, 0);
+        Self {
+            epoch: 1,
+            writes: 0,
+            recent: [nowhere; RECENT_WRITES],
+            settled: [(nowhere, 0, 0); SETTLED_WIRES],
+        }
+    }
+}
+
+impl SettledWires {
+    fn slot(pos: BlockPos) -> usize {
+        ((pos.x * 31 + pos.y) * 31 + pos.z) as usize % SETTLED_WIRES
+    }
+
+    fn wire_changed(&mut self, pos: BlockPos) {
+        self.recent[self.writes as usize % RECENT_WRITES] = pos;
+        self.writes = self.writes.wrapping_add(1);
+    }
+
+    fn clock(&self) -> (u32, u32) {
+        (self.epoch, self.writes)
+    }
+
+    /// Settles the wire at `pos` if all that happened since `before` is
+    /// its own level changing, when `changed` says it did.
+    fn settle(&mut self, pos: BlockPos, before: (u32, u32), changed: bool) {
+        let expected = (before.0, before.1.wrapping_add(u32::from(changed)));
+        if self.clock() == expected {
+            self.settled[Self::slot(pos)] = (pos, self.epoch, self.writes);
+        }
+    }
+
+    fn is_settled(&self, pos: BlockPos) -> bool {
+        let (wire, epoch, writes) = self.settled[Self::slot(pos)];
+        let since = self.writes.wrapping_sub(writes);
+        wire == pos
+            && epoch == self.epoch
+            && since as usize <= RECENT_WRITES
+            && (0..since).all(|back| {
+                let write = self.writes.wrapping_sub(back + 1);
+                !Self::feeds(self.recent[write as usize % RECENT_WRITES], pos)
+            })
+    }
+
+    /// Whether the level of a wire at `from` goes into working out the level
+    /// of the wire at `pos`: wire reads the wires beside it and those a step
+    /// up or down from there, and nothing of its own level.
+    fn feeds(from: BlockPos, pos: BlockPos) -> bool {
+        let [dx, dy, dz] = [from.x - pos.x, from.y - pos.y, from.z - pos.z].map(i32::abs);
+        // Its own level changing is no input, but means it has to settle again.
+        from == pos || (dx + dz == 1 && dy <= 1)
+    }
+}
+
+impl Changes {
+    fn record(&mut self, pos: BlockPos, send: bool) {
+        let changed = self.chunks.entry(ChunkPos::of_block(pos)).or_default();
+        if send {
+            let relative = ((pos.x & 15) << 8 | (pos.z & 15) << 4 | (pos.y & 15)) as u16;
+            changed.insert((pos.y >> 4, relative));
+        }
+    }
+}
+
+/// The result of a block using a player's held item.
+#[derive(Debug)]
+pub enum HeldItemChange {
+    /// Edit the held stack in place in all game modes.
+    Replace(ItemStack),
+    /// Consume one held item and give back the result. Creative keeps its held stack.
+    Exchange {
+        result: ItemStack,
+        duplicate_in_creative: bool,
+    },
+}
+
+/// Something the game loop sends straight away rather than at the end of the tick.
+#[derive(Debug)]
+pub enum Effect {
+    /// A `level_event` for everyone within 64 blocks except `except`.
+    Event {
+        except: Option<i32>,
+        event: LevelEvent,
+    },
+    /// A sound for everyone in earshot except `except`.
+    Sound { except: Option<i32>, sound: Sound },
+    /// The block at `pos` wants its scheduled tick in `delay` ticks.
+    ScheduleTick {
+        pos: BlockPos,
+        block: BlockId,
+        delay: u32,
+    },
+    /// The fluid at `pos` wants a scheduled tick.
+    ScheduleFluid {
+        pos: BlockPos,
+        fluid: FluidId,
+        delay: u32,
+    },
+    /// A block broke on its own, as a torch does when its wall goes, and
+    /// drops its loot with no tool.
+    Drops { pos: BlockPos, state: BlockState },
+    /// A player right-clicked a block that opens a container screen.
+    OpenMenu { entity_id: i32, pos: BlockPos },
+    ChangeHeldItem {
+        entity_id: i32,
+        hand: Hand,
+        change: HeldItemChange,
+    },
+    FallingBlock {
+        pos: BlockPos,
+        state: BlockState,
+        damage_per_block: f32,
+        block_entity: Option<Box<Compound>>,
+    },
+    /// The TNT block that stood at `pos` was set off and becomes an entity.
+    PrimeTnt { pos: BlockPos },
+    /// A dispenser or dropper at `pos` let an item out of its `facing` side.
+    Dispense {
+        pos: BlockPos,
+        facing: Direction,
+        item: super::vanilla::redstone::Dispense,
+    },
+    /// A block took a block event, which the players near it hear about.
+    BlockEvent(crate::world::scheduled::BlockEvent),
+}
+
+/// What blocks may ask about the entities around them.
+pub trait EntityView {
+    /// How many entities' boxes meet `area`. With `living`, only players
+    /// and mobs count.
+    fn count_in(&self, area: &Aabb, living: bool) -> u32;
+}
+
+/// Somewhere blocks live: the world, or a scratch area in tests.
+pub trait Blocks {
+    /// The block at `pos`: void air outside the world or loaded chunks.
+    fn block(&self, pos: BlockPos) -> BlockState;
+    /// Light before any daylight or weather adjustment.
+    fn brightness(&self, _pos: BlockPos) -> u8 {
+        15
+    }
+    fn block_entity_data(&self, _pos: BlockPos) -> Option<Box<Compound>> {
+        None
+    }
+    /// Sets a block and returns the old one, or `None` where blocks can't be set.
+    fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState>;
+    /// The live world behind this, for scheduled ticks, block events and
+    /// block entities. A scratch area has none.
+    fn world(&self) -> Option<&World> {
+        None
+    }
+    fn world_mut(&mut self) -> Option<&mut World> {
+        None
+    }
+    /// Whether the environment evaporates water.
+    fn water_evaporates(&self) -> bool {
+        false
+    }
+    /// The lowest block y, which differs between dimensions.
+    fn min_y(&self) -> i32 {
+        MIN_Y
+    }
+    /// The highest block y, which differs between dimensions.
+    fn max_y(&self) -> i32 {
+        MIN_Y + HEIGHT - 1
+    }
+}
+
+impl Blocks for World {
+    fn world(&self) -> Option<&World> {
+        Some(self)
+    }
+
+    fn world_mut(&mut self) -> Option<&mut World> {
+        Some(self)
+    }
+
+    fn block(&self, pos: BlockPos) -> BlockState {
+        World::block(self, pos)
+    }
+
+    fn brightness(&self, pos: BlockPos) -> u8 {
+        World::brightness(self, pos)
+    }
+
+    fn block_entity_data(&self, pos: BlockPos) -> Option<Box<Compound>> {
+        self.block_entity(pos)
+            .map(|be| Box::new(be.data.save_nbt(pos, self.game_time())))
+    }
+
+    fn water_evaporates(&self) -> bool {
+        self.dimension().water_evaporates()
+    }
+
+    fn min_y(&self) -> i32 {
+        World::min_y(self)
+    }
+
+    fn max_y(&self) -> i32 {
+        World::max_y(self)
+    }
+
+    fn set_block(&mut self, pos: BlockPos, state: BlockState) -> Option<BlockState> {
+        let old = World::set_block(self, pos, state)?;
+        if old.block() != state.block()
+            && state.block().data().block_entity_type().is_some()
+            && let Some(kind) = FurnaceKind::from_id(state.block().name())
+        {
+            self.set_block_entity(pos, BlockEntityData::Furnace(Box::new(Furnace::new(kind))));
+        }
+        if old.block() != state.block() && super::vanilla::redstone::is_daylight_detector(state) {
+            self.watch_daylight_detector(pos);
+        }
+        Some(old)
+    }
+}
+
+/// The world as block logic sees it: reads, and writes that let the
+/// neighbours react and record what clients need to hear about.
+pub struct BlockWorld<'a> {
+    world: &'a mut dyn Blocks,
+    pub rules: &'a Rules,
+    changes: &'a mut Changes,
+    generating: bool,
+    source: BlockId,
+    entities: Option<&'a dyn EntityView>,
+    pub effects: Vec<Effect>,
+}
+
+impl<'a> BlockWorld<'a> {
+    pub fn new(world: &'a mut dyn Blocks, rules: &'a Rules, changes: &'a mut Changes) -> Self {
+        // Anything may have happened since the last one of these.
+        changes.wires.epoch = changes.wires.epoch.wrapping_add(1);
+        Self {
+            world,
+            rules,
+            changes,
+            generating: false,
+            source: BlockId(0),
+            entities: None,
+            effects: Vec::new(),
+        }
+    }
+
+    /// Lets blocks that react to entities, such as pressure plates, see them.
+    pub fn with_entities(mut self, entities: &'a dyn EntityView) -> Self {
+        self.entities = Some(entities);
+        self
+    }
+
+    /// Notes that something a wire might read has changed, other than
+    /// another wire's level.
+    pub(super) fn touch(&mut self) {
+        self.changes.wires.epoch = self.changes.wires.epoch.wrapping_add(1);
+    }
+
+    /// Whether the wire at `pos` holds the level it should and nothing it
+    /// reads has changed since: an update would find nothing to do.
+    pub fn wire_settled(&self, pos: BlockPos) -> bool {
+        self.changes.wires.is_settled(pos)
+    }
+
+    /// A mark to hand back to [`settle_wire`](Self::settle_wire).
+    pub fn wire_clock(&self) -> (u32, u32) {
+        self.changes.wires.clock()
+    }
+
+    /// Remembers that the wire at `pos` holds the level it should. `before`
+    /// is the mark from before it worked that out and `changed` whether it
+    /// then took a new level; had anything else happened meanwhile, this
+    /// remembers nothing.
+    pub fn settle_wire(&mut self, pos: BlockPos, before: (u32, u32), changed: bool) {
+        self.changes.wires.settle(pos, before, changed);
+    }
+
+    pub fn entities_in(&self, area: &Aabb, living: bool) -> u32 {
+        self.entities
+            .map_or(0, |entities| entities.count_in(area, living))
+    }
+
+    pub fn for_generation(
+        world: &'a mut dyn Blocks,
+        rules: &'a Rules,
+        changes: &'a mut Changes,
+    ) -> Self {
+        let mut level = Self::new(world, rules, changes);
+        level.generating = true;
+        level
+    }
+
+    pub fn behaviour(&self, state: BlockState) -> &'static Behaviour {
+        let behaviour = self.rules.behaviour(state);
+        if self.generating {
+            behaviour.generation.unwrap_or(behaviour)
+        } else {
+            behaviour
+        }
+    }
+
+    pub fn block(&self, pos: BlockPos) -> BlockState {
+        self.world.block(pos)
+    }
+
+    pub(crate) fn blocks(&self) -> &dyn Blocks {
+        &*self.world
+    }
+
+    pub(crate) fn blocks_mut(&mut self) -> &mut dyn Blocks {
+        &mut *self.world
+    }
+
+    pub fn brightness(&self, pos: BlockPos) -> u8 {
+        self.world.brightness(pos)
+    }
+
+    pub fn min_y(&self) -> i32 {
+        self.world.min_y()
+    }
+
+    pub fn max_y(&self) -> i32 {
+        self.world.max_y()
+    }
+
+    /// Whether `pos` holds still water, the only water placement fills from.
+    pub fn is_water_source(&self, pos: BlockPos) -> bool {
+        let fluid = self.block(pos).data().fluid;
+        fluid.is_source() && fluid.kind() == self.rules.vanilla.water
+    }
+
+    /// Whether `pos` holds any water, still or flowing.
+    pub fn is_water(&self, pos: BlockPos) -> bool {
+        let kind = self.block(pos).data().fluid.kind();
+        kind == self.rules.vanilla.water || kind == self.rules.vanilla.flowing_water
+    }
+
+    /// Writes a block, then lets the neighbours react. Returns whether
+    /// anything changed: not if the chunk isn't loaded or the block was
+    /// already there.
+    pub fn set_block(&mut self, pos: BlockPos, state: BlockState, flags: u32) -> bool {
+        self.write(pos, state, flags, RIPPLE_BUDGET)
+    }
+
+    /// Writes a block as [`Self::set_block`] does, with a limit on how far
+    /// the shape updates may ripple.
+    pub(crate) fn write(
+        &mut self,
+        pos: BlockPos,
+        state: BlockState,
+        flags: u32,
+        budget: u32,
+    ) -> bool {
+        let Some(old) = self.world.set_block(pos, state).filter(|&old| old != state) else {
+            return false;
+        };
+        if redstone::only_wire_level_differs(old, state) {
+            self.changes.wires.wire_changed(pos);
+        } else {
+            self.touch();
+        }
+        self.changes.record(pos, flags & flags::SEND != 0);
+        if self.quench_lava(pos, state, budget) {
+            return true;
+        }
+        if budget > 0 && !state.data().fluid.is_empty() && flags & flags::NOTIFY == 0 {
+            for direction in fluid::NOTIFY_ORDER {
+                let at = relative(pos, direction);
+                self.quench_lava(at, self.block(at), budget - 1);
+            }
+        }
+        let moved = flags & flags::MOVED != 0;
+        if old.block() != state.block() && (flags & flags::NOTIFY != 0 || moved) {
+        }
+        if flags & flags::NO_ON_WRITE == 0 {
+            (self.behaviour(state).on_write)(self, pos, state, old);
+        }
+        // A block that changed itself again has told its neighbours already.
+        if self.block(pos) != state {
+            return true;
+        }
+        if flags & flags::NOTIFY != 0 {
+            self.notify_neighbours(pos, old.block());
+            if state.block().data().has_analog_output() {
+                redstone::notify_comparators(self, pos);
+            }
+        }
+        if budget > 0 && (flags & flags::NO_RESHAPE == 0 || flags & flags::NOTIFY != 0) {
+            // Neighbours always send their changes and drop their items.
+            let flags = flags & !(flags::NOTIFY | flags::NO_DROPS);
+            let reshapes = flags & flags::NO_RESHAPE == 0;
+            if reshapes {
+                (self.behaviour(old).reshape_diagonals)(self, pos, old, flags, budget - 1);
+            }
+            for direction in NEIGHBOUR_ORDER {
+                self.queue(Update::Shape {
+                    pos: relative(pos, direction),
+                    direction: direction.opposite(),
+                    neighbour: state,
+                    flags,
+                    limit: budget - 1,
+                });
+            }
+            if reshapes {
+                (self.behaviour(state).reshape_diagonals)(self, pos, state, flags, budget - 1);
+            }
+        }
+        true
+    }
+
+    /// Tells the six neighbours of `pos` that it changed, in vanilla's
+    /// order. `source` is the block that says so: the one that was there,
+    /// or the one whose power changed.
+    pub fn notify_neighbours(&mut self, pos: BlockPos, source: BlockId) {
+        self.queue(Update::Neighbours {
+            pos,
+            skip: None,
+            next: 0,
+            source,
+        });
+    }
+
+    /// The block behind the neighbour update being handled. Rails and doors
+    /// only answer to some.
+    pub fn source(&self) -> BlockId {
+        self.source
+    }
+
+    /// Tells the neighbours of `pos` that it changed, all but the one
+    /// towards `skip`.
+    pub fn notify_neighbours_except(&mut self, pos: BlockPos, skip: Direction, source: BlockId) {
+        let first = u8::from(fluid::NOTIFY_ORDER[0] == skip);
+        self.queue(Update::Neighbours {
+            pos,
+            skip: Some(skip),
+            next: first,
+            source,
+        });
+    }
+
+    /// Tells the block at `pos` alone that a neighbour changed.
+    pub fn notify(&mut self, pos: BlockPos, source: BlockId) {
+        self.queue(Update::Neighbour { pos, source });
+    }
+
+    /// Tells `pos` that its neighbour towards `direction` is now `neighbour`,
+    /// so it can reshape.
+    pub fn notify_shape(
+        &mut self,
+        pos: BlockPos,
+        direction: Direction,
+        neighbour: BlockState,
+        flags: u32,
+        limit: u32,
+    ) {
+        self.queue(Update::Shape {
+            pos,
+            direction,
+            neighbour,
+            flags,
+            limit,
+        });
+    }
+
+    /// Lets every neighbour of `pos` reshape around `state` there, without
+    /// notifying them otherwise.
+    pub fn reshape_around(&mut self, pos: BlockPos, state: BlockState, flags: u32) {
+        for direction in NEIGHBOUR_ORDER {
+            self.notify_shape(
+                relative(pos, direction),
+                direction.opposite(),
+                state,
+                flags,
+                RIPPLE_BUDGET - 1,
+            );
+        }
+    }
+
+    /// A piston's working lists, to be handed back with
+    /// [`Self::keep_structure`] so their storage is reused.
+    pub fn take_structure(&mut self) -> Structure {
+        std::mem::take(&mut self.changes.structure)
+    }
+
+    pub fn keep_structure(&mut self, structure: Structure) {
+        self.changes.structure = structure;
+    }
+
+    /// The state `state` would take at `pos` once every neighbour had
+    /// given it a shape update, as a block placed by a structure gets.
+    pub fn shaped_by_neighbours(&self, pos: BlockPos, mut state: BlockState) -> BlockState {
+        for direction in NEIGHBOUR_ORDER {
+            let change = NeighbourChange {
+                pos,
+                state,
+                direction,
+                neighbour: self.block(relative(pos, direction)),
+            };
+            state = (self.behaviour(state).reshape)(self, change);
+        }
+        state
+    }
+
+    fn queue(&mut self, update: Update) {
+        let updates = &mut self.changes.updates;
+        let running = updates.count > 0;
+        updates.count += 1;
+        if updates.count <= MAX_CHAINED_UPDATES {
+            if running {
+                updates.added.push(update);
+            } else {
+                updates.stack.push(update);
+            }
+        }
+        if !running {
+            self.run_updates();
+        }
+    }
+
+    fn run_updates(&mut self) {
+        loop {
+            let updates = &mut self.changes.updates;
+            // The first one asked for runs first, so it goes on top.
+            while let Some(update) = updates.added.pop() {
+                updates.stack.push(update);
+            }
+            if updates.stack.is_empty() {
+                break;
+            }
+            // The update on top steps until it finishes or causes others.
+            while self.changes.updates.added.is_empty() {
+                if !self.step() {
+                    break;
+                }
+            }
+        }
+        self.changes.updates.count = 0;
+    }
+
+    /// Runs one step of the update on top of the stack, popping it once it
+    /// has no more. Returns whether it stays.
+    fn step(&mut self) -> bool {
+        let top = self.changes.updates.stack.len() - 1;
+        match self.changes.updates.stack[top] {
+            Update::Neighbours {
+                pos,
+                skip,
+                next,
+                source,
+            } => {
+                let mut following = next + 1;
+                if fluid::NOTIFY_ORDER.get(usize::from(following)).copied() == skip
+                    && skip.is_some()
+                {
+                    following += 1;
+                }
+                let more = usize::from(following) < fluid::NOTIFY_ORDER.len();
+                if more {
+                    self.changes.updates.stack[top] = Update::Neighbours {
+                        pos,
+                        skip,
+                        next: following,
+                        source,
+                    };
+                } else {
+                    self.changes.updates.stack.pop();
+                }
+                self.neighbour_changed(
+                    relative(pos, fluid::NOTIFY_ORDER[usize::from(next)]),
+                    source,
+                );
+                more
+            }
+            Update::Neighbour { pos, source } => {
+                self.changes.updates.stack.pop();
+                self.neighbour_changed(pos, source);
+                false
+            }
+            Update::Shape {
+                pos,
+                direction,
+                neighbour,
+                flags,
+                limit,
+            } => {
+                self.changes.updates.stack.pop();
+                self.reshape(pos, direction, neighbour, flags, limit);
+                false
+            }
+        }
+    }
+
+    fn neighbour_changed(&mut self, at: BlockPos, source: BlockId) {
+        self.source = source;
+        let state = self.block(at);
+        // A solidifying block notifies lava further along the seam.
+        if self.quench_lava(at, state, RIPPLE_BUDGET - 1) {
+            return;
+        }
+        (self.behaviour(state).neighbour_changed)(self, at, state);
+    }
+
+    fn quench_lava(&mut self, pos: BlockPos, state: BlockState, budget: u32) -> bool {
+        let Some(solid) = fluid::quenched(self, pos, state) else {
+            return false;
+        };
+        self.write(pos, solid, flags::DEFAULT, budget);
+        self.level_event(None, fluid::LAVA_EXTINGUISH, pos, 0);
+        true
+    }
+
+    /// Lets the block at `at` react to `neighbour` arriving towards
+    /// `direction`. A block that turns to air breaks.
+    fn reshape(
+        &mut self,
+        at: BlockPos,
+        direction: Direction,
+        neighbour: BlockState,
+        flags: u32,
+        budget: u32,
+    ) {
+        let before = self.block(at);
+        if flags & flags::KEEP_WIRE_SHAPE != 0 && before.block() == block::REDSTONE_WIRE.block() {
+            return;
+        }
+        let change = NeighbourChange {
+            pos: at,
+            state: before,
+            direction,
+            neighbour,
+        };
+        let behaviour = self.behaviour(before);
+        (behaviour.schedule_neighbour_ticks)(self, change);
+        if flags & flags::NO_RESHAPE != 0 {
+            return;
+        }
+        let after = (behaviour.reshape)(self, change);
+        if after == before {
+            return;
+        }
+        if after.data().is_air() {
+            self.break_at(at, budget);
+        } else {
+            self.write(at, after, flags, budget);
+        }
+    }
+
+    /// Breaks a block that lost its support: everyone sees it break, it
+    /// drops its loot, and any water it held stays.
+    pub fn break_unsupported(&mut self, pos: BlockPos) {
+        self.break_at(pos, RIPPLE_BUDGET);
+    }
+
+    /// Direct neighbour notifications can drop a block without a break event.
+    pub fn remove_unsupported(&mut self, pos: BlockPos) {
+        let state = self.block(pos);
+        self.effects.push(Effect::Drops { pos, state });
+        let remains = self.fluid_left_behind(state);
+        self.set_block(pos, remains, flags::SEND);
+    }
+
+    fn break_at(&mut self, pos: BlockPos, budget: u32) -> bool {
+        let state = self.block(pos);
+        if state.data().is_air() {
+            return false;
+        }
+        // Fire goes out quietly.
+        if !self.rules.is_fire(state) {
+            self.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
+        }
+        self.effects.push(Effect::Drops { pos, state });
+        let remains = self.fluid_left_behind(state);
+        self.write(pos, remains, flags::DEFAULT, budget)
+    }
+
+    /// Takes a block away, leaving whatever fluid it held.
+    pub fn clear_block(&mut self, pos: BlockPos) -> bool {
+        let remains = self.fluid_left_behind(self.block(pos));
+        self.set_block(pos, remains, flags::DEFAULT)
+    }
+
+    /// Replaces the block with its fluid and lets the game thread spawn its entity.
+    pub fn start_fall(&mut self, pos: BlockPos, state: BlockState, damage_per_block: f32) {
+        let block_entity = self.world.block_entity_data(pos);
+        if self.clear_block(pos) {
+            self.effects.push(Effect::FallingBlock {
+                pos,
+                state: state.with(WATERLOGGED, false).unwrap_or(state),
+                damage_per_block,
+                block_entity,
+            });
+        }
+    }
+
+    /// The fluid a block holds, as a block: air, or water or lava at the
+    /// matching `level`.
+    pub fn fluid_left_behind(&self, state: BlockState) -> BlockState {
+        let fluid = state.data().fluid;
+        if fluid.is_empty() {
+            return block::AIR;
+        }
+        let kind = fluid.kind();
+        let base = if kind == self.rules.vanilla.water || kind == self.rules.vanilla.flowing_water {
+            block::WATER
+        } else {
+            block::LAVA
+        };
+        // Sources are level 0. Flowing fluid counts down from 8 as it
+        // spreads, and falling fluid adds 8.
+        let level = match fluid.is_source() {
+            true => 0,
+            false => 8 - fluid.amount().min(8) + 8 * u8::from(fluid.is_falling()),
+        };
+        base.with(LEVEL, level).unwrap_or(base)
+    }
+
+    /// A block sound at the centre of `pos`, for everyone but `except`, who
+    /// plays it themselves.
+    pub fn play_sound(
+        &mut self,
+        except: Option<i32>,
+        pos: BlockPos,
+        sound: &str,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let Some(sound) = SoundEventId::from_name(sound) else {
+            return;
+        };
+        let position = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
+        self.effects.push(Effect::Sound {
+            except,
+            sound: Sound {
+                sound,
+                source: Sound::BLOCKS,
+                position,
+                volume,
+                pitch,
+                seed: 0,
+            },
+        });
+    }
+
+    /// A sound at the centre of `pos` from one of the client's sound
+    /// sources, for everyone in earshot.
+    pub fn play_sound_as(
+        &mut self,
+        pos: BlockPos,
+        sound: SoundEventId,
+        source: i32,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let position = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
+        self.effects.push(Effect::Sound {
+            except: None,
+            sound: Sound {
+                sound,
+                source,
+                position,
+                volume,
+                pitch,
+                seed: 0,
+            },
+        });
+    }
+
+    /// Asks for the block's scheduled tick after `delay` ticks.
+    pub fn schedule_tick(&mut self, pos: BlockPos, delay: u32) {
+        self.schedule_tick_at(pos, delay, 0);
+    }
+
+    /// Asks for the block's scheduled tick with one of vanilla's priorities.
+    /// The world queues it at once, so later questions about pending ticks
+    /// see it; a scratch area leaves it to its caller.
+    pub fn schedule_tick_at(&mut self, pos: BlockPos, delay: u32, priority: i8) {
+        let block = self.block(pos).block();
+        self.schedule_tick_as(pos, block, delay, priority);
+    }
+
+    /// Asks for a tick for `block` at `pos`, whatever is there just now.
+    pub fn schedule_tick_as(&mut self, pos: BlockPos, block: BlockId, delay: u32, priority: i8) {
+        self.touch();
+        match self.world.world_mut() {
+            Some(world) => world.schedule_block_tick_at(pos, block, delay, priority),
+            None => self
+                .effects
+                .push(Effect::ScheduleTick { pos, block, delay }),
+        }
+    }
+
+    pub fn schedule_fluid(&mut self, pos: BlockPos, fluid: FluidId, delay: u32) {
+        self.effects
+            .push(Effect::ScheduleFluid { pos, fluid, delay });
+    }
+
+    pub fn open_menu(&mut self, entity_id: i32, pos: BlockPos) {
+        self.effects.push(Effect::OpenMenu { entity_id, pos });
+    }
+
+    /// A `level_event` for players within 64 blocks.
+    pub fn level_event(&mut self, except: Option<i32>, event: i32, pos: BlockPos, data: i32) {
+        self.effects.push(Effect::Event {
+            except,
+            event: LevelEvent {
+                event,
+                pos,
+                data,
+                global: false,
+            },
+        });
+    }
+}

@@ -18,8 +18,8 @@ export default defineConfig({
   markdown: { processor: unified({ remarkPlugins: [remarkRepository] }) },
   integrations: [
     starlight({
-      title: 'PatinaMC',
-      description: 'Documentation for PatinaMC, a Minecraft Java Edition server written in Rust.',
+      title: 'SlabMC',
+      description: 'Documentation for SlabMC, a Minecraft Java Edition server written in Rust.',
       social: [{ icon: 'github', label: 'GitHub', href: github }],
       pagination: false,
       sidebar: [

@@ -147,7 +147,7 @@ def wordmark(canvas, text, origin, cell, level, seed, sub=3):
 
 canvas = Canvas()
 block(canvas, lambda x, y: 0.4 + (x + y) / 30 * 2.4, 7, (230, 40), 9)
-wordmark(canvas, "PatinaMC", (430, 130), 14, lambda t: 0.15 + t * 0.6, 11)
+wordmark(canvas, "SlabMC", (430, 130), 14, lambda t: 0.15 + t * 0.6, 11)
 out = Path(__file__).with_name("banner.svg")
 out.write_text(canvas.svg(1280, 360))
 print(f"wrote {out} ({out.stat().st_size} bytes)")

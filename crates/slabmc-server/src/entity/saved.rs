@@ -1,0 +1,1480 @@
+//! Vanilla 26.3's entity NBT. Unknown entity types, including their passenger
+//! trees, stay encoded between the IO thread's read and write.
+
+use std::sync::Arc;
+
+use slabmc_data::{EntityTypeId, spawns::Counts};
+use slabmc_nbt::{Compound, Limits, Tag};
+use slabmc_protocol::item::ItemStack;
+
+use super::{
+    arrow::{self, Arrow, Pickup},
+    eye::{self, Eye},
+    falling_block::{self, FallingBlock},
+    fireball::{self, Fireball},
+    item::{DroppedItem, SyncState},
+    mob::{Mob, MobRegistry, RegisteredMob},
+    orb::Orb,
+    projectile,
+    tnt::{self, PrimedTnt},
+};
+
+pub(crate) const ITEM: &str = "minecraft:item";
+pub(crate) const ORB: &str = "minecraft:experience_orb";
+
+#[derive(Clone)]
+pub struct SavedFields {
+    health: i16,
+    pub fire: i16,
+    pub no_gravity: bool,
+    extra: Option<Arc<Compound>>,
+}
+
+impl Default for SavedFields {
+    fn default() -> Self {
+        Self {
+            health: 5,
+            fire: 0,
+            no_gravity: false,
+            extra: None,
+        }
+    }
+}
+
+impl SavedFields {
+    /// Items and orbs truncate their remaining health to an integer after a hit.
+    /// Returns whether the hit killed it, or nothing if it did not take damage.
+    pub fn hurt(&mut self, amount: f32) -> Option<bool> {
+        if self
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.bool("Invulnerable"))
+            == Some(true)
+        {
+            return None;
+        }
+        self.health = (f32::from(self.health) - amount) as i16;
+        Some(self.health <= 0)
+    }
+}
+
+pub enum StoredEntity {
+    Item(DroppedItem),
+    Orb(Orb),
+    Arrow(Arrow),
+    FallingBlock(FallingBlock),
+    Tnt(PrimedTnt),
+    Fireball(Fireball),
+    Eye(Eye),
+    Mob(Mob),
+    Raw(Arc<[u8]>),
+}
+
+impl StoredEntity {
+    pub fn read_counting(
+        nbt: Compound,
+        mobs: &MobRegistry,
+        counts: &mut Counts,
+    ) -> slabmc_anvil::Result<Self> {
+        if let Some(entity) = Self::read_live(&nbt, mobs) {
+            return Ok(entity);
+        }
+        count_dormant(&nbt, counts);
+        let encoded = slabmc_nbt::to_disk_bytes("", &Tag::compound(nbt))?;
+        Ok(Self::Raw(encoded.into()))
+    }
+
+    fn read_live(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
+        // Until we simulate riding, keep these roots and their passengers intact.
+        if nbt.contains("Passengers") {
+            return None;
+        }
+        let name = nbt.str("id")?;
+        let base = Base::read(nbt)?;
+        match name {
+            ITEM => read_item(nbt, base).map(Self::Item),
+            ORB => Some(Self::Orb(read_orb(nbt, base))),
+            falling_block::NAME => read_falling_block(nbt, base).map(Self::FallingBlock),
+            tnt::NAME => Some(Self::Tnt(read_tnt(nbt, base))),
+            name if projectile::TYPES
+                .iter()
+                .any(|ty| ty.name == name && ty.pool == super::ARROWS) =>
+            {
+                Some(Self::Arrow(read_arrow(nbt, base)))
+            }
+            fireball::SMALL_NAME | fireball::LARGE_NAME => Some(Self::Fireball(read_fireball(
+                nbt,
+                base,
+                name == fireball::LARGE_NAME,
+            ))),
+            eye::NAME => read_eye(nbt, base).map(Self::Eye),
+            name if name.contains(':') => {
+                let ty = mobs.get(EntityTypeId::from_name(name)?)?;
+                Some(Self::Mob(read_mob(nbt, base, ty)))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn into_nbt(self) -> slabmc_anvil::Result<Compound> {
+        match self {
+            Self::Item(item) => Ok(write_item(item)),
+            Self::Orb(orb) => Ok(write_orb(orb)),
+            Self::Arrow(arrow) => Ok(write_arrow(arrow)),
+            Self::FallingBlock(entity) => Ok(write_falling_block(entity)),
+            Self::Tnt(entity) => Ok(write_tnt(entity)),
+            Self::Fireball(entity) => Ok(write_fireball(entity)),
+            Self::Eye(entity) => Ok(write_eye(entity)),
+            Self::Mob(mob) => Ok(write_mob(mob)),
+            Self::Raw(bytes) => Ok(slabmc_nbt::read_disk_compound_slice(
+                &mut &bytes[..],
+                Limits::unlimited(),
+            )?),
+        }
+    }
+}
+
+pub(super) fn excluded_from_spawn_caps(nbt: &Compound) -> bool {
+    nbt.bool("PersistenceRequired") == Some(true) || nbt.contains("leash")
+}
+
+// Mounted mobs have custom persistence and do not count.
+fn count_dormant(nbt: &Compound, counts: &mut Counts) {
+    if !excluded_from_spawn_caps(nbt)
+        && let Some(category) = nbt
+            .str("id")
+            .and_then(EntityTypeId::from_name)
+            .and_then(slabmc_data::spawns::category)
+    {
+        counts[category as usize] += 1;
+    }
+}
+
+/// Package command input into the same format as a loaded entity. The
+/// command's type and resolved position take precedence over its NBT.
+pub fn summoned(
+    kind: &str,
+    pos: [f64; 3],
+    uuid: u128,
+    nbt: &mut Compound,
+    mobs: &MobRegistry,
+) -> Option<StoredEntity> {
+    let uuid = read_uuid(nbt, "UUID").unwrap_or(uuid);
+    nbt.insert("UUID", uuid_words(uuid));
+    nbt.insert("id", kind);
+    nbt.insert("Pos", pos.map(Tag::Double).to_vec());
+    if !nbt.contains("Motion") {
+        nbt.insert("Motion", vec![Tag::Double(0.0); 3]);
+    }
+    if !nbt.contains("Rotation") {
+        nbt.insert("Rotation", vec![Tag::Float(0.0); 2]);
+    }
+    StoredEntity::read_live(nbt, mobs)
+}
+
+struct Base {
+    uuid: u128,
+    pos: [f64; 3],
+    velocity: [f64; 3],
+    rotation: [f32; 2],
+    on_ground: bool,
+}
+
+impl Base {
+    fn read(nbt: &Compound) -> Option<Self> {
+        let pos = doubles(nbt, "Pos")?;
+        if !pos.into_iter().all(f64::is_finite) {
+            return None;
+        }
+        let velocity = doubles(nbt, "Motion")?.map(|v| {
+            if v.is_finite() && v.abs() <= 10.0 {
+                v
+            } else {
+                0.0
+            }
+        });
+        let [yaw, pitch] = nbt.list("Rotation")? else {
+            return None;
+        };
+        let (yaw, pitch) = (yaw.as_float()?, pitch.as_float()?);
+        if !yaw.is_finite() || !pitch.is_finite() {
+            return None;
+        }
+        Some(Self {
+            uuid: read_uuid(nbt, "UUID")?,
+            pos,
+            velocity,
+            rotation: [yaw, pitch],
+            on_ground: nbt.bool("OnGround").unwrap_or(false),
+        })
+    }
+
+    fn write(self, kind: &str, saved: SavedFields) -> Compound {
+        let mut nbt = Compound::new()
+            .with("id", kind)
+            .with("UUID", uuid_words(self.uuid))
+            .with("Pos", self.pos.map(Tag::Double).to_vec())
+            .with("Motion", self.velocity.map(Tag::Double).to_vec())
+            .with("Rotation", self.rotation.map(Tag::Float).to_vec())
+            .with("fall_distance", 0.0_f64)
+            .with("Fire", saved.fire)
+            .with("Air", 300_i16)
+            .with("OnGround", self.on_ground)
+            .with("Invulnerable", false)
+            .with("PortalCooldown", 0_i32)
+            .with("Health", saved.health);
+        if saved.no_gravity {
+            nbt.insert("NoGravity", true);
+        }
+        if let Some(extra) = saved.extra {
+            for (key, value) in extra.iter() {
+                nbt.insert(key, value.clone());
+            }
+        }
+        nbt
+    }
+}
+
+impl SavedFields {
+    fn read(nbt: &Compound, specific: &[&str], item_extra: Option<Compound>) -> Self {
+        let mut extra = Compound::new();
+        for (key, tag) in nbt.iter() {
+            let covered = match (key, tag) {
+                (
+                    "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "Age"
+                    | "NoGravity",
+                    _,
+                )
+                | ("Fire", Tag::Short(_))
+                | ("Air", Tag::Short(300))
+                | ("Invulnerable", Tag::Byte(0))
+                | ("PortalCooldown", Tag::Int(0))
+                | ("fall_distance", Tag::Double(0.0)) => true,
+                _ => specific.contains(&key),
+            };
+            if !covered {
+                extra.insert(key, tag.clone());
+            }
+        }
+        if let Some(item_extra) = item_extra
+            && !item_extra.is_empty()
+        {
+            extra.insert("Item", item_extra);
+        }
+        Self {
+            health: nbt.short("Health").unwrap_or(5),
+            fire: nbt.short("Fire").unwrap_or(0),
+            no_gravity: nbt.bool("NoGravity").unwrap_or(false),
+            extra: (!extra.is_empty()).then(|| Arc::new(extra)),
+        }
+    }
+}
+
+fn read_item(nbt: &Compound, base: Base) -> Option<DroppedItem> {
+    let item = nbt.compound("Item")?;
+    let stack = ItemStack::from_nbt(item).ok()?;
+    let item_extra = item
+        .iter()
+        .filter(|(key, _)| !matches!(*key, "id" | "count" | "components"))
+        .map(|(key, tag)| (key, tag.clone()))
+        .collect();
+    Some(DroppedItem {
+        id: 0, // Assigned on the game thread when the chunk arrives.
+        uuid: base.uuid,
+        pos: base.pos,
+        vel: base.velocity,
+        yaw: base.rotation[0],
+        pitch: base.rotation[1],
+        stack,
+        age: nbt.short("Age").unwrap_or(0),
+        pickup_delay: nbt.short("PickupDelay").unwrap_or(0),
+        on_ground: base.on_ground,
+        ticks: 0,
+        thrower: read_uuid(nbt, "Thrower"),
+        owner: read_uuid(nbt, "Owner"),
+        removed: false,
+        sync: SyncState {
+            base: base.pos,
+            velocity: base.velocity,
+            on_ground: base.on_ground,
+            ..SyncState::default()
+        },
+        saved: SavedFields::read(
+            nbt,
+            &["Item", "PickupDelay", "Owner", "Thrower"],
+            Some(item_extra),
+        ),
+    })
+}
+
+fn write_item(item: DroppedItem) -> Compound {
+    let mut nbt = Base {
+        uuid: item.uuid,
+        pos: item.pos,
+        velocity: item.vel,
+        rotation: [item.yaw, item.pitch],
+        on_ground: item.on_ground,
+    }
+    .write(ITEM, item.saved)
+    .with("Age", item.age)
+    .with("PickupDelay", item.pickup_delay);
+    if let Some(owner) = item.owner {
+        nbt.insert("Owner", uuid_words(owner));
+    }
+    if let Some(thrower) = item.thrower {
+        nbt.insert("Thrower", uuid_words(thrower));
+    }
+    if let Some(stack) = item.stack.to_nbt(|component| {
+        tracing::warn!(
+            component = component.name(),
+            "item entity component has no saved form"
+        );
+    }) {
+        let mut saved = nbt
+            .remove("Item")
+            .and_then(Tag::into_compound)
+            .unwrap_or_default();
+        for (key, tag) in stack {
+            saved.insert(key, tag);
+        }
+        nbt.insert("Item", saved);
+    }
+    nbt
+}
+
+fn read_orb(nbt: &Compound, base: Base) -> Orb {
+    Orb {
+        id: 0,
+        uuid: base.uuid,
+        pos: base.pos,
+        velocity: base.velocity,
+        rotation: base.rotation,
+        points: i32::from(nbt.short("Value").unwrap_or(0)),
+        count: nbt.int("Count").filter(|&count| count > 0).unwrap_or(1),
+        age: nbt.short("Age").unwrap_or(0),
+        ticks: 0,
+        target: None,
+        on_ground: base.on_ground,
+        saved: SavedFields::read(nbt, &["Value", "Count"], None),
+    }
+}
+
+fn write_orb(orb: Orb) -> Compound {
+    Base {
+        uuid: orb.uuid,
+        pos: orb.pos,
+        velocity: orb.velocity,
+        rotation: orb.rotation,
+        on_ground: orb.on_ground,
+    }
+    .write(ORB, orb.saved)
+    .with("Age", orb.age)
+    .with("Value", orb.points as i16)
+    .with("Count", orb.count)
+}
+
+fn read_arrow(nbt: &Compound, base: Base) -> Arrow {
+    let mut arrow = Arrow::new(base.uuid, base.pos, base.velocity);
+    arrow.rotation = base.rotation;
+    arrow.on_ground = base.on_ground;
+    arrow.owner = read_uuid(nbt, "Owner").unwrap_or(0);
+    arrow.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
+    arrow.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
+    arrow.life = nbt.short("life").unwrap_or(0);
+    arrow.shake = nbt.byte("shake").unwrap_or(0) as u8;
+    arrow.in_ground = nbt.bool("inGround").unwrap_or(false);
+    arrow.base_damage = nbt
+        .double("damage")
+        .filter(|damage| damage.is_finite())
+        .unwrap_or(2.0);
+    arrow.pickup = Pickup::from_saved(nbt.byte("pickup").unwrap_or(0));
+    arrow.critical = nbt.bool("crit").unwrap_or(false);
+    arrow.pierce = nbt.byte("PierceLevel").unwrap_or(0) as u8;
+    arrow.fire = nbt.short("Fire").unwrap_or(0);
+    arrow.no_gravity = nbt.bool("NoGravity").unwrap_or(false);
+    if let Some(stack) = nbt
+        .compound("item")
+        .and_then(|stack| ItemStack::from_nbt(stack).ok())
+        && !stack.is_empty()
+    {
+        arrow.set_stack(stack);
+    }
+    arrow.weapon = nbt
+        .compound("weapon")
+        .and_then(|stack| ItemStack::from_nbt(stack).ok())
+        .unwrap_or_default();
+    arrow.last_block = nbt
+        .get("inBlockState")
+        .and_then(|state| slabmc_anvil::BlockStateEntry::from_tag(state.clone()).ok())
+        .and_then(|state| crate::world::block_state(&state).ok());
+    let mut extra = SavedFields::read(
+        nbt,
+        &[
+            "Owner",
+            "LeftOwner",
+            "HasBeenShot",
+            "life",
+            "shake",
+            "inGround",
+            "damage",
+            "pickup",
+            "crit",
+            "PierceLevel",
+            "Fire",
+            "item",
+            "weapon",
+        ],
+        None,
+    )
+    .extra;
+    if let Some(extra) = &mut extra {
+        let extra = Arc::make_mut(extra);
+        if arrow.last_block.is_some() {
+            extra.remove("inBlockState");
+        }
+        if extra.str("SoundEvent") == Some("minecraft:entity.arrow.hit") {
+            extra.remove("SoundEvent");
+        }
+    }
+    arrow.extra = extra.filter(|nbt| !nbt.is_empty());
+    arrow
+}
+
+fn write_arrow(arrow: Arrow) -> Compound {
+    let mut nbt = Base {
+        uuid: arrow.uuid,
+        pos: arrow.pos,
+        velocity: arrow.velocity,
+        rotation: arrow.rotation,
+        on_ground: arrow.on_ground,
+    }
+    .write(
+        arrow::NAME,
+        SavedFields {
+            no_gravity: arrow.no_gravity,
+            extra: arrow.extra,
+            ..SavedFields::default()
+        },
+    );
+    nbt.remove("Health");
+    nbt.insert("HasBeenShot", arrow.has_been_shot);
+    nbt.insert("life", arrow.life);
+    nbt.insert("shake", arrow.shake as i8);
+    nbt.insert("inGround", arrow.in_ground);
+    nbt.insert("damage", arrow.base_damage);
+    nbt.insert("pickup", arrow.pickup as i8);
+    nbt.insert("crit", arrow.critical);
+    nbt.insert("PierceLevel", arrow.pierce as i8);
+    nbt.insert("Fire", arrow.fire);
+    if !nbt.contains("SoundEvent") {
+        nbt.insert("SoundEvent", "minecraft:entity.arrow.hit");
+    }
+    if arrow.owner != 0 {
+        nbt.insert("Owner", uuid_words(arrow.owner));
+    }
+    if arrow.left_owner {
+        nbt.insert("LeftOwner", true);
+    }
+    if let Some(state) = arrow.last_block {
+        nbt.insert("inBlockState", crate::world::block_entry(state).into_tag());
+    }
+    for (key, stack) in [("item", arrow.stack), ("weapon", arrow.weapon)] {
+        if let Some(stack) = stack.to_nbt(|component| {
+            tracing::warn!(
+                component = component.name(),
+                "arrow component has no saved form"
+            );
+        }) {
+            nbt.insert(key, stack);
+        }
+    }
+    nbt
+}
+
+fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
+    let state = if let Some(state) = nbt.get("BlockState") {
+        let entry = slabmc_anvil::BlockStateEntry::from_tag(state.clone()).ok()?;
+        crate::world::block_state(&entry).ok()?
+    } else {
+        slabmc_data::block::SAND
+    };
+    let mut entity = FallingBlock::new(base.uuid, base.pos, state);
+    entity.velocity = base.velocity;
+    entity.rotation = base.rotation;
+    entity.on_ground = base.on_ground;
+    entity.age = nbt.int("Time").unwrap_or(0);
+    entity.fall_distance = nbt
+        .double("fall_distance")
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
+    entity.hurt_entities = nbt.bool("HurtEntities").unwrap_or_else(|| entity.anvil());
+    entity.damage_per_block = nbt
+        .float("FallHurtAmount")
+        .filter(|amount| amount.is_finite())
+        .unwrap_or(if entity.hurt_entities { 2.0 } else { 0.0 });
+    entity.max_damage = nbt.int("FallHurtMax").unwrap_or(40);
+    entity.drop_item = nbt.bool("DropItem").unwrap_or(true);
+    entity.cancel_drop = nbt.bool("CancelDrop").unwrap_or(false);
+    entity.block_entity = nbt
+        .compound("TileEntityData")
+        .map(|data| Arc::new(data.clone()));
+    let saved = SavedFields::read(
+        nbt,
+        &[
+            "BlockState",
+            "Time",
+            "fall_distance",
+            "DropItem",
+            "CancelDrop",
+            "HurtEntities",
+            "FallHurtAmount",
+            "FallHurtMax",
+            "TileEntityData",
+        ],
+        None,
+    );
+    entity.no_gravity = saved.no_gravity;
+    entity.extra = saved.extra;
+    Some(entity)
+}
+
+fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
+    let mut entity = PrimedTnt::new(base.uuid, base.pos, nbt.short("fuse").unwrap_or(tnt::FUSE));
+    entity.velocity = base.velocity;
+    entity.on_ground = base.on_ground;
+    entity.extra = SavedFields::read(nbt, &["fuse"], None).extra;
+    entity
+}
+
+fn write_tnt(entity: PrimedTnt) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: [0.0; 2],
+        on_ground: entity.on_ground,
+    }
+    .write(
+        tnt::NAME,
+        SavedFields {
+            extra: entity.extra,
+            ..SavedFields::default()
+        },
+    );
+    nbt.remove("Health");
+    nbt.insert("fuse", entity.fuse);
+    nbt
+}
+
+fn read_eye(nbt: &Compound, base: Base) -> Option<Eye> {
+    let stack = nbt
+        .compound("Item")
+        .map_or_else(|| Ok(eye::default_stack()), ItemStack::from_nbt)
+        .ok()?;
+    Some(Eye {
+        id: 0,
+        uuid: base.uuid,
+        pos: base.pos,
+        velocity: base.velocity,
+        rotation: base.rotation,
+        target: None,
+        stack,
+        ticks: 0,
+        drops: false,
+        saved: SavedFields::read(nbt, &["Item"], None),
+    })
+}
+
+fn write_eye(entity: Eye) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: entity.rotation,
+        on_ground: false,
+    }
+    .write(eye::NAME, entity.saved);
+    if let Some(stack) = entity.stack.to_nbt(|component| {
+        tracing::warn!(
+            component = component.name(),
+            "eye of ender component has no saved form"
+        );
+    }) {
+        nbt.insert("Item", stack);
+    }
+    nbt
+}
+
+fn read_fireball(nbt: &Compound, base: Base, large: bool) -> Fireball {
+    let mut entity = Fireball::new(base.uuid, base.pos, base.velocity);
+    // A saved shot keeps the speed it had, not the one a new shot starts at.
+    entity.velocity = base.velocity;
+    entity.rotation = base.rotation;
+    entity.power = nbt
+        .double("acceleration_power")
+        .filter(|power| power.is_finite())
+        .unwrap_or(fireball::DEFAULT_POWER);
+    entity.owner = read_uuid(nbt, "Owner").unwrap_or(0);
+    entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
+    entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
+    entity.explosion_power = large.then(|| nbt.byte("ExplosionPower").unwrap_or(1));
+    entity.extra = SavedFields::read(
+        nbt,
+        &[
+            "Owner",
+            "LeftOwner",
+            "HasBeenShot",
+            "acceleration_power",
+            "ExplosionPower",
+        ],
+        None,
+    )
+    .extra;
+    entity
+}
+
+fn write_fireball(entity: Fireball) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: entity.rotation,
+        on_ground: false,
+    }
+    .write(
+        entity.name(),
+        SavedFields {
+            extra: entity.extra,
+            ..SavedFields::default()
+        },
+    );
+    nbt.remove("Health");
+    nbt.insert("acceleration_power", entity.power);
+    if let Some(power) = entity.explosion_power {
+        nbt.insert("ExplosionPower", power);
+    }
+    nbt.insert("HasBeenShot", entity.has_been_shot);
+    if entity.owner != 0 {
+        nbt.insert("Owner", uuid_words(entity.owner));
+    }
+    if entity.left_owner {
+        nbt.insert("LeftOwner", true);
+    }
+    // Every fireball saves the stack it is drawn as.
+    if !nbt.contains("Item") {
+        nbt.insert(
+            "Item",
+            Compound::new()
+                .with("id", "minecraft:fire_charge")
+                .with("count", 1_i32),
+        );
+    }
+    nbt
+}
+
+fn write_falling_block(entity: FallingBlock) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: entity.rotation,
+        on_ground: entity.on_ground,
+    }
+    .write(
+        falling_block::NAME,
+        SavedFields {
+            no_gravity: entity.no_gravity,
+            extra: entity.extra,
+            ..SavedFields::default()
+        },
+    );
+    nbt.remove("Health");
+    nbt.insert(
+        "BlockState",
+        crate::world::block_entry(entity.state).into_tag(),
+    );
+    nbt.insert("Time", entity.age);
+    nbt.insert("fall_distance", entity.fall_distance);
+    nbt.insert("DropItem", entity.drop_item);
+    nbt.insert("CancelDrop", entity.cancel_drop);
+    nbt.insert("HurtEntities", entity.hurt_entities);
+    nbt.insert("FallHurtAmount", entity.damage_per_block);
+    nbt.insert("FallHurtMax", entity.max_damage);
+    if let Some(data) = entity.block_entity {
+        nbt.insert("TileEntityData", (*data).clone());
+    }
+    nbt
+}
+
+fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
+    let mut mob = Mob::new(ty, base.uuid, base.pos);
+    mob.vel = base.velocity;
+    [mob.yaw, mob.pitch] = base.rotation;
+    mob.head_yaw = mob.yaw;
+    mob.on_ground = base.on_ground;
+    let max_health = nbt
+        .list("attributes")
+        .into_iter()
+        .flatten()
+        .filter_map(Tag::as_compound)
+        .find(|entry| entry.str("id") == Some("minecraft:max_health"))
+        .and_then(|entry| entry.double("base"))
+        .filter(|value| value.is_finite())
+        .map_or(mob.ty.max_health, |value| value.clamp(1.0, 1024.0) as f32);
+    mob.health = nbt
+        .float("Health")
+        .filter(|value| value.is_finite())
+        .unwrap_or(max_health)
+        .clamp(0.0, max_health);
+    mob.hurt_ticks = nbt.short("HurtTime").unwrap_or(0).clamp(0, 10) as u8;
+    mob.death_ticks = nbt.short("DeathTime").unwrap_or(0).clamp(0, 20) as u8;
+    mob.air = nbt.short("Air").unwrap_or(300);
+    mob.effects = crate::effects::Effects::load(nbt);
+    mob.fall = nbt
+        .double("fall_distance")
+        .filter(|n| n.is_finite())
+        .unwrap_or(0.0);
+    mob.fire = nbt.short("Fire").unwrap_or(0);
+    mob.no_gravity = nbt.bool("NoGravity").unwrap_or(false);
+    mob.no_ai = nbt.bool("NoAI").unwrap_or(false);
+    mob.flags = super::mob::MobFlags::new(
+        nbt.bool("Invulnerable").unwrap_or(false),
+        nbt.bool("Silent").unwrap_or(false),
+    );
+    mob.age_locked = nbt.bool("AgeLocked").unwrap_or(false);
+    if mob.ty.hostile.is_none() || mob.ty.breeding.is_some() {
+        mob.age = nbt.int("Age").unwrap_or(0);
+    }
+    if mob.ty.breeding.is_some() {
+        mob.goals.set_in_love(nbt.int("InLove").unwrap_or(0));
+    }
+    let defaults = mob_defaults();
+    let mut extra = Compound::new();
+    for (key, value) in nbt.iter() {
+        let handled = match key {
+            "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
+            | "DeathTime" | "Air" | "fall_distance" | "Fire" | "Invulnerable" | "NoGravity"
+            | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age" | "AgeLocked" => {
+                true
+            }
+            "InLove" if mob.ty.breeding.is_some() => true,
+            "CanPickUpLoot" => {
+                // Older SlabMC villager saves always wrote false and included
+                // the animal-only InLove field. Vanilla never writes it.
+                value.as_bool() == Some(mob.ty.hooks.picks_up_loot)
+                    || (mob.villager().is_some()
+                        && value.as_bool() == Some(false)
+                        && nbt.int("InLove") == Some(0))
+            }
+            "ForcedAge" | "InLove" if mob.ty.hostile.is_none() => *value == Tag::Int(0),
+            "variant" | "sound_variant" => {
+                let sound = key == "sound_variant";
+                value
+                    .as_str()
+                    .and_then(|name| mob.ty.variant_id(name, sound))
+                    .is_some_and(|id| {
+                        if sound {
+                            mob.voice = id;
+                        } else {
+                            mob.variant = id;
+                        }
+                        true
+                    })
+            }
+            "attributes" => {
+                mob.follow_bonus = follow_bonus(value, mob.ty.follow_range).unwrap_or(f64::NAN);
+                !mob.follow_bonus.is_nan() || defaults.get(key) == Some(value)
+            }
+            _ => {
+                mob.ty
+                    .hooks
+                    .read_field
+                    .is_some_and(|read| read(&mut mob, key, value))
+                    || defaults.get(key) == Some(value)
+            }
+        };
+        if !handled {
+            extra.insert(key, value.clone());
+        }
+    }
+    mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
+    mob.sync.base = mob.pos;
+    mob.sync.velocity = mob.vel;
+    mob.sync.set_on_ground(mob.on_ground);
+    mob.sync.angles =
+        [mob.yaw, mob.pitch, mob.head_yaw].map(slabmc_protocol::packets::play::pack_angle);
+    mob
+}
+
+fn write_mob(mob: Mob) -> Compound {
+    let mut nbt = Base {
+        uuid: mob.uuid.as_u128(),
+        pos: mob.pos,
+        velocity: mob.vel,
+        rotation: [mob.yaw, mob.pitch],
+        on_ground: mob.on_ground,
+    }
+    .write(mob.type_id.name(), SavedFields::default());
+    for (key, value) in mob_defaults().iter() {
+        nbt.insert(key, value.clone());
+    }
+    nbt.insert("fall_distance", mob.fall);
+    nbt.insert("Fire", mob.fire);
+    nbt.insert("CanPickUpLoot", mob.ty.hooks.picks_up_loot);
+    nbt.insert("Air", mob.air);
+    mob.effects.save(&mut nbt);
+    nbt.insert("Invulnerable", mob.flags.invulnerable());
+    nbt.insert("Health", mob.health);
+    nbt.insert("HurtTime", i16::from(mob.hurt_ticks));
+    nbt.insert("DeathTime", i16::from(mob.death_ticks));
+    if mob.ty.hostile.is_none() || mob.ty.breeding.is_some() {
+        nbt.insert("Age", mob.age);
+        nbt.insert("AgeLocked", mob.age_locked);
+        nbt.insert("ForcedAge", 0_i32);
+        if mob.villager().is_none() {
+            nbt.insert("InLove", mob.goals.in_love());
+        }
+    }
+    for (key, value) in [
+        ("NoAI", mob.no_ai),
+        ("NoGravity", mob.no_gravity),
+        ("Silent", mob.flags.silent()),
+    ] {
+        if value {
+            nbt.insert(key, value);
+        }
+    }
+    if let Some(write) = mob.ty.hooks.write_fields {
+        write(&mob, &mut nbt);
+    }
+    if !mob.follow_bonus.is_nan() {
+        nbt.insert(
+            "attributes",
+            follow_attribute(mob.ty.follow_range, mob.follow_bonus),
+        );
+    }
+    if let Some(variant) = mob.ty.variant_name(mob.variant, false) {
+        nbt.insert("variant", variant);
+    }
+    if let Some(voice) = mob.ty.variant_name(mob.voice, true) {
+        nbt.insert("sound_variant", voice);
+    }
+    if let Some(extra) = mob.extra {
+        for (key, value) in extra.iter() {
+            nbt.insert(key, value.clone());
+        }
+    }
+    nbt
+}
+
+// Keep rarely changed breeding data in the same sparse allocation as other NBT.
+pub(super) fn add_forced_age(mob: &mut Mob, ticks: i32) -> i32 {
+    let old = mob
+        .extra
+        .as_ref()
+        .and_then(|nbt| nbt.int("ForcedAge"))
+        .unwrap_or(0);
+    let age = old.saturating_add(ticks);
+    if ticks != 0 {
+        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("ForcedAge", age);
+    }
+    age
+}
+
+pub fn record_love_cause(mob: &mut Mob, player: uuid::Uuid) {
+    Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+        .insert("LoveCause", uuid_words(player.as_u128()));
+}
+
+fn mob_defaults() -> &'static Compound {
+    static DEFAULTS: std::sync::LazyLock<Compound> = std::sync::LazyLock::new(|| {
+        Compound::new()
+            .with("Brain", Compound::new().with("memories", Compound::new()))
+            .with("attributes", Vec::<Tag>::new())
+            .with("FallFlying", false)
+            .with("AbsorptionAmount", 0.0_f32)
+            .with("current_impulse_context_reset_grace_time", 0_i32)
+            .with("PersistenceRequired", false)
+            .with("CanPickUpLoot", false)
+            .with("LeftHanded", false)
+            .with("PortalCooldown", 0_i32)
+    });
+    &DEFAULTS
+}
+
+/// The usual vanilla spawn bonus fits in the mob. Other attribute layouts
+/// stay in the saved extras, including modded attributes we don't simulate.
+fn follow_bonus(value: &Tag, base: f64) -> Option<f64> {
+    let [attribute] = value.as_list()? else {
+        return None;
+    };
+    let [modifier] = attribute.as_compound()?.list("modifiers")? else {
+        return None;
+    };
+    let amount = modifier.as_compound()?.double("amount")?;
+    (*value == follow_attribute(base, amount)).then_some(amount)
+}
+
+fn follow_attribute(base: f64, amount: f64) -> Tag {
+    Tag::list(vec![follow_entry(base, amount)])
+}
+
+/// The follow range entry of a saved attribute list, with the spawn bonus.
+pub(crate) fn follow_entry(base: f64, amount: f64) -> Tag {
+    Tag::compound(
+        Compound::new()
+            .with("id", "minecraft:follow_range")
+            .with("base", base)
+            .with(
+                "modifiers",
+                vec![Tag::compound(
+                    Compound::new()
+                        .with("id", "minecraft:random_spawn_bonus")
+                        .with("amount", amount)
+                        .with("operation", "add_multiplied_base"),
+                )],
+            ),
+    )
+}
+
+fn doubles(nbt: &Compound, key: &str) -> Option<[f64; 3]> {
+    match nbt.list(key)? {
+        [x, y, z] => Some([x.as_double()?, y.as_double()?, z.as_double()?]),
+        _ => None,
+    }
+}
+
+pub(crate) fn read_uuid(nbt: &Compound, key: &str) -> Option<u128> {
+    let words: &[i32; 4] = nbt.int_array(key)?.try_into().ok()?;
+    Some(
+        words
+            .iter()
+            .fold(0, |uuid, &word| (uuid << 32) | u128::from(word as u32)),
+    )
+}
+
+pub(crate) fn uuid_words(uuid: u128) -> Vec<i32> {
+    [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32).to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    use slabmc_anvil::{EntityChunk, RegionFile, entities::overworld_folder};
+
+    use super::*;
+
+    #[test]
+    fn ghast_nbt_matches_vanilla_probe() {
+        let Some(dir) = std::env::var_os("SLABMC_GHAST_PROBE") else {
+            return;
+        };
+        let bytes = fs::read(Path::new(&dir).join("ghast.nbt")).unwrap();
+        let fixtures =
+            slabmc_nbt::read_disk_compound_slice(&mut &bytes[..], Limits::unlimited()).unwrap();
+        let registry = MobRegistry::vanilla();
+        for (kind, fields) in [
+            ("ghast", &["ExplosionPower", "Health", "NoAI"][..]),
+            (
+                "fireball",
+                &["ExplosionPower", "Owner", "Motion", "Item"][..],
+            ),
+        ] {
+            let nbt = fixtures.compound(kind).unwrap();
+            let entity =
+                StoredEntity::read_counting(nbt.clone(), &registry, &mut Counts::default())
+                    .unwrap();
+            assert!(!matches!(entity, StoredEntity::Raw(_)));
+            let written = entity.into_nbt().unwrap();
+            for field in fields {
+                assert_eq!(written.get(field), nbt.get(field), "{kind} {field}");
+            }
+        }
+    }
+
+    #[test]
+    fn strider_nbt_matches_vanilla_probe() {
+        let Some(dir) = std::env::var_os("SLABMC_STRIDER_PROBE") else {
+            return;
+        };
+        let bytes = fs::read(Path::new(&dir).join("strider.nbt")).unwrap();
+        let fixtures =
+            slabmc_nbt::read_disk_compound_slice(&mut &bytes[..], Limits::unlimited()).unwrap();
+        let registry = MobRegistry::vanilla();
+        for kind in ["warm", "baby"] {
+            let nbt = fixtures.compound(kind).unwrap();
+            let entity =
+                StoredEntity::read_counting(nbt.clone(), &registry, &mut Counts::default())
+                    .unwrap();
+            let StoredEntity::Mob(mob) = entity else {
+                panic!("strider stayed dormant");
+            };
+            assert_eq!(mob.age < 0, kind == "baby");
+            let written = StoredEntity::Mob(mob).into_nbt().unwrap();
+            for field in ["Age", "Health", "equipment", "drop_chances"] {
+                assert_eq!(written.get(field), nbt.get(field), "{kind} {field}");
+            }
+        }
+    }
+
+    #[test]
+    fn nether_mob_nbt_matches_vanilla_probe() {
+        let Some(dir) = std::env::var_os("SLABMC_NETHER_MOB_PROBE") else {
+            return;
+        };
+        let bytes = fs::read(Path::new(&dir).join("nether-mobs.nbt")).unwrap();
+        let fixtures =
+            slabmc_nbt::read_disk_compound_slice(&mut &bytes[..], Limits::unlimited()).unwrap();
+        assert_eq!(fixtures.len(), 5);
+        let registry = MobRegistry::vanilla();
+        for (_, saved) in fixtures.iter() {
+            let nbt = saved.as_compound().unwrap();
+            let name = nbt.str("id").unwrap();
+            let entity =
+                StoredEntity::read_counting(nbt.clone(), &registry, &mut Counts::default())
+                    .unwrap();
+            assert!(
+                matches!(&entity, StoredEntity::Mob(_)),
+                "{name} stayed dormant"
+            );
+            let written = entity.into_nbt().unwrap();
+            for key in [
+                "UUID",
+                "Health",
+                "Pos",
+                "equipment",
+                "Inventory",
+                "Brain",
+                "TimeInOverworld",
+                "IsImmuneToZombification",
+                "anger_end_time",
+                "angry_at",
+                "Age",
+                "InLove",
+                "IsBaby",
+            ] {
+                if let Some(value) = nbt.get(key) {
+                    assert_eq!(written.get(key), Some(value), "{name} {key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dormant_mobs_count_as_in_the_vanilla_spawn_probe() {
+        use slabmc_data::spawns::Category;
+        let mobs = MobRegistry::vanilla();
+        let mut counts = Counts::default();
+        let spider = |uuid| {
+            Compound::new()
+                .with("id", "minecraft:spider")
+                .with("UUID", uuid_words(uuid))
+                .with(
+                    "Pos",
+                    vec![Tag::Double(70.5), Tag::Double(-60.0), Tag::Double(7.5)],
+                )
+        };
+        for nbt in [
+            spider(1),
+            spider(2).with("CustomName", "Probe"),
+            spider(3).with("PersistenceRequired", true),
+            spider(4).with("leash", uuid_words(5)),
+        ] {
+            let stored = StoredEntity::read_counting(nbt.clone(), &mobs, &mut counts).unwrap();
+            assert!(matches!(stored, StoredEntity::Raw(_)));
+            assert_eq!(stored.into_nbt().unwrap(), nbt);
+        }
+        let mount = Compound::new()
+            .with("id", "minecraft:chicken")
+            .with("UUID", uuid_words(5))
+            .with(
+                "Pos",
+                vec![Tag::Double(70.5), Tag::Double(-60.0), Tag::Double(7.5)],
+            )
+            .with("Passengers", vec![Tag::compound(spider(6))]);
+        StoredEntity::read_counting(mount, &mobs, &mut counts).unwrap();
+        assert_eq!(counts[Category::Monster as usize], 2);
+        assert_eq!(counts[Category::Creature as usize], 1);
+    }
+
+    #[test]
+    fn vanilla_entity_nbt_survives_the_server_codec() {
+        let Some(world) = std::env::var_os("SLABMC_VANILLA_WORLD") else {
+            eprintln!("SLABMC_VANILLA_WORLD is not set, skipping");
+            return;
+        };
+        let dir = overworld_folder(Path::new(&world));
+        if !dir.exists() {
+            eprintln!("no entity regions in {}, skipping", dir.display());
+            return;
+        }
+        let registry = MobRegistry::vanilla();
+        let (mut items, mut orbs, mut mobs, mut raw) = (0, 0, 0, 0);
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "mca") {
+                continue;
+            }
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            let mut parts = name
+                .split('.')
+                .skip(1)
+                .map(|part| part.parse::<i32>().unwrap());
+            let (rx, rz) = (parts.next().unwrap(), parts.next().unwrap());
+            let region = RegionFile::open(&path, false).unwrap().unwrap();
+            for i in 0..1024 {
+                let (x, z) = (rx * 32 + i % 32, rz * 32 + i / 32);
+                let Some(bytes) = region.read(x, z).unwrap() else {
+                    continue;
+                };
+                for nbt in EntityChunk::from_bytes(&bytes).unwrap().entities {
+                    let entry =
+                        StoredEntity::read_counting(nbt.clone(), &registry, &mut Counts::default())
+                            .unwrap();
+                    if matches!(
+                        nbt.str("id"),
+                        Some(
+                            "minecraft:pig"
+                                | "minecraft:cow"
+                                | "minecraft:sheep"
+                                | "minecraft:chicken"
+                        )
+                    ) && !nbt.contains("Passengers")
+                    {
+                        assert!(
+                            matches!(entry, StoredEntity::Mob(_)),
+                            "farm animal in chunk {x} {z} stayed dormant"
+                        );
+                    }
+                    match &entry {
+                        StoredEntity::Item(_) => items += 1,
+                        StoredEntity::Orb(_) => orbs += 1,
+                        StoredEntity::Mob(_) => mobs += 1,
+                        StoredEntity::Arrow(_)
+                        | StoredEntity::FallingBlock(_)
+                        | StoredEntity::Fireball(_)
+                        | StoredEntity::Eye(_)
+                        | StoredEntity::Tnt(_) => {}
+                        StoredEntity::Raw(_) => raw += 1,
+                    }
+                    assert_eq!(entry.into_nbt().unwrap(), nbt, "entity in chunk {x} {z}");
+                }
+            }
+        }
+        eprintln!(
+            "{items} items, {orbs} orbs, {mobs} mobs and {raw} dormant roots matched vanilla NBT"
+        );
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    #[test]
+    fn arrow_and_stray_round_trip_vanilla_fields() {
+        let registry = MobRegistry::vanilla();
+        let mut nbt = Compound::new()
+            .with("inGround", true)
+            .with("inBlockState", "minecraft:stone")
+            .with("life", 1199_i16)
+            .with("shake", 3_i8)
+            .with("pickup", 2_i8)
+            .with("damage", 3.5)
+            .with("Owner", vec![1_i32, 2, 3, 4])
+            .with("LeftOwner", true)
+            .with(
+                "item",
+                arrow::slowness_arrow(false, 1).to_nbt(|_| {}).unwrap(),
+            );
+        let entry = summoned(arrow::NAME, [0.0, 64.0, 0.0], 13, &mut nbt, &registry).unwrap();
+        let StoredEntity::Arrow(arrow) = &entry else {
+            panic!("arrow stayed dormant")
+        };
+        assert_eq!(arrow.colour, 9_154_528);
+        assert_eq!(arrow.pickup, Pickup::Creative);
+        let saved = entry.into_nbt().unwrap();
+        for key in [
+            "inGround",
+            "inBlockState",
+            "life",
+            "shake",
+            "pickup",
+            "damage",
+            "Owner",
+            "LeftOwner",
+        ] {
+            assert_eq!(saved.get(key), nbt.get(key), "{key}");
+        }
+        assert_eq!(saved.compound("item"), nbt.compound("item"));
+
+        let mut nbt = Compound::new().with("StrayConversionTime", 78_i32);
+        let entry = summoned(
+            "minecraft:skeleton",
+            [0.0, 64.0, 0.0],
+            15,
+            &mut nbt,
+            &registry,
+        )
+        .unwrap();
+        assert_eq!(
+            entry.into_nbt().unwrap().int("StrayConversionTime"),
+            Some(78)
+        );
+    }
+
+    #[test]
+    fn baby_zombie_round_trips_vanilla_conversion_and_equipment_tags() {
+        let registry = MobRegistry::vanilla();
+        let mut snbt = Compound::new()
+            .with("IsBaby", true)
+            .with("CanBreakDoors", true)
+            .with("InWaterTime", 600)
+            .with("DrownedConversionTime", 235)
+            .with("PersistenceRequired", true)
+            .with(
+                "equipment",
+                Compound::new().with(
+                    "head",
+                    Compound::new()
+                        .with("id", "minecraft:carved_pumpkin")
+                        .with("count", 1),
+                ),
+            );
+        let entity = summoned(
+            "minecraft:zombie",
+            [0.5, -60.0, 0.5],
+            42,
+            &mut snbt,
+            &registry,
+        )
+        .unwrap();
+        let StoredEntity::Mob(mut mob) = entity else {
+            panic!("expected live zombie")
+        };
+        assert_eq!(
+            mob.dimensions(),
+            [0.49_f32 as f64, 0.98_f32 as f64, 0.775_f32 as f64]
+        );
+        assert_eq!(mob.speed(), 0.23_f32 as f64 * 1.5);
+        let mut tick = crate::entity::mob::MobTick::default();
+        mob.advance_life(&mut crate::rng::Rng::seeded(42), &mut tick);
+        assert!(mob.age < 0);
+        assert_eq!(
+            mob.equipment("head").item().name(),
+            "minecraft:carved_pumpkin"
+        );
+        let saved = StoredEntity::Mob(mob).into_nbt().unwrap();
+        for key in [
+            "IsBaby",
+            "CanBreakDoors",
+            "InWaterTime",
+            "DrownedConversionTime",
+            "PersistenceRequired",
+            "equipment",
+        ] {
+            assert_eq!(saved.get(key), snbt.get(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn small_fireball_round_trips_vanilla_fields() {
+        let registry = MobRegistry::vanilla();
+        let mut nbt = Compound::new()
+            .with("acceleration_power", 0.1)
+            .with("HasBeenShot", true)
+            .with("LeftOwner", true)
+            .with("Owner", vec![1_i32, 2, 3, 4]);
+        let entry = summoned(
+            fireball::SMALL_NAME,
+            [0.0, 64.0, 0.0],
+            17,
+            &mut nbt,
+            &registry,
+        )
+        .unwrap();
+        let StoredEntity::Fireball(shot) = &entry else {
+            panic!("small fireball stayed dormant")
+        };
+        assert!(shot.left_owner && shot.has_been_shot);
+        let saved = entry.into_nbt().unwrap();
+        for key in ["acceleration_power", "HasBeenShot", "LeftOwner", "Owner"] {
+            assert_eq!(saved.get(key), nbt.get(key), "{key}");
+        }
+        assert_eq!(
+            saved.compound("Item").and_then(|item| item.str("id")),
+            Some("minecraft:fire_charge")
+        );
+    }
+}
+
+#[cfg(test)]
+mod villager_tests {
+    use super::*;
+
+    /// A villager as vanilla 26.3 saves one that has traded, gossiped and
+    /// claimed a bed, with a memory SlabMC doesn't use.
+    fn vanilla_villager() -> Compound {
+        let place = |x| {
+            Compound::new().with(
+                "value",
+                Compound::new()
+                    .with("dimension", "minecraft:overworld")
+                    .with("pos", Tag::int_array(vec![x, 64, -3])),
+            )
+        };
+        let stack = |id: &str, count: i32| Compound::new().with("id", id).with("count", count);
+        let offer = Compound::new()
+            .with("buy", stack("minecraft:wheat", 20))
+            .with("sell", stack("minecraft:emerald", 1))
+            .with("uses", 3)
+            .with("maxUses", 16)
+            .with("specialPrice", -2)
+            .with("demand", 5)
+            .with("priceMultiplier", 0.05_f32)
+            .with("xp", 2);
+        Compound::new()
+            .with(
+                "VillagerData",
+                Compound::new()
+                    .with("type", "minecraft:taiga")
+                    .with("profession", "minecraft:farmer")
+                    .with("level", 2),
+            )
+            .with("VillagerDataFinalized", true)
+            .with("Age", 5920)
+            .with("CanPickUpLoot", true)
+            .with("FoodLevel", 3_i8)
+            .with(
+                "Gossips",
+                vec![Tag::compound(
+                    Compound::new()
+                        .with("Target", uuid_words(99))
+                        .with("Type", "trading")
+                        .with("Value", 4),
+                )],
+            )
+            .with("Xp", 12)
+            .with("LastRestock", 25_000_i64)
+            .with("LastGossipDecay", 24_000_i64)
+            .with("RestocksToday", 1)
+            .with(
+                "Offers",
+                Compound::new().with("Recipes", vec![Tag::compound(offer)]),
+            )
+            .with(
+                "Brain",
+                Compound::new().with(
+                    "memories",
+                    Compound::new()
+                        .with("minecraft:home", place(5))
+                        .with("minecraft:job_site", place(7))
+                        .with(
+                            "minecraft:last_slept",
+                            Compound::new().with("value", 13_000_i64),
+                        )
+                        .with(
+                            "minecraft:golem_detected_recently",
+                            Compound::new().with("value", true).with("ttl", 300_i64),
+                        ),
+                ),
+            )
+            .with(
+                "Inventory",
+                vec![
+                    Tag::compound(stack("minecraft:bread", 3)),
+                    Tag::compound(stack("minecraft:beetroot_seeds", 2)),
+                ],
+            )
+    }
+
+    #[test]
+    fn villager_round_trips_vanilla_fields() {
+        let registry = MobRegistry::vanilla();
+        let mut nbt = vanilla_villager();
+        let original = nbt.clone();
+        let entry = summoned(
+            "minecraft:villager",
+            [0.5, 64.0, 0.5],
+            7,
+            &mut nbt,
+            &registry,
+        )
+        .unwrap();
+        let StoredEntity::Mob(mob) = &entry else {
+            panic!("villager stayed dormant")
+        };
+        assert!(mob.extra.is_none(), "unread villager NBT: {:?}", mob.extra);
+        let villager = mob.villager().unwrap();
+        assert_eq!(villager.profession_name(), "minecraft:farmer");
+        assert_eq!(villager.kind_name(), "minecraft:taiga");
+        assert_eq!(villager.memories.home.unwrap().pos.x, 5);
+        assert_eq!(mob.age, 5920);
+        assert_eq!(villager.inventory.food_points(), 12);
+        assert_eq!(villager.offers.as_ref().unwrap()[0].cost_a(), 20 + 5 - 2);
+        let saved = entry.into_nbt().unwrap();
+        for (key, value) in original.iter() {
+            assert_eq!(saved.get(key), Some(value), "{key}");
+        }
+    }
+
+    #[test]
+    fn old_slabmc_villager_gains_pickup_but_a_vanilla_override_survives() {
+        let registry = MobRegistry::vanilla();
+        for legacy in [false, true] {
+            let mut nbt = vanilla_villager().with("CanPickUpLoot", false);
+            if legacy {
+                nbt.insert("InLove", 0_i32);
+            }
+            let saved = summoned(
+                "minecraft:villager",
+                [0.5, 64.0, 0.5],
+                7,
+                &mut nbt,
+                &registry,
+            )
+            .unwrap()
+            .into_nbt()
+            .unwrap();
+            assert_eq!(saved.bool("CanPickUpLoot"), Some(legacy));
+            assert!(saved.get("InLove").is_none());
+        }
+    }
+
+    #[test]
+    fn village_template_villager_goes_live() {
+        // The data a village template carries, from before vanilla renamed
+        // some keys: they stay as they were, and the villager still lives.
+        let registry = MobRegistry::vanilla();
+        let mut nbt = Compound::new()
+            .with(
+                "VillagerData",
+                Compound::new()
+                    .with("profession", "minecraft:none")
+                    .with("level", 1)
+                    .with("type", "minecraft:desert"),
+            )
+            .with("Age", -21_359)
+            .with("food_level", 0_i8)
+            .with("Gossips", Vec::<Tag>::new());
+        let entry = summoned(
+            "minecraft:villager",
+            [0.5, 64.0, 0.5],
+            8,
+            &mut nbt,
+            &registry,
+        )
+        .unwrap();
+        let StoredEntity::Mob(mob) = entry else {
+            panic!("villager stayed dormant")
+        };
+        assert!(mob.age < 0);
+        assert_eq!(
+            mob.dimensions(),
+            [0.49_f32 as f64, 0.98_f32 as f64, 0.63_f32 as f64]
+        );
+        assert!(mob.villager().unwrap().finalized);
+        assert_eq!(mob.extra.as_ref().unwrap().byte("food_level"), Some(0));
+    }
+}

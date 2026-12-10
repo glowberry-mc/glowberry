@@ -6,7 +6,7 @@
 //! `--recipe-dump <file> <recipe folder>` instead gives every recipe in the
 //! data generator's recipe folder, one `/recipe give` each, and writes every
 //! entry the server sends, one per line, sorted, with display and group ids
-//! normalised, so the dumps from PatinaMC and vanilla can be diffed. One at a
+//! normalised, so the dumps from SlabMC and vanilla can be diffed. One at a
 //! time because this Azalea can't read smithing trim displays, and a single
 //! `/recipe give @s *` packet would be lost whole. `<file>.ids` lists the
 //! raw display ids beside each display.

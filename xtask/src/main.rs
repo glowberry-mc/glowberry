@@ -1,10 +1,10 @@
 //! Developer tasks. Run with `cargo xtask <task>`.
 //!
-//! `datagen` downloads Mojang's server jar for the version PatinaMC targets, runs
+//! `datagen` downloads Mojang's server jar for the version SlabMC targets, runs
 //! the vanilla data generator and the block and item extractor, copies the
-//! structure templates PatinaMC places out of the jar, and leaves it all in
-//! `data/generated`. The `patinamc-data`, `patinamc-features` and
-//! `patinamc-structures` build scripts turn that output into Rust. None of it is ever committed: it is Mojang's
+//! structure templates SlabMC places out of the jar, and leaves it all in
+//! `data/generated`. The `slabmc-data`, `slabmc-features` and
+//! `slabmc-structures` build scripts turn that output into Rust. None of it is ever committed: it is Mojang's
 //! data, covered by their EULA, not our MIT licence.
 //!
 //! `client <address> [username]` downloads the vanilla client into
@@ -25,7 +25,7 @@ mod ram;
 mod redstone_bench;
 mod worlddiff;
 
-/// The Minecraft release PatinaMC targets. Bump this, rerun `cargo xtask datagen`
+/// The Minecraft release SlabMC targets. Bump this, rerun `cargo xtask datagen`
 /// and fix whatever the generated code breaks.
 const MC_VERSION: &str = "26.3";
 const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
@@ -144,7 +144,7 @@ fn bundled_jars(archive: &mut zip::ZipArchive<fs::File>, work_dir: &Path) -> Res
 }
 
 /// The structure templates features and structures place, by folder: fossils
-/// and springs for `patinamc-features`, the rest for `patinamc-structures`. The data
+/// and springs for `slabmc-features`, the rest for `slabmc-structures`. The data
 /// generator doesn't export templates, so they come straight from the
 /// server's jar, laid out as in a data pack.
 const TEMPLATES: &str = "data/minecraft/structure/";
@@ -203,10 +203,10 @@ fn extract_templates(server_jar: &Path, generated: &Path) -> Result<()> {
 
 fn extract_block_data(jars: &[PathBuf], work_dir: &Path, generated: &Path) -> Result<()> {
     let mut jars = jars.to_vec();
-    let classes = work_dir.join("patinamc-extractor");
+    let classes = work_dir.join("slabmc-extractor");
     fs::create_dir_all(&classes)?;
     let source = workspace_root().join("xtask/extractor/Extract.java");
-    println!("compiling the PatinaMC data extractor");
+    println!("compiling the SlabMC data extractor");
     let status = Command::new("javac")
         .arg("-cp")
         .arg(env::join_paths(&jars)?)

@@ -1,11 +1,11 @@
 #![cfg(target_arch = "wasm32")]
 
-use patinamc_plugin::{Player, random_f64, register_command};
+use slabmc_plugin::{Player, random_f64, register_command};
 
 const REACH: f64 = 10_000.0;
 const HEIGHT: f64 = 150.0;
 
-patinamc_plugin::plugin!(init = init, command = rtp);
+slabmc_plugin::plugin!(init = init, command = rtp);
 
 fn init() {
     assert!(register_command("rtp", 2, 0));

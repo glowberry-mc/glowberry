@@ -25,13 +25,13 @@ struct Summary<'a> {
     exact_order: bool,
     bounds: [i32; 4],
     elapsed_seconds: f64,
-    generation_seconds_vanilla_patina: Vec<[f64; 2]>,
+    generation_seconds_vanilla_slabmc: Vec<[f64; 2]>,
     block_state_match_percent: f64,
     block_id_match_percent: f64,
     biome_match_percent: f64,
-    vanilla_vs_patina: &'a Report,
+    vanilla_vs_slabmc: &'a Report,
     vanilla_self_diff: Option<&'a Report>,
-    patina_self_diff: Option<&'a Report>,
+    slabmc_self_diff: Option<&'a Report>,
     structures: Option<&'a structures::Report>,
 }
 
@@ -67,13 +67,13 @@ pub fn write(
         exact_order: options.exact_order,
         bounds: square.bounds(),
         elapsed_seconds: elapsed,
-        generation_seconds_vanilla_patina: generation_seconds,
+        generation_seconds_vanilla_slabmc: generation_seconds,
         block_state_match_percent: primary.blocks.percent(),
         block_id_match_percent: primary.block_ids.percent(),
         biome_match_percent: primary.biomes.percent(),
-        vanilla_vs_patina: primary,
+        vanilla_vs_slabmc: primary,
         vanilla_self_diff: noise.map(|pair| &pair[0]),
-        patina_self_diff: noise.map(|pair| &pair[1]),
+        slabmc_self_diff: noise.map(|pair| &pair[1]),
         structures,
     };
     let mut json = BufWriter::new(File::create(out.join("report.json"))?);
@@ -90,10 +90,10 @@ pub fn write(
         primary.compared_chunks,
         primary.skipped_chunks.len()
     );
-    writeln!(md, "| Run | Vanilla generation | PatinaMC generation |")?;
+    writeln!(md, "| Run | Vanilla generation | SlabMC generation |")?;
     writeln!(md, "| --- | ---: | ---: |")?;
-    for (index, [vanilla, patina]) in summary.generation_seconds_vanilla_patina.iter().enumerate() {
-        writeln!(md, "| {} | {vanilla:.1}s | {patina:.1}s |", index + 1)?;
+    for (index, [vanilla, slabmc]) in summary.generation_seconds_vanilla_slabmc.iter().enumerate() {
+        writeln!(md, "| {} | {vanilla:.1}s | {slabmc:.1}s |", index + 1)?;
     }
     writeln!(md)?;
     match_header(&mut md)?;
@@ -115,10 +115,10 @@ pub fn write(
     ] {
         match_row(&mut md, name, stat)?;
     }
-    let [vanilla_lit, patina_lit] = saved.chunks_with_light_on;
+    let [vanilla_lit, slabmc_lit] = saved.chunks_with_light_on;
     writeln!(
         md,
-        "\nSaved with light on: {vanilla_lit} vanilla chunks, {patina_lit} PatinaMC chunks."
+        "\nSaved with light on: {vanilla_lit} vanilla chunks, {slabmc_lit} SlabMC chunks."
     )?;
 
     if options.exact_order {
@@ -127,7 +127,7 @@ pub fn write(
             "\nBoth worlds replayed the [recorded decoration order](decoration-order.txt)."
         )?;
     }
-    if let Some([vanilla, patina]) = noise {
+    if let Some([vanilla, slabmc]) = noise {
         if options.exact_order {
             writeln!(md, "\n## Repeatability\n")?;
             writeln!(md, "The second run uses the same decoration order.")?;
@@ -140,7 +140,7 @@ pub fn write(
         }
         writeln!(md, "Each server is compared with its own first run.\n")?;
         match_header(&mut md)?;
-        for (name, diff) in [("Vanilla", vanilla), ("PatinaMC", patina)] {
+        for (name, diff) in [("Vanilla", vanilla), ("SlabMC", slabmc)] {
             match_row(&mut md, &format!("{name} block states"), &diff.blocks)?;
             match_row(&mut md, &format!("{name} block IDs"), &diff.block_ids)?;
             match_row(&mut md, &format!("{name} surface columns"), &diff.surface)?;
@@ -167,7 +167,7 @@ pub fn write(
     writeln!(md, "\n## Heightmaps\n")?;
     writeln!(
         md,
-        "| Heightmap | Different columns | Compared columns | Max height gap | Missing vanilla chunks | Missing PatinaMC chunks |"
+        "| Heightmap | Different columns | Compared columns | Max height gap | Missing vanilla chunks | Missing SlabMC chunks |"
     )?;
     writeln!(md, "| --- | ---: | ---: | ---: | ---: | ---: |")?;
     for (name, map) in &primary.heightmaps {
@@ -183,7 +183,7 @@ pub fn write(
     }
 
     writeln!(md, "\n## Top 15 block ID substitutions\n")?;
-    writeln!(md, "| Vanilla | PatinaMC | Blocks |")?;
+    writeln!(md, "| Vanilla | SlabMC | Blocks |")?;
     writeln!(md, "| --- | --- | ---: |")?;
     for row in primary.confusions.iter().take(15) {
         writeln!(
@@ -201,10 +201,7 @@ pub fn write(
     )?;
 
     writeln!(md, "\n## Feature block counts\n")?;
-    writeln!(
-        md,
-        "| Block | Vanilla | PatinaMC | PatinaMC minus vanilla |"
-    )?;
+    writeln!(md, "| Block | Vanilla | SlabMC | SlabMC minus vanilla |")?;
     writeln!(md, "| --- | ---: | ---: | ---: |")?;
     for row in primary.block_counts.iter().filter(|row| row.feature) {
         writeln!(
@@ -223,18 +220,18 @@ pub fn write(
     for row in primary.worst_chunks.iter().take(15) {
         writeln!(md, "| {} | {} | {} |", row.x, row.z, row.blocks)?;
     }
-    if let Some([vanilla, patina]) = noise {
+    if let Some([vanilla, slabmc]) = noise {
         writeln!(
             md,
-            "\nSkipped chunks in self-comparisons: {} vanilla, {} PatinaMC.",
+            "\nSkipped chunks in self-comparisons: {} vanilla, {} SlabMC.",
             vanilla.skipped_chunks.len(),
-            patina.skipped_chunks.len()
+            slabmc.skipped_chunks.len()
         )?;
     }
     writeln!(
         md,
         "\n[JSON report](report.json) · [Vanilla surface](surface-vanilla.png) · \
-        [PatinaMC surface](surface-patina.png) · [Column diff](surface-diff.png)"
+        [SlabMC surface](surface-slabmc.png) · [Column diff](surface-diff.png)"
     )?;
     fs::write(out.join("summary.md"), md)?;
     Ok(())
@@ -273,7 +270,7 @@ fn structure_section(md: &mut String, report: &structures::Report) -> std::fmt::
     for start in report.shared.iter().filter(|s| !s.examples.is_empty()) {
         writeln!(
             md,
-            "\n{} at {}, {} (vanilla / PatinaMC):\n",
+            "\n{} at {}, {} (vanilla / SlabMC):\n",
             short(&start.id),
             start.chunk[0],
             start.chunk[1]
@@ -284,7 +281,7 @@ fn structure_section(md: &mut String, report: &structures::Report) -> std::fmt::
     }
     for (side, only) in [
         ("vanilla", &report.left_only),
-        ("PatinaMC", &report.right_only),
+        ("SlabMC", &report.right_only),
     ] {
         writeln!(md, "\nStarts only {side} has:\n")?;
         for (id, chunks) in only {

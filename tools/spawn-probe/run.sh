@@ -9,4 +9,4 @@ if [ "${1:-}" = placements ]; then
     cat "$work/mobs.txt"
     exit
 fi
-exec "$here/../run-java.sh" "$here/SpawnProbe.java" "${TMPDIR:-/tmp}/patinamc-spawn-probe" "$@"
+exec "$here/../run-java.sh" "$here/SpawnProbe.java" "${TMPDIR:-/tmp}/slabmc-spawn-probe" "$@"

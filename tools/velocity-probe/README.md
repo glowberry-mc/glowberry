@@ -1,11 +1,11 @@
 # Compact velocity probe
 
 Prints the bytes that vanilla's low precision vector codec emits for the
-inputs used by the Rust fixtures in `crates/patinamc-protocol/src/codec.rs`.
+inputs used by the Rust fixtures in `crates/slabmc-protocol/src/codec.rs`.
 The probe calls the codec directly through the public vector API.
 
 Run with Java 25 and the files from `cargo xtask datagen` in `data/` or next
-to `PATINAMC_DATA_DIR`.
+to `SLABMC_DATA_DIR`.
 
 ```sh
 tools/run-java.sh tools/velocity-probe/VelocityProbe.java "$(mktemp -d)"

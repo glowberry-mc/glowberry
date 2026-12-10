@@ -10,7 +10,7 @@ without starting a server, and records the tags a joining client is sent:
 
 ```sh
 tools/datapack-probe/run.sh /tmp/datapack-ref
-PATINAMC_DATAPACK_PROBE=/tmp/datapack-ref cargo test -p patinamc-protocol update_tags_match_vanilla
+SLABMC_DATAPACK_PROBE=/tmp/datapack-ref cargo test -p slabmc-protocol update_tags_match_vanilla
 ```
 
 Vanilla keeps the registries and each registry's tags in hash maps, so their
@@ -19,4 +19,4 @@ both packets into sorted maps and compares those; a tag's member order is
 kept, since the client shows and picks members in it.
 
 It needs Java 25 and the server jar from `cargo xtask datagen`, either in
-`data/` or next to `PATINAMC_DATA_DIR`. Keep the dumps outside the repository.
+`data/` or next to `SLABMC_DATA_DIR`. Keep the dumps outside the repository.

@@ -3,12 +3,12 @@
 
 ```sh
 tools/feature-probe/run.sh <command> [arguments...] > out.txt
-PATINAMC_FEATURE_PROBE=/tmp/probe cargo test --release -p patinamc-features
+SLABMC_FEATURE_PROBE=/tmp/probe cargo test --release -p slabmc-features
 ```
 
 Server log prefixes go to stdout too; strip them with
 `sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //'`. The tests read these files
-from `PATINAMC_FEATURE_PROBE` and skip when it is unset:
+from `SLABMC_FEATURE_PROBE` and skip when it is unset:
 
 | Command | File | What it shows |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ for f in tools/feature-probe/places/*.txt; do
 done
 ```
 
-Set `PATINAMC_FEATURE_PROBE_CASE` to a filename stem, such as `tree_shapes`,
+Set `SLABMC_FEATURE_PROBE_CASE` to a filename stem, such as `tree_shapes`,
 to replay a single experiment file with the `places_match_vanilla` test.
 Run the probe with `PROBE_NEXT_RANDOM=1` to also compare the random source's
 next value after each placement. The fake level creates vanilla block entities
@@ -64,7 +64,7 @@ Never commit the dumps: they are Mojang's output.
 ## Vanilla worlds
 
 `vanilla-world.sh <dir> <seed> x1 z1 x2 z2 [data pack]` runs the server jar
-in `<dir>` on loopback (`PATINAMC_PROBE_PORT`, default 25791) with
+in `<dir>` on loopback (`SLABMC_PROBE_PORT`, default 25791) with
 structures off, freezes ticking, force loads the box of chunks given (at most
 256), saves and stops. The world ends up in `<dir>/world`.
 `datapack.py <data dir> <out> nofeatures` writes a pack with every biome's
@@ -75,7 +75,7 @@ that flowed.
 ```sh
 python3 tools/feature-probe/datapack.py data/generated /tmp/nofeatures nofeatures
 tools/feature-probe/vanilla-world.sh /tmp/v42 42 -8 -8 7 7 /tmp/nofeatures
-PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server parity
+SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
 ```
 
 ## What the probes showed
@@ -103,7 +103,7 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
 - **Trees.** The trunk height is drawn first, then the foliage's height and
   radius. Each trunk and foliage placer's shape, draws and order came from
   `place` traces, as did the decorators. The fancy oak's crown is measured
-  in `patinamc-features`' `tree.rs`.
+  in `slabmc-features`' `tree.rs`.
 - **Leaf distance.** Last, a tree walks its leaves outwards from its logs
   and the soil under them, one layer at a time. Each layer is a Java hash
   set, taken first position first, and a leaf reached twice keeps the later
@@ -147,10 +147,10 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   wrote a marker only if a mushroom placed successfully. Grass failed
   both in the open and under a stone roof, while podzol succeeded. A chunk
   reads full raw brightness during decoration as long as no chunk near it
-  has been lit, and PatinaMC always decorates that way.
+  has been lit, and SlabMC always decorates that way.
 - **Mushrooms on dark ground.** Vanilla still leaves a few small mushrooms
-  on plain grass, and PatinaMC leaves none: on seed 42, radius 16, vanilla
-  had 11 brown mushrooms on grass and PatinaMC 0. They come from the
+  on plain grass, and SlabMC leaves none: on seed 42, radius 16, vanilla
+  had 11 brown mushrooms on grass and SlabMC 0. They come from the
   ordinary `brown_mushroom_normal` and `red_mushroom_normal` patches, not
   from fallen trees. Vanilla's light engine spreads sky light out of lit
   chunks into their unlit neighbours, and a chunk that decorates late
@@ -173,13 +173,13 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
 - **Mushrooms on fallen logs.** `attached_to_logs` puts its block on a log
   whatever the brightness, and vanilla keeps it: in a real seed 42 world
   with fallen oaks made common and their mushroom chance set to 1, 81 of
-  121 logs kept one, 49 red and 32 brown. Where vanilla and PatinaMC grow
+  121 logs kept one, 49 red and 32 brown. Where vanilla and SlabMC grow
   the same fallen tree its mushrooms match in colour and place, far from
   the origin too (`places/fallen_far.txt`). In dark forests the count
   still differs, because decoration order changes which fallen trees
   grow. On seed 42 vanilla grew a fallen oak with two red mushrooms at
   -117 70 5 in both runs of one forceload layout and in none of four
-  other layouts, and PatinaMC's own runs disagree with each other in the
+  other layouts, and SlabMC's own runs disagree with each other in the
   same way.
 - **Shelf mushrooms.** On a fallen tree the decorator works differently
   from a standing trunk (`places/shelf_x.txt`, `places/shelf_y.txt`):
@@ -201,17 +201,17 @@ PATINAMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p patinamc-server par
   are decoration order, not ore placement. Each of these ores replaces
   the other two, so where blobs from two chunks overlap the chunk
   decorated last wins. Three checks on seed 4, chunks -4,-116 to 3,-109,
-  with data packs from `datapack.py` and PatinaMC built against the same
-  data through `PATINAMC_DATA_DIR`:
+  with data packs from `datapack.py` and SlabMC built against the same
+  data through `SLABMC_DATA_DIR`:
   - With only `ore_andesite_upper` and `ore_andesite_lower`, vanilla and
-    PatinaMC match on every block.
+    SlabMC match on every block.
   - With all six stone ores, every difference is one of the three stones
     for another, never stone for a variant: 657 blocks between the two
     servers, 242 between two identical vanilla runs, and 6,626 between
-    PatinaMC and itself in reverse order.
+    SlabMC and itself in reverse order.
   - With the blobs kept inside their chunks (size 24, a fixed offset of 8
     in place of `in_square`, 30 per ore between y 20 and 30), the two
-    servers match on all 40,963 stone blocks, and PatinaMC matches itself
+    servers match on all 40,963 stone blocks, and SlabMC matches itself
     in reverse order.
 
   `places/stone.txt` replays the overlap on the fake level: three or four

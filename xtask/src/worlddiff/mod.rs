@@ -1,4 +1,4 @@
-//! Compare saved chunks of a normal world from vanilla and PatinaMC.
+//! Compare saved chunks of a normal world from vanilla and SlabMC.
 
 mod compare;
 mod generate;
@@ -111,7 +111,7 @@ impl Options {
             exact_order: false,
             twice: false,
             structures: false,
-            out: temp_path("patinamc-worlddiff"),
+            out: temp_path("slabmc-worlddiff"),
             sweep: None,
         };
         let mut explicit_centre = false;
@@ -223,7 +223,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     }
     let options = Options::parse(args)?;
     let root = workspace_root();
-    let jar = env::var_os("PATINAMC_SERVER_JAR")
+    let jar = env::var_os("SLABMC_SERVER_JAR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
     let jar = if options.exact_order {
@@ -231,7 +231,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     } else {
         jar.canonicalize().map_err(|error| {
             format!(
-                "{}: {error}. Run cargo xtask datagen or set PATINAMC_SERVER_JAR",
+                "{}: {error}. Run cargo xtask datagen or set SLABMC_SERVER_JAR",
                 jar.display()
             )
         })?
@@ -240,7 +240,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     fs::create_dir(&options.out)?;
     let out = options.out.canonicalize()?;
     println!("Writing worlddiff output to {}", out.display());
-    let server = if let Some(server) = env::var_os("PATINAMC_WORLDDIFF_SERVER") {
+    let server = if let Some(server) = env::var_os("SLABMC_WORLDDIFF_SERVER") {
         PathBuf::from(server).canonicalize()?
     } else {
         generate::build_server(&root, &out)?
@@ -278,7 +278,7 @@ fn run_sample(
     server: &Path,
 ) -> Result<compare::Report> {
     fs::create_dir(out)?;
-    let work = temp_path("patinamc-worlddiff-worlds");
+    let work = temp_path("slabmc-worlddiff-worlds");
     fs::create_dir(&work)?;
     let report = run_seed(options, seed, square, out, &work, jar, server)
         .map_err(|e| format!("{e}; temporary worlds and logs are in {}", work.display()))?;
@@ -300,7 +300,7 @@ fn run_seed(
     let mut generation_seconds = Vec::new();
     for trial in 0..=usize::from(options.twice) {
         let vanilla = work.join(format!("vanilla-{}", trial + 1));
-        let patina = work.join(format!("patina-{}", trial + 1));
+        let slabmc = work.join(format!("slabmc-{}", trial + 1));
         let bounds = square.with_margin();
         println!("Seed {seed}, run {}: generating vanilla", trial + 1);
         let time = Instant::now();
@@ -315,10 +315,10 @@ fn run_seed(
             None
         };
         let vanilla_seconds = time.elapsed().as_secs_f64();
-        println!("Seed {seed}, run {}: generating PatinaMC", trial + 1);
+        println!("Seed {seed}, run {}: generating SlabMC", trial + 1);
         let time = Instant::now();
-        generate::patina(
-            &patina,
+        generate::slabmc(
+            &slabmc,
             server,
             seed,
             bounds,
@@ -327,23 +327,23 @@ fn run_seed(
             order.as_deref(),
         )?;
         generation_seconds.push([vanilla_seconds, time.elapsed().as_secs_f64()]);
-        worlds.push((vanilla, patina));
+        worlds.push((vanilla, slabmc));
     }
 
     println!("Seed {seed}: comparing saved chunks");
-    let (vanilla, patina) = &worlds[0];
-    let primary = compare::worlds(vanilla, patina, square, Some((out, &options.slices)))?;
-    let noise = if let Some((vanilla_again, patina_again)) = worlds.get(1) {
+    let (vanilla, slabmc) = &worlds[0];
+    let primary = compare::worlds(vanilla, slabmc, square, Some((out, &options.slices)))?;
+    let noise = if let Some((vanilla_again, slabmc_again)) = worlds.get(1) {
         Some([
             compare::worlds(vanilla, vanilla_again, square, None)?,
-            compare::worlds(patina, patina_again, square, None)?,
+            compare::worlds(slabmc, slabmc_again, square, None)?,
         ])
     } else {
         None
     };
     let structures = options
         .structures
-        .then(|| structures::worlds(vanilla, patina, square))
+        .then(|| structures::worlds(vanilla, slabmc, square))
         .transpose()?;
     let elapsed = started.elapsed().as_secs_f64();
     report::write(

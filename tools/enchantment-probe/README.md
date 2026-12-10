@@ -8,9 +8,9 @@ Run `cargo xtask datagen` first to fetch the jar and its libraries. Then
 run the probe and the focused comparison from the repository root.
 
 ```sh
-probe=$(mktemp -d /tmp/patinamc-enchantment.XXXXXX)
+probe=$(mktemp -d /tmp/slabmc-enchantment.XXXXXX)
 tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java "$probe"
-PATINAMC_ENCHANTMENT_PROBE="$probe/vanilla.tsv" cargo test -p patinamc-server enchantment_outcomes_match_vanilla
+SLABMC_ENCHANTMENT_PROBE="$probe/vanilla.tsv" cargo test -p slabmc-server enchantment_outcomes_match_vanilla
 ```
 
 The dump contains 240 offer rows, including the clue and full enchantment

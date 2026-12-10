@@ -1,0 +1,635 @@
+//! Replays `tools/redstone-probe/layouts.txt` and compares every tick with
+//! the trace the probe recorded from vanilla.
+
+use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
+
+use slabmc_data::{BlockId, BlockState, ItemId};
+use slabmc_protocol::{item::ItemStack, packets::block::BlockPos};
+use uuid::Uuid;
+
+use crate::{
+    block::{Actor, BlockWorld, Effect, flags},
+    block_entity::{
+        BlockEntityData, StorageBlockEntity, StorageKind,
+        furnace::{Furnace, FurnaceKind},
+    },
+    game::{
+        Game,
+        entity_chunks::tests::{TestWorld, load, open_game},
+    },
+    rng::Rng,
+    world::{Traced, chunk::ChunkPos},
+};
+
+const LAYOUTS: &str = include_str!("../../../../../tools/redstone-probe/layouts.txt");
+
+/// The probe keeps this many chunks either side of the origin ticking.
+/// Block ticks here also want each chunk's neighbours loaded.
+const RADIUS: i32 = 3;
+
+struct Layout<'a> {
+    name: &'a str,
+    y: i32,
+    ticks: i32,
+    bottom: i32,
+    top: i32,
+    bounds: [i32; 4],
+    actions: Vec<Action<'a>>,
+}
+
+struct Action<'a> {
+    tick: i32,
+    period: i32,
+    kind: Kind<'a>,
+}
+
+enum Kind<'a> {
+    Set([i32; 3], [i32; 3], BlockState),
+    /// Set, but shaped by the neighbours first, as a builder's block is.
+    Place([i32; 3], [i32; 3], BlockState),
+    Use([i32; 3]),
+    Summon(&'a str, [f64; 3], &'a str),
+    Kill,
+    Items([i32; 3], usize, &'a str, i32),
+    /// The time of day.
+    Time(i64),
+    Weather(&'a str),
+}
+
+impl Layout<'_> {
+    fn inside(&self, pos: BlockPos) -> bool {
+        let y = pos.y - self.y;
+        let [min_x, min_z, max_x, max_z] = self.bounds;
+        (self.bottom..=self.top).contains(&y)
+            && (min_x..=max_x).contains(&pos.x)
+            && (min_z..=max_z).contains(&pos.z)
+    }
+
+    fn at(&self, pos: BlockPos) -> String {
+        format!("{},{},{}", pos.x, pos.y - self.y, pos.z)
+    }
+}
+
+pub(crate) fn state(text: &str) -> BlockState {
+    let (name, properties) = text.split_once('[').unwrap_or((text, ""));
+    let mut state = BlockId::from_name(name)
+        .unwrap_or_else(|| panic!("no block {name}"))
+        .default_state();
+    for property in properties
+        .trim_end_matches(']')
+        .split(',')
+        .filter(|s| !s.is_empty())
+    {
+        let (name, value) = property.split_once('=').unwrap();
+        state = state
+            .with_str(name, value)
+            .unwrap_or_else(|| panic!("bad property {property} in {text}"));
+    }
+    state
+}
+
+fn parse(layouts: &str) -> Vec<Layout<'_>> {
+    let mut parsed: Vec<Layout<'_>> = Vec::new();
+    for line in layouts.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let number = |index: usize| fields[index].parse::<i32>().unwrap();
+        if fields[0] == "case" {
+            let bounds = if fields.len() == 10 {
+                [number(6), number(7), number(8), number(9)]
+            } else {
+                [0, 0, 15, 15]
+            };
+            parsed.push(Layout {
+                name: fields[1],
+                y: number(2),
+                ticks: number(3),
+                bottom: number(4),
+                top: number(5),
+                bounds,
+                actions: Vec::new(),
+            });
+            continue;
+        }
+        let (tick, period) = match fields[0].split_once('%') {
+            Some((tick, period)) => (tick.parse().unwrap(), period.parse().unwrap()),
+            None => (number(0), 0),
+        };
+        let kind = match fields[1] {
+            "use" => Kind::Use([number(2), number(3), number(4)]),
+            "items" => Kind::Items(
+                [number(2), number(3), number(4)],
+                fields[5].parse().unwrap(),
+                fields[6],
+                number(7),
+            ),
+            "kill" => Kind::Kill,
+            "time" => Kind::Time(fields[2].parse().unwrap()),
+            "weather" => Kind::Weather(fields[2]),
+            "summon" => Kind::Summon(
+                fields[2],
+                [3, 4, 5].map(|index| fields[index].parse().unwrap()),
+                fields.get(6).copied().unwrap_or(""),
+            ),
+            _ => {
+                let first = if fields[1] == "place" { 2 } else { 1 };
+                let min = [number(first), number(first + 1), number(first + 2)];
+                let max = if fields.len() == first + 7 {
+                    [number(first + 3), number(first + 4), number(first + 5)]
+                } else {
+                    min
+                };
+                let state = state(fields[fields.len() - 1]);
+                if first == 2 {
+                    Kind::Place(min, max, state)
+                } else {
+                    Kind::Set(min, max, state)
+                }
+            }
+        };
+        parsed
+            .last_mut()
+            .expect("a case line first")
+            .actions
+            .push(Action { tick, period, kind });
+    }
+    parsed
+}
+
+/// One game tick, in the game loop's order, without the player handling.
+fn step(game: &mut Game) {
+    game.world.tick();
+    game.world.step_time_and_weather();
+    game.run_scheduled_ticks();
+    game.run_block_events();
+    game.tick_entities();
+    game.step_on_plates();
+    game.sweep_entities();
+    game.tick_block_entities();
+}
+
+fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
+    let hand = ItemStack::EMPTY;
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    match action.kind {
+        Kind::Set(min, max, state) => {
+            for z in min[2]..=max[2] {
+                for y in min[1]..=max[1] {
+                    for x in min[0]..=max[0] {
+                        level.set_block(BlockPos::new(x, layout.y + y, z), state, flags::DEFAULT);
+                    }
+                }
+            }
+        }
+        Kind::Place(min, max, state) => {
+            for z in min[2]..=max[2] {
+                for y in min[1]..=max[1] {
+                    for x in min[0]..=max[0] {
+                        let pos = BlockPos::new(x, layout.y + y, z);
+                        let shaped = level.shaped_by_neighbours(pos, state);
+                        level.set_block(pos, shaped, flags::DEFAULT);
+                    }
+                }
+            }
+        }
+        Kind::Use([x, y, z]) => {
+            let pos = BlockPos::new(x, layout.y + y, z);
+            let actor = Actor {
+                entity_id: 0,
+                position: [f64::from(x) + 0.5, f64::from(pos.y), f64::from(z) + 0.5],
+                yaw: 0.0,
+                pitch: 0.0,
+                sneaking: false,
+                crouching: false,
+                main_hand: &hand,
+                off_hand: &hand,
+                creative: true,
+                may_build: true,
+            };
+            let state = level.block(pos);
+            (level.rules.interact(state))(&mut level, pos, state, &actor);
+        }
+        Kind::Items([x, y, z], slot, item, count) => {
+            let pos = BlockPos::new(x, layout.y + y, z);
+            let stack = ItemId::from_name(&format!("minecraft:{item}"))
+                .map_or(ItemStack::EMPTY, |item| ItemStack::new(item, count, None));
+            let name = level.block(pos).block().name();
+            let world = level.world_mut().unwrap();
+            if let Some(kind) = FurnaceKind::from_id(name) {
+                if world.block_entity(pos).is_none() {
+                    world.set_block_entity(
+                        pos,
+                        BlockEntityData::Furnace(Box::new(Furnace::new(kind))),
+                    );
+                }
+                let furnace = world.block_entity_mut(pos).unwrap().as_furnace_mut();
+                furnace.unwrap().set_slot(slot, stack);
+                // Nor a furnace's, unless it is the slot being smelted.
+                if slot != 0 {
+                    return;
+                }
+            } else {
+                let kind = StorageKind::from_id(name).expect("a container");
+                if world.block_entity(pos).is_none() {
+                    world.set_block_entity(
+                        pos,
+                        BlockEntityData::Storage(StorageBlockEntity::new(kind)),
+                    );
+                }
+                let storage = world.block_entity_mut(pos).unwrap().as_storage_mut();
+                storage.unwrap().items[slot] = stack;
+            }
+            // Vanilla's `item replace` doesn't tell a hopper's comparators.
+            if !name.ends_with("hopper") {
+                crate::block::redstone::notify_comparators(&mut level, pos);
+            }
+        }
+        Kind::Summon(kind, [x, y, z], nbt) => {
+            game.summon_for_trace(kind, [x, f64::from(layout.y) + y, z], nbt);
+            return;
+        }
+        Kind::Kill => {
+            game.discard_entities_for_trace();
+            return;
+        }
+        Kind::Time(ticks) => {
+            game.world.set_day_time(ticks);
+            return;
+        }
+        Kind::Weather(weather) => {
+            // Long enough that the weather cycle doesn't end it mid-layout.
+            let (clear, rain) = if weather == "clear" {
+                (100_000, 0)
+            } else {
+                (0, 100_000)
+            };
+            game.world
+                .set_weather(clear, rain, weather != "clear", weather == "thunder");
+            return;
+        }
+    }
+    let effects = level.effects;
+    game.apply_effects(effects);
+}
+
+/// A level event or sound as the probe writes it, with heights left
+/// absolute: the caller makes them relative.
+pub(in crate::game) fn trace_effect(trace: &mut Vec<String>, effect: &Effect) {
+    match effect {
+        Effect::Event { event, .. } => trace.push(format!(
+            "l {} {} {} {} {}",
+            event.event, event.pos.x, event.pos.y, event.pos.z, event.data
+        )),
+        Effect::Sound { sound, .. } => {
+            let name = sound.sound.name();
+            let [x, y, z] = sound.position;
+            trace.push(format!(
+                "p {} {x:?} {y:?} {z:?} {:?} {:?}",
+                name.strip_prefix("minecraft:").unwrap_or(name),
+                sound.volume,
+                sound.pitch
+            ));
+        }
+        _ => {}
+    }
+}
+
+fn run(layouts: &str) -> String {
+    let dir = TestWorld(std::env::temp_dir().join(format!("slabmc-redstone-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    for x in -RADIUS..=RADIUS {
+        for z in -RADIUS..=RADIUS {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    game.rng = Rng::seeded(42);
+    let mut out = String::new();
+    for layout in parse(layouts) {
+        let [min_x, min_z, max_x, max_z] = layout.bounds;
+        let mut previous = BTreeMap::new();
+        // Whatever counts game time starts each layout on the same beat, as
+        // in the probe.
+        while game.world.game_time() % 20 != 0 {
+            step(&mut game);
+        }
+        for tick in 0..=layout.ticks {
+            let prefix = format!("{} {tick} ", layout.name);
+            // Setup is not part of the comparison, as in the probe.
+            if tick != 0 {
+                game.world.trace = Some(Vec::new());
+                game.effect_trace = Some(Vec::new());
+            }
+            for action in &layout.actions {
+                let due = if action.period == 0 {
+                    tick == action.tick
+                } else {
+                    tick % action.period == action.tick
+                };
+                if due {
+                    apply(&mut game, &layout, action);
+                }
+            }
+            if tick != 0 {
+                step(&mut game);
+            }
+            for traced in game.world.trace.take().unwrap_or_default() {
+                match traced {
+                    Traced::Set(pos, state) if layout.inside(pos) => {
+                        writeln!(out, "{prefix}s {}={}", layout.at(pos), state.id()).unwrap();
+                    }
+                    Traced::Event(event) if layout.inside(event.pos) => {
+                        let name = event.block.name();
+                        writeln!(
+                            out,
+                            "{prefix}e {} {} {} {}",
+                            layout.at(event.pos),
+                            name.strip_prefix("minecraft:").unwrap_or(name),
+                            event.kind,
+                            event.data
+                        )
+                        .unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            for line in game.effect_trace.take().unwrap_or_default() {
+                let fields: Vec<&str> = line.split(' ').collect();
+                let relative = |text: &str| -> String {
+                    match text.parse::<i32>() {
+                        Ok(y) => (y - layout.y).to_string(),
+                        Err(_) => {
+                            format!("{:?}", text.parse::<f64>().unwrap() - f64::from(layout.y))
+                        }
+                    }
+                };
+                match fields[0] {
+                    "l" => {
+                        let pos = BlockPos::new(
+                            fields[2].parse().unwrap(),
+                            fields[3].parse().unwrap(),
+                            fields[4].parse().unwrap(),
+                        );
+                        if layout.inside(pos) {
+                            writeln!(
+                                out,
+                                "{prefix}l {} {} {}",
+                                fields[1],
+                                layout.at(pos),
+                                fields[5]
+                            )
+                            .unwrap();
+                        }
+                    }
+                    "x" => writeln!(
+                        out,
+                        "{prefix}x {} {} {} {}",
+                        fields[1],
+                        relative(fields[2]),
+                        fields[3],
+                        fields[4]
+                    )
+                    .unwrap(),
+                    _ => {
+                        let at =
+                            [2, 3, 4].map(|i| fields[i].parse::<f64>().unwrap().floor() as i32);
+                        if layout.inside(BlockPos::new(at[0], at[1], at[2])) {
+                            writeln!(
+                                out,
+                                "{prefix}p {} {} {} {} {} {}",
+                                fields[1],
+                                fields[2],
+                                relative(fields[3]),
+                                fields[4],
+                                fields[5],
+                                fields[6]
+                            )
+                            .unwrap();
+                        }
+                    }
+                }
+            }
+            write!(out, "{prefix}=").unwrap();
+            for y in layout.bottom..=layout.top {
+                for z in min_z..=max_z {
+                    for x in min_x..=max_x {
+                        let id = game.world.block(BlockPos::new(x, layout.y + y, z)).id();
+                        if previous.insert((y, z, x), id).unwrap_or(0) != id {
+                            write!(out, " {x},{y},{z}={id}").unwrap();
+                        }
+                    }
+                }
+            }
+            out.push('\n');
+            for line in game.moving_for_trace(&layout.bounds, layout.y, layout.bottom..=layout.top)
+            {
+                writeln!(out, "{prefix}{line}").unwrap();
+            }
+            for line in game.entities_for_trace(layout.y) {
+                writeln!(out, "{prefix}{line}").unwrap();
+            }
+        }
+        game.discard_entities_for_trace();
+    }
+    out
+}
+
+/// What of an entity line can be compared. Where an item lands and how
+/// many drop are random, so an item is only its name. Other entities keep
+/// their place to the nearest thousandth of a block.
+fn entity_summary(line: &str) -> String {
+    let fields: Vec<&str> = line.split(' ').collect();
+    if fields[0] == "item" {
+        let name = fields[4]
+            .rsplit_once('x')
+            .map_or(fields[4], |(name, _)| name);
+        return format!("item {name}");
+    }
+    if fields[0] == "arrow" {
+        // A dispenser's aim is random.
+        return "arrow".to_owned();
+    }
+    if fields[0] == "tnt" {
+        // Primed TNT hops off in a random direction; its height and fuse don't vary.
+        let height: f64 = fields[2].parse().unwrap();
+        return format!("tnt {height:.3} {}", fields[4]);
+    }
+    let mut out = fields[0].to_owned();
+    for field in &fields[1..] {
+        match field.parse::<f64>() {
+            Ok(number) => write!(out, " {number:.3}").unwrap(),
+            Err(_) => write!(out, " {field}").unwrap(),
+        }
+    }
+    out
+}
+
+/// A trace by case and tick, then by the kind of line. Kinds are compared
+/// apart: vanilla sends a sound in the middle of a change, SlabMC after it.
+type Grouped<'a> = BTreeMap<(usize, &'a str, i32), BTreeMap<&'a str, Vec<String>>>;
+
+fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
+    let mut grouped = Grouped::new();
+    let mut cases: Vec<&str> = Vec::new();
+    for line in trace.lines() {
+        let mut fields = line.splitn(4, ' ');
+        let case = fields.next().unwrap();
+        let tick: i32 = fields.next().unwrap().parse().unwrap();
+        let kind = fields.next().unwrap();
+        let mut rest = fields.next().unwrap_or("").to_owned();
+        if kind == "p" && rest.starts_with("entity.arrow.") {
+            // An arrow's own sounds go straight to players, past the blocks.
+            continue;
+        }
+        if kind == "p" {
+            // Pitch is often random: the sound, place and volume have to match.
+            let fields: Vec<&str> = rest.split(' ').collect();
+            rest = fields[..5].join(" ");
+        }
+        if kind == "n" {
+            rest = entity_summary(&rest);
+        }
+        if kind == "x" {
+            // Where primed TNT drifted to is random: its height and power aren't.
+            let fields: Vec<&str> = rest.split(' ').collect();
+            let height: f64 = fields[1].parse().unwrap();
+            rest = format!("{height:.3} {}", fields[3]);
+        }
+        if cases.last() != Some(&case) {
+            cases.push(case);
+        }
+        grouped
+            .entry((cases.len() - 1, case, tick))
+            .or_default()
+            .entry(kind)
+            .or_default()
+            .push(rest);
+    }
+    (grouped, cases)
+}
+
+fn ticks<'a>(
+    trace: &Grouped<'a>,
+    index: usize,
+    case: &'a str,
+) -> Vec<(i32, BTreeMap<&'a str, Vec<String>>)> {
+    trace
+        .range((index, case, i32::MIN)..=(index, case, i32::MAX))
+        .map(|(&(_, _, tick), kinds)| (tick, kinds.clone()))
+        .collect()
+}
+
+/// The cases that differ from vanilla, each with its first difference.
+fn differences(expected: &str, actual: &str) -> Vec<String> {
+    let (expected, cases) = group(expected);
+    let (actual, _) = group(actual);
+    let mut failed = Vec::new();
+    for (index, case) in cases.iter().enumerate() {
+        let (want, got) = (ticks(&expected, index, case), ticks(&actual, index, case));
+        let difference = want
+            .iter()
+            .zip(&got)
+            .find(|(want, got)| want != got)
+            .map(|(want, got)| {
+                let kind = ["s", "e", "l", "p", "x", "=", "m", "n"]
+                    .into_iter()
+                    .find(|kind| want.1.get(kind) != got.1.get(kind))
+                    .unwrap_or("?");
+                let list = |trace: &BTreeMap<&str, Vec<String>>| {
+                    trace.get(kind).cloned().unwrap_or_default()
+                };
+                let (mut vanilla, mut slabmc) = (list(&want.1), list(&got.1));
+                if kind == "=" {
+                    // One long line of states: show only what differs.
+                    let split = |lines: &[String]| -> Vec<String> {
+                        lines
+                            .iter()
+                            .flat_map(|line| line.split(' ').map(str::to_owned))
+                            .collect()
+                    };
+                    let (all_vanilla, all_slabmc) = (split(&vanilla), split(&slabmc));
+                    vanilla = all_vanilla
+                        .iter()
+                        .filter(|entry| !all_slabmc.contains(entry))
+                        .cloned()
+                        .collect();
+                    slabmc = all_slabmc
+                        .iter()
+                        .filter(|entry| !all_vanilla.contains(entry))
+                        .cloned()
+                        .collect();
+                }
+                format!(
+                    "{case} tick {} `{kind}`:\n  vanilla  {vanilla:?}\n  slabmc {slabmc:?}",
+                    want.0,
+                )
+            })
+            .or_else(|| (want.len() != got.len()).then(|| format!("{case}: tick counts differ")));
+        failed.extend(difference);
+    }
+    failed
+}
+
+#[test]
+fn matches_vanilla_redstone_traces() {
+    let Some(reference) = std::env::var_os("SLABMC_REDSTONE_TRACE") else {
+        return;
+    };
+    let reference = fs::read_to_string(reference).unwrap();
+    let layouts = match std::env::var_os("SLABMC_REDSTONE_LAYOUTS") {
+        Some(path) => fs::read_to_string(path).unwrap(),
+        None => LAYOUTS.to_owned(),
+    };
+    let actual = run(&layouts);
+    if let Some(path) = std::env::var_os("SLABMC_REDSTONE_ACTUAL") {
+        fs::write(Path::new(&path), &actual).unwrap();
+    }
+    let failed = differences(&reference, &actual);
+    let total = group(&reference).1.len();
+    println!("{} of {total} layouts match vanilla", total - failed.len());
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// Times every tick of the layouts in `SLABMC_REDSTONE_BENCH`, as the
+/// probe's `bench` mode does for vanilla, and writes `name tick nanoseconds`
+/// lines to `SLABMC_REDSTONE_BENCH_OUT`. `cargo xtask redstone-bench` runs
+/// both and compares them.
+#[test]
+#[ignore = "a benchmark: run it through cargo xtask redstone-bench"]
+fn redstone_bench() {
+    let layouts = std::env::var_os("SLABMC_REDSTONE_BENCH").expect("a layouts file");
+    let layouts = fs::read_to_string(layouts).unwrap();
+    let dir = TestWorld(std::env::temp_dir().join(format!("slabmc-redstone-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    for x in -RADIUS..=RADIUS {
+        for z in -RADIUS..=RADIUS {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let mut out = String::new();
+    for layout in parse(&layouts) {
+        for tick in 0..=layout.ticks {
+            let start = std::time::Instant::now();
+            for action in &layout.actions {
+                let due = if action.period == 0 {
+                    tick == action.tick
+                } else {
+                    tick % action.period == action.tick
+                };
+                if due {
+                    apply(&mut game, &layout, action);
+                }
+            }
+            if tick != 0 {
+                step(&mut game);
+                game.send_light_updates();
+                game.send_block_changes();
+                writeln!(out, "{} {tick} {}", layout.name, start.elapsed().as_nanos()).unwrap();
+            }
+        }
+        game.discard_entities_for_trace();
+    }
+    let path = std::env::var_os("SLABMC_REDSTONE_BENCH_OUT").expect("an output file");
+    fs::write(Path::new(&path), out).unwrap();
+}

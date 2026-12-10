@@ -1,0 +1,512 @@
+//! Vanilla mobs use the same registration and hooks as modded types.
+
+use super::*;
+use crate::loot::{farm_stack, sheep_wool};
+use slabmc_data::recipes::find_crafting_recipe;
+use slabmc_data::{TagKey, tags};
+
+pub(super) fn register(registry: &mut MobRegistry) {
+    registry.register("minecraft:pig", &PIG);
+    registry.register("minecraft:cow", &COW);
+    registry.register("minecraft:sheep", &SHEEP);
+    registry.register("minecraft:chicken", &CHICKEN);
+    registry.register("minecraft:zombie", &zombie::ZOMBIE);
+    registry.register("minecraft:creeper", &creeper::CREEPER);
+    registry.register("minecraft:skeleton", &skeleton::SKELETON);
+    registry.register("minecraft:stray", &skeleton::STRAY);
+    registry.register(nether::ZOMBIFIED, &nether::ZOMBIFIED_PIGLIN);
+    registry.register(nether::HOGLIN, &nether::HOGLIN_TYPE);
+    registry.register(nether::ZOGLIN, &nether::ZOGLIN_TYPE);
+    registry.register(nether::PIGLIN, &nether::PIGLIN_TYPE);
+    registry.register(nether::BRUTE, &nether::BRUTE_TYPE);
+    registry.register(crate::entity::mob::villager::NAME, &villager::VILLAGER);
+    registry.register("minecraft:blaze", &blaze::BLAZE);
+    registry.register(ghast::NAME, &ghast::GHAST);
+    registry.register(strider::NAME, &strider::STRIDER);
+    registry.register("minecraft:magma_cube", &magma_cube::MAGMA_CUBE);
+    registry.register(
+        "minecraft:wither_skeleton",
+        &wither_skeleton::WITHER_SKELETON,
+    );
+    registry.register(spider::SPIDER_NAME, &spider::SPIDER);
+    registry.register(spider::CAVE_SPIDER_NAME, &spider::CAVE_SPIDER);
+    registry.register(enderman::NAME, &enderman::ENDERMAN);
+}
+
+macro_rules! sounds {
+    ($animal:literal) => {
+        MobSounds {
+            ambient: concat!("minecraft:entity.", $animal, ".ambient"),
+            hurt: concat!("minecraft:entity.", $animal, ".hurt"),
+            death: concat!("minecraft:entity.", $animal, ".death"),
+            step: concat!("minecraft:entity.", $animal, ".step"),
+        }
+    };
+}
+
+pub(crate) mod blaze;
+mod creeper;
+pub(crate) mod enderman;
+pub(crate) mod ghast;
+pub(crate) mod magma_cube;
+pub(crate) mod nether;
+mod skeleton;
+pub(crate) mod spider;
+pub(crate) mod strider;
+mod villager;
+pub(crate) mod wither_skeleton;
+mod zombie;
+
+static PIG: MobType = MobType {
+    translation: "entity.minecraft.pig",
+    max_health: 10.0,
+    width: 0.9,
+    height: 0.9,
+    eye_height: 0.765,
+    speed: 0.25,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
+    panic_speed: 1.25,
+    tempt_speed: 1.2,
+    hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
+    }),
+    breeding: Some(Breeding {
+        baby_width: 0.45_f32 as f64,
+        baby_height: 0.45_f32 as f64,
+        baby_eye_height: 0.40625,
+        follow_speed: 1.1,
+        offspring: inherit_appearance,
+        eating_sound: Some(pig_eating_sound),
+    }),
+    food: Some(tags::item::PIG_FOOD),
+    tempt_item: Some("minecraft:carrot_on_a_stick"),
+    tracking_range: 160.0,
+    fall_damage: true,
+    descent_scale: None,
+    appearance: Some(Variant {
+        registry: "minecraft:pig_variant",
+        default: "minecraft:temperate",
+    }),
+    voice: Some(Variant {
+        registry: "minecraft:pig_sound_variant",
+        default: "minecraft:classic",
+    }),
+    initial_state: [0; 5],
+    loot: Some(&MobLoot {
+        raw: "porkchop",
+        cooked: "cooked_porkchop",
+        meat_count: (1, 3),
+        byproduct: None,
+        extra: None,
+    }),
+    sounds: &sounds!("pig"),
+    hooks: MobHooks {
+        initial_metadata: Some(|mob, values| {
+            values.extend([
+                (19, EntityData::PigVariant(mob.variant)),
+                (20, EntityData::PigSound(mob.voice)),
+            ]);
+        }),
+        sound: Some(pig_sound),
+        ..MobHooks::DEFAULT
+    },
+};
+
+static COW: MobType = MobType {
+    translation: "entity.minecraft.cow",
+    max_health: 10.0,
+    width: 0.9,
+    height: 1.4,
+    eye_height: 1.3,
+    speed: 0.2,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
+    panic_speed: 2.0,
+    tempt_speed: 1.25,
+    hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
+    }),
+    breeding: Some(Breeding {
+        baby_width: 0.45_f32 as f64,
+        baby_height: 0.7_f32 as f64,
+        baby_eye_height: 0.69_f32 as f64,
+        follow_speed: 1.25,
+        offspring: inherit_appearance,
+        eating_sound: None,
+    }),
+    food: Some(tags::item::COW_FOOD),
+    tempt_item: None,
+    tracking_range: 160.0,
+    fall_damage: true,
+    descent_scale: None,
+    appearance: Some(Variant {
+        registry: "minecraft:cow_variant",
+        default: "minecraft:temperate",
+    }),
+    voice: Some(Variant {
+        registry: "minecraft:cow_sound_variant",
+        default: "minecraft:classic",
+    }),
+    initial_state: [0; 5],
+    loot: Some(&MobLoot {
+        raw: "beef",
+        cooked: "cooked_beef",
+        meat_count: (1, 3),
+        byproduct: Some(("leather", 2)),
+        extra: None,
+    }),
+    sounds: &sounds!("cow"),
+    hooks: MobHooks {
+        initial_metadata: Some(|mob, values| {
+            values.extend([
+                (18, EntityData::CowVariant(mob.variant)),
+                (19, EntityData::CowSound(mob.voice)),
+            ]);
+        }),
+        sound: Some(cow_sound),
+        ..MobHooks::DEFAULT
+    },
+};
+
+static SHEEP: MobType = MobType {
+    translation: "entity.minecraft.sheep",
+    max_health: 8.0,
+    width: 0.9,
+    height: 1.3,
+    eye_height: 1.235,
+    speed: 0.23,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
+    panic_speed: 1.25,
+    tempt_speed: 1.1,
+    hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
+    }),
+    breeding: Some(Breeding {
+        baby_width: 0.45_f32 as f64,
+        baby_height: 0.65_f32 as f64,
+        baby_eye_height: 0.65625,
+        follow_speed: 1.1,
+        offspring: inherit_wool,
+        eating_sound: None,
+    }),
+    food: Some(tags::item::SHEEP_FOOD),
+    tempt_item: None,
+    tracking_range: 160.0,
+    fall_damage: true,
+    descent_scale: None,
+    appearance: None,
+    voice: None,
+    initial_state: [0; 5],
+    loot: Some(&MobLoot {
+        raw: "mutton",
+        cooked: "cooked_mutton",
+        meat_count: (1, 2),
+        byproduct: None,
+        extra: Some(|mob| (!sheared(mob)).then(|| sheep_wool(mob.state[0], 1))),
+    }),
+    sounds: &sounds!("sheep"),
+    hooks: MobHooks {
+        metadata: Some(|mob, values| {
+            use slabmc_protocol::packets::play::SHEEP_WOOL;
+            values.push((SHEEP_WOOL, EntityData::Byte(mob.state[0])));
+        }),
+        read_field: Some(read_sheep),
+        write_fields: Some(write_sheep),
+        interact: Some(shear),
+        generated: Some(generated_sheep),
+        ..MobHooks::DEFAULT
+    },
+};
+
+static CHICKEN: MobType = MobType {
+    translation: "entity.minecraft.chicken",
+    max_health: 4.0,
+    width: 0.4,
+    height: 0.7,
+    eye_height: 0.644,
+    speed: 0.25,
+    navigation: &navigation::FARM_GROUND,
+    follow_range: 16.0,
+    panic_speed: 1.4,
+    tempt_speed: 1.0,
+    hostile: None,
+    natural_spawn: Some(NaturalSpawn::Animal {
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
+    }),
+    breeding: Some(Breeding {
+        baby_width: 0.3_f32 as f64,
+        baby_height: 0.4_f32 as f64,
+        baby_eye_height: 0.28125,
+        follow_speed: 1.1,
+        offspring: new_chick,
+        eating_sound: None,
+    }),
+    food: Some(tags::item::CHICKEN_FOOD),
+    tempt_item: None,
+    tracking_range: 160.0,
+    fall_damage: false,
+    descent_scale: Some(0.6),
+    appearance: Some(Variant {
+        registry: "minecraft:chicken_variant",
+        default: "minecraft:temperate",
+    }),
+    voice: Some(Variant {
+        registry: "minecraft:chicken_sound_variant",
+        default: "minecraft:classic",
+    }),
+    initial_state: {
+        let [a, b, c, d] = 6000_i32.to_ne_bytes();
+        [a, b, c, d, 0]
+    },
+    loot: Some(&MobLoot {
+        raw: "chicken",
+        cooked: "cooked_chicken",
+        meat_count: (1, 1),
+        byproduct: Some(("feather", 2)),
+        extra: None,
+    }),
+    sounds: &sounds!("chicken"),
+    hooks: MobHooks {
+        initial_metadata: Some(|mob, values| {
+            values.extend([
+                (18, EntityData::ChickenVariant(mob.variant)),
+                (19, EntityData::ChickenSound(mob.voice)),
+            ]);
+        }),
+        read_field: Some(read_chicken),
+        write_fields: Some(write_chicken),
+        summoned: Some(summoned_chicken),
+        generated: Some(|mob, _, random| set_egg_timer(mob, 6000 + random.below(6000))),
+        tick: Some(lay_egg),
+        sound: Some(chicken_sound),
+        ..MobHooks::DEFAULT
+    },
+};
+
+fn pig_sound(mob: &Mob, sound: MobSound) -> &'static str {
+    let sounds = if mob.age < 0 {
+        &sounds!("baby_pig")
+    } else if matches!(sound, MobSound::Step) {
+        mob.ty.sounds
+    } else {
+        match mob.ty.variant_name(mob.voice, true) {
+            Some("minecraft:big") => &sounds!("pig_big"),
+            Some("minecraft:mini") => &sounds!("pig_mini"),
+            _ => mob.ty.sounds,
+        }
+    };
+    sounds.get(sound)
+}
+
+fn pig_eating_sound(mob: &Mob) -> &'static str {
+    if mob.age < 0 {
+        "minecraft:entity.baby_pig.eat"
+    } else {
+        match mob.ty.variant_name(mob.voice, true) {
+            Some("minecraft:big") => "minecraft:entity.pig_big.eat",
+            Some("minecraft:mini") => "minecraft:entity.pig_mini.eat",
+            _ => "minecraft:entity.pig.eat",
+        }
+    }
+}
+
+fn cow_sound(mob: &Mob, sound: MobSound) -> &'static str {
+    if mob.ty.variant_name(mob.voice, true) == Some("minecraft:moody") {
+        sounds!("cow_moody").get(sound)
+    } else {
+        mob.ty.sounds.get(sound)
+    }
+}
+
+fn chicken_sound(mob: &Mob, sound: MobSound) -> &'static str {
+    let sounds = if mob.age < 0 {
+        &sounds!("baby_chicken")
+    } else if !matches!(sound, MobSound::Step)
+        && mob.ty.variant_name(mob.voice, true) == Some("minecraft:picky")
+    {
+        &sounds!("chicken_picky")
+    } else {
+        mob.ty.sounds
+    };
+    sounds.get(sound)
+}
+
+const SHEARED: u8 = 16;
+const COLOUR: u8 = 15;
+
+fn inherit_appearance(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+    // Appearance is inherited. The sound variant keeps its registry default.
+    child.variant = if rng.below(2) == 0 {
+        first.variant
+    } else {
+        second.variant
+    };
+}
+
+fn new_chick(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+    inherit_appearance(child, first, second, rng);
+    set_egg_timer(child, 6000 + rng.below(6000) as i32);
+}
+
+fn inherit_wool(child: &mut Mob, first: &Mob, second: &Mob, rng: &mut Rng) {
+    const DYES: [&str; 16] = [
+        "minecraft:white_dye",
+        "minecraft:orange_dye",
+        "minecraft:magenta_dye",
+        "minecraft:light_blue_dye",
+        "minecraft:yellow_dye",
+        "minecraft:lime_dye",
+        "minecraft:pink_dye",
+        "minecraft:gray_dye",
+        "minecraft:light_gray_dye",
+        "minecraft:cyan_dye",
+        "minecraft:purple_dye",
+        "minecraft:blue_dye",
+        "minecraft:brown_dye",
+        "minecraft:green_dye",
+        "minecraft:red_dye",
+        "minecraft:black_dye",
+    ];
+    let colours = [first.state[0] & COLOUR, second.state[0] & COLOUR];
+    let ingredients = colours.map(|colour| ItemId::from_name(DYES[usize::from(colour)]));
+    let mixed = find_crafting_recipe(2, 1, &ingredients)
+        .and_then(|recipe| DYES.iter().position(|&dye| dye == recipe.result.name()));
+    child.state[0] = mixed.map_or_else(|| colours[rng.below(2) as usize], |colour| colour as u8);
+}
+
+fn sheared(mob: &Mob) -> bool {
+    mob.state[0] & SHEARED != 0
+}
+
+fn read_sheep(mob: &mut Mob, key: &str, value: &Tag) -> bool {
+    match key {
+        "Color" => {
+            mob.state[0] = (mob.state[0] & SHEARED) | (value.as_byte().unwrap_or(0) as u8 & COLOUR);
+        }
+        "Sheared" => {
+            mob.state[0] = (mob.state[0] & COLOUR)
+                | if value.as_bool().unwrap_or(false) {
+                    SHEARED
+                } else {
+                    0
+                };
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn write_sheep(mob: &Mob, nbt: &mut Compound) {
+    nbt.insert("Color", (mob.state[0] & COLOUR) as i8);
+    nbt.insert("Sheared", sheared(mob));
+}
+
+fn generated_sheep(mob: &mut Mob, biome: u16, random: &mut FeatureRandom) {
+    let climate = |tag: TagKey| tag.contains(biome);
+    let (common, uncommon) = if climate(tags::worldgen_biome::SPAWNS_COLD_VARIANT_FARM_ANIMALS) {
+        (15, [0, 7, 8, 12])
+    } else if climate(tags::worldgen_biome::SPAWNS_WARM_VARIANT_FARM_ANIMALS) {
+        (12, [0, 7, 8, 15])
+    } else {
+        (0, [15, 7, 8, 12])
+    };
+    mob.state[0] = match random.below(100) {
+        i @ 0..=14 => uncommon[(i / 5) as usize],
+        15..=17 => uncommon[3],
+        _ if random.below(500) == 0 => 6,
+        _ => common,
+    };
+}
+
+fn shear(mob: &mut Mob, item: ItemId, rng: &mut Rng) -> Option<MobInteraction> {
+    if item.name() != "minecraft:shears" || mob.age < 0 || sheared(mob) {
+        return None;
+    }
+    mob.state[0] |= SHEARED;
+    mob.sync.dirty = true;
+    Some(MobInteraction {
+        drops: Some((sheep_wool(mob.state[0], 1), 1 + rng.below(3) as u8)),
+        sound: "minecraft:entity.sheep.shear",
+        pitch: 1.0,
+        tool_damage: 1,
+        consume: false,
+    })
+}
+
+fn egg_timer(mob: &Mob) -> i32 {
+    i32::from_ne_bytes(*mob.state.first_chunk::<4>().unwrap())
+}
+
+fn set_egg_timer(mob: &mut Mob, ticks: i32) {
+    mob.state[..4].copy_from_slice(&ticks.to_ne_bytes());
+}
+
+fn read_chicken(mob: &mut Mob, key: &str, value: &Tag) -> bool {
+    match key {
+        "EggLayTime" => {
+            if let Some(ticks) = value.as_int() {
+                set_egg_timer(mob, ticks);
+            }
+        }
+        "IsChickenJockey" => mob.state[4] = u8::from(value.as_bool().unwrap_or(false)),
+        _ => return false,
+    }
+    true
+}
+
+fn write_chicken(mob: &Mob, nbt: &mut Compound) {
+    nbt.insert("EggLayTime", egg_timer(mob));
+    nbt.insert("IsChickenJockey", mob.state[4] != 0);
+}
+
+fn summoned_chicken(mob: &mut Mob, nbt: &Compound, rng: &mut Rng) {
+    if !nbt.contains("EggLayTime") {
+        set_egg_timer(mob, 6000 + rng.below(6000) as i32);
+    }
+}
+
+fn lay_egg(mob: &mut Mob, rng: &mut Rng) -> Option<PendingDrop> {
+    if mob.age < 0 || mob.state[4] != 0 {
+        return None;
+    }
+    let ticks = egg_timer(mob).saturating_sub(1);
+    if ticks > 0 {
+        set_egg_timer(mob, ticks);
+        return None;
+    }
+    set_egg_timer(mob, 6000 + rng.below(6000) as i32);
+    Some(chicken_egg)
+}
+
+fn chicken_egg(mob: &Mob) -> MobDrop {
+    let item = match mob.ty.variant_name(mob.variant, false) {
+        Some("minecraft:cold") => "blue_egg",
+        Some("minecraft:warm") => "brown_egg",
+        _ => "egg",
+    };
+    MobDrop {
+        stack: farm_stack(item, 1),
+        sound: "minecraft:entity.chicken.egg",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn red_and_white_sheep_have_a_pink_unsheared_lamb() {
+        let kind = test_type("sheep");
+        let mut red = Mob::new(kind, 1, [0.0; 3]);
+        red.state[0] = SHEARED | 14;
+        let white = Mob::new(kind, 2, [0.0; 3]);
+        let mut lamb = Mob::new(kind, 3, [0.0; 3]);
+        inherit_wool(&mut lamb, &red, &white, &mut Rng::seeded(42));
+        assert_eq!(lamb.state[0], 6);
+    }
+}

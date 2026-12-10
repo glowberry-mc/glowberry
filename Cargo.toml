@@ -9,15 +9,15 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-patinamc-anvil = { path = "crates/patinamc-anvil" }
-patinamc-data = { path = "crates/patinamc-data" }
-patinamc-features = { path = "crates/patinamc-features" }
-patinamc-light = { path = "crates/patinamc-light" }
-patinamc-nbt = { path = "crates/patinamc-nbt" }
-patinamc-plugin = { path = "crates/patinamc-plugin" }
-patinamc-protocol = { path = "crates/patinamc-protocol" }
-patinamc-structures = { path = "crates/patinamc-structures" }
-patinamc-terrain = { path = "crates/patinamc-terrain" }
+slabmc-anvil = { path = "crates/slabmc-anvil" }
+slabmc-data = { path = "crates/slabmc-data" }
+slabmc-features = { path = "crates/slabmc-features" }
+slabmc-light = { path = "crates/slabmc-light" }
+slabmc-nbt = { path = "crates/slabmc-nbt" }
+slabmc-plugin = { path = "crates/slabmc-plugin" }
+slabmc-protocol = { path = "crates/slabmc-protocol" }
+slabmc-structures = { path = "crates/slabmc-structures" }
+slabmc-terrain = { path = "crates/slabmc-terrain" }
 
 bytes = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

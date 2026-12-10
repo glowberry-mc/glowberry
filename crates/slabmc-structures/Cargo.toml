@@ -1,0 +1,19 @@
+[package]
+name = "slabmc-structures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+slabmc-data.workspace = true
+slabmc-features.workspace = true
+slabmc-nbt.workspace = true
+slabmc-terrain.workspace = true
+
+[build-dependencies]
+slabmc-nbt.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

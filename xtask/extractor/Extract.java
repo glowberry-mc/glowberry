@@ -117,7 +117,7 @@ public final class Extract {
             java.util.Arrays.stream(NoteBlockInstrument.values()).map(instrument -> new Instrument(
                 instrument.getSerializedName(), soundEventId(instrument.getSoundEvent().value()),
                 instrument.isTunable(), instrument.worksAboveNoteBlock())).toList());
-        Path output = generated.resolve("patinamc/block_data.json");
+        Path output = generated.resolve("slabmc/block_data.json");
         Files.createDirectories(output.getParent());
         try (var writer = Files.newBufferedWriter(output)) {
             new Gson().toJson(data, writer);
@@ -127,7 +127,7 @@ public final class Extract {
             categories.put(BuiltInRegistries.ENTITY_TYPE.getKey(type).toString(),
                 type.getCategory().getSerializedName());
         }
-        try (var writer = Files.newBufferedWriter(generated.resolve("patinamc/entity_categories.json"))) {
+        try (var writer = Files.newBufferedWriter(generated.resolve("slabmc/entity_categories.json"))) {
             new Gson().toJson(categories, writer);
         }
         Util.shutdownExecutors();

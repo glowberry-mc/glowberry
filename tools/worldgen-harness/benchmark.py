@@ -11,12 +11,13 @@ from time import monotonic
 
 
 def measure(server, seed, workers, radius):
+    with TemporaryDirectory(prefix="slabmc-worldgen-bench-", dir="/tmp") as tmp:
         env = os.environ | {
-            "PATINAMC_LEVEL_TYPE": "normal",
-            "PATINAMC_ONLINE_MODE": "false",
-            "PATINAMC_SEED": str(seed),
-            "PATINAMC_WORLD": str(Path(tmp) / "world"),
-            "PATINAMC_WORLDGEN_THREADS": str(workers),
+            "SLABMC_LEVEL_TYPE": "normal",
+            "SLABMC_ONLINE_MODE": "false",
+            "SLABMC_SEED": str(seed),
+            "SLABMC_WORLD": str(Path(tmp) / "world"),
+            "SLABMC_WORLDGEN_THREADS": str(workers),
         }
         bounds = [str(-radius)] * 2 + [str(radius)] * 2
         start = monotonic()

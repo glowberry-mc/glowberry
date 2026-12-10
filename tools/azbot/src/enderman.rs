@@ -74,7 +74,7 @@ async fn stare(bot: &Client) -> eyre::Result<()> {
         bot.username(),
         health - bot.health()?
     );
-    // PatinaMC's `kill` only takes players. A creative player is forgiven,
+    // SlabMC's `kill` only takes players. A creative player is forgiven,
     // and stays safe from the endermen still about for the rest of the test.
     bot.write_command_packet("gamemode creative");
     for _ in 0..40 {

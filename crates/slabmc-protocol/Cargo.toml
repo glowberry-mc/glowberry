@@ -1,0 +1,20 @@
+[package]
+name = "slabmc-protocol"
+description = "Minecraft Java Edition wire format: framing, primitives, NBT and packets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aes = "0.9"
+bytes.workspace = true
+cfb8 = "0.9"
+flate2.workspace = true
+slabmc-data.workspace = true
+slabmc-nbt.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
