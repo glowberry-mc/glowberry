@@ -1,6 +1,8 @@
+//! Chunk NBT as vanilla 26.4 writes it, as a plain data model.
 //!
-//! The model covers what SlabMC reads: position, status, timings, light flag,
-//! heightmaps and each section's blocks, biomes and light. Every other key
+//! The model covers what SlabMC reads: position, status, retrogen, timings,
+//! light flag, heightmaps and each section's blocks, biomes and light. Every
+//! other key
 //! (block entities, scheduled ticks, structures, post-processing, proto chunk
 //! data, anything unknown) stays as NBT in `extra` and is written back as it
 //! was, so loading and saving a chunk loses nothing.
@@ -25,6 +27,9 @@ pub struct ChunkData {
     /// A `minecraft:chunk_status` id. Only `minecraft:full` chunks are
     /// playable in vanilla; the rest are partway through generation.
     pub status: Box<str>,
+    /// Steps vanilla's upgrade left for the chunk to run again. A chunk
+    /// carrying one isn't what its status says yet.
+    pub retrogen: Option<Retrogen>,
     /// Game time of the last save.
     pub last_update: i64,
     pub inhabited_time: i64,
@@ -42,6 +47,10 @@ pub struct SectionData {
     pub y: i8,
     /// Absent for the light-only sections just above and below the world.
     pub block_states: Option<Paletted<BlockStateEntry>>,
+    /// One biome per 4 by 4 by 4 cell, as the noise picked it. Saved while
+    /// a chunk generates, from the `noise_biomes` status to `terrain`.
+    pub noise_biomes: Option<Paletted<Box<str>>>,
+    /// One biome per block.
     pub biomes: Option<Paletted<Box<str>>>,
     pub block_light: Option<Nibbles>,
     pub sky_light: Option<Nibbles>,
@@ -68,18 +77,21 @@ impl<T> Paletted<T> {
     }
 }
 
-/// The two kinds of paletted container.
+/// The kinds of paletted container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     BlockStates,
+    /// A biome per block.
     Biomes,
+    /// A biome per 4 by 4 by 4 cell.
+    NoiseBiomes,
 }
 
 impl Kind {
     pub const fn entries(self) -> usize {
         match self {
-            Kind::BlockStates => 4096,
-            Kind::Biomes => 64,
+            Kind::BlockStates | Kind::Biomes => 4096,
+            Kind::NoiseBiomes => 64,
         }
     }
 
@@ -87,7 +99,64 @@ impl Kind {
     pub const fn min_bits(self) -> u8 {
         match self {
             Kind::BlockStates => 4,
-            Kind::Biomes => 1,
+            Kind::Biomes | Kind::NoiseBiomes => 1,
+        }
+    }
+}
+
+/// A chunk's `retrogen`: what vanilla's upgrade wants run again.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Retrogen {
+    /// Run `statuses_to_rerun` again, then call the chunk `target_status`.
+    Rerun {
+        target_status: Box<str>,
+        statuses_to_rerun: Vec<Box<str>>,
+    },
+    /// Anything else, kept as it was.
+    Unknown(Tag),
+}
+
+impl Retrogen {
+    fn from_tag(tag: Tag) -> Self {
+        let parsed = match &tag {
+            Tag::Compound(retrogen) if retrogen.len() == 2 => {
+                match (
+                    retrogen.get("target_status"),
+                    retrogen.get("statuses_to_rerun"),
+                ) {
+                    (Some(Tag::String(target)), Some(Tag::List(statuses))) => statuses
+                        .iter()
+                        .map(|status| match status {
+                            Tag::String(status) => Some(status.clone()),
+                            _ => None,
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .map(|statuses_to_rerun| Retrogen::Rerun {
+                            target_status: target.clone(),
+                            statuses_to_rerun,
+                        }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        parsed.unwrap_or(Retrogen::Unknown(tag))
+    }
+
+    fn into_tag(self) -> Tag {
+        match self {
+            Retrogen::Rerun {
+                target_status,
+                statuses_to_rerun,
+            } => {
+                let statuses: Vec<Tag> = statuses_to_rerun.into_iter().map(Tag::String).collect();
+                Tag::compound(
+                    Compound::with_capacity(2)
+                        .with("target_status", target_status)
+                        .with("statuses_to_rerun", statuses),
+                )
+            }
+            Retrogen::Unknown(tag) => tag,
         }
     }
 }
@@ -169,7 +238,6 @@ fn nibbles_tag(nibbles: &[u8; 2048]) -> Tag {
 }
 
 impl ChunkData {
-    // 26.4: Read and write lowercase status, retrogen and both biome palettes.
     pub fn from_nbt(root: Compound) -> Result<Self> {
         let (mut data_version, mut x, mut z, mut y, mut status) = (None, None, None, None, None);
         let mut chunk = ChunkData {
@@ -178,6 +246,7 @@ impl ChunkData {
             z: 0,
             y: 0,
             status: "".into(),
+            retrogen: None,
             last_update: 0,
             inhabited_time: 0,
             light_on: false,
@@ -191,7 +260,8 @@ impl ChunkData {
                 "xPos" => x = Some(take_int(tag, "xPos")?),
                 "zPos" => z = Some(take_int(tag, "zPos")?),
                 "yPos" => y = Some(take_int(tag, "yPos")?),
-                "Status" => status = Some(take_string(tag, "Status")?),
+                "status" => status = Some(take_string(tag, "status")?),
+                "retrogen" => chunk.retrogen = Some(Retrogen::from_tag(tag)),
                 "LastUpdate" => chunk.last_update = take_long(tag, "LastUpdate")?,
                 "InhabitedTime" => chunk.inhabited_time = take_long(tag, "InhabitedTime")?,
                 "isLightOn" => match tag {
@@ -223,7 +293,7 @@ impl ChunkData {
         chunk.y = y.ok_or_else(|| wrong("yPos is missing"))?;
         chunk.status = status
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| wrong("Status is missing"))?;
+            .ok_or_else(|| wrong("status is missing"))?;
         Ok(chunk)
     }
 
@@ -236,14 +306,17 @@ impl ChunkData {
     }
 
     pub fn into_nbt(self) -> Compound {
-        let mut root = Compound::with_capacity(12 + self.extra.len());
+        let mut root = Compound::with_capacity(13 + self.extra.len());
         root.insert("DataVersion", self.data_version);
         root.insert("xPos", self.x);
         root.insert("yPos", self.y);
         root.insert("zPos", self.z);
         root.insert("LastUpdate", self.last_update);
         root.insert("InhabitedTime", self.inhabited_time);
-        root.insert("Status", self.status);
+        root.insert("status", self.status);
+        if let Some(retrogen) = self.retrogen {
+            root.insert("retrogen", retrogen.into_tag());
+        }
         let sections: Vec<Tag> = self
             .sections
             .into_iter()
@@ -279,6 +352,7 @@ impl SectionData {
         let mut out = SectionData {
             y: 0,
             block_states: None,
+            noise_biomes: None,
             biomes: None,
             block_light: None,
             sky_light: None,
@@ -298,6 +372,13 @@ impl SectionData {
                         BlockStateEntry::from_tag,
                     )?);
                 }
+                "noise_biomes" => {
+                    let container = take_compound(tag, "noise_biomes")?;
+                    out.noise_biomes =
+                        Some(Paletted::from_nbt(container, Kind::NoiseBiomes, |tag| {
+                            take_string(tag, "a biome")
+                        })?);
+                }
                 "biomes" => {
                     let container = take_compound(tag, "biomes")?;
                     out.biomes = Some(Paletted::from_nbt(container, Kind::Biomes, |tag| {
@@ -316,9 +397,12 @@ impl SectionData {
     }
 
     fn into_nbt(self) -> Compound {
-        let mut section = Compound::with_capacity(5 + self.extra.len());
+        let mut section = Compound::with_capacity(6 + self.extra.len());
         if let Some(blocks) = self.block_states {
             section.insert("block_states", blocks.into_nbt(BlockStateEntry::into_tag));
+        }
+        if let Some(cells) = self.noise_biomes {
+            section.insert("noise_biomes", cells.into_nbt(Tag::String));
         }
         if let Some(biomes) = self.biomes {
             section.insert("biomes", biomes.into_nbt(Tag::String));
@@ -440,5 +524,117 @@ impl BlockStateEntry {
                 Tag::compound(state)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn container(palette: &[&str], longs: usize) -> Tag {
+        let palette: Vec<Tag> = palette
+            .iter()
+            .map(|&name| Tag::String(name.into()))
+            .collect();
+        let mut container = Compound::new().with("palette", palette);
+        if longs > 0 {
+            let data: Box<[i64]> = (0..longs as i64).map(|i| i * 0x0101_0101).collect();
+            container.insert("data", Tag::LongArray(data));
+        }
+        Tag::compound(container)
+    }
+
+    /// A chunk as vanilla 26.4's upgrade leaves it, plus the block biomes a
+    /// finished chunk carries, so every modelled key is present.
+    fn upgraded() -> Compound {
+        let section = Compound::new()
+            .with("Y", -4i8)
+            .with(
+                "noise_biomes",
+                container(&["minecraft:plains", "minecraft:river"], 1),
+            )
+            .with(
+                "biomes",
+                container(
+                    &["minecraft:plains", "minecraft:river", "minecraft:beach"],
+                    128,
+                ),
+            );
+        let retrogen = Compound::new()
+            .with("target_status", "minecraft:full")
+            .with(
+                "statuses_to_rerun",
+                vec![Tag::String("minecraft:biomes".into())],
+            );
+        Compound::new()
+            .with("DataVersion", 5136i32)
+            .with("xPos", 3i32)
+            .with("yPos", -4i32)
+            .with("zPos", -7i32)
+            .with("LastUpdate", 10i64)
+            .with("InhabitedTime", 0i64)
+            .with("status", "minecraft:noise_biomes")
+            .with("retrogen", Tag::compound(retrogen))
+            .with("sections", vec![Tag::compound(section)])
+            .with("Heightmaps", Compound::new())
+            .with(
+                "blending_data",
+                Compound::new()
+                    .with("min_section", -4i32)
+                    .with("max_section", 20i32),
+            )
+    }
+
+    #[test]
+    fn upgraded_chunk_round_trips() {
+        let original = upgraded();
+        let chunk = ChunkData::from_nbt(original.clone()).unwrap();
+        assert_eq!(&*chunk.status, "minecraft:noise_biomes");
+        assert_eq!(
+            chunk.retrogen,
+            Some(Retrogen::Rerun {
+                target_status: "minecraft:full".into(),
+                statuses_to_rerun: vec!["minecraft:biomes".into()],
+            })
+        );
+        let section = &chunk.sections[0];
+        assert_eq!(section.noise_biomes.as_ref().unwrap().bits(1), 1);
+        let biomes = section.biomes.as_ref().unwrap();
+        // Three biomes take two bits: 4,096 of them fill 128 longs.
+        assert_eq!(
+            (biomes.bits(1), biomes.data.as_ref().unwrap().len()),
+            (2, 128)
+        );
+        assert!(chunk.extra.get("blending_data").is_some());
+        assert!(chunk.into_nbt() == original);
+    }
+
+    #[test]
+    fn unknown_retrogen_is_kept_as_it_was() {
+        let mut original = upgraded();
+        let odd = Compound::new()
+            .with("target_status", "minecraft:full")
+            .with("statuses_to_rerun", vec![Tag::Int(1)]);
+        original.insert("retrogen", Tag::compound(odd.clone()));
+        let chunk = ChunkData::from_nbt(original.clone()).unwrap();
+        assert_eq!(chunk.retrogen, Some(Retrogen::Unknown(Tag::compound(odd))));
+        assert!(chunk.into_nbt() == original);
+    }
+
+    #[test]
+    fn biome_containers_are_checked_by_their_size() {
+        // 64 cells at one bit fit one long; 4,096 blocks need 64.
+        let mut root = upgraded();
+        let Some(Tag::List(sections)) = root.get_mut("sections") else {
+            panic!()
+        };
+        let Tag::Compound(section) = &mut sections[0] else {
+            panic!()
+        };
+        section.insert(
+            "biomes",
+            container(&["minecraft:plains", "minecraft:river"], 1),
+        );
+        assert!(ChunkData::from_nbt(root).is_err());
     }
 }

@@ -1,4 +1,4 @@
-//! Vanilla's Anvil world storage for Minecraft Java Edition 26.3.
+//! Vanilla's Anvil world storage for Minecraft Java Edition 26.4.
 //!
 //! - [`region`]: `.mca` region files, their 4 KiB sectors and the external
 //!   `.mcc` files that hold oversized chunks.

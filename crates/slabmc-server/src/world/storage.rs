@@ -722,6 +722,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         sections.push(SectionData {
             y,
             block_states,
+            noise_biomes: None,
             biomes,
             block_light,
             sky_light,
@@ -753,6 +754,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         z: pos.z,
         y: height.min_y >> 4,
         status,
+        retrogen: None,
         last_update: time,
         inhabited_time: chunk.inhabited_time,
         light_on: chunk.light.is_lit(),

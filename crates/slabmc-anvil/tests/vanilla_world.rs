@@ -1,4 +1,4 @@
-//! Every chunk of a world saved by vanilla 26.3 survives NBT to model to NBT.
+//! Every chunk of a world saved by vanilla 26.4 survives NBT to model to NBT.
 //!
 //! Vanilla worlds can't be committed, so this reads the world folder named by
 //! `SLABMC_VANILLA_WORLD` and is skipped without it. To make one, run the
