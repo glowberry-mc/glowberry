@@ -1,12 +1,8 @@
-//! Packs the vanilla worldgen data carvers and features need into one
-//! minified JSON file the crate embeds: each biome's carvers and feature
-//! steps, every carver, configured feature, placed feature and block state
-//! provider by id, the processor lists features name, and the overworld's
-//! biomes in its biome source's order. Structure templates become static
-//! tables instead.
+//! Turns the fossil and spring templates into static tables and writes the
+//! sine table. The worldgen definitions carvers and features need are baked
+//! into the features image at run time (`src/bake.rs`).
 
 use std::{
-    collections::HashSet,
     env,
     fmt::Write as _,
     fs,
@@ -14,7 +10,7 @@ use std::{
 };
 
 use glowberry_nbt::{Compound, Limits, read_gzip_file};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 fn main() {
     let data_dir = env::var_os("GLOWBERRY_DATA_DIR")
@@ -28,66 +24,14 @@ fn main() {
         "no vanilla data at {}. Run `cargo xtask datagen` first.",
         data_dir.display()
     );
-    let worldgen = data_dir.join("data/minecraft/worldgen");
-    let mut root = Map::new();
-    for registry in [
-        "carver",
-        "feature",
-        "placed_feature",
-        "block_state_provider",
-    ] {
-        let mut entries = Map::new();
-        collect(&worldgen.join(registry), "", &mut entries);
-        root.insert(registry.into(), Value::Object(entries));
-    }
-    // Only the processor lists features name: the rest belong to structures.
-    let mut processors = Map::new();
-    collect(&worldgen.join("processor_list"), "", &mut processors);
-    let named: HashSet<&str> = root["feature"]
-        .as_object()
-        .unwrap()
-        .values()
-        .flat_map(|feature| ["fossil_processors", "overlay_processors"].map(|key| &feature[key]))
-        .filter_map(Value::as_str)
-        .collect();
-    processors.retain(|id, _| named.contains(id.as_str()));
-    root.insert("processor_list".into(), Value::Object(processors));
-    let mut biomes = Map::new();
-    let mut files = Map::new();
-    collect(&worldgen.join("biome"), "", &mut files);
-    for (name, biome) in files {
-        let mut kept = Map::new();
-        for key in ["carvers", "features", "temperature", "temperature_modifier"] {
-            if let Some(value) = biome.get(key) {
-                kept.insert(key.into(), value.clone());
-            }
-        }
-        biomes.insert(name, Value::Object(kept));
-    }
-    root.insert("biome".into(), Value::Object(biomes));
-    // Each dimension's biomes in the order its biome source lists them, which
-    // decides how features are ordered within a step.
-    for dimension in ["overworld", "nether"] {
-        let report = data_dir.join(format!(
-            "reports/biome_parameters/minecraft/{dimension}.json"
-        ));
-        let report: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
-        let mut order: Vec<Value> = Vec::new();
-        for entry in report["biomes"].as_array().expect("a biome list") {
-            if !order.contains(&entry["biome"]) {
-                order.push(entry["biome"].clone());
-            }
-        }
-        root.insert(format!("{dimension}_biomes"), Value::Array(order));
-    }
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    fs::write(
-        out_dir.join("features.json"),
-        Value::Object(root).to_string(),
-    )
-    .unwrap();
     write_templates(&data_dir, &out_dir.join("templates.rs"));
     write_sine_table(&out_dir.join("sine_table.rs"));
+
+    // The features image's key: its baker and layout.
+    glowberry_bake::build::Fingerprint::new()
+        .watch("src/bake.rs")
+        .emit();
 }
 
 /// Emits a quarter-wave sine table (16,385 `f32` entries, 64 KiB in rodata)
@@ -198,24 +142,6 @@ fn collect_templates(dir: &Path, prefix: &str, into: &mut Vec<(String, PathBuf)>
             collect_templates(&path, &format!("{prefix}{stem}/"), into);
         } else if path.extension().is_some_and(|e| e == "nbt") {
             into.push((format!("minecraft:{prefix}{stem}"), path));
-        }
-    }
-}
-
-/// Reads every JSON file under `dir` into `into`, keyed by namespaced id.
-fn collect(dir: &Path, prefix: &str, into: &mut Map<String, Value>) {
-    let mut entries: Vec<_> = fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
-        if path.is_dir() {
-            collect(&path, &format!("{prefix}{stem}/"), into);
-        } else if path.extension().is_some_and(|e| e == "json") {
-            let json = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-            into.insert(format!("minecraft:{prefix}{stem}"), json);
         }
     }
 }

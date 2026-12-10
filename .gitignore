@@ -13,3 +13,5 @@
 /tools/glowberry-plugc/target/
 *.wasm
 *.cwasm
+# Content images a local server bakes
+/cache

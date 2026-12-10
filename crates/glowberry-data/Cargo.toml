@@ -1,12 +1,21 @@
 [package]
 name = "glowberry-data"
-description = "Vanilla data (block states, registries, tags, packet ids) generated from Mojang's data generator at build time."
+description = "Vanilla data (block states, registries, tags, packet ids) generated from Mojang's data generator at build time, and the data image baked from its files at run time."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+bytemuck.workspace = true
+glowberry-bake.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+glowberry-bake = { workspace = true, features = ["dev-data"] }
+
 [build-dependencies]
+glowberry-bake.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

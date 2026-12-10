@@ -6,6 +6,7 @@ mod block;
 mod block_entity;
 mod config;
 mod container;
+mod content;
 mod crafting;
 mod effects;
 mod enchantments;
@@ -65,6 +66,15 @@ fn main() -> ExitCode {
         warn!(
             "Experimental End enabled until terrain generation lands. Saved void chunks will stay void."
         );
+    }
+    if let Err(message) = content::open() {
+        error!("{message}");
+        return ExitCode::FAILURE;
+    }
+    // `glowberry bake` only makes sure the images are there, for container
+    // builds and benchmarks that shouldn't count a bake.
+    if std::env::args().nth(1).as_deref() == Some("bake") {
+        return ExitCode::SUCCESS;
     }
     if std::env::args().nth(1).as_deref() == Some("pregen") {
         return match world::pregen::run(&config, std::env::args().skip(2)) {

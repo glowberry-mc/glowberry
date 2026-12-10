@@ -1,10 +1,11 @@
 //! The recipe book: every recipe a player can learn, its book entries
 //! already encoded for `recipe_book_add`, how the book places it, and what
-//! unlocks it. Everything is static, built from vanilla's recipes and its
-//! `recipes/*` advancements.
+//! unlocks it, from vanilla's recipes and its `recipes/*` advancements. The
+//! encoded entries are in the data image; the rest is static.
 //!
 //! A recipe's index in [`BOOK_RECIPES`] is how players' books refer to it.
-//! A display id is an index in [`BOOK_DISPLAYS`]; the client echoes it back.
+//! A display id is an index in the image's displays; the client echoes it
+//! back.
 
 use crate::{ItemId, recipes::Ingredient};
 
@@ -52,26 +53,22 @@ impl BookRecipe {
     }
 }
 
-/// Where one display's bytes sit in the encoded book.
-#[derive(Debug)]
-pub struct BookDisplay {
-    /// Index in [`BOOK_RECIPES`].
-    pub recipe: u16,
-    entry: (u32, u32),
-    display: (u32, u32),
-}
+pub use crate::bake::BookDisplay;
 
 impl BookDisplay {
     pub fn get(id: i32) -> Option<&'static Self> {
-        BOOK_DISPLAYS.get(usize::try_from(id).ok()?)
+        let content = crate::bake::content();
+        content
+            .slice(content.book_displays)
+            .get(usize::try_from(id).ok()?)
     }
 
     pub fn entry(&self) -> &'static [u8] {
-        &BOOK_BYTES[self.entry.0 as usize..self.entry.1 as usize]
+        crate::bake::content().slice(self.entry)
     }
 
     pub fn display(&self) -> &'static [u8] {
-        &BOOK_BYTES[self.display.0 as usize..self.display.1 as usize]
+        crate::bake::content().slice(self.display)
     }
 }
 
@@ -111,7 +108,8 @@ mod tests {
         for (index, recipe) in BOOK_RECIPES.iter().enumerate() {
             assert!(recipe.displays.1 > 0, "{} has no display", recipe.id);
             for id in recipe.display_ids() {
-                assert_eq!(BOOK_DISPLAYS[usize::from(id)].recipe as usize, index);
+                let display = BookDisplay::get(i32::from(id)).unwrap();
+                assert_eq!(display.recipe as usize, index);
             }
         }
         // Each entry opens with its own display id, a one-byte varint here.

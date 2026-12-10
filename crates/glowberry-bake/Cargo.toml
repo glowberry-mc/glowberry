@@ -1,0 +1,24 @@
+[package]
+name = "glowberry-bake"
+description = "Content images: the format, the writer, views over a mapped image, sources and the on-disk cache."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Tests and dev runs: with no configured source, read the checkout's
+# `data/generated` and keep images under `target/glowberry-content`.
+dev-data = []
+
+[dependencies]
+bytemuck.workspace = true
+memmap2 = "0.9"
+# Bakers read numbers as exactly as vanilla does, whatever else is in the build.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+tracing.workspace = true
+xxhash-rust = { workspace = true, features = ["xxh3"] }
+
+[lints]
+workspace = true

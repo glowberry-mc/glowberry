@@ -32,6 +32,3 @@ pub fn noise_params(json: &Value) -> Result<NoiseParams, String> {
         amplitude_modifiers,
     })
 }
-
-/// The worldgen definitions the build script gathered, as one JSON object.
-pub const WORLDGEN_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/worldgen.json"));

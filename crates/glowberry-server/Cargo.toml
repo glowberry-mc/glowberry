@@ -26,6 +26,7 @@ flate2.workspace = true
 getrandom = { version = "0.4", features = ["sys_rng"] }
 md-5 = "0.10"
 glowberry-anvil.workspace = true
+glowberry-bake.workspace = true
 glowberry-data.workspace = true
 glowberry-features.workspace = true
 glowberry-light.workspace = true
@@ -53,6 +54,7 @@ uuid.workspace = true
 wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "std"], optional = true }
 
 [dev-dependencies]
+glowberry-bake = { workspace = true, features = ["dev-data"] }
 wasmtime = { version = "=51.0.1", default-features = false, features = ["cranelift"] }
 wat = "1"
 

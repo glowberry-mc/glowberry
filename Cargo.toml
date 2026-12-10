@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 glowberry-anvil = { path = "crates/glowberry-anvil" }
+glowberry-bake = { path = "crates/glowberry-bake" }
 glowberry-data = { path = "crates/glowberry-data" }
 glowberry-features = { path = "crates/glowberry-features" }
 glowberry-light = { path = "crates/glowberry-light" }
@@ -19,6 +20,7 @@ glowberry-protocol = { path = "crates/glowberry-protocol" }
 glowberry-structures = { path = "crates/glowberry-structures" }
 glowberry-terrain = { path = "crates/glowberry-terrain" }
 
+bytemuck = { version = "1", features = ["derive"] }
 bytes = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }

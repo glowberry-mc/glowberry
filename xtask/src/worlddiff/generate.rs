@@ -61,6 +61,11 @@ pub fn glowberry(
         .arg("pregen")
         .args(square.bounds().map(|coord| coord.to_string()))
         .current_dir(dir)
+        // One set of content images for every run, rather than a bake each.
+        .env(
+            "GLOWBERRY_CACHE",
+            workspace_root().join("target/glowberry-content"),
+        )
         .env("GLOWBERRY_WORLD", "world")
         .env("GLOWBERRY_LEVEL_TYPE", "normal")
         .env("GLOWBERRY_SEED", seed.to_string())

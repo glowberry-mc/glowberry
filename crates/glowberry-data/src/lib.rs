@@ -1,6 +1,9 @@
-//! Vanilla's static data, built from the reports and extractor output of
-//! `cargo xtask datagen`. Tables live in static storage without heap allocation.
+//! Vanilla's data. Facts (ids, block states, tags, properties) are built
+//! from the reports and extractor output of `cargo xtask datagen` into
+//! static tables. Content moving out of the binary is baked from the game's
+//! files into the data image at run time (see `bake.rs`). Neither costs heap.
 
+mod bake;
 mod block_data;
 pub mod loot;
 mod mining;
@@ -14,6 +17,7 @@ pub mod spawns;
 mod tests;
 pub mod villagers;
 
+pub use bake::IMAGE;
 pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, EntityTypeId, EquipmentSlot,
     SoundEventId, SoundGroup, SoundGroupId, ToolBlocks, ToolData, ToolRule,
@@ -74,15 +78,21 @@ pub struct SyncedRegistry {
     pub name: &'static str,
     /// Sorted entry names. An entry's network id is its index.
     pub entries: &'static [&'static str],
-    /// Where each entry's network NBT sits in the shared blob.
-    nbt: &'static [(u32, u32)],
+    /// Where its entries start in the data image's table of entry contents.
+    first: usize,
 }
 
 impl SyncedRegistry {
-    /// An entry's full contents as network NBT, for clients without the vanilla data pack.
+    /// An entry's full contents as network NBT, for clients without the
+    /// vanilla data pack. Read from the data image.
     pub fn entry_nbt(&self, index: usize) -> &'static [u8] {
-        let (start, len) = self.nbt[index];
-        &REGISTRY_NBT[start as usize..(start + len) as usize]
+        assert!(
+            index < self.entries.len(),
+            "{} has no entry {index}",
+            self.name
+        );
+        let content = bake::content();
+        content.slice(content.slice(content.registry_nbt)[self.first + index])
     }
 
     pub fn get(name: &str) -> Option<&'static Self> {

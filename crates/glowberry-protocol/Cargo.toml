@@ -16,5 +16,8 @@ glowberry-nbt.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+glowberry-bake = { workspace = true, features = ["dev-data"] }
+
 [lints]
 workspace = true

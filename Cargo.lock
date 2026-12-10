@@ -141,6 +141,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bytemuck"
+version = "1.25.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
+dependencies = [
+ "bytemuck_derive",
+]
+
+[[package]]
+name = "bytemuck_derive"
+version = "1.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -740,6 +760,156 @@ dependencies = [
 ]
 
 [[package]]
+name = "glowberry-anvil"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "glowberry-nbt",
+ "lz4_flex",
+ "thiserror",
+ "tracing",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "glowberry-bake"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "memmap2",
+ "serde_json",
+ "thiserror",
+ "tracing",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "glowberry-data"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glowberry-bake",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "glowberry-features"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glowberry-bake",
+ "glowberry-data",
+ "glowberry-nbt",
+ "glowberry-terrain",
+ "serde_json",
+]
+
+[[package]]
+name = "glowberry-light"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "glowberry-data",
+ "glowberry-protocol",
+]
+
+[[package]]
+name = "glowberry-nbt"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "thiserror",
+]
+
+[[package]]
+name = "glowberry-plugin"
+version = "0.1.0"
+
+[[package]]
+name = "glowberry-protocol"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "bytes",
+ "cfb8",
+ "flate2",
+ "glowberry-bake",
+ "glowberry-data",
+ "glowberry-nbt",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "glowberry-rtp"
+version = "0.1.0"
+dependencies = [
+ "glowberry-plugin",
+]
+
+[[package]]
+name = "glowberry-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "flate2",
+ "getrandom 0.4.3",
+ "glowberry-anvil",
+ "glowberry-bake",
+ "glowberry-data",
+ "glowberry-features",
+ "glowberry-light",
+ "glowberry-nbt",
+ "glowberry-plugin",
+ "glowberry-protocol",
+ "glowberry-structures",
+ "glowberry-terrain",
+ "md-5",
+ "regex-syntax",
+ "ring",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "smallvec",
+ "target-lexicon",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "uuid",
+ "wasmtime",
+ "wat",
+]
+
+[[package]]
+name = "glowberry-structures"
+version = "0.1.0"
+dependencies = [
+ "glowberry-bake",
+ "glowberry-data",
+ "glowberry-features",
+ "glowberry-nbt",
+ "glowberry-terrain",
+ "serde_json",
+]
+
+[[package]]
+name = "glowberry-terrain"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glowberry-anvil",
+ "glowberry-bake",
+ "glowberry-data",
+ "serde_json",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1040,6 +1210,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90"
 dependencies = [
  "rustix",
+]
+
+[[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -1475,135 +1654,6 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
-
-[[package]]
-name = "glowberry-anvil"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "lz4_flex",
- "glowberry-nbt",
- "thiserror",
- "tracing",
- "xxhash-rust",
-]
-
-[[package]]
-name = "glowberry-data"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "glowberry-features"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "glowberry-data",
- "glowberry-nbt",
- "glowberry-terrain",
-]
-
-[[package]]
-name = "glowberry-light"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "glowberry-data",
- "glowberry-protocol",
-]
-
-[[package]]
-name = "glowberry-nbt"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "flate2",
- "thiserror",
-]
-
-[[package]]
-name = "glowberry-plugin"
-version = "0.1.0"
-
-[[package]]
-name = "glowberry-protocol"
-version = "0.1.0"
-dependencies = [
- "aes",
- "bytes",
- "cfb8",
- "flate2",
- "glowberry-data",
- "glowberry-nbt",
- "thiserror",
- "uuid",
-]
-
-[[package]]
-name = "glowberry-rtp"
-version = "0.1.0"
-dependencies = [
- "glowberry-plugin",
-]
-
-[[package]]
-name = "glowberry-server"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "flate2",
- "getrandom 0.4.3",
- "md-5",
- "regex-syntax",
- "ring",
- "rustix",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "glowberry-anvil",
- "glowberry-data",
- "glowberry-features",
- "glowberry-light",
- "glowberry-nbt",
- "glowberry-plugin",
- "glowberry-protocol",
- "glowberry-structures",
- "glowberry-terrain",
- "smallvec",
- "target-lexicon",
- "thiserror",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "ureq",
- "uuid",
- "wasmtime",
- "wat",
-]
-
-[[package]]
-name = "glowberry-structures"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "glowberry-data",
- "glowberry-features",
- "glowberry-nbt",
- "glowberry-terrain",
-]
-
-[[package]]
-name = "glowberry-terrain"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "glowberry-anvil",
- "glowberry-data",
-]
 
 [[package]]
 name = "smallvec"
@@ -2366,13 +2416,13 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "glowberry-anvil",
+ "glowberry-nbt",
  "md-5",
  "png",
  "serde",
  "serde_json",
  "sha1_smol",
- "glowberry-anvil",
- "glowberry-nbt",
  "ureq",
  "uuid",
  "zip",

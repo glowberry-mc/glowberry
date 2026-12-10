@@ -104,8 +104,19 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     if scenarios.iter().any(|&count| count != 0) {
         build(&root.join("tools/azbot"), &bot_target, &[])?;
     }
+    // Content images are baked once here, so no trial counts a bake in its
+    // peak RSS.
+    let content = target.join("glowberry-content");
+    let status = Command::new(target.join("release/glowberry"))
+        .arg("bake")
+        .env("GLOWBERRY_CACHE", &content)
+        .status()?;
+    if !status.success() {
+        return Err(format!("baking content exited with {status}").into());
+    }
     let bench = Benchmark {
         glowberry: target.join("release/glowberry"),
+        content,
         bot: bot_target.join("release/azbot"),
         runs,
         level,
@@ -151,6 +162,8 @@ fn build(dir: &Path, target: &Path, args: &[&str]) -> Result<()> {
 
 struct Benchmark {
     glowberry: PathBuf,
+    /// Where Glowberry's content images are, already baked.
+    content: PathBuf,
     bot: PathBuf,
     runs: usize,
     level: Level,
@@ -359,6 +372,7 @@ impl Benchmark {
             Server::Glowberry => {
                 command
                     .arg(&self.glowberry)
+                    .env("GLOWBERRY_CACHE", &self.content)
                     .env("GLOWBERRY_BIND", GLOWBERRY_ADDRESS)
                     .env("GLOWBERRY_ONLINE_MODE", "false")
                     .env("GLOWBERRY_VIEW_DISTANCE", "10")

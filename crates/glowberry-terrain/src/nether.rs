@@ -60,8 +60,8 @@ pub struct Nether {
 
 impl Nether {
     pub fn new(seed: i64) -> Self {
-        let blob: Value =
-            serde_json::from_str(crate::data::WORLDGEN_JSON).expect("embedded worldgen data");
+        let blob: Value = serde_json::from_str(crate::bake::worldgen_json())
+            .expect("the terrain image's worldgen data");
         let settings = &blob["nether_noise_settings"];
         let world = if settings["legacy_random_source"] == true {
             WorldRandom::legacy(seed)

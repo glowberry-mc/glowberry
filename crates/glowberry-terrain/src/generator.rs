@@ -183,8 +183,8 @@ enum Stage {
 
 impl Generator {
     pub fn new(seed: i64) -> Self {
-        let blob: Value =
-            serde_json::from_str(crate::data::WORLDGEN_JSON).expect("embedded worldgen data");
+        let blob: Value = serde_json::from_str(crate::bake::worldgen_json())
+            .expect("the terrain image's worldgen data");
         let settings = &blob["noise_settings"];
         let mut builder = Builder::new(
             blob["density_function"].as_object().unwrap(),

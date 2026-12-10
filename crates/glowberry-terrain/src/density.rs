@@ -1122,7 +1122,7 @@ pub(crate) mod tests {
     use crate::test_util::reference;
 
     pub fn blob() -> Value {
-        serde_json::from_str(crate::data::WORLDGEN_JSON).unwrap()
+        serde_json::from_str(crate::bake::worldgen_json()).unwrap()
     }
 
     /// Every overworld density function at the points `density.txt` sampled

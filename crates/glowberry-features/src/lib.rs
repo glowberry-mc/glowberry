@@ -2,6 +2,7 @@
 //! after terrain.
 //!
 
+mod bake;
 pub mod block;
 pub mod block_entity;
 pub mod carver;
@@ -32,4 +33,5 @@ mod trig;
 mod underground;
 pub mod value;
 
+pub use bake::IMAGE;
 pub use predicate::survives;

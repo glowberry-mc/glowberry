@@ -14,6 +14,10 @@ use serde_json::Value;
 
 #[path = "build/block_data.rs"]
 mod block_data;
+// Shared with the data image's baker, which encodes what this only counts.
+#[allow(dead_code)]
+#[path = "src/bake/book.rs"]
+mod book;
 #[path = "build/enchantments.rs"]
 mod enchantments;
 #[path = "build/food.rs"]
@@ -78,9 +82,7 @@ fn main() {
         synced_path.display()
     );
     let synced: Vec<String> = serde_json::from_value(read_json(&synced_path)).unwrap();
-    ids.extend(gen_synced_registries(
-        &mut out, &data_root, &out_dir, &synced,
-    ));
+    ids.extend(gen_synced_registries(&mut out, &data_root, &synced));
     gen_dimension_types(&mut out, &data_root);
     spawns::generate(
         &mut out,
@@ -139,6 +141,15 @@ fn main() {
     );
 
     fs::write(out_dir.join("generated.rs"), out).unwrap();
+
+    // The data image's key: its baker and layouts, and the fact tables the
+    // baker reads (registry ids, synced entry names, the book's recipes).
+    glowberry_bake::build::Fingerprint::new()
+        .watch("src/bake.rs")
+        .watch("src/bake")
+        .generated(&out_dir.join("generated.rs"))
+        .generated(&out_dir.join("recipe_book.rs"))
+        .emit();
 }
 
 fn gen_dimension_types(out: &mut String, root: &Path) {
@@ -379,16 +390,12 @@ fn gen_static_registries(out: &mut String, registries: &Value) -> IdMaps {
     maps
 }
 
-/// Also writes every entry's contents as network NBT into one blob, for
-/// clients that don't have vanilla's data pack and need the full data.
-fn gen_synced_registries(
-    out: &mut String,
-    data_root: &Path,
-    out_dir: &Path,
-    registries: &[String],
-) -> IdMaps {
+/// The synced registries' entry names. Their contents, as network NBT for
+/// clients without vanilla's data pack, are baked into the data image.
+fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[String]) -> IdMaps {
     let mut maps = IdMaps::new();
-    let mut blob = Vec::new();
+    // Where each registry's entries start in the image's one table of them.
+    let mut first = 0;
     out.push_str(
         "/// Data-driven registries sent to the client during configuration, in vanilla's order.\n\
                   /// Entries are sorted, so an entry's id is its index.\n\
@@ -402,21 +409,12 @@ fn gen_synced_registries(
             collect_json_ids(&dir, &dir, &mut entries);
         }
         entries.sort();
-        let mut spans = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            let file = dir.join(format!(
-                "{}.json",
-                entry.strip_prefix("minecraft:").unwrap()
-            ));
-            let start = blob.len();
-            nbt::write_root(&read_json(&file), &mut blob);
-            spans.push((start as u32, (blob.len() - start) as u32));
-        }
         writeln!(
             out,
-            "crate::SyncedRegistry {{ name: {name:?}, entries: &{entries:?}, nbt: &{spans:?} }},"
+            "crate::SyncedRegistry {{ name: {name:?}, entries: &{entries:?}, first: {first} }},"
         )
         .unwrap();
+        first += entries.len();
         maps.insert(
             name.clone(),
             entries
@@ -427,103 +425,7 @@ fn gen_synced_registries(
         );
     }
     out.push_str("];\n\n");
-    fs::write(out_dir.join("registry_nbt.bin"), blob).unwrap();
-    out.push_str("static REGISTRY_NBT: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/registry_nbt.bin\"));\n\n");
     maps
-}
-
-/// JSON to network NBT, the way vanilla's NBT ops would encode it: booleans
-/// as bytes, whole numbers as ints (longs if they don't fit), other numbers as
-/// doubles. Client codecs read any numeric tag, so the exact width doesn't
-/// matter. Lists of mixed kinds get each element wrapped in a compound under
-/// the key "", as vanilla does.
-mod nbt {
-    use serde_json::Value;
-
-    const BYTE: u8 = 1;
-    const INT: u8 = 3;
-    const LONG: u8 = 4;
-    const DOUBLE: u8 = 6;
-    const STRING: u8 = 8;
-    const LIST: u8 = 9;
-    const COMPOUND: u8 = 10;
-
-    fn kind(value: &Value) -> u8 {
-        match value {
-            Value::Bool(_) => BYTE,
-            Value::Number(n) if n.is_i64() || n.is_u64() => match n.as_i64() {
-                Some(v) if i32::try_from(v).is_ok() => INT,
-                _ => LONG,
-            },
-            Value::Number(_) => DOUBLE,
-            Value::String(_) => STRING,
-            Value::Array(_) => LIST,
-            Value::Object(_) | Value::Null => COMPOUND,
-        }
-    }
-
-    pub fn write_root(value: &Value, out: &mut Vec<u8>) {
-        out.push(kind(value));
-        payload(value, out);
-    }
-
-    fn string(text: &str, out: &mut Vec<u8>) {
-        // Modified UTF-8. Data pack text is BMP-only in practice; refuse anything else.
-        assert!(
-            !text.contains('\0') && text.chars().all(|c| (c as u32) < 0x10000),
-            "{text:?}"
-        );
-        out.extend_from_slice(&(text.len() as u16).to_be_bytes());
-        out.extend_from_slice(text.as_bytes());
-    }
-
-    fn payload(value: &Value, out: &mut Vec<u8>) {
-        match value {
-            Value::Bool(b) => out.push(u8::from(*b)),
-            Value::Number(n) => match kind(value) {
-                INT => out.extend_from_slice(&(n.as_i64().unwrap() as i32).to_be_bytes()),
-                LONG => out.extend_from_slice(&n.as_i64().unwrap().to_be_bytes()),
-                _ => out.extend_from_slice(&n.as_f64().unwrap().to_be_bytes()),
-            },
-            Value::String(s) => string(s, out),
-            Value::Array(items) => {
-                let mut kinds = items.iter().map(kind);
-                let first = kinds.next().unwrap_or(0);
-                let mixed = kinds.any(|k| k != first);
-                // Ints and doubles mixed together become doubles, like vanilla's lists of numbers.
-                let numeric = items.iter().all(|v| v.is_number());
-                if mixed && numeric {
-                    out.push(DOUBLE);
-                    out.extend_from_slice(&(items.len() as i32).to_be_bytes());
-                    for item in items {
-                        out.extend_from_slice(&item.as_f64().unwrap().to_be_bytes());
-                    }
-                    return;
-                }
-                out.push(if mixed { COMPOUND } else { first });
-                out.extend_from_slice(&(items.len() as i32).to_be_bytes());
-                for item in items {
-                    if mixed && !item.is_object() {
-                        out.push(kind(item));
-                        string("", out);
-                        payload(item, out);
-                        out.push(0);
-                    } else {
-                        payload(item, out);
-                    }
-                }
-            }
-            Value::Object(map) => {
-                for (key, item) in map {
-                    out.push(kind(item));
-                    string(key, out);
-                    payload(item, out);
-                }
-                out.push(0);
-            }
-            Value::Null => out.push(0),
-        }
-    }
 }
 
 /// Collects `minecraft:<relative path>` for every JSON file under `dir`.
