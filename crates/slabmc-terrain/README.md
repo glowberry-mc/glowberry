@@ -12,8 +12,8 @@ Carvers work through `generate_carved`, which hands the finished chunk to a
 closure with a `Carving` handle: `opened` says what a carved-out block holds
 (what the aquifer puts where the density is zero, or `None` where it stays
 solid) and `top_material` what the material rules put on top of ground a
-carver exposed. `Chunk::set_block` keeps the chunk's heights current, since
-`top_material` judges slopes by them. `biome_cell` gives the quart cell a
+carver exposed. The slope comes from the original noise heights, even
+after a carver changes the column. `biome_cell` gives the quart cell a
 block takes its biome from.
 
 `Generator` is built once per world and shared between threads. A chunk
@@ -33,8 +33,8 @@ crate, so nothing is read from disk at run time.
    vanilla settles them by its search order and its previous answer, so the
    search tree is rebuilt in vanilla's order and cells are looked up in
    vanilla's order too (`biome.rs`).
-2. **Fill.** The final density is interpolated from corners 4 blocks apart
-   across and 8 up, column by column (`density.rs`, `column.rs`). Where it is
+2. **Fill.** Each `upscale` node sets its sampling distance on each axis. The
+   standard terrain samples corners 4 blocks apart across and 8 up (`density.rs`, `column.rs`). Where it is
    open, aquifers decide between water, lava and air (`aquifer.rs`).
 3. **Surface.** Each column gets the eroded badlands pillar, then the
    material rule tree (`material.rs`), then the frozen ocean iceberg

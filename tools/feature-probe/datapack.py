@@ -14,14 +14,17 @@ import json
 import pathlib
 import sys
 
-data = pathlib.Path(sys.argv[1]) / "data/minecraft/worldgen"
+generated = pathlib.Path(sys.argv[1])
+data = generated / "data/minecraft/worldgen"
+version = json.loads((generated / "version.json").read_text())["pack_version"]
+pack_format = [version["data_major"], version["data_minor"]]
 out = pathlib.Path(sys.argv[2])
 mode = sys.argv[3]
 
 pack = out / "data/minecraft/worldgen"
 out.mkdir(parents=True, exist_ok=True)
 (out / "pack.mcmeta").write_text(
-    json.dumps({"pack": {"description": "SlabMC probe", "min_format": [121, 0], "max_format": [121, 0]}})
+    json.dumps({"pack": {"description": "SlabMC probe", "min_format": pack_format, "max_format": pack_format}})
 )
 
 if mode == "nofeatures":
@@ -33,8 +36,14 @@ if mode == "nofeatures":
 elif mode == "only":
     keep = {name.removeprefix("minecraft:") for name in sys.argv[4:]}
     (pack / "placed_feature").mkdir(parents=True, exist_ok=True)
+    roots = {
+        feature.removeprefix("minecraft:")
+        for biome in (data / "biome").glob("*.json")
+        for step in json.loads(biome.read_text())["features"]
+        for feature in step
+    }
     for path in (data / "placed_feature").glob("*.json"):
-        if path.stem in keep:
+        if path.stem not in roots or path.stem in keep:
             continue
         placed = json.loads(path.read_text())
         placed["placement"] = [{"type": "minecraft:count", "count": 0}]

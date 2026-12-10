@@ -15,14 +15,24 @@ if [ -n "${SLABMC_DATA_DIR:-}" ]; then
 else
     data="$repo/data/datagen-work"
 fi
-jar="$(find "$data/versions" -name 'server-*.jar' 2>/dev/null | head -n 1)"
-if [ -z "$jar" ]; then
-    echo "no server jar under $data/versions: run cargo xtask datagen first" >&2
-    exit 1
-fi
-classpath="$jar:$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
+# A version bump can leave several servers and library versions in this directory.
+version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "${SLABMC_DATA_DIR:-$repo/data/generated}/version.json")"
+bundle="$(dirname "$data")/server-$version.jar"
+classpath="$(python3 - "$bundle" "$data" <<'PYTHON'
+from pathlib import Path
+from sys import argv
+from zipfile import ZipFile
+
+with ZipFile(argv[1]) as bundle:
+    jars = []
+    for folder in ("versions", "libraries"):
+        entries = bundle.read(f"META-INF/{folder}.list").decode().splitlines()
+        jars.extend(Path(argv[2], folder, entry.split("\t")[2]) for entry in entries if entry)
+    print(":".join(map(str, jars)))
+PYTHON
+)"
 main="$(basename "$source" .java)"
-classes="$repo/target/tools/$main"
+classes="$repo/target/tools/$version/$main"
 mkdir -p "$classes" "$work"
 if [ ! "$classes/$main.class" -nt "$source" ]; then
     javac -nowarn -cp "$classpath" -d "$classes" "$source"

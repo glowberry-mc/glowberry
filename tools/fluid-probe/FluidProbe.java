@@ -48,14 +48,16 @@ public final class FluidProbe {
         var world = server.overworld();
         world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
         world.setChunkForced(0, 0, true);
+        world.getChunk(0, 0);
         var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         runTasks.setAccessible(true);
         long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!world.isPositionTickingWithEntitiesLoaded(0)) {
+        // Fluid ticks only need the block-ticking ticket.
+        while (!world.getChunkSource().isPositionTicking(0)) {
             runTasks.invoke(server);
             for (int task = 0; task < 64 && world.getChunkSource().pollTask(); task++) {}
             world.tick(() -> true);
-            if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not become ready. Chunk ticking " + world.getChunkSource().isPositionTicking(0) + ", entities loaded " + world.areEntitiesLoaded(0));
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not start ticking blocks");
             Thread.sleep(1);
         }
         String inspect = System.getenv("SLABMC_PROBE_TICK_ORDER");

@@ -28,7 +28,7 @@ import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
+import net.minecraft.world.level.levelgen.VerticalAnchor;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.carver.WorldCarver;
@@ -269,7 +269,7 @@ public final class FeatureProbe {
       boolean start = carver.isStartChunk(random);
       log.append("start ").append(start).append('\n');
       if (start) {
-         WorldGenerationContext context = new WorldGenerationContext(generator, HEIGHT);
+         var context = VerticalAnchor.Context.from(generator, HEIGHT);
          CarverOutput output = new CarverOutput() {
             public void carve(int x, int y, int z) { log.append("carve ").append(x).append(' ').append(y).append(' ').append(z).append('\n'); }
             public int minY() { return -64; }
@@ -311,7 +311,7 @@ public final class FeatureProbe {
    static void carvers(final String name, final long seed, final int radius, final int limit) {
       WorldCarver carver = registries.lookupOrThrow(Registries.CARVER)
          .getOrThrow(ResourceKey.create(Registries.CARVER, Identifier.parse(name))).value();
-      WorldGenerationContext context = new WorldGenerationContext(generator, HEIGHT);
+      var context = VerticalAnchor.Context.from(generator, HEIGHT);
       int found = 0;
       for (int ox = -radius; ox <= radius && found < limit; ox++) {
          for (int oz = -radius; oz <= radius && found < limit; oz++) {
@@ -359,7 +359,7 @@ public final class FeatureProbe {
     */
    static void providers(final String file) throws Exception {
       com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops = registries.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
-      WorldGenerationContext context = new WorldGenerationContext(generator, HEIGHT);
+      var context = VerticalAnchor.Context.from(generator, HEIGHT);
       for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(file))) {
          if (line.isBlank()) continue;
          String[] parts = line.split(" ", 2);
@@ -457,7 +457,8 @@ public final class FeatureProbe {
       net.minecraft.world.level.chunk.ProtoChunk chunk(final int x, final int z) {
          return chunks.computeIfAbsent(new ChunkPos(x, z), pos -> {
             var chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos, net.minecraft.world.level.chunk.UpgradeData.EMPTY, HEIGHT, factory(biome), null);
-            chunk.fillBiomesFromNoise((qx, qy, qz) -> biomeAt(qx >> 2, qz >> 2));
+            chunk.fillNoiseBiomesFromNoise(factory, (qx, qy, qz) -> biomeAt(qx >> 2, qz >> 2));
+            chunk.fillBiomes((bx, by, bz) -> biomeAt(bx >> 4, bz >> 4));
             for (int y = -64; y < 320; y++) {
                var section = chunk.getSection(chunk.getSectionIndex(y));
                for (int i = 0; i < 256; i++) {
@@ -569,8 +570,10 @@ public final class FeatureProbe {
             case "getBrightness":
             case "getRawBrightness": return brightness;
             case "getSeed": return 42L;
+            case "getUncachedBiome":
             case "getBiome": {
-               net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
+               var pos = args[0] instanceof net.minecraft.core.BlockPos p ? p
+                  : new net.minecraft.core.BlockPos((Integer)args[0], (Integer)args[1], (Integer)args[2]);
                line("biome " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
                return biomeAt(pos.getX() >> 4, pos.getZ() >> 4);
             }
@@ -721,7 +724,8 @@ public final class FeatureProbe {
          factory = new net.minecraft.world.level.chunk.PalettedContainerFactory(
             net.minecraft.world.level.chunk.Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY),
             net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), null,
-            net.minecraft.world.level.chunk.Strategy.createForBiomes(biomes), fallback, null);
+            fallback, net.minecraft.world.level.chunk.Strategy.createForNoiseBiomes(biomes), null,
+            net.minecraft.world.level.chunk.Strategy.createForBiomes(biomes), null);
       }
       return factory;
    }
@@ -765,7 +769,10 @@ public final class FeatureProbe {
       boolean placedAny;
       String mode = System.getenv().getOrDefault("PROBE_MODE", "auto");
       boolean biomeCheck = placed.placement().stream().anyMatch(m -> m instanceof net.minecraft.world.level.levelgen.placement.BiomeFilter);
-      if (mode.equals("place") || (mode.equals("auto") && !biomeCheck)) {
+      if (mode.equals("auto") && biomeCheck) {
+         var placer = new net.minecraft.world.level.levelgen.placement.FeaturePlacer(level, generator);
+         placedAny = placer.placeWithBiomeCheck(placed, random, origin);
+      } else if (mode.equals("place") || mode.equals("auto")) {
          placedAny = placed.place(level, generator, random, origin);
       } else {
          // The placed feature's own modifiers, applied in turn with it as the top feature, so the biome filter

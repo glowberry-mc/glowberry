@@ -1189,7 +1189,9 @@ public final class MobProbe {
                 dump.printf("structure-spawns %s %d %s%n", name, dx, types);
             }
             chunk.setAllReferences(new java.util.HashMap<>());
-            chunk.setStartForStructure(structure, StructureStart.INVALID_START);
+            var starts = new java.util.HashMap<>(chunk.getAllStarts());
+            starts.remove(structure);
+            chunk.setAllStarts(starts);
         }
     }
 
@@ -1261,9 +1263,11 @@ public final class MobProbe {
     static void survey(ServerLevel world, String[] args) {
         int radius = Integer.parseInt(args[2]);
         var nearest = new java.util.HashMap<String, ChunkPos>();
+        var source = world.getChunkSource();
+        var biomes = source.getGenerator().getBiomeSource().createUncachedResolver(source.randomState());
         for (int z = -radius; z <= radius; z += 8) {
             for (int x = -radius; x <= radius; x += 8) {
-                var biome = world.uncachedBiomeResolver().getNoiseBiome(x * 4, 79, z * 4).getRegisteredName();
+                var biome = biomes.getNoiseBiome(x * 4, 79, z * 4).getRegisteredName();
                 var pos = new ChunkPos(x, z);
                 nearest.merge(biome, pos, (a, b) -> a.x()*a.x()+a.z()*a.z() <= b.x()*b.x()+b.z()*b.z() ? a : b);
             }

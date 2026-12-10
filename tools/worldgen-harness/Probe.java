@@ -103,7 +103,7 @@ public final class Probe {
       generator = new net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator(
          source, registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD)
       );
-      state = RandomState.create(noises, 0L, settings);
+      state = RandomState.createForTesting(noises, 0L, settings);
 
       PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), false);
       BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
@@ -122,7 +122,7 @@ public final class Probe {
    static String answer(final String[] a) throws Exception {
       switch (a[0]) {
          case "state" -> {
-            state = RandomState.create(noises, Long.parseLong(a[1]), settings);
+            state = RandomState.createForTesting(noises, Long.parseLong(a[1]), settings);
             noiseChunks.clear();
             return "ok";
          }
@@ -138,8 +138,8 @@ public final class Probe {
                k -> {
                   try {
                      return new net.minecraft.world.level.levelgen.NoiseChunk(
-                        state, null, settings, fluidPicker(), net.minecraft.world.level.levelgen.blending.Blender.empty(),
-                        new DensityVolume(16, 384, 16, cx * 16, -64, cz * 16)
+                        state, new DensityVolume(16, 384, 16, cx * 16, -64, cz * 16), net.minecraft.util.context.ContextMap.EMPTY,
+                        settings.noiseRouter().finalDensity(), settings.aquifers().orElse(null), fluidPicker()
                      );
                   } catch (Exception e) {
                      throw new RuntimeException(e);
@@ -195,7 +195,7 @@ public final class Probe {
             throw new IllegalArgumentException("no method " + a[3]);
          }
          case "ms" -> {
-            Object system = state.surfaceSystem();
+            Object system = state.materialSystem();
             for (java.lang.reflect.Method m : system.getClass().getDeclaredMethods()) {
                if (!m.getName().equals(a[1]) || m.getParameterCount() != a.length - 2) continue;
                Object[] args = new Object[a.length - 2];
@@ -213,7 +213,6 @@ public final class Probe {
                .at(Integer.parseInt(a[2]), Integer.parseInt(a[3]), Integer.parseInt(a[4])).nextLong());
          }
          case "column" -> {
-            Object system = state.surfaceSystem();
             int x = Integer.parseInt(a[2]), z = Integer.parseInt(a[3]), top = Integer.parseInt(a[4]);
             Map<Integer, net.minecraft.world.level.block.state.BlockState> set = new java.util.TreeMap<>();
             StringBuilder log = new StringBuilder();
@@ -234,16 +233,20 @@ public final class Probe {
                }
             };
             if (a[1].equals("eroded")) {
-               java.lang.reflect.Method m = system.getClass().getDeclaredMethod("erodedBadlandsExtension",
-                  net.minecraft.world.level.chunk.BlockColumn.class, int.class, int.class, int.class, net.minecraft.world.level.LevelHeightAccessor.class);
-               m.setAccessible(true);
-               m.invoke(system, column, x, z, top, net.minecraft.world.level.LevelHeightAccessor.create(-64, 384));
+               var noise = new net.minecraft.world.level.levelgen.NoiseColumn(-64, 384);
+               for (int y = -64; y < top; y++) {
+                  var block = column.getBlock(y);
+                  if (!block.getFluidState().isEmpty()) noise.setFluid(y, block);
+                  else if (!block.isAir()) noise.setSolid(y);
+               }
+               state.materialSystem().surfaceExtensions().extendErodedBadlands(noise, x, z);
+               for (int y = -64; y <= noise.topBlockY(); y++) {
+                  if (noise.isSolid(y) && column.getBlock(y).isAir())
+                     column.setBlock(y, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
+               }
             } else {
                Biome biome = registries.lookupOrThrow(Registries.BIOME).getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(a[7]))).value();
-               java.lang.reflect.Method m = system.getClass().getDeclaredMethod("frozenOceanExtension",
-                  int.class, Biome.class, net.minecraft.world.level.chunk.BlockColumn.class, net.minecraft.core.BlockPos.MutableBlockPos.class, int.class, int.class, int.class);
-               m.setAccessible(true);
-               m.invoke(system, Integer.parseInt(a[6]), biome, column, new net.minecraft.core.BlockPos.MutableBlockPos(), x, z, top);
+               state.materialSystem().surfaceExtensions().extendFrozenOcean(Integer.parseInt(a[6]), biome, column, x, z, top);
             }
             return log.toString().trim();
          }

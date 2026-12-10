@@ -32,7 +32,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
-import net.minecraft.world.level.biome.BiomeResolver;
+import net.minecraft.world.level.biome.NoiseBiomeResolver;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
@@ -55,7 +55,10 @@ import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
 import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.levelgen.RandomSupport;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
+import net.minecraft.world.level.levelgen.ChunkTerrainBuilder;
+import net.minecraft.world.level.levelgen.material.MaterialRuleContext;
+import net.minecraft.world.level.chunk.CarvingMask;
+import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.densityfunction.DensityFunction;
@@ -83,8 +86,6 @@ public final class Harness {
    static boolean nether;
    /** The dimension's lowest block and height, and the part of it the noise fills. */
    static int minY = -64, levelHeight = 384, noiseMinY = -64, noiseHeight = 384;
-   static Method doCreateBiomes;
-   static Method doFill;
 
    static final long[] SEEDS = {0L, 1L, -1L, 42L, 1234567890123456789L, -4172144997902289642L, 8091867987493326313L};
 
@@ -128,15 +129,11 @@ public final class Harness {
          Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),
          Blocks.AIR.defaultBlockState(),
          null,
-         Strategy.createForBiomes(idMap),
          biomes.getOrThrow(Biomes.PLAINS),
+         Strategy.createForNoiseBiomes(idMap), null,
+         Strategy.createForBiomes(idMap),
          null
       );
-      doCreateBiomes = ChunkGenerator.class.getDeclaredMethod("doCreateBiomes", Blender.class, RandomState.class, ChunkAccess.class);
-      doCreateBiomes.setAccessible(true);
-      doFill = NoiseBasedChunkGenerator.class.getDeclaredMethod("doFill", NoiseChunk.class, ChunkAccess.class);
-      doFill.setAccessible(true);
-
       Path out = Path.of(args[0]);
       Files.createDirectories(out);
       String what = args.length > 1 ? args[1] : "all";
@@ -193,7 +190,7 @@ public final class Harness {
    }
 
    static RandomState randomState(final long seed) {
-      return RandomState.create(noises, seed, settings.value());
+      return RandomState.createForTesting(noises, seed, settings.value());
    }
 
    /** A registered function by id, or one of the noise router's own as "router:final_density". */
@@ -388,7 +385,13 @@ public final class Harness {
                String file = "volume_" + n++ + ".bin";
                try (ScopedDensityBuffer buffer = bound.sampleVolume(volume);
                     DataOutputStream d = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(out.resolve(file).toFile())))) {
-                  for (int i = 0; i < volume.size(); i++) d.writeInt(Float.floatToRawIntBits(buffer.get(i)));
+                  for (int z = volume.minBlockZ(); z <= volume.maxBlockZ(); z++) {
+                     for (int x = volume.minBlockX(); x <= volume.maxBlockX(); x++) {
+                        for (int y = volume.minBlockY(); y <= volume.maxBlockY(); y++) {
+                           d.writeInt(Float.floatToRawIntBits(buffer.get(volume.indexOfBlock(x, y, z))));
+                        }
+                     }
+                  }
                }
                index.println("volume " + spot[0] + " " + name + " " + spot[1] + " " + spot[2] + " : " + file);
             }
@@ -414,7 +417,7 @@ public final class Harness {
    /** One chunk per interesting biome, found by scanning the climate on a coarse grid. */
    static List<Pick> biomePicks(final long seed) {
       RandomState state = randomState(seed);
-      BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(state);
+      NoiseBiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(state);
       Map<String, Pick> found = new LinkedHashMap<>();
       Set<String> want = new HashSet<>(List.of(nether ? NETHER_WANTED : WANTED));
       outer:
@@ -472,7 +475,7 @@ public final class Harness {
       Throwable[] error = new Throwable[1];
       Thread thread = new Thread(() -> {
          try {
-            doCreateBiomes.invoke(generator, Blender.empty(), state, chunk);
+            generator.createNoiseBiomes(state, Blender.empty(), chunk, containerFactory).join();
          } catch (Throwable t) {
             error[0] = t;
          }
@@ -480,7 +483,7 @@ public final class Harness {
       thread.start();
       thread.join();
       if (error[0] != null) throw new RuntimeException(error[0]);
-      chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
+      chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.NOISE_BIOMES);
       return chunk;
    }
 
@@ -518,27 +521,35 @@ public final class Harness {
                for (int qy = minY >> 2; qy < (minY + levelHeight) >> 2; qy++) {
                   for (int qz = 0; qz < 4; qz++) {
                      for (int qx = 0; qx < 4; qx++) {
-                        d.writeShort(biomeIds.get(chunk.getNoiseBiome(qx, qy, qz)));
+                        d.writeShort(biomeIds.get(chunk.getNoiseBiomeChunk().getNoiseBiome(qx, qy, qz)));
                      }
                   }
                }
 
-               BiomeResolver regionBiomes = (qx, qy, qz) -> region.get(ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiome(qx, qy, qz);
+               NoiseBiomeResolver regionBiomes = (qx, qy, qz) -> region.get(ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiomeChunk().getNoiseBiome(qx, qy, qz);
                BiomeManager biomeManager = new BiomeManager(regionBiomes, BiomeManager.obfuscateSeed(pick.seed()));
-               Set<Holder<Biome>> possibleBiomes = new HashSet<>();
-               for (ProtoChunk c : region.values()) c.collectBiomesInPalette(possibleBiomes);
-
-               Aquifer.FluidPicker fluidPicker = fluidPicker();
-               DensityVolume volume = new DensityVolume(16, noiseHeight, 16, chunk.getPos().getMinBlockX(), noiseMinY, chunk.getPos().getMinBlockZ());
-               try (NoiseChunk noiseChunk = new NoiseChunk(state, null, settings.value(), fluidPicker, Blender.empty(), volume)) {
-                  doFill.invoke(generator, noiseChunk, chunk);
-                  writeBlocks(d, chunk);
+               generator.createBiomes(biomeManager, state, chunk).join();
+               chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
+               try (NoiseChunk noiseChunk = noiseChunk(state, chunk)) {
+                  // Solid noise cells have no material until the terrain builder fills them.
+                  var solid = (nether ? Blocks.NETHERRACK : Blocks.STONE).defaultBlockState();
+                  var raw = new ProtoChunk(chunk.getPos(), UpgradeData.EMPTY, HEIGHT, containerFactory, null);
+                  var cursor = new BlockPos.MutableBlockPos();
                   for (int z = 0; z < 16; z++) {
-                     for (int x = 0; x < 16; x++) d.writeShort(chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z));
+                     for (int x = 0; x < 16; x++) {
+                        var column = noiseChunk.prepareColumn(x, z);
+                        for (int i = 0; i < column.sizeY(); i++) {
+                           var block = column.isSolid(column.blockY(i)) ? solid : column.getBlockForIndex(i);
+                           if (!block.isAir()) raw.setBlockState(cursor.set(x, column.blockY(i), z), block);
+                        }
+                     }
                   }
-                  WorldGenerationContext context = new WorldGenerationContext(generator, chunk.getHeightAccessorForGeneration());
-                  state.surfaceSystem()
-                     .buildSurface(state, biomeManager, context, chunk, noiseChunk, settings.value().materialRule().value(), possibleBiomes);
+                  writeBlocks(d, raw);
+                  Heightmap.primeHeightmaps(raw, Set.of(Heightmap.Types.WORLD_SURFACE_WG));
+                  for (int z = 0; z < 16; z++) {
+                     for (int x = 0; x < 16; x++) d.writeShort(raw.getHeight(Heightmap.Types.WORLD_SURFACE_WG, x, z));
+                  }
+                  fill(state, chunk, noiseChunk);
                   writeBlocks(d, chunk);
                }
             }
@@ -560,10 +571,6 @@ public final class Harness {
          picks.add(new Pick(seed, -13, 22, "fixed"));
       }
       picks.addAll(biomePicks(42L));
-      Method topMaterial = state0().surfaceSystem().getClass().getMethod("topMaterial",
-         net.minecraft.world.level.levelgen.material.rule.MaterialRule.class, RandomState.class, WorldGenerationContext.class,
-         java.util.function.Function.class, ChunkAccess.class, net.minecraft.world.level.levelgen.densityfunction.DensitySamplerSet.class,
-         BlockPos.class, boolean.class);
       Map<Long, RandomState> states = new HashMap<>();
       try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("carving.txt")))) {
          for (Pick pick : picks) {
@@ -576,17 +583,16 @@ public final class Harness {
                }
             }
             ProtoChunk chunk = region.get(ChunkPos.pack(pick.x(), pick.z()));
-            BiomeResolver regionBiomes = (qx, qy, qz) -> region.get(ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiome(qx, qy, qz);
+            NoiseBiomeResolver regionBiomes = (qx, qy, qz) -> region.get(ChunkPos.pack(qx >> 2, qz >> 2)).getNoiseBiomeChunk().getNoiseBiome(qx, qy, qz);
             BiomeManager biomeManager = new BiomeManager(regionBiomes, BiomeManager.obfuscateSeed(pick.seed()));
-            Set<Holder<Biome>> possibleBiomes = new HashSet<>();
-            for (ProtoChunk c : region.values()) c.collectBiomesInPalette(possibleBiomes);
+            generator.createBiomes(biomeManager, state, chunk).join();
+            chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
             int minX = chunk.getPos().getMinBlockX(), minZ = chunk.getPos().getMinBlockZ();
-            DensityVolume volume = new DensityVolume(16, 384, 16, minX, -64, minZ);
-            try (NoiseChunk noiseChunk = new NoiseChunk(state, null, settings.value(), fluidPicker(), Blender.empty(), volume)) {
-               doFill.invoke(generator, noiseChunk, chunk);
-               WorldGenerationContext context = new WorldGenerationContext(generator, chunk.getHeightAccessorForGeneration());
-               var rule = settings.value().materialRule().value();
-               state.surfaceSystem().buildSurface(state, biomeManager, context, chunk, noiseChunk, rule, possibleBiomes);
+            try (NoiseChunk noiseChunk = noiseChunk(state, chunk)) {
+               fill(state, chunk, noiseChunk);
+               var context = new MaterialRuleContext(state.materialSystem(), state, noiseChunk.volume(),
+                  noiseChunk.cachingSamplers(), chunk, chunk.collectBiomesInPalette(new HashSet<>()));
+               var topMaterial = settings.value().materialRule().value().compile(context);
                w.println("chunk " + pick.seed() + " " + pick.x() + " " + pick.z() + " " + pick.tag());
                java.util.Random random = new java.util.Random(pick.seed() * 31 + pick.x() * 7919L + pick.z());
                for (int i = 0; i < 150; i++) {
@@ -607,11 +613,11 @@ public final class Harness {
                   int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE_WG, lx, lz);
                   int y = random.nextInt(5) == 0 ? random.nextInt(384) - 64 : top - 8 + random.nextInt(10);
                   boolean under = random.nextBoolean();
-                  @SuppressWarnings("unchecked")
-                  java.util.Optional<BlockState> found = (java.util.Optional<BlockState>)topMaterial.invoke(state.surfaceSystem(), rule, state, context,
-                     (java.util.function.Function<BlockPos, Holder<Biome>>)biomeManager::getBiome, chunk, noiseChunk.cachingSamplers(),
-                     new BlockPos(minX + lx, y, minZ + lz), under);
-                  w.println("top " + (minX + lx) + " " + y + " " + (minZ + lz) + " " + under + " : " + found.map(Harness::name).orElse("none"));
+                  var column = noiseChunk.prepareColumn(lx, lz);
+                  context.updateXZ(minX + lx, minZ + lz, column.surfaceGradientX(), column.surfaceGradientZ());
+                  context.updateY(1, 1, under ? y + 1 : Integer.MIN_VALUE, y);
+                  BlockState found = topMaterial.tryApply(minX + lx, y, minZ + lz);
+                  w.println("top " + (minX + lx) + " " + y + " " + (minZ + lz) + " " + under + " : " + (found == null ? "none" : name(found)));
                }
             }
          }
@@ -622,8 +628,18 @@ public final class Harness {
       return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b.getBlock()).toString();
    }
 
-   static RandomState state0() {
-      return randomState(0L);
+   static NoiseChunk noiseChunk(RandomState state, ProtoChunk chunk) throws Exception {
+      var volume = new DensityVolume(16, noiseHeight, 16, chunk.getPos().getMinBlockX(), noiseMinY, chunk.getPos().getMinBlockZ());
+      var config = settings.value();
+      return new NoiseChunk(state, volume, ContextMap.EMPTY, config.noiseRouter().finalDensity(),
+         config.aquifers().orElse(null), fluidPicker());
+   }
+
+   static void fill(RandomState state, ProtoChunk chunk, NoiseChunk noise) {
+      var terrain = new ChunkTerrainBuilder(state, noise.cachingSamplers(), noise.volume(),
+         settings.value().materialRule().value(), chunk, chunk.collectBiomesInPalette(new HashSet<>()));
+      terrain.fillChunk(chunk, noise, new CarvingMask(noiseMinY, noiseMinY + noiseHeight - 1));
+      Heightmap.primeHeightmaps(chunk, Set.of(Heightmap.Types.WORLD_SURFACE_WG));
    }
 
    /** The fluid picker vanilla's own generator built for these settings, read from it reflectively. */

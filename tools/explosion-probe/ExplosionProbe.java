@@ -126,8 +126,8 @@ public final class ExplosionProbe {
             .add(new ExplosionParticleInfo(ParticleTypes.SMOKE, 1.0f, 1.0f))
             .build();
         ClientboundExplodePacket.STREAM_CODEC.encode(buffer, new ClientboundExplodePacket(
-            new Vec3(8.5, 80, 8.5), 3, 321, Optional.of(new Vec3(-0.25, 0.5, 0)),
-            ParticleTypes.EXPLOSION_EMITTER, SoundEvents.GENERIC_EXPLODE, particles, true));
+            new Vec3(8.5, 80, 8.5), 3, 321, Optional.of(ParticleTypes.EXPLOSION_EMITTER),
+            Optional.of(SoundEvents.GENERIC_EXPLODE), particles));
         System.out.println("explode packet " + ByteBufUtil.hexDump(buffer));
         buffer.clear();
 

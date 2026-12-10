@@ -84,7 +84,7 @@ public final class SpawnProbe {
          case "seeds" -> {
             for (int i = 1; i < args.length; i++) {
                long seed = Long.parseLong(args[i]);
-               RandomState state = RandomState.create(noises, seed, settings);
+               RandomState state = RandomState.createForTesting(noises, seed, settings);
                DensitySamplerSet real = state.samplersWithContext(SamplerContext.builder().build());
                BlockPos pos = NoiseSpawnFinder.findSpawnPosition(targets, real);
                System.out.println("seed " + seed + " " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
@@ -93,7 +93,7 @@ public final class SpawnProbe {
          // Every point sampled for one seed, in order.
          case "trace" -> {
             long seed = Long.parseLong(args[1]);
-            RandomState state = RandomState.create(noises, seed, settings);
+            RandomState state = RandomState.createForTesting(noises, seed, settings);
             DensitySamplerSet real = state.samplersWithContext(SamplerContext.builder().build());
             BlockPos pos = NoiseSpawnFinder.findSpawnPosition(targets, samplers(targets, real, null));
             System.out.println("result " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
