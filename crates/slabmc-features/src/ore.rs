@@ -131,8 +131,8 @@ impl Ore {
         let width = 2 * reach;
         let height = 2 * (2 + margin);
         // A vein entirely above the ground is skipped.
-        let buried = (low[0]..=low[0] + width).any(|bx| {
-            (low[2]..=low[2] + width)
+        let buried = (low[0]..low[0] + width).any(|bx| {
+            (low[2]..low[2] + width)
                 .any(|bz| low[1] <= level.height(Heightmap::OceanFloorWg, bx, bz))
         });
         if !buried {

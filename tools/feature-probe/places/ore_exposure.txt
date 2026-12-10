@@ -1,0 +1,2 @@
+# The vein crosses the wall of an air pocket. Exposure draws depend on the order of its blocks.
+bedrock,stone*140 / 0..4 -2..1 : bedrock,stone*101,air*3,stone*36 | 1..12 | 0 40 0 | minecraft:plains | {"feature":"minecraft:ore_coal_buried","placement":[]}
