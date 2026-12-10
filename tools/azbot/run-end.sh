@@ -33,7 +33,7 @@ GLOWBERRY_EXPERIMENTAL_END=true GLOWBERRY_ONLINE_MODE=false GLOWBERRY_BIND="$add
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 for ((i = 0; i < 300; i++)); do
-    if grep -Fq 'listening on' server.log; then
+    if [[ -f server.log ]] && grep -Fq 'listening on' server.log; then
         timeout 300 "$bot" endcheck "$address" "$mode"
         exit
     fi

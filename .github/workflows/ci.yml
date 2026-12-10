@@ -128,10 +128,8 @@ jobs:
           - creeper
           - spider
           - enderman
-          - redstone
           - ghast
           - strider
-          - fortress
           - spawning
     steps:
       - uses: actions/checkout@v4

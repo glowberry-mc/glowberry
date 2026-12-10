@@ -61,7 +61,7 @@ JSON
         GLOWBERRY_SEED=42 GLOWBERRY_GENERATE_STRUCTURES="$structures" "$server" > server.log 2>&1 &
     pid=$!
     deadline=$((SECONDS + 300))
-    until grep -Fq 'listening on' server.log; do
+    until [[ -f server.log ]] && grep -Fq 'listening on' server.log; do
         if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
             echo 'Glowberry did not start listening' >&2
             exit 1
