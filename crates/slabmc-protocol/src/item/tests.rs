@@ -281,7 +281,7 @@ fn inventory_packets_match_vanilla_26_4() {
     let mut click = Vec::new();
     click.put_varint(serverbound::CONTAINER_CLICK);
     click.extend(hex(
-        "8201ac0200040102010004019a08010203d2b5b49b02e4873e280000",
+        "8201ac020004010201000401b108010203d2b5b49b02e4873e280000",
     ));
     let Serverbound::ContainerClick(packet) = Serverbound::decode(&click).unwrap() else {
         panic!("wrong packet");
