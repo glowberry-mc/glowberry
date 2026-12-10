@@ -4,7 +4,10 @@ use slabmc_data::{
     packets::configuration::{clientbound, serverbound},
 };
 
-use crate::{Clientbound, DecodeError, Reader, WriteExt, packets::split_id};
+use crate::{
+    Clientbound, DecodeError, Reader, WriteExt,
+    packets::{commands::DeclareCommands, common::read_mod_list, split_id},
+};
 
 /// A data pack both sides may already have. When the client knows the pack,
 /// registry entries can be sent by name only.
@@ -40,6 +43,7 @@ pub enum Serverbound {
     SelectKnownPacks(Vec<KnownPack>),
     FinishConfiguration,
     KeepAlive(i64),
+    ModList,
     Other(i32),
 }
 
@@ -63,6 +67,7 @@ impl Serverbound {
             }
             serverbound::FINISH_CONFIGURATION => Self::FinishConfiguration,
             serverbound::KEEP_ALIVE => Self::KeepAlive(r.i64()?),
+            serverbound::CUSTOM_PAYLOAD if read_mod_list(&mut r)? => Self::ModList,
             other => Self::Other(other),
         })
     }
@@ -210,6 +215,17 @@ impl Clientbound for UpdateEnabledFeatures<'_> {
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.0.len() as i32);
         self.0.iter().for_each(|flag| out.put_string(flag));
+    }
+}
+
+/// Configuration and play send the same command graph under different packet IDs.
+pub struct Commands<'a>(pub DeclareCommands<'a>);
+
+impl Clientbound for Commands<'_> {
+    const ID: i32 = clientbound::COMMANDS;
+
+    fn write(&self, out: &mut BytesMut) {
+        self.0.write(out);
     }
 }
 

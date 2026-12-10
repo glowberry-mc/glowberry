@@ -9,6 +9,7 @@ use slabmc_protocol::packets::play::GameMode;
 pub struct Config {
     pub bind: SocketAddr,
     pub motd: String,
+    pub contact: Option<String>,
     pub max_players: usize,
     /// Chunks around each player that are sent to the client.
     pub view_distance: u8,
@@ -110,6 +111,7 @@ impl Default for Config {
         Self {
             bind: SocketAddr::from(([0, 0, 0, 0], 25565)),
             motd: "A SlabMC server".into(),
+            contact: None,
             max_players: 20,
             view_distance: 10,
             simulation_distance: 10,
@@ -138,7 +140,7 @@ fn default_worldgen_threads() -> usize {
 }
 
 impl Config {
-    /// Defaults, with `SLABMC_BIND`, `SLABMC_MOTD`, `SLABMC_VIEW_DISTANCE`,
+    /// Defaults, with `SLABMC_BIND`, `SLABMC_MOTD`, `SLABMC_CONTACT`, `SLABMC_VIEW_DISTANCE`,
     /// `SLABMC_ONLINE_MODE`, `SLABMC_WORLD`, `SLABMC_LEVEL_TYPE`,
     /// `SLABMC_SEED`, `SLABMC_GENERATE_STRUCTURES`, `SLABMC_EXPERIMENTAL_END`,
     /// `SLABMC_WORLDGEN_THREADS`, `SLABMC_GAMEMODE` and `SLABMC_TAB_STATS`
@@ -151,6 +153,9 @@ impl Config {
         if let Ok(motd) = env::var("SLABMC_MOTD") {
             config.motd = motd;
         }
+        config.contact = env::var("SLABMC_CONTACT")
+            .ok()
+            .filter(|value| !value.is_empty());
         if let Ok(distance) = env::var("SLABMC_VIEW_DISTANCE") {
             config.view_distance = distance
                 .parse()

@@ -13,6 +13,7 @@ use crate::{
             BlockPos, Hand, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput,
             UseItem, UseItemOn,
         },
+        common::read_mod_list,
         config::{ClientInformation, MainHand},
         inventory::{
             ContainerClick, ContainerClose, PlaceRecipe, RecipeBookChangeSettings,
@@ -80,6 +81,7 @@ pub enum Serverbound {
     /// `recipe_book_seen_recipe`: the player looked at a highlighted entry,
     /// by display id.
     RecipeBookSeenRecipe(i32),
+    ModList,
     Other(i32),
 }
 
@@ -211,6 +213,7 @@ impl Serverbound {
                 Self::RecipeBookChangeSettings(RecipeBookChangeSettings::read(&mut r)?)
             }
             serverbound::RECIPE_BOOK_SEEN_RECIPE => Self::RecipeBookSeenRecipe(r.varint()?),
+            serverbound::CUSTOM_PAYLOAD if read_mod_list(&mut r)? => Self::ModList,
             other => Self::Other(other),
         })
     }
@@ -303,11 +306,8 @@ pub struct SpawnInfo<'a> {
     /// Network id in the `minecraft:dimension_type` registry.
     pub dimension_type: i32,
     pub dimension: &'a str,
-    /// First 8 bytes of the SHA-256 of the seed. The client uses it for biome blending.
-    pub hashed_seed: i64,
     pub game_mode: GameMode,
     pub previous_game_mode: Option<GameMode>,
-    pub is_debug: bool,
     pub is_flat: bool,
     pub portal_cooldown: i32,
     pub sea_level: i32,
@@ -317,11 +317,9 @@ impl SpawnInfo<'_> {
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.dimension_type);
         out.put_string(self.dimension);
-        out.put_i64(self.hashed_seed);
         out.put_varint(self.game_mode as i32);
         // Optional VarInt: 0 for none, otherwise id + 1.
         out.put_varint(self.previous_game_mode.map_or(0, |mode| mode as i32 + 1));
-        out.put_bool(self.is_debug);
         out.put_bool(self.is_flat);
         out.put_bool(false); // no last death location
         out.put_varint(self.portal_cooldown);
@@ -727,22 +725,23 @@ impl Clientbound for RemoveEntities<'_> {
 }
 
 /// Sets an entity's absolute position and rotation.
-pub struct EntityPositionSync {
+pub struct EntityPositionSync<'a> {
     pub entity_id: i32,
-    pub position: [f64; 3],
+    pub path: PositionPath<'a>,
     pub yaw: f32,
     pub pitch: f32,
+    pub head_yaw: f32,
     pub on_ground: bool,
 }
 
-impl Clientbound for EntityPositionSync {
+impl Clientbound for EntityPositionSync<'_> {
     const ID: i32 = clientbound::ENTITY_POSITION_SYNC;
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.entity_id);
-        out.put_varint(0); // a linear path: just the end position
-        self.position.iter().for_each(|&v| out.put_f64(v));
+        self.path.write(out);
         out.put_f32(self.yaw);
         out.put_f32(self.pitch);
+        out.put_f32(self.head_yaw);
         out.put_bool(self.on_ground);
     }
 }
@@ -961,19 +960,17 @@ impl Clientbound for LevelParticles {
     }
 }
 
-/// A 26.3 explosion visual and its optional impulse for this player.
-pub struct Explode {
+/// Explosion particles and sound. Player impulses travel separately.
+pub struct Explode<'a> {
     pub position: [f64; 3],
     pub power: f32,
     pub block_count: i32,
-    pub knockback: Option<[f64; 3]>,
-    pub particle_id: i32,
-    pub sound: SoundEventId,
-    pub block_particles: [(i32, f32); 2],
-    pub play_sound: bool,
+    pub particle_id: Option<i32>,
+    pub sound: Option<SoundEventId>,
+    pub block_particles: &'a [(i32, f32)],
 }
 
-impl Clientbound for Explode {
+impl Clientbound for Explode<'_> {
     const ID: i32 = clientbound::EXPLODE;
     fn write(&self, out: &mut BytesMut) {
         for coordinate in self.position {
@@ -981,22 +978,21 @@ impl Clientbound for Explode {
         }
         out.put_f32(self.power);
         out.put_i32(self.block_count);
-        out.put_bool(self.knockback.is_some());
-        if let Some(velocity) = self.knockback {
-            for component in velocity {
-                out.put_f64(component);
-            }
+        out.put_bool(self.particle_id.is_some());
+        if let Some(particle) = self.particle_id {
+            out.put_varint(particle);
         }
-        out.put_varint(self.particle_id);
-        out.put_varint(i32::from(self.sound.0) + 1);
+        out.put_bool(self.sound.is_some());
+        if let Some(sound) = self.sound {
+            out.put_varint(i32::from(sound.0) + 1);
+        }
         out.put_varint(self.block_particles.len() as i32);
-        for (particle, scaling) in self.block_particles {
+        for &(particle, scaling) in self.block_particles {
             out.put_varint(particle);
             out.put_f32(scaling);
             out.put_f32(1.0); // Particle speed.
             out.put_varint(1); // Weight.
         }
-        out.put_bool(self.play_sound);
     }
 }
 
@@ -1280,29 +1276,78 @@ mod tests {
     }
 
     #[test]
-    fn explosion_packet_matches_vanilla_26_3() {
+    fn explosion_packets_match_vanilla_26_4() {
         let particles = slabmc_data::StaticRegistry::get("minecraft:particle_type").unwrap();
         let particle = |name| particles.id_of(name).unwrap() as i32;
         let packet = Explode {
             position: [8.5, 80.0, 8.5],
             power: 3.0,
             block_count: 321,
-            knockback: Some([-0.25, 0.5, 0.0]),
-            particle_id: particle("minecraft:explosion_emitter"),
-            sound: SoundEventId::from_name("minecraft:entity.generic.explode").unwrap(),
-            block_particles: [
+            particle_id: Some(particle("minecraft:explosion_emitter")),
+            sound: SoundEventId::from_name("minecraft:entity.generic.explode"),
+            block_particles: &[
                 (particle("minecraft:poof"), 0.5),
                 (particle("minecraft:smoke"), 1.0),
             ],
-            play_sound: true,
         };
         assert_eq!(
             body(&packet),
-            hex(concat!(
-                "402100000000000040540000000000004021000000000000404000000000014101",
-                "bfd00000000000003fe000000000000000000000000000001dc00502453f000000",
-                "3f80000001483f8000003f8000000101"
-            ))
+            hex(
+                "4021000000000000405400000000000040210000000000004040000000000141011d01f60302453f0000003f80000001483f8000003f80000001"
+            )
+        );
+        let mut quiet = packet;
+        quiet.particle_id = None;
+        quiet.sound = None;
+        quiet.block_count = 0;
+        quiet.block_particles = &[];
+        assert_eq!(
+            body(&quiet),
+            hex("4021000000000000405400000000000040210000000000004040000000000000000000")
+        );
+        assert_eq!(
+            body(&AddEntityMotion {
+                entity_id: 42,
+                impulse: [-0.25, 0.5, 0.0]
+            }),
+            hex("2af97f7fff7ffd"),
+        );
+    }
+
+    #[test]
+    fn stepped_moves_match_vanilla_26_4() {
+        assert_eq!(
+            body(&EntityPositionSync {
+                entity_id: 42,
+                path: PositionPath::Stepped {
+                    steps: &[PositionStep {
+                        position: [1.0, 2.0, 3.0],
+                        ticks: 5
+                    }],
+                    start_immediately: true,
+                },
+                yaw: 10.0,
+                pitch: 20.0,
+                head_yaw: 30.0,
+                on_ground: true,
+            }),
+            hex(
+                "2a01013ff00000000000004000000000000000400800000000000005014120000041a0000041f0000001"
+            ),
+        );
+        assert_eq!(
+            body(&MoveEntityPos {
+                entity_id: 42,
+                delta: PositionDelta::Stepped {
+                    steps: &[PositionStep {
+                        position: [128, -64, 256],
+                        ticks: 5
+                    }],
+                    start_immediately: true,
+                },
+                on_ground: true,
+            }),
+            hex("2a0301050080ffc00100"),
         );
     }
 
@@ -1445,7 +1490,7 @@ mod tests {
         assert_eq!(
             body(&MoveEntityPos {
                 entity_id: 42,
-                delta: [128, -64, 256],
+                delta: PositionDelta::Linear([128, -64, 256]),
                 on_ground: true,
             }),
             hex("2a010080ffc00100")
@@ -1453,7 +1498,7 @@ mod tests {
         assert_eq!(
             body(&MoveEntityPos {
                 entity_id: 42,
-                delta: [0, 16, 0],
+                delta: PositionDelta::Linear([0, 16, 0]),
                 on_ground: false,
             }),
             hex("2a00000000100000")
@@ -1461,7 +1506,7 @@ mod tests {
         assert_eq!(
             body(&MoveEntityPosRot {
                 entity_id: 42,
-                delta: [128, -64, 256],
+                delta: PositionDelta::Linear([128, -64, 256]),
                 yaw: 90.0,
                 pitch: -45.0,
                 on_ground: true,
@@ -1603,17 +1648,15 @@ mod tests {
                 spawn: SpawnInfo {
                     dimension_type: 0,
                     dimension: "minecraft:overworld",
-                    hashed_seed: 0x0102_0304_0506_0708,
                     game_mode: GameMode::Survival,
                     previous_game_mode: Some(GameMode::Creative),
-                    is_debug: false,
                     is_flat: true,
                     portal_cooldown: 0,
                     sea_level: 63,
                 },
                 data_to_keep: Respawn::KEEP_ALL_DATA,
             }),
-            hex("00136d696e6563726166743a6f766572776f726c6401020304050607080002000100003f03")
+            hex("00136d696e6563726166743a6f766572776f726c6400020100003f03")
         );
     }
 

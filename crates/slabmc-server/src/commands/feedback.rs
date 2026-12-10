@@ -290,7 +290,7 @@ fn playsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<()
         unreachable!()
     };
     let sound_id = if raw_sound.contains(':') {
-        (*raw_sound).to_owned()
+        raw_sound.to_string()
     } else {
         format!("minecraft:{raw_sound}")
     };
@@ -384,7 +384,7 @@ fn stopsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<()
         .find_map(|name| SoundSource::parse(name));
     let sound_id = match context.get("sound") {
         Some(Argument::String(raw)) => Some(if raw.contains(':') {
-            (*raw).to_owned()
+            raw.to_string()
         } else {
             format!("minecraft:{raw}")
         }),

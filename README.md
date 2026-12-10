@@ -2,7 +2,7 @@
 
 A Minecraft Java Edition server written in Rust, built to use far less memory than vanilla and to be ready for ported mods.
 
-It targets Minecraft 26.3 and is early: you can join with your Microsoft account, walk around vanilla's terrain, see other players and their skins, and chat. Survival is under way: digging, drops, health and hunger work, you can craft in the inventory and at a crafting table, the recipe book unlocks and fills in recipes as vanilla's does, chests and barrels hold items, and furnaces, blast furnaces and smokers cook items. Smelting, mining ores and killing mobs can award experience. New overworld chunks can contain pigs, cows, sheep and chickens. They wander, follow food and drop loot when killed. Players and mobs take suffocation damage when a solid block encloses their eyes, including sand or gravel that lands on them. Obsidian portals lead to the Nether and back. Stronghold portal frames and eyes of ender work, and travel to the End is available for testing. The world is saved in vanilla's format. If you want a server to play on today, see [Other servers](#other-servers).
+It targets the Minecraft 26.4 client and is early: you can join with your Microsoft account, walk around vanilla's terrain, see other players and their skins, and chat. Survival is under way: digging, drops, health and hunger work, you can craft in the inventory and at a crafting table, the recipe book unlocks and fills in recipes as vanilla's does, chests and barrels hold items, and furnaces, blast furnaces and smokers cook items. Smelting, mining ores and killing mobs can award experience. New overworld chunks can contain pigs, cows, sheep and chickens. They wander, follow food and drop loot when killed. Players and mobs take suffocation damage when a solid block encloses their eyes, including sand or gravel that lands on them. Obsidian portals lead to the Nether and back. Stronghold portal frames and eyes of ender work, and travel to the End is available for testing. The world is saved in vanilla's format. If you want a server to play on today, see [Other servers](#other-servers).
 
 ## Running
 
@@ -17,6 +17,7 @@ Settings come from the environment for now:
 
 - `SLABMC_BIND`: address to listen on, `0.0.0.0:25565` by default.
 - `SLABMC_MOTD`: the server list message.
+- `SLABMC_CONTACT` sets optional contact text in the server status.
 - `SLABMC_VIEW_DISTANCE`: 2 to 32 chunks, 10 by default.
 - `SLABMC_ONLINE_MODE`: `true` by default, as in vanilla: connections are encrypted and players are checked with Mojang's session server. `false` lets anyone join under any name, with an offline UUID and no skin.
 - `SLABMC_WORLD`: the world folder, `world` by default.

@@ -350,7 +350,7 @@ fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
             Some(match relative_move(sync, item.pos) {
                 Some(delta) => encode(&play::MoveEntityPos {
                     entity_id: item.id,
-                    delta,
+                    delta: play::PositionDelta::Linear(delta),
                     on_ground: item.on_ground,
                 }),
                 None => position_sync(item.id, item.pos, [item.yaw, item.pitch], item.on_ground),
@@ -400,9 +400,10 @@ pub(super) fn position_sync(
 ) -> Bytes {
     encode(&play::EntityPositionSync {
         entity_id,
-        position,
+        path: play::PositionPath::Linear(position),
         yaw,
         pitch,
+        head_yaw: yaw,
         on_ground,
     })
 }

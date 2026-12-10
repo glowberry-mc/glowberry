@@ -8,20 +8,12 @@ use crate::{Clientbound, Text, WriteExt};
 #[derive(Clone, Copy)]
 pub enum CommandArgument {
     Bool,
-    Float {
-        min: Option<f32>,
-        max: Option<f32>,
-    },
-    Integer {
-        min: Option<i32>,
-        max: Option<i32>,
-    },
+    Float { min: Option<f32>, max: Option<f32> },
+    Integer { min: Option<i32>, max: Option<i32> },
     Word,
+    QuotedString,
     GreedyString,
-    Entity {
-        single: bool,
-        players_only: bool,
-    },
+    Entity { single: bool, players_only: bool },
     GameProfile,
     BlockPos,
     Vec3,
@@ -32,13 +24,9 @@ pub enum CommandArgument {
     Particle,
     Rotation,
     Resource(&'static str),
-    /// A key in a registry the client may not have, such as recipes.
-    ResourceKey(&'static str),
     NbtCompound,
     EntityAnchor,
-    Time {
-        min: i32,
-    },
+    Time { min: i32 },
     GameMode,
     ItemStack,
     Dimension,
@@ -46,12 +34,13 @@ pub enum CommandArgument {
 
 impl CommandArgument {
     fn write(self, out: &mut BytesMut) {
-        // 26.4: Port the argument identifiers and suggestion codecs.
         let name = match self {
-            Self::Bool => "brigadier:bool",
-            Self::Float { .. } => "brigadier:float",
-            Self::Integer { .. } => "brigadier:integer",
-            Self::Word | Self::GreedyString => "brigadier:string",
+            Self::Bool => "minecraft:bool",
+            Self::Float { .. } => "minecraft:float",
+            Self::Integer { .. } => "minecraft:integer",
+            Self::Word => "minecraft:word",
+            Self::QuotedString => "minecraft:quoted_string",
+            Self::GreedyString => "minecraft:greedy_string",
             Self::Entity { .. } => "minecraft:entity",
             Self::GameProfile => "minecraft:game_profile",
             Self::BlockPos => "minecraft:block_pos",
@@ -63,7 +52,6 @@ impl CommandArgument {
             Self::Particle => "minecraft:particle",
             Self::Rotation => "minecraft:rotation",
             Self::Resource(_) => "minecraft:resource",
-            Self::ResourceKey(_) => "minecraft:resource_key",
             Self::NbtCompound => "minecraft:nbt_compound_tag",
             Self::EntityAnchor => "minecraft:entity_anchor",
             Self::Time { .. } => "minecraft:time",
@@ -94,16 +82,19 @@ impl CommandArgument {
                     out.put_i32(max);
                 }
             }
-            Self::Word => out.put_varint(0),
-            Self::GreedyString => out.put_varint(2),
             Self::Entity {
                 single,
                 players_only,
             } => {
                 out.put_u8(u8::from(single) | (u8::from(players_only) << 1));
             }
-            Self::Time { min } => out.put_i32(min),
-            Self::Resource(registry) | Self::ResourceKey(registry) => out.put_string(registry),
+            Self::Time { min } => {
+                out.put_bool(min != i32::MIN);
+                if min != i32::MIN {
+                    out.put_i32(min);
+                }
+            }
+            Self::Resource(registry) => out.put_string(registry),
             _ => {}
         }
     }
@@ -116,13 +107,45 @@ pub enum NodeKind<Name> {
     Argument(&'static str, CommandArgument),
 }
 
+/// The client's source for completions on an argument node.
+#[derive(Clone, Copy)]
+pub enum SuggestionProvider<'a> {
+    AskServer,
+    AvailableSounds,
+    SummonableEntities,
+    PostEffects,
+    Literal(&'a [&'a str]),
+}
+
+impl SuggestionProvider<'_> {
+    fn write(self, out: &mut BytesMut) {
+        let name = match self {
+            Self::AskServer => "minecraft:ask_server",
+            Self::AvailableSounds => "minecraft:available_sounds",
+            Self::SummonableEntities => "minecraft:summonable_entities",
+            Self::PostEffects => "minecraft:post_effects",
+            Self::Literal(_) => "minecraft:literal",
+        };
+        let id = StaticRegistry::get("minecraft:command_suggestion_type")
+            .and_then(|registry| registry.id_of(name))
+            .expect("vanilla command suggestion type");
+        out.put_varint(id as i32);
+        if let Self::Literal(values) = self {
+            out.put_varint(values.len() as i32);
+            for value in values {
+                out.put_string(value);
+            }
+        }
+    }
+}
+
 pub struct CommandNode<'a> {
     pub kind: NodeKind<&'a str>,
     pub children: Vec<usize>,
     pub redirect: Option<usize>,
     pub executable: bool,
     pub restricted: bool,
-    pub asks_server: bool,
+    pub suggestions: Option<SuggestionProvider<'a>>,
 }
 
 pub struct DeclareCommands<'a> {
@@ -144,7 +167,7 @@ impl Clientbound for DeclareCommands<'_> {
             let flags = kind
                 | (u8::from(node.executable) << 2)
                 | (u8::from(node.redirect.is_some()) << 3)
-                | (u8::from(node.asks_server) << 4)
+                | (u8::from(node.suggestions.is_some()) << 4)
                 | (u8::from(node.restricted) << 5);
             out.put_u8(flags);
             out.put_varint(node.children.len() as i32);
@@ -160,8 +183,8 @@ impl Clientbound for DeclareCommands<'_> {
                 NodeKind::Argument(name, argument) => {
                     out.put_string(name);
                     argument.write(out);
-                    if node.asks_server {
-                        out.put_string("minecraft:ask_server");
+                    if let Some(suggestions) = node.suggestions {
+                        suggestions.write(out);
                     }
                 }
             }
@@ -215,7 +238,7 @@ mod tests {
         })
     }
 
-    // These payloads came from vanilla 26.3's packet codecs.
+    // These payloads came from vanilla 26.4's packet codecs.
     #[test]
     fn command_graph_matches_vanilla() {
         use NodeKind::{Argument, Literal, Root};
@@ -253,7 +276,7 @@ mod tests {
                 redirect,
                 executable,
                 restricted,
-                asks_server,
+                suggestions: asks_server.then_some(SuggestionProvider::AskServer),
             },
         );
         assert_eq!(
@@ -261,11 +284,7 @@ mod tests {
                 nodes: &nodes,
                 root: 0
             }),
-            concat!(
-                "0500020102210103036d73670900010474656c6c",
-                "12010407746172676574730602146d696e6563726166743a61736b5f736572766572",
-                "0600076d6573736167651400",
-            )
+            "0500020102210103036d73670900010474656c6c12010407746172676574730c02000600076d6573736167652100"
         );
     }
 
@@ -298,7 +317,6 @@ mod tests {
     #[test]
     fn word_and_game_profile_arguments_match_vanilla_wire_format() {
         use NodeKind::{Argument, Literal, Root};
-        // brigadier:string (id 5) with SingleWord (0), minecraft:game_profile (id 7).
         let nodes = [
             CommandNode {
                 kind: Root,
@@ -306,7 +324,7 @@ mod tests {
                 redirect: None,
                 executable: false,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Literal("op"),
@@ -314,7 +332,7 @@ mod tests {
                 redirect: None,
                 executable: false,
                 restricted: true,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Literal("pardon-ip"),
@@ -322,7 +340,7 @@ mod tests {
                 redirect: None,
                 executable: false,
                 restricted: true,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Argument("targets", CommandArgument::GameProfile),
@@ -330,7 +348,7 @@ mod tests {
                 redirect: None,
                 executable: true,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Argument("target", CommandArgument::Word),
@@ -338,7 +356,7 @@ mod tests {
                 redirect: None,
                 executable: true,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
         ];
         assert_eq!(
@@ -346,22 +364,13 @@ mod tests {
                 nodes: &nodes,
                 root: 0,
             }),
-            concat!(
-                "05",
-                "00020102",
-                "210103026f70",
-                "21010409706172646f6e2d6970",
-                "0600077461726765747307",
-                "0600067461726765740500",
-                "00",
-            )
+            "0500020102210103026f7021010409706172646f6e2d697006000774617267657473120600067461726765743e00"
         );
     }
 
     #[test]
     fn world_command_arguments_match_vanilla_wire_format() {
         use NodeKind::{Argument, Literal, Root};
-        // block_pos (8), block_state (12), time (43) with min=0, integer (3) with min=1 (flags=1).
         let nodes = [
             CommandNode {
                 kind: Root,
@@ -369,7 +378,7 @@ mod tests {
                 redirect: None,
                 executable: false,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Literal("t"),
@@ -377,7 +386,7 @@ mod tests {
                 redirect: None,
                 executable: false,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Argument("p", CommandArgument::BlockPos),
@@ -385,7 +394,7 @@ mod tests {
                 redirect: None,
                 executable: true,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Argument("b", CommandArgument::BlockState),
@@ -393,7 +402,7 @@ mod tests {
                 redirect: None,
                 executable: true,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Argument("d", CommandArgument::Time { min: 1 }),
@@ -401,7 +410,7 @@ mod tests {
                 redirect: None,
                 executable: true,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
             CommandNode {
                 kind: Argument(
@@ -415,7 +424,7 @@ mod tests {
                 redirect: None,
                 executable: true,
                 restricted: false,
-                asks_server: false,
+                suggestions: None,
             },
         ];
         assert_eq!(
@@ -423,16 +432,7 @@ mod tests {
                 nodes: &nodes,
                 root: 0,
             }),
-            concat!(
-                "06",
-                "000101",
-                "0104020304050174",
-                "0600017008",
-                "060001620c",
-                "060001642b00000001",
-                "0600016e030100000001",
-                "00",
-            )
+            "06000101010402030405017406000170010600016203060001643a01000000010600016e18010000000100"
         );
     }
 }

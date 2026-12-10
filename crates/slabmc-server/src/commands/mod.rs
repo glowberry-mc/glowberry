@@ -18,6 +18,7 @@ use slabmc_protocol::{
     item::ItemStack,
     packets::commands::{
         CommandArgument, CommandNode, CommandSuggestions, DeclareCommands, NodeKind, Suggestion,
+        SuggestionProvider,
     },
     text::TranslationArg,
 };
@@ -489,7 +490,7 @@ impl Dispatcher {
                 redirect,
                 executable: node.execute.is_some(),
                 restricted: node.level > 0,
-                asks_server: node.suggest.is_some(),
+                suggestions: node.suggest.map(|_| SuggestionProvider::AskServer),
             });
         }
         output
@@ -699,7 +700,7 @@ enum Argument<'a> {
     Bool(bool),
     Int(i32),
     Float(f32),
-    String(&'a str),
+    String(Cow<'a, str>),
     Component(Text),
     Message(Message<'a>),
     Entity(Selector, bool),
@@ -805,12 +806,13 @@ fn parse_arg<'a>(
             if text.is_empty() {
                 return Err(CommandError::at("parsing.string.expected", start));
             }
-            Argument::String(text)
+            Argument::String(Cow::Borrowed(text))
         }
+        CommandArgument::QuotedString => Argument::String(reader.string()?.into()),
         CommandArgument::GreedyString => {
             let text = reader.rest();
             reader.pos = reader.input.len();
-            Argument::String(text)
+            Argument::String(Cow::Borrowed(text))
         }
         CommandArgument::Entity {
             single,
@@ -850,9 +852,7 @@ fn parse_arg<'a>(
             Argument::BlockState(state, nbt)
         }
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
-        | CommandArgument::Resource(_)
-        | CommandArgument::ResourceKey(_) => {
-            Argument::String(arguments::parse_resource_location(reader)?)
+            Argument::String(arguments::parse_resource_location(reader)?.into())
         }
         CommandArgument::NbtCompound => Argument::NbtCompound(arguments::parse_compound(reader)?),
         CommandArgument::Time { min } => Argument::Int(arguments::parse_time(reader, min)?),

@@ -254,7 +254,7 @@ async fn status(conn: &mut Conn, shared: &Shared) -> Result<(), ConnError> {
     loop {
         match status::Serverbound::decode(&conn.read().await?)? {
             status::Serverbound::StatusRequest => {
-                let json = serde_json::json!({
+                let mut json = serde_json::json!({
                     "version": { "name": VERSION_NAME, "protocol": PROTOCOL_VERSION },
                     "players": {
                         "max": shared.config.max_players,
@@ -264,6 +264,9 @@ async fn status(conn: &mut Conn, shared: &Shared) -> Result<(), ConnError> {
                     "description": { "text": shared.config.motd },
                     "enforcesSecureChat": false,
                 });
+                if let Some(contact) = &shared.config.contact {
+                    json["contact"] = contact.as_str().into();
+                }
                 conn.send(&status::StatusResponse(&json.to_string()))
                     .await?;
             }
@@ -527,6 +530,7 @@ async fn configure(conn: &mut Conn) -> Result<ClientInformation, ConnError> {
                 conn.flush().await?;
             }
             config::Serverbound::FinishConfiguration => return Ok(client),
+            config::Serverbound::ModList => {}
             other => debug!("ignoring {other:?} during configuration"),
         }
     }

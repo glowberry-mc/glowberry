@@ -81,6 +81,7 @@ pub enum PlayerActionKind {
     DropAllItems,
     DropItem,
     ReleaseUseItem,
+    CancelUseItem,
     SwapItemWithOffhand,
     Stab,
 }
@@ -97,7 +98,7 @@ pub struct PlayerAction {
 impl PlayerAction {
     pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         use PlayerActionKind::*;
-        const ACTIONS: [PlayerActionKind; 9] = [
+        const ACTIONS: [PlayerActionKind; 10] = [
             StartDestroyBlock,
             ChangeDestroyDirection,
             AbortDestroyBlock,
@@ -105,6 +106,7 @@ impl PlayerAction {
             DropAllItems,
             DropItem,
             ReleaseUseItem,
+            CancelUseItem,
             SwapItemWithOffhand,
             Stab,
         ];
@@ -522,7 +524,7 @@ mod tests {
             Serverbound::PlayerAbilities { flying: true }
         ));
         let Serverbound::SetCreativeModeSlot(creative) =
-            decode(serverbound::SET_CREATIVE_MODE_SLOT, "00244083040000")
+            decode(serverbound::SET_CREATIVE_MODE_SLOT, "00244094040000")
         else {
             panic!("not set_creative_mode_slot");
         };

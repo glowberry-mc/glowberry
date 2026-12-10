@@ -27,7 +27,7 @@ use slabmc_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{Game, Player, items::position_sync, projectiles::HitSource};
+use super::{Game, Player, projectiles::HitSource};
 use crate::{
     entity::{
         ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
@@ -941,14 +941,23 @@ impl Game {
                         (pos[i] * 4096.0).round() as i64 - (sync.base[i] * 4096.0).round() as i64,
                     )
                 });
-                let movement = if ground != sync.on_ground() {
-                    Some(position_sync(id, pos, [yaw, pitch], ground))
+                let absolute =
+                    ground != sync.on_ground() || moving && delta.iter().any(Result::is_err);
+                let movement = if absolute {
+                    Some(encode(&play::EntityPositionSync {
+                        entity_id: id,
+                        path: play::PositionPath::Linear(pos),
+                        yaw,
+                        pitch,
+                        head_yaw,
+                        on_ground: ground,
+                    }))
                 } else if moving {
                     match delta {
                         [Ok(dx), Ok(dy), Ok(dz)] if turning => {
                             Some(encode(&play::MoveEntityPosRot {
                                 entity_id: id,
-                                delta: [dx, dy, dz],
+                                delta: play::PositionDelta::Linear([dx, dy, dz]),
                                 yaw,
                                 pitch,
                                 on_ground: ground,
@@ -956,10 +965,10 @@ impl Game {
                         }
                         [Ok(dx), Ok(dy), Ok(dz)] => Some(encode(&play::MoveEntityPos {
                             entity_id: id,
-                            delta: [dx, dy, dz],
+                            delta: play::PositionDelta::Linear([dx, dy, dz]),
                             on_ground: ground,
                         })),
-                        _ => Some(position_sync(id, pos, [yaw, pitch], ground)),
+                        _ => unreachable!("relative movement fits the wire"),
                     }
                 } else if turning {
                     Some(encode(&play::MoveEntityRot {
@@ -972,7 +981,7 @@ impl Game {
                     None
                 };
                 updates.extend(movement);
-                if sync.angles[2] != angles[2] {
+                if !absolute && sync.angles[2] != angles[2] {
                     updates.push(encode(&play::RotateHead {
                         entity_id: id,
                         head_yaw,
@@ -1313,7 +1322,7 @@ mod tests {
         assert_eq!(
             &metadata(&sheep, false)[..],
             &[
-                101, 0xac, 2, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x40, 0x80, 0, 0, 16, 8, 0, 18, 0,
+                102, 0xac, 2, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x40, 0x80, 0, 0, 16, 8, 0, 18, 0,
                 0x1e, 0xff,
             ]
         );
@@ -1328,7 +1337,7 @@ mod tests {
         assert_eq!(
             &metadata(&zombie, false)[..],
             &[
-                101, 1, 15, 0, 4, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x41, 0xa0, 0, 0, 16, 8, 1, 0xff,
+                102, 1, 15, 0, 4, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x41, 0xa0, 0, 0, 16, 8, 1, 0xff,
             ]
         );
     }

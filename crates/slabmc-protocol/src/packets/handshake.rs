@@ -26,7 +26,7 @@ impl Intention {
         }
         Ok(Self {
             protocol_version: r.varint()?,
-            host: r.string(255)?.to_owned(),
+            host: r.string(1024)?.to_owned(),
             port: r.u16()?,
             intent: match r.varint()? {
                 1 => Intent::Status,

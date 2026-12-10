@@ -9,7 +9,7 @@ use slabmc_protocol::{
     item::ItemStack,
     packets::{
         block::BlockPos,
-        play::{Explode, GameMode},
+        play::{AddEntityMotion, Explode, GameMode},
     },
 };
 
@@ -75,7 +75,6 @@ pub(super) struct Scratch {
     positions: Vec<BlockPos>,
     drops: Vec<(BlockPos, ItemStack)>,
     effects: Vec<Effect>,
-    player_impulses: Vec<Option<[f64; 3]>>,
     victims: Vec<Slot>,
 }
 
@@ -112,12 +111,7 @@ impl Game {
             &mut scratch.reached,
         );
         let block_count = scratch.reached.len() as i32;
-        self.blast_entities(
-            &blast,
-            griefing || decay.is_some(),
-            &mut scratch.player_impulses,
-            &mut scratch.victims,
-        );
+        self.blast_entities(&blast, griefing || decay.is_some(), &mut scratch.victims);
 
         if decay.is_some() || blast.fire {
             scratch.positions.extend(scratch.reached.drain());
@@ -147,24 +141,11 @@ impl Game {
             self.light_blast_fires(&scratch.positions, &mut scratch.effects);
         }
         scratch.positions.clear();
-        self.send_explosion(
-            &blast,
-            block_count,
-            decay.is_some(),
-            &scratch.player_impulses,
-        );
-        scratch.player_impulses.clear();
+        self.send_explosion(&blast, block_count, decay.is_some());
         self.explosion = scratch;
     }
 
-    fn blast_entities(
-        &mut self,
-        blast: &Explosion,
-        affect_items: bool,
-        impulses: &mut Vec<Option<[f64; 3]>>,
-        victims: &mut Vec<Slot>,
-    ) {
-        impulses.resize(self.players.len(), None);
+    fn blast_entities(&mut self, blast: &Explosion, affect_items: bool, victims: &mut Vec<Slot>) {
         if blast.power < 1.0e-5 {
             return;
         }
@@ -269,7 +250,7 @@ impl Game {
                 _ => {}
             }
         }
-        for (index, impulse) in impulses.iter_mut().enumerate() {
+        for index in 0..self.players.len() {
             let player = &self.players[index];
             if player.game_mode == GameMode::Spectator
                 || player.vitals.is_dead()
@@ -298,15 +279,20 @@ impl Game {
                 player.hitbox(),
                 resistance,
             );
-            if player.game_mode != GameMode::Creative || !player.flying {
-                *impulse = Some(impact.impulse);
-            }
+            let can_be_pushed = player.game_mode != GameMode::Creative || !player.flying;
+            let entity_id = player.entity_id;
             self.hurt_from(
                 index,
                 kind,
                 mob_damage(impact.damage, self.world.difficulty()),
                 attacker,
             );
+            if can_be_pushed {
+                self.players[index].send(&AddEntityMotion {
+                    entity_id,
+                    impulse: impact.impulse,
+                });
+            }
         }
     }
 
@@ -418,13 +404,7 @@ impl Game {
         self.apply_effects(effects.drain(..));
     }
 
-    fn send_explosion(
-        &self,
-        blast: &Explosion,
-        block_count: i32,
-        destroys_blocks: bool,
-        impulses: &[Option<[f64; 3]>],
-    ) {
+    fn send_explosion(&self, blast: &Explosion, block_count: i32, destroys_blocks: bool) {
         let particles = StaticRegistry::get("minecraft:particle_type").unwrap();
         let particle = |name| particles.id_of(name).unwrap() as i32;
         let particle_id = particle(if blast.power >= 2.0 && destroys_blocks {
@@ -432,36 +412,25 @@ impl Game {
         } else {
             "minecraft:explosion"
         });
-        let mut packet = Explode {
+        let packet = Explode {
             position: blast.centre,
             power: blast.power,
             block_count,
-            knockback: None,
-            particle_id,
-            sound: SoundEventId::from_name("minecraft:entity.generic.explode").unwrap(),
-            block_particles: [
+            particle_id: Some(particle_id),
+            sound: blast
+                .source
+                .is_none_or(|source| !source.silent)
+                .then(|| SoundEventId::from_name("minecraft:entity.generic.explode").unwrap()),
+            block_particles: &[
                 (particle("minecraft:poof"), 0.5),
                 (particle("minecraft:smoke"), 1.0),
             ],
-            play_sound: blast.source.is_none_or(|source| !source.silent),
         };
         let mut shared = None;
-        for (player, &impulse) in self.players.iter().zip(impulses) {
-            if distance_squared(player.position, blast.centre) >= 64.0 * 64.0 {
-                continue;
+        for player in &self.players {
+            if distance_squared(player.position, blast.centre) < 64.0 * 64.0 {
+                player.send_bytes(shared.get_or_insert_with(|| encode(&packet)).clone());
             }
-            let payload = if let Some(velocity) = impulse {
-                packet.knockback = Some(velocity);
-                encode(&packet)
-            } else {
-                shared
-                    .get_or_insert_with(|| {
-                        packet.knockback = None;
-                        encode(&packet)
-                    })
-                    .clone()
-            };
-            player.send_bytes(payload);
         }
     }
 }

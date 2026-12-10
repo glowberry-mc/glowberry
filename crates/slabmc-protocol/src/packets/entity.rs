@@ -19,48 +19,118 @@ pub fn encode_position_delta(delta: [f64; 3]) -> Option<[i16; 3]> {
     Some(out)
 }
 
-/// `move_entity_pos`: relative linear position update (up to ~8 blocks per axis).
 #[derive(Clone, Copy, Debug)]
-pub struct MoveEntityPos {
-    pub entity_id: i32,
-    /// Delta in 1/4096-block units (`[dx, dy, dz]`).
-    pub delta: [i16; 3],
-    pub on_ground: bool,
+pub struct PositionStep<T> {
+    pub position: T,
+    pub ticks: i32,
 }
 
-impl Clientbound for MoveEntityPos {
-    const ID: i32 = clientbound::MOVE_ENTITY_POS;
+#[derive(Clone, Copy, Debug)]
+pub enum PositionPath<'a> {
+    Linear([f64; 3]),
+    Stepped {
+        steps: &'a [PositionStep<[f64; 3]>],
+        start_immediately: bool,
+    },
+}
 
-    fn write(&self, out: &mut BytesMut) {
-        out.put_varint(self.entity_id);
-        // Bit 0 is on_ground; upper bits carry step count (0 for a linear delta).
-        out.put_u8(u8::from(self.on_ground));
-        for axis in self.delta {
-            out.put_i16(axis);
+impl PositionPath<'_> {
+    pub(super) fn write(self, out: &mut BytesMut) {
+        match self {
+            Self::Linear(position) => {
+                out.put_varint(0);
+                for axis in position {
+                    out.put_f64(axis);
+                }
+            }
+            Self::Stepped {
+                steps,
+                start_immediately,
+            } => {
+                out.put_varint(1);
+                out.put_varint(steps.len() as i32);
+                for step in steps {
+                    for axis in step.position {
+                        out.put_f64(axis);
+                    }
+                    out.put_varint(step.ticks);
+                }
+                out.put_bool(start_immediately);
+            }
         }
     }
 }
 
-/// `move_entity_pos_rot`: relative linear position update together with rotation.
+/// Relative movement uses 1/4096-block fixed-point deltas.
 #[derive(Clone, Copy, Debug)]
-pub struct MoveEntityPosRot {
+pub enum PositionDelta<'a> {
+    Linear([i16; 3]),
+    Stepped {
+        steps: &'a [PositionStep<[i16; 3]>],
+        start_immediately: bool,
+    },
+}
+
+impl PositionDelta<'_> {
+    fn write(self, out: &mut BytesMut, on_ground: bool) {
+        let ground = i32::from(on_ground);
+        match self {
+            Self::Linear(delta) => {
+                out.put_varint(ground);
+                for axis in delta {
+                    out.put_i16(axis);
+                }
+            }
+            Self::Stepped {
+                steps,
+                start_immediately,
+            } => {
+                out.put_varint((steps.len() as i32) << 1 | ground);
+                out.put_bool(start_immediately);
+                for step in steps {
+                    out.put_varint(step.ticks);
+                    for axis in step.position {
+                        out.put_i16(axis);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `move_entity_pos`: relative position update (up to ~8 blocks per axis).
+#[derive(Clone, Copy, Debug)]
+pub struct MoveEntityPos<'a> {
     pub entity_id: i32,
-    /// Delta in 1/4096-block units (`[dx, dy, dz]`).
-    pub delta: [i16; 3],
+    pub delta: PositionDelta<'a>,
+    pub on_ground: bool,
+}
+
+impl Clientbound for MoveEntityPos<'_> {
+    const ID: i32 = clientbound::MOVE_ENTITY_POS;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        self.delta.write(out, self.on_ground);
+    }
+}
+
+/// `move_entity_pos_rot`: relative position update together with rotation.
+#[derive(Clone, Copy, Debug)]
+pub struct MoveEntityPosRot<'a> {
+    pub entity_id: i32,
+    pub delta: PositionDelta<'a>,
     pub yaw: f32,
     pub pitch: f32,
     pub on_ground: bool,
 }
 
-impl Clientbound for MoveEntityPosRot {
+impl Clientbound for MoveEntityPosRot<'_> {
     const ID: i32 = clientbound::MOVE_ENTITY_POS_ROT;
 
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.entity_id);
-        out.put_u8(u8::from(self.on_ground));
-        for axis in self.delta {
-            out.put_i16(axis);
-        }
+        self.delta.write(out, self.on_ground);
         out.put_u8(pack_angle(self.yaw));
         out.put_u8(pack_angle(self.pitch));
     }
@@ -121,6 +191,20 @@ pub struct SetEntityMotion {
 
 impl Clientbound for SetEntityMotion {
     const ID: i32 = clientbound::SET_ENTITY_MOTION;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+    }
+}
+
+/// Adds an impulse to an entity's existing velocity.
+pub struct AddEntityMotion {
+    pub entity_id: i32,
+    pub impulse: [f64; 3],
+}
+
+impl Clientbound for AddEntityMotion {
+    const ID: i32 = clientbound::ADD_ENTITY_MOTION;
 
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.entity_id);

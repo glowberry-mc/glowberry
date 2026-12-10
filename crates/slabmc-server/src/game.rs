@@ -571,10 +571,8 @@ impl Game {
         play::SpawnInfo {
             dimension_type: dimension.type_id(),
             dimension: dimension.id(),
-            hashed_seed: 0,
             game_mode: player.game_mode,
             previous_game_mode: player.previous_game_mode,
-            is_debug: false,
             is_flat: self.world.is_flat(),
             portal_cooldown: player.portal_cooldown as i32,
             sea_level: self.world.sea_level(),
@@ -1668,6 +1666,7 @@ impl Game {
             },
             play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => self.respawn(index),
             play::Serverbound::ClientCommand(_) => {}
+            play::Serverbound::ModList => {}
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
         }
     }
@@ -1762,6 +1761,7 @@ impl Game {
                 self.cancel_bow(index);
             }
             PlayerActionKind::ReleaseUseItem if !spectator => self.release_bow(index),
+            PlayerActionKind::CancelUseItem if !spectator => self.cancel_bow(index),
             _ => {}
         }
     }
@@ -2158,18 +2158,14 @@ impl Game {
             let player = &self.players[i];
             let position = encode(&play::EntityPositionSync {
                 entity_id: player.entity_id,
-                position: player.position,
+                path: play::PositionPath::Linear(player.position),
                 yaw: player.yaw,
                 pitch: player.pitch,
-                on_ground: player.on_ground,
-            });
-            let head = encode(&play::RotateHead {
-                entity_id: player.entity_id,
                 head_yaw: player.yaw,
+                on_ground: player.on_ground,
             });
             for other in self.players.iter().filter(|p| p.conn != player.conn) {
                 other.send_bytes(position.clone());
-                other.send_bytes(head.clone());
             }
         }
 

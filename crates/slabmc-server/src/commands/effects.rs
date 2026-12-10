@@ -83,7 +83,7 @@ fn effect(context: &Context<'_>) -> Result<Option<EffectId>, CommandError> {
         return Ok(None);
     };
     let full = if name.contains(':') {
-        Cow::Borrowed(*name)
+        Cow::Borrowed(name.as_ref())
     } else {
         Cow::Owned(format!("minecraft:{name}"))
     };

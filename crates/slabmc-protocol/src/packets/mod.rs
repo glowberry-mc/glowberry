@@ -7,6 +7,7 @@
 
 pub mod block;
 pub mod commands;
+pub mod common;
 pub mod config;
 pub mod entity;
 pub mod handshake;

@@ -17,7 +17,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
             argument("targets", players)
                 .suggests(suggest_entities)
                 .then(
-                    argument("recipe", CommandArgument::ResourceKey("minecraft:recipe"))
+                    argument("recipe", CommandArgument::Resource("minecraft:recipe"))
                         .suggests(suggest_recipes)
                         .executes(execute),
                 )
