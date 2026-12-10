@@ -6,7 +6,7 @@ It targets Minecraft 26.3 and is early: you can join with your Microsoft account
 
 ## Running
 
-You need Rust (the toolchain is pinned in `rust-toolchain.toml`) and Java 25 for the one-off data step.
+You need Rust (the toolchain is pinned in `rust-toolchain.toml`) and Java 25 for the one-off data step. On Linux the server needs glibc 2.36 or newer: it links with packed relative relocations, which keep about 1.5 MiB of pointer fixups out of every process.
 
 ```sh
 cargo xtask datagen                  # downloads Mojang's server jar and extracts vanilla data

@@ -4,3 +4,8 @@ xtask = "run --package xtask --"
 [target.wasm32-unknown-unknown]
 # Installed guests carry code and data. DWARF sections can exceed the loader's file cap.
 rustflags = ["-C", "strip=debuginfo"]
+
+# Packed relative relocations: the static tables are full of pointers, and the
+# compact format keeps about 1.5 MiB of fixups out of every process. Needs glibc 2.36.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))']
+rustflags = ["-C", "link-arg=-Wl,-z,pack-relative-relocs"]
