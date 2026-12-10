@@ -32,3 +32,12 @@ bedrock,stone*48,diorite*4,air*17,andesite*5 / -11..-8 -7..-6 : bedrock,stone*48
 bedrock,stone*36,packed_ice*4,air*8,andesite*2,packed_ice*9 / 4..5 -5..-2 : bedrock,stone*34,andesite*4,air*13,diorite*2,packed_ice*2 / -10..-6 7..7 : bedrock,stone*37,stone*4,air*7,packed_ice*11 / -5..-5 -14..-10 : bedrock,stone*33,andesite*4,air*12,packed_ice*8 / -1..0 -12..-12 : bedrock,stone*36,packed_ice*4,air*10,diorite*7 / -2..3 -4..-2 : bedrock,stone*35,diorite*4,air*11,packed_ice*4 / 11..12 4..6 : bedrock,stone*36,diorite*4,air*9,deepslate*12 | 51..53 | 0 -22 0 | minecraft:ice_caves | minecraft:large_icicle
 bedrock,stone*47,packed_ice*4,air*24,diorite*10 / 8..13 -6..-2 : bedrock,stone*49,packed_ice*4,air*25,stone*2,packed_ice*3 | 54..56 | 0 -11 0 | minecraft:ice_caves | minecraft:large_icicle
 bedrock,stone*47,packed_ice*4,air*8,diorite*2,packed_ice*10 / -11..-11 -4..-3 : bedrock,stone*48,calcite*4,air*4,diorite*10 / 0..5 -14..-10 : bedrock,stone*46,stone*4,air*6,andesite*2,stone*3 / -2..3 -13..-11 : bedrock,stone*46,packed_ice*4,air*11,stone*10 / 7..7 -5..-2 : bedrock,stone*50,deepslate*4,air*3,deepslate*9 / 2..5 11..15 : bedrock,stone*47,packed_ice*4,air*5,diorite*11 | 57..59 | 0 -11 0 | minecraft:ice_caves | minecraft:large_icicle
+# Lava under or over the cave stops only the formation on that side; obsidian stops both.
+bedrock,stone*50,lava*2,air*14,packed_ice*6,stone*10 | 0..4 | 0 -5 0 | minecraft:ice_caves | {"feature":"minecraft:large_icicle","placement":[]}
+bedrock,stone*50,water*2,air*14,packed_ice*6,stone*10 | 0..4 | 0 -5 0 | minecraft:ice_caves | {"feature":"minecraft:large_icicle","placement":[]}
+bedrock,stone*50,obsidian,air*14,packed_ice*6,stone*10 | 0..4 | 0 -5 0 | minecraft:ice_caves | {"feature":"minecraft:large_icicle","placement":[]}
+bedrock,stone*50,packed_ice*2,air*14,lava*2,stone*10 | 0..4 | 0 -5 0 | minecraft:ice_caves | {"feature":"minecraft:large_icicle","placement":[]}
+bedrock,stone*50,lava*2,air*14,stone*6,stone*10 | 0..4 | 0 -5 0 | minecraft:dripstone_caves | {"feature":"minecraft:large_dripstone","placement":[]}
+bedrock,stone*50,water*2,air*14,stone*6,stone*10 | 0..4 | 0 -5 0 | minecraft:dripstone_caves | {"feature":"minecraft:large_dripstone","placement":[]}
+bedrock,stone*50,obsidian,air*14,stone*6,stone*10 | 0..4 | 0 -5 0 | minecraft:dripstone_caves | {"feature":"minecraft:large_dripstone","placement":[]}
+bedrock,stone*50,stone*2,air*14,lava*2,stone*10 | 0..4 | 0 -5 0 | minecraft:dripstone_caves | {"feature":"minecraft:large_dripstone","placement":[]}

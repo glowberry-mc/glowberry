@@ -441,9 +441,13 @@ impl Large {
         ) else {
             return false;
         };
+        // Lava doesn't stop it here: the formation on that side finds the
+        // lava when it looks for a foundation and gives up alone.
         if [top, bottom].into_iter().any(|at| {
             let state = get(level, at);
-            !self.replaceable.contains(state) && state.block() != self.base.block()
+            !self.replaceable.contains(state)
+                && state.block() != self.base.block()
+                && state.block() != LAVA.block()
         }) {
             return false;
         }
