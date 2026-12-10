@@ -275,7 +275,7 @@ impl<'a> Chunk<'a> {
         let air = registry.state("minecraft:air", None);
         let mut decoded = Self {
             blocks: vec![air; COLUMNS * HEIGHT],
-            biomes: vec![""; 64 * SECTIONS],
+            biomes: vec![""; COLUMNS * HEIGHT],
         };
         for section in &chunk.sections {
             let y = i32::from(section.y) * 16;
@@ -302,15 +302,15 @@ impl<'a> Chunk<'a> {
                     biomes,
                     Kind::Biomes,
                     &ids,
-                    &mut decoded.biomes[index * 64..][..64],
+                    &mut decoded.biomes[index * 4096..][..4096],
                 )?;
             }
         }
-        let cells = decoded.biomes.iter().enumerate();
+        let blocks = decoded.biomes.iter().enumerate();
         let missing = |(index, biome): (usize, &&str)| {
-            biome.is_empty() && heights.contains(&(MIN_Y + (index / 16) as i32 * 4))
+            biome.is_empty() && heights.contains(&(MIN_Y + (index / COLUMNS) as i32))
         };
-        if cells.into_iter().any(missing) {
+        if blocks.into_iter().any(missing) {
             return Err(format!("chunk {},{} is missing a biome section", chunk.x, chunk.z).into());
         }
         Ok(decoded)
@@ -358,9 +358,9 @@ impl Comparison {
         let (x, z) = (sides[0].x, sides[0].z);
 
         // Only the heights the dimension has are counted.
-        let cells = left.biomes.iter().zip(&right.biomes).enumerate();
-        for (index, (&a, &b)) in cells {
-            if heights.contains(&(MIN_Y + (index / 16) as i32 * 4)) {
+        let blocks = left.biomes.iter().zip(&right.biomes).enumerate();
+        for (index, (&a, &b)) in blocks {
+            if heights.contains(&(MIN_Y + (index / COLUMNS) as i32)) {
                 self.report.biomes.record(a != b);
             }
         }

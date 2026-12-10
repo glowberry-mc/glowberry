@@ -101,7 +101,7 @@ pub fn write(
         ("Block states", &primary.blocks),
         ("Block IDs", &primary.block_ids),
         ("Surface height and top block ID", &primary.surface),
-        ("Biome cells", &primary.biomes),
+        ("Block biomes", &primary.biomes),
     ] {
         match_row(&mut md, name, stat)?;
     }
@@ -144,7 +144,7 @@ pub fn write(
             match_row(&mut md, &format!("{name} block states"), &diff.blocks)?;
             match_row(&mut md, &format!("{name} block IDs"), &diff.block_ids)?;
             match_row(&mut md, &format!("{name} surface columns"), &diff.surface)?;
-            match_row(&mut md, &format!("{name} biome cells"), &diff.biomes)?;
+            match_row(&mut md, &format!("{name} block biomes"), &diff.biomes)?;
         }
     }
 

@@ -30,8 +30,8 @@ Both sides generate a two-chunk margin. Only full chunks inside the
 requested square enter the comparison.
 
 Block-state matches include block properties. The report also gives block ID
-matches, block counts, quart-resolution biome matches and comparisons of the
-saved heightmaps. A column's surface is its highest non-air block, including
+matches, block counts, biome matches per block (26.4 saves one biome for
+each block) and comparisons of the saved heightmaps. A column's surface is its highest non-air block, including
 fluid and plants. Class breakdowns use the vanilla block at that position.
 Water and lava are fluid, the three air IDs are air, and other IDs count as
 solid. Feature counts use block IDs associated with vegetation, ores and
