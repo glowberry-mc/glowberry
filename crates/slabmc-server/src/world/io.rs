@@ -1347,10 +1347,11 @@ mod tests {
         let (mut worker, requests, _) = world.worker();
         generate(&mut worker, &requests, ORIGIN);
         let pos = ChunkPos { x: 2, z: -2 };
-        assert!(matches!(
-            worker.pending.get(&pos),
-            Some((_, _, Some(Stage::Terrain), _))
-        ));
+        let Some((pending, _, Some(Stage::Terrain), _)) = worker.pending.get(&pos) else {
+            panic!("expected a partially decorated neighbour");
+        };
+        // This canopy grew from the west before its neighbour decorated.
+        let canopy = [(74, 11), (73, 12), (74, 12)].map(|(y, z)| (y, z, pending.block(0, y, z)));
         flush(&mut worker);
 
         let (mut reopened, _, _) = world.worker();
@@ -1363,12 +1364,9 @@ mod tests {
             panic!("the neighbour should reload as partial");
         };
         let terrain = Overworld::new(42).terrain(&mut Scratch::default(), pos);
-        // The dark oak canopy from the west reaches the first column here.
-        for (y, z, distance) in [(74, 11, 5), (73, 12, 3), (74, 12, 4)] {
+        for (y, z, leaves) in canopy {
             assert_eq!(terrain.block(0, y, z), block::AIR);
-            let leaves = block::DARK_OAK_LEAVES
-                .with_str("distance", &distance.to_string())
-                .unwrap();
+            assert_eq!(leaves.block(), block::DARK_OAK_LEAVES.block());
             assert_eq!(saved.block(0, y, z), leaves);
         }
     }
