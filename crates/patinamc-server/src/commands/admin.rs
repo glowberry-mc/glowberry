@@ -96,6 +96,14 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
     commands.register(literal("seed").requires(2).executes(seed));
     commands.register(
+        literal("datapack").requires(2).then(
+            literal("list")
+                .executes(datapack_list)
+                .then(literal("available").executes(datapack_list_available))
+                .then(literal("enabled").executes(datapack_list_enabled)),
+        ),
+    );
+    commands.register(
         literal("difficulty")
             .requires(2)
             .executes(difficulty_query)
@@ -694,6 +702,94 @@ fn seed(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandEr
     Ok(())
 }
 
+fn datapack_list(
+    game: &mut Game,
+    source: usize,
+    context: &Context<'_>,
+) -> Result<(), CommandError> {
+    datapack_list_enabled(game, source, context)?;
+    datapack_list_available(game, source, context)
+}
+
+fn datapack_list_enabled(
+    game: &mut Game,
+    source: usize,
+    _: &Context<'_>,
+) -> Result<(), CommandError> {
+    // Vanilla's own pack is baked in and always on, at the bottom.
+    let vanilla = pack_link("vanilla", Text::translate("pack.source.builtin", []), true);
+    let packs: Vec<Text> = std::iter::once(vanilla)
+        .chain(game.world.packs().enabled().map(listed_pack))
+        .collect();
+    system(
+        &game.players[source],
+        Text::translate(
+            "commands.datapack.list.enabled.success",
+            [(packs.len() as i32).into(), comma_list(packs).into()],
+        ),
+    );
+    Ok(())
+}
+
+fn datapack_list_available(
+    game: &mut Game,
+    source: usize,
+    _: &Context<'_>,
+) -> Result<(), CommandError> {
+    let packs: Vec<Text> = game.world.packs().available().map(listed_pack).collect();
+    let message = if packs.is_empty() {
+        Text::translate("commands.datapack.list.available.none", [])
+    } else {
+        Text::translate(
+            "commands.datapack.list.available.success",
+            [(packs.len() as i32).into(), comma_list(packs).into()],
+        )
+    };
+    system(&game.players[source], message);
+    Ok(())
+}
+
+fn listed_pack(pack: &crate::packs::Listed) -> Text {
+    let source = match pack.origin {
+        crate::packs::Origin::World => Text::translate("pack.source.world", []),
+        // Vanilla has no packs for every world, and so no name for them.
+        crate::packs::Origin::Mods => Text::plain("mods"),
+    };
+    pack_link(&pack.id, source, pack.enabled)
+}
+
+/// A pack as vanilla lists one: `[id (source)]`, green when on, and shift
+/// click inserts the id as a command argument. Vanilla's hover shows the
+/// pack's description, which PatinaMC doesn't keep.
+fn pack_link(id: &str, source: Text, enabled: bool) -> Text {
+    let name = Text::translate(
+        "pack.nameAndSource",
+        [Text::plain(id.to_owned()).into(), source.into()],
+    )
+    .color("gray");
+    // An id with a slash only parses as an argument in quotes.
+    let bare = |c: char| c.is_ascii_alphanumeric() || "_-.+".contains(c);
+    let argument = if id.chars().all(bare) {
+        id.to_owned()
+    } else {
+        format!("\"{}\"", id.replace('\\', "\\\\").replace('"', "\\\""))
+    };
+    Text::translate("chat.square_brackets", [name.into()])
+        .color(if enabled { "green" } else { "red" })
+        .insertion(argument)
+}
+
+fn comma_list(items: Vec<Text>) -> Text {
+    let mut list = Text::default();
+    for (index, item) in items.into_iter().enumerate() {
+        if index > 0 {
+            list = list.append(Text::plain(", ").color("gray"));
+        }
+        list = list.append(item);
+    }
+    list
+}
+
 fn difficulty_query(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandError> {
     let current = game.world.difficulty();
     system(
@@ -749,4 +845,132 @@ fn set_difficulty(game: &mut Game, source: usize, target: Difficulty) -> Result<
         ),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use patinamc_data::{DATA_PACK_VERSION, packets::play::clientbound};
+    use patinamc_protocol::{
+        Reader,
+        nbt::{Limits, read_network_slice},
+    };
+    use tokio::sync::mpsc::unbounded_channel;
+
+    use super::*;
+    use crate::game::{
+        Joining,
+        entity_chunks::tests::{TestWorld, open_game},
+    };
+
+    /// `/datapack list` answers with vanilla's two messages, naming a pack in
+    /// the world's folder as vanilla does.
+    #[test]
+    fn datapack_list_names_the_worlds_packs() {
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-datapack-list-{}", Uuid::new_v4())),
+        );
+        open_game(&dir.0).world.shutdown();
+        let mut level = patinamc_anvil::LevelData::read(&dir.0).unwrap().unwrap();
+        level.set_data_packs(
+            &[
+                "vanilla".into(),
+                "file/z-last".into(),
+                "file/a-first".into(),
+            ],
+            &["file/off-z".into(), "file/off-a".into()],
+        );
+        level.write(&dir.0).unwrap();
+
+        let (major, _) = DATA_PACK_VERSION;
+        for name in ["a-first", "z-last", "off-a", "off-z"] {
+            let pack = dir.0.join("datapacks").join(name);
+            std::fs::create_dir_all(&pack).unwrap();
+            std::fs::write(
+                pack.join("pack.mcmeta"),
+                format!(r#"{{"pack": {{"description": "", "min_format": {major}, "max_format": {major}}}}}"#),
+            ).unwrap();
+        }
+        let mut game = open_game(&dir.0);
+        let uuid = Uuid::new_v4();
+        game.shared.admin.write().unwrap().op(uuid, "Lister".into());
+        let (out, mut packets) = unbounded_channel();
+        game.join(
+            Joining {
+                conn: 1,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid,
+                name: "Lister".into(),
+                properties: Vec::new(),
+                client: Default::default(),
+                out,
+            },
+            Ok(None),
+        );
+        while packets.try_recv().is_ok() {}
+
+        execute(&mut game, 0, "datapack list");
+        let mut chat = Vec::new();
+        while let Ok(packet) = packets.try_recv() {
+            let mut reader = Reader::new(&packet);
+            if reader.varint().unwrap() == clientbound::SYSTEM_CHAT {
+                let mut payload = reader.bytes(reader.remaining()).unwrap();
+                chat.push(read_network_slice(&mut payload, Limits::network()).unwrap());
+                assert_eq!(payload, [0], "the message is shown in chat");
+            }
+        }
+        assert_eq!(chat.len(), 2);
+        for (message, key, colour, ids) in [
+            (
+                &chat[0],
+                "commands.datapack.list.enabled.success",
+                "green",
+                &["vanilla", "file/z-last", "file/a-first"][..],
+            ),
+            (
+                &chat[1],
+                "commands.datapack.list.available.success",
+                "red",
+                &["file/off-a", "file/off-z"][..],
+            ),
+        ] {
+            let message = message.as_compound().unwrap();
+            assert_eq!(message.str("translate"), Some(key));
+            let args = message.list("with").unwrap();
+            assert_eq!(args.len(), 2);
+            assert_eq!(args[0].as_int(), Some(ids.len() as i32));
+            let list = args[1].as_compound().unwrap().list("extra").unwrap();
+            assert_eq!(list.len(), 2 * ids.len() - 1);
+            for (index, id) in ids.iter().enumerate() {
+                if index > 0 {
+                    assert_eq!(
+                        list[2 * index - 1].as_compound().unwrap().str("text"),
+                        Some(", ")
+                    );
+                }
+                let link = list[2 * index].as_compound().unwrap();
+                assert_eq!(link.str("translate"), Some("chat.square_brackets"));
+                assert_eq!(link.str("color"), Some(colour));
+                let (insertion, source) = if *id == "vanilla" {
+                    (id.to_string(), "pack.source.builtin")
+                } else {
+                    (format!(r#""{id}""#), "pack.source.world")
+                };
+                assert_eq!(link.str("insertion"), Some(insertion.as_str()));
+                let [name] = link.list("with").unwrap() else {
+                    panic!("expected one bracket argument")
+                };
+                let name = name.as_compound().unwrap();
+                assert_eq!(name.str("translate"), Some("pack.nameAndSource"));
+                let [displayed_id, displayed_source] = name.list("with").unwrap() else {
+                    panic!("expected id and source")
+                };
+                assert_eq!(displayed_id.as_str(), Some(*id));
+                assert_eq!(
+                    displayed_source.as_compound().unwrap().str("translate"),
+                    Some(source)
+                );
+            }
+        }
+        game.world.shutdown();
+    }
 }

@@ -22,6 +22,7 @@ plugins = [
 
 [dependencies]
 bytes.workspace = true
+flate2.workspace = true
 getrandom = { version = "0.4", features = ["sys_rng"] }
 md-5 = "0.10"
 patinamc-anvil.workspace = true
@@ -33,6 +34,7 @@ patinamc-plugin = { workspace = true, optional = true }
 patinamc-protocol.workspace = true
 patinamc-structures.workspace = true
 patinamc-terrain.workspace = true
+regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
 rsa = { version = "0.10", features = ["pkcs1v15"] }
 rustix = { version = "1", features = ["fs", "process"], optional = true }
 # ring rather than ureq's default aws-lc-rs: much smaller, and TLS is only used for session checks.

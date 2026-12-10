@@ -16,6 +16,7 @@ mod inventory;
 mod loot;
 mod memory;
 mod net;
+mod packs;
 mod player_data;
 mod recipe_book;
 mod rng;

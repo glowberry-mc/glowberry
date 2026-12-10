@@ -219,6 +219,34 @@ impl LevelData {
         self.data.insert("difficulty_settings", settings);
     }
 
+    /// The data packs the world has on, lowest first, and those it has off.
+    /// `None` for a world that has never saved them, which vanilla reads as
+    /// its own pack alone.
+    pub fn data_packs(&self) -> Option<(Vec<&str>, Vec<&str>)> {
+        let packs = self.data.compound("DataPacks")?;
+        Some((
+            packs.string_list("Enabled")?.collect(),
+            packs.string_list("Disabled")?.collect(),
+        ))
+    }
+
+    pub fn set_data_packs(&mut self, enabled: &[String], disabled: &[String]) {
+        let list =
+            |ids: &[String]| -> Vec<Tag> { ids.iter().map(|id| Tag::string(&**id)).collect() };
+        self.data.insert(
+            "DataPacks",
+            Compound::new()
+                .with("Enabled", list(enabled))
+                .with("Disabled", list(disabled)),
+        );
+    }
+
+    /// The feature flags the world was made with. `None` for a world that
+    /// has never saved them: vanilla's alone.
+    pub fn enabled_features(&self) -> Option<Vec<&str>> {
+        Some(self.data.string_list("enabled_features")?.collect())
+    }
+
     /// Records a save: game time, the wall clock, and this server's brand,
     /// which vanilla also notes for modded servers.
     pub fn mark_saved(&mut self, time: i64, brand: &str) {

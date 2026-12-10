@@ -26,6 +26,8 @@ mod properties;
 mod recipe_book;
 #[path = "build/recipes.rs"]
 mod recipes;
+#[path = "src/resource_hash.rs"]
+mod resource_hash;
 #[path = "build/spawns.rs"]
 mod spawns;
 #[path = "build/villagers.rs"]
@@ -55,6 +57,13 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     gen_packets(&mut out, &read_json(&packets_path));
+    let pack_report_path = data_dir.join("reports/datapack.json");
+    println!("cargo:rerun-if-changed={}", pack_report_path.display());
+    gen_packs(
+        &mut out,
+        &read_json(&pack_report_path),
+        &data_dir.join("data/minecraft"),
+    );
     let blocks = read_json(&blocks_path);
     gen_blocks(&mut out, &blocks);
 
@@ -218,6 +227,80 @@ fn gen_blocks(out: &mut String, blocks: &Value) {
         .unwrap();
     }
     out.push_str("];\n\n");
+}
+
+/// What a data pack may hold, and a table of the files vanilla's own pack
+/// has, so the server can tell an override from an addition. Hashes instead
+/// of names: 7,000 names would be 350 KiB and, as `&str`s, as many
+/// relocations.
+fn gen_packs(out: &mut String, report: &Value, data_root: &Path) {
+    let registries = report["registries"].as_object().unwrap();
+    let others = report["others"].as_object().unwrap();
+    let kinds = |flag: &str| {
+        let mut kinds: Vec<&str> = registries
+            .iter()
+            .chain(others)
+            .filter(|(_, info)| info[flag].as_bool() == Some(true))
+            .map(|(name, _)| name.strip_prefix("minecraft:").unwrap_or(name))
+            .collect();
+        kinds.sort_unstable();
+        kinds.join("\n")
+    };
+    writeln!(
+        out,
+        "static PACK_ELEMENT_KINDS: &str = {:?};\nstatic PACK_TAG_KINDS: &str = {:?};",
+        kinds("elements"),
+        kinds("tags"),
+    )
+    .unwrap();
+
+    let mut experiments: Vec<String> = fs::read_dir(data_root.join("datapacks"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    experiments.sort_unstable();
+    writeln!(
+        out,
+        "static PACK_EXPERIMENTS: &str = {:?};",
+        experiments.join("\n")
+    )
+    .unwrap();
+
+    let mut files = Vec::new();
+    collect_files(data_root, data_root, &mut files);
+    let mut hashes: Vec<u64> = files
+        .iter()
+        .filter(|path| {
+            // The experiments' built-in packs live here, and the server
+            // refuses a pack with world generation or templates outright.
+            !["datapacks/", "worldgen/", "structure/", "dimension_type/"]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+        })
+        .map(|path| resource_hash::resource_hash(path))
+        .collect();
+    hashes.sort_unstable();
+    let count = hashes.len();
+    hashes.dedup();
+    assert_eq!(count, hashes.len(), "two vanilla resources share a hash");
+    writeln!(
+        out,
+        "static VANILLA_RESOURCES: [u64; {count}] = {hashes:?};\n"
+    )
+    .unwrap();
+}
+
+/// Every file under `dir`, as a path relative to `root` with forward slashes.
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_files(root, &path, out);
+        } else {
+            let relative = path.strip_prefix(root).unwrap();
+            out.push(relative.to_str().unwrap().replace('\\', "/"));
+        }
+    }
 }
 
 /// Registry name to (entry name to id), for resolving tags.

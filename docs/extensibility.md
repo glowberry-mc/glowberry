@@ -350,23 +350,29 @@ Mods depend on `patinamc-mod-api` and nothing else of ours. It holds `Mod`, `Reg
 
 Vanilla loads its data pack and the world's `datapacks/` at startup. PatinaMC bakes vanilla's (and compiled mods') pack at build time and keeps doing so: the 30 MB of JSON becomes rodata that is resident only where touched.
 
-Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, are an overlay on the baked tables. It is built at startup and on `/reload`, and only when there is a pack. With none there is no heap, no thread and no extra branch.
+Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, will form an overlay on the baked tables. Startup discovery may allocate temporary paths and lists. A packless server retains no pack entries or overlay heap, and discovery leaves the baked resource hashes untouched.
 
-**Order.** Bottom to top: baked vanilla and compiled mods; packs in `mods/` by file name, which apply to every world, are always on and never appear in `level.dat` (ids `mods/<name>`); then the world's packs (ids `file/<name>`, as vanilla) in the order of `Data.DataPacks.Enabled`, then newly found ones in id order. `Disabled` is honoured and both lists are written back. `vanilla` must be the first enabled pack; a world that moves or drops it is refused.
+**Order.** Baked vanilla and compiled mods go first, followed by packs in `mods/` by file name. These apply to every world and stay out of `level.dat` (ids `mods/<name>`). The world's packs (ids `file/<name>`, as vanilla) follow in the order of `Data.DataPacks.Enabled`, with newly found packs appended in Java's UTF-16 id order. `Disabled` is honoured. After missing packs are resolved, startup requires vanilla at the bottom of the effective selection. If the selection is empty, vanilla's fallback applies and an explicit disable stays in `level.dat`. An explicitly enabled ZIP the server cannot inspect stops startup before the lists can be rewritten.
 
-**`pack.mcmeta`** follows 26.3. The data format is the generated `DATA_PACK_VERSION` (121.0). A pack gives `min_format` and `max_format`; `pack_format` and `supported_formats` are only for ranges that reach format 81. A pack outside the range still loads and is labelled incompatible, as on a vanilla dedicated server. Overlay directories apply when their range holds the current format, later entries over earlier ones. `filter.block` hides files of the packs below: a file is hidden when any pattern matches its namespace and any pattern matches its path. A pack that asks for a feature flag other than `minecraft:vanilla` is not enabled.
+**`pack.mcmeta`** follows 26.3. The data format is the generated `DATA_PACK_VERSION` (121.0). A pack gives `min_format` and `max_format`. `supported_formats` is the legacy range field. A newer pack may still give an in-range `pack_format`. A pack outside the range still loads and is labelled incompatible, as on a vanilla dedicated server. Overlay directories apply when their range holds the current format, with later entries taking priority. In vanilla, `filter.block` hides files of the packs below when any pattern matches a substring of the namespace and any pattern matches a substring of the path. Packs that request a known experiment stay off. Unknown feature flags invalidate the metadata.
 
-**What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types; vanilla's cannot either. PatinaMC never ignores pack content silently:
+Discovery rejects symbolic links in directory packs. The ZIP reader supports stored and deflated metadata, including ZIP64 and streamed entries. The central directory is limited to 32 MiB. Metadata is limited to 1 MiB after decoding and 2 MiB compressed.
+
+**`/datapack list`** shows the startup selection and the packs that were available then. Restart to pick up changes on disk. Pack title and description hover text is deferred.
+
+**What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. PatinaMC reports pack content as follows.
 
 | Content | Action |
 | --- | --- |
 | `worldgen/**`, `dimension/**`, `dimension_type/**`, a `minecraft:` structure template | Startup error. Vanilla terrain generated into such a world leaves permanent seams |
+| Worldgen or dimension tags, and edits to vanilla block or fluid tags | Startup error while generation still uses baked tag data |
 | A world whose `enabled_features` is more than `minecraft:vanilla` | Startup error |
-| A file that replaces or edits a vanilla resource PatinaMC can't apply yet, or a `filter` | Warning per file |
+| A filter that might hide world generation resources | Startup error. Broad patterns are treated conservatively |
+| Other changes to vanilla resources that PatinaMC cannot apply yet | Warning per file, or once for an unsupported filter section |
 | New resources of a kind PatinaMC doesn't load yet (functions, advancements, predicates) | One line per pack with counts per kind |
-| Pre-1.21 directory names such as `recipes/` or `tags/blocks/` | One line per pack: vanilla doesn't read them either |
+| Pre-1.21 directory names such as `recipes/` or `tags/blocks/` | One line per pack. Vanilla skips these directories too |
 
-The policy is one function, `packs::policy`, so the warning for overrides can become a hard stop in one place. The build bakes a sorted table of hashes of vanilla's resource paths, so "replaces a vanilla resource" is exact and costs no memory until a pack is scanned.
+The refusal and reporting policy lives in `packs::policy`. The build bakes a sorted table of hashes of vanilla's resource paths for the report to consult when it scans a pack.
 
 **Storage.** Baked ids never move.
 
@@ -384,7 +390,7 @@ The policy is one function, `packs::policy`, so the warning for overrides can be
 
 RAM: a pack costs roughly its compact size, a few hundred bytes per recipe or loot table and two bytes per tag member in each order. The risk is the transient parse, so files are parsed one at a time and the heap is trimmed afterwards.
 
-Built so far: nothing. The stages:
+Built so far: stage 1. The stages:
 
 | # | Stage | Proven by |
 | --- | --- | --- |

@@ -4,9 +4,11 @@
 mod block_data;
 pub mod loot;
 mod mining;
+pub mod packs;
 mod properties;
 pub mod recipe_book;
 pub mod recipes;
+mod resource_hash;
 pub mod spawns;
 #[cfg(test)]
 mod tests;

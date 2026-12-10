@@ -1303,6 +1303,7 @@ name = "patinamc-server"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "flate2",
  "getrandom 0.4.3",
  "md-5",
  "patinamc-anvil",
@@ -1314,6 +1315,7 @@ dependencies = [
  "patinamc-protocol",
  "patinamc-structures",
  "patinamc-terrain",
+ "regex-syntax",
  "rsa",
  "rustix",
  "rustls",

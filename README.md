@@ -84,6 +84,12 @@ cp target/wasm32-unknown-unknown/release/rtp.wasm plugins/
 
 Start the server as above. A level 4 operator can run `/patinamc reload rtp` to install or replace it while the server is running. To unload it, remove `rtp.wasm` and run the same command. The `plugins` Cargo feature is enabled by default. Build `patinamc-server` with `--no-default-features` for a server without the runtime. See the [plugin ABI and limits](docs/extensibility.md#2-plugins).
 
+## Data packs
+
+PatinaMC finds directory and ZIP data packs in the world's `datapacks/` folder and in the server's `mods/` folder. It reports their contents at startup while support for loading those resources is in development. The server refuses packs that could change world generation. `/datapack list` shows the enabled and available packs found at startup.
+
+A pack that changes world generation or adds a dimension stops the world from opening, and so does a world vanilla made with an experiment turned on. PatinaMC would generate vanilla terrain into that world, and the seams would stay. Take the pack out of its folder to start without it. Loading tags, recipes and loot tables from packs is [planned in stages](docs/extensibility.md#data-packs).
+
 ## Why the data step
 
 PatinaMC's own code is MIT. Vanilla's block states, registries and tags belong to Mojang, so they are never committed. `cargo xtask datagen` runs Mojang's data generator on your machine, copies the fossil and structure templates out of the jar, and the build turns both into Rust.

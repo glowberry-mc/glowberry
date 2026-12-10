@@ -161,6 +161,8 @@ pub struct TimeWeatherStep {
 /// [`World::hand_over`]) and the other dimensions go without.
 struct LevelState {
     level: LevelData,
+    /// The data packs found for this world, beyond the baked one.
+    packs: crate::packs::Packs,
     seed: i64,
     spawn: Spawn,
     flat: bool,
@@ -251,23 +253,33 @@ impl World {
         let dir = &config.world;
         fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
         let lock = lock(dir)?;
-        let (level, terrain, seed) = match LevelData::read(dir) {
-            Ok(Some(level)) => {
-                let version = level.data_version();
-                if version != Some(WORLD_VERSION) {
-                    return Err(format!(
-                        "{} was saved with data version {version:?}, but PatinaMC only reads \
-                         {WORLD_VERSION} ({VERSION_NAME}). Open it in vanilla {VERSION_NAME} \
-                         once to upgrade it",
-                        dir.display()
-                    ));
-                }
+        let saved = LevelData::read(dir)
+            .map_err(|e| format!("reading level.dat in {}: {e}", dir.display()))?;
+        if let Some(level) = &saved {
+            let version = level.data_version();
+            if version != Some(WORLD_VERSION) {
+                return Err(format!(
+                    "{} was saved with data version {version:?}, but PatinaMC only reads \
+                     {WORLD_VERSION} ({VERSION_NAME}). Open it in vanilla {VERSION_NAME} \
+                     once to upgrade it",
+                    dir.display()
+                ));
+            }
+        }
+        // Before a new world is created or any chunk is made: a pack that
+        // changes world generation has to stop this here.
+        let (packs, pack_lists) =
+            crate::packs::open(Path::new(crate::packs::MODS_DIR), dir, saved.as_ref())?;
+        let (mut level, terrain, seed) = match saved {
+            Some(level) => {
                 let (terrain, seed) = existing_terrain(dir)?;
                 (level, terrain, seed)
             }
-            Ok(None) => create(dir, config)?,
-            Err(e) => return Err(format!("reading level.dat in {}: {e}", dir.display())),
+            None => create(dir, config)?,
         };
+        if let Some(lists) = pack_lists {
+            level.set_data_packs(&lists.enabled, &lists.disabled);
+        }
         let overworld = match &terrain {
             Terrain::Normal(overworld) => Some(overworld.clone()),
             Terrain::Flat(_) | Terrain::Nether(_) => None,
@@ -342,6 +354,7 @@ impl World {
             files: io.requests(),
             _lock: lock,
             level,
+            packs,
         };
         Ok(Self {
             dimension,
@@ -522,6 +535,10 @@ impl World {
     /// Whether it is raining in this dimension. Only the overworld has weather.
     pub fn is_raining(&self) -> bool {
         self.dimension == Dimension::Overworld && self.state().weather.raining
+    }
+
+    pub fn packs(&self) -> &crate::packs::Packs {
+        &self.state().packs
     }
 
     pub fn rain_level(&self) -> f32 {
