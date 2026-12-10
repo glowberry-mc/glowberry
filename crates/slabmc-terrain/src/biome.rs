@@ -270,6 +270,60 @@ pub fn zoom(seed: i64, x: i32, y: i32, z: i32) -> [i32; 3] {
     })
 }
 
+/// The biome of every block of the section whose lowest corner is block
+/// `origin`, from `cell`, which gives the biome of a quart cell (its y not
+/// yet clamped to the dimension). The zoom reaches one cell past the section
+/// on every side, so `cell` is asked about 6 by 6 by 6 cells, some of them
+/// in neighbouring chunks.
+pub fn zoom_section(
+    seed: i64,
+    origin: [i32; 3],
+    mut cell: impl FnMut([i32; 3]) -> u16,
+) -> crate::BlockBiomes {
+    // The lowest cell the zoom can reach, measured as the zoom measures:
+    // from two blocks below and behind.
+    let low = origin.map(|v| (v - 2) >> 2);
+    let at = |[x, y, z]: [i32; 3]| (((y - low[1]) * 6 + (z - low[2])) * 6 + (x - low[0])) as usize;
+    let mut biomes = [0u16; 216];
+    for (i, biome) in biomes.iter_mut().enumerate() {
+        let (x, z, y) = (i % 6, i / 6 % 6, i / 36);
+        *biome = cell([low[0] + x as i32, low[1] + y as i32, low[2] + z as i32]);
+    }
+    if biomes.iter().all(|&biome| biome == biomes[0]) {
+        return crate::BlockBiomes::Uniform(biomes[0]);
+    }
+    let jitters: Box<[[f64; 3]; 216]> = Box::new(std::array::from_fn(|i| {
+        let (x, z, y) = (i % 6, i / 6 % 6, i / 36);
+        jitter(
+            seed,
+            [low[0] + x as i32, low[1] + y as i32, low[2] + z as i32],
+        )
+    }));
+    let mut out = Box::new([0u16; 4096]);
+    for (i, biome) in out.iter_mut().enumerate() {
+        let (x, z, y) = (i & 15, i >> 4 & 15, i >> 8);
+        let p = [
+            origin[0] + x as i32 - 2,
+            origin[1] + y as i32 - 2,
+            origin[2] + z as i32 - 2,
+        ];
+        let base = p.map(|v| v >> 2);
+        let corner = at(base);
+        // Inside a zoom cell whose eight corners agree, any corner will do.
+        let shared = [0, 1, 6, 7, 36, 37, 42, 43]
+            .iter()
+            .all(|&step| biomes[corner + step] == biomes[corner]);
+        *biome = if shared {
+            biomes[corner]
+        } else {
+            biomes[at(nearest(base, p.map(|v| v & 3), |bits| {
+                jitters[at(std::array::from_fn(|i| base[i] + bits[i]))]
+            }))]
+        };
+    }
+    crate::BlockBiomes::Mixed(out)
+}
+
 /// The corner nearest a block whose position within its cell is `within`
 /// (0 to 3 on each axis), given each corner's jitter.
 #[inline]
@@ -324,4 +378,35 @@ fn step(h: i64, v: i64) -> i64 {
 /// The seed [`zoom`] wants for a world seed.
 pub fn zoom_seed(seed: i64) -> i64 {
     hash::zoom_seed(seed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The section shortcuts (a jitter per cell, corners that agree) give
+    /// what zooming each block on its own gives.
+    #[test]
+    fn section_zoom_matches_the_zoom_of_each_block() {
+        let seed = zoom_seed(42);
+        // Cells in bands, so some zoom cells agree on all corners and some don't.
+        let cell = |[x, y, z]: [i32; 3]| ((x.div_euclid(3) + 2 * y.div_euclid(2) + z) & 3) as u16;
+        for origin in [[0, -64, 0], [-16, 32, 48], [160, 0, -320]] {
+            let crate::BlockBiomes::Mixed(blocks) = zoom_section(seed, origin, cell) else {
+                panic!("the cells are mixed")
+            };
+            for (i, &biome) in blocks.iter().enumerate() {
+                let (x, z, y) = (i & 15, i >> 4 & 15, i >> 8);
+                let at = zoom(
+                    seed,
+                    origin[0] + x as i32,
+                    origin[1] + y as i32,
+                    origin[2] + z as i32,
+                );
+                assert_eq!(biome, cell(at), "{origin:?} block {i}");
+            }
+        }
+        let uniform = zoom_section(seed, [0, 0, 0], |_| 7);
+        assert!(matches!(uniform, crate::BlockBiomes::Uniform(7)));
+    }
 }

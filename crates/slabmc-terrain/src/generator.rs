@@ -23,6 +23,16 @@ pub struct Section {
     pub blocks: [u16; 4096],
     /// Biome registry ids per 4 by 4 by 4 cell, indexed `(y * 4 + z) * 4 + x`.
     pub biomes: [u16; 64],
+    /// The biome of each block, which the zoom picks from the cells.
+    pub block_biomes: BlockBiomes,
+}
+
+/// A section's block biomes, indexed as its blocks are.
+#[derive(Clone)]
+pub enum BlockBiomes {
+    /// Every cell the zoom can reach has this biome.
+    Uniform(u16),
+    Mixed(Box<[u16; 4096]>),
 }
 
 /// A generated chunk, sections from the bottom.
@@ -457,6 +467,7 @@ impl Generator {
             Section {
                 blocks: [0; 4096],
                 biomes: [0; 64],
+                block_biomes: BlockBiomes::Uniform(0),
             };
             SECTIONS
         ];
@@ -473,6 +484,13 @@ impl Generator {
                 *biome = id;
                 chunk_biomes.insert(id);
             }
+        }
+        for (index, section) in sections.iter_mut().enumerate() {
+            let origin = [chunk_x * 16, MIN_Y + index as i32 * 16, chunk_z * 16];
+            section.block_biomes = biome::zoom_section(self.zoom_seed, origin, |[qx, qy, qz]| {
+                let qyi = (qy - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);
+                self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, [qx, qyi, qz]))]
+            });
         }
         let mut roots = vec![self.router.final_density];
         self.material.for_each_function(&mut |f| roots.push(f));

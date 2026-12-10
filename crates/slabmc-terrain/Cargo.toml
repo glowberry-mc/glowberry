@@ -10,6 +10,9 @@ slabmc-data.workspace = true
 # Constants in the data pack must parse to the exact double vanilla reads.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 
+[dev-dependencies]
+slabmc-anvil.workspace = true
+
 [build-dependencies]
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 

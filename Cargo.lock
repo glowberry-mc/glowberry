@@ -1601,6 +1601,7 @@ name = "slabmc-terrain"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "slabmc-anvil",
  "slabmc-data",
 ]
 

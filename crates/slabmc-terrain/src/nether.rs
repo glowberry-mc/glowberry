@@ -16,10 +16,10 @@ use serde_json::Value;
 
 use crate::{
     Estimate, StructureDensity,
-    biome::{zoom, zoom_seed},
+    biome::{zoom, zoom_section, zoom_seed},
     column,
     density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
-    generator::{Chunk, RuleBlocks, Section, run_rules},
+    generator::{BlockBiomes, Chunk, RuleBlocks, Section, run_rules},
     material::{BiomeSet, Column, Rule, RuleBuilder, State, World},
     pillars::ColumnBlocks,
 };
@@ -164,6 +164,22 @@ impl Nether {
         self.biome_ids[self.biomes.entry_biome(u16::from(entry))]
     }
 
+    /// The biome of a quart cell of the chunk or one of its eight
+    /// neighbours, whose entries `grids` holds in rows of three from the
+    /// north west, each looked up on first use.
+    fn grid_biome(
+        &self,
+        grids: &mut [Option<Box<Cells>>; 9],
+        chunk: [i32; 2],
+        [qx, qy, qz]: [i32; 3],
+    ) -> u16 {
+        let (cx, cz) = (qx >> 2, qz >> 2);
+        let slot = ((cz - chunk[1] + 1) * 3 + cx - chunk[0] + 1) as usize;
+        let cells = grids[slot].get_or_insert_with(|| self.cells(cx, cz));
+        let qy = (qy - (MIN_Y >> 2)).clamp(0, QUARTS_Y as i32 - 1) as usize;
+        self.biome_id(cells[(qy * 4 + (qz & 3) as usize) * 4 + (qx & 3) as usize])
+    }
+
     /// A chunk's entries, looked up in vanilla's order (sections from the
     /// bottom, then x, y and z) so that a tie goes to the answer before it.
     fn cells(&self, chunk_x: i32, chunk_z: i32) -> Box<Cells> {
@@ -276,6 +292,7 @@ impl Nether {
             Section {
                 blocks: [0; 4096],
                 biomes: [0; 64],
+                block_biomes: BlockBiomes::Uniform(0),
             };
             SECTIONS
         ];
@@ -284,10 +301,18 @@ impl Nether {
                 *biome = self.biome_id(entry);
             }
         }
+        let mut grids = [const { None }; 9];
+        grids[4] = Some(cells);
+        for (index, section) in sections.iter_mut().enumerate() {
+            let origin = [chunk_x * 16, MIN_Y + index as i32 * 16, chunk_z * 16];
+            section.block_biomes = zoom_section(self.zoom_seed, origin, |q| {
+                self.grid_biome(&mut grids, [chunk_x, chunk_z], q)
+            });
+        }
         let memo = Memo::new(&self.graph);
         self.fill(&mut sections, [chunk_x, chunk_z], &memo, density);
         if surface {
-            self.surface(&mut sections, [chunk_x, chunk_z], cells, &memo);
+            self.surface(&mut sections, [chunk_x, chunk_z], grids, &memo);
         }
         Chunk::from_bottom(MIN_Y, sections, Vec::new())
     }
@@ -348,9 +373,10 @@ impl Nether {
         &self,
         sections: &mut [Section],
         [chunk_x, chunk_z]: [i32; 2],
-        cells: Box<Cells>,
+        grids: [Option<Box<Cells>>; 9],
         memo: &Memo,
     ) {
+        let cells = grids[4].as_ref().expect("the chunk's own cells");
         let mut chunk_biomes = BiomeSet::default();
         let first_biome = self.biome_id(cells[0]);
         let mut single_biome = Some(first_biome);
@@ -361,8 +387,6 @@ impl Nether {
                 single_biome = None;
             }
         }
-        let mut grids = [const { None }; 9];
-        grids[4] = Some(cells);
         let mut world = Surface {
             nether: self,
             chunk: [chunk_x, chunk_z],
@@ -508,12 +532,8 @@ impl World for Surface<'_> {
             }
         }
         let nether = self.nether;
-        let [qx, qy, qz] = zoom(nether.zoom_seed, x, y, z);
-        let (cx, cz) = (qx >> 2, qz >> 2);
-        let slot = ((cz - self.chunk[1] + 1) * 3 + cx - self.chunk[0] + 1) as usize;
-        let cells = self.grids[slot].get_or_insert_with(|| nether.cells(cx, cz));
-        let qy = (qy - (MIN_Y >> 2)).clamp(0, QUARTS_Y as i32 - 1) as usize;
-        let biome = nether.biome_id(cells[(qy * 4 + (qz & 3) as usize) * 4 + (qx & 3) as usize]);
+        let cell = zoom(nether.zoom_seed, x, y, z);
+        let biome = nether.grid_biome(&mut self.grids, self.chunk, cell);
         if self.column == [x, z] {
             self.last_biome = (y, biome);
         }

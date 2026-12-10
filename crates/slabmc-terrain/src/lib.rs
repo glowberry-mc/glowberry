@@ -17,8 +17,9 @@ mod temperature;
 #[cfg(test)]
 mod test_util;
 
+pub use biome::{zoom_section, zoom_seed};
 pub use data::noise_params;
-pub use generator::{Carving, Chunk, Estimate, Generator, Scratch, Section};
+pub use generator::{BlockBiomes, Carving, Chunk, Estimate, Generator, Scratch, Section};
 pub use nether::Nether;
 pub use structure_density::{Adjustment, StructureDensity};
 pub use temperature::Temperature;
