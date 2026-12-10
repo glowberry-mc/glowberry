@@ -338,6 +338,8 @@ fn exhausted_ground_search_benchmark() {
 #[test]
 fn path_layout_stays_compact() {
     assert_eq!(std::mem::size_of::<Path>(), 56);
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(std::mem::size_of::<Mob>(), 280);
 }
 
 #[derive(Debug)]
@@ -467,16 +469,13 @@ fn path_recompute_matches_vanilla_probe() {
                 | "shortcut_wall"
         )
     };
-    // Symmetric obstacles centred on z=8.5 have equal-cost north and south
-    // detours; SlabMC's cardinal search order breaks the tie north while
-    // vanilla breaks it south, giving exact mirror Z offsets around 8.5.
-    let symmetric_z = |scenario: &str| matches!(scenario, "wall_early" | "near_cactus");
+    let coalesced_detour_side = |scenario: &str| matches!(scenario, "wall_late" | "door_closed");
 
     for (scenario, want_ticks, want_pos, want_detour, want_fell, want_done) in [
         (
             "wall_late",
             &[25usize][..],
-            [14.18, 80.00, 8.18],
+            [14.18, 80.00, 8.82],
             true,
             false,
             true,
@@ -484,7 +483,7 @@ fn path_recompute_matches_vanilla_probe() {
         (
             "wall_early",
             &[5][..],
-            [13.22, 80.00, 8.25],
+            [13.22, 80.00, 8.75],
             true,
             false,
             true,
@@ -500,7 +499,7 @@ fn path_recompute_matches_vanilla_probe() {
         (
             "door_closed",
             &[25][..],
-            [14.18, 80.00, 8.18],
+            [14.18, 80.00, 8.82],
             true,
             false,
             true,
@@ -564,7 +563,7 @@ fn path_recompute_matches_vanilla_probe() {
         (
             "near_cactus",
             &[25][..],
-            [13.20, 80.00, 8.22],
+            [13.20, 80.00, 8.78],
             true,
             false,
             true,
@@ -872,12 +871,16 @@ fn path_recompute_matches_vanilla_probe() {
                     mob.pos[0],
                     vanilla.pos[0]
                 );
-                if symmetric_z(scenario) {
-                    let ours = (mob.pos[2] - 8.5).abs();
-                    let theirs = (vanilla.pos[2] - 8.5).abs();
+                if coalesced_detour_side(scenario) {
+                    // Signed check against SlabMC's tick-25 detour side
+                    // (south, 8.82) rather than vanilla's tick-45 detour side
+                    // (north, 8.18), caused by same-tick edit coalescing.
                     assert!(
-                        (ours - theirs).abs() <= 0.02,
-                        "{scenario}: symmetric z offset {ours:.2} vs vanilla {theirs:.2}"
+                        (mob.pos[2] - want_pos[2]).abs() <= 0.02,
+                        "{scenario}: signed z {:.2} vs expected {:.2} (vanilla {:.2})",
+                        mob.pos[2],
+                        want_pos[2],
+                        vanilla.pos[2]
                     );
                 } else {
                     assert!(
@@ -1011,6 +1014,204 @@ fn delayed_replan_survives_route_ending_before_cooldown() {
     assert_eq!(route.target, destination);
     let end = BlockPos::from_packed(*route.nodes.last().unwrap());
     assert!(manhattan(end, destination) <= 1, "end={end:?}");
+}
+
+#[test]
+fn navigate_keeps_delayed_replan_across_same_goal_replacement_route() {
+    let mut map = Layout::platform();
+    map.time = 99;
+    let mut mob = pig();
+    let mut finder = SearchScratch::default();
+    let mut rng = Rng::seeded(42);
+    let destination = BlockPos::new(14, Y, 8);
+    let breed = Target {
+        feet: [14.5, f64::from(Y), 8.5],
+        eyes: None,
+        pursuit: Some(Pursuit::Breed),
+    };
+    // Run two initial ticks so living physics settles `on_ground` before edits.
+    for t in 99..=100 {
+        map.time = t;
+        let step = mob.navigate(&map, &mut finder, Some(&breed), &mut rng);
+        assert!(mob.path.is_some());
+        mob.tick(&map, Some(&breed), step, &mut rng);
+    }
+
+    // Put a near wall at x=5 and a second wall at x=8 across the platform.
+    // Tick 101 triggers an immediate replan to a short partial route ending at
+    // x=4 and starts the 20-tick level-time cooldown.
+    map.time = 101;
+    for z in 0..16 {
+        map.set(5, Y, z, block::STONE);
+        map.set(5, Y + 1, z, block::STONE);
+        map.set(8, Y, z, block::STONE);
+        map.set(8, Y + 1, z, block::STONE);
+    }
+    let step = mob.navigate(&map, &mut finder, Some(&breed), &mut rng);
+    assert_eq!(mob.nav_replan_at, 101);
+    let partial_end = BlockPos::from_packed(*mob.path.as_ref().unwrap().nodes.last().unwrap());
+    assert_eq!(partial_end.x, 4);
+    mob.tick(&map, Some(&breed), step, &mut rng);
+
+    // At tick 102 (within cooldown), open x=5 at z=8 and place a nearby block
+    // beside the route so navigate queues a delayed replan for tick 122 while
+    // x=8 remains closed.
+    map.time = 102;
+    map.set(5, Y, 8, block::AIR);
+    map.set(5, Y + 1, 8, block::AIR);
+    map.set(4, Y, 7, block::STONE);
+    let step = mob.navigate(&map, &mut finder, Some(&breed), &mut rng);
+    assert_eq!(mob.nav_replan_at, 101);
+    assert_eq!(mob.pending_replan(), Some((destination, Intent::Breed)));
+    mob.tick(&map, Some(&breed), step, &mut rng);
+
+    // Walk strictly through `navigate` until the short partial route runs out
+    // and the persistent Breed goal finds a fresh replacement route (reaching
+    // x=7) to the same destination before tick 122.
+    let mut replaced_at = None;
+    let mut lava_placed = false;
+    for t in 103..=121 {
+        map.time = t;
+        let step = mob.navigate(&map, &mut finder, Some(&breed), &mut rng);
+        assert_eq!(
+            mob.nav_replan_at, 101,
+            "edit replan must not fire before cooldown expires at tick {t}"
+        );
+        if replaced_at.is_none()
+            && let Some(route) = &mob.path
+            && BlockPos::from_packed(*route.nodes.last().unwrap()).x == 7
+        {
+            replaced_at = Some(t);
+            assert_eq!(route.target, destination);
+            // The regular goal search to the same intent and destination must
+            // preserve the delayed edit-triggered replan.
+            assert_eq!(mob.pending_replan(), Some((destination, Intent::Breed)));
+        }
+        // Once the replacement route is active, place non-collision lava on its
+        // end cell so path_revision stays unchanged; only the preserved
+        // delayed replan can make tick 122 route away from the lava.
+        if replaced_at.is_some() && !lava_placed {
+            let rev_before = map.path_revision();
+            map.set(7, Y, 8, block::LAVA);
+            assert_eq!(map.path_revision(), rev_before);
+            lava_placed = true;
+        }
+        mob.tick(&map, Some(&breed), step, &mut rng);
+    }
+    assert!(
+        replaced_at.is_some(),
+        "persistent Breed goal should build a replacement route before tick 122"
+    );
+    assert_eq!(mob.pending_replan(), Some((destination, Intent::Breed)));
+
+    // At time 122 (122 - 101 > 20), `navigate` fires the delayed replan and
+    // routes away from the lava cell without any new collision edit.
+    map.time = 122;
+    let _ = mob.navigate(&map, &mut finder, Some(&breed), &mut rng);
+    assert_eq!(mob.nav_replan_at, 122);
+    assert_eq!(mob.pending_replan(), None);
+    let replanned = mob.path.as_ref().expect("delayed replan produced route");
+    assert!(
+        replanned
+            .nodes
+            .iter()
+            .all(|&packed| BlockPos::from_packed(packed) != BlockPos::new(7, Y, 8)),
+        "delayed replan should avoid the lava placed on the replacement route"
+    );
+
+    // Goal changes and explicit stops still clear a queued delayed replan.
+    map.time = 125;
+    let near = BlockPos::from_packed(*mob.path.as_ref().unwrap().nodes.last().unwrap());
+    map.set(near.x, Y, near.z, block::STONE);
+    map.set(near.x, Y + 1, near.z, block::STONE);
+    let _ = mob.navigate(&map, &mut finder, Some(&breed), &mut rng);
+    assert_eq!(mob.pending_replan(), Some((destination, Intent::Breed)));
+    let tempt = Target {
+        feet: [14.5, f64::from(Y), 8.5],
+        eyes: None,
+        pursuit: Some(Pursuit::Tempt),
+    };
+    let _ = mob.navigate(&map, &mut finder, Some(&tempt), &mut rng);
+    assert_eq!(mob.pending_replan(), None);
+
+    // Re-queue on Tempt and confirm an explicit Hold stop clears it too.
+    map.time = 126;
+    map.set(8, Y, 8, block::AIR);
+    map.set(8, Y + 1, 8, block::AIR);
+    let _ = mob.navigate(&map, &mut finder, Some(&tempt), &mut rng);
+    if mob.path.is_none() {
+        mob.nav_delay = 0;
+        mob.ticks = 0;
+        let _ = mob.navigate(&map, &mut finder, Some(&tempt), &mut rng);
+    }
+    let tempt_end = BlockPos::from_packed(*mob.path.as_ref().unwrap().nodes.last().unwrap());
+    map.set(tempt_end.x, Y, tempt_end.z, block::STONE);
+    map.set(tempt_end.x, Y + 1, tempt_end.z, block::STONE);
+    let _ = mob.navigate(&map, &mut finder, Some(&tempt), &mut rng);
+    assert_eq!(mob.pending_replan(), Some((destination, Intent::Tempt)));
+    let hold = Target {
+        feet: mob.pos,
+        eyes: None,
+        pursuit: Some(Pursuit::Hold),
+    };
+    let _ = mob.navigate(&map, &mut finder, Some(&hold), &mut rng);
+    assert_eq!(mob.pending_replan(), None);
+}
+
+#[test]
+fn equal_score_ties_match_vanilla_heap_side() {
+    let destination = BlockPos::new(14, Y, 8);
+    let mut finder = SearchScratch::default();
+    let mut rng = Rng::seeded(42);
+
+    // Wall at x=10, z=6..=10: vanilla's heap breaks south from x=5 (10 nodes)
+    // and north from x=8 (9 nodes, matching vanilla's tick-45 wall_late detour).
+    let mut wall10 = Layout::platform();
+    for z in 6..=10 {
+        wall10.set(10, Y, z, block::STONE);
+        wall10.set(10, Y + 1, z, block::STONE);
+    }
+    let mut mob = pig();
+    mob.pos = [5.5, f64::from(Y), 8.5];
+    let from_5 = finder
+        .find(&wall10, &mob, Intent::Breed, Some(destination), &mut rng)
+        .unwrap();
+    assert_eq!(from_5.nodes.len(), 10);
+    assert!(
+        from_5
+            .nodes
+            .iter()
+            .any(|&p| BlockPos::from_packed(p) == BlockPos::new(10, Y, 11))
+    );
+
+    mob.pos = [8.5, f64::from(Y), 8.5];
+    let from_8 = finder
+        .find(&wall10, &mob, Intent::Breed, Some(destination), &mut rng)
+        .unwrap();
+    assert_eq!(from_8.nodes.len(), 9);
+    assert!(
+        from_8
+            .nodes
+            .iter()
+            .any(|&p| BlockPos::from_packed(p) == BlockPos::new(10, Y, 5))
+    );
+
+    // Cactus at (10, Y, 8): vanilla's heap breaks south from x=5 (9 nodes).
+    let mut cactus = Layout::platform();
+    cactus.set(10, Y - 1, 8, block::SAND);
+    cactus.set(10, Y, 8, block::CACTUS);
+    let mut cactus_finder = SearchScratch::default();
+    mob.pos = [5.5, f64::from(Y), 8.5];
+    let around_cactus = cactus_finder
+        .find(&cactus, &mob, Intent::Breed, Some(destination), &mut rng)
+        .unwrap();
+    assert_eq!(around_cactus.nodes.len(), 9);
+    assert!(
+        around_cactus
+            .nodes
+            .iter()
+            .any(|&p| BlockPos::from_packed(p) == BlockPos::new(10, Y, 10))
+    );
 }
 
 #[test]

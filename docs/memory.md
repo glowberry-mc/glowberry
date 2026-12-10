@@ -233,7 +233,7 @@ when present. Stuck arrows reuse their support check until a block edit or
 chunk change invalidates it.
 
 Villager offers, gossip, remembered places and the brain's timers live in a
-box on the mob. Every `Mob` is 264 B on x86-64, including the 16 B optional
+box on the mob. Every `Mob` is 280 B on x86-64, including the 16 B optional
 trait object pointer. A villager's box is 368 B. Its lists use 80 B per
 offer, 32 B per gossip entry and 8 B per door it has left open. Vanilla
 keeps a point of interest record for every bed, bell and job site block in
@@ -292,10 +292,11 @@ CARGO_BUILD_JOBS=2 cargo test --release -p slabmc-server farm_mob_benchmark \
 ```
 
 Ground navigation kept `Mob` at 232 B when it was introduced; holding the
-level-time replan clock and queued destination on the mob adds 16 B inline and
-shrinks each live `Path` header from 64 B to 56 B (plus 8 B per waypoint,
-before allocator overhead). The waypoint store is sized to the route and freed
-when the path ends. Paths are transient and are left out of save snapshots.
+level-time replan clock and queued destination on the mob adds 16 B inline
+(bringing `Mob` to 280 B on x86-64) and shrinks each live `Path` header from
+64 B to 56 B (plus 8 B per waypoint, before allocator overhead). The waypoint
+store is sized to the route and freed when the path ends. Paths are transient
+and are left out of save snapshots.
 
 The game thread reuses one set of search buffers for all mobs. The terrain
 cache takes 32 KiB on first use and invalidates incrementally from a bounded

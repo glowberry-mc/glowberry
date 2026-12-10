@@ -4,10 +4,7 @@ mod ground;
 #[cfg(test)]
 mod tests;
 
-use std::{
-    cmp::Ordering,
-    collections::{BinaryHeap, HashMap},
-};
+use std::collections::HashMap;
 
 use slabmc_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
@@ -85,7 +82,7 @@ pub struct SearchScratch {
     cells: ground::Cache,
     seen: HashMap<BlockPos, usize>,
     nodes: Vec<SearchNode>,
-    open: BinaryHeap<Frontier>,
+    open: OpenSet,
     route: Vec<i64>,
     #[cfg(test)]
     pub(crate) slowest_search: std::time::Duration,
@@ -93,36 +90,108 @@ pub struct SearchScratch {
     pub(crate) most_expanded: usize,
 }
 
+const UNQUEUED: u32 = u32::MAX;
+
 struct SearchNode {
     pos: BlockPos,
     parent: usize,
     distance: f32,
     cost: f32,
+    score: f32,
+    slot: u32,
     expanded: bool,
 }
 
-#[derive(PartialEq)]
-struct Frontier {
-    score: f32,
-    cost: f32,
-    node: usize,
-}
+/// Indexed binary min-heap over [`SearchNode::score`] with in-place priority
+/// updates and no secondary tie-breaker, matching vanilla's heap mechanics.
+#[derive(Default)]
+struct OpenSet(Vec<usize>);
 
-impl Eq for Frontier {}
-
-impl Ord for Frontier {
-    fn cmp(&self, other: &Self) -> Ordering {
-        other
-            .score
-            .total_cmp(&self.score)
-            .then_with(|| other.node.cmp(&self.node))
-            .then_with(|| other.cost.total_cmp(&self.cost))
+impl OpenSet {
+    fn clear(&mut self) {
+        self.0.clear();
     }
-}
 
-impl PartialOrd for Frontier {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
+    fn push(&mut self, nodes: &mut [SearchNode], id: usize) {
+        let slot = self.0.len();
+        self.0.push(id);
+        nodes[id].slot = slot as u32;
+        self.bubble_up(nodes, slot);
+    }
+
+    fn pop(&mut self, nodes: &mut [SearchNode]) -> Option<usize> {
+        let best = *self.0.first()?;
+        let tail = self.0.pop().unwrap();
+        if !self.0.is_empty() {
+            self.0[0] = tail;
+            self.sink_down(nodes, 0);
+        }
+        nodes[best].slot = UNQUEUED;
+        Some(best)
+    }
+
+    fn update(&mut self, nodes: &mut [SearchNode], id: usize, score: f32) {
+        let previous = nodes[id].score;
+        nodes[id].score = score;
+        let slot = nodes[id].slot as usize;
+        if score < previous {
+            self.bubble_up(nodes, slot);
+        } else {
+            self.sink_down(nodes, slot);
+        }
+    }
+
+    fn bubble_up(&mut self, nodes: &mut [SearchNode], mut slot: usize) {
+        let id = self.0[slot];
+        let score = nodes[id].score;
+        while slot > 0 {
+            let parent = (slot - 1) >> 1;
+            let parent_id = self.0[parent];
+            if score >= nodes[parent_id].score {
+                break;
+            }
+            self.0[slot] = parent_id;
+            nodes[parent_id].slot = slot as u32;
+            slot = parent;
+        }
+        self.0[slot] = id;
+        nodes[id].slot = slot as u32;
+    }
+
+    fn sink_down(&mut self, nodes: &mut [SearchNode], mut slot: usize) {
+        let len = self.0.len();
+        let id = self.0[slot];
+        let score = nodes[id].score;
+        loop {
+            let left = (slot << 1) + 1;
+            if left >= len {
+                break;
+            }
+            let right = left + 1;
+            let left_id = self.0[left];
+            let left_score = nodes[left_id].score;
+            let (child, child_id, child_score) = if right < len {
+                let right_id = self.0[right];
+                let right_score = nodes[right_id].score;
+                // Strict `<` favours the right child on equal scores, which
+                // matches vanilla's tie resolution on symmetric obstacles.
+                if left_score < right_score {
+                    (left, left_id, left_score)
+                } else {
+                    (right, right_id, right_score)
+                }
+            } else {
+                (left, left_id, left_score)
+            };
+            if child_score >= score {
+                break;
+            }
+            self.0[slot] = child_id;
+            nodes[child_id].slot = slot as u32;
+            slot = child;
+        }
+        self.0[slot] = id;
+        nodes[id].slot = slot as u32;
     }
 }
 
@@ -247,34 +316,33 @@ impl SearchScratch {
             parent: 0,
             distance: 0.0,
             cost: 0.0,
+            score: remaining(start),
+            slot: UNQUEUED,
             expanded: false,
         });
-        open.push(Frontier {
-            score: remaining(start),
-            cost: 0.0,
-            node: 0,
-        });
+        open.push(nodes, 0);
 
         let mut closest = (remaining(start), 0);
         let mut fallback: Option<(usize, usize)> = None;
         let mut expanded = 0;
         let limit = (range * 16.0) as usize;
         while expanded + 1 < limit {
-            let Some(entry) = open.pop() else { break };
-            let current = &mut nodes[entry.node];
-            if current.expanded || current.cost != entry.cost {
-                continue;
-            }
+            let Some(current_id) = open.pop(nodes) else {
+                break;
+            };
             expanded += 1;
-            current.expanded = true;
-            let (from, walked) = (current.pos, current.distance);
+            let (from, walked, base_cost) = {
+                let current = &mut nodes[current_id];
+                current.expanded = true;
+                (current.pos, current.distance, current.cost)
+            };
             if manhattan(from, *preferred) <= reach.unwrap_or(0) {
-                return (Some(entry.node), expanded);
+                return (Some(current_id), expanded);
             }
             if let Some(rank) = alternatives.iter().position(|&candidate| from == candidate)
                 && fallback.is_none_or(|(old_rank, _)| rank < old_rank)
             {
-                fallback = Some((rank, entry.node));
+                fallback = Some((rank, current_id));
             }
             for (pos, penalty) in mob.ty.navigation.edges(&mut view, mob, from) {
                 let length = distance(from, pos);
@@ -282,34 +350,41 @@ impl SearchScratch {
                 if walked >= range {
                     continue;
                 }
-                let cost = entry.cost + length + penalty;
+                let cost = base_cost + length + penalty;
                 let index = *seen.entry(pos).or_insert(nodes.len());
                 if let Some(old) = nodes.get(index)
-                    && (old.expanded || old.cost <= cost)
+                    && (old.expanded || (old.slot != UNQUEUED && old.cost <= cost))
                 {
                     continue;
-                }
-                let node = SearchNode {
-                    pos,
-                    parent: entry.node,
-                    distance: walked,
-                    cost,
-                    expanded: false,
-                };
-                if index == nodes.len() {
-                    nodes.push(node);
-                } else {
-                    nodes[index] = node;
                 }
                 let gap = remaining(pos);
                 if gap < closest.0 {
                     closest = (gap, index);
                 }
-                open.push(Frontier {
-                    score: cost + 1.5 * gap,
-                    cost,
-                    node: index,
-                });
+                let score = cost + 1.5 * gap;
+                if index == nodes.len() {
+                    nodes.push(SearchNode {
+                        pos,
+                        parent: current_id,
+                        distance: walked,
+                        cost,
+                        score,
+                        slot: UNQUEUED,
+                        expanded: false,
+                    });
+                    open.push(nodes, index);
+                } else {
+                    let old = &mut nodes[index];
+                    old.parent = current_id;
+                    old.distance = walked;
+                    old.cost = cost;
+                    if old.slot != UNQUEUED {
+                        open.update(nodes, index, score);
+                    } else {
+                        old.score = score;
+                        open.push(nodes, index);
+                    }
+                }
             }
         }
         let end = fallback.map(|(_, node)| node).or(reach.map(|_| closest.1));
@@ -562,9 +637,13 @@ impl Mob {
             if matches!(goal, Intent::Melee | Intent::Ranged) && route.is_none() {
                 self.nav_delay += 15;
             }
-            if route.is_some() {
-                self.path = route;
-                self.nav_pending_goal = None;
+            if let Some(route) = route {
+                // Keep a delayed edit-triggered replan when a regular search
+                // rebuilds a route for the same goal and destination.
+                if self.pending_replan() != Some((route.target, goal)) {
+                    self.nav_pending_goal = None;
+                }
+                self.path = Some(route);
             }
         }
 
