@@ -28,7 +28,7 @@ A chunk holds 24 section objects. Each section has a block state container and a
 | --- | --- | --- |
 | Block data | Packed longs, entries never span a long. 0 bits for one state, then 4, 5, 6, 7, 8 bits with a local palette, then 16 bits direct | 2,048 B at 4 bits, 2,736 at 5, 3,280 at 6, 3,648 at 7, 4,096 at 8, 8,192 direct. About 10 non-uniform sections, so about 24 KB |
 | Container objects | About 450 B per section across both containers | 11 KB |
-| Biomes | 64 cells per section, 0 to 3 bit palette or direct | Under 100 B of data per section |
+| Biomes | One per block since 26.4: 0 bits for one biome, then 1 to 7 bits with a local palette | 512 B at 1 bit, 1,024 at 2, 1,568 at 3. About 9 mixed sections at seed 42's spawn, so about 5.4 KB |
 | Light | A 2,048 B nibble array per section per light type, or a null array with a default value while untouched. Kept in two maps per type (updating and visible) that share arrays until written | 14 KB, assuming 3 to 4 sky and 2 to 3 block arrays |
 | Heightmaps | Four on a full chunk, 256 entries of 9 bits (296 B) plus objects, and a fifth of the same shape for sky light sources | 2 KB |
 | Scheduled ticks | Two containers per chunk (blocks, fluids), each a priority queue and a hash set, allocated even when empty. About 90 B per tick | 0.5 KB empty |
@@ -120,7 +120,7 @@ enum Blocks {                              // 16 B
 
 struct Paletted { bits: u8, palette: Vec<BlockState>, words: Box<[u64]> }
 
-enum Biomes { Uniform(BiomeId), Mixed(Box<[BiomeId; 64]>) }   // 128 B when mixed
+type Biomes = Container<BiomeId>;          // Uniform inline, or Packed from 1 bit
 ```
 
 `Paletted` uses vanilla's bit widths and vanilla's packing exactly. That makes encoding a chunk packet a copy with a byte swap, makes Anvil save and load equally direct, and costs nothing against vanilla's own data size. The saving here is the 11 KB of objects per chunk, replaced by about 1 KB of inline structs.
@@ -133,7 +133,11 @@ The world's chunk map holds `Box<Chunk>`. A chunk is 1,680 B inline, and a hash 
 
 ### Biomes and heightmaps
 
-Biomes are almost always uniform per section, so the enum above is enough. All four heightmaps stay inline in wire layout: the two the client needs are copied straight into the packet, and deriving the other two lazily would save 600 B per chunk, which is not worth a code path.
+Since 26.4 the server sends and saves a biome for every block, picked from the 64 noise cells of the section and its neighbours by the zoom the client used to do. Biomes use the same container as blocks, generic over its entry: a section with one biome is inline and costs nothing, and the rest are packed at vanilla's widths from one bit, so encoding and saving stay a copy. The terrain crate zooms each section as it generates, so nothing zooms at run time.
+
+Measured on seed 42's 441 chunks round 0,0, in SlabMC's own world and in vanilla's: 8.84 mixed sections per chunk and 5.82 KB of biomes per chunk on the heap (the words, the palette and the 48 B `Packed`), where 64 cells per section held about 0.8 KB: about 15% on the 34 KB per chunk of the scenario estimate below, or 2 MiB for one player's 441 chunks. Flat worlds are unchanged. The wire grows the same way for vanilla. Keeping 216 one-byte cells per mixed section and zooming each chunk packet would hold about 2.1 KB, at about 0.33 ms more per packet on the game thread; that is left until the RAM benchmark argues for it.
+
+A chunk still generating also keeps its 64 cells per section beside its worldgen heightmaps (3 KB), because a saved `terrain` or `features` chunk must carry `noise_biomes`: vanilla zooms the edge of a neighbour it generates later from them. A finished chunk drops them. All four heightmaps stay inline in wire layout: the two the client needs are copied straight into the packet, and deriving the other two lazily would save 600 B per chunk, which is not worth a code path.
 
 ### Light
 

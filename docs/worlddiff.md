@@ -31,8 +31,8 @@ requested square enter the comparison.
 
 Block-state matches include block properties. The report also gives block ID
 matches, block counts, biome matches per block (26.4 saves one biome for
-each block) and comparisons of the saved heightmaps. A column's surface is its highest non-air block, including
-fluid and plants. Class breakdowns use the vanilla block at that position.
+each block) and comparisons of the saved heightmaps. A column's surface is its
+highest non-air block, including fluid and plants. Class breakdowns use the vanilla block at that position.
 Water and lava are fluid, the three air IDs are air, and other IDs count as
 solid. Feature counts use block IDs associated with vegetation, ores and
 similar changes. They count blocks, so a two-block plant contributes twice.
@@ -205,6 +205,12 @@ with the same tool and skip the server build.
 At radius 8 with structures enabled, seed 42 matches all 28,409,856 overworld
 blocks and all 18,939,904 Nether blocks. Its mineshaft and fortress match
 vanilla's saved starts, references, blocks and entities.
+Both dimensions also match every saved block biome, one per block, and both
+light channels. The Nether's tick queues match in all 289 chunks; 238 of the
+overworld's block tick queues and 36 of its fluid tick queues still differ, as
+in the samples below. Without `--exact-order`, the same overworld square
+differs in 207,204 blocks (99.27%), all from decoration order, and its biomes
+still match every block.
 
 With structures disabled, eight of the nine fixed overworld samples below
 match every block. Seed 4 at chunk centre (0, -112) has 9,698 differing block

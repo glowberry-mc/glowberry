@@ -28,7 +28,7 @@ Settings come from the environment for now:
 - `SLABMC_GAMEMODE`: the game mode new players start in, as vanilla's `gamemode`: a name or its number, `survival` by default. Players who have played keep theirs; `/gamemode` changes it.
 - `SLABMC_TAB_STATS`: `true` shows tick time, chunk generation and memory under the player list, refreshed every second. Off by default; vanilla has nothing like it.
 
-SlabMC keeps its world in vanilla's 26.3 Anvil layout. It opens worlds saved by vanilla 26.3 and vanilla opens SlabMC's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from other versions must be opened once in vanilla 26.3 first.
+SlabMC keeps its world in vanilla's 26.4 Anvil layout. It opens worlds saved by vanilla 26.4 and vanilla opens SlabMC's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from older versions can't be opened yet: vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which SlabMC doesn't do yet. It shows those chunks empty and never saves over them.
 
 Farm animals, villagers, zombies, creepers, skeletons, strays, spiders, cave spiders, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay in the world files for vanilla to load again.
 
