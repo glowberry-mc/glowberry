@@ -1303,7 +1303,7 @@ impl World {
     /// and stall the tick.
     pub fn begin_save(&mut self) {
         let chunks = self.chunks.begin_save(self.time);
-        self.portals.save(&self.dir, self.dimension);
+        self.save_portals();
         info!(dimension = self.dimension.id(), chunks, "saving the world");
     }
 
@@ -1343,6 +1343,15 @@ impl World {
         }
     }
 
+    /// Hands the IO thread the list of portal blocks if it changed. It
+    /// goes behind any list a save left in the queue, so the newest is the
+    /// one that stays on disk.
+    fn save_portals(&mut self) {
+        if let Some(blocks) = self.portals.take_unsaved() {
+            self.io.send(Request::SavePortals(blocks));
+        }
+    }
+
     /// Saves `level.dat` and the files beside it as they stand now.
     pub fn save_level_files(&mut self) {
         self.save_level();
@@ -1369,7 +1378,7 @@ impl World {
     /// Saves everything and waits for it to reach the disk.
     pub fn shutdown(mut self) {
         let saved = self.chunks.unload_all(self.time);
-        self.portals.save(&self.dir, self.dimension);
+        self.save_portals();
         // The dimension holding the level's state stops last, and saves it.
         // The files join the queue behind any an autosave or a command
         // left there, and the IO thread writes them all before it stops.

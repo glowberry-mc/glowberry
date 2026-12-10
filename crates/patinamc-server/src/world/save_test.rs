@@ -22,6 +22,7 @@ use super::{
     chunk::ChunkPos,
     chunks::SAVE_BACKLOG,
     io::COPY_BYTES,
+    portals::Portals,
     scheduled::Kind,
     tests::{load_all, temp_world},
 };
@@ -291,6 +292,36 @@ fn a_queued_save_cannot_undo_the_shutdown_save() {
 
     let clocks = WorldClocks::read(&dir).unwrap().unwrap();
     assert_eq!(clocks.overworld_ticks(), 5678);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Writing the list of portal blocks waits for the disk, so a save hands it
+/// to the IO thread and goes on. The list the shutdown sends after it is the
+/// one that stays.
+#[test]
+fn a_save_leaves_the_portal_list_to_the_io_thread() {
+    let dir = temp_world("save-portals");
+    let mut world = World::open(&flat(&dir)).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+    let file = Dimension::Overworld
+        .folder(&dir)
+        .join("data/patinamc/portals.dat");
+
+    let resume = world.io.pause();
+    world.set_block(here(ORIGIN), block::NETHER_PORTAL);
+    world.begin_save();
+    assert!(!file.exists(), "the game thread wrote the list itself");
+    world.set_block(there(ORIGIN), block::NETHER_PORTAL);
+    let stopping = std::thread::spawn(move || world.shutdown());
+    // Long enough for a shutdown that wrote the list itself to have done so.
+    std::thread::sleep(Duration::from_millis(200));
+    drop(resume);
+    stopping.join().unwrap();
+
+    let portals = Portals::read(&dir, Dimension::Overworld);
+    for pos in [here(ORIGIN), there(ORIGIN)] {
+        assert_eq!(portals.nearest(pos, 0), Some(pos));
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

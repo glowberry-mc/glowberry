@@ -39,6 +39,24 @@ fn path(world: &Path, dimension: Dimension) -> PathBuf {
     dimension.folder(world).join("data/patinamc/portals.dat")
 }
 
+/// Writes a dimension's list, synced under a temporary name and renamed
+/// into place. That waits for the disk: never on the game thread.
+pub fn write(world: &Path, dimension: Dimension, blocks: Vec<i32>) {
+    let root = Tag::compound(Compound::new().with("blocks", Tag::int_array(blocks)));
+    let path = path(world, dimension);
+    let temp = path.with_extension("dat.tmp");
+    let written = fs::create_dir_all(path.parent().expect("a file in a folder"))
+        .and_then(|()| File::create(&temp))
+        .and_then(|file| {
+            patinamc_nbt::write_disk_gzip(&file, "", &root).map_err(std::io::Error::other)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, &path));
+    if let Err(e) = written {
+        tracing::warn!("can't write {}: {e}", path.display());
+    }
+}
+
 impl Portals {
     /// Reads the dimension's list. A missing or unreadable file gives an
     /// empty one, which fills in again as chunks load.
@@ -66,30 +84,16 @@ impl Portals {
         portals
     }
 
-    /// Writes the list if it changed since it was read or last written.
-    pub fn save(&mut self, world: &Path, dimension: Dimension) {
-        if !std::mem::take(&mut self.unsaved) {
-            return;
-        }
-        let blocks: Vec<i32> = self
-            .chunks
-            .values()
-            .flatten()
-            .flat_map(|pos| [pos.x, pos.y, pos.z])
-            .collect();
-        let root = Tag::compound(Compound::new().with("blocks", Tag::int_array(blocks)));
-        let path = path(world, dimension);
-        let temp = path.with_extension("dat.tmp");
-        let written = fs::create_dir_all(path.parent().expect("a file in a folder"))
-            .and_then(|()| File::create(&temp))
-            .and_then(|file| {
-                patinamc_nbt::write_disk_gzip(&file, "", &root).map_err(std::io::Error::other)?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&temp, &path));
-        if let Err(e) = written {
-            tracing::warn!("can't write {}: {e}", path.display());
-        }
+    /// The list as its file holds it, if it changed since it was read or
+    /// last taken. [`write`] puts it on disk, which is the IO thread's work.
+    pub fn take_unsaved(&mut self) -> Option<Vec<i32>> {
+        std::mem::take(&mut self.unsaved).then(|| {
+            self.chunks
+                .values()
+                .flatten()
+                .flat_map(|pos| [pos.x, pos.y, pos.z])
+                .collect()
+        })
     }
 
     fn insert(&mut self, pos: BlockPos) {
@@ -201,7 +205,8 @@ mod tests {
         let mut portals = Portals::default();
         let pos = BlockPos::new(-33, 70, 1000);
         portals.block_changed(pos, block::AIR, block::NETHER_PORTAL);
-        portals.save(&dir, Dimension::Nether);
+        write(&dir, Dimension::Nether, portals.take_unsaved().unwrap());
+        assert_eq!(portals.take_unsaved(), None);
         let read = Portals::read(&dir, Dimension::Nether);
         assert_eq!(read.nearest(pos, 0), Some(pos));
         assert!(

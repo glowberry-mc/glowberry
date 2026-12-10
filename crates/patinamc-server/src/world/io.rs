@@ -15,7 +15,9 @@
 //! The level's own files (`level.dat`, the game rules, the clocks and the
 //! weather) are only ever written by the overworld's IO thread, in the order
 //! the game thread sent them: a command, an autosave and the shutdown can't
-//! overtake one another, and no two writers share a temporary file.
+//! overtake one another, and no two writers share a temporary file. Each
+//! dimension's list of portal blocks is written by its own IO thread in the
+//! same way.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -45,6 +47,7 @@ use super::{
     flat::FlatGenerator,
     generation::{Done, Pool, Terrain},
     pipeline::{Pipeline, Stage, Stored},
+    portals,
     storage::{self, Status},
 };
 
@@ -63,6 +66,8 @@ pub enum Request {
     },
     SaveEntities(ChunkPos, Box<EntityWrite>),
     File(LevelFile),
+    /// The dimension's portal blocks, as `portals.dat` should hold them.
+    SavePortals(Vec<i32>),
     /// Reads a player's file for the connection `conn`.
     LoadPlayer {
         conn: u64,
@@ -307,6 +312,7 @@ impl Io {
                     entities: EntityStorage::new(&folder, mobs),
                     height,
                     world,
+                    dimension,
                     storage: RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
                     generation,
                     pending: HashMap::new(),
@@ -414,6 +420,7 @@ type Pending = (Box<Chunk>, i64, Option<Stage>, Option<Reserved>);
 
 struct Worker {
     world: PathBuf,
+    dimension: Dimension,
     /// The dimension's extent, which stored chunks are read with.
     height: Height,
     storage: RegionStorage,
@@ -551,6 +558,7 @@ impl Worker {
             } => self.queue_write(pos, chunk, time, None, copy),
             Request::SaveEntities(pos, write) => self.entities.save(pos, *write),
             Request::File(file) => file.write(&self.world),
+            Request::SavePortals(blocks) => portals::write(&self.world, self.dimension, blocks),
             Request::LoadPlayer { conn, uuid } => {
                 let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
                 let _ = self.loaded.send(Loaded::Player(PlayerRead { conn, data }));
@@ -1042,6 +1050,7 @@ mod tests {
             let pool = Pool::start(Arc::new(Overworld::new(42)), 1, done);
             let worker = Worker {
                 world: self.0.clone(),
+                dimension: Dimension::Overworld,
                 height: Height::OVERWORLD,
                 storage: self.storage(),
                 entities: EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla())),
