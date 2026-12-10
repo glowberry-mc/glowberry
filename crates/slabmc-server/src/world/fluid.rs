@@ -40,13 +40,12 @@ enum Liquid {
 impl Liquid {
     fn of(state: BlockState) -> Option<Self> {
         let fluid = state.data().fluid;
-        if fluid.is_empty() {
-            return None;
-        }
-        match fluid.kind().name() {
-            "minecraft:water" => Some(Self::Water),
-            "minecraft:lava" => Some(Self::Lava),
-            _ => None,
+        if fluid.is_water() {
+            Some(Self::Water)
+        } else if fluid.is_lava() {
+            Some(Self::Lava)
+        } else {
+            None
         }
     }
 

@@ -89,7 +89,13 @@ fn main() {
         &ids,
         &synced,
     );
-    let (block_tags, item_tags) = gen_tags(&mut out, &data_root.join("tags"), &ids);
+    let tags_root = data_root.join("tags");
+    println!(
+        "cargo:rerun-if-changed={}",
+        tags_root.join("fluid").display()
+    );
+    let (block_tags, item_tags) = gen_tags(&mut out, &tags_root, &ids);
+    gen_fluids(&mut out, &ids["minecraft:fluid"]);
     block_data::generate(
         &data_dir.join("slabmc/block_data.json"),
         &data_dir.join("reports/minecraft/components/item"),
@@ -661,6 +667,14 @@ fn tag_key(registry: &str, name: &str) -> String {
 
 /// Tag name to its resolved, sorted entry ids.
 type TagMap = BTreeMap<String, Vec<u32>>;
+
+fn gen_fluids(out: &mut String, ids: &HashMap<String, u32>) {
+    out.push_str("impl FluidId {\n");
+    for (name, constant) in [("minecraft:empty", "EMPTY"), ("minecraft:water", "WATER")] {
+        writeln!(out, "pub const {constant}: Self = Self({});", ids[name]).unwrap();
+    }
+    out.push_str("}\n");
+}
 
 fn resolve_tag(
     name: &str,

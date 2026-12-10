@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 use slabmc_data::{
     BlockState, FluidId,
-    block::{CACTUS, LAVA, SUGAR_CANE, TALL_SEAGRASS, WATER},
+    block::{CACTUS, SUGAR_CANE, TALL_SEAGRASS, WATER},
 };
 
 use crate::{
@@ -330,8 +330,7 @@ fn support(state: BlockState) -> Option<&'static Support> {
                 && Direction::HORIZONTAL.into_iter().all(|side| {
                     let [dx, dy, dz] = side.offset();
                     let neighbour = level.block(x + dx, y + dy, z + dz);
-                    !block::is_solid(neighbour)
-                        && neighbour.data().fluid.kind() != LAVA.data().fluid.kind()
+                    !block::is_solid(neighbour) && !neighbour.data().fluid.is_lava()
                 })
         }
         Some(Support::WallCoral) => {

@@ -61,8 +61,10 @@ fn light_and_heightmap_predicates_match_vanilla() {
 
 #[test]
 fn water_levels_and_waterlogging_match_vanilla() {
+    assert_eq!(block::WATER.data().fluid.kind().name(), "minecraft:water");
     for level in 0..16 {
         let water = block::WATER.with(LEVEL, level).unwrap().data().fluid;
+        let lava = block::LAVA.with(LEVEL, level).unwrap().data().fluid;
         let amount = if (1..=7).contains(&level) {
             8 - level
         } else {
@@ -71,12 +73,17 @@ fn water_levels_and_waterlogging_match_vanilla() {
         assert_eq!(water.amount(), amount, "water level {level}");
         assert_eq!(water.is_falling(), level >= 8, "water level {level}");
         assert_eq!(water.is_source(), level == 0, "water level {level}");
-        assert_eq!(water.kind().name(), "minecraft:water");
+        assert!(water.is_water() && !water.is_lava() && !water.is_empty());
+        assert!(lava.is_lava() && !lava.is_water() && !lava.is_empty());
+        assert!(water.is_same_kind(block::WATER.data().fluid));
+        assert!(lava.is_same_kind(block::LAVA.data().fluid));
+        assert!(!water.is_same_kind(lava));
     }
 
     let dry = block::OAK_STAIRS.with(WATERLOGGED, false).unwrap();
     let wet = dry.with(WATERLOGGED, true).unwrap();
     assert!(dry.data().fluid.is_empty());
+    assert!(!dry.data().fluid.is_water() && !dry.data().fluid.is_lava());
     assert_eq!(wet.data().fluid, block::WATER.data().fluid);
 }
 

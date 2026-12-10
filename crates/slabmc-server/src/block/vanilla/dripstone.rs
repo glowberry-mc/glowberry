@@ -60,10 +60,12 @@ fn source(level: &BlockWorld<'_>, pos: BlockPos) -> Option<Source> {
     if !fluid.is_source() {
         return None;
     }
-    match fluid.kind().name() {
-        "minecraft:water" => Some(Source::Water),
-        "minecraft:lava" => Some(Source::Lava),
-        _ => None,
+    if fluid.is_water() {
+        Some(Source::Water)
+    } else if fluid.is_lava() {
+        Some(Source::Lava)
+    } else {
+        None
     }
 }
 

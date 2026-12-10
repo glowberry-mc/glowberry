@@ -217,8 +217,7 @@ pub fn fluid_at(terrain: &dyn Terrain, pos: BlockPos) -> Option<(f64, bool)> {
     } else {
         f64::from(fluid.amount()) / 9.0
     };
-    let water = fluid.kind().name() == "minecraft:water";
-    Some((f64::from(pos.y) + height, water))
+    Some((f64::from(pos.y) + height, fluid.is_water()))
 }
 
 /// Whether the point is under the surface of water.
@@ -232,7 +231,7 @@ pub fn in_water(terrain: &dyn Terrain, point: [f64; 3]) -> bool {
 }
 
 pub fn is_lava(state: BlockState) -> bool {
-    state.data().fluid.kind().name() == "minecraft:lava"
+    state.data().fluid.is_lava()
 }
 
 /// Striders treat an exposed lava block as a half-height floor.

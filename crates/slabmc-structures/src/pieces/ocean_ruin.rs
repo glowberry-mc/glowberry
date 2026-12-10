@@ -143,10 +143,7 @@ fn open(state: BlockState) -> bool {
     static ICE: OnceLock<Blocks> = OnceLock::new();
     let data = state.data();
     data.is_air()
-        || matches!(
-            data.fluid.kind().name(),
-            "minecraft:water" | "minecraft:flowing_water"
-        )
+        || data.fluid.is_water()
         || ICE
             .get_or_init(|| Blocks::tag("minecraft:ice"))
             .contains(state)

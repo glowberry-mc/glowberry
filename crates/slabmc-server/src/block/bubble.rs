@@ -1,7 +1,7 @@
 //! Bubble columns occupy full water sources and keep their direction in the block state.
 
 use slabmc_data::{
-    BlockState, block,
+    BlockState, FluidId, block,
     property::{DRAG, Direction},
 };
 use slabmc_protocol::packets::block::BlockPos;
@@ -29,7 +29,7 @@ pub static COLUMN_WATER: Behaviour = Behaviour {
 
 pub static BUBBLE_COLUMN: Behaviour = Behaviour {
     schedule_neighbour_ticks: |level, change: NeighbourChange| {
-        level.schedule_fluid(change.pos, level.rules.vanilla.water, 5);
+        level.schedule_fluid(change.pos, FluidId::WATER, 5);
         if change.direction == Direction::Down
             || (change.direction == Direction::Up && change.neighbour == block::WATER)
             || direction_from(

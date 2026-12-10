@@ -167,7 +167,6 @@ pub fn generate(
     let fluid_types = registry_entries(registries, "minecraft:fluid");
     let entity_types = registry_entries(registries, "minecraft:block_entity_type");
     let sound_events = registry_entries(registries, "minecraft:sound_event");
-    assert_eq!(fluid_types["minecraft:empty"]["protocol_id"], 0);
     assert_eq!(report.as_object().unwrap().len(), data.blocks.len());
     assert_eq!(blocks.len(), data.blocks.len());
     assert_eq!(items.len(), data.items.len());

@@ -425,13 +425,28 @@ impl FluidState {
         Self(kind | (amount << 10) | ((falling as u16) << 14) | ((source as u16) << 15))
     }
 
-    /// The registered fluid, shared by its source and flowing states.
+    /// The registered fluid id. Older versions have distinct ids for flowing fluids.
     pub fn kind(self) -> FluidId {
         FluidId(self.0 & 1023)
     }
 
     pub fn is_empty(self) -> bool {
-        self.kind() == FluidId(0)
+        self.kind() == FluidId::EMPTY
+    }
+
+    pub fn is_water(self) -> bool {
+        crate::tags::fluid::WATER.contains(self.kind().0)
+    }
+
+    pub fn is_lava(self) -> bool {
+        crate::tags::fluid::LAVA.contains(self.kind().0)
+    }
+
+    /// Whether two states hold the same fluid, regardless of flow.
+    pub fn is_same_kind(self, other: Self) -> bool {
+        self.kind() == other.kind()
+            || self.is_water() && other.is_water()
+            || self.is_lava() && other.is_lava()
     }
 
     pub fn amount(self) -> u8 {

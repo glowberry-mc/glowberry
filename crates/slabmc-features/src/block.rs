@@ -37,7 +37,7 @@ pub fn block(name: &str) -> BlockId {
 }
 
 pub(crate) fn is_water(state: BlockState) -> bool {
-    state.data().fluid.kind() == slabmc_data::block::WATER.data().fluid.kind()
+    state.data().fluid.is_water()
 }
 
 pub fn supports_seagrass(state: BlockState) -> bool {

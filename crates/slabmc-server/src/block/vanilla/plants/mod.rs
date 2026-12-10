@@ -1,7 +1,7 @@
 //! Plant support checks and the state changes that follow a lost attachment.
 
 use slabmc_data::{
-    BlockId, BlockState, Property, block,
+    BlockId, BlockState, FluidId, Property, block,
     property::{
         PICKLES, SEGMENT_AMOUNT, WATERLOGGED,
     },
@@ -59,7 +59,7 @@ pub(super) fn break_unsupported(level: &mut BlockWorld<'_>, pos: BlockPos, state
 
 pub(super) fn schedule_water(level: &mut BlockWorld<'_>, change: NeighbourChange) {
     if change.state.get(WATERLOGGED) == Some(true) {
-        level.schedule_fluid(change.pos, level.rules.vanilla.water, 5);
+        level.schedule_fluid(change.pos, FluidId::WATER, 5);
     }
 }
 
@@ -324,7 +324,7 @@ static SEAGRASS: Behaviour = Behaviour {
     reshape: reshape_unsupported,
     schedule_neighbour_ticks: |level, change| {
         if seagrass_base(level, change.pos) {
-            level.schedule_fluid(change.pos, level.rules.vanilla.water, 5);
+            level.schedule_fluid(change.pos, FluidId::WATER, 5);
         }
     },
     ..LIVE

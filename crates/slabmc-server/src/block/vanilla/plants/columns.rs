@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 
 use slabmc_data::{
-    BlockState, block,
+    BlockState, FluidId, block,
     property::{AGE, BERRIES, Direction},
 };
 use slabmc_protocol::packets::block::BlockPos;
@@ -46,7 +46,7 @@ static CACTUS: Behaviour = Behaviour {
             && above.block() != block::LAVA.block()
             && HORIZONTAL.into_iter().all(|dir| {
                 let side = level.block(relative(pos, dir));
-                !side.data().is_solid() && side.data().fluid.kind().name() != "minecraft:lava"
+                !side.data().is_solid() && !side.data().fluid.is_lava()
             })
     },
     schedule_neighbour_ticks: schedule_unsupported,
@@ -213,7 +213,7 @@ static GROWING_COLUMN: Behaviour = Behaviour {
             schedule_unsupported(level, change);
         }
         if column.tip == block::KELP && !column.switches(level, change) {
-            level.schedule_fluid(change.pos, level.rules.vanilla.water, 5);
+            level.schedule_fluid(change.pos, FluidId::WATER, 5);
         }
     },
     scheduled_tick: break_unsupported,

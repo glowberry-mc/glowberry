@@ -2,7 +2,7 @@
 //! powered hopper stops moving items.
 
 use slabmc_data::{
-    BlockState,
+    BlockState, FluidId,
     property::{
     },
 };
@@ -73,7 +73,7 @@ pub fn trapdoor_changed(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockS
     let swung = set(set(state, POWERED, powered), OPEN, powered);
     level.set_block(pos, swung, flags::SEND);
     if state.get(WATERLOGGED) == Some(true) {
-        level.schedule_fluid(pos, level.rules.vanilla.water, 5);
+        level.schedule_fluid(pos, FluidId::WATER, 5);
     }
 }
 

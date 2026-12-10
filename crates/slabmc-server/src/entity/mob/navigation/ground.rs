@@ -374,7 +374,7 @@ fn work_out(state: BlockState) -> Surface {
     }
 
     let fluid = data.fluid;
-    if !fluid.is_empty() && fluid.kind().name() == "minecraft:lava" {
+    if fluid.is_lava() {
         return Surface::Lava;
     }
     if id == block::LILY_PAD.block()

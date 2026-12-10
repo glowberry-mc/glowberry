@@ -495,9 +495,8 @@ impl Game {
             .world
             .block(BlockPos::new(feet.x, feet.y - 1, feet.z))
             .data()
-            .fluid
-            .kind();
-        if below == self.rules.vanilla.water {
+            .fluid;
+        if below.is_water() {
             return false;
         }
         let mob = self.entities.mob_mut(slot);

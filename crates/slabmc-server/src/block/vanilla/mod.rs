@@ -23,7 +23,7 @@ mod tall;
 mod usable;
 
 use slabmc_data::{
-    Aabb, BlockId, BlockState, FluidId, ItemId, Property, PropertyValue, StaticRegistry, TagKey,
+    Aabb, BlockId, BlockState, ItemId, Property, PropertyValue, StaticRegistry, TagKey,
     property::{
         AXIS, DOUBLE_BLOCK_HALF, Direction, FACE, FACING, LAYERS, OPEN, PART, ROTATION, WATERLOGGED,
     },
@@ -50,7 +50,6 @@ pub use usable::{BUTTON, LEVER};
 
 /// Vanilla data the families read, looked up once.
 pub struct Vanilla {
-    pub water: FluidId,
     /// Blocks fences, panes and walls ignore even when sturdy.
     pub connection_exceptions: [BlockId; 5],
     pub fire: [BlockId; 2],
@@ -67,9 +66,7 @@ fn id(name: &str) -> BlockId {
 
 impl Vanilla {
     fn load() -> Self {
-        let fluid = |name| FluidId::from_name(name).expect("vanilla fluid");
         Self {
-            water: fluid("water"),
             connection_exceptions: [
                 "barrier",
                 "carved_pumpkin",

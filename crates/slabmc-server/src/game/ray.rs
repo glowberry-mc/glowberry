@@ -114,9 +114,8 @@ impl Ray {
                 let above = world
                     .block(block::relative(pos, Direction::Up))
                     .data()
-                    .fluid
-                    .kind();
-                let covered = fluid.kind() == above;
+                    .fluid;
+                let covered = fluid.is_same_kind(above);
                 let mut shape = UNIT_BOX;
                 if !covered {
                     shape.max[1] = f64::from(8.0f32 / 9.0);
