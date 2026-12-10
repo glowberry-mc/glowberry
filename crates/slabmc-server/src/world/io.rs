@@ -822,17 +822,23 @@ impl Worker {
         }
     }
 
-    fn refresh_rooms(&mut self, root: ChunkPos) -> slabmc_anvil::Result<()> {
+    fn refresh_rooms(&mut self, root: ChunkPos) -> Result<(), String> {
         // A queued save will pick the flags up when it writes the start.
         if self.pending.contains_key(&root) {
             return Ok(());
         }
-        let Some(bytes) = self.storage.read(root.x, root.z)? else {
+        let Some(bytes) = self
+            .storage
+            .read(root.x, root.z)
+            .map_err(|e| e.to_string())?
+        else {
             return Ok(());
         };
-        let mut data = ChunkData::from_bytes(&bytes)?;
+        let mut data = storage::read_data(&bytes)?;
         if storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage)) {
-            self.storage.write(root.x, root.z, &data.to_bytes()?)?;
+            data.to_bytes()
+                .and_then(|bytes| self.storage.write(root.x, root.z, &bytes))
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }
@@ -867,7 +873,7 @@ impl<'a> SavedRoomChunks<'a> {
                 .read(pos.x, pos.z)
                 .ok()
                 .flatten()
-                .and_then(|bytes| ChunkData::from_bytes(&bytes).ok());
+                .and_then(|bytes| storage::read_data(&bytes).ok());
             self.cached = Some((pos, data));
         }
         self.cached.as_ref().and_then(|(_, data)| data.as_ref())
@@ -1032,13 +1038,29 @@ mod tests {
         assert!(!completed(&mut worker));
 
         worker.placed_rooms.insert(portal, vec![root]);
-        worker.queue_write(portal, room_chunk, 0, Some(Stage::Decorated), None);
+        worker.queue_write(portal, room_chunk.clone(), 0, Some(Stage::Decorated), None);
         worker.write_next();
         assert!(completed(&mut worker));
 
-        worker.queue_write(root, start_chunk, 0, Some(Stage::Terrain), None);
+        worker.queue_write(root, start_chunk.clone(), 0, Some(Stage::Terrain), None);
         worker.write_next();
         assert!(completed(&mut worker));
+
+        let mut upgraded = storage::save(root, &start_chunk, 0);
+        upgraded.status = "minecraft:noise_biomes".into();
+        upgraded.retrogen = Some(slabmc_anvil::chunk::Retrogen::Rerun {
+            target_status: "minecraft:full".into(),
+            statuses_to_rerun: vec!["minecraft:biomes".into()],
+        });
+        let original = upgraded.to_bytes().unwrap();
+        worker.storage.write(root.x, root.z, &original).unwrap();
+        worker.placed_rooms.insert(portal, vec![root]);
+        worker.queue_write(portal, room_chunk, 0, Some(Stage::Decorated), None);
+        worker.write_next();
+        assert_eq!(
+            worker.storage.read(root.x, root.z).unwrap().unwrap(),
+            original
+        );
     }
 
     struct TestWorld(PathBuf);

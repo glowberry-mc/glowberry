@@ -618,36 +618,41 @@ fn check_version(data_version: Option<i32>) -> Result<(), String> {
     }
 }
 
+fn check_retrogen(retrogen: &Option<Retrogen>) -> Result<(), String> {
+    // Before the status: vanilla's upgrade saves a finished chunk that still
+    // needs its block biomes as `noise_biomes`, which on its own means one
+    // that has barely started.
+    match retrogen {
+        None => Ok(()),
+        Some(Retrogen::Rerun {
+            target_status,
+            statuses_to_rerun,
+        }) => Err(format!(
+            "vanilla's upgrade left it {target_status} once it reruns \
+                 {statuses_to_rerun:?}, which SlabMC can't do yet"
+        )),
+        Some(Retrogen::Unknown(_)) => Err("it has a retrogen SlabMC can't read".into()),
+    }
+}
+
 /// Reads a stored chunk's NBT, checking its version before its keys, so a
-/// chunk from another version is refused for its version.
+/// chunk from another version is refused for its version. Also refuses
+/// retrogen so callers looking at room progress never use an upgraded chunk.
 pub fn read_data(bytes: &[u8]) -> Result<ChunkData, String> {
     let root =
         slabmc_nbt::read_disk_compound_slice(&mut &bytes[..], slabmc_nbt::Limits::unlimited())
             .map_err(|e| e.to_string())?;
     check_version(root.int("DataVersion"))?;
-    ChunkData::from_nbt(root).map_err(|e| e.to_string())
+    let data = ChunkData::from_nbt(root).map_err(|e| e.to_string())?;
+    check_retrogen(&data.retrogen)?;
+    Ok(data)
 }
 
 /// Builds a chunk from its stored form. Anything SlabMC can't represent
 /// exactly is an error, so the chunk is never saved in a damaged form.
 pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
     check_version(Some(data.data_version))?;
-    // Before the status: vanilla's upgrade saves a finished chunk that still
-    // needs its block biomes as `noise_biomes`, which on its own means one
-    // that has barely started.
-    match &data.retrogen {
-        None => {}
-        Some(Retrogen::Rerun {
-            target_status,
-            statuses_to_rerun,
-        }) => {
-            return Err(format!(
-                "vanilla's upgrade left it {target_status} once it reruns \
-                 {statuses_to_rerun:?}, which SlabMC can't do yet"
-            ));
-        }
-        Some(Retrogen::Unknown(_)) => return Err("it has a retrogen SlabMC can't read".into()),
-    }
+    check_retrogen(&data.retrogen)?;
     let full = matches!(Status::parse(&data.status)?, Status::Full);
     let mut chunk = Chunk::empty_in(height);
     let light_sections = height.light_sections();
