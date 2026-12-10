@@ -37,6 +37,7 @@ pub fn block(name: &str) -> BlockId {
 }
 
 pub(crate) fn is_water(state: BlockState) -> bool {
+    // 26.4: The fluid registry uses one ID for both source and flowing water.
     static WATER: OnceLock<[FluidId; 2]> = OnceLock::new();
     let water = WATER.get_or_init(|| {
         ["minecraft:water", "minecraft:flowing_water"].map(|name| FluidId::from_name(name).unwrap())

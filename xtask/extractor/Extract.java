@@ -17,12 +17,16 @@ import java.util.stream.StreamSupport;
 import net.minecraft.SharedConstants;
 import net.minecraft.util.Util;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentInitializers;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.packs.PackLocationInfo;
 import net.minecraft.server.packs.PackType;
@@ -41,13 +45,12 @@ import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.PowderSnowBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.piston.MovingPistonBlock;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -68,8 +71,8 @@ public final class Extract {
     // What a note block plays, in the order of the state property's values.
     record Instrument(String name, int sound, boolean tunable, boolean worksAbove) {}
 
-    record SoundGroup(float volume, float pitch, int breakSound, int stepSound, int placeSound,
-                      int hitSound, int fallSound) {}
+    record SoundGroup(float volume, float pitch, Integer breakSound, Integer stepSound,
+                      Integer placeSound, Integer hitSound, Integer fallSound) {}
 
     record BlockData(int id, String name, float destroySpeed, float explosionResistance,
                      float friction, float speedFactor, float jumpFactor, int blockEntity,
@@ -96,14 +99,16 @@ public final class Extract {
         }
 
         // Stack limits and some block entity constructors need bound item components.
-        BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(VanillaRegistries.createWorldLookup())
+        var worldLookup = VanillaRegistries.createWorldLookup();
+        BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(worldLookup)
             .forEach(DataComponentInitializers.PendingComponents::apply);
 
+        var soundSets = worldLookup.lookupOrThrow(Registries.BLOCK_SOUND_SET);
         var states = Block.BLOCK_STATE_REGISTRY;
         Map<SoundGroup, Integer> soundGroupIds = new LinkedHashMap<>();
         List<SoundGroup> soundGroups = new ArrayList<>();
         var blocks = BuiltInRegistries.BLOCK.stream()
-            .map(block -> Extract.block(block, soundGroupIds, soundGroups))
+            .map(block -> Extract.block(block, soundSets, soundGroupIds, soundGroups))
             .toList();
         var data = new Data(
             StreamSupport.stream(states.spliterator(), false).map(Extract::state).toList(),
@@ -130,6 +135,12 @@ public final class Extract {
         try (var writer = Files.newBufferedWriter(generated.resolve("slabmc/entity_categories.json"))) {
             new Gson().toJson(categories, writer);
         }
+        var syncedRegistries = RegistryDataLoader.SYNCHRONIZED_REGISTRIES.stream()
+            .map(registry -> registry.key().identifier().toString())
+            .toList();
+        try (var writer = Files.newBufferedWriter(generated.resolve("slabmc/synced_registries.json"))) {
+            new Gson().toJson(syncedRegistries, writer);
+        }
         Util.shutdownExecutors();
     }
 
@@ -150,7 +161,7 @@ public final class Extract {
             Heightmap.Types.MOTION_BLOCKING.isOpaque().test(state),
             Heightmap.Types.MOTION_BLOCKING_NO_LEAVES.isOpaque().test(state),
             BuiltInRegistries.FLUID.getId(fluid.getType()), fluid.getAmount(),
-            fluid.getOptionalValue(FlowingFluid.FALLING).orElse(false), fluid.isSource(),
+            fluid.isFalling(), fluid.isSource(),
             state.canBeReplaced(), state.isRandomlyTicking(), state.requiresCorrectToolForDrops(),
             state.useShapeForLightOcclusion(), state.isPathfindable(PathComputationType.LAND), state.isSolid(),
             state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), state.isSignalSource(),
@@ -171,10 +182,12 @@ public final class Extract {
             .toList();
     }
 
-    private static BlockData block(Block block, Map<SoundGroup, Integer> soundGroupIds,
-                                   List<SoundGroup> soundGroups) {
+    private static BlockData block(Block block, HolderGetter<BlockSoundSet> soundSets,
+                                   Map<SoundGroup, Integer> soundGroupIds, List<SoundGroup> soundGroups) {
         var state = block.defaultBlockState();
-        int soundGroup = soundGroupId(state.getSoundType(), soundGroupIds, soundGroups);
+        var sounds = state.getSounds().map(soundSets::getOrThrow).map(Holder::value)
+            .orElse(BlockSoundSet.EMPTY);
+        int soundGroup = soundGroupId(sounds, soundGroupIds, soundGroups);
         return new BlockData(
             BuiltInRegistries.BLOCK.getId(block), BuiltInRegistries.BLOCK.getKey(block).toString(),
             state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), block.getExplosionResistance(),
@@ -182,17 +195,22 @@ public final class Extract {
             blockEntityType(state), BuiltInRegistries.ITEM.getId(block.asItem()), soundGroup);
     }
 
-    private static int soundGroupId(SoundType sound, Map<SoundGroup, Integer> ids, List<SoundGroup> list) {
+    private static int soundGroupId(BlockSoundSet sound, Map<SoundGroup, Integer> ids,
+                                    List<SoundGroup> list) {
         var group = new SoundGroup(
-            sound.getVolume(), sound.getPitch(),
-            soundEventId(sound.getBreakSound()), soundEventId(sound.getStepSound()),
-            soundEventId(sound.getPlaceSound()), soundEventId(sound.getHitSound()),
-            soundEventId(sound.getFallSound()));
+            sound.volume(), sound.pitch(),
+            optionalSoundId(sound.breakSound()), optionalSoundId(sound.stepSound()),
+            optionalSoundId(sound.placeSound()), optionalSoundId(sound.hitSound()),
+            optionalSoundId(sound.fallSound()));
         return ids.computeIfAbsent(group, g -> {
             int id = list.size();
             list.add(g);
             return id;
         });
+    }
+
+    private static Integer optionalSoundId(Optional<Holder<SoundEvent>> sound) {
+        return sound.map(holder -> soundEventId(holder.value())).orElse(null);
     }
 
     private static int soundEventId(SoundEvent sound) {

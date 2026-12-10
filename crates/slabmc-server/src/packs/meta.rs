@@ -602,9 +602,12 @@ mod tests {
 
     #[test]
     fn descriptions_and_optional_formats_follow_vanilla() {
-        let valid = "\u{feff}{\"pack\":{\"description\":[\"Example\",{\"translate\":\"key\",\"with\":[3,true]}],\"min_format\":121.0,\"max_format\":121.0,\"supported_formats\":null}}";
+        let (major, _) = DATA_PACK_VERSION;
+        let valid = format!(
+            "\u{feff}{{\"pack\":{{\"description\":[\"Example\",{{\"translate\":\"key\",\"with\":[3,true]}}],\"min_format\":{major}.0,\"max_format\":{major}.0,\"supported_formats\":null}}}}"
+        );
         assert_eq!(
-            parse(valid).unwrap().compatibility,
+            parse(&valid).unwrap().compatibility,
             Compatibility::Compatible
         );
         for description in ["{}", "[]", "3", r#"{"text":"example","extra":[{}]}"#] {

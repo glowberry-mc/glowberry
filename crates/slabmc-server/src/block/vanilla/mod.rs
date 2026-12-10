@@ -71,6 +71,7 @@ impl Vanilla {
         let fluid = |name| FluidId::from_name(name).expect("vanilla fluid");
         Self {
             water: fluid("water"),
+            // 26.4: The fluid registry uses one ID for both source and flowing water.
             flowing_water: fluid("flowing_water"),
             connection_exceptions: [
                 "barrier",

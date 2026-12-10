@@ -275,11 +275,11 @@ impl SoundGroupId {
 pub struct SoundGroup {
     pub volume: f32,
     pub pitch: f32,
-    pub break_sound: SoundEventId,
-    pub step_sound: SoundEventId,
-    pub place_sound: SoundEventId,
-    pub hit_sound: SoundEventId,
-    pub fall_sound: SoundEventId,
+    pub break_sound: Option<SoundEventId>,
+    pub step_sound: Option<SoundEventId>,
+    pub place_sound: Option<SoundEventId>,
+    pub hit_sound: Option<SoundEventId>,
+    pub fall_sound: Option<SoundEventId>,
 }
 
 #[derive(Debug)]

@@ -23,11 +23,11 @@ struct Extracted {
 struct SoundGroup {
     volume: f32,
     pitch: f32,
-    break_sound: u16,
-    step_sound: u16,
-    place_sound: u16,
-    hit_sound: u16,
-    fall_sound: u16,
+    break_sound: Option<u16>,
+    step_sound: Option<u16>,
+    place_sound: Option<u16>,
+    hit_sound: Option<u16>,
+    fall_sound: Option<u16>,
 }
 
 #[derive(Deserialize)]
@@ -179,7 +179,10 @@ pub fn generate(
             group.place_sound,
             group.hit_sound,
             group.fall_sound,
-        ] {
+        ]
+        .into_iter()
+        .flatten()
+        {
             assert!(usize::from(id) < sound_events.len());
         }
     }
@@ -287,14 +290,14 @@ pub fn generate(
     for group in &data.sound_groups {
         writeln!(
             out,
-            "SoundGroup {{ volume: {:?}, pitch: {:?}, break_sound: SoundEventId({}), step_sound: SoundEventId({}), place_sound: SoundEventId({}), hit_sound: SoundEventId({}), fall_sound: SoundEventId({}) }},",
+            "SoundGroup {{ volume: {:?}, pitch: {:?}, break_sound: {}, step_sound: {}, place_sound: {}, hit_sound: {}, fall_sound: {} }},",
             group.volume,
             group.pitch,
-            group.break_sound,
-            group.step_sound,
-            group.place_sound,
-            group.hit_sound,
-            group.fall_sound,
+            optional_sound(group.break_sound),
+            optional_sound(group.step_sound),
+            optional_sound(group.place_sound),
+            optional_sound(group.hit_sound),
+            optional_sound(group.fall_sound),
         )
         .unwrap();
     }
@@ -622,6 +625,13 @@ fn item_defaults(
             .as_i64()
             .map(|nutrition| i32::try_from(nutrition).expect("villager food nutrition")),
         fireproof: components["minecraft:damage_resistant"]["types"] == "#minecraft:is_fire",
+    }
+}
+
+fn optional_sound(id: Option<u16>) -> String {
+    match id {
+        Some(id) => format!("Some(SoundEventId({id}))"),
+        None => "None".into(),
     }
 }
 

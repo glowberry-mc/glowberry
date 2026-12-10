@@ -33,7 +33,6 @@ mod spawns;
 #[path = "build/villagers.rs"]
 mod villagers;
 
-
 fn main() {
     let data_dir = env::var_os("SLABMC_DATA_DIR")
         .map(PathBuf::from)
@@ -71,13 +70,24 @@ fn main() {
     let mut ids = gen_static_registries(&mut out, &static_registries);
     let data_root = data_dir.join("data/minecraft");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    ids.extend(gen_synced_registries(&mut out, &data_root, &out_dir));
+    let synced_path = data_dir.join("slabmc/synced_registries.json");
+    println!("cargo:rerun-if-changed={}", synced_path.display());
+    assert!(
+        synced_path.is_file(),
+        "no registry order at {}. Run `cargo xtask datagen` first.",
+        synced_path.display()
+    );
+    let synced: Vec<String> = serde_json::from_value(read_json(&synced_path)).unwrap();
+    ids.extend(gen_synced_registries(
+        &mut out, &data_root, &out_dir, &synced,
+    ));
     gen_dimension_types(&mut out, &data_root);
     spawns::generate(
         &mut out,
         &data_root,
         &data_dir.join("slabmc/entity_categories.json"),
         &ids,
+        &synced,
     );
     let (block_tags, item_tags) = gen_tags(&mut out, &data_root.join("tags"), &ids);
     block_data::generate(
@@ -365,7 +375,12 @@ fn gen_static_registries(out: &mut String, registries: &Value) -> IdMaps {
 
 /// Also writes every entry's contents as network NBT into one blob, for
 /// clients that don't have vanilla's data pack and need the full data.
-fn gen_synced_registries(out: &mut String, data_root: &Path, out_dir: &Path) -> IdMaps {
+fn gen_synced_registries(
+    out: &mut String,
+    data_root: &Path,
+    out_dir: &Path,
+    registries: &[String],
+) -> IdMaps {
     let mut maps = IdMaps::new();
     let mut blob = Vec::new();
     out.push_str(
@@ -373,10 +388,11 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, out_dir: &Path) -> 
                   /// Entries are sorted, so an entry's id is its index.\n\
                   pub static SYNCED_REGISTRIES: &[crate::SyncedRegistry] = &[\n",
     );
-    for path in SYNCED_REGISTRIES {
-        let dir = data_root.join(path);
+    for name in registries {
+        let dir = data_root.join(name.strip_prefix("minecraft:").unwrap());
         let mut entries = Vec::new();
         if dir.exists() {
+            println!("cargo:rerun-if-changed={}", dir.display());
             collect_json_ids(&dir, &dir, &mut entries);
         }
         entries.sort();
@@ -390,14 +406,13 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, out_dir: &Path) -> 
             nbt::write_root(&read_json(&file), &mut blob);
             spans.push((start as u32, (blob.len() - start) as u32));
         }
-        let name = format!("minecraft:{path}");
         writeln!(
             out,
             "crate::SyncedRegistry {{ name: {name:?}, entries: &{entries:?}, nbt: &{spans:?} }},"
         )
         .unwrap();
         maps.insert(
-            name,
+            name.clone(),
             entries
                 .into_iter()
                 .enumerate()

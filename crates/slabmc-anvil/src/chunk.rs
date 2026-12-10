@@ -169,6 +169,7 @@ fn nibbles_tag(nibbles: &[u8; 2048]) -> Tag {
 }
 
 impl ChunkData {
+    // 26.4: Read and write lowercase status, retrogen and both biome palettes.
     pub fn from_nbt(root: Compound) -> Result<Self> {
         let (mut data_version, mut x, mut z, mut y, mut status) = (None, None, None, None, None);
         let mut chunk = ChunkData {

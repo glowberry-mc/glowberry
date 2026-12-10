@@ -6,7 +6,13 @@ use serde_json::Value;
 
 use super::{IdMaps, read_json};
 
-pub fn generate(out: &mut String, root: &Path, category_report: &Path, ids: &IdMaps) {
+pub fn generate(
+    out: &mut String,
+    root: &Path,
+    category_report: &Path,
+    ids: &IdMaps,
+    synced: &[String],
+) {
     let mut biomes: Vec<_> = ids["minecraft:worldgen/biome"].iter().collect();
     biomes.sort_unstable_by_key(|&(_, id)| *id);
     let entities = &ids["minecraft:entity_type"];
@@ -61,7 +67,7 @@ pub fn generate(out: &mut String, root: &Path, category_report: &Path, ids: &IdM
     structure_overrides(out, root, entities);
     entity_categories(out, category_report, entities);
     light(out, root);
-    variants(out, root, ids);
+    variants(out, root, ids, synced);
 }
 
 fn spawn_list(out: &mut String, list: &[Value], entities: &HashMap<String, u32>) {
@@ -225,16 +231,13 @@ fn light(out: &mut String, root: &Path) {
 }
 
 /// Registry variants that can be selected solely from the spawn biome.
-fn variants(out: &mut String, root: &Path, ids: &IdMaps) {
+fn variants(out: &mut String, root: &Path, ids: &IdMaps, synced: &[String]) {
     out.push_str(
         "pub(crate) static SPAWN_VARIANTS: &[(&str, &[crate::spawns::VariantRule])] = &[\n",
     );
-    for registry in super::SYNCED_REGISTRIES
-        .iter()
-        .filter(|r| r.ends_with("_variant"))
-    {
-        let name = format!("minecraft:{registry}");
-        let mut entries: Vec<_> = ids[&name].iter().collect();
+    for name in synced.iter().filter(|name| name.ends_with("_variant")) {
+        let registry = name.strip_prefix("minecraft:").unwrap();
+        let mut entries: Vec<_> = ids[name].iter().collect();
         entries.sort_unstable_by_key(|&(_, id)| *id);
         let mut rules = String::new();
         for (entry, id) in entries {

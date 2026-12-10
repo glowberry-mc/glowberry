@@ -116,6 +116,7 @@ impl Nether {
             noise_min_y,
             noise_height,
             sea_level: int(&settings["sea_level"]),
+            // 26.4: The fallback block comes from the material rules.
             default_block: state(&settings["default_block"]),
             default_fluid: state(&settings["default_fluid"]),
             material,

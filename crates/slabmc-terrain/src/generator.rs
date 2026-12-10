@@ -142,6 +142,7 @@ struct Router {
                 .default_state()
                 .id()
         };
+        // 26.4: The fallback block comes from the material rules.
         let default_block = state(settings["default_block"].as_str().unwrap());
         Self {
             default_block,

@@ -71,12 +71,7 @@ fn water_levels_and_waterlogging_match_vanilla() {
         assert_eq!(water.amount(), amount, "water level {level}");
         assert_eq!(water.is_falling(), level >= 8, "water level {level}");
         assert_eq!(water.is_source(), level == 0, "water level {level}");
-        let kind = if level == 0 {
-            "minecraft:water"
-        } else {
-            "minecraft:flowing_water"
-        };
-        assert_eq!(water.kind().name(), kind);
+        assert_eq!(water.kind().name(), "minecraft:water");
     }
 
     let dry = block::OAK_STAIRS.with(WATERLOGGED, false).unwrap();
@@ -258,16 +253,25 @@ fn block_sounds_and_hardness_match_vanilla() {
     assert_eq!(stone_sound.volume, 1.0);
     assert_eq!(stone_sound.pitch, 1.0);
     assert_eq!(
-        stone_sound.break_sound.name(),
+        stone_sound.break_sound.unwrap().name(),
         "minecraft:block.stone.break"
     );
-    assert_eq!(stone_sound.step_sound.name(), "minecraft:block.stone.step");
     assert_eq!(
-        stone_sound.place_sound.name(),
+        stone_sound.step_sound.unwrap().name(),
+        "minecraft:block.stone.step"
+    );
+    assert_eq!(
+        stone_sound.place_sound.unwrap().name(),
         "minecraft:block.stone.place"
     );
-    assert_eq!(stone_sound.hit_sound.name(), "minecraft:block.stone.hit");
-    assert_eq!(stone_sound.fall_sound.name(), "minecraft:block.stone.fall");
+    assert_eq!(
+        stone_sound.hit_sound.unwrap().name(),
+        "minecraft:block.stone.hit"
+    );
+    assert_eq!(
+        stone_sound.fall_sound.unwrap().name(),
+        "minecraft:block.stone.fall"
+    );
 
     let obsidian = block::OBSIDIAN.block().data();
     assert_eq!(obsidian.destroy_speed, 50.0);
@@ -276,19 +280,40 @@ fn block_sounds_and_hardness_match_vanilla() {
 
     let planks_sound = block::OAK_PLANKS.block().data().sound_group();
     assert_eq!(
-        planks_sound.break_sound.name(),
+        planks_sound.break_sound.unwrap().name(),
         "minecraft:block.wood.break"
     );
-    assert_eq!(planks_sound.step_sound.name(), "minecraft:block.wood.step");
+    assert_eq!(
+        planks_sound.step_sound.unwrap().name(),
+        "minecraft:block.wood.step"
+    );
 
     let glass_sound = block::GLASS.block().data().sound_group();
     assert_eq!(
-        glass_sound.break_sound.name(),
+        glass_sound.break_sound.unwrap().name(),
         "minecraft:block.glass.break"
     );
     assert_eq!(
-        glass_sound.place_sound.name(),
+        glass_sound.place_sound.unwrap().name(),
         "minecraft:block.glass.place"
+    );
+
+    let cactus_flower = block::CACTUS_FLOWER.block().data().sound_group();
+    assert_eq!(
+        cactus_flower.break_sound.unwrap().name(),
+        "minecraft:block.cactus_flower.break"
+    );
+    assert_eq!(cactus_flower.step_sound, None);
+    let water = block::WATER.block().data().sound_group();
+    assert_eq!(
+        [
+            water.break_sound,
+            water.step_sound,
+            water.place_sound,
+            water.hit_sound,
+            water.fall_sound
+        ],
+        [None; 5]
     );
 }
 

@@ -649,6 +649,7 @@ impl Clientbound for ChunkPacket<'_> {
             sections.put_u16(section.non_air);
             sections.put_u16(section.fluids);
             section.blocks.write(&mut sections);
+            // 26.4: Finished sections send one biome per block.
             section.biomes.write(&mut sections);
         }
         out.put_varint(sections.len() as i32);

@@ -27,7 +27,7 @@ mod worlddiff;
 
 /// The Minecraft release SlabMC targets. Bump this, rerun `cargo xtask datagen`
 /// and fix whatever the generated code breaks.
-const MC_VERSION: &str = "26.3";
+const MC_VERSION: &str = "26.4";
 const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

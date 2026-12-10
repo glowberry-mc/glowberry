@@ -50,7 +50,7 @@ pub struct LoginCompression {
 }
 
 impl Clientbound for LoginCompression {
-    const ID: i32 = clientbound::LOGIN_COMPRESSION;
+    const ID: i32 = clientbound::SETUP_COMPRESSION;
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.threshold);
     }
@@ -68,7 +68,8 @@ pub struct Hello<'a> {
 }
 
 impl Clientbound for Hello<'_> {
-    const ID: i32 = clientbound::HELLO;
+    // 26.4: The key packet still carries the old RSA payload here.
+    const ID: i32 = clientbound::KEY;
     fn write(&self, out: &mut BytesMut) {
         out.put_string(self.server_id);
         out.put_varint(self.public_key.len() as i32);

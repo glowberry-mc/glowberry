@@ -289,6 +289,7 @@ fn is_valid_name(name: &str) -> bool {
 /// Logs a player in, in vanilla's order: hello, then in online mode the
 /// encryption request, key and session check, then compression and the
 /// profile. Everything after the key packet is encrypted.
+// 26.4: Port the key exchange, options acknowledgement and compression timing.
 async fn login(
     conn: &mut Conn,
     peer_ip: IpAddr,
@@ -737,7 +738,7 @@ mod tests {
         /// Follows the compression packet, as the client does.
         async fn compression(&mut self) {
             let (id, payload) = self.recv().await;
-            assert_eq!(id, clientbound::LOGIN_COMPRESSION);
+            assert_eq!(id, clientbound::SETUP_COMPRESSION);
             let threshold = Reader::new(&payload).varint().unwrap() as usize;
             self.conn.encoder.enable_compression(threshold);
             self.conn.decoder.enable_compression(threshold);
@@ -769,7 +770,7 @@ mod tests {
     async fn handshake(client: &mut Client, tamper_token: bool) -> (SharedSecret, Vec<u8>) {
         client.begin(PROTOCOL_VERSION, 2, "alice").await;
         let (id, payload) = client.recv().await;
-        assert_eq!(id, clientbound::HELLO);
+        assert_eq!(id, clientbound::KEY);
         let mut r = Reader::new(&payload);
         assert_eq!(r.string(20).unwrap(), "");
         let mut array = || {

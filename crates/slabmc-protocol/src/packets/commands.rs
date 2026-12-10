@@ -46,6 +46,7 @@ pub enum CommandArgument {
 
 impl CommandArgument {
     fn write(self, out: &mut BytesMut) {
+        // 26.4: Port the argument identifiers and suggestion codecs.
         let name = match self {
             Self::Bool => "brigadier:bool",
             Self::Float { .. } => "brigadier:float",
