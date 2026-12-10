@@ -17,3 +17,7 @@ again.
   and decodes the explosion sound as a registry holder.
 - `0004-read-per-block-biome-palette.patch` reads biomes at block resolution in
   each chunk section.
+- `0005-read-recipe-display-stack-templates.patch` reads recipe display stacks
+  as templates, with the item before the count.
+- `0006-read-stepped-movement-start-flag.patch` reads the start flag before the
+  steps in relative entity movement packets.

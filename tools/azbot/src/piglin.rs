@@ -104,9 +104,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.set_direction(yaw, 0.0)?;
     bot.wait_ticks(3).await;
     bot.write_packet(ServerboundPlayerAction {
-        // This Azalea's action ids predate ChangeDestroyDirection. Its
-        // ReleaseUseItem encodes 5, vanilla 26.3's DropItem.
-        action: Action::ReleaseUseItem,
+        action: Action::DropItem,
         pos: BlockPos::new(0, 0, 0),
         direction: Direction::Down,
         seq: 0,

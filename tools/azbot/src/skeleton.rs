@@ -54,12 +54,15 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         arrow |= bot
             .nearest_entity_by::<(), With<Arrow>>(|_| true)?
             .is_some();
-        if bot.health()? < health {
+        if aimed && arrow && bot.health()? < health {
             break;
         }
         bot.wait_ticks(1).await;
     }
-    eyre::ensure!(aimed && arrow, "saw no skeleton aiming or arrow in flight");
+    eyre::ensure!(
+        aimed && arrow,
+        "missing skeleton attack observations (aimed: {aimed}, arrow in flight: {arrow})"
+    );
     eyre::ensure!(
         bot.health()? < health,
         "skeleton's arrows missed the player"
@@ -125,10 +128,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         let lead = (resting - previous) * 2.0;
         bot.look_at(resting + lead + Vec3::new(0.0, 1.15, 0.0));
         bot.wait_ticks(1).await;
-        // This Azalea enum predates the change-direction insertion. The wire
-        // id for ReleaseUseItem is 6, which its enum still calls Swap.
         bot.write_packet(ServerboundPlayerAction {
-            action: Action::SwapItemWithOffhand,
+            action: Action::ReleaseUseItem,
             pos: Default::default(),
             direction: Direction::Down,
             seq: 0,

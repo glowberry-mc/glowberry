@@ -22,6 +22,7 @@ use azalea::{
         common::recipe::{RecipeDisplayData, SlotDisplayData},
         packets::game::{ClientboundGamePacket, c_recipe_book_add::Entry},
     },
+    registry::builtin::ItemKind,
 };
 use azalea_inventory::operations::{ClickOperation, QuickMoveClick};
 
@@ -93,31 +94,26 @@ pub(super) async fn send_raw(bot: &Client, id: u8, body: &[u8]) -> eyre::Result<
 }
 
 async fn place_recipe(bot: &Client, display: u32, shift: bool) -> eyre::Result<()> {
-    // This Azalea uses a recipe id where 26.3 expects a display id.
+    // This Azalea sends a recipe identifier, but the packet takes a display id.
     let mut body = vec![0]; // the player's own inventory
     varint(&mut body, display);
     body.push(u8::from(shift));
     send_raw(bot, PLACE_RECIPE, &body).await
 }
 
-fn result_of(display: &RecipeDisplayData) -> Option<&SlotDisplayData> {
-    match display {
-        RecipeDisplayData::Shapeless(d) => Some(&d.result),
-        RecipeDisplayData::Shaped(d) => Some(&d.result),
-        _ => None,
-    }
-}
-
-/// The display id of the crafting entry making `item` (a Debug name such
-/// as `OakPlanks`), if the bot has it.
-fn display_for(book: &Book, item: &str) -> Option<(u32, u8)> {
+/// The display id and flags of the known crafting entry making `item`.
+fn display_for(book: &Book, item: ItemKind) -> Option<(u32, u8)> {
     let heard = book.lock().expect("recipe book log");
-    let wanted = format!("kind: {item},");
     heard.entries.values().find_map(|entry| {
-        let result = format!("{:?}", result_of(&entry.contents.display)?);
-        result
-            .contains(&wanted)
-            .then_some((entry.contents.id, entry.flags))
+        let result = match &entry.contents.display {
+            RecipeDisplayData::Shapeless(display) => &display.result,
+            RecipeDisplayData::Shaped(display) => &display.result,
+            _ => return None,
+        };
+        let SlotDisplayData::ItemStack(result) = result else {
+            return None;
+        };
+        (result.stack.kind == item).then_some((entry.contents.id, entry.flags))
     })
 }
 
@@ -185,10 +181,10 @@ async fn run(bot: &Client, book: &Book) -> eyre::Result<()> {
     let name = bot.username();
     bot.wait_ticks(10).await;
     eyre::ensure!(
-        display_for(book, "OakPlanks").is_none(),
+        display_for(book, ItemKind::OakPlanks).is_none(),
         "planks known before any log"
     );
-    let (table, table_flags) = display_for(book, "CraftingTable")
+    let (table, table_flags) = display_for(book, ItemKind::CraftingTable)
         .ok_or_else(|| eyre::eyre!("the crafting table recipe never unlocked"))?;
     eyre::ensure!(
         table_flags == 2,
@@ -197,10 +193,10 @@ async fn run(bot: &Client, book: &Book) -> eyre::Result<()> {
 
     bot.write_command_packet("give @s oak_log 1");
     wait_for(bot, "a log did not unlock oak planks", || {
-        Ok(display_for(book, "OakPlanks").is_some())
+        Ok(display_for(book, ItemKind::OakPlanks).is_some())
     })
     .await?;
-    let (planks, flags) = display_for(book, "OakPlanks").expect("just checked");
+    let (planks, flags) = display_for(book, ItemKind::OakPlanks).expect("just checked");
     eyre::ensure!(
         flags == 3,
         "planks came with flags {flags}, not toast and highlight"

@@ -1,0 +1,14 @@
+diff --git a/azalea-protocol/src/common/recipe.rs b/azalea-protocol/src/common/recipe.rs
+index 3049800..ecd7cbd 100644
+--- a/azalea-protocol/src/common/recipe.rs
++++ b/azalea-protocol/src/common/recipe.rs
+@@ -5,3 +5,3 @@ use azalea_registry::{
+     data::TrimPattern,
+-    item::ItemStack,
++    item::ItemStackTemplate,
+ };
+@@ -96,3 +96,3 @@ pub struct ItemSlotDisplay {
+ pub struct ItemStackSlotDisplay {
+-    pub stack: ItemStack,
++    pub stack: ItemStackTemplate,
+ }
