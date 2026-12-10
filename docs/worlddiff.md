@@ -212,12 +212,25 @@ in the samples below. Without `--exact-order`, the same overworld square
 differs in 207,204 blocks (99.27%), all from decoration order, and its biomes
 still match every block.
 
-With structures disabled, eight of the nine fixed overworld samples below
-match every block. Seed 4 at chunk centre (0, -112) has 9,698 differing block
-states. Of those, 8,823 are in ice caves and 875 are in the adjoining ice
-spikes. At (-98, -11, -1868), for instance, vanilla has packed ice where
-SlabMC has air. Ice-cave decoration is still incomplete. The biome lookup
-matches vanilla at block resolution in all eleven comparisons.
+With structures disabled, all nine fixed overworld samples below match every
+block. Seed 4 at chunk centre (0, -112) had 9,698 differing block states,
+nearly all in ice caves, until icicle clusters, large icicles and crevasses
+matched vanilla. The biome lookup matches vanilla at block resolution in all
+eleven comparisons.
+
+Three more samples are centred on ice caves. The first figure is the server
+before the ice cave work, the second the current one.
+
+| Seed | Centre | Area | Before | Current |
+| ---: | --- | --- | ---: | ---: |
+| 25 | 2,-72 | Ice caves and frozen ocean | 21,502 | 13 |
+| 10 | -26,80 | Ice caves and taiga | 27,093 | 1 |
+| 21 | 122,-66 | Ice caves | 42,174 | 0 |
+
+Of seed 25's 13, one is at `(-35,29,-1073)`, where SlabMC's terrain
+already has air before any feature runs and vanilla's has packed ice. The
+other 12 are around an iceberg and the frozen ocean floor. Seed 10's one is
+the upper half of a large fern at `(-423,66,1372)` that vanilla doesn't have.
 
 ### 26.3 measurements with structures disabled
 

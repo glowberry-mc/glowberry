@@ -230,6 +230,34 @@ SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
     and stops at the first block that is none of those or at y 50. A middle
     column runs unbroken; a corner goes down in runs of up to four blocks
     with gaps of one to five between them.
+- **Ice caves.** Written from `place` traces of 26.4's icicle clusters, large
+  icicles and crevasses, and of copies with their settings changed.
+  `places/ice.txt`, `places/large_speleothem.txt` and `places/crevasse.txt`
+  replay them.
+  - **Icicle clusters.** A `ceiling_only` cluster gives up on a column with
+    no ceiling before it draws anything for it, even over a floor. Where it
+    finds both, it still draws the floor's chance, then stops each icicle
+    short of whatever is in its way. `set_attached` marks the block touching
+    the ceiling. Without `allow_water_placement` only air is open to a
+    column and water ends its search for a ceiling, but the cluster itself
+    may still start in water, drawing its settings as usual.
+  - **Large icicles.** Once a column is in the cave it passes through
+    anything solid except overworld base stone, whatever the feature's
+    `replaceable_blocks` say. Packed ice from a neighbouring column bent by
+    the wind and a calcite shelf don't stop it; diorite does. Dripstone's
+    replaceable tag is that same set, so dripstone never showed it. Lava
+    above or below doesn't stop the feature, only the formation on that
+    side, which finds no foundation. The wind's lean on each axis stops at
+    16 blocks less the drawn radius, which only shows in caves taller than
+    about 25 blocks; large dripstone does the same.
+  - **Crevasses.** `crevasse.rs` lists the rules. The ones that took longest:
+    the water stands below the lowest floor however shallow the fill;
+    a side is sealed unless it is a barrier or the same block the cut
+    position becomes, so lava and seagrass are sealed off under water but
+    water from an earlier crevasse is kept; and a column beside fluid at its
+    floor is left untouched. Vanilla throws on a `max_length` outside 4 to
+    16, a `max_width` under 2, a `turn_factor` over 1, a `twistiness` over
+    16 or a `min_footprint` over 32.
 - **Geodes.** A geode draws its distribution points first and reads the
   block at each. Air there counts against `invalid_blocks_threshold` just as
   a block in `invalid_blocks` does, though the tag lists only bedrock, water,
