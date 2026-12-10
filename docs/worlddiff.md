@@ -199,7 +199,20 @@ light values and saved tick queues. Each row links to its full report.
 Set `SLABMC_WORLDDIFF_SERVER` to a release binary to compare revisions
 with the same tool and skip the server build.
 
-### Measurements with structures disabled
+### 26.4 block-state comparisons
+
+At radius 8 with structures enabled, seed 42 matches all 28,409,856 overworld
+blocks and all 18,939,904 Nether blocks. Its mineshaft and fortress match
+vanilla's saved starts, references, blocks and entities.
+
+With structures disabled, eight of the nine fixed overworld samples below
+match every block. Seed 4 at chunk centre (0, -112) has 9,698 differing block
+states. Of those, 8,823 are in ice caves and 875 are in the adjoining ice
+spikes. At (-98, -11, -1868), for instance, vanilla has packed ice where
+SlabMC has air. Ice-cave decoration is still incomplete. The biome lookup
+matches vanilla at block resolution in all eleven comparisons.
+
+### 26.3 measurements with structures disabled
 
 All of these samples use radius 8 and compare 28,409,856 block states each.
 The baseline uses the same vanilla decoration order, replayed on SlabMC
