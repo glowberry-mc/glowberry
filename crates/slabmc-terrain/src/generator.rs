@@ -536,38 +536,40 @@ impl Generator {
         memos: &Memos,
         density: Option<&crate::StructureDensity>,
     ) -> Vec<u32> {
-        // Visit columns in storage order, then downwards. Marked fluids
-        // replay in the order vanilla visited them.
+        // Marked fluids run in terrain order: X, then Z, then down the column.
+        // A flow can create a source for the next marked block.
         let mut densities = [0.0; column::LEN];
         let mut buffers = column::Buffers::default();
         let mut fluid_updates = Vec::new();
-        for column in 0..256 {
-            let (lx, lz) = (column & 15, column >> 4);
-            let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
-            let pass = column::Column {
-                graph: &self.graph,
-                lattices,
-                memo: &memos.chunk,
-                x,
-                z,
-            };
-            pass.eval(self.router.final_density, &mut densities, &mut buffers);
-            if let Some(density) = density {
-                density.add_column(x, z, MIN_Y, &mut densities);
-            }
-            let mut blocks = SectionColumn::new(sections, lx, lz, 0);
-            let mut lookup = aquifer.column(x, z);
-            for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {
-                let (substance, update) = lookup(y, density);
-                let state = match substance {
-                    Substance::Solid => self.blocks.default_block,
-                    Substance::Air => 0,
-                    Substance::Fluid => self.blocks.default_fluid,
-                    Substance::Lava => self.blocks.lava,
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let column = (lz << 4) | lx;
+                let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
+                let pass = column::Column {
+                    graph: &self.graph,
+                    lattices,
+                    memo: &memos.chunk,
+                    x,
+                    z,
                 };
-                blocks.set(y, state);
-                if update && matches!(substance, Substance::Fluid | Substance::Lava) {
-                    fluid_updates.push(((y - MIN_Y) as u32) << 8 | column as u32);
+                pass.eval(self.router.final_density, &mut densities, &mut buffers);
+                if let Some(density) = density {
+                    density.add_column(x, z, MIN_Y, &mut densities);
+                }
+                let mut blocks = SectionColumn::new(sections, lx, lz, 0);
+                let mut lookup = aquifer.column(x, z);
+                for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {
+                    let (substance, update) = lookup(y, density);
+                    let state = match substance {
+                        Substance::Solid => self.blocks.default_block,
+                        Substance::Air => 0,
+                        Substance::Fluid => self.blocks.default_fluid,
+                        Substance::Lava => self.blocks.lava,
+                    };
+                    blocks.set(y, state);
+                    if update && matches!(substance, Substance::Fluid | Substance::Lava) {
+                        fluid_updates.push(((y - MIN_Y) as u32) << 8 | column as u32);
+                    }
                 }
             }
         }
@@ -1038,6 +1040,23 @@ mod tests {
 
     use super::*;
     use crate::test_util::ReferenceChunk;
+
+    #[test]
+    fn marked_badlands_water_flows_in_column_order() {
+        // These flows meet at (-605, 62, 2844). Reversing them makes a source.
+        let chunk = Generator::new(-7201781277196754223).generate(-38, 177);
+        let marks: Vec<_> = chunk
+            .fluid_updates
+            .iter()
+            .filter_map(|&pos| {
+                let x = -38 * 16 + (pos & 15) as i32;
+                let z = 177 * 16 + ((pos >> 4) & 15) as i32;
+                let y = MIN_Y + (pos >> 8) as i32;
+                (y == 62 && matches!((x, z), (-605, 2845) | (-603, 2844))).then_some((x, z))
+            })
+            .collect();
+        assert_eq!(marks, [(-605, 2845), (-603, 2844)]);
+    }
 
     /// The height estimates `tools/structure-probe heights` dumped, which
     /// structure starts are placed by.
