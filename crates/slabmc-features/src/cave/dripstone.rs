@@ -2,6 +2,7 @@ use serde_json::Value;
 use slabmc_data::{
     BlockState,
     block::{LAVA, WATER},
+    tags,
 };
 
 use crate::{
@@ -607,11 +608,19 @@ impl Formation {
                     if hollow(block) || block.block() == LAVA.block() {
                         set(level, at, config.base);
                         entered_cave = true;
-                    } else if entered_cave && config.replaceable.contains(block) {
+                    } else if entered_cave && base_stone(block) {
                         break;
                     }
                 }
             }
         }
     }
+}
+
+/// Whether `state` is overworld base stone, which ends a large speleothem's
+/// column once it is in the cave. Measured on dripstone and icicles alike:
+/// their own replaceable blocks don't change it, and anything else solid is
+/// passed through.
+fn base_stone(state: BlockState) -> bool {
+    tags::block::BASE_STONE_OVERWORLD.contains(state.block().0)
 }
