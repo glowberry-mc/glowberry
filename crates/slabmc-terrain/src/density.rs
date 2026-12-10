@@ -7,9 +7,8 @@
 //! tests check against vanilla's own output.
 //!
 //! Vanilla samples functions two ways: one block at a time, and a whole
-//! volume at once. They agree everywhere except inside `interpolated`, where
-//! the volume path walks up each cell in steps rather than interpolating
-//! afresh, so [`Mode`] says which one to reproduce.
+//! volume at once. They agree everywhere except inside `upscale`, where
+//! the volume path rounds the vertical interpolation differently, so [`Mode`] says which one to reproduce.
 
 use std::collections::HashMap;
 
@@ -30,7 +29,7 @@ pub enum Mode<'a> {
     Point,
     /// A volume at once.
     Volume,
-    /// A volume at once, within a chunk whose `interpolated` corners are
+    /// A volume at once, within a chunk whose `upscale` corners are
     /// already worked out.
     Chunk(&'a Lattices),
 }
@@ -41,7 +40,7 @@ impl Mode<'_> {
     }
 }
 
-/// The corner values of a chunk's `interpolated` functions, so each corner
+/// The corner values of a chunk's `upscale` functions, so each corner
 /// is worked out once rather than once per block.
 pub struct Lattices {
     /// The chunk's lowest block x and z.
@@ -62,7 +61,7 @@ impl Lattices {
     const BOTTOM: i32 = -64;
     const NONE: u8 = u8::MAX;
 
-    /// Works out the corners of every 4 by 8 `interpolated` node `roots`
+    /// Works out the corners of every 4 by 8 `upscale` node `roots`
     /// reach, for the chunk at `chunk_x`, `chunk_z`.
     pub fn new(graph: &Graph, roots: &[NodeId], chunk_x: i32, chunk_z: i32) -> Self {
         Self::spanning(graph, roots, chunk_x, chunk_z, Self::BOTTOM, 384)
@@ -88,10 +87,8 @@ impl Lattices {
                 continue;
             }
             let node = &graph.nodes[id as usize];
-            if let Node::Interpolated {
-                cell_xz: 4,
-                cell_y: 8,
-                ..
+            if let Node::Upscale {
+                cells: [4, 8, 4], ..
             } = node
             {
                 nodes.push(id);
@@ -108,7 +105,7 @@ impl Lattices {
         let memo = Memo::new(graph);
         let mut values = Vec::with_capacity(nodes.len() * Self::XZ * Self::XZ * layers);
         for &id in &nodes {
-            let Node::Interpolated { input, .. } = graph.nodes[id as usize] else {
+            let Node::Upscale { input, .. } = graph.nodes[id as usize] else {
                 unreachable!()
             };
             for z in 0..Self::XZ as i32 {
@@ -169,25 +166,18 @@ impl Lattices {
         let layers = self.layers;
         let at =
             |i: usize, k: usize, j: usize| corners[((cz + k) * Self::XZ + cx + i) * layers + j];
-        let lerp = crate::noise::lerp;
         let layer = |j: usize| {
-            let along_z = |i| lerp(tz, at(i, 0, j), at(i, 1, j));
-            lerp(tx, along_z(0), along_z(1))
+            let along_x = |k| weighted(tx, at(0, k, j), at(1, k, j));
+            weighted(tz, along_x(0), along_x(1))
         };
         let (mut cell, mut skip) = (start / 8 - self.first_layer, start % 8);
         let mut floor = layer(cell);
         while !out.is_empty() {
             let ceiling = layer(cell + 1);
-            let step = (ceiling - floor) / 8.0;
-            let mut value = floor;
-            for _ in 0..skip {
-                value += step;
-            }
             let take = (8 - skip).min(out.len());
             let (blocks, rest) = out.split_at_mut(take);
-            for block in blocks {
-                *block = value;
-                value += step;
+            for (i, value) in blocks.iter_mut().enumerate() {
+                *value = crate::noise::lerp((skip + i) as f32 / 8.0, floor, ceiling);
             }
             out = rest;
             floor = ceiling;
@@ -460,10 +450,9 @@ pub enum Node {
         functions: Box<[NodeId]>,
     },
     Spline(Box<Spline>),
-    Interpolated {
+    Upscale {
         input: NodeId,
-        cell_xz: i32,
-        cell_y: i32,
+        cells: [i32; 3],
     },
     /// A marker that the value is worth keeping per position; it doesn't
     /// change the value.
@@ -494,7 +483,7 @@ impl Node {
             | Node::Unary(_, a)
             | Node::Clamp(a, _, _)
             | Node::Cache(a)
-            | Node::Interpolated { input: a, .. } => f(*a),
+            | Node::Upscale { input: a, .. } => f(*a),
             Node::Lerp {
                 alpha,
                 first,
@@ -786,11 +775,23 @@ impl<'a> Builder<'a> {
                 }
             }
             "spline" => Node::Spline(Box::new(self.spline(field("spline")?)?)),
-            "interpolated" => Node::Interpolated {
-                input: self.build(field("input")?)?,
-                cell_xz: int("cell_size_xz")?,
-                cell_y: int("cell_size_y")?,
-            },
+            "upscale" => {
+                let cell = |axis: &str| -> Result<i32, String> {
+                    let axis = field(axis)?;
+                    if axis["mode"] != "interpolate_linear" {
+                        return Err(format!("unsupported upscale mode {}", axis["mode"]));
+                    }
+                    axis["cell_size"]
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .filter(|&n| n > 0)
+                        .ok_or_else(|| format!("invalid upscale cell size {axis}"))
+                };
+                Node::Upscale {
+                    cells: [cell("x")?, cell("y")?, cell("z")?],
+                    input: self.build(field("input")?)?,
+                }
+            }
             "cache" => Node::Cache(self.build(field("input")?)?),
             "find_top_surface" => Node::FindTopSurface {
                 density: self.build(field("density")?)?,
@@ -878,7 +879,7 @@ impl Graph {
                 input, functions, ..
             } => functions.iter().fold(of(input), |a, f| a | of(f)),
             Node::Spline(spline) => self.spline_axes(spline),
-            Node::Interpolated { input, .. } => of(input),
+            Node::Upscale { input, .. } => of(input),
             // It searches along y, but its answer is per column.
             Node::FindTopSurface { density, upper, .. } => (of(density) | of(upper)) & !AXIS_Y,
         }
@@ -1002,11 +1003,7 @@ impl Graph {
                 self.eval(functions[index], p, mode, memo)
             }
             Node::Spline(spline) => self.spline(spline, p, mode, memo),
-            Node::Interpolated {
-                input,
-                cell_xz,
-                cell_y,
-            } => self.interpolate(id, *input, p, [*cell_xz, *cell_y], mode, memo),
+            Node::Upscale { input, cells } => self.interpolate(id, *input, p, *cells, mode, memo),
             Node::Cache(a) => match memo.and_then(|m| m.point(id)) {
                 Some(cell) if cell.get().0 == p => cell.get().1,
                 Some(cell) => {
@@ -1073,62 +1070,50 @@ impl Graph {
         }
     }
 
-    /// Trilinear interpolation of `input` between the corners of the cell
-    /// holding `p`. A single block lerps along x, then y, then z. The volume
-    /// path lerps along z, then x, and then steps up the cell one block at a
-    /// time from its floor, adding an eighth (or whatever the cell height
-    /// gives) of the rise each step.
+    /// Both paths weight x, then z. Volume samples scale the vertical difference.
     fn interpolate(
         &self,
         id: NodeId,
         input: NodeId,
         p: [i32; 3],
-        [cell_xz, cell_y]: [i32; 2],
+        [cell_x, cell_y, cell_z]: [i32; 3],
         mode: Mode,
         memo: Option<&Memo>,
     ) -> f32 {
         let [x, y, z] = p;
         let (x0, y0, z0) = (
-            x.div_euclid(cell_xz) * cell_xz,
+            x.div_euclid(cell_x) * cell_x,
             y.div_euclid(cell_y) * cell_y,
-            z.div_euclid(cell_xz) * cell_xz,
+            z.div_euclid(cell_z) * cell_z,
         );
         let corner = |i: i32, j: i32, k: i32| {
-            let c = [x0 + i * cell_xz, y0 + j * cell_y, z0 + k * cell_xz];
+            let c = [x0 + i * cell_x, y0 + j * cell_y, z0 + k * cell_z];
             match mode {
                 Mode::Chunk(lattices) => lattices.corner(id, c),
                 _ => None,
             }
             .unwrap_or_else(|| self.eval(input, c, mode, memo))
         };
-        let lerp = crate::noise::lerp;
-        let tx = (x - x0) as f32 / cell_xz as f32;
+        let tx = (x - x0) as f32 / cell_x as f32;
         let ty = (y - y0) as f32 / cell_y as f32;
-        let tz = (z - z0) as f32 / cell_xz as f32;
+        let tz = (z - z0) as f32 / cell_z as f32;
+        let layer = |j| {
+            let along_x = |k| weighted(tx, corner(0, j, k), corner(1, j, k));
+            weighted(tz, along_x(0), along_x(1))
+        };
+        let floor = layer(0);
+        if y == y0 {
+            return floor;
+        }
         match mode {
-            Mode::Point => {
-                let along_x = |j, k| lerp(tx, corner(0, j, k), corner(1, j, k));
-                let along_y = |k| lerp(ty, along_x(0, k), along_x(1, k));
-                lerp(tz, along_y(0), along_y(1))
-            }
-            Mode::Volume | Mode::Chunk(_) => {
-                let layer = |j| {
-                    let along_z = |i| lerp(tz, corner(i, j, 0), corner(i, j, 1));
-                    lerp(tx, along_z(0), along_z(1))
-                };
-                let floor = layer(0);
-                if y == y0 {
-                    return floor;
-                }
-                let step = (layer(1) - floor) / cell_y as f32;
-                let mut v = floor;
-                for _ in 0..y - y0 {
-                    v += step;
-                }
-                v
-            }
+            Mode::Point => weighted(ty, floor, layer(1)),
+            Mode::Volume | Mode::Chunk(_) => crate::noise::lerp(ty, floor, layer(1)),
         }
     }
+}
+
+fn weighted(t: f32, a: f32, b: f32) -> f32 {
+    (1.0 - t) * a + t * b
 }
 
 #[cfg(test)]
@@ -1206,6 +1191,8 @@ pub(crate) mod tests {
             let id = builder.named(w[2]).unwrap();
             let graph = builder.finish();
             let bytes = std::fs::read(dir.join(file)).unwrap();
+            let lattice = Lattices::new(&graph, &[id], cx, cz);
+            let memo = Memo::new(&graph);
             let values: Vec<u32> = bytes
                 .as_chunks::<4>()
                 .0
@@ -1220,7 +1207,9 @@ pub(crate) mod tests {
                     for y in 0..384 {
                         let expected = values[((z * 16 + x) * 384 + y) as usize];
                         let p = [cx * 16 + x, y - 64, cz * 16 + z];
-                        let ours = graph.sample(id, p, Mode::Volume).to_bits();
+                        let ours = graph
+                            .sample_with(id, p, Mode::Chunk(&lattice), &memo)
+                            .to_bits();
                         if ours != expected {
                             wrong += 1;
                             first.get_or_insert((p, ours, expected));

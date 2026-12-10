@@ -1047,7 +1047,7 @@ impl Carvable for CarvedTerrain<'_, '_> {
     }
 
     fn top_material(&mut self, x: i32, y: i32, z: i32, under_fluid: bool) -> Option<u16> {
-        self.carving.top_material(self.chunk, x, y, z, under_fluid)
+        self.carving.top_material(x, y, z, under_fluid)
     }
 }
 

@@ -67,7 +67,8 @@ impl Bounds {
         };
         for d in 0..6 {
             b.min[d] = i32::from(entry[d * 2]);
-            b.max[d] = i32::from(entry[d * 2 + 1]);
+            // Climate ranges exclude their upper endpoint, including point ranges.
+            b.max[d] = i32::from(entry[d * 2 + 1]) - 1;
         }
         b.min[6] = i32::from(entry[12]);
         b.max[6] = i32::from(entry[12]);

@@ -82,8 +82,8 @@ impl Column<'_> {
                     *v = g.at(bottom + i as i32);
                 }
             }
-            Node::Interpolated { .. }
-                if self.lattices.fill_column(id, [self.x, self.z], start, out) => {}
+            Node::Upscale { .. } if self.lattices.fill_column(id, [self.x, self.z], start, out) => {
+            }
             Node::Binary(op, a, b) => {
                 self.eval_span(*a, start, out, mask, buffers);
                 let mut right = buffers.take();

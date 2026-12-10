@@ -32,10 +32,6 @@ pub struct Chunk {
     /// Aquifer positions to update after decoration, in generation order.
     /// Each entry indexes one of the 4,096 blocks per section.
     pub fluid_updates: Vec<u32>,
-    /// One above the highest block that isn't air in each column, indexed
-    /// `z * 16 + x`, or the bottom of the world. The material rules judge
-    /// slopes by it, so [`Self::set_block`] keeps it current.
-    heights: [i32; 256],
     /// The y of the lowest block: -64 in the overworld, 0 in the Nether.
     min_y: i32,
 }
@@ -47,18 +43,11 @@ impl Chunk {
 
     /// A chunk whose lowest block is at `min_y`.
     pub(crate) fn from_bottom(min_y: i32, sections: Vec<Section>, fluid_updates: Vec<u32>) -> Self {
-        let mut chunk = Self {
+        Self {
             sections,
             fluid_updates,
-            heights: [min_y; 256],
             min_y,
-        };
-        let top = chunk.max_y() + 1;
-        for i in 0..256 {
-            let (x, z) = ((i & 15) as i32, (i >> 4) as i32);
-            chunk.heights[i] = chunk.top_below(x, z, top);
         }
-        chunk
     }
 
     /// The y of the chunk's lowest block.
@@ -86,23 +75,6 @@ impl Chunk {
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
         let i = y - self.min_y;
         self.sections[(i >> 4) as usize].blocks[(((i & 15) * 16 + z) * 16 + x) as usize] = state;
-        let height = self.heights[(z * 16 + x) as usize];
-        let height = if !is_air(state) {
-            height.max(y + 1)
-        } else if y + 1 == height {
-            self.top_below(x, z, y)
-        } else {
-            height
-        };
-        self.heights[(z * 16 + x) as usize] = height;
-    }
-
-    /// One above the highest block below `y` in a column that isn't air.
-    fn top_below(&self, x: i32, z: i32, y: i32) -> i32 {
-        (self.min_y..y)
-            .rev()
-            .find(|&y| !is_air(self.block(x, y, z)))
-            .map_or(self.min_y, |y| y + 1)
     }
 }
 
@@ -113,11 +85,6 @@ impl Chunk {
 fn steep(heights: &[i32; 256], x: i32, z: i32) -> bool {
     let height = |x: i32, z: i32| heights[(z.clamp(0, 15) * 16 + x.clamp(0, 15)) as usize];
     height(x, z + 1) - height(x, z - 1) >= 4 || height(x - 1, z) - height(x + 1, z) >= 4
-}
-
-/// Air, cave air or void air.
-fn is_air(state: State) -> bool {
-    slabmc_data::BlockState(state).data().is_air()
 }
 
 /// The router functions the climate comes from, in climate order.
@@ -135,15 +102,13 @@ struct Router {
     pillars: PillarBlocks,
 }
 
-    fn of(settings: &Value) -> Self {
+    fn of(settings: &Value, default_block: State) -> Self {
         let state = |name: &str| {
             slabmc_data::BlockId::from_name(name)
                 .unwrap_or_else(|| panic!("unknown block {name}"))
                 .default_state()
                 .id()
         };
-        // 26.4: The fallback block comes from the material rules.
-        let default_block = state(settings["default_block"].as_str().unwrap());
         Self {
             default_block,
             default_fluid: state(settings["default_fluid"].as_str().unwrap()),
@@ -535,7 +500,7 @@ impl Generator {
         if stage != Stage::Surface {
             return Chunk::new(sections, fluid_updates);
         }
-        self.surface(
+        let heights = self.surface(
             &mut sections,
             &mut biomes,
             &chunk_biomes,
@@ -545,6 +510,7 @@ impl Generator {
         );
         let mut chunk = Chunk::new(sections, fluid_updates);
         let mut carving = Carving {
+            heights,
             surface: Surface::new(
                 self,
                 &mut biomes,
@@ -619,7 +585,7 @@ impl Generator {
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
         memos: &Memos,
-    ) {
+    ) -> [i32; 256] {
         let mut world = Surface::new(
             self,
             biomes,
@@ -630,8 +596,7 @@ impl Generator {
         );
         let noises = &self.graph.noises;
         // The top of each column: one above its highest block that isn't air.
-        // Pillars and icebergs raise it as they go up, and later columns see
-        // that when they judge how steep they are.
+        // The material rules use the slope of the original noise columns.
         let mut heights = [MIN_Y; 256];
         for (i, height) in heights.iter_mut().enumerate() {
             let column = SectionColumn::new(sections, i & 15, i >> 4, 0);
@@ -645,10 +610,10 @@ impl Generator {
                 let index = lz * 16 + lx;
                 let mut column = SectionColumn::new(sections, lx, lz, self.blocks.default_block);
                 world.start_column(x, z);
-                let height = heights[index];
+                let mut height = heights[index];
                 let biome = world.biome(x, height, z);
                 if biome == self.eroded_badlands {
-                    heights[index] = self.pillars.badlands(
+                    height = self.pillars.badlands(
                         noises,
                         &self.blocks.pillars,
                         &mut column,
@@ -659,12 +624,11 @@ impl Generator {
                 }
                 let steep = steep(&heights, lx as i32, lz as i32);
                 let info = self.column_info(x, z, steep, &memos.point);
-                self.apply_rules(&mut world, &mut column, &info, heights[index]);
+                self.apply_rules(&mut world, &mut column, &info, height);
                 if self.frozen_oceans.contains(&biome) {
-                    let height = heights[index];
                     let melts =
                         Temperature::melts(self.temperature_of(biome, [x, self.sea_level, z]));
-                    heights[index] = self.pillars.iceberg(
+                    self.pillars.iceberg(
                         noises,
                         &self.blocks.pillars,
                         self.random,
@@ -678,6 +642,7 @@ impl Generator {
                 }
             }
         }
+        heights
     }
 
     /// What the material rules know of the column at `x`, `z`.
@@ -774,7 +739,11 @@ pub(crate) fn run_rules(
         let here = Here {
             y,
             stone_above,
-            stone_below: y - bottom + 1,
+            stone_below: if bottom == min_y {
+                i32::MAX
+            } else {
+                y - bottom + 1
+            },
             water,
         };
         if let Some(state) = material.apply(world, info, &here) {
@@ -824,6 +793,7 @@ impl ColumnBlocks for SectionColumn<'_> {
 /// What carvers need to know of a chunk's terrain, from
 /// [`Generator::generate_carved`].
 pub struct Carving<'a> {
+    heights: [i32; 256],
     surface: Surface<'a>,
     /// The point sampling path's memo, for the preliminary surface.
     point: &'a Memo,
@@ -849,21 +819,13 @@ impl Carving<'_> {
     }
 
     /// What the material rules put at `x`, `y`, `z` in the chunk as the top
-    /// block of the ground, under fluid or not. Slopes are judged by
-    /// `chunk`'s heights as they are now.
-    pub fn top_material(
-        &mut self,
-        chunk: &Chunk,
-        x: i32,
-        y: i32,
-        z: i32,
-        under_fluid: bool,
-    ) -> Option<State> {
+    /// block of the ground, under fluid or not. Slopes come from the noise terrain.
+    pub fn top_material(&mut self, x: i32, y: i32, z: i32, under_fluid: bool) -> Option<State> {
         let generator = self.surface.generator;
         if self.surface.column != [x, z] {
             self.surface.start_column(x, z);
         }
-        let steep = steep(&chunk.heights, x & 15, z & 15);
+        let steep = steep(&self.heights, x & 15, z & 15);
         let info = generator.column_info(x, z, steep, self.point);
         let here = Here {
             y,
@@ -1293,7 +1255,7 @@ mod tests {
                             continue;
                         }
                         "open" => carving.opened(n(1), n(2), n(3)).0,
-                        "top" => carving.top_material(chunk, n(1), n(2), n(3), w[4] == "true"),
+                        "top" => carving.top_material(n(1), n(2), n(3), w[4] == "true"),
                         _ => unreachable!("{line}"),
                     };
                     checked += 1;

@@ -389,6 +389,18 @@ pub trait World {
 }
 
 impl Rule {
+    /// The final unconditional block in the dimension's material rules.
+    pub fn fallback(&self) -> State {
+        match self {
+            Rule::Block(state) => *state,
+            Rule::Sequence(rules) => rules
+                .last()
+                .expect("material sequence has a fallback")
+                .fallback(),
+            _ => panic!("material rule has no fallback block"),
+        }
+    }
+
     /// Calls `f` with every density function the rule samples.
     pub fn for_each_function(&self, f: &mut impl FnMut(NodeId)) {
         match self {
