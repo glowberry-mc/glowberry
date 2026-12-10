@@ -136,6 +136,9 @@ jobs:
           - redstone
           - end
           - end-eye
+          - recipe
+          - skeleton
+          - piglin
     steps:
       - uses: actions/checkout@v4
 
@@ -158,7 +161,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [recipe, skeleton, piglin, fortress]
+        mode: [fortress]
     steps:
       - uses: actions/checkout@v4
 
