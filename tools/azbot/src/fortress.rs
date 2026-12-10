@@ -1,25 +1,47 @@
+use std::sync::{Arc, Mutex};
+
 use azalea::{
-    BlockPos,
+    BlockPos, Vec3,
+    core::entity_id::MinecraftEntityId,
     ecs::query::With,
     entity::{
         ActiveEffects,
         metadata::{
-            AbstractCubeMobSize, Blaze, MagmaCube, Skeleton, SmallFireball, WitherSkeleton,
+            AbstractCubeMobSize, Blaze, MagmaCube, OnFire, Skeleton, SmallFireball, WitherSkeleton,
         },
     },
     prelude::*,
+    protocol::packets::game::ClientboundGamePacket,
     registry::builtin::{BlockKind, MobEffect},
     world::WorldName,
 };
 
-pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
+pub(super) type FireballHits = Arc<Mutex<Option<MinecraftEntityId>>>;
+
+pub(super) async fn handle(bot: Client, event: Event, hits: FireballHits) -> eyre::Result<()> {
     match event {
         Event::Spawn => {
-            if let Err(error) = check(&bot).await {
+            if let Err(error) = check(&bot, &hits).await {
                 eprintln!("[{}] fortress test failed: {error:#}", bot.username());
                 std::process::exit(1);
             }
             std::process::exit(0);
+        }
+        Event::Packet(packet) => {
+            if let ClientboundGamePacket::DamageEvent(hit) = &*packet
+                && hit.entity_id == bot.minecraft_id()?
+                && hit.source_direct_id.0.is_some()
+                && let Some(shooter) = hit.source_cause_id.0
+            {
+                let world = bot.world()?;
+                let damage_type = world.read().registries.identifier_to_protocol_id(
+                    "minecraft:damage_type",
+                    "minecraft:fireball".into(),
+                );
+                if Some(hit.source_type_id) == damage_type {
+                    *hits.lock().unwrap() = Some(shooter);
+                }
+            }
         }
         Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
@@ -31,13 +53,15 @@ pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     Ok(())
 }
 
-async fn check(bot: &Client) -> eyre::Result<()> {
+async fn check(bot: &Client, hits: &FireballHits) -> eyre::Result<()> {
     bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("difficulty normal");
     bot.write_command_packet("give @s diamond_sword 1");
     // Newly joined players have brief damage protection.
     bot.wait_ticks(65).await;
-    blaze(bot).await?;
+    let start = bot.position()?;
+    blaze(bot, hits).await?;
+    leave_blaze_arena(bot, start + Vec3::new(32.0, 0.0, 0.0)).await?;
     wither_skeleton(bot).await?;
     magma_cube(bot).await?;
     spawner(bot).await?;
@@ -45,10 +69,12 @@ async fn check(bot: &Client) -> eyre::Result<()> {
 }
 
 /// A blaze charges, shoots small fireballs that hurt, and drops a rod or XP.
-async fn blaze(bot: &Client) -> eyre::Result<()> {
+async fn blaze(bot: &Client, hits: &FireballHits) -> eyre::Result<()> {
     let health = bot.health()?;
     let xp = bot.experience()?.total;
-    bot.write_command_packet("summon blaze ~ ~ ~10");
+    // At ten blocks the spread can send every shot past a stationary player.
+    // Start close enough to catch a shot, outside the blaze's melee range.
+    bot.write_command_packet("summon blaze ~ ~ ~3");
     let mut blaze = None;
     for _ in 0..60 {
         blaze = bot.nearest_entity_by::<(), With<Blaze>>(|_| true)?;
@@ -59,20 +85,21 @@ async fn blaze(bot: &Client) -> eyre::Result<()> {
     }
     let blaze = blaze.ok_or_else(|| eyre::eyre!("summoned blaze was never tracked"))?;
     let id = blaze.minecraft_id()?;
-    let (mut charged, mut fireball) = (false, false);
+    let (mut charged, mut fireball, mut hurt) = (false, false, false);
     for _ in 0..500 {
         charged |= blaze.component::<azalea::entity::metadata::Charged>()?.0;
         fireball |= bot
             .nearest_entity_by::<(), With<SmallFireball>>(|_| true)?
             .is_some();
-        if bot.health()? < health {
+        hurt |= *hits.lock().unwrap() == Some(id) && bot.health()? < health;
+        if charged && fireball && hurt {
             break;
         }
         bot.wait_ticks(1).await;
     }
     eyre::ensure!(charged, "blaze never charged");
     eyre::ensure!(fireball, "blaze never fired a small fireball");
-    eyre::ensure!(bot.health()? < health, "fireballs never hurt the player");
+    eyre::ensure!(hurt, "the blaze never landed a direct fireball hit");
     println!(
         "[{}] blaze charged, shot and hurt the player, health {health} -> {}",
         bot.username(),
@@ -130,6 +157,23 @@ async fn blaze(bot: &Client) -> eyre::Result<()> {
     eyre::bail!("killed the blaze but collected neither a rod nor experience")
 }
 
+/// Start the next fight on level ground, clear of stray shots and burning.
+async fn leave_blaze_arena(bot: &Client, ground: Vec3) -> eyre::Result<()> {
+    bot.write_command_packet(&format!(
+        "tp @s {:.5} {:.5} {:.5}",
+        ground.x, ground.y, ground.z
+    ));
+    for _ in 0..120 {
+        if bot.position()?.distance_to(ground) < 0.01 && !bot.component::<OnFire>()?.0 {
+            // A fall or burn just before the teleport can leave a damage cooldown.
+            bot.wait_ticks(20).await;
+            return Ok(());
+        }
+        bot.wait_ticks(1).await;
+    }
+    eyre::bail!("the player never reached the next fight without burning")
+}
+
 /// A wither skeleton hits for 8 on Normal (4 and its stone sword's 4), and
 /// every hit that lands adds the wither effect. Then it dies to the sword.
 async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
@@ -151,7 +195,7 @@ async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
     let mut withered = false;
     for _ in 0..200 {
         let now = bot.health()?;
-        // Anything small is the blaze's fire still burning.
+        // A tick of Wither can take a point of health on its own.
         if blow.is_none() && now + 2.0 < health {
             blow = Some(health - now);
         }
@@ -165,7 +209,7 @@ async fn wither_skeleton(bot: &Client) -> eyre::Result<()> {
         }
         bot.wait_ticks(1).await;
     }
-    // A point of regeneration or burning can land on the same tick.
+    // A point of regeneration can land on the same tick.
     eyre::ensure!(
         blow.is_some_and(|blow| (7.0..=9.0).contains(&blow)),
         "wither skeleton's first blow was {blow:?}, not 8"

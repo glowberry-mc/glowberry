@@ -189,6 +189,7 @@ pub struct State {
     end_eye: bool,
     piglin: bool,
     fortress: bool,
+    fortress_hits: fortress::FireballHits,
     ghast: bool,
     strider: bool,
     recipe: bool,
@@ -313,7 +314,7 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         return ghast::handle(bot, event).await;
     }
     if state.fortress {
-        return fortress::handle(bot, event).await;
+        return fortress::handle(bot, event, state.fortress_hits).await;
     }
     if state.plants {
         return plants::handle(bot, event).await;
