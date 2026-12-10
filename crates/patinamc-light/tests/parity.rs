@@ -368,9 +368,39 @@ fn separately_saved_chunks_match_vanilla_at_the_shared_face() {
 
     assert_eq!(apart.chunks.0[&(0, 0)].light.settled_faces(), 0b0010);
     assert_eq!(apart.chunks.0[&(0, 1)].light.settled_faces(), 0b0001);
+    assert!(apart.chunks.0[&(0, 0)].light.is_unsaved());
+    assert!(apart.chunks.0[&(0, 1)].light.is_unsaved());
     assert_eq!(apart.level(0, 5, 15).0, 14);
     assert_eq!(apart.level(15, 5, 16).0, 13);
     assert_eq!(apart.level(8, 5, 15).1, 14);
+
+    // Reloading already-consistent chunks without settled_faces marks the
+    // face settled in memory without flagging either chunk unsaved.
+    for chunk in apart.chunks.0.values_mut() {
+        let arrays = |channel| {
+            (0..apart.height.light_sections())
+                .map(|i| {
+                    chunk
+                        .light
+                        .saved_layer(channel, i)
+                })
+                .collect()
+        };
+        chunk.light = ChunkLight::from_saved(
+            apart.height,
+            true,
+            0,
+            arrays(Channel::Sky),
+            arrays(Channel::Block),
+        );
+    }
+    apart.engine.chunk_loaded(0, 0);
+    apart.engine.chunk_loaded(0, 1);
+    apart.run();
+    assert_eq!(apart.chunks.0[&(0, 0)].light.settled_faces(), 0b0010);
+    assert_eq!(apart.chunks.0[&(0, 1)].light.settled_faces(), 0b0001);
+    assert!(!apart.chunks.0[&(0, 0)].light.is_unsaved());
+    assert!(!apart.chunks.0[&(0, 1)].light.is_unsaved());
 
     let mut together = fixture();
     together.light_all();

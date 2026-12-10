@@ -659,9 +659,9 @@ pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
         &mut retained.extra,
     );
     chunk.retained = Some(Box::new(retained));
-    // Vanilla marks every full chunk it loads as unsaved, so each one is
-    // written back once it unloads or the world autosaves.
-    chunk.dirty = full;
+    // A chunk read from disk starts clean until blocks, light, ticks, block
+    // entities or completed structure rooms actually change it.
+    chunk.dirty = false;
     Ok(chunk)
 }
 
@@ -823,7 +823,7 @@ mod tests {
         assert_eq!(data.extra.list("PostProcessing").unwrap().len(), SECTIONS);
 
         let bytes = data.clone().to_bytes().unwrap();
-        let mut loaded = load(ChunkData::from_bytes(&bytes).unwrap(), Height::OVERWORLD).unwrap();
+        let loaded = load(ChunkData::from_bytes(&bytes).unwrap(), Height::OVERWORLD).unwrap();
         for (x, y, z) in [
             (0, MIN_Y, 0),
             (3, 10, 4),
@@ -832,11 +832,13 @@ mod tests {
         ] {
             assert_eq!(loaded.block(x, y, z), chunk.block(x, y, z));
         }
-        assert!(loaded.dirty, "full chunks are written back, as in vanilla");
+        assert!(
+            !loaded.is_unsaved(99),
+            "a chunk loaded from disk starts clean"
+        );
         assert_eq!(loaded.heightmaps, chunk.heightmaps);
         // Saving the loaded chunk gives the same NBT, apart from what PatinaMC
         // only fills in for new chunks.
-        loaded.dirty = false;
         let again = save(pos, &loaded, 99);
         assert!(again.into_nbt() == data.into_nbt());
     }

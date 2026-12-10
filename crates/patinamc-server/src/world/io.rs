@@ -905,7 +905,8 @@ fn read(
             }
         }
         // As if read back from disk once the write lands.
-        chunk.dirty = stage.is_none() && chunk.retained.as_ref().is_none_or(|r| r.is_full());
+        chunk.dirty = false;
+        chunk.light.take_unsaved();
         if let Some(stage) = stage {
             storage::mark_generating(&mut chunk, *stage);
         }

@@ -59,6 +59,8 @@ pub struct ChunkTicks {
     queues: [Vec<Tick>; 2],
     /// Relative delays until the chunk is installed on the game thread.
     live: bool,
+    /// Game time when the pending delays last matched disk.
+    saved_at: i64,
 }
 
 impl ChunkTicks {
@@ -123,6 +125,31 @@ impl ChunkTicks {
             }
         }
         self.live = true;
+        self.saved_at = now;
+    }
+
+    /// Whether any pending tick had a positive delay left when last saved and
+    /// has since counted down, so its delay on disk is stale. Ticks that were
+    /// already due (such as on a view border waiting for an unloaded
+    /// neighbour) stay due either way and don't dirty the chunk.
+    pub fn has_elapsed(&self, now: i64) -> bool {
+        self.live
+            && self.saved_at != now
+            && self
+                .queues
+                .iter()
+                .flatten()
+                .any(|tick| tick.due > self.saved_at)
+    }
+
+    /// Returns whether pending ticks counted down since the last save, and
+    /// records `now` as the clock their next save uses.
+    pub fn take_elapsed(&mut self, now: i64) -> bool {
+        let elapsed = self.has_elapsed(now);
+        if self.live {
+            self.saved_at = now;
+        }
+        elapsed
     }
 
     /// Mirrors writing to disk when IO serves a chunk from its write queue.
@@ -413,6 +440,7 @@ impl World {
         let ticks = chunk.ticks.get_or_insert_with(|| {
             Box::new(ChunkTicks {
                 live: true,
+                saved_at: self.time,
                 ..ChunkTicks::default()
             })
         });

@@ -477,6 +477,14 @@ A save still shows one tick. Every mutable access to a loaded chunk goes through
 
 The 1 to 2 MiB over the waiting version is the early copies it made the game wait for.
 
+
+| idle loaded world (1,356 chunks) | chunks written | save / stop time (median) | peak RSS during save (median) |
+| --- | ---: | ---: | ---: |
+| Autosave (`save-all`), before | 1,356 | 8,856 ms | 61.5 MiB (+1.7 MiB) |
+| Autosave (`save-all`), after | 0 | 0.0 ms | 60.9 MiB (+0.4 MiB) |
+| Stop (`SIGTERM`), before | 1,356 | 2,080 ms | 60.6 MiB (+1.0 MiB) |
+| Stop (`SIGTERM`), after | 0 | 485 ms | 60.8 MiB (+0.3 MiB) |
+
 `save-all flush` is the one save that waits on purpose. It copies every marked chunk at once, waiting for the IO thread whenever the copies pass 8 MiB, and holds the game thread until each dimension's IO thread has written everything it was sent: chunks, entities, players and the level's files. Every write is synced as it is made, so the answer means the save is on disk. Vanilla's flush holds its server thread the same way.
 
 Vanilla copies each chunk on the server thread as well. Its autosave, every 6,000 ticks, copies every changed chunk in that one tick, so those copies show one tick too, and it writes the players and `level.dat` before the chunks reach the disk. Between autosaves it also saves up to 20 changed chunks a tick, each at most once in ten seconds, so the chunks on its disk come from many different ticks. Neither server commits a save as a whole. Killed part-way through one, each file is whole and is either the old one or the new one, and the level's files can be newer than some of the chunks.

@@ -235,13 +235,28 @@ impl Chunk {
             + self.ticks.as_ref().map_or(0, |ticks| ticks.heap_bytes())
     }
 
+    /// Whether blocks, light, pending tick delays or running hopper cooldowns
+    /// changed since the last save.
     pub fn is_unsaved(&self, time: i64) -> bool {
-        self.dirty || self.light.is_unsaved() || self.hopper_cooldowns_changed(time)
+        self.dirty
+            || self.light.is_unsaved()
+            || self
+                .ticks
+                .as_deref()
+                .is_some_and(|ticks| ticks.has_elapsed(time))
+            || self.hopper_cooldowns_changed(time)
     }
 
+    /// Whether blocks, light, pending tick delays or running hopper cooldowns
+    /// changed since the last save, clearing them against `time`.
     pub fn needs_saving(&mut self, time: i64) -> bool {
         let light = self.light.take_unsaved();
-        let changed = std::mem::take(&mut self.dirty) | light | self.hopper_cooldowns_changed(time);
+        let ticks = self
+            .ticks
+            .as_deref_mut()
+            .is_some_and(|ticks| ticks.take_elapsed(time));
+        let changed =
+            std::mem::take(&mut self.dirty) | light | ticks | self.hopper_cooldowns_changed(time);
         if changed {
             // A deadline stays fixed as the clock advances. Only chunks whose
             // last write included a running cooldown need saving again for it.
@@ -356,8 +371,8 @@ impl Chunk {
         section.non_air = section.non_air + new_solid - old_solid;
         section.fluids = section.fluids + new_fluid - old_fluid;
         section.random_blocks = section.random_blocks
-        self.dirty = true;
         if old != state {
+            self.dirty = true;
             self.update_heightmaps(x, y, z, state);
         }
         old
@@ -454,8 +469,9 @@ impl Chunk {
     }
 
     pub fn block_entity_mut(&mut self, pos: LocalPos) -> Option<&mut BlockEntity> {
+        let entity = block_entity::find_mut(&mut self.block_entities, pos)?;
         self.dirty = true;
-        block_entity::find_mut(&mut self.block_entities, pos)
+        Some(entity)
     }
 
     /// A spawner's NBT, to read.

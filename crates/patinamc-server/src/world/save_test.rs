@@ -564,21 +564,376 @@ fn idle_hoppers_leave_their_chunks_for_the_saves_turn() {
 
 /// The light engine notes which sections to send for every chunk within
 /// two of an arrival, and none of that is saved. A chunk it only makes
-/// notes on waits for its turn. One that gains a neighbour has a face
-/// settled against it, which is saved, so that chunk is copied first.
+/// notes on, or whose shared face already matches, waits for its turn.
+/// Only an arrival whose light actually changes the neighbour copies it
+/// before its turn, and that copy keeps the neighbour's old light and
+/// unsettled face mask.
 #[test]
 fn an_arriving_chunk_only_copies_the_neighbours_it_changes() {
     let dir = temp_world("save-arrivals");
-    let mut world = World::open(&flat(&dir)).unwrap();
+    let config = flat(&dir);
+    let east = ChunkPos { x: 1, z: 0 };
+
+    // Build `east` on its own with a glowstone on the border so its light
+    // hasn't spread into `ORIGIN` yet.
+    let mut setup = World::open(&config).unwrap();
+    load_all(&mut setup, &[east]);
+    setup.set_block(BlockPos::new(16, -60, 3), block::GLOWSTONE);
+    setup.tick();
+    setup.shutdown();
+
+    let mut world = World::open(&config).unwrap();
     load_all(&mut world, &[ORIGIN]);
+    world.set_block(here(ORIGIN), block::STONE);
+    world.tick();
     world.begin_save();
 
+    // Two chunks away: only section status notes, no light change.
     load_all(&mut world, &[ChunkPos { x: 2, z: 0 }]);
     assert_eq!(world.chunks.early_copies(), 0);
 
+    // Adjacent with matching flat light: face settles in memory, no copy.
     load_all(&mut world, &[ChunkPos { x: -1, z: 0 }]);
+    assert_eq!(world.chunks.early_copies(), 0);
+
+    // Adjacent with glowstone on the border: spreads into ORIGIN, so ORIGIN
+    // is copied before its light changes.
+    load_all(&mut world, &[east]);
     assert_eq!(world.chunks.early_copies(), 1);
+    assert_eq!(
+        world.chunks[&ORIGIN]
+            .light
+            .level(patinamc_light::Channel::Block, 15, -60, 3),
+        14
+    );
     world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn region_file(dir: &Path, dim: Dimension) -> PathBuf {
+    dim.folder(dir).join("region/r.0.0.mca")
+}
+
+/// Loads saved chunks, ticks with nothing changing, runs both an autosave
+/// and a shutdown, and checks the region file wasn't touched. Covers normal
+/// PatinaMC saves, vanilla-like saves without `patinamc:settled_light_faces`,
+/// rebuilt missing heightmaps, no-op block edits, resting furnaces and
+/// pending-queue reloads.
+#[test]
+fn idle_loaded_world_does_not_rewrite_region_files() {
+    let dir = temp_world("save-idle-clean");
+    let config = flat(&dir);
+    let positions: Vec<_> = (0..3)
+        .flat_map(|z| (0..3).map(move |x| ChunkPos { x, z }))
+        .collect();
+
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &positions);
+    place_furnace(&mut world, here(ORIGIN));
+    world.tick();
+    world.shutdown();
+
+    // Strip PatinaMC's settled-faces tag and one heightmap from a chunk, as
+    // a vanilla or edited save would look on disk, and give a border chunk an
+    // already-due tick waiting on an unloaded neighbour.
+    let mut regions = RegionStorage::new(
+        Dimension::Overworld.folder(&dir).join("region"),
+        Compression::default(),
+        1,
+    );
+    let border = ChunkPos { x: 2, z: 2 };
+    for &pos in &positions {
+        let mut data =
+            ChunkData::from_bytes(&regions.read(pos.x, pos.z).unwrap().unwrap()).unwrap();
+        data.extra.remove("patinamc:settled_light_faces");
+        if pos == ORIGIN {
+            data.heightmaps.retain(|(name, _)| &**name != "OCEAN_FLOOR");
+        }
+        if pos == border {
+            let at = here(border);
+            data.extra.insert(
+                "fluid_ticks",
+                patinamc_nbt::Tag::list(vec![
+                    patinamc_nbt::Compound::new()
+                        .with("i", "minecraft:water")
+                        .with("x", at.x)
+                        .with("y", at.y)
+                        .with("z", at.z)
+                        .with("t", 0)
+                        .with("p", 0)
+                        .into(),
+                ]),
+            );
+        }
+        regions
+            .write(pos.x, pos.z, &data.to_bytes().unwrap())
+            .unwrap();
+    }
+    drop(regions);
+
+    let region = region_file(&dir, Dimension::Overworld);
+    let bytes_before = fs::read(&region).unwrap();
+    let mtime_before = fs::metadata(&region).unwrap().modified().unwrap();
+    // Ensure any rewrite would produce a visibly later timestamp even on
+    // coarse filesystems.
+    std::thread::sleep(Duration::from_millis(20));
+
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &positions);
+    // No-op edits and idle ticks must leave every chunk clean.
+    assert_eq!(
+        world.set_block(here(ORIGIN), block::FURNACE),
+        Some(block::FURNACE)
+    );
+    assert!(world.block_entity_mut(there(ORIGIN)).is_none());
+    assert!(world.remove_block_entity(there(ORIGIN)).is_none());
+    for _ in 0..40 {
+        world.tick();
+        assert!(world.due_ticks(Kind::Fluid).is_empty());
+        assert!(world.tick_furnaces().is_empty());
+    }
+    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
+    finish_save(&mut world);
+    world.io.flush().recv().unwrap();
+
+    assert_eq!(
+        fs::metadata(&region).unwrap().modified().unwrap(),
+        mtime_before
+    );
+    assert_eq!(fs::read(&region).unwrap(), bytes_before);
+
+    world.shutdown();
+    assert_eq!(
+        fs::metadata(&region).unwrap().modified().unwrap(),
+        mtime_before
+    );
+    assert_eq!(fs::read(&region).unwrap(), bytes_before);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Reloading a chunk straight from the IO thread's pending write queue gives
+/// a clean chunk, as if it had been read back from disk.
+#[test]
+fn chunk_reloaded_from_pending_write_queue_starts_clean() {
+    let dir = temp_world("save-pending-clean");
+    let mut world = World::open(&flat(&dir)).unwrap();
+    load_all(&mut world, &[ORIGIN]);
+
+    let resume = world.io.pause();
+    world.unload_unless(|_| false);
+    // Re-request while the IO thread is paused, so the load hits `pending`.
+    let _ = world.chunk(ORIGIN);
+    drop(resume);
+    load_all(&mut world, &[ORIGIN]);
+
+    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
+    world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Every real kind of change on a clean loaded chunk still gets saved:
+/// blocks, block entities (add, edit, burning furnace, remove), light
+/// changes on load (unlit chunk and repaired seam), and scheduled ticks
+/// (newly scheduled, elapsed delay, and drained).
+#[test]
+fn real_changes_on_clean_loaded_chunks_are_saved() {
+    let dir = temp_world("save-real-changes");
+    let config = flat(&dir);
+    let east = ChunkPos { x: 1, z: 0 };
+    let far = ChunkPos { x: 2, z: 0 };
+
+    // Initial world with ORIGIN, east (glowstone seam), and far (unlit).
+    let mut setup = World::open(&config).unwrap();
+    load_all(&mut setup, &[ORIGIN, far]);
+    place_furnace(&mut setup, here(ORIGIN));
+    setup.shutdown();
+
+    let mut setup_east = World::open(&config).unwrap();
+    load_all(&mut setup_east, &[east]);
+    setup_east.set_block(BlockPos::new(16, -60, 3), block::GLOWSTONE);
+    setup_east.tick();
+    setup_east.shutdown();
+
+    // Mark `far` unlit on disk and strip settled-faces from ORIGIN/east.
+    {
+        let mut regions = RegionStorage::new(
+            Dimension::Overworld.folder(&dir).join("region"),
+            Compression::default(),
+            1,
+        );
+        for pos in [ORIGIN, east] {
+            let mut data =
+                ChunkData::from_bytes(&regions.read(pos.x, pos.z).unwrap().unwrap()).unwrap();
+            data.extra.remove("patinamc:settled_light_faces");
+            regions
+                .write(pos.x, pos.z, &data.to_bytes().unwrap())
+                .unwrap();
+        }
+        let mut far_data =
+            ChunkData::from_bytes(&regions.read(far.x, far.z).unwrap().unwrap()).unwrap();
+        far_data.light_on = false;
+        for section in &mut far_data.sections {
+            section.sky_light = None;
+            section.block_light = None;
+        }
+        regions
+            .write(far.x, far.z, &far_data.to_bytes().unwrap())
+            .unwrap();
+    }
+
+    // 1. Light changes on load: `far` relights and `ORIGIN` receives glowstone
+    // light across the seam from `east`, while `east` itself stays clean.
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN, east, far]);
+    assert!(world.chunks[&ORIGIN].is_unsaved(world.game_time()));
+    assert!(!world.chunks[&east].is_unsaved(world.game_time()));
+    assert!(world.chunks[&far].is_unsaved(world.game_time()));
+    world.shutdown();
+
+    let saved_origin = stored_chunk(&dir, ORIGIN);
+    let saved_far = stored_chunk(&dir, far);
+    assert!(saved_far.light_on);
+    let loaded_origin =
+        super::storage::load(saved_origin, patinamc_light::Height::OVERWORLD).unwrap();
+    assert_eq!(
+        loaded_origin
+            .light
+            .level(patinamc_light::Channel::Block, 15, -60, 3),
+        14
+    );
+
+    // 2. Block change, block entity edit, burning furnace, and scheduled ticks.
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN, east, far]);
+    assert_eq!(world.chunks.begin_save(world.game_time()), 0);
+
+    // Block edit in `east`.
+    world.set_block(here(east), block::DIAMOND_BLOCK);
+    // Block entity mutation + furnace burn in `ORIGIN`.
+    let furnace = world
+        .block_entity_mut(here(ORIGIN))
+        .unwrap()
+        .as_furnace_mut()
+        .unwrap();
+    furnace.set_slot(
+        0,
+        ItemStack::new(ItemId::from_name("raw_iron").unwrap(), 1, None),
+    );
+    furnace.set_slot(
+        1,
+        ItemStack::new(ItemId::from_name("coal").unwrap(), 1, None),
+    );
+    assert_eq!(world.tick_furnaces().len(), 1);
+    // Scheduled block and fluid ticks in `far`.
+    world.schedule_tick(Kind::Block, here(far), block::STONE.block().0, 100, 0);
+    world.schedule_tick(
+        Kind::Fluid,
+        there(far),
+        block::WATER.data().fluid.kind().0,
+        80,
+        0,
+    );
+    world.shutdown();
+
+    // 3. Reopen: verify block, burning furnace, and ticks persisted; then
+    // advance time without firing the ticks and verify the shorter remaining
+    // delay is saved even without scheduling anything new.
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN, east, far]);
+    assert_eq!(world.block(here(east)), block::DIAMOND_BLOCK);
+    let burn_before = world
+        .block_entity(here(ORIGIN))
+        .unwrap()
+        .as_furnace()
+        .unwrap()
+        .properties()[0];
+    assert!(burn_before > 0);
+    // Advance the burning furnace one tick and check the chunk saves it.
+    world.tick_at(world.game_time() + 30);
+    world.tick_furnaces();
+    assert!(
+        world
+            .block_entity(here(ORIGIN))
+            .unwrap()
+            .as_furnace()
+            .unwrap()
+            .properties()[0]
+            < burn_before
+    );
+    assert!(world.chunks[&far].is_unsaved(world.game_time()));
+    world.shutdown();
+
+    let far_after_elapsed = stored_chunk(&dir, far);
+    let block_delay = far_after_elapsed.extra.list("block_ticks").unwrap()[0]
+        .as_compound()
+        .unwrap()
+        .int("t")
+        .unwrap();
+    let fluid_delay = far_after_elapsed.extra.list("fluid_ticks").unwrap()[0]
+        .as_compound()
+        .unwrap()
+        .int("t")
+        .unwrap();
+    assert_eq!(block_delay, 70);
+    assert_eq!(fluid_delay, 50);
+
+    // 4. Remove the block entity and drain the remaining ticks; both must save.
+    let mut world = World::open(&config).unwrap();
+    let ring: Vec<_> = (1..=3)
+        .flat_map(|x| (-1..=1).map(move |z| ChunkPos { x, z }))
+        .collect();
+    load_all(&mut world, &[ORIGIN]);
+    load_all(&mut world, &ring);
+    assert!(world.remove_block_entity(here(ORIGIN)).is_some());
+    world.tick_at(world.game_time() + 100);
+    assert_eq!(world.due_ticks(Kind::Block).len(), 1);
+    assert_eq!(world.due_ticks(Kind::Fluid).len(), 1);
+    world.shutdown();
+
+    let mut world = World::open(&config).unwrap();
+    load_all(&mut world, &[ORIGIN, far]);
+    assert!(world.block_entity(here(ORIGIN)).is_none());
+    let saved_far = stored_chunk(&dir, far);
+    assert!(saved_far.extra.list("block_ticks").unwrap().is_empty());
+    assert!(saved_far.extra.list("fluid_ticks").unwrap().is_empty());
+    world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// An unlit Nether chunk with no light sources still saves `isLightOn: true`
+/// once the light engine finishes lighting it.
+#[test]
+fn unlit_dark_nether_chunk_is_saved_once_lit() {
+    let dir = temp_world("save-dark-nether");
+    let mut overworld = World::open(&flat(&dir)).unwrap();
+    let mut nether = overworld.open_dimension(Dimension::Nether);
+    overworld.hand_over(&mut nether);
+    // Write a bare all-air, unlit Nether chunk straight to disk.
+    {
+        let mut regions = RegionStorage::new(
+            Dimension::Nether.folder(&dir).join("region"),
+            Compression::default(),
+            1,
+        );
+        let empty = super::chunk::Chunk::empty_in(Dimension::Nether.height());
+        let data = super::storage::save(ORIGIN, &empty, 0);
+        assert!(!data.light_on);
+        regions.write(0, 0, &data.to_bytes().unwrap()).unwrap();
+    }
+    load_all(&mut nether, &[ORIGIN]);
+    assert!(nether.chunks[&ORIGIN].light.is_lit());
+    assert!(nether.chunks[&ORIGIN].is_unsaved(nether.game_time()));
+    nether.hand_over(&mut overworld);
+    nether.shutdown();
+    overworld.shutdown();
+
+    let mut regions = RegionStorage::new(
+        Dimension::Nether.folder(&dir).join("region"),
+        Compression::default(),
+        1,
+    );
+    let saved = ChunkData::from_bytes(&regions.read(0, 0).unwrap().unwrap()).unwrap();
+    assert!(saved.light_on);
     let _ = fs::remove_dir_all(&dir);
 }
 

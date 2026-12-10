@@ -207,6 +207,9 @@ enum Removal {
     /// Changed sections reported for other chunks than the one written.
     reports: Vec<([i32; 2], Channel, u64)>,
     /// Chunks with changed sections waiting to be taken.
+    /// Faces checked during the current drain, recorded after spreading so a
+    /// chunk copied before its light changes keeps its old mask.
+    settled: Vec<([i32; 2], u8)>,
     changed: Vec<[i32; 2]>,
 }
 
@@ -221,6 +224,7 @@ enum Removal {
             fresh: Vec::new(),
             trims: Vec::new(),
             reports: Vec::new(),
+            settled: Vec::new(),
             changed: Vec::new(),
         }
     }
@@ -523,18 +527,14 @@ enum Removal {
                 if light.is_lit() && other.is_lit() {
                     self.seed_saved_face([x, z], direction, light, other);
                 }
-                // Only a face that isn't settled yet changes its chunk.
-                let unsettled = [
-                    light.settled_faces() & bit == 0,
-                    other.settled_faces() & opposite == 0,
-                ];
-                for (settle, [x, z], bit) in [
-                    (unsettled[0], [x, z], bit),
-                    (unsettled[1], [nx, nz], opposite),
-                ] {
-                    if settle && let Some(chunk) = world.chunk_mut(x, z) {
-                        chunk.light_mut().settle_face(bit);
-                    }
+                // Record unsettled faces after spreading: a face with matching
+                // light never changes its chunks, and one that does copies any
+                // marked chunk before its light or settled mask changes.
+                if light.settled_faces() & bit == 0 {
+                    self.settled.push(([x, z], bit));
+                }
+                if other.settled_faces() & opposite == 0 {
+                    self.settled.push(([nx, nz], opposite));
                 }
             }
         }
@@ -932,6 +932,12 @@ enum Removal {
             }
         }
         self.fresh.clear();
+
+        for ([x, z], bit) in self.settled.drain(..) {
+            if let Some(light) = world.light_scratch(x, z) {
+                light.settle_face(bit);
+            }
+        }
 
         for &[x, z] in &self.area {
             if let Some(light) = world.light_scratch(x, z) {

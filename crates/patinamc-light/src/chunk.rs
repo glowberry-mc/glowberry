@@ -105,7 +105,10 @@ impl ChunkLight {
     }
 
     pub(crate) fn set_lit(&mut self) {
-        self.lit = true;
+        if !self.lit {
+            self.lit = true;
+            self.unsaved = true;
+        }
     }
 
     /// Settled horizontal faces in north, south, west, east bit order, lowest first.
@@ -113,11 +116,10 @@ impl ChunkLight {
         self.settled_faces
     }
 
+    /// Records a face whose seam has been checked. This is only a cache for
+    /// future loads and does not mark an otherwise unchanged chunk unsaved.
     pub(crate) fn settle_face(&mut self, bit: u8) {
-        if self.settled_faces & bit == 0 {
-            self.settled_faces |= bit;
-            self.unsaved = true;
-        }
+        self.settled_faces |= bit;
     }
 
     /// Whether light changed since it was last saved.

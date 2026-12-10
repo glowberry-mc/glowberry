@@ -1158,8 +1158,16 @@ impl World {
         if !(self.height.min_y..self.height.max_y()).contains(&pos.y) {
             return None;
         }
-        let chunk = self.chunks.get_mut(&ChunkPos::of_block(pos))?;
-        let old = chunk.set_block((pos.x & 15) as usize, pos.y, (pos.z & 15) as usize, state);
+        let at = ChunkPos::of_block(pos);
+        let (x, z) = ((pos.x & 15) as usize, (pos.z & 15) as usize);
+        // Writing the same state changes nothing: avoid dirtying the chunk or
+        // forcing an early copy during a save.
+        let current = self.chunks.get(&at)?.block(x, pos.y, z);
+        if current == state {
+            return Some(current);
+        }
+        let chunk = self.chunks.get_mut(&at)?;
+        let old = chunk.set_block(x, pos.y, z, state);
         #[cfg(test)]
         if old != state
             && let Some(trace) = &mut self.trace
@@ -1217,9 +1225,9 @@ impl World {
         pos: BlockPos,
     ) -> Option<&mut crate::block_entity::BlockEntity> {
         let local = crate::block_entity::LocalPos::from_block(pos)?;
-        self.chunks
-            .get_mut(&ChunkPos::of_block(pos))?
-            .block_entity_mut(local)
+        let at = ChunkPos::of_block(pos);
+        self.chunks.get(&at)?.block_entity(local)?;
+        self.chunks.get_mut(&at)?.block_entity_mut(local)
     }
 
     /// Fills a container from its loot table, if it still has one to roll.
@@ -1309,9 +1317,9 @@ impl World {
         pos: BlockPos,
     ) -> Option<crate::block_entity::BlockEntityData> {
         let local = crate::block_entity::LocalPos::from_block(pos)?;
-        self.chunks
-            .get_mut(&ChunkPos::of_block(pos))?
-            .remove_block_entity(local)
+        let at = ChunkPos::of_block(pos);
+        self.chunks.get(&at)?.block_entity(local)?;
+        self.chunks.get_mut(&at)?.remove_block_entity(local)
     }
 
     /// The loaded monster spawners, dropping any that were broken or whose

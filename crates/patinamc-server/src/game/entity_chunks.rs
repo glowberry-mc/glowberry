@@ -1263,4 +1263,50 @@ pub(super) mod tests {
         assert_eq!(eastern.entities, [dormant]);
         assert_eq!(eastern.extra, extra);
     }
+
+    #[test]
+    fn entity_changes_save_without_rewriting_clean_block_regions() {
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("patinamc-entity-clean-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        game.shutdown();
+
+        let region = crate::world::Dimension::Overworld
+            .folder(&dir.0)
+            .join("region/r.0.0.mca");
+        let bytes_before = fs::read(&region).unwrap();
+        let mtime_before = fs::metadata(&region).unwrap().modified().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        game.spawn_item(
+            [4.5, -59.0, 4.5],
+            [0.0, 0.0, 0.0],
+            ItemStack::new(ItemId::from_name("minecraft:emerald").unwrap(), 2, None),
+            NEVER_PICK_UP,
+            None,
+        );
+        for _ in 0..10 {
+            game.world.tick();
+            game.tick_dimension();
+        }
+        game.save_and_flush();
+        game.shutdown();
+
+        assert_eq!(
+            fs::metadata(&region).unwrap().modified().unwrap(),
+            mtime_before
+        );
+        assert_eq!(fs::read(&region).unwrap(), bytes_before);
+
+        let mut reopened = open_game(&dir.0);
+        load(&mut reopened, ORIGIN);
+        assert_eq!(reopened.entities.len(), 1);
+        let slot = reopened.entities.slots().next().unwrap();
+        assert_eq!(reopened.entities.item(slot).stack.count(), 2);
+        reopened.shutdown();
+    }
 }
