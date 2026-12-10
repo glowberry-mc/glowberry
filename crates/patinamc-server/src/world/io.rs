@@ -11,10 +11,15 @@
 //! Player files go through here too, so a player who leaves and rejoins at
 //! once reads back the save their leaving queued. They are small enough to
 //! read and write as soon as they are asked for.
+//!
+//! The level's own files (`level.dat`, the game rules, the clocks and the
+//! weather) are only ever written by the overworld's IO thread, in the order
+//! the game thread sent them: a command, an autosave and the shutdown can't
+//! overtake one another, and no two writers share a temporary file.
 
 use std::{
     collections::{HashMap, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
@@ -23,7 +28,10 @@ use std::{
     time::Duration,
 };
 
-use patinamc_anvil::{ChunkData, Compression, LevelData, PlayerData, RegionStorage};
+use patinamc_anvil::{
+    ChunkData, Compression, GameRules, LevelData, PlayerData, RegionStorage, WeatherData,
+    WorldClocks,
+};
 use patinamc_light::Height;
 use tracing::{debug, error, info};
 
@@ -51,7 +59,7 @@ pub enum Request {
         time: i64,
     },
     SaveEntities(ChunkPos, Box<EntityWrite>),
-    Level(Box<LevelData>),
+    File(LevelFile),
     /// Reads a player's file for the connection `conn`.
     LoadPlayer {
         conn: u64,
@@ -70,6 +78,34 @@ pub enum Request {
         inbox: Receiver<Loaded>,
         time: i64,
     },
+    /// Holds the IO thread up until the second channel hears something or
+    /// closes, so a test can look at what is waiting for it.
+    #[cfg(test)]
+    Pause(Sender<()>, Receiver<()>),
+}
+
+/// One of the level's files, as it should stand on disk.
+pub enum LevelFile {
+    Level(Box<LevelData>),
+    GameRules(Box<GameRules>),
+    Clocks(Box<WorldClocks>),
+    Weather(WeatherData),
+}
+
+impl LevelFile {
+    /// Each file is synced to disk under a temporary name and renamed into
+    /// place, which takes tens of milliseconds: never on the game thread.
+    fn write(&self, world: &Path) {
+        let (name, written) = match self {
+            Self::Level(level) => ("level.dat", level.write(world)),
+            Self::GameRules(rules) => ("game_rules.dat", rules.write(world)),
+            Self::Clocks(clocks) => ("world_clocks.dat", clocks.write(world)),
+            Self::Weather(weather) => ("weather.dat", weather.write(world)),
+        };
+        if let Err(e) = written {
+            error!("saving {name}: {e}");
+        }
+    }
 }
 
 pub enum Loaded {
@@ -154,6 +190,20 @@ impl Io {
     /// A second handle on the request queue, for the level's files.
     pub fn requests(&self) -> Sender<Request> {
         self.requests.clone()
+    }
+
+    /// Holds the IO thread up, once it has handled every request sent so
+    /// far, until the returned sender is used or dropped. Chunks it has
+    /// queued to write stay queued.
+    #[cfg(test)]
+    pub fn pause(&self) -> Sender<()> {
+        let (paused, is_paused) = channel();
+        let (resume, resumed) = channel();
+        self.requests
+            .send(Request::Pause(paused, resumed))
+            .expect("the IO thread is running");
+        is_paused.recv().expect("the IO thread is running");
+        resume
     }
 
     pub fn send(&self, request: Request) {
@@ -304,11 +354,7 @@ impl Worker {
             }
             Request::Save { pos, chunk, time } => self.queue_write(pos, chunk, time, None),
             Request::SaveEntities(pos, write) => self.entities.save(pos, *write),
-            Request::Level(level) => {
-                if let Err(e) = level.write(&self.world) {
-                    error!("saving level.dat: {e}");
-                }
-            }
+            Request::File(file) => file.write(&self.world),
             Request::LoadPlayer { conn, uuid } => {
                 let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
                 let _ = self.loaded.send(Loaded::Player(PlayerRead { conn, data }));
@@ -323,6 +369,11 @@ impl Worker {
                 self.find_cave_spider(spots, claim, reply)
             }
             Request::Shutdown { .. } => unreachable!("handled by run"),
+            #[cfg(test)]
+            Request::Pause(paused, resume) => {
+                let _ = paused.send(());
+                let _ = resume.recv();
+            }
         }
     }
 

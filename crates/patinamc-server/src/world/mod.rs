@@ -34,6 +34,8 @@ mod pipeline;
 mod population;
 mod portals;
 pub mod pregen;
+#[cfg(test)]
+mod save_test;
 pub(crate) mod scheduled;
 pub(crate) mod sky;
 mod spawn;
@@ -60,7 +62,7 @@ use entity_storage::{EntityRead, EntityWrite};
 use flat::FlatGenerator;
 use generation::{Nether, Overworld, Terrain};
 pub use io::PlayerRead;
-use io::{Io, Request};
+use io::{Io, LevelFile, Request};
 use patinamc_anvil::{
     Difficulty, GameRules, LevelData, PlayerData, RuleDef, RuleValue, WeatherData, WorldClocks,
     WorldGenSettings, level::Spawn,
@@ -504,9 +506,9 @@ impl World {
         if !self.state_mut().game_rules.set(rule, value) {
             return false;
         }
-        if let Err(e) = self.state().game_rules.write(&self.dir) {
-            tracing::warn!("could not write game_rules.dat: {e}");
-        }
+        self.save_file(LevelFile::GameRules(Box::new(
+            self.state().game_rules.clone(),
+        )));
         true
     }
 
@@ -537,9 +539,7 @@ impl World {
         weather.thunder_time = rain_time;
         weather.raining = raining;
         weather.thundering = thundering;
-        if let Err(e) = self.state().weather.write(&self.dir) {
-            tracing::warn!("could not write weather.dat: {e}");
-        }
+        self.save_file(LevelFile::Weather(self.state().weather.clone()));
         TimeWeatherStep {
             sync_time: false,
             raining_changed: (was_raining != raining).then_some(raining),
@@ -875,11 +875,19 @@ impl World {
         self.send_file_request(Request::LoadPlayer { conn, uuid });
     }
 
-    /// `level.dat` and player files go through the overworld's IO thread.
+    /// The level's files and player files go through the overworld's IO
+    /// thread.
     fn send_file_request(&self, request: Request) {
         if self.state().files.send(request).is_err() {
             error!("the overworld's IO thread has stopped; a request was lost");
         }
+    }
+
+    /// Queues one of the level's files to be written as it stands now. The
+    /// IO thread writes them in the order they are queued, so a later
+    /// change is never written over by an earlier one.
+    fn save_file(&self, file: LevelFile) {
+        self.send_file_request(Request::File(file));
     }
 
     /// Player files read since the last call.
@@ -1282,8 +1290,7 @@ impl World {
         }
         self.portals.save(&self.dir, self.dimension);
         if self.state.is_some() {
-            self.save_level();
-            self.save_world_data();
+            self.save_level_files();
         }
         info!(
             dimension = self.dimension.id(),
@@ -1292,17 +1299,13 @@ impl World {
         );
     }
 
-    fn save_world_data(&self) {
+    /// Saves `level.dat` and the files beside it as they stand now.
+    pub fn save_level_files(&mut self) {
+        self.save_level();
         let state = self.state();
-        if let Err(e) = state.game_rules.write(&self.dir) {
-            tracing::warn!("could not write game_rules.dat: {e}");
-        }
-        if let Err(e) = state.clocks.write(&self.dir) {
-            tracing::warn!("could not write world_clocks.dat: {e}");
-        }
-        if let Err(e) = state.weather.write(&self.dir) {
-            tracing::warn!("could not write weather.dat: {e}");
-        }
+        self.save_file(LevelFile::GameRules(Box::new(state.game_rules.clone())));
+        self.save_file(LevelFile::Clocks(Box::new(state.clocks.clone())));
+        self.save_file(LevelFile::Weather(state.weather.clone()));
     }
 
     fn save_level(&mut self) {
@@ -1310,7 +1313,7 @@ impl World {
         let state = self.state_mut();
         state.level.mark_saved(time, BRAND);
         let level = Box::new(state.level.clone());
-        self.send_file_request(Request::Level(level));
+        self.save_file(LevelFile::Level(level));
     }
 
     /// Whether nothing here is loaded or on its way, so the dimension can
@@ -1335,9 +1338,10 @@ impl World {
         }
         self.portals.save(&self.dir, self.dimension);
         // The dimension holding the level's state stops last, and saves it.
+        // The files join the queue behind any an autosave or a command
+        // left there, and the IO thread writes them all before it stops.
         if self.state.is_some() {
-            self.save_level();
-            self.save_world_data();
+            self.save_level_files();
         }
         info!(
             dimension = self.dimension.id(),
@@ -1670,7 +1674,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn temp_world(name: &str) -> PathBuf {
+    pub(super) fn temp_world(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("patinamc-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
