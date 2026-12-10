@@ -13,7 +13,7 @@ PatinaMC has a small WASM plugin ABI. Compiled mods and the wider plugin API are
 4. **Mods are Rust crates in `mods/`, compiled into the server.** An admin drops a mod in and starts the server. `patinamc` sees that the set of mods has changed, builds a server with them linked in, caches it under a hash of the set and runs it. Calls are native, static data is in rodata, and there is no dynamic library ABI and no WASM for mods. The machine that builds needs a Rust toolchain and Java; a prebuilt bundle covers machines with neither.
 5. **Mods compile against `patinamc-mod-api`, a versioned crate, never against the server.** The server's internals can change in any release without breaking a mod.
 6. **Mod data goes through the same build-time pipeline as vanilla's.** The build merges each mod's data into the generated data, with mod blocks and states numbered after vanilla's, and the build script bakes one set of tables into rodata. Vanilla ids never move, lookups stay a static index, and mods cost no heap for static data.
-7. **Data packs load without a build.** A pack in `mods/` or in the world's `datapacks/` is an overlay on the baked tables, built at startup only when there is a pack beyond the built-in ones. No packs, no heap.
+7. **Data packs load without a build.** A pack in `mods/` or in the world's `datapacks/` is an overlay on the baked tables, built at startup and on `/reload` only when there is a pack beyond the built-in ones. No packs, no heap. What a pack holds that PatinaMC can't apply is reported, never ignored silently.
 8. **Compiled mods are trusted native code and the design does not pretend otherwise.** No sandbox. What it offers is pinning: checksums for every mod and dependency, sources recorded in a lockfile, and nothing updating by itself.
 9. **Three client tiers, one wire view per server.**
    - A, data only: vanilla clients, nothing to map.
@@ -348,19 +348,53 @@ Mods depend on `patinamc-mod-api` and nothing else of ours. It holds `Mod`, `Reg
 
 ### Data packs
 
-Vanilla loads its data pack and the world's `datapacks/` at startup. PatinaMC bakes vanilla's (and compiled mods') pack at build time and should keep doing so: the 30 MB of JSON becomes rodata that is resident only where touched.
+Vanilla loads its data pack and the world's `datapacks/` at startup. PatinaMC bakes vanilla's (and compiled mods') pack at build time and keeps doing so: the 30 MB of JSON becomes rodata that is resident only where touched.
 
-Packs in `mods/` and in the world's `datapacks/` are an overlay. Those in `mods/` apply to every world and load first, so a world's own packs win, and adding or removing one never triggers a build.
+Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, are an overlay on the baked tables. It is built at startup and on `/reload`, and only when there is a pack. With none there is no heap, no thread and no extra branch.
 
-- Built at startup only if there is a pack beyond the built-in ones. Otherwise every registry points straight at rodata, as now.
-- Per data-driven registry: `base: &'static [T]`, plus `overrides` (sorted by id) and `extra: Vec<T>` on the heap. New entries get ids after the baked ones. JSON is parsed into the same compact form the build script emits, then dropped, then `malloc_trim`, as startup already does.
-- Tags are re-flattened for any registry a pack touches, because packs append to and replace vanilla's tags. Code holding `&'static [u32]` tag slices has to read through a tag view instead.
-- A pack cannot add blocks, items or entity types; vanilla's cannot either.
-- `/reload` rebuilds the overlay for what vanilla reloads (tags, recipes, loot, advancements, functions) and swaps it at a tick boundary. Synced registries and worldgen need a restart, as in vanilla.
+**Order.** Bottom to top: baked vanilla and compiled mods; packs in `mods/` by file name, which apply to every world, are always on and never appear in `level.dat` (ids `mods/<name>`); then the world's packs (ids `file/<name>`, as vanilla) in the order of `Data.DataPacks.Enabled`, then newly found ones in id order. `Disabled` is honoured and both lists are written back. `vanilla` must be the first enabled pack; a world that moves or drops it is refused.
 
-RAM: a pack costs roughly its compact size, a few hundred bytes per recipe or loot table. The risk is the transient parse, so parse one file at a time.
+**`pack.mcmeta`** follows 26.3. The data format is the generated `DATA_PACK_VERSION` (121.0). A pack gives `min_format` and `max_format`; `pack_format` and `supported_formats` are only for ranges that reach format 81. A pack outside the range still loads and is labelled incompatible, as on a vanilla dedicated server. Overlay directories apply when their range holds the current format, later entries over earlier ones. `filter.block` hides files of the packs below: a file is hidden when any pattern matches its namespace and any pattern matches its path. A pack that asks for a feature flag other than `minecraft:vanilla` is not enabled.
 
-Until this exists, a world with packs enabled should log that they are ignored. Silently ignoring them is a parity gap.
+**What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types; vanilla's cannot either. PatinaMC never ignores pack content silently:
+
+| Content | Action |
+| --- | --- |
+| `worldgen/**`, `dimension/**`, `dimension_type/**`, a `minecraft:` structure template | Startup error. Vanilla terrain generated into such a world leaves permanent seams |
+| A world whose `enabled_features` is more than `minecraft:vanilla` | Startup error |
+| A file that replaces or edits a vanilla resource PatinaMC can't apply yet, or a `filter` | Warning per file |
+| New resources of a kind PatinaMC doesn't load yet (functions, advancements, predicates) | One line per pack with counts per kind |
+| Pre-1.21 directory names such as `recipes/` or `tags/blocks/` | One line per pack: vanilla doesn't read them either |
+
+The policy is one function, `packs::policy`, so the warning for overrides can become a hard stop in one place. The build bakes a sorted table of hashes of vanilla's resource paths, so "replaces a vanilla resource" is exact and costs no memory until a pack is scanned.
+
+**Storage.** Baked ids never move.
+
+- One immutable generation holds every table a pack can change. A single atomic pointer leads to it and starts out pointing at rodata. A pack swaps in a leaked generation that still points at rodata for everything it left alone, so every table stays `&'static` and no reader changes shape. Leaked entries are deduplicated by their resolved content: a reload that changes nothing leaks nothing.
+- Tags are read through `TagKey`, a registry and an index, with a generated const per vanilla tag. `ids()` gives the members in vanilla's order, which is what the client receives and what worldgen indexes into; `contains()` searches a sorted copy. No reader caches a slice, so a reload reaches all of them. The build also bakes each tag's unflattened definition, read only when a pack touches that registry: a pack that adds to `#minecraft:logs` changes every tag that refers to it.
+- Tag files stack bottom to top, `replace` clears what lower packs gave, references expand in place and the first occurrence wins. A missing optional reference is skipped. A tag with a missing required reference is dropped and logged, and is absent from the wire; a tag a pack empties is present and empty.
+- Recipes and loot tables: the baked slice, a list of baked entries a pack hid, and the pack's own entries, compiled by the same code the build script uses. Recipe displays a pack adds take ids after the baked ones; an override whose displays change retires its baked ids.
+- Synced registries: pack entries append after the baked ones and overrides keep their id. Each registry's entries go through its own network projection, since a malformed entry would disconnect every client. A filter that hides a baked entry stops startup.
+
+**Wire.** The known pack offer stays `minecraft:core`. The client numbers a registry's entries in the order they arrive, so appended entries get the ids PatinaMC uses and stock ids are unchanged. An entry goes without contents only when it is baked, not overridden, and the client echoed the offer exactly. A vanilla server would sort pack entries in among its own; the client doesn't depend on that, and matching it would end copy encoding of chunks.
+
+**`/reload`** rediscovers packs and rebuilds tags, recipes and loot on a worker thread. The game thread waits for running worldgen jobs, swaps the generation at a tick boundary, resends tags, recipes and each player's recipe book, and writes the pack lists to `level.dat`. A failed reload changes nothing. A player who configured against the old generation is sent the new tags on joining. Synced registry entries and worldgen wait for a restart, as in vanilla.
+
+**Worldgen packs** are deferred. Terrain and features already parse vanilla's JSON when a generator is built, so an override is a merge before parsing, but the parsers trust their input, types vanilla doesn't use aren't written, biome placement is baked from the generator's report, and structures are static tables with hand-written pieces. Functions need a command VM and advancements an advancement system. Each is its own design.
+
+RAM: a pack costs roughly its compact size, a few hundred bytes per recipe or loot table and two bytes per tag member in each order. The risk is the transient parse, so files are parsed one at a time and the heap is trimmed afterwards.
+
+Built so far: nothing. The stages:
+
+| # | Stage | Proven by |
+| --- | --- | --- |
+| 1 | Find packs, read `pack.mcmeta`, select from and write back to `level.dat`, report what is ignored, `/datapack list` | Fixture packs built in the tests |
+| 2 | Tag keys and vanilla's member order | `tools/datapack-probe` tag dump from vanilla |
+| 3 | Tags from packs at startup | Probe fixtures, `/fill` with a pack tag, a wire test |
+| 4 | `/reload`, `/datapack enable` and `disable` | Azbot |
+| 5 | Recipes | Probe grid fixtures, `--recipe-dump` with a pack |
+| 6 | Loot tables | Probe loot rolls |
+| 7 | Synced registry entries, chat types first | Vanilla's full-contents capture |
 
 ### Clients
 
@@ -457,10 +491,10 @@ Sizes are rough lines of Rust, tests included.
 | 6 | The `mods/` folder: recognition, manifest checks, the build key, workspace generation, `patinamc build`, the startup check and exec, the no-toolchain error, one example mod. Publish the crates | Drop-in mods for admins with a toolchain | 900 |
 | 7 | `mod add` and `mod update`, `mods.lock`, `patinamc bundle` | Pinned installs from crates.io and git; modpacks; admins without a toolchain | 500 |
 | 8 | `wire()` views, palette remap, item mapping both ways, resource pack push | Tier B: custom content on vanilla clients | 1,200 |
-| 9 | Data pack overlay for tags and synced registries, per-entry known packs, `/reload`, packs from `mods/` | Data packs | 1,000 |
+| 9 | Data packs, in the stages listed under [Data packs](#data-packs): the report, tag keys, tags, `/reload`, recipes, loot, synced registry entries | Data packs | 4,500 |
 | 10 | Custom payload packets, Fabric registry sync, payload channels for ports | Tier C | 600 |
 
-ABI v1 implements the plugin portions of steps 2 to 4. The current binary already owns the command graph and the chat fire site, so the mod API, native event handlers and the server library can wait for a mod to use them. Steps 5 to 7 deliver the mods folder; 8 to 10 widen what a mod can show clients, and 9 can come any time after 1. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `patinamc-features` and `patinamc-terrain` still match by name. Every type that enters `patinamc-mod-api` is a promise, so add to it as ports need things, not ahead of them.
+ABI v1 implements the plugin portions of steps 2 to 4. The current binary already owns the command graph and the chat fire site, so the mod API, native event handlers and the server library can wait for a mod to use them. Steps 5 to 7 deliver the mods folder; 8 and 10 widen what a mod can show clients. Step 9 depends on none of the others. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `patinamc-features` and `patinamc-terrain` still match by name. Every type that enters `patinamc-mod-api` is a promise, so add to it as ports need things, not ahead of them.
 
 ## 7. What blocks this today
 
