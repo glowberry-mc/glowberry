@@ -128,11 +128,14 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
     #[cfg(feature = "plugins")]
     game.load_plugins();
     let mut next_tick = Instant::now();
+    // Time spent on packets and other events since the last tick, which
+    // counts towards the next one as it would in vanilla.
+    let mut handling = Duration::ZERO;
     loop {
         let now = Instant::now();
         if now >= next_tick {
             game.tick();
-            game.record_tick(now.elapsed());
+            game.record_tick(now.elapsed() + std::mem::take(&mut handling));
             next_tick += TICK;
             // After a stall, carry on from now rather than racing to catch up.
             if next_tick < now {
@@ -141,7 +144,11 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
             continue;
         }
         match events.recv_timeout(next_tick - now) {
-            Ok(event) => game.handle(event),
+            Ok(event) => {
+                let began = Instant::now();
+                game.handle(event);
+                handling += began.elapsed();
+            }
             Err(RecvTimeoutError::Timeout) => {}
             // The network side has stopped: save and stop too.
             Err(RecvTimeoutError::Disconnected) => {
@@ -171,6 +178,8 @@ struct Game {
     ticks: u64,
     /// The player list footer, when `PATINAMC_TAB_STATS` is on.
     tab_stats: Option<stats::TabStats>,
+    /// The last minute of tick times, for the status line.
+    tick_times: stats::TickTimes,
     started: Instant,
     spawn: [f64; 3],
     overworld_clock_id: i32,
@@ -510,6 +519,7 @@ impl Game {
             next_entity_id: 1,
             ticks: 0,
             tab_stats: None,
+            tick_times: stats::TickTimes::new(),
             started: Instant::now(),
             spawn,
             overworld_clock_id,
@@ -1995,8 +2005,9 @@ impl Game {
         }
     }
 
-    /// Feeds the player list footer, if it's on.
+    /// Feeds the status line, and the player list footer if it's on.
     fn record_tick(&mut self, took: Duration) {
+        self.tick_times.record(took);
         if !self.shared.config.tab_stats {
             return;
         }
@@ -2039,11 +2050,16 @@ impl Game {
         self.close_idle_dimensions();
         if self.ticks.is_multiple_of(20 * 60) {
             let (chunks, entities) = self.totals();
+            // The minute before this tick.
+            let times = self.tick_times.summary();
             info!(
                 players = self.online(),
                 chunks,
                 entities,
                 rss_mib = crate::rss_bytes().map(|b| b / (1024 * 1024)),
+                mspt_mean = times.mean,
+                mspt_p95 = times.p95,
+                mspt_max = times.worst,
                 "status"
             );
         }

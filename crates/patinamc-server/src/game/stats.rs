@@ -1,6 +1,7 @@
-//! The player list footer `PATINAMC_TAB_STATS` turns on: tick time, chunk
-//! generation and memory, refreshed once a second. Worldgen runs off the game
-//! thread, so a slow generator shows up as chunks waiting rather than as TPS.
+//! Tick times for the status line, and the player list footer
+//! `PATINAMC_TAB_STATS` turns on: tick time, chunk generation and memory,
+//! refreshed once a second. Worldgen runs off the game thread, so a slow
+//! generator shows up as chunks waiting rather than as TPS.
 
 use std::time::{Duration, Instant};
 
@@ -55,5 +56,76 @@ impl TabStats {
             ..Self::new(world)
         };
         Some(Text::plain(footer).color("gray"))
+    }
+}
+
+/// How many ticks the status line looks back over: a minute of them.
+const WINDOW: usize = 20 * 60;
+
+/// The game thread's work in each of the last [`WINDOW`] ticks, packets
+/// handled since the tick before included. One 4.8 KiB ring, written once a
+/// tick and only sorted when the status line is printed.
+pub(super) struct TickTimes {
+    micros: Box<[u32; WINDOW]>,
+    recorded: usize,
+}
+
+/// Milliseconds per tick over the window, to the microsecond.
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct TickSummary {
+    pub mean: f64,
+    pub p95: f64,
+    pub worst: f64,
+}
+
+impl TickTimes {
+    pub(super) fn new() -> Self {
+        Self {
+            micros: Box::new([0; WINDOW]),
+            recorded: 0,
+        }
+    }
+
+    pub(super) fn record(&mut self, took: Duration) {
+        self.micros[self.recorded % WINDOW] = took.as_micros().try_into().unwrap_or(u32::MAX);
+        self.recorded += 1;
+    }
+
+    pub(super) fn summary(&self) -> TickSummary {
+        let mut sorted = self.micros[..self.recorded.min(WINDOW)].to_vec();
+        sorted.sort_unstable();
+        let Some(&worst) = sorted.last() else {
+            return TickSummary::default();
+        };
+        let total: u64 = sorted.iter().map(|&micros| u64::from(micros)).sum();
+        let p95 = sorted[(sorted.len() * 95).div_ceil(100) - 1];
+        let ms = |micros: f64| micros.round() / 1000.0;
+        TickSummary {
+            mean: ms(total as f64 / sorted.len() as f64),
+            p95: ms(f64::from(p95)),
+            worst: ms(f64::from(worst)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_covers_only_the_last_window() {
+        let mut times = TickTimes::new();
+        assert_eq!(times.summary(), TickSummary::default());
+        // An old slow tick falls out once a full window of newer ones is in.
+        times.record(Duration::from_millis(900));
+        for tick in 1..=WINDOW as u64 {
+            times.record(Duration::from_micros(tick * 10));
+        }
+        let expected = TickSummary {
+            mean: 6.005,
+            p95: 11.4,
+            worst: 12.0,
+        };
+        assert_eq!(times.summary(), expected);
     }
 }
