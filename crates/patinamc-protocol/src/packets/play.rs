@@ -399,9 +399,11 @@ impl Clientbound for Brand<'_> {
 #[derive(Clone, Copy, Debug)]
 #[repr(u8)]
 pub enum GameEventKind {
+    NoRespawnBlockAvailable = 0,
     StartRaining = 1,
     StopRaining = 2,
     ChangeGameMode = 3,
+    WinGame = 4,
     ArrowHitSound = 6,
     RainLevelChange = 7,
     ThunderLevelChange = 8,
@@ -539,6 +541,11 @@ pub struct PlayerPosition {
     pub yaw: f32,
     pub pitch: f32,
     pub relative_flags: i32,
+}
+
+impl PlayerPosition {
+    /// All three velocity components relative to the client's current motion.
+    pub const KEEP_VELOCITY: i32 = 0b111 << 5;
 }
 
 impl Clientbound for PlayerPosition {
@@ -1048,6 +1055,7 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
+pub const EYE_OF_ENDER_ITEM: u8 = 8;
 
 /// Original block position of a falling block.
 pub const FALLING_BLOCK_ORIGIN: u8 = 8;

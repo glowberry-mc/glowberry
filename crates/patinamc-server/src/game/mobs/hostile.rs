@@ -423,7 +423,9 @@ fn within_height(mob: &Mob, player: &Player) -> bool {
 }
 
 pub(super) fn attackable(player: &Player) -> bool {
-    matches!(player.game_mode, GameMode::Survival | GameMode::Adventure) && !player.vitals.is_dead()
+    matches!(player.game_mode, GameMode::Survival | GameMode::Adventure)
+        && !player.vitals.is_dead()
+        && !player.credits_pending
 }
 
 pub(super) fn melee_reach(mob: Aabb, player: Aabb, reach: f64) -> bool {
@@ -497,4 +499,20 @@ mod tests {
             assert_eq!(mob_damage(3.0, difficulty), expected);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn players_watching_end_credits_cannot_be_targeted() {
+    use crate::game::entity_chunks::tests::{TestWorld, join_probe, open_game};
+
+    let dir =
+        TestWorld(std::env::temp_dir().join(format!("patinamc-hostile-{}", uuid::Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    join_probe(&mut game, [0.5, 64.0, 0.5]);
+    let player = &mut game.players[0];
+    assert!(attackable(player));
+    player.credits_pending = true;
+    assert!(!attackable(player));
+    game.shutdown();
 }

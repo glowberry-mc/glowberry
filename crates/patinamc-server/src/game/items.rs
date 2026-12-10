@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::Game;
 use crate::{
     entity::{
-        ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
+        ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
         item::{DroppedItem, SyncState, THROWN_DELAY},
         mob::Mob,
     },
@@ -175,6 +175,9 @@ impl Game {
                                 .into_iter()
                                 .collect()
                         }
+                        EYES => super::eyes::pairing(entities.eye(slot))
+                            .into_iter()
+                            .collect(),
                         _ => super::mobs::pairing(entities.mob(slot)),
                     });
                     for packet in packets {
@@ -193,6 +196,7 @@ impl Game {
                 FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
                 TNT => self.sync_tnt(slot, has_viewers),
                 FIREBALLS | LARGE_FIREBALLS => self.sync_fireball(slot, has_viewers),
+                EYES => self.sync_eye(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
             }
         }
@@ -272,6 +276,7 @@ fn visible(entities: &Entities, slot: Slot, player: &super::Player) -> bool {
         FIREBALLS | LARGE_FIREBALLS => {
             super::fireballs::visible(entities.fireball(slot), player, range)
         }
+        EYES => super::eyes::visible(entities.eye(slot), player, range),
         _ => entities.mob(slot).visible_from(player.position, range),
     }
 }

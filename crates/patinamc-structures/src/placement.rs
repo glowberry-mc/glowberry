@@ -367,6 +367,15 @@ impl Structures {
         })
     }
 
+    /// Block coordinates of the closest stronghold in this dimension.
+    pub fn nearest_stronghold(&self, terrain: &impl Terrain, from: [i32; 2]) -> Option<[i32; 2]> {
+        self.rings
+            .iter()
+            .find(|(set, _)| SETS[usize::from(*set)].id == "minecraft:strongholds")?
+            .1
+            .nearest(from, |pos, last| terrain.biome_with_previous(pos, last))
+    }
+
     /// Every structure that starts in `chunk`, in the registry's order.
     pub fn starts_in(&self, terrain: &impl Terrain, chunk: (i32, i32)) -> Vec<Arc<Start>> {
         let mut starts: Vec<Arc<Start>> = self

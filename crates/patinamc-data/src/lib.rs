@@ -201,6 +201,16 @@ impl TagKey {
 pub mod enchantments;
 pub mod food;
 
+/// Dimension settings used by the server, baked from the same data sent to clients.
+pub struct DimensionType {
+    pub min_y: i32,
+    pub height: i32,
+    pub has_skylight: bool,
+    pub coordinate_scale: f64,
+    pub logical_height: i32,
+    pub has_fixed_time: bool,
+}
+
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 
 #[cfg(test)]

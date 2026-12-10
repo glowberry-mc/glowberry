@@ -69,6 +69,7 @@ mod effects;
 mod enchantment_effects;
 mod entity_chunks;
 mod explosion;
+mod eyes;
 mod falling_blocks;
 mod fireballs;
 mod food;
@@ -85,12 +86,15 @@ mod random_ticks;
 mod ray;
 mod recipes;
 mod redstone;
+mod respawn;
 mod spawners;
 mod spawning;
 mod stats;
 mod survival;
 mod tnt;
 mod villagers;
+
+const WORLD_BORDER: f64 = 29_999_984.0;
 
 pub type ConnId = u64;
 
@@ -172,7 +176,7 @@ struct Game {
     parked: Vec<dimensions::Parked>,
     /// Dimensions closed for being empty, until their last writes land.
     closing: Vec<(Dimension, std::thread::JoinHandle<()>)>,
-    /// Players waiting for the far side of a nether portal.
+    /// Players waiting for the far side of a portal.
     travels: Vec<portals::Travel>,
     /// Connections waiting for their player file from the IO thread.
     joining: Vec<Joining>,
@@ -185,6 +189,7 @@ struct Game {
     started: Instant,
     spawn: [f64; 3],
     overworld_clock_id: i32,
+    end_clock_id: i32,
     player_entity_type: i32,
     chat_type: i32,
     commands: commands::Commands,
@@ -245,6 +250,8 @@ struct Player {
     portal_time: u32,
     /// Ticks until a portal takes the player again.
     portal_cooldown: u32,
+    seen_credits: bool,
+    credits_pending: bool,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
     inventory: Inventory,
@@ -492,9 +499,9 @@ impl Game {
         let spawning = spawning::Cycle::new(world.mob_registry().natural_categories());
         let [x, y, z] = world.spawn().pos;
         let spawn = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
-        let overworld_clock_id = SyncedRegistry::get("minecraft:world_clock")
-            .and_then(|r| r.id_of("minecraft:overworld"))
-            .expect("vanilla has the overworld clock") as i32;
+        let clocks =
+            SyncedRegistry::get("minecraft:world_clock").expect("vanilla has world clocks");
+        let clock_id = |name| clocks.id_of(name).expect("vanilla world clock") as i32;
         let player_entity_type = StaticRegistry::get("minecraft:entity_type")
             .and_then(|r| r.id_of("minecraft:player"))
             .expect("vanilla has players") as i32;
@@ -524,7 +531,8 @@ impl Game {
             tick_times: stats::TickTimes::new(),
             started: Instant::now(),
             spawn,
-            overworld_clock_id,
+            overworld_clock_id: clock_id("minecraft:overworld"),
+            end_clock_id: clock_id("minecraft:the_end"),
             player_entity_type,
             chat_type,
             commands: commands::Commands::load(),
@@ -729,6 +737,8 @@ impl Game {
             last_teleport_id: 1,
             portal_time: 0,
             portal_cooldown: 0,
+            seen_credits: data.as_ref().is_some_and(PlayerData::seen_credits),
+            credits_pending: false,
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
             inventory,
@@ -1372,13 +1382,16 @@ impl Game {
         self.all_players().for_each(|p| p.send_bytes(body.clone()));
     }
 
-    fn time_packet(&self) -> [(i32, i64, f32, f32); 1] {
+    fn time_packet(&self) -> [(i32, i64, f32, f32); 2] {
         let rate = if self.world.game_rules().advance_time() {
             1.0
         } else {
             0.0
         };
-        [(self.overworld_clock_id, self.world.day_time(), 0.0, rate)]
+        [
+            (self.overworld_clock_id, self.world.day_time(), 0.0, rate),
+            (self.end_clock_id, self.world.end_time(), 0.0, rate),
+        ]
     }
 
     fn send_time(&self, player: &Player) {
@@ -1436,6 +1449,16 @@ impl Game {
 
     fn handle_packet(&mut self, index: usize, packet: play::Serverbound) {
         let player = &mut self.players[index];
+        if player.credits_pending {
+            match packet {
+                play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => {
+                    self.finish_end_credits(index);
+                    return;
+                }
+                play::Serverbound::KeepAlive(_) | play::Serverbound::ChunkBatchReceived { .. } => {}
+                _ => return,
+            }
+        }
         match packet {
             play::Serverbound::AcceptTeleportation(id) => {
                 if player.awaiting_teleport == Some(id) {
@@ -1781,6 +1804,7 @@ impl Game {
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = false;
         let mut shulker = None;
+        let mut consumed = false;
         let mut pass = false;
         let flint = item.item().name() == "minecraft:flint_and_steel";
         let mut ignited = false;
@@ -1808,6 +1832,7 @@ impl Game {
             {
                 shulker = Some(item.clone());
             }
+            consumed = result == UseResult::Consumed;
             pass = result == UseResult::Ignored;
             ignited = result == UseResult::Ignited;
             if powder_bucket && placed {
@@ -1853,6 +1878,11 @@ impl Game {
             } else if self.players[index].game_mode != GameMode::Creative {
                 self.players[index].inventory.consume(off_hand, 1);
             }
+        }
+        if consumed {
+            self.players[index]
+                .inventory
+                .consume(packet.hand == Hand::Off, 1);
         }
         if placed {
             let off_hand = packet.hand == Hand::Off;
@@ -2098,6 +2128,9 @@ impl Game {
         self.run_block_events();
         self.tick_entities();
         for i in 0..self.players.len() {
+            if self.players[i].credits_pending {
+                continue;
+            }
             self.tick_digging(i);
             self.tick_player_suffocation(i);
             self.tick_player_effects(i);

@@ -25,6 +25,8 @@
 //! With `--redstone` it checks a lever circuit, a repeater clock, a sticky
 //! piston and TNT set off by a button.
 //! With `--nether` it lights a portal, goes to the Nether and comes back.
+//! With `--end` it fills an End portal, travels and tests the credits and exit.
+//! Use `run-end.sh` to start a local PatinaMC server with the End enabled.
 //! With `--piglin` it barters in the Nether and checks zombified piglin anger.
 //! With `--stay` it never leaves by itself, for measuring a server with a
 //! player in place: `--cmd` can put it there first.
@@ -54,6 +56,7 @@ mod buckets;
 mod cauldrons;
 mod creeper;
 mod enchant;
+mod end;
 mod enderman;
 mod fortress;
 mod ghast;
@@ -119,6 +122,11 @@ async fn main() -> AppExit {
             "--skeleton" => state.skeleton = true,
             "--enchant" => state.enchant = true,
             "--nether" => state.nether = true,
+            "--end" => state.end = true,
+            "--end-eye" => {
+                state.end = true;
+                state.end_eye = true;
+            }
             "--piglin" => state.piglin = true,
             "--fortress" => state.fortress = true,
             "--ghast" => state.ghast = true,
@@ -177,6 +185,8 @@ pub struct State {
     enchant: bool,
     enchant_wire: enchant::Wire,
     nether: bool,
+    end: bool,
+    end_eye: bool,
     piglin: bool,
     fortress: bool,
     ghast: bool,
@@ -289,6 +299,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.piglin {
         return piglin::handle(bot, event).await;
+    }
+    if state.end {
+        return end::handle(bot, event, state.end_eye).await;
     }
     if state.nether {
         return nether::handle(bot, event).await;

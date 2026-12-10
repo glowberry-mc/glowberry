@@ -35,7 +35,7 @@ use std::{
     time::Duration,
 };
 
-use patinamc_data::{BlockId, BlockState, FluidId, block, property::Direction};
+use patinamc_data::{BlockId, BlockState, FluidId, SyncedRegistry, block, property::Direction};
 use patinamc_features::{
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
@@ -441,6 +441,14 @@ impl Overworld {
         self
     }
 
+    pub fn nearest_stronghold(&self, from: BlockPos) -> Option<BlockPos> {
+        let [x, z] = self
+            .structures
+            .as_ref()?
+            .nearest_stronghold(&Estimated(&self.generator), [from.x, from.z])?;
+        Some(BlockPos::new(x, 0, z))
+    }
+
     /// Gives a chunk with new terrain the structures that begin in it,
     /// unless it was saved with structures of its own already.
     pub fn begin_structures(&self, pos: ChunkPos, chunk: &mut Chunk) {
@@ -639,6 +647,49 @@ impl Staged for Nether {
     }
 }
 
+/// Temporary void generator until the End's terrain and features land.
+pub struct End {
+    biome: u16,
+}
+
+impl End {
+    pub fn new() -> Self {
+        let biome = SyncedRegistry::get("minecraft:worldgen/biome")
+            .and_then(|biomes| biomes.id_of("minecraft:the_end"))
+            .expect("vanilla has the End biome") as u16;
+        Self { biome }
+    }
+}
+
+impl Staged for End {
+    fn terrain(&self, _: &mut Scratch, _: ChunkPos) -> Chunk {
+        let mut chunk = Chunk::empty_in(Dimension::End.height());
+        for section in &mut chunk.sections {
+            section.biomes = Biomes::Uniform(self.biome);
+        }
+        chunk.prime_heightmaps([true; 4]);
+        chunk.dirty = true;
+        chunk
+    }
+
+    fn begin_structures(&self, _: ChunkPos, _: &mut Chunk) {}
+
+    fn decorate(
+        &self,
+        _: ChunkPos,
+        _: &mut [Option<Box<Chunk>>; 9],
+        _: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Decoration {
+        Decoration {
+            written: [false; 9],
+            room_starts: Vec::new(),
+            cave_spawners: Vec::new(),
+        }
+    }
+
+    fn set_peaceful(&self, _: bool) {}
+}
+
 /// A dimension's block heights as features count them.
 fn bounds(height: Height) -> Heights {
     Heights {
@@ -690,6 +741,7 @@ pub enum Terrain {
     Flat(FlatGenerator),
     Normal(Arc<Overworld>),
     Nether(Arc<Nether>),
+    End(Arc<End>),
 }
 
 impl Terrain {
@@ -700,6 +752,7 @@ impl Terrain {
             Self::Flat(_) => None,
             Self::Normal(overworld) => Some(overworld.clone()),
             Self::Nether(nether) => Some(nether.clone()),
+            Self::End(end) => Some(end.clone()),
         }
     }
 }

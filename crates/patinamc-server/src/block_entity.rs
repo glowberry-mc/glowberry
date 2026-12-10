@@ -414,6 +414,7 @@ pub enum BlockEntityData {
     /// A comparator's output level, which vanilla keeps beside the block.
     Comparator(u8),
     Moving(MovingBlock),
+    EndPortal,
     /// Any block entity type PatinaMC doesn't model yet, preserved losslessly.
     Unmodelled(Box<Compound>),
 }
@@ -605,6 +606,7 @@ impl BlockEntityData {
                 moving.write_nbt(&mut nbt);
                 nbt
             }
+            Self::EndPortal => base("minecraft:end_portal"),
             Self::Unmodelled(nbt) => (**nbt).clone(),
         }
     }
@@ -637,6 +639,9 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
                 .map(|id| id as i32),
             BlockEntityData::Moving(_) => StaticRegistry::get("minecraft:block_entity_type")
                 .and_then(|r| r.id_of(MOVING_ID))
+                .map(|id| id as i32),
+            BlockEntityData::EndPortal => StaticRegistry::get("minecraft:block_entity_type")
+                .and_then(|r| r.id_of("minecraft:end_portal"))
                 .map(|id| id as i32),
             BlockEntityData::Unmodelled(nbt) => nbt.str("id").and_then(|id| {
                 StaticRegistry::get("minecraft:block_entity_type")

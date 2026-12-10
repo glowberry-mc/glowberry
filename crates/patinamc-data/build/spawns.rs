@@ -186,6 +186,7 @@ fn light(out: &mut String, root: &Path) {
     for (name, constant) in [
         ("overworld", "OVERWORLD_MONSTER_LIGHT"),
         ("the_nether", "NETHER_MONSTER_LIGHT"),
+        ("the_end", "END_MONSTER_LIGHT"),
     ] {
         let path = root.join(format!("dimension_type/{name}.json"));
         println!("cargo:rerun-if-changed={}", path.display());

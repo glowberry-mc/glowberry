@@ -1,4 +1,4 @@
-//! Players going through nether portals.
+//! Players going through Nether and End portals.
 //!
 //! A player who has stood in a portal long enough becomes a [`Travel`].
 //! Vanilla loads the far side there and then, holding up its tick;
@@ -7,39 +7,46 @@
 //! the Nether has to open first. Then the portal on the far side is found
 //! or built and the player changes dimension.
 
-use patinamc_anvil::{RuleValue, gamerules::find_rule};
-use patinamc_data::property::Axis;
+use patinamc_anvil::{RuleValue, gamerules::find_rule, player::RespawnPoint};
+use patinamc_data::{block, property::Axis};
 use patinamc_protocol::packets::{
     block::{BlockPos, LevelEvent},
     play::GameMode,
 };
 
-use super::{ConnId, Game};
+mod end;
+
+use super::{ConnId, Game, WORLD_BORDER};
 use crate::{
     block::{BlockWorld, portal},
-    world::{Dimension, chunk::ChunkPos},
+    world::{Dimension, World, chunk::ChunkPos},
 };
+use end::touches_end_portal;
 
 /// Ticks before someone who came through a portal, or tried to, can go
 /// through one again. Standing in a portal keeps restarting it.
 const COOLDOWN: u32 = 10;
 
-/// Vanilla's world border sits this far out, and no portal goes beyond it.
-const BORDER: f64 = 29_999_984.0;
-
 /// A player waiting for the far side of a portal.
 pub(super) struct Travel {
     conn: ConnId,
+    from: Dimension,
     to: Dimension,
-    /// Where their position lands in the other dimension. The portal
-    /// nearest to it is their way out.
-    exit: BlockPos,
-    /// The axis of the portal they went into, which a new one copies.
-    axis: Axis,
-    /// Where they stood in it: see [`portal::Gate::standing`].
-    standing: [f64; 3],
+    arrival: Arrival,
     /// The corners of the chunks to keep loaded on the far side.
     held: [ChunkPos; 2],
+}
+
+enum Arrival {
+    NetherPortal {
+        exit: BlockPos,
+        axis: Axis,
+        standing: [f64; 3],
+    },
+    EndPlatform,
+    Respawn {
+        point: Option<RespawnPoint>,
+    },
 }
 
 impl Travel {
@@ -50,6 +57,22 @@ impl Travel {
             && (low.x..=high.x).contains(&pos.x)
             && (low.z..=high.z).contains(&pos.z)
     }
+}
+
+fn load_exit(world: &mut World, held: &mut [ChunkPos; 2], centre: BlockPos, reach: i32) -> bool {
+    let corner = |reach: i32| ChunkPos {
+        x: (centre.x + reach) >> 4,
+        z: (centre.z + reach) >> 4,
+    };
+    *held = [corner(-reach), corner(reach)];
+    let [low, high] = *held;
+    let mut loaded = true;
+    for x in low.x..=high.x {
+        for z in low.z..=high.z {
+            loaded &= world.chunk(ChunkPos { x, z }).is_some();
+        }
+    }
+    loaded
 }
 
 impl Game {
@@ -63,6 +86,9 @@ impl Game {
     pub(super) fn tick_portal(&mut self, index: usize) {
         let world = &self.world;
         let player = &mut self.players[index];
+        if player.vitals.is_dead() || player.awaiting_teleport.is_some() {
+            return;
+        }
         player.portal_cooldown = player.portal_cooldown.saturating_sub(1);
         let body = player.hitbox();
         let low = body.min.map(|n| n.floor() as i32);
@@ -74,7 +100,11 @@ impl Game {
                     .flat_map(|(x, y)| (low[2]..=high[2]).map(move |z| BlockPos::new(x, y, z)))
                     .find(|&pos| {
                         let state = world.block(pos);
-                        portal::is_portal(state) && portal::Gate::touches(state, pos, &body)
+                        if state == block::END_PORTAL {
+                            touches_end_portal(pos, &body)
+                        } else {
+                            portal::is_portal(state) && portal::Gate::touches(state, pos, &body)
+                        }
                     })
             })
             .flatten();
@@ -82,8 +112,21 @@ impl Game {
             player.portal_time = player.portal_time.saturating_sub(4);
             return;
         };
+        let is_end_portal = world.block(entry) == block::END_PORTAL;
+        // An unseen credits screen opens as soon as the player touches the exit.
+        if is_end_portal && world.dimension() == Dimension::End && !player.seen_credits {
+            self.enter_end_portal(index);
+            return;
+        }
         if player.portal_cooldown > 0 {
             player.portal_cooldown = COOLDOWN;
+            return;
+        }
+        if self.travels.iter().any(|travel| travel.conn == player.conn) {
+            return;
+        }
+        if is_end_portal {
+            self.enter_end_portal(index);
             return;
         }
         let waited = player.portal_time;
@@ -99,11 +142,11 @@ impl Game {
         let RuleValue::Int(delay) = delay else {
             unreachable!("integer gamerule");
         };
-        if i64::from(waited) < i64::from(delay) || self.travels.iter().any(|t| t.conn == conn) {
+        if i64::from(waited) < i64::from(delay) {
             return;
         }
         let to = match self.dimension() {
-            Dimension::Overworld => Dimension::Nether,
+            Dimension::Overworld | Dimension::End => Dimension::Nether,
             Dimension::Nether => Dimension::Overworld,
         };
         let allowed = self.rule("minecraft:allow_entering_nether_using_portals");
@@ -113,11 +156,12 @@ impl Game {
         let Some(gate) = portal::Gate::around(|pos| self.world.block(pos), entry) else {
             return;
         };
+        let from = self.dimension();
         let player = &mut self.players[index];
         player.portal_cooldown = COOLDOWN;
         let [x, y, z] = player.position;
         let scale = self.world.dimension().coordinate_scale() / to.coordinate_scale();
-        let scaled = |n: f64| (n * scale).clamp(-BORDER, BORDER - 1.0).floor() as i32;
+        let scaled = |n: f64| (n * scale).clamp(-WORLD_BORDER, WORLD_BORDER - 1.0).floor() as i32;
         let exit = BlockPos::new(scaled(x), y.floor() as i32, scaled(z));
         let here = ChunkPos::of_block(exit);
         // Anything alive comes out in the middle of the portal's depth,
@@ -126,10 +170,13 @@ impl Game {
         let standing = [across, up, 0.0];
         self.travels.push(Travel {
             conn,
+            from,
             to,
-            exit,
-            axis: gate.axis,
-            standing,
+            arrival: Arrival::NetherPortal {
+                exit,
+                axis: gate.axis,
+                standing,
+            },
             held: [here, here],
         });
     }
@@ -150,10 +197,18 @@ impl Game {
         let Some(index) = self.locate(travel.conn) else {
             return true;
         };
-        if self.dimension() == travel.to {
-            // A command took them there first.
+        if self.dimension() != travel.from || self.players[index].vitals.is_dead() {
+            // The player may have teleported or died while the chunks loaded.
             return true;
         }
+        let Arrival::NetherPortal {
+            exit,
+            axis,
+            standing,
+        } = travel.arrival
+        else {
+            return self.arrive_from_end_portal(index, travel);
+        };
         let player = &self.players[index];
         let body_height = {
             let body = player.hitbox();
@@ -162,30 +217,19 @@ impl Game {
         let (yaw, pitch) = (player.yaw, player.pitch);
 
         self.enter(travel.to);
-        let radius = match travel.to {
-            Dimension::Nether => 16,
-            Dimension::Overworld => 128,
+        let radius = if travel.to == Dimension::Nether {
+            16
+        } else {
+            128
         };
         // The list covers chunks that aren't loaded; one coming in may
         // change the answer, so ask again once everything is here.
-        let found = self.world.nearest_portal(travel.exit, radius);
+        let found = self.world.nearest_portal(exit, radius);
         let (centre, reach) = match found {
             Some(pos) => (pos, portal::MAX_SIDE),
-            None => (travel.exit, portal::BUILD_REACH),
+            None => (exit, portal::BUILD_REACH),
         };
-        let corner = |reach: i32| ChunkPos {
-            x: (centre.x + reach) >> 4,
-            z: (centre.z + reach) >> 4,
-        };
-        travel.held = [corner(-reach), corner(reach)];
-        let [low, high] = travel.held;
-        let mut loaded = true;
-        for x in low.x..=high.x {
-            for z in low.z..=high.z {
-                loaded &= self.world.chunk(ChunkPos { x, z }).is_some();
-            }
-        }
-        if !loaded {
+        if !load_exit(&mut self.world, &mut travel.held, centre, reach) {
             return false;
         }
 
@@ -207,15 +251,15 @@ impl Game {
                 let site = portal::site(
                     |pos| world.block(pos),
                     &self.rules,
-                    travel.exit,
-                    travel.axis,
+                    exit,
+                    axis,
                     (bottom, top),
                     surface,
                 );
                 site.map(|site| {
                     let mut level =
                         BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                    let gate = portal::raise(&mut level, site, travel.axis);
+                    let gate = portal::raise(&mut level, site, axis);
                     let effects = level.effects;
                     self.apply_effects(effects);
                     gate
@@ -227,13 +271,13 @@ impl Game {
             return found.is_none();
         };
 
-        let position = gate.position(travel.standing, body_height);
-        let turn = if gate.axis == travel.axis { 0.0 } else { 90.0 };
+        let position = gate.position(standing, body_height);
+        let turn = if gate.axis == axis { 0.0 } else { 90.0 };
         let Some(index) = self.locate(travel.conn) else {
             return true;
         };
         self.players[index].portal_cooldown = COOLDOWN;
-        let index = self.change_dimension(index, travel.to, position, [yaw + turn, pitch]);
+        let index = self.change_dimension(index, travel.to, position, [yaw + turn, pitch], false);
         let player = &mut self.players[index];
         player.portal_time = 0;
         player.send(&LevelEvent {

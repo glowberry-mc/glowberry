@@ -30,7 +30,7 @@ use uuid::Uuid;
 use super::{Game, Player, items::position_sync, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
+        ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
         falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target, vanilla::strider},
@@ -91,6 +91,7 @@ impl Game {
             StoredEntity::FallingBlock(entity) => entity.uuid,
             StoredEntity::Tnt(entity) => entity.uuid,
             StoredEntity::Fireball(entity) => entity.uuid,
+            StoredEntity::Eye(entity) => entity.uuid,
             StoredEntity::Raw(_) => return Err(SummonError::InvalidData),
         };
         if self.players.iter().any(|p| p.uuid.as_u128() == uuid)
@@ -158,6 +159,11 @@ impl Game {
                 self.entities.add_fireball(entity);
                 default_name(name)
             }
+            StoredEntity::Eye(mut entity) => {
+                entity.id = id;
+                self.entities.add_eye(entity);
+                default_name("entity.minecraft.eye_of_ender")
+            }
             StoredEntity::Raw(_) => unreachable!("raw entity rejected above"),
         })
     }
@@ -167,11 +173,15 @@ impl Game {
             player.update_attack_item(self.ticks);
         }
         let rain = self.world.rain_level();
-        let shade = super::spawning::sky_darken(
-            self.world.day_time(),
-            rain,
-            self.world.thunder_level() * rain,
-        );
+        let shade = if self.dimension().has_fixed_time() {
+            self.world.sky_darken()
+        } else {
+            super::spawning::sky_darken(
+                self.world.day_time(),
+                rain,
+                self.world.thunder_level() * rain,
+            )
+        };
         // Drops appended during this pass get their first tick next time.
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
@@ -186,6 +196,7 @@ impl Game {
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
                 FIREBALLS | LARGE_FIREBALLS => self.tick_fireball(slot),
+                EYES => self.tick_eye(slot),
                 _ => self.tick_mob(slot, shade),
             }
         }

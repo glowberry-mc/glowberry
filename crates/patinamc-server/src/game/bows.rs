@@ -103,6 +103,10 @@ impl Game {
         let player = &self.players[index];
         let slot = hand_slot(player, packet.hand);
         let bow = player.inventory.slot(slot);
+        if bow.item().name() == "minecraft:ender_eye" {
+            self.use_ender_eye(index, packet, slot);
+            return;
+        }
         if bow.item().name() != "minecraft:bow" {
             if self.start_eating(index, packet.hand, slot) {
                 self.acknowledge(index, packet.sequence);

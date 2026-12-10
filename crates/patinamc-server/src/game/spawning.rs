@@ -69,7 +69,8 @@ impl Cycle {
 
     fn collect_anchors(&mut self, players: &[Player], spectators_load_chunks: bool) {
         self.anchors.clear();
-        self.anchors.extend(players.iter().filter_map(|player| {
+        let active = players.iter().filter(|player| !player.credits_pending);
+        self.anchors.extend(active.clone().filter_map(|player| {
             (player.game_mode != GameMode::Spectator).then_some(Anchor {
                 at: player.position,
                 centre: ChunkPos::containing(player.position[0], player.position[2]),
@@ -78,8 +79,7 @@ impl Cycle {
         }));
         // Spectators can load chunks and contribute to the global cap, but
         // only active players contribute to local caps or spawn attempts.
-        let centres = players
-            .iter()
+        let centres = active
             .filter(|player| spectators_load_chunks || player.game_mode != GameMode::Spectator)
             .map(|player| ChunkPos::containing(player.position[0], player.position[2]));
         if centres.clone().eq(self.centres.iter().copied()) {
@@ -524,6 +524,7 @@ pub(super) fn monster_light_rule(dimension: crate::world::Dimension) -> (u8, u8,
     match dimension {
         crate::world::Dimension::Overworld => spawns::OVERWORLD_MONSTER_LIGHT,
         crate::world::Dimension::Nether => spawns::NETHER_MONSTER_LIGHT,
+        crate::world::Dimension::End => spawns::END_MONSTER_LIGHT,
     }
 }
 
@@ -545,6 +546,9 @@ pub(super) fn monster_light(
 
 /// How much the sky is darkened for monster light tests right now.
 pub(super) fn current_shade(world: &crate::world::World) -> u8 {
+    if world.dimension().has_fixed_time() {
+        return world.sky_darken();
+    }
     let rain = world.rain_level();
     let thunder = world.thunder_level() * rain;
     if thunder > 0.9 {

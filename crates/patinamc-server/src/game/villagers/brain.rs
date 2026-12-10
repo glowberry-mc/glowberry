@@ -99,6 +99,7 @@ fn dimension_index(dimension: Dimension) -> u8 {
     match dimension {
         Dimension::Overworld => 0,
         Dimension::Nether => 1,
+        Dimension::End => 2,
     }
 }
 

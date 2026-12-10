@@ -72,6 +72,7 @@ fn main() {
     let data_root = data_dir.join("data/minecraft");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     ids.extend(gen_synced_registries(&mut out, &data_root, &out_dir));
+    gen_dimension_types(&mut out, &data_root);
     spawns::generate(
         &mut out,
         &data_root,
@@ -122,6 +123,27 @@ fn main() {
     );
 
     fs::write(out_dir.join("generated.rs"), out).unwrap();
+}
+
+fn gen_dimension_types(out: &mut String, root: &Path) {
+    for name in ["overworld", "the_nether", "the_end"] {
+        let path = root.join(format!("dimension_type/{name}.json"));
+        println!("cargo:rerun-if-changed={}", path.display());
+        let json = read_json(&path);
+        let constant = name.to_ascii_uppercase();
+        writeln!(
+            out,
+            "pub const {constant}_TYPE: DimensionType = DimensionType {{ min_y: {}, height: {}, \
+             has_skylight: {}, coordinate_scale: {:?}, logical_height: {}, has_fixed_time: {} }};",
+            json["min_y"].as_i64().unwrap(),
+            json["height"].as_i64().unwrap(),
+            json["has_skylight"].as_bool().unwrap(),
+            json["coordinate_scale"].as_f64().unwrap(),
+            json["logical_height"].as_i64().unwrap(),
+            json["has_fixed_time"].as_bool().unwrap_or(false),
+        )
+        .unwrap();
+    }
 }
 
 fn read_json(path: &Path) -> Value {

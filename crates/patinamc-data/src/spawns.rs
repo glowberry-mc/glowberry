@@ -100,6 +100,7 @@ pub fn structure_overrides(category: Category) -> &'static [StructureSpawns] {
 /// drawn from, of a dimension.
 pub const OVERWORLD_MONSTER_LIGHT: (u8, u8, u8) = crate::OVERWORLD_MONSTER_LIGHT;
 pub const NETHER_MONSTER_LIGHT: (u8, u8, u8) = crate::NETHER_MONSTER_LIGHT;
+pub const END_MONSTER_LIGHT: (u8, u8, u8) = crate::END_MONSTER_LIGHT;
 pub const OVERWORLD_SKY_LIGHT: &[(i64, f32)] = crate::OVERWORLD_SKY_LIGHT;
 
 pub struct VariantRule {

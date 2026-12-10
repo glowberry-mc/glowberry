@@ -803,6 +803,55 @@ fn levers_flip_buttons_spring_back_and_chests_take_the_click() {
     assert_eq!(store.block(at(4, 1, 0)), state("stone"));
 }
 
+#[test]
+fn end_portal_needs_twelve_eyes_facing_in() {
+    let mut store = Scratch::default();
+    for along in -1..=1 {
+        for (pos, facing) in [
+            (at(along, 0, -2), "south"),
+            (at(along, 0, 2), "north"),
+            (at(-2, 0, along), "east"),
+            (at(2, 0, along), "west"),
+        ] {
+            store.set_block(
+                pos,
+                state(&format!("end_portal_frame[eye=true,facing={facing}]")),
+            );
+        }
+    }
+    let last = at(-2, 0, 1);
+    let wrong = at(0, 0, 2);
+    store.set_block(last, state("end_portal_frame[eye=false,facing=east]"));
+    store.set_block(wrong, state("end_portal_frame[eye=true,facing=south]"));
+    let click = |store: &mut Scratch| {
+        LOOKING_SOUTH.click(store, "ender_eye", last, Direction::Up, [0.5, 0.8125, 0.5])
+    };
+    assert_eq!(click(&mut store), UseResult::Consumed);
+    assert_eq!(
+        store.block(last),
+        state("end_portal_frame[eye=true,facing=east]")
+    );
+    assert_eq!(store.block(at(0, 0, 0)), block::AIR);
+
+    store.set_block(wrong, state("end_portal_frame[eye=true,facing=north]"));
+    store.set_block(last, state("end_portal_frame[eye=false,facing=east]"));
+    store.set_block(at(0, 0, 0), block::STONE);
+    assert_eq!(click(&mut store), UseResult::Consumed);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            assert_eq!(store.block(at(x, 0, z)), block::END_PORTAL);
+        }
+    }
+
+    let rules = Rules::vanilla();
+    let mut changes = Changes::default();
+    let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
+    let mut actor = LOOKING_SOUTH.actor(&ItemStack::EMPTY, &ItemStack::EMPTY);
+    actor.creative = false;
+    assert!(super::player_break(&mut level, &actor, last).is_none());
+    assert!(super::player_break(&mut level, &actor, at(0, 0, 0)).is_none());
+}
+
 /// The columns in the vanilla probe lose exactly one segment per block
 /// tick. The drop is rolled from the segment that actually broke.
 #[test]

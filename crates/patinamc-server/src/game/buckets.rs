@@ -84,7 +84,9 @@ impl Game {
     /// nobody can bypass protection, so vanilla leaves spawn open.
     pub(super) fn spawn_protects(&self, index: usize, pos: BlockPos) -> bool {
         let [x, _, z] = self.world.spawn().pos;
-        if pos.x.abs_diff(x).max(pos.z.abs_diff(z)) > 16 {
+        if self.world.dimension() != crate::world::Dimension::Overworld
+            || pos.x.abs_diff(x).max(pos.z.abs_diff(z)) > 16
+        {
             return false;
         }
         let admin = self.shared.admin.read().expect("admin lists");

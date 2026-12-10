@@ -320,11 +320,13 @@ mod tests {
     fn players_in_missing_dimensions_start_at_spawn() {
         let mut data = PlayerData::new(UUID, WORLD_VERSION);
         data.set_pos([100.5, 70.0, 0.5]);
-        data.set_dimension("minecraft:the_end");
-        let restored = restore(&data, "test");
-        assert_eq!(restored.position, None);
-        assert_eq!(restored.dimension, Dimension::Overworld);
-        data.set_dimension("minecraft:the_nether");
+        for dimension in ["example:missing", Dimension::End.id()] {
+            data.set_dimension(dimension);
+            let restored = restore(&data, "test");
+            assert_eq!(restored.position, None);
+            assert_eq!(restored.dimension, Dimension::Overworld);
+        }
+        data.set_dimension(Dimension::Nether.id());
         let restored = restore(&data, "test");
         assert_eq!(restored.position, Some([100.5, 70.0, 0.5]));
         assert_eq!(restored.dimension, Dimension::Nether);

@@ -573,7 +573,7 @@ fn teleport(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(),
             };
             let player = &game.players[target];
             let angles = rotation.unwrap_or([player.yaw, player.pitch]);
-            let target = game.change_dimension(target, dimension, position, angles);
+            let target = game.change_dimension(target, dimension, position, angles, false);
             if let Some(facing @ Facing::Position(_)) = &facing {
                 facing.apply(game, target);
             }

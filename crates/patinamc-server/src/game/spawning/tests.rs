@@ -60,6 +60,20 @@ fn caps_count_the_union_of_player_chunk_squares() {
 }
 
 #[test]
+fn watching_credits_takes_the_player_out_of_natural_spawning() {
+    let (mut game, _dir) = flat_game();
+    join_probe(&mut game, [8.0, -60.0, 8.0]);
+    game.spawning.collect_anchors(&game.players, true);
+    assert_eq!(game.spawning.anchors.len(), 1);
+    assert_eq!(game.spawning.cap_chunks.len(), 289);
+    game.players[0].credits_pending = true;
+    game.spawning.collect_anchors(&game.players, true);
+    assert!(game.spawning.anchors.is_empty());
+    assert!(game.spawning.cap_chunks.is_empty());
+    game.world.shutdown();
+}
+
+#[test]
 fn overworld_monster_light_matches_vanilla_outdoors() {
     let mut rng = CarverRandom::new(1);
     let midnight = sky_darken(18000, 0.0, 0.0);

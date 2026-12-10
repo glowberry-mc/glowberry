@@ -46,20 +46,44 @@ impl WorldClocks {
     }
 
     pub fn overworld_ticks(&self) -> i64 {
+        self.ticks("minecraft:overworld")
+    }
+
+    pub fn end_ticks(&self) -> i64 {
+        self.ticks("minecraft:the_end")
+    }
+
+    fn ticks(&self, clock: &str) -> i64 {
         self.data
-            .compound("minecraft:overworld")
+            .compound(clock)
             .and_then(|c| c.long("total_ticks"))
             .unwrap_or(0)
     }
 
     pub fn set_overworld_ticks(&mut self, ticks: i64) {
-        let mut overworld = self
-            .data
-            .remove("minecraft:overworld")
-            .and_then(Tag::into_compound)
-            .unwrap_or_default();
-        overworld.insert("total_ticks", ticks);
-        self.data.insert("minecraft:overworld", overworld);
+        self.set_ticks("minecraft:overworld", ticks);
+    }
+
+    /// Both clocks run even when nobody is in their dimensions. The End's
+    /// fixed sky comes from its dimension type, so it isn't tied to this clock.
+    pub fn advance(&mut self) {
+        for clock in ["minecraft:overworld", "minecraft:the_end"] {
+            let next = self.ticks(clock).saturating_add(1);
+            self.set_ticks(clock, next);
+        }
+    }
+
+    fn set_ticks(&mut self, id: &str, ticks: i64) {
+        if let Some(clock) = self.data.compound_mut(id) {
+            if let Some(total) = clock.get_mut("total_ticks") {
+                *total = Tag::Long(ticks);
+            } else {
+                clock.insert("total_ticks", ticks);
+            }
+        } else {
+            self.data
+                .insert(id, Compound::new().with("total_ticks", ticks));
+        }
     }
 }
 
@@ -152,6 +176,47 @@ fn write_saved_data(path: &Path, data: &Compound, data_version: i32) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advancing_keeps_clock_order_and_unknown_data() {
+        let mut clocks = WorldClocks {
+            data: Compound::new()
+                .with(
+                    "minecraft:the_end",
+                    Compound::new()
+                        .with("mod:before", "end")
+                        .with("total_ticks", 72i64),
+                )
+                .with("mod:clock", Compound::new().with("total_ticks", 123i64))
+                .with(
+                    "minecraft:overworld",
+                    Compound::new()
+                        .with("total_ticks", 24i64)
+                        .with("mod:after", "overworld"),
+                ),
+            data_version: 5023,
+        };
+        clocks.advance();
+        assert_eq!(clocks.overworld_ticks(), 25);
+        assert_eq!(clocks.end_ticks(), 73);
+        assert_eq!(clocks.ticks("mod:clock"), 123);
+        let keys = |compound: &Compound| {
+            compound
+                .iter()
+                .map(|(key, _)| key.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(&clocks.data),
+            ["minecraft:the_end", "mod:clock", "minecraft:overworld"]
+        );
+        let end = clocks.data.compound("minecraft:the_end").unwrap();
+        assert_eq!(keys(end), ["mod:before", "total_ticks"]);
+        assert_eq!(end.str("mod:before"), Some("end"));
+        let overworld = clocks.data.compound("minecraft:overworld").unwrap();
+        assert_eq!(keys(overworld), ["total_ticks", "mod:after"]);
+        assert_eq!(overworld.str("mod:after"), Some("overworld"));
+    }
 
     #[test]
     fn clocks_and_weather_round_trip() {

@@ -7,6 +7,7 @@
 //! are handed out once and never reused.
 
 pub mod arrow;
+pub mod eye;
 pub mod falling_block;
 pub mod fireball;
 pub mod item;
@@ -27,6 +28,7 @@ use crate::{
     world::{ChunkHasher, chunk::ChunkPos},
 };
 use arrow::Arrow;
+use eye::Eye;
 use falling_block::FallingBlock;
 use fireball::Fireball;
 use item::DroppedItem;
@@ -78,7 +80,8 @@ pub const FALLING_BLOCKS: usize = 3;
 pub const TNT: usize = 4;
 pub const FIREBALLS: usize = 5;
 pub const LARGE_FIREBALLS: usize = 6;
-const FIRST_MOB: usize = 7;
+pub const EYES: usize = 7;
+const FIRST_MOB: usize = 8;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -128,6 +131,7 @@ pub struct Entities {
     tnt: Pool<PrimedTnt>,
     fireballs: Pool<Fireball>,
     large_fireballs: Pool<Fireball>,
+    eyes: Pool<Eye>,
     mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
@@ -201,6 +205,16 @@ impl Entities {
     pub fn tnt_mut(&mut self, slot: Slot) -> &mut PrimedTnt {
         debug_assert_eq!(slot.pool(), TNT);
         self.tnt.get_mut(slot)
+    }
+
+    pub fn eye(&self, slot: Slot) -> &Eye {
+        debug_assert_eq!(slot.pool(), EYES);
+        self.eyes.get(slot)
+    }
+
+    pub fn eye_mut(&mut self, slot: Slot) -> &mut Eye {
+        debug_assert_eq!(slot.pool(), EYES);
+        self.eyes.get_mut(slot)
     }
 
     pub fn fireball(&self, slot: Slot) -> &Fireball {
@@ -306,6 +320,12 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
+    pub fn add_eye(&mut self, entity: Eye) -> Slot {
+        let (id, pos) = (entity.id, entity.pos);
+        let slot = self.eyes.add(EYES, entity);
+        self.insert(slot, id, pos)
+    }
+
     pub fn add_fireball(&mut self, entity: Fireball) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
         let slot = if entity.explosion_power.is_some() {
@@ -357,6 +377,10 @@ impl Entities {
                 let entity = self.fireball(slot);
                 (!entity.removed).then(|| StoredEntity::Fireball(entity.clone()))
             }
+            EYES => {
+                let eye = self.eye(slot);
+                (!eye.expired()).then(|| StoredEntity::Eye(eye.clone()))
+            }
             _ => {
                 let mob = self.mob_mut(slot);
                 (mob.health > 0.0).then(|| StoredEntity::Mob(mob.save_snapshot()))
@@ -395,6 +419,7 @@ impl Entities {
                 let entity = self.fireball(slot);
                 (!entity.removed).then(|| entity.hitbox())
             }
+            EYES => None,
             _ => {
                 let mob = self.mob(slot);
                 (mob.health > 0.0).then(|| mob.bbox())
@@ -443,6 +468,10 @@ impl Entities {
                 let entity = self.fireball(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
+            EYES => {
+                let eye = self.eye(slot);
+                (eye.id, eye.uuid, eye.pos)
+            }
             _ => {
                 let mob = self.mob(slot);
                 (mob.id, mob.uuid.as_u128(), mob.pos)
@@ -458,6 +487,7 @@ impl Entities {
             FALLING_BLOCKS => entities.falling_block(slot).removed,
             TNT => entities.tnt(slot).removed,
             FIREBALLS | LARGE_FIREBALLS => entities.fireball(slot).removed,
+            EYES => entities.eye(slot).expired(),
             _ => entities.mob(slot).death_ticks >= 20,
         })
     }
@@ -484,6 +514,7 @@ impl Entities {
                 TNT => self.tnt.remove(slot),
                 FIREBALLS => self.fireballs.remove(slot),
                 LARGE_FIREBALLS => self.large_fireballs.remove(slot),
+                EYES => self.eyes.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }
             gone.push(id);

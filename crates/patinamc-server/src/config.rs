@@ -31,6 +31,8 @@ pub struct Config {
     /// Whether a new world gets structures, vanilla's `generate-structures`.
     /// An existing world keeps the setting it was made with.
     pub generate_structures: bool,
+    /// Temporary opt-in while new End chunks generate as void.
+    pub experimental_end: bool,
     /// Threads that generate terrain for chunks not on disk yet.
     pub worldgen_threads: usize,
     /// The game mode new players start in, vanilla's `gamemode`.
@@ -118,6 +120,7 @@ impl Default for Config {
             level_type: LevelType::Normal,
             seed: None,
             generate_structures: true,
+            experimental_end: false,
             worldgen_threads: default_worldgen_threads(),
             game_mode: GameMode::Survival,
             tab_stats: false,
@@ -137,7 +140,7 @@ fn default_worldgen_threads() -> usize {
 impl Config {
     /// Defaults, with `PATINAMC_BIND`, `PATINAMC_MOTD`, `PATINAMC_VIEW_DISTANCE`,
     /// `PATINAMC_ONLINE_MODE`, `PATINAMC_WORLD`, `PATINAMC_LEVEL_TYPE`,
-    /// `PATINAMC_SEED`, `PATINAMC_GENERATE_STRUCTURES`,
+    /// `PATINAMC_SEED`, `PATINAMC_GENERATE_STRUCTURES`, `PATINAMC_EXPERIMENTAL_END`,
     /// `PATINAMC_WORLDGEN_THREADS`, `PATINAMC_GAMEMODE` and `PATINAMC_TAB_STATS`
     /// applied.
     pub fn from_env() -> Result<Self, String> {
@@ -173,6 +176,11 @@ impl Config {
             config.generate_structures = structures
                 .parse()
                 .map_err(|_| "PATINAMC_GENERATE_STRUCTURES must be true or false")?;
+        }
+        if let Ok(end) = env::var("PATINAMC_EXPERIMENTAL_END") {
+            config.experimental_end = end
+                .parse()
+                .map_err(|_| "PATINAMC_EXPERIMENTAL_END must be true or false")?;
         }
         if let Ok(threads) = env::var("PATINAMC_WORLDGEN_THREADS") {
             config.worldgen_threads = threads

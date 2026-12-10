@@ -13,7 +13,11 @@ use crate::{
 /// on the light curve, in both dimensions.
 pub(super) fn too_bright(world: &World, mob: &Mob) -> bool {
     let rain = world.rain_level();
-    let shade = sky_darken(world.day_time(), rain, world.thunder_level() * rain);
+    let shade = if world.dimension().has_fixed_time() {
+        world.sky_darken()
+    } else {
+        sky_darken(world.day_time(), rain, world.thunder_level() * rain)
+    };
     let [x, y, z] = mob.pos;
     world.local_brightness(block_at([x, y + mob.dimensions()[2], z]), shade) >= 12
 }

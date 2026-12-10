@@ -7,13 +7,19 @@
 //! the players and chunks of the dimension being ticked or of the player
 //! whose packet is being handled.
 //!
-//! Only the overworld is always open. The Nether opens when a player or a
-//! command first needs it and closes again, threads and all, once it has
-//! been empty for a while.
+//! Only the overworld is always open. The Nether and End open when a player
+//! or a command first needs them. They close, threads and all, once they
+//! have been empty for a while.
 
 use std::{collections::HashMap, thread::JoinHandle};
 
-use patinamc_protocol::{Clientbound, encode, packets::block::BlockPos, packets::play};
+use patinamc_protocol::{
+    Clientbound, encode,
+    packets::{
+        block::{BlockPos, LevelEvent},
+        play,
+    },
+};
 use tracing::info;
 
 use super::{ChunkSender, ConnId, Game, Player, entity_chunks::EntityChunkState, survival};
@@ -149,6 +155,28 @@ impl Game {
         players.iter().for_each(|p| p.send_bytes(body.clone()));
     }
 
+    /// Global level sounds come from at most 32 blocks away, or right at
+    /// the listener if they are in another dimension.
+    pub(super) fn send_global_level_event(&self, event: LevelEvent) {
+        let centre = [event.pos.x, event.pos.y, event.pos.z].map(|axis| f64::from(axis) + 0.5);
+        let nearby = encode(&event);
+        let here = self.dimension();
+        for (dimension, players) in std::iter::once((here, &self.players)).chain(
+            self.parked
+                .iter()
+                .map(|parked| (parked.world.dimension(), &parked.players)),
+        ) {
+            for player in players {
+                if let Some(pos) = global_event_position(centre, player.position, dimension == here)
+                {
+                    player.send(&LevelEvent { pos, ..event });
+                } else {
+                    player.send_bytes(nearby.clone());
+                }
+            }
+        }
+    }
+
     /// Loaded chunks and live entities over every open dimension, for the
     /// status line.
     pub(super) fn totals(&self) -> (usize, usize) {
@@ -234,8 +262,10 @@ impl Game {
         dimension: Dimension,
         position: [f64; 3],
         rotation: [f32; 2],
+        keep_velocity: bool,
     ) -> usize {
         let mut player = self.take_player(index, dimension);
+        player.credits_pending = false;
         let level = self.commands.permission(&self.shared, player.uuid);
         player.send(&play::Respawn {
             spawn: self.spawn_info_for(&player),
@@ -256,7 +286,9 @@ impl Game {
         player.digging = survival::Digging::default();
         player.position = position;
         player.last_tick_position = position;
-        player.known_movement = [0.0; 3];
+        if !keep_velocity {
+            player.known_movement = [0.0; 3];
+        }
         [player.yaw, player.pitch] = rotation;
         player.moved = false;
         player.on_ground = false;
@@ -271,7 +303,11 @@ impl Game {
             position,
             yaw: player.yaw,
             pitch: player.pitch,
-            relative_flags: 0,
+            relative_flags: if keep_velocity {
+                play::PlayerPosition::KEEP_VELOCITY
+            } else {
+                0
+            },
         });
         player.send(&player.abilities());
 
@@ -350,7 +386,11 @@ impl Game {
     pub(super) fn pair_with_others(&self, player: &Player) {
         let spawn = encode(&player.add_entity(self.player_entity_type));
         let data = player.pairing_data();
-        for other in self.players.iter().filter(|p| p.conn != player.conn) {
+        for other in self
+            .players
+            .iter()
+            .filter(|p| p.conn != player.conn && !p.credits_pending)
+        {
             other.send_bytes(spawn.clone());
             if let Some(data) = &data {
                 other.send_bytes(data.clone());
@@ -369,4 +409,48 @@ impl Game {
             }
         }
     }
+}
+
+// None means the listener can use the original event.
+fn global_event_position(
+    centre: [f64; 3],
+    listener: [f64; 3],
+    same_dimension: bool,
+) -> Option<BlockPos> {
+    let mut at = listener;
+    if same_dimension {
+        let delta = std::array::from_fn::<_, 3, _>(|axis| centre[axis] - at[axis]);
+        let distance_squared = delta.iter().map(|d| d * d).sum::<f64>();
+        if distance_squared < 32.0 * 32.0 {
+            return None;
+        }
+        let scale = 32.0 / distance_squared.sqrt();
+        for (axis, offset) in at.iter_mut().zip(delta) {
+            *axis += offset * scale;
+        }
+    }
+    let [x, y, z] = at.map(|n| n.floor() as i32);
+    Some(BlockPos::new(x, y, z))
+}
+
+#[cfg(test)]
+#[test]
+fn end_portal_sound_is_clamped_to_thirty_two_blocks() {
+    let centre = [0.5, 64.5, 0.5];
+    assert_eq!(
+        global_event_position(centre, [32.49, 64.5, 0.5], true),
+        None
+    );
+    assert_eq!(
+        global_event_position(centre, [32.5, 64.5, 0.5], true),
+        Some(BlockPos::new(0, 64, 0))
+    );
+    assert_eq!(
+        global_event_position(centre, [100.5, 64.5, 0.5], true),
+        Some(BlockPos::new(68, 64, 0))
+    );
+    assert_eq!(
+        global_event_position(centre, [100.5, 64.5, 0.5], false),
+        Some(BlockPos::new(100, 64, 0))
+    );
 }

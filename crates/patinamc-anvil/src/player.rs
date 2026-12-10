@@ -218,6 +218,14 @@ impl PlayerData {
         self.data.insert("Dimension", dimension);
     }
 
+    pub fn seen_credits(&self) -> bool {
+        self.data.bool("seenCredits").unwrap_or(false)
+    }
+
+    pub fn set_seen_credits(&mut self) {
+        self.data.insert("seenCredits", true);
+    }
+
     /// Reads the player's `respawn` compound, if set.
     pub fn respawn(&self) -> Option<RespawnPoint> {
         let respawn = self.data.compound("respawn")?;
@@ -472,20 +480,24 @@ mod tests {
 
         let mut player = PlayerData::new(UUID, 5023);
         player.data.insert("foodLevel", 7);
+        assert!(!player.seen_credits());
         player.set_pos([1.5, 64.0, -2.5]);
         player.write(&world, UUID).unwrap();
+        player.set_seen_credits();
         player.set_pos([3.5, 70.0, -2.5]);
         player.write(&world, UUID).unwrap();
 
         let read = PlayerData::read(&world, UUID).unwrap().unwrap();
         assert_eq!(read, player);
         assert_eq!(read.data.int("foodLevel"), Some(7));
+        assert!(read.seen_credits());
         let folder = folder(&world);
         let name = hyphenated(UUID);
         fs::remove_file(folder.join(format!("{name}.dat"))).unwrap();
         // With the file gone, the previous save is used.
         let old = PlayerData::read(&world, UUID).unwrap().unwrap();
         assert_eq!(old.pos(), Some([1.5, 64.0, -2.5]));
+        assert!(!old.seen_credits());
 
         // A damaged file is an error, not a fresh player.
         fs::write(folder.join(format!("{name}.dat")), b"not gzip").unwrap();

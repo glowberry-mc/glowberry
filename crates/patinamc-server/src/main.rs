@@ -62,6 +62,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if config.experimental_end {
+        world::enable_experimental_end();
+        warn!(
+            "Experimental End enabled until terrain generation lands. Saved void chunks will stay void."
+        );
+    }
     if std::env::args().nth(1).as_deref() == Some("pregen") {
         return match world::pregen::run(&config, std::env::args().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,

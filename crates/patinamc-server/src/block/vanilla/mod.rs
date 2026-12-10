@@ -10,6 +10,7 @@ mod cauldron;
 pub use cauldron::{CAULDRON, CauldronExchange};
 mod connecting;
 mod dripstone;
+mod end_portal;
 mod fire;
 pub use fire::burning_at;
 pub(crate) mod gravity;
@@ -144,6 +145,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
     let state = block.default_state();
     let ends = |suffix: &str| name.ends_with(suffix);
     Some(match name {
+        "end_portal_frame" => &end_portal::FRAME,
         "jack_o_lantern" | "sea_lantern" | "moving_piston" => {
             return None;
         }

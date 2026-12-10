@@ -318,6 +318,9 @@ impl LevelEvent {
     /// The sound of arriving through a nether portal, heard by the
     /// traveller alone.
     pub const PORTAL_TRAVEL: i32 = 1032;
+    pub const END_PORTAL_OPEN: i32 = 1038;
+    pub const END_PORTAL_FRAME_FILL: i32 = 1503;
+    pub const ENDER_EYE_SHATTER: i32 = 2003;
 }
 
 /// `sound`: a sound from the `minecraft:sound_event` registry at a point.

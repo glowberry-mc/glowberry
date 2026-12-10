@@ -72,6 +72,8 @@ pub enum UseResult {
     Placed,
     /// Flint and steel or a fire charge lit a fire, which costs the item.
     Ignited,
+    /// A survival player used up one of the held items.
+    Consumed,
 }
 
 /// A player right clicks a block. `obstacles` are the hitboxes of everyone a
@@ -102,6 +104,10 @@ pub fn use_item_on(
         // Adventure players can only place on blocks an item names; no item
         // names any yet.
         return UseResult::Ignored;
+    }
+    let state = level.block(hit.pos);
+    if let Some(result) = (level.behaviour(state).use_item)(level, hit.pos, state, item) {
+        return result;
     }
     if let Some(result) = super::vanilla::ignite(level, actor, item, hit) {
         return result;
@@ -311,7 +317,10 @@ pub fn player_break(
 ) -> Option<(BlockState, bool)> {
     let state = level.block(pos);
     // Command, structure and jigsaw blocks need an operator, and there are none.
-    if !can_destroy(actor.main_hand, actor.creative) || level.rules.needs_operator(state) {
+    if !can_destroy(actor.main_hand, actor.creative)
+        || !actor.creative && state.block().data().destroy_speed < 0.0
+        || level.rules.needs_operator(state)
+    {
         return None;
     }
     (level.rules.behaviour(state).before_break)(level, pos, state, actor);

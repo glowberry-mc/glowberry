@@ -71,6 +71,11 @@ impl Game {
                                 self.entities.add_fireball(entity);
                                 state.saved_live = true;
                             }
+                            StoredEntity::Eye(mut entity) => {
+                                entity.id = id;
+                                self.entities.add_eye(entity);
+                                state.saved_live = true;
+                            }
                             StoredEntity::Mob(mut mob) => {
                                 self.prepare_loaded_bastion_mob(&mut mob);
                                 mob.id = id;

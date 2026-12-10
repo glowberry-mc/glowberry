@@ -44,7 +44,7 @@ mod storage;
 pub(crate) use storage::{block_entry, block_state};
 mod view;
 
-pub use dimension::Dimension;
+pub use dimension::{Dimension, enable_experimental_end};
 pub use view::View;
 
 use std::{
@@ -303,7 +303,7 @@ impl World {
         }
         let overworld = match &terrain {
             Terrain::Normal(overworld) => Some(overworld.clone()),
-            Terrain::Flat(_) | Terrain::Nether(_) => None,
+            Terrain::Flat(_) | Terrain::Nether(_) | Terrain::End(_) => None,
         };
         let staged = terrain.staged();
         let flat = overworld.is_none();
@@ -315,7 +315,9 @@ impl World {
             pos: match &terrain {
                 Terrain::Flat(flat) => [0, flat.surface_y(), 0],
                 Terrain::Normal(overworld) => spawn::find(&overworld.generator),
-                Terrain::Nether(_) => unreachable!("a world opens in the overworld"),
+                Terrain::Nether(_) | Terrain::End(_) => {
+                    unreachable!("a world opens in the overworld")
+                }
             },
             yaw: 0.0,
             pitch: 0.0,
@@ -423,6 +425,7 @@ impl World {
             Dimension::Nether => Terrain::Nether(Arc::new(
                 Nether::new(state.seed).with_structures(state.generate_structures),
             )),
+            Dimension::End => Terrain::End(Arc::new(generation::End::new())),
         };
         let staged = terrain.staged();
         info!(dimension = dimension.id(), "opening a dimension");
@@ -493,7 +496,7 @@ impl World {
     }
 
     pub fn piglins_zombify(&self) -> bool {
-        self.dimension == Dimension::Overworld
+        self.dimension != Dimension::Nether
     }
 
     /// The lowest block y.
@@ -527,6 +530,10 @@ impl World {
 
     pub fn game_time(&self) -> i64 {
         self.time
+    }
+
+    pub fn end_time(&self) -> i64 {
+        self.state().clocks.end_ticks()
     }
 
     pub fn day_time(&self) -> i64 {
@@ -567,11 +574,19 @@ impl World {
     }
 
     pub fn rain_level(&self) -> f32 {
-        self.state().rain_level
+        if self.dimension == Dimension::Overworld {
+            self.state().rain_level
+        } else {
+            0.0
+        }
     }
 
     pub fn thunder_level(&self) -> f32 {
-        self.state().thunder_level
+        if self.dimension == Dimension::Overworld {
+            self.state().thunder_level
+        } else {
+            0.0
+        }
     }
 
     pub fn set_weather(
@@ -603,8 +618,7 @@ impl World {
         let state = self.state_mut();
         let hour = state.clocks.overworld_ticks();
         if state.game_rules.advance_time() {
-            let next = state.clocks.overworld_ticks().saturating_add(1);
-            state.clocks.set_overworld_ticks(next);
+            state.clocks.advance();
         }
 
         let weather = &mut state.weather;
@@ -692,6 +706,7 @@ impl World {
             Dimension::Overworld if self.state().flat => -63,
             Dimension::Overworld => 63,
             Dimension::Nether => 32,
+            Dimension::End => 0,
         }
     }
 
@@ -1025,9 +1040,22 @@ impl World {
             })
     }
 
+    /// The sun stays still in dimensions whose time is fixed.
+    pub fn sun_angle(&self) -> f32 {
+        if self.dimension.has_fixed_time() {
+            0.0
+        } else {
+            sky::sun_angle(self.day_time())
+        }
+    }
+
     /// How many light levels the sky has lost to the hour and the weather.
     pub fn sky_darken(&self) -> u8 {
-        self.state().sky_darken
+        if self.dimension.has_fixed_time() {
+            0
+        } else {
+            self.state().sky_darken
+        }
     }
 
     /// A detector newly set down joins the ones that look at the sky.
@@ -1148,6 +1176,9 @@ impl World {
         if old.block() != state.block() {
             if let Some(local) = crate::block_entity::LocalPos::from_block(pos) {
                 let removed = chunk.remove_block_entity(local);
+                if state == block::END_PORTAL {
+                    chunk.set_block_entity(local, BlockEntityData::EndPortal);
+                }
                 if removed.is_some_and(|data| data.ticks_inventory())
                     || (old.block().data().block_entity_type().is_some()
                         && (old.block() == block::HOPPER.block()
@@ -1168,6 +1199,10 @@ impl World {
     /// loaded or not.
     pub fn nearest_portal(&self, to: BlockPos, radius: i32) -> Option<BlockPos> {
         self.portals.nearest(to, radius)
+    }
+
+    pub fn nearest_stronghold(&self, from: BlockPos) -> Option<BlockPos> {
+        self.overworld.as_ref()?.nearest_stronghold(from)
     }
 
     pub fn block_entity(&self, pos: BlockPos) -> Option<&crate::block_entity::BlockEntity> {

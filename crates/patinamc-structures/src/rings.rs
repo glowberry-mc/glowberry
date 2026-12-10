@@ -87,6 +87,46 @@ impl Rings {
         }
     }
 
+    pub fn nearest(
+        &self,
+        from: [i32; 2],
+        mut biome_at: impl FnMut([i32; 3], &mut Option<u16>) -> u16,
+    ) -> Option<[i32; 2]> {
+        let squared = |dx: i64, dz: i64| dx.unsigned_abs().pow(2) + dz.unsigned_abs().pow(2);
+        let mut best = None;
+        let mut distance = u64::MAX;
+        let bound = |slot: &Slot| {
+            let [x, z] = [slot.centre.0, slot.centre.1];
+            let min = |block: i32, chunk: i32| {
+                (i64::from(block) - (i64::from(chunk) * 16 + 8))
+                    .abs()
+                    .saturating_sub(i64::from(BIAS_CHUNKS) * 16)
+                    .max(0)
+            };
+            squared(min(from[0], x), min(from[1], z))
+        };
+        // Try the nearest possible ring position first. It puts a bound on
+        // searches for biased biomes, which are expensive the first time.
+        let first = self.slots.iter().min_by_key(|slot| bound(slot))?;
+        for slot in std::iter::once(first).chain(&self.slots) {
+            if bound(slot) >= distance {
+                continue;
+            }
+            let mut last = None;
+            let (x, z) = slot.locate(|position| biome_at(position, &mut last), self.preferred);
+            let pos = [x * 16, z * 16];
+            let actual = squared(
+                i64::from(pos[0]) + 8 - i64::from(from[0]),
+                i64::from(pos[1]) + 8 - i64::from(from[1]),
+            );
+            if actual < distance {
+                best = Some(pos);
+                distance = actual;
+            }
+        }
+        best
+    }
+
     pub fn near(
         &self,
         terrain: &impl Terrain,
@@ -110,6 +150,23 @@ impl Rings {
             })
             .filter(move |&(cx, cz)| (cx - x).abs() <= reach && (cz - z).abs() <= reach)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn nearest_ranks_chunk_centres_but_returns_the_corner() {
+    let rings = Rings {
+        slots: [(0, 0), (2, 0)]
+            .map(|centre| Slot {
+                centre,
+                seed: 0,
+                result: OnceLock::from(centre),
+            })
+            .into(),
+        preferred: patinamc_data::tags::worldgen_biome::STRONGHOLD_BIASED_TO,
+    };
+    assert_eq!(rings.nearest([18, 8], |_, _| unreachable!()), Some([0, 0]));
+    assert_eq!(rings.nearest([25, 8], |_, _| unreachable!()), Some([32, 0]));
 }
 
 #[cfg(test)]

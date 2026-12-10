@@ -1,0 +1,429 @@
+//! Travelling to the End's arrival platform and back to the player's spawn.
+
+use patinamc_data::{Aabb, block};
+use patinamc_protocol::packets::{
+    block::{BlockPos, LevelEvent},
+    play,
+};
+
+use super::{Arrival, COOLDOWN, Travel, load_exit};
+use crate::{
+    block::{BlockWorld, flags},
+    game::{Game, respawn::respawn_at},
+    world::{Dimension, chunk::ChunkPos},
+};
+
+// Players arrive one block lower than the End's spawn point at (100, 50, 0).
+const END_ARRIVAL: BlockPos = BlockPos::new(100, 49, 0);
+
+impl Game {
+    pub(super) fn enter_end_portal(&mut self, index: usize) {
+        if !self.shared.config.experimental_end {
+            return;
+        }
+        if self.dimension() == Dimension::End {
+            if !self.players[index].seen_credits {
+                self.close_open_container(index, false);
+                self.cancel_bow(index);
+                let player = &mut self.players[index];
+                player.seen_credits = true;
+                player.credits_pending = true;
+                player.moved = false;
+                if let Some(data) = &mut player.data {
+                    data.set_seen_credits();
+                }
+                player.send(&play::GameEvent {
+                    kind: play::GameEventKind::WinGame,
+                    param: 0.0,
+                });
+                let gone = patinamc_protocol::encode(&play::RemoveEntities(&[player.entity_id]));
+                for other in &self.players {
+                    if other.conn != self.players[index].conn {
+                        other.send_bytes(gone.clone());
+                    }
+                }
+            } else {
+                self.queue_end_return(index);
+            }
+            return;
+        }
+        let chunk = ChunkPos::of_block(END_ARRIVAL);
+        self.travels.push(Travel {
+            conn: self.players[index].conn,
+            from: self.dimension(),
+            to: Dimension::End,
+            arrival: Arrival::EndPlatform,
+            held: [chunk; 2],
+        });
+    }
+
+    pub(in crate::game) fn finish_end_credits(&mut self, index: usize) {
+        let conn = self.players[index].conn;
+        if !self.travels.iter().any(|travel| travel.conn == conn) {
+            self.queue_end_return(index);
+        }
+    }
+
+    fn queue_end_return(&mut self, index: usize) {
+        let player = &self.players[index];
+        let point = player
+            .data
+            .as_ref()
+            .and_then(patinamc_anvil::PlayerData::respawn);
+        let to = point
+            .as_ref()
+            .and_then(|point| Dimension::from_id(&point.dimension))
+            .unwrap_or(Dimension::Overworld);
+        let [x, y, z] = point
+            .as_ref()
+            .map_or(self.world.spawn().pos, |point| point.pos);
+        let chunk = ChunkPos::of_block(BlockPos::new(x, y, z));
+        self.travels.push(Travel {
+            conn: player.conn,
+            from: Dimension::End,
+            to,
+            arrival: Arrival::Respawn { point },
+            held: [chunk; 2],
+        });
+    }
+
+    pub(super) fn arrive_from_end_portal(&mut self, index: usize, travel: &mut Travel) -> bool {
+        let pitch = self.players[index].pitch;
+        let to_platform = matches!(travel.arrival, Arrival::EndPlatform);
+        let (position, rotation) = if to_platform {
+            self.enter(Dimension::End);
+            if !load_exit(&mut self.world, &mut travel.held, END_ARRIVAL, 2) {
+                return false;
+            }
+            self.build_end_platform();
+            (bottom_centre(END_ARRIVAL), [90.0, pitch])
+        } else {
+            let Arrival::Respawn { point } = &travel.arrival else {
+                unreachable!("End portal arrival");
+            };
+            let mut respawn = None;
+            if let Some(point) = point
+                && Dimension::from_id(&point.dimension) == Some(travel.to)
+            {
+                self.enter(travel.to);
+                let [x, y, z] = point.pos;
+                let at = BlockPos::new(x, y, z);
+                if !load_exit(&mut self.world, &mut travel.held, at, 2) {
+                    return false;
+                }
+                respawn = respawn_at(&self.world, travel.to, at, point);
+            }
+            if let Some(respawn) = respawn {
+                respawn
+            } else {
+                // Once a saved point fails, keep the held chunks at world spawn
+                // while it loads, even when the old point was in the overworld.
+                let missing = point.is_some();
+                travel.arrival = Arrival::Respawn { point: None };
+                travel.to = Dimension::Overworld;
+                if missing && let Some(index) = self.locate(travel.conn) {
+                    let player = &mut self.players[index];
+                    if player.credits_pending
+                        && let Some(data) = &mut player.data
+                    {
+                        data.set_respawn(None);
+                    }
+                    player.send(&play::GameEvent {
+                        kind: play::GameEventKind::NoRespawnBlockAvailable,
+                        param: 0.0,
+                    });
+                }
+                self.enter(Dimension::Overworld);
+                let spawn = self.world.spawn();
+                let [x, y, z] = spawn.pos;
+                if !load_exit(&mut self.world, &mut travel.held, BlockPos::new(x, y, z), 0) {
+                    return false;
+                }
+                (self.spawn, [spawn.yaw, spawn.pitch])
+            }
+        };
+        let Some(index) = self.locate(travel.conn) else {
+            return true;
+        };
+        self.players[index].portal_time = 0;
+        self.players[index].portal_cooldown = COOLDOWN;
+        if self.dimension() == travel.to {
+            self.players[index].credits_pending = false;
+            let player = &self.players[index];
+            let remove = patinamc_protocol::encode(&play::RemoveEntities(&[player.entity_id]));
+            for other in self
+                .players
+                .iter()
+                .filter(|other| other.conn != player.conn)
+            {
+                other.send_bytes(remove.clone());
+            }
+            self.teleport_player(index, position, rotation, [false; 5]);
+            self.pair_with_others(&self.players[index]);
+            return true;
+        }
+        let index = self.change_dimension(index, travel.to, position, rotation, to_platform);
+        if to_platform {
+            self.players[index].send(&LevelEvent {
+                event: LevelEvent::PORTAL_TRAVEL,
+                pos: BlockPos::new(0, 0, 0),
+                data: 0,
+                global: false,
+            });
+        }
+        true
+    }
+
+    fn build_end_platform(&mut self) {
+        for z in -2..=2 {
+            for x in -2..=2 {
+                for y in -1..=2 {
+                    let at = BlockPos::new(END_ARRIVAL.x + x, END_ARRIVAL.y + y, END_ARRIVAL.z + z);
+                    let state = if y == -1 { block::OBSIDIAN } else { block::AIR };
+                    let old = self.world.block(at);
+                    if old == state {
+                        continue;
+                    }
+                    let container = self.world.remove_block_entity(at);
+                    let mut level =
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    level.break_unsupported(at);
+                    let effects = level.effects;
+                    self.apply_effects(effects);
+                    if let Some(container) = container {
+                        self.drop_removed_block_entity(at, old, container);
+                    }
+                    let mut level =
+                        BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                    level.set_block(at, state, flags::DEFAULT);
+                    let effects = level.effects;
+                    self.apply_effects(effects);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn touches_end_portal(pos: BlockPos, body: &Aabb) -> bool {
+    let [x, y, z] = [pos.x, pos.y, pos.z].map(f64::from);
+    body.max[0] > x
+        && body.min[0] < x + 1.0
+        && body.max[1] > y + 6.0 / 16.0
+        && body.min[1] < y + 12.0 / 16.0
+        && body.max[2] > z
+        && body.min[2] < z + 1.0
+}
+
+fn bottom_centre(pos: BlockPos) -> [f64; 3] {
+    [
+        f64::from(pos.x) + 0.5,
+        f64::from(pos.y),
+        f64::from(pos.z) + 0.5,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use patinamc_anvil::player::RespawnPoint;
+    use patinamc_anvil::{ChunkData, Compression, PlayerData, RegionStorage};
+    use patinamc_data::ItemId;
+    use patinamc_protocol::item::ItemStack;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{
+        block_entity::{BlockEntityData, StorageBlockEntity, StorageKind},
+        game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+    };
+
+    const PORTAL: BlockPos = BlockPos::new(0, 64, 0);
+    const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
+
+    fn portal_game(experimental_end: bool) -> (TestWorld, Game) {
+        let dir = TestWorld(std::env::temp_dir().join(format!("patinamc-end-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        Arc::get_mut(&mut game.shared)
+            .unwrap()
+            .config
+            .experimental_end = experimental_end;
+        (dir, game)
+    }
+
+    fn join_at_portal(game: &mut Game) {
+        load(game, ORIGIN);
+        game.world.set_block(PORTAL, block::END_PORTAL);
+        let dimension = game.dimension();
+        let position = [0.5, 64.4, 0.5];
+        join_probe(game, position);
+        if dimension != Dimension::Overworld {
+            game.change_dimension(0, dimension, position, [0.0; 2], false);
+        }
+        game.players[0].awaiting_teleport = None;
+    }
+
+    #[test]
+    fn standing_in_a_portal_does_not_open_the_end_by_default() {
+        let (_dir, mut game) = portal_game(false);
+        join_at_portal(&mut game);
+        game.tick_portal(0);
+        game.run_travels();
+        assert!(!game.is_open(Dimension::End));
+        assert!(game.travels.is_empty());
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn missing_saved_spawn_is_forgotten_only_when_returning_from_credits() {
+        for seen in [false, true] {
+            let (_dir, mut game) = portal_game(true);
+            load(&mut game, ORIGIN);
+            let mut spawn = game.world.spawn();
+            spawn.pos = [0, 65, 0];
+            game.world.set_spawn(spawn);
+            game.spawn = [0.5, 65.0, 0.5];
+            game.enter(Dimension::End);
+            join_at_portal(&mut game);
+            let point = RespawnPoint {
+                dimension: Dimension::Overworld.id().into(),
+                pos: [8, 65, 8],
+                yaw: 0.0,
+                pitch: 0.0,
+                forced: false,
+            };
+            let player = &mut game.players[0];
+            player.seen_credits = seen;
+            player.data.as_mut().unwrap().set_respawn(Some(&point));
+            if !seen {
+                player.portal_cooldown = COOLDOWN;
+                game.tick_portal(0);
+                assert!(game.players[0].credits_pending);
+                assert!(game.travels.is_empty());
+                game.finish_end_credits(0);
+                game.finish_end_credits(0);
+                assert_eq!(game.travels.len(), 1);
+            } else {
+                game.tick_portal(0);
+                assert!(!game.players[0].credits_pending);
+            }
+            game.run_travels();
+            assert_eq!(game.dimension(), Dimension::Overworld);
+            let player = &game.players[0];
+            assert!(!player.credits_pending);
+            assert_eq!(player.position, game.spawn);
+            assert_eq!(player.data.as_ref().unwrap().respawn().is_some(), seen);
+            game.shutdown();
+        }
+    }
+
+    #[test]
+    fn arrival_rebuilds_the_platform_and_drops_replaced_blocks_and_contents() {
+        let (dir, mut game) = portal_game(true);
+        game.enter(Dimension::End);
+        for z in [-1, 0] {
+            load(&mut game, ChunkPos { x: 6, z });
+        }
+        let chest = BlockPos::new(101, 49, 0);
+        let diamond = ItemId::from_name("minecraft:diamond").unwrap();
+        let mut storage = StorageBlockEntity::new(StorageKind::Chest);
+        storage.items[0] = ItemStack::new(diamond, 3, None);
+        game.world.set_block(chest, block::CHEST);
+        game.world
+            .set_block_entity(chest, BlockEntityData::Storage(storage));
+        game.world.set_block(BlockPos::new(100, 48, 0), block::DIRT);
+        game.world.set_block(BlockPos::new(100, 51, 0), block::DIRT);
+        let outside = BlockPos::new(100, 52, 0);
+        game.world.set_block(outside, block::DIRT);
+        game.enter(Dimension::Overworld);
+        join_at_portal(&mut game);
+        let movement = [0.1, -0.2, 0.3];
+        game.players[0].known_movement = movement;
+        let uuid = game.players[0].uuid.as_u128();
+        game.tick_portal(0);
+        game.save();
+        game.run_travels();
+
+        assert_eq!(game.dimension(), Dimension::End);
+        assert_eq!(game.players[0].known_movement, movement);
+        assert_eq!(game.players[0].position, [100.5, 49.0, 0.5]);
+        for z in -2..=2 {
+            for x in 98..=102 {
+                assert_eq!(game.world.block(BlockPos::new(x, 48, z)), block::OBSIDIAN);
+                for y in 49..=51 {
+                    assert_eq!(game.world.block(BlockPos::new(x, y, z)), block::AIR);
+                }
+            }
+        }
+        assert_eq!(game.world.block(outside), block::DIRT);
+        assert!(game.world.block_entity(chest).is_none());
+        let mut drops: Vec<_> = (0..game.entities.len())
+            .map(|index| game.entities.at(index))
+            .map(|slot| game.entities.item(slot))
+            .map(|item| (item.stack.item().name(), item.stack.count()))
+            .collect();
+        drops.sort_unstable();
+        assert_eq!(
+            drops,
+            [
+                ("minecraft:chest", 1),
+                ("minecraft:diamond", 3),
+                ("minecraft:dirt", 1),
+                ("minecraft:dirt", 1),
+            ]
+        );
+
+        game.build_end_platform();
+        assert_eq!(game.entities.len(), drops.len());
+
+        // The save predates the trip. Rebuilding the platform must leave the
+        // old chest on disk, and the player's file must still say overworld.
+        game.world.flush_save().recv().unwrap();
+        let regions = Dimension::End.folder(&dir.0).join("region");
+        let mut regions = RegionStorage::new(regions, Compression::default(), 1);
+        let saved = ChunkData::from_bytes(&regions.read(6, 0).unwrap().unwrap()).unwrap();
+        let entities = saved.extra.compound_list("block_entities").unwrap();
+        assert!(entities.into_iter().any(|entity| {
+            entity.str("id") == Some("minecraft:chest") && entity.int("x") == Some(chest.x)
+        }));
+        game.enter(Dimension::Overworld);
+        game.world.flush_save().recv().unwrap();
+        let saved = PlayerData::read(&dir.0, uuid).unwrap().unwrap();
+        assert_eq!(saved.dimension(), Some(Dimension::Overworld.id()));
+
+        game.save_and_flush();
+        let saved = PlayerData::read(&dir.0, uuid).unwrap().unwrap();
+        assert_eq!(saved.dimension(), Some(Dimension::End.id()));
+        game.shutdown();
+    }
+
+    #[test]
+    fn portal_touch_is_strictly_inside_the_six_to_twelve_pixel_shape() {
+        let pos = BlockPos::new(-2, 10, 3);
+        let inside = Aabb {
+            min: [-1.9, 10.5, 3.1],
+            max: [-1.1, 11.5, 3.9],
+        };
+        assert!(touches_end_portal(pos, &inside));
+        for body in [
+            Aabb {
+                max: [-1.1, 10.375, 3.9],
+                min: [-1.9, 10.0, 3.1],
+            },
+            Aabb {
+                min: [-1.9, 10.75, 3.1],
+                ..inside
+            },
+            Aabb {
+                max: [-2.0, 11.5, 3.9],
+                min: [-2.5, 10.5, 3.1],
+            },
+            Aabb {
+                min: [-1.9, 10.5, 4.0],
+                max: [-1.1, 11.5, 4.5],
+            },
+        ] {
+            assert!(!touches_end_portal(pos, &body));
+        }
+    }
+}

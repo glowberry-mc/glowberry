@@ -532,11 +532,12 @@ fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
         }
         _ => [0.0, 0.0],
     };
+    let dimension = game.world.dimension().id();
     let point = RespawnPoint {
         pos: [pos.x, pos.y, pos.z],
         yaw,
         pitch,
-        dimension: OVERWORLD.to_owned(),
+        dimension: dimension.to_owned(),
         forced: true,
     };
     for &index in &targets {
@@ -554,7 +555,7 @@ fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
                 pos.z.into(),
                 format!("{yaw}").into(),
                 format!("{pitch}").into(),
-                OVERWORLD.to_owned().into(),
+                dimension.to_owned().into(),
                 who.into(),
             ],
         )
@@ -567,7 +568,7 @@ fn spawnpoint(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
                 pos.z.into(),
                 format!("{yaw}").into(),
                 format!("{pitch}").into(),
-                OVERWORLD.to_owned().into(),
+                dimension.to_owned().into(),
                 (targets.len() as i32).into(),
             ],
         )

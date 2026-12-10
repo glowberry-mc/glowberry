@@ -10,10 +10,7 @@ use patinamc_data::{
 use patinamc_protocol::packets::block::BlockPos;
 
 use super::super::set;
-use crate::{
-    block::{Behaviour, BlockWorld, flags},
-    world::sky,
-};
+use crate::block::{Behaviour, BlockWorld, flags};
 
 pub static DETECTOR: Behaviour = Behaviour {
     power: |_, _, state, _| state.get(POWER).unwrap_or(0),
@@ -35,7 +32,7 @@ pub fn measure(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     } else if signal > 0 {
         // The sun counts for a little more than its true height: its angle
         // is pulled a fifth of the way back to noon first.
-        let angle = sky::sun_angle(world.day_time());
+        let angle = world.sun_angle();
         let noon = if angle < PI { 0.0 } else { TAU };
         let angle = angle + (noon - angle) * 0.2;
         signal = (signal as f32 * angle.cos()).round() as i32;

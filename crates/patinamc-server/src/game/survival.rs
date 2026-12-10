@@ -410,6 +410,44 @@ impl Game {
         destroy_progress_with_attributes(state.block(), tool, modifiers, efficiency, submerged)
     }
 
+    pub(super) fn drop_removed_block_entity(
+        &mut self,
+        pos: BlockPos,
+        state: BlockState,
+        data: crate::block_entity::BlockEntityData,
+    ) {
+        use crate::block_entity::BlockEntityData;
+
+        match data {
+            BlockEntityData::Storage(mut storage) => {
+                if let Some(items) = storage.roll_loot(
+                    &Breaking {
+                        state,
+                        pos,
+                        tool: &ItemStack::EMPTY,
+                        breaker: false,
+                        luck: 0.0,
+                        explosion_radius: None,
+                        block_at: &|at| self.world.block(at),
+                    },
+                    &mut self.rng,
+                ) {
+                    storage.store_rolled_loot(items);
+                }
+                for stack in storage.take_all() {
+                }
+            }
+            BlockEntityData::Furnace(mut furnace) => {
+                for stack in std::mem::take(&mut furnace.items) {
+                }
+                for points in furnace.take_experience(&mut self.rng) {
+                    self.spawn_experience(block_centre(pos), points);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A player breaks a block: the block goes, and in survival the tool
     /// wears and the loot drops if the tool was right for it. Returns false
     /// if the block stayed.
@@ -443,34 +481,12 @@ impl Game {
             {
                 shulker = Some(storage);
             }
-            Some(BlockEntityData::Storage(mut storage)) if removed => {
+            Some(data) if removed => {
                 let (state, _) = broke.expect("removed block has a state");
-                if let Some(items) = storage.roll_loot(
-                    &Breaking {
-                        state,
-                        pos,
-                        tool: &ItemStack::EMPTY,
-                        breaker: false,
-                        luck: 0.0,
-                        explosion_radius: None,
-                        block_at: &|at| self.world.block(at),
-                    },
-                    &mut self.rng,
-                ) {
-                    storage.store_rolled_loot(items);
-                }
-                for stack in storage.take_all() {
-                }
+                self.drop_removed_block_entity(pos, state, data);
             }
-            Some(BlockEntityData::Furnace(mut furnace)) if removed => {
-                for stack in std::mem::take(&mut furnace.items) {
-                }
-                for points in furnace.take_experience(&mut self.rng) {
-                    self.spawn_experience(block_centre(pos), points);
-                }
-            }
-            Some(data) if !removed => self.world.set_block_entity(pos, data),
-            _ => {}
+            Some(data) => self.world.set_block_entity(pos, data),
+            None => {}
         }
         self.apply_effects(effects);
         let Some((state, removed)) = broke else {
@@ -663,6 +679,19 @@ impl Game {
                         self.change_held_item(index, hand, change);
                     }
                 }
+                block::Effect::Event { except, mut event } if event.global => {
+                    if self
+                        .world
+                        .game_rules()
+                        .get_bool("minecraft:global_sound_events", true)
+                    {
+                        send_effects(&self.players, &mut self.rng, rest.drain(..));
+                        self.send_global_level_event(event);
+                    } else {
+                        event.global = false;
+                        rest.push(block::Effect::Event { except, event });
+                    }
+                }
                 other => rest.push(other),
             }
         }
@@ -798,8 +827,9 @@ impl Game {
         attack: HitSource,
     ) -> bool {
         let player = &mut self.players[index];
-        if !kind.bypasses_invulnerability()
-            && (player.game_mode.is_invulnerable() || player.spawn_protection > 0)
+        if player.credits_pending
+            || !kind.bypasses_invulnerability()
+                && (player.game_mode.is_invulnerable() || player.spawn_protection > 0)
         {
             return false;
         }

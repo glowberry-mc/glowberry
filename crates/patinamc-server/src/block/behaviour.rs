@@ -7,7 +7,10 @@ use patinamc_protocol::{
 };
 
 use super::{
-    BlockWorld, CauldronExchange, Placing, Support, interact::Actor, shape, vanilla::Vanilla,
+    BlockWorld, CauldronExchange, Placing, Support,
+    interact::{Actor, UseResult},
+    shape,
+    vanilla::Vanilla,
 };
 use crate::{block_entity::transfer::ContainerRules, rng::Rng};
 
@@ -34,6 +37,9 @@ pub struct Behaviour {
     pub interact: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool,
     /// The held item is offered to the clicked block before ordinary interaction.
     pub interact_item: InteractItem,
+    /// Handles the item's own use on this block after block interaction passes.
+    /// It can still run when sneaking bypasses block interaction.
+    pub use_item: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &ItemStack) -> Option<UseResult>,
     /// A player hit the block, before any digging.
     pub attack: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
     /// Runs when a player breaks the block, before its break effect.
@@ -139,6 +145,7 @@ impl Behaviour {
         after_place: |_, _, _| {},
         interact: |_, _, _, _| false,
         interact_item: |_, _, _, _, _, _| false,
+        use_item: |_, _, _, _| None,
         attack: |_, _, _| {},
         before_break: |_, _, _, _| {},
         on_write: |_, _, _, _| {},

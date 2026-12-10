@@ -9,6 +9,7 @@ use patinamc_protocol::item::ItemStack;
 
 use super::{
     arrow::{self, Arrow, Pickup},
+    eye::{self, Eye},
     falling_block::{self, FallingBlock},
     fireball::{self, Fireball},
     item::{DroppedItem, SyncState},
@@ -64,6 +65,7 @@ pub enum StoredEntity {
     FallingBlock(FallingBlock),
     Tnt(PrimedTnt),
     Fireball(Fireball),
+    Eye(Eye),
     Mob(Mob),
     Raw(Arc<[u8]>),
 }
@@ -105,6 +107,7 @@ impl StoredEntity {
                 base,
                 name == fireball::LARGE_NAME,
             ))),
+            eye::NAME => read_eye(nbt, base).map(Self::Eye),
             name if name.contains(':') => {
                 let ty = mobs.get(EntityTypeId::from_name(name)?)?;
                 Some(Self::Mob(read_mob(nbt, base, ty)))
@@ -121,6 +124,7 @@ impl StoredEntity {
             Self::FallingBlock(entity) => Ok(write_falling_block(entity)),
             Self::Tnt(entity) => Ok(write_tnt(entity)),
             Self::Fireball(entity) => Ok(write_fireball(entity)),
+            Self::Eye(entity) => Ok(write_eye(entity)),
             Self::Mob(mob) => Ok(write_mob(mob)),
             Self::Raw(bytes) => Ok(patinamc_nbt::read_disk_compound_slice(
                 &mut &bytes[..],
@@ -559,6 +563,45 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     );
     nbt.remove("Health");
     nbt.insert("fuse", entity.fuse);
+    nbt
+}
+
+fn read_eye(nbt: &Compound, base: Base) -> Option<Eye> {
+    let stack = nbt
+        .compound("Item")
+        .map_or_else(|| Ok(eye::default_stack()), ItemStack::from_nbt)
+        .ok()?;
+    Some(Eye {
+        id: 0,
+        uuid: base.uuid,
+        pos: base.pos,
+        velocity: base.velocity,
+        rotation: base.rotation,
+        target: None,
+        stack,
+        ticks: 0,
+        drops: false,
+        saved: SavedFields::read(nbt, &["Item"], None),
+    })
+}
+
+fn write_eye(entity: Eye) -> Compound {
+    let mut nbt = Base {
+        uuid: entity.uuid,
+        pos: entity.pos,
+        velocity: entity.velocity,
+        rotation: entity.rotation,
+        on_ground: false,
+    }
+    .write(eye::NAME, entity.saved);
+    if let Some(stack) = entity.stack.to_nbt(|component| {
+        tracing::warn!(
+            component = component.name(),
+            "eye of ender component has no saved form"
+        );
+    }) {
+        nbt.insert("Item", stack);
+    }
     nbt
 }
 
@@ -1111,6 +1154,7 @@ mod tests {
                         StoredEntity::Arrow(_)
                         | StoredEntity::FallingBlock(_)
                         | StoredEntity::Fireball(_)
+                        | StoredEntity::Eye(_)
                         | StoredEntity::Tnt(_) => {}
                         StoredEntity::Raw(_) => raw += 1,
                     }
