@@ -333,6 +333,9 @@ impl Game {
                 .mob_mut(slot)
                 .advance_life(&mut self.rng, &mut result);
         }
+        if self.entities.mob(slot).villager().is_some() {
+            self.pick_up_villager_items(slot);
+        }
         self.bubble_particles(result.bubble_surfaces);
         if result.growth_particle {
             self.send_growth_particle(slot);
@@ -981,6 +984,7 @@ impl Game {
         for body in updates {
             self.broadcast_entity(id, body);
         }
+        self.villager_birth_hearts(slot);
     }
 }
 

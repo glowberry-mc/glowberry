@@ -711,7 +711,14 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
                 true
             }
             "InLove" if mob.ty.breeding.is_some() => true,
-            "CanPickUpLoot" => value.as_bool() == Some(mob.ty.hooks.picks_up_loot),
+            "CanPickUpLoot" => {
+                // Older Patina villager saves always wrote false and included
+                // the animal-only InLove field. Vanilla never writes it.
+                value.as_bool() == Some(mob.ty.hooks.picks_up_loot)
+                    || (mob.villager().is_some()
+                        && value.as_bool() == Some(false)
+                        && nbt.int("InLove") == Some(0))
+            }
             "ForcedAge" | "InLove" if mob.ty.hostile.is_none() => *value == Tag::Int(0),
             "variant" | "sound_variant" => {
                 let sound = key == "sound_variant";
@@ -777,7 +784,9 @@ fn write_mob(mob: Mob) -> Compound {
         nbt.insert("Age", mob.age);
         nbt.insert("AgeLocked", mob.age_locked);
         nbt.insert("ForcedAge", 0_i32);
-        nbt.insert("InLove", mob.goals.in_love());
+        if mob.villager().is_none() {
+            nbt.insert("InLove", mob.goals.in_love());
+        }
     }
     for (key, value) in [
         ("NoAI", mob.no_ai),
@@ -1286,6 +1295,8 @@ mod villager_tests {
                     .with("level", 2),
             )
             .with("VillagerDataFinalized", true)
+            .with("Age", 5920)
+            .with("CanPickUpLoot", true)
             .with("FoodLevel", 3_i8)
             .with(
                 "Gossips",
@@ -1321,7 +1332,13 @@ mod villager_tests {
                         ),
                 ),
             )
-            .with("Inventory", Vec::<Tag>::new())
+            .with(
+                "Inventory",
+                vec![
+                    Tag::compound(stack("minecraft:bread", 3)),
+                    Tag::compound(stack("minecraft:beetroot_seeds", 2)),
+                ],
+            )
     }
 
     #[test]
@@ -1345,10 +1362,35 @@ mod villager_tests {
         assert_eq!(villager.profession_name(), "minecraft:farmer");
         assert_eq!(villager.kind_name(), "minecraft:taiga");
         assert_eq!(villager.memories.home.unwrap().pos.x, 5);
+        assert_eq!(mob.age, 5920);
+        assert_eq!(villager.inventory.food_points(), 12);
         assert_eq!(villager.offers.as_ref().unwrap()[0].cost_a(), 20 + 5 - 2);
         let saved = entry.into_nbt().unwrap();
         for (key, value) in original.iter() {
             assert_eq!(saved.get(key), Some(value), "{key}");
+        }
+    }
+
+    #[test]
+    fn old_patina_villager_gains_pickup_but_a_vanilla_override_survives() {
+        let registry = MobRegistry::vanilla();
+        for legacy in [false, true] {
+            let mut nbt = vanilla_villager().with("CanPickUpLoot", false);
+            if legacy {
+                nbt.insert("InLove", 0_i32);
+            }
+            let saved = summoned(
+                "minecraft:villager",
+                [0.5, 64.0, 0.5],
+                7,
+                &mut nbt,
+                &registry,
+            )
+            .unwrap()
+            .into_nbt()
+            .unwrap();
+            assert_eq!(saved.bool("CanPickUpLoot"), Some(legacy));
+            assert!(saved.get("InLove").is_none());
         }
     }
 

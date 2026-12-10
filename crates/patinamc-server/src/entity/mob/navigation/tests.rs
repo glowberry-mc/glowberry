@@ -147,6 +147,26 @@ fn villagers_walk_through_wooden_doors_but_not_iron() {
 }
 
 #[test]
+fn a_path_that_stops_at_a_wall_cannot_claim_a_bed() {
+    let mut map = Layout::platform();
+    let mut finder = SearchScratch::default();
+    let mut villager = Mob::new(test_type("villager"), 1, [2.5, f64::from(Y), 8.5]);
+    villager.on_ground = true;
+    let bed = BlockPos::new(12, Y, 8);
+    map.set(11, Y, 8, "red_bed[facing=east,part=foot]".parse().unwrap());
+    map.set(12, Y, 8, "red_bed[facing=east,part=head]".parse().unwrap());
+    for z in 0..16 {
+        for y in Y..=Y + 1 {
+            map.set(7, y, z, block::STONE);
+        }
+    }
+    assert!(!finder.can_reach_place(&map, &villager, bed));
+    map.set(7, Y, 8, block::AIR);
+    map.set(7, Y + 1, 8, block::AIR);
+    assert!(finder.can_reach_place(&map, &villager, bed));
+}
+
+#[test]
 fn pigs_plan_for_steps_and_three_block_drops() {
     let mut finder = SearchScratch::default();
     let mut map = Layout::platform();

@@ -126,6 +126,20 @@ impl PartialOrd for Frontier {
 }
 
 impl SearchScratch {
+    /// Checks a point of interest without replacing the mob's walk target.
+    pub fn can_reach_place(&mut self, terrain: &dyn Terrain, mob: &Mob, place: BlockPos) -> bool {
+        let evaluator = mob.ty.navigation;
+        let mut view = self.view(terrain);
+        let Some(start) = evaluator.start(&mut view, mob) else {
+            return false;
+        };
+        let Some(target) = evaluator.project(&mut view, place) else {
+            return false;
+        };
+        let (end, _) = self.search(terrain, mob, start, &[target], 48.0, Some(1));
+        end.is_some_and(|end| manhattan(self.nodes[end].pos, target) <= 1)
+    }
+
     fn view<'a>(&'a mut self, terrain: &'a dyn Terrain) -> View<'a> {
         self.cells.prepare(terrain.navigation_revision());
         View {

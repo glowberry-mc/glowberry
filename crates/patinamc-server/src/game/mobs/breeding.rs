@@ -208,7 +208,6 @@ impl Game {
             .expect("registered breeding behaviour")
             .offspring;
         initialise(&mut child, parent, mate, &mut self.rng);
-        child.set_age(BABY_AGE);
         for slot in [first, second] {
             let parent = self.entities.mob_mut(slot);
             parent.set_age(BREEDING_COOLDOWN);
@@ -225,6 +224,11 @@ impl Game {
             let points = 1 + self.rng.below(7) as i32;
             self.add_experience_orb(pos, points);
         }
+        self.add_bred_mob(child);
+    }
+
+    pub(in crate::game) fn add_bred_mob(&mut self, mut child: Mob) {
+        child.set_age(BABY_AGE);
         child.id = self.next_entity_id;
         self.next_entity_id += 1;
         self.entities.add_mob(child, self.world.mob_registry());

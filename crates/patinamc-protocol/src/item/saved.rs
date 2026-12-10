@@ -113,6 +113,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "max_stack_size" | "max_damage" | "repair_cost" | "damage" => {
             Component::Integer(tag.as_int()?)
         }
+        "villager_food" => {
+            Component::Other(ComponentValue::VarInt(tag.as_compound()?.int("nutrition")?))
+        }
         "custom_name" | "item_name" => Component::Text(tag.clone()),
         "lore" => Component::Lore(tag.as_list()?.into()),
         "enchantments" | "stored_enchantments" => Component::Enchantments(

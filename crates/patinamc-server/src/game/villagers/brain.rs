@@ -110,10 +110,12 @@ impl Game {
         let now = self.world.game_time();
         let mob = self.entities.mob(slot);
         if mob.health <= 0.0 {
+            self.end_courtship(slot);
             self.wake_villager(slot, now);
             return None;
         }
         if mob.no_ai {
+            self.end_courtship(slot);
             return None;
         }
         let here = dimension_index(self.world.dimension());
@@ -129,10 +131,12 @@ impl Game {
         let pos = mob.pos;
         let activity = activity(self.world.day_time(), mob.age < 0);
         if villager.customer.is_some() {
+            self.end_courtship(slot);
             self.wake_villager(slot, now);
             return Some(hold);
         }
         if let Some(threat) = self.nearest_threat(slot) {
+            self.end_courtship(slot);
             self.wake_villager(slot, now);
             // Run directly away from it.
             let away = [pos[0] - threat[0], pos[2] - threat[2]];
@@ -153,6 +157,7 @@ impl Game {
         }
         if villager.sleeping.is_some() {
             if activity == Activity::Rest {
+                self.end_courtship(slot);
                 return Some(hold);
             }
             self.wake_villager(slot, now);
@@ -163,6 +168,15 @@ impl Game {
 
         let mob = self.entities.mob(slot);
         let villager = mob.villager()?;
+        let activity = match activity {
+            Activity::Work if villager.memories.job_site.is_none() => Activity::Idle,
+            Activity::Meet if villager.memories.meeting_point.is_none() => Activity::Idle,
+            activity => activity,
+        };
+        if let Some(target) = self.villager_social_goal(slot, activity, now) {
+            return Some(target);
+        }
+        let villager = self.entities.mob(slot).villager()?;
         let here_place =
             |place: Option<Place>| place.filter(|p| p.dimension == here).map(|p| p.pos);
         if let Some(site) = here_place(villager.memories.potential_job_site) {
@@ -182,32 +196,40 @@ impl Game {
         let villager = mob.villager()?;
         match activity {
             Activity::Work => {
-                let site = here_place(villager.memories.job_site)?;
-                if closer_than(site, pos, 1.73) {
-                    self.work_at(slot, now);
-                    return Some(hold);
-                }
-                Some(visit(site, WALK, 1.0))
-            }
-            Activity::Meet => {
-                let bell = here_place(villager.memories.meeting_point)?;
-                (!closer_than(bell, pos, 6.0)).then(|| visit(bell, WALK, 6.0))
-            }
-            Activity::Rest => {
-                let bed = here_place(villager.memories.home)?;
-                let woken = villager.memories.last_woken.unwrap_or(i64::MIN);
-                let rested = !(1..100).contains(&(now - woken));
-                if closer_than(bed, pos, 2.0) && rested {
-                    let state = self.world.block(bed);
-                    if Kind::Bed.matches(state) && state.get(OCCUPIED) == Some(false) {
-                        self.sleep_in(slot, bed, now);
+                if let Some(site) = here_place(villager.memories.job_site) {
+                    if closer_than(site, pos, 1.73) {
+                        self.work_at(slot, now);
                         return Some(hold);
                     }
+                    return Some(visit(site, WALK, 1.0));
                 }
-                Some(visit(bed, WALK, 1.0))
             }
-            Activity::Idle | Activity::Play => None,
+            Activity::Meet => {
+                if let Some(bell) = here_place(villager.memories.meeting_point)
+                    && !closer_than(bell, pos, 6.0)
+                {
+                    return Some(visit(bell, WALK, 6.0));
+                }
+            }
+            Activity::Rest => {
+                if let Some(bed) = here_place(villager.memories.home) {
+                    let rested = villager
+                        .memories
+                        .last_woken
+                        .is_none_or(|woken| !(1..100).contains(&now.saturating_sub(woken)));
+                    if closer_than(bed, pos, 2.0) && rested {
+                        let state = self.world.block(bed);
+                        if Kind::Bed.matches(state) && state.get(OCCUPIED) == Some(false) {
+                            self.sleep_in(slot, bed, now);
+                            return Some(hold);
+                        }
+                    }
+                    return Some(visit(bed, WALK, 1.0));
+                }
+            }
+            Activity::Idle | Activity::Play => {}
         }
+        self.villager_food_goal(slot, now)
     }
 
     /// The nearest hostile close enough to scare it, if any.
@@ -302,6 +324,13 @@ impl Game {
     /// The nearest block of a kind within reach that no other loaded
     /// villager has claimed. Bells are shared.
     fn find_place(&self, slot: Slot, origin: BlockPos, kind: Kind) -> Option<BlockPos> {
+        self.places_near(origin, kind)
+            .into_iter()
+            .map(|(_, pos)| pos)
+            .find(|&pos| kind == Kind::Bell || !self.claimed(Some(slot), pos))
+    }
+
+    fn places_near(&self, origin: BlockPos, kind: Kind) -> Vec<(i64, BlockPos)> {
         let mut found: Vec<(i64, BlockPos)> = Vec::new();
         let y_range = origin.y - SCAN_RANGE..=origin.y + SCAN_RANGE;
         for cx in (origin.x - SCAN_RANGE) >> 4..=(origin.x + SCAN_RANGE) >> 4 {
@@ -327,16 +356,31 @@ impl Game {
         }
         found.sort_by_key(|&(distance, _)| distance);
         found
+    }
+
+    pub(super) fn bed_for_child(&mut self, slot: Slot) -> Option<Place> {
+        let origin = crate::entity::mob::block_at(self.entities.mob(slot).pos);
+        let dimension = dimension_index(self.world.dimension());
+        self.places_near(origin, Kind::Bed)
             .into_iter()
             .map(|(_, pos)| pos)
-            .find(|&pos| kind == Kind::Bell || !self.claimed(slot, pos))
+            .find(|&pos| {
+                !self.claimed(None, pos)
+                    && self
+                        .pathfinder
+                        .can_reach_place(&self.world, self.entities.mob(slot), pos)
+            })
+            .map(|pos| Place { dimension, pos })
     }
 
     /// Whether another loaded villager remembers `pos` as its own.
-    fn claimed(&self, slot: Slot, pos: BlockPos) -> bool {
+    fn claimed(&self, except: Option<Slot>, pos: BlockPos) -> bool {
+        let here = dimension_index(self.world.dimension());
         self.entities.mob_slots().any(|other| {
-            other != slot
-                && self.entities.mob(other).villager().is_some_and(|villager| {
+            let mob = self.entities.mob(other);
+            Some(other) != except
+                && mob.health > 0.0
+                && mob.villager().is_some_and(|villager| {
                     let memories = &villager.memories;
                     [
                         memories.home,
@@ -345,7 +389,7 @@ impl Game {
                     ]
                     .into_iter()
                     .flatten()
-                    .any(|place| place.pos == pos)
+                    .any(|place| place.dimension == here && place.pos == pos)
                 })
         })
     }

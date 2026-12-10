@@ -31,6 +31,7 @@
 //! diffing.
 //! With `--spawning` it checks natural zombies at night and their absence on peaceful.
 //! With `--villager` it trades with a farmer and checks a baby villager refuses.
+//! With `--villager-breed` it feeds villagers and checks they need a bed to breed.
 //! With `--fortress` it fights a blaze, a wither skeleton and a magma cube, and
 //! checks a monster spawner.
 //! With `--spider` it checks a spider's calm in daylight, its climb into a pen
@@ -65,6 +66,7 @@ mod spider;
 mod strider;
 mod suffocate;
 mod villager;
+mod villager_breed;
 mod zombie;
 
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -128,6 +130,7 @@ async fn main() -> AppExit {
             "--spider" => state.spider = true,
             "--enderman" => state.enderman = true,
             "--villager" => state.villager = true,
+            "--villager-breed" => state.villager_breed = true,
             "--stay" => state.stay = true,
             "--cmd" => {
                 let Some(cmd) = args.next() else {
@@ -178,6 +181,8 @@ pub struct State {
     enderman: bool,
     villager: bool,
     villager_wire: villager::Wire,
+    villager_breed: bool,
+    villager_breed_wire: villager_breed::Wire,
     ram_position: Option<(f64, f64, f64)>,
     ram_chunks: Arc<Mutex<HashSet<ChunkPos>>>,
     commands: Vec<String>,
@@ -255,6 +260,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.villager {
         return villager::handle(bot, event, state.villager_wire).await;
+    }
+    if state.villager_breed {
+        return villager_breed::handle(bot, event, state.villager_breed_wire).await;
     }
     if state.zombie {
         return zombie::handle(bot, event).await;

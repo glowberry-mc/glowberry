@@ -11,7 +11,10 @@ use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::Mob;
 
+mod inventory;
 mod trades;
+
+pub use inventory::{Inventory, MEAL};
 
 pub const NAME: &str = "minecraft:villager";
 
@@ -30,7 +33,8 @@ pub struct Villager {
     /// Whether the type no longer follows the biome it spawns in.
     pub finalized: bool,
     pub unhappy: u8,
-    pub food: i8,
+    pub food: i32,
+    pub inventory: Inventory,
     pub xp: i32,
     pub restocks_today: i32,
     pub last_restock: i64,
@@ -67,48 +71,125 @@ pub struct Brain {
     /// The path node it last checked for doors.
     pub door_node: Option<BlockPos>,
     pub door_cooldown: u8,
+    pub next_food_search: i64,
+    pub wanted_item: Option<i32>,
+    pub next_social: i64,
+    pub sharing: Option<Sharing>,
+    pub courtship: Option<Courtship>,
+    pub birth_hearts: bool,
 }
 
-/// Each profession's job site blocks, as vanilla's points of interest list
-/// them.
-const JOB_SITES: [(&str, &[&str]); 13] = [
-    ("minecraft:armorer", &["minecraft:blast_furnace"]),
-    ("minecraft:butcher", &["minecraft:smoker"]),
-    ("minecraft:cartographer", &["minecraft:cartography_table"]),
-    ("minecraft:cleric", &["minecraft:brewing_stand"]),
-    ("minecraft:farmer", &["minecraft:composter"]),
-    ("minecraft:fisherman", &["minecraft:barrel"]),
-    ("minecraft:fletcher", &["minecraft:fletching_table"]),
+#[derive(Clone, Copy)]
+pub struct Courtship {
+    pub partner: i32,
+    pub birth: i64,
+    pub initiator: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Sharing {
+    pub partner: i32,
+    pub until: i64,
+}
+
+#[derive(Default)]
+pub struct Profession {
+    pub job_sites: &'static [&'static str],
+    pub requested_items: &'static [&'static str],
+    pub shares_wheat: bool,
+}
+
+impl Profession {
+    const fn at(job_sites: &'static [&'static str]) -> Self {
+        Self {
+            job_sites,
+            requested_items: &[],
+            shares_wheat: false,
+        }
+    }
+}
+
+static NO_PROFESSION: Profession = Profession::at(&[]);
+
+/// The job sites and sharing rules for each profession.
+static PROFESSIONS: &[(&str, Profession)] = &[
+    (
+        "minecraft:armorer",
+        Profession::at(&["minecraft:blast_furnace"]),
+    ),
+    ("minecraft:butcher", Profession::at(&["minecraft:smoker"])),
+    (
+        "minecraft:cartographer",
+        Profession::at(&["minecraft:cartography_table"]),
+    ),
+    (
+        "minecraft:cleric",
+        Profession::at(&["minecraft:brewing_stand"]),
+    ),
+    (
+        "minecraft:farmer",
+        Profession {
+            job_sites: &["minecraft:composter"],
+            requested_items: &[
+                "minecraft:wheat",
+                "minecraft:wheat_seeds",
+                "minecraft:beetroot_seeds",
+                "minecraft:bone_meal",
+            ],
+            shares_wheat: true,
+        },
+    ),
+    ("minecraft:fisherman", Profession::at(&["minecraft:barrel"])),
+    (
+        "minecraft:fletcher",
+        Profession::at(&["minecraft:fletching_table"]),
+    ),
     (
         "minecraft:leatherworker",
-        &[
+        Profession::at(&[
             "minecraft:cauldron",
             "minecraft:water_cauldron",
             "minecraft:lava_cauldron",
             "minecraft:powder_snow_cauldron",
-        ],
+        ]),
     ),
-    ("minecraft:librarian", &["minecraft:lectern"]),
-    ("minecraft:mason", &["minecraft:stonecutter"]),
-    ("minecraft:shepherd", &["minecraft:loom"]),
-    ("minecraft:toolsmith", &["minecraft:smithing_table"]),
-    ("minecraft:weaponsmith", &["minecraft:grindstone"]),
+    (
+        "minecraft:librarian",
+        Profession::at(&["minecraft:lectern"]),
+    ),
+    (
+        "minecraft:mason",
+        Profession::at(&["minecraft:stonecutter"]),
+    ),
+    ("minecraft:shepherd", Profession::at(&["minecraft:loom"])),
+    (
+        "minecraft:toolsmith",
+        Profession::at(&["minecraft:smithing_table"]),
+    ),
+    (
+        "minecraft:weaponsmith",
+        Profession::at(&["minecraft:grindstone"]),
+    ),
 ];
+
+fn profession(name: &str) -> &'static Profession {
+    PROFESSIONS
+        .iter()
+        .find(|(id, _)| *id == name)
+        .map_or(&NO_PROFESSION, |(_, profession)| profession)
+}
 
 /// The profession a job site block gives.
 pub fn profession_at(block: &str) -> Option<&'static str> {
-    JOB_SITES
+    PROFESSIONS
         .iter()
-        .find(|(_, blocks)| blocks.contains(&block))
-        .map(|(profession, _)| *profession)
+        .find(|(_, profession)| profession.job_sites.contains(&block))
+        .map(|(name, _)| *name)
 }
 
 /// The job site blocks a profession works at; none for none and nitwit.
-pub fn job_sites(profession: &str) -> &'static [&'static str] {
-    JOB_SITES
-        .iter()
-        .find(|(name, _)| *name == profession)
-        .map_or(&[], |(_, blocks)| blocks)
+pub fn job_sites(name: &str) -> &'static [&'static str] {
+    profession(name).job_sites
 }
 
 #[derive(Clone, Debug)]
@@ -370,6 +451,10 @@ impl Villager {
         registry_name("minecraft:villager_profession", self.profession)
     }
 
+    pub fn profession_rules(&self) -> &'static Profession {
+        profession(self.profession_name())
+    }
+
     pub fn kind_name(&self) -> &'static str {
         registry_name("minecraft:villager_type", self.kind)
     }
@@ -402,6 +487,11 @@ impl Villager {
                 .expect("villager type");
             self.finalized = true;
         }
+    }
+
+    pub fn inherit_kind(&mut self, kind: u8) {
+        self.kind = kind;
+        self.finalized = true;
     }
 
     /// The weighted gossip about `target`, which offsets its prices.
@@ -516,7 +606,7 @@ impl Villager {
                 matches!(value, Tag::Byte(0 | 1))
             }
             "FoodLevel" => value.as_byte().is_some_and(|food| {
-                self.food = food;
+                self.food = i32::from(food);
                 true
             }),
             "Xp" => read_int(value, &mut self.xp),
@@ -542,7 +632,10 @@ impl Villager {
                 self.memories.read(memories);
                 true
             }
-            "Inventory" => value.as_list().is_some_and(<[Tag]>::is_empty),
+            "Inventory" => Inventory::read(value).is_some_and(|inventory| {
+                self.inventory = inventory;
+                true
+            }),
             _ => false,
         }
     }
@@ -561,7 +654,7 @@ impl Villager {
                 .with("level", self.level),
         );
         nbt.insert("VillagerDataFinalized", self.finalized);
-        nbt.insert("FoodLevel", self.food);
+        nbt.insert("FoodLevel", self.food as i8);
         nbt.insert(
             "Gossips",
             Tag::list(
@@ -600,7 +693,7 @@ impl Villager {
             "Brain",
             Compound::new().with("memories", self.memories.write()),
         );
-        nbt.insert("Inventory", Vec::<Tag>::new());
+        nbt.insert("Inventory", self.inventory.write());
     }
 }
 

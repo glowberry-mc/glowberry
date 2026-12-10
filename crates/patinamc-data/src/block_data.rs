@@ -110,6 +110,14 @@ impl ItemId {
         self.data().max_stack_size
     }
 
+    /// Nutrition from the default `villager_food` component, if present.
+    pub fn villager_food(self) -> Option<i32> {
+        let index = ITEM_VILLAGER_FOOD
+            .binary_search_by_key(&self.0, |&(id, _)| id)
+            .ok()?;
+        Some(ITEM_VILLAGER_FOOD[index].1)
+    }
+
     /// Attack attributes with this item in the main hand.
     pub fn melee(self) -> MeleeData {
         ITEM_MELEE

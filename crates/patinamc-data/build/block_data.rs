@@ -319,6 +319,7 @@ pub fn generate(
     let mut tools = ToolTables::default();
     let mut melee = Vec::new();
     let mut armour = Vec::new();
+    let mut villager_food = Vec::new();
     out.push_str("];\nstatic ITEM_DATA: &[ItemData] = &[\n");
     for (id, item) in data.items.iter().enumerate() {
         assert_eq!(usize::from(item.id), id);
@@ -330,6 +331,9 @@ pub fn generate(
         }
         if defaults.armour != (0.0, 0.0) {
             armour.push((id, defaults.armour));
+        }
+        if let Some(nutrition) = defaults.villager_food {
+            villager_food.push((id, nutrition));
         }
         writeln!(
             out,
@@ -354,6 +358,11 @@ pub fn generate(
         writeln!(out, "({id}, [{points:?}, {toughness:?}]),").unwrap();
     }
     out.push_str("];\n");
+    writeln!(
+        out,
+        "static ITEM_VILLAGER_FOOD: &[(u16, i32)] = &{villager_food:?};"
+    )
+    .unwrap();
     tools.write(&mut out);
     shapes.write(&mut out);
     fs::write(out_dir.join("block_data.rs"), out).unwrap();
@@ -458,6 +467,7 @@ struct ItemDefaults {
     tool: u8,
     melee: (f64, f64, u8, bool),
     armour: (f32, f32),
+    villager_food: Option<i32>,
 }
 
 /// The default components the server needs to judge inventory clicks,
@@ -602,6 +612,9 @@ fn item_defaults(
         tool,
         melee,
         armour: (points, toughness),
+        villager_food: components["minecraft:villager_food"]["nutrition"]
+            .as_i64()
+            .map(|nutrition| i32::try_from(nutrition).expect("villager food nutrition")),
     }
 }
 
