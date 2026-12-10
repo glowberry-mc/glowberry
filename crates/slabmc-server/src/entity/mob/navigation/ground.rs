@@ -1,10 +1,10 @@
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 use slabmc_data::{Aabb, BLOCK_STATE_COUNT, BlockState, TagKey, block, property, tags};
 
 use super::*;
 use crate::{
-    entity::physics,
+    entity::physics::{self, TerrainChange, TerrainChanges},
     world::chunk::{HEIGHT, MIN_Y},
 };
 
@@ -54,7 +54,7 @@ pub struct Ground {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Surface {
+pub(super) enum Surface {
     Air,
     Ground,
     Solid,
@@ -125,16 +125,95 @@ impl Cell {
 pub(super) struct Cache {
     cells: Box<[Cell]>,
     revision: u64,
+    #[cfg(test)]
+    pub(super) full_clears: usize,
 }
 
 impl Cache {
-    pub fn prepare(&mut self, revision: u64) {
+    pub fn prepare(&mut self, terrain: &dyn Terrain) {
+        let revision = terrain.surface_revision();
         if self.cells.is_empty() {
+            // Initialise the surface table before recording the revision so
+            // every subsequent surface edit is tracked for this cache.
+            let _ = surfaces();
             self.cells = vec![Cell::EMPTY; CACHE_SIZE].into_boxed_slice();
-        } else if self.revision != revision {
-            self.cells.fill(Cell::EMPTY);
+            self.revision = terrain.surface_revision();
+            return;
+        }
+        if self.revision == revision {
+            return;
+        }
+        match terrain.surface_changes_since(self.revision) {
+            TerrainChanges::None => {}
+            TerrainChanges::Exact(head, tail) => {
+                let mut blocks = 0usize;
+                let mut chunks = 0usize;
+                for change in head.iter().chain(tail.iter()) {
+                    match change {
+                        TerrainChange::Block(_) => blocks += 1,
+                        TerrainChange::Chunk(_) => chunks += 1,
+                    }
+                }
+                // Clearing the whole 2,048-entry table beats probing many 3x3x3
+                // neighbourhoods or scanning the table repeatedly.
+                if blocks > 32 || chunks > 4 {
+                    self.clear();
+                } else {
+                    for &change in head.iter().chain(tail.iter()) {
+                        match change {
+                            TerrainChange::Block(pos) => self.invalidate_block(pos),
+                            TerrainChange::Chunk(chunk) => self.invalidate_chunk(chunk),
+                        }
+                    }
+                }
+            }
+            TerrainChanges::Overflow => self.clear(),
         }
         self.revision = revision;
+    }
+
+    fn clear(&mut self) {
+        self.cells.fill(Cell::EMPTY);
+        #[cfg(test)]
+        {
+            self.full_clears += 1;
+        }
+    }
+
+    fn invalidate_block(&mut self, pos: BlockPos) {
+        // A cell's cached ground surface reads the block below and a 3x3x3
+        // hazard neighbourhood, so any block edit only affects cells within 1.
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let position = shift(pos, dx, dy, dz).packed();
+                    let cell = &mut self.cells[Self::index(position)];
+                    if cell.position == position {
+                        if dx == 0 && dy == 0 && dz == 0 {
+                            *cell = Cell::EMPTY;
+                        } else {
+                            cell.ground = None;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn invalidate_chunk(&mut self, chunk: ChunkPos) {
+        let min_x = chunk.x * 16 - 1;
+        let max_x = chunk.x * 16 + 16;
+        let min_z = chunk.z * 16 - 1;
+        let max_z = chunk.z * 16 + 16;
+        for cell in &mut self.cells {
+            if cell.position == i64::MIN {
+                continue;
+            }
+            let pos = BlockPos::from_packed(cell.position);
+            if (min_x..=max_x).contains(&pos.x) && (min_z..=max_z).contains(&pos.z) {
+                *cell = Cell::EMPTY;
+            }
+        }
     }
 
     fn index(position: i64) -> usize {
@@ -171,7 +250,7 @@ impl View<'_> {
         self.cells.get(self.terrain, pos).raw
     }
 
-    fn surface(&mut self, pos: BlockPos) -> Surface {
+    pub(super) fn surface(&mut self, pos: BlockPos) -> Surface {
         let Cell { raw, ground, .. } = self.cells.get(self.terrain, pos);
         if raw != Surface::Air || pos.y <= MIN_Y {
             return raw;
@@ -216,8 +295,22 @@ impl View<'_> {
 
 /// Every block state's surface, worked out on first use. A search reads
 /// thousands of blocks, and a state's surface takes several tag lookups.
-static SURFACES: LazyLock<Box<[Surface]>> =
-    LazyLock::new(|| per_state(BLOCK_STATE_COUNT, work_out));
+static SURFACES: OnceLock<Box<[Surface]>> = OnceLock::new();
+
+fn surfaces() -> &'static [Surface] {
+    SURFACES.get_or_init(|| per_state(BLOCK_STATE_COUNT, work_out))
+}
+
+/// Whether `old` and `new` classify as different ground pathfinding surfaces.
+///
+/// Returns `false` until the first search builds the table, so worlds without
+/// navigating mobs pay no heap for it.
+pub fn surface_changed(old: BlockState, new: BlockState) -> bool {
+    let Some(table) = SURFACES.get() else {
+        return false;
+    };
+    table[usize::from(old.0)] != table[usize::from(new.0)]
+}
 
 /// One entry per state id below `count`. The count is a `u32` because the
 /// registry may fill all 65,536 ids a `BlockState` holds, and that count
@@ -230,7 +323,7 @@ fn per_state<T>(count: u32, f: impl FnMut(BlockState) -> T) -> Box<[T]> {
 }
 
 fn classify(state: BlockState) -> Surface {
-    SURFACES[usize::from(state.0)]
+    surfaces()[usize::from(state.0)]
 }
 
 fn work_out(state: BlockState) -> Surface {

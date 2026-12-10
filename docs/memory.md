@@ -297,7 +297,10 @@ overhead. The waypoint store is sized to the route and freed when the path
 ends. Paths are transient and are left out of save snapshots.
 
 The game thread reuses one set of search buffers for all mobs. The terrain
-cache takes 32 KiB on first use. The frontier, visited nodes and route buffer
+cache takes 32 KiB on first use and invalidates incrementally from a bounded
+128-entry ring of surface-class edits (2 KiB per open dimension once used,
+paired with a 2 KiB ring of collision-shape edits for active path
+recomputation). The frontier, visited nodes and route buffer
 keep their capacity between searches. A pig with a base follow range of 16
 expands at most 255 nodes per search. Spawn modifiers that increase follow
 range also increase that limit.

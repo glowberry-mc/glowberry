@@ -231,7 +231,12 @@ pub struct World {
     loading: HashSet<ChunkPos>,
     /// Chunks that have come back from the IO thread, ever.
     arrived: u64,
-    navigation_revision: u64,
+    /// Bumped on any block edit or chunk load/unload, used by stuck arrows.
+    block_revision: u64,
+    /// Recent collision-shape edits and chunk loads/unloads for active paths.
+    path_changes: crate::entity::physics::ChangeLog,
+    /// Recent surface-class edits and chunk loads/unloads for the path cache.
+    surface_changes: crate::entity::physics::ChangeLog,
     io: Io,
     mobs: Arc<MobRegistry>,
     pub block_rules: Arc<crate::block::Rules>,
@@ -395,7 +400,9 @@ impl World {
             rng: crate::rng::Rng::new(),
             loading: HashSet::new(),
             arrived: 0,
-            navigation_revision: 0,
+            block_revision: 0,
+            path_changes: Default::default(),
+            surface_changes: Default::default(),
             io,
             mobs,
             block_rules: Arc::new(crate::block::Rules::vanilla()),
@@ -452,7 +459,9 @@ impl World {
             rng: crate::rng::Rng::new(),
             loading: HashSet::new(),
             arrived: 0,
-            navigation_revision: 0,
+            block_revision: 0,
+            path_changes: Default::default(),
+            surface_changes: Default::default(),
             io,
             mobs: self.mobs.clone(),
             block_rules: self.block_rules.clone(),
@@ -816,7 +825,10 @@ impl World {
                 };
                 self.loading.remove(&pos);
                 self.arrived += 1;
-                self.navigation_revision = self.navigation_revision.wrapping_add(1);
+                self.block_revision = self.block_revision.wrapping_add(1);
+                let change = crate::entity::physics::TerrainChange::Chunk(pos);
+                self.path_changes.push(change);
+                self.surface_changes.push(change);
                 self.light.chunk_loaded(pos.x, pos.z);
                 count += 1;
                 if count == LIGHT_BATCH_SIZE {
@@ -1018,8 +1030,24 @@ impl World {
         self.chunks.contains_key(&pos) && !self.chunks.is_failed(&pos)
     }
 
-    pub fn navigation_revision(&self) -> u64 {
-        self.navigation_revision
+    pub fn block_revision(&self) -> u64 {
+        self.block_revision
+    }
+
+    pub fn path_revision(&self) -> u64 {
+        self.path_changes.revision()
+    }
+
+    pub fn path_changes_since(&self, since: u64) -> crate::entity::physics::TerrainChanges<'_> {
+        self.path_changes.since(since)
+    }
+
+    pub fn surface_revision(&self) -> u64 {
+        self.surface_changes.revision()
+    }
+
+    pub fn surface_changes_since(&self, since: u64) -> crate::entity::physics::TerrainChanges<'_> {
+        self.surface_changes.since(since)
     }
 
     pub fn sees_sky(&self, pos: BlockPos) -> bool {
@@ -1179,7 +1207,16 @@ impl World {
             if !slabmc_light::lights_alike(old, state) {
                 self.light.block_changed(pos.x, pos.y, pos.z);
             }
-            self.navigation_revision = self.navigation_revision.wrapping_add(1);
+            self.block_revision = self.block_revision.wrapping_add(1);
+            // Vanilla only notifies navigating mobs when the collision shape changes.
+            if old.data().collision != state.data().collision {
+                self.path_changes
+                    .push(crate::entity::physics::TerrainChange::Block(pos));
+            }
+            if crate::entity::mob::navigation::surface_changed(old, state) {
+                self.surface_changes
+                    .push(crate::entity::physics::TerrainChange::Block(pos));
+            }
         }
         if old.block() != state.block() {
             if let Some(local) = crate::block_entity::LocalPos::from_block(pos) {
@@ -1509,7 +1546,10 @@ impl World {
         for pos in unload {
             self.ticking.remove(&pos);
             self.chunks.unload(pos, self.time);
-            self.navigation_revision = self.navigation_revision.wrapping_add(1);
+            self.block_revision = self.block_revision.wrapping_add(1);
+            let change = crate::entity::physics::TerrainChange::Chunk(pos);
+            self.path_changes.push(change);
+            self.surface_changes.push(change);
         }
         self.inventory_tickers
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));

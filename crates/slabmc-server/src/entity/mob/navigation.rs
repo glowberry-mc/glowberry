@@ -13,9 +13,13 @@ use slabmc_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
 
 use super::{Mob, Pursuit, Target, block_at};
-use crate::{entity::physics::Terrain, rng::Rng, world::chunk::ChunkPos};
+use crate::{
+    entity::physics::{Terrain, TerrainChange, TerrainChanges},
+    rng::Rng,
+    world::chunk::ChunkPos,
+};
 
-pub use ground::{ENDER_GROUND, FARM_GROUND, VILLAGE_GROUND};
+pub use ground::{ENDER_GROUND, FARM_GROUND, VILLAGE_GROUND, surface_changed};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Intent {
@@ -36,14 +40,14 @@ pub(super) struct Path {
     target: BlockPos,
     checkpoint: [f32; 3],
     revision: u64,
-    planned_at: u32,
+    recomputed_at: u32,
     cursor: u16,
     node_ticks: u16,
     node_timeout: u16,
     progress_ticks: u8,
     goal: Intent,
-    edited: bool,
-    invalid: bool,
+    recomputed: bool,
+    recompute: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -141,7 +145,7 @@ impl SearchScratch {
     }
 
     fn view<'a>(&'a mut self, terrain: &'a dyn Terrain) -> View<'a> {
-        self.cells.prepare(terrain.navigation_revision());
+        self.cells.prepare(terrain);
         View {
             terrain,
             cells: &mut self.cells,
@@ -207,15 +211,15 @@ impl SearchScratch {
             nodes: self.route.as_slice().into(),
             target: target.unwrap_or(self.nodes[end].pos),
             checkpoint: relative_position(start, mob.pos),
-            revision: terrain.navigation_revision(),
-            planned_at: mob.ticks,
+            revision: terrain.path_revision(),
+            recomputed_at: 0,
             cursor: 0,
             node_ticks: 0,
             node_timeout: 0,
             progress_ticks: 0,
             goal,
-            edited: false,
-            invalid: false,
+            recomputed: false,
+            recompute: false,
         }))
     }
 
@@ -465,21 +469,37 @@ impl Mob {
             self.path = None;
             self.nav_delay = 0;
         }
-        let can_search = self.nav_delay == 0 && self.ty.navigation.can_plan(terrain, self);
+        if let Some(path) = &mut self.path {
+            path.observe_changes(terrain, self.pos);
+        }
+        let mut recomputed = false;
+        if let Some(path) = &self.path
+            && path.recompute
+            && (!path.recomputed || self.ticks.wrapping_sub(path.recomputed_at) > 20)
+            && self.ty.navigation.can_plan(terrain, self)
+        {
+            let destination = target.unwrap_or(path.target);
+            self.path = finder
+                .find(terrain, self, goal, Some(destination), rng)
+                .map(|mut route| {
+                    route.recomputed = true;
+                    route.recomputed_at = self.ticks;
+                    route
+                });
+            recomputed = true;
+        }
         let update = self.goal_update();
-        let wants_route = if let Some(path) = &self.path {
-            if path.invalid {
-                self.ticks.wrapping_sub(path.planned_at) > 20
-            } else {
-                target.is_some_and(|target| target != path.target)
-            }
+        let should_search = if recomputed || !update || self.nav_delay != 0 {
+            false
+        } else if let Some(path) = &self.path {
+            target.is_some_and(|target| target != path.target)
+                && self.ty.navigation.can_plan(terrain, self)
+        } else if !self.ty.navigation.can_plan(terrain, self) {
+            false
         } else {
-            match goal {
-                Intent::Stroll => can_search && update && rng.below(60) == 0,
-                _ => true,
-            }
+            goal != Intent::Stroll || rng.below(60) == 0
         };
-        if can_search && wants_route && update {
+        if should_search {
             self.nav_delay = match goal {
                 Intent::Parent | Intent::Walk => 10,
                 Intent::Melee | Intent::Ranged => {
@@ -501,13 +521,24 @@ impl Mob {
                 Intent::Visit => 20,
                 Intent::Stroll => 0,
             };
-            let invalid = self.path.as_ref().filter(|path| path.invalid);
-            let destination = target.or_else(|| invalid.map(|path| path.target));
-            let route = finder.find(terrain, self, goal, destination, rng);
+            let last_recompute = self
+                .path
+                .as_ref()
+                .filter(|path| path.recomputed)
+                .map(|path| path.recomputed_at);
+            let route = finder
+                .find(terrain, self, goal, target, rng)
+                .map(|mut route| {
+                    if let Some(at) = last_recompute {
+                        route.recomputed = true;
+                        route.recomputed_at = at;
+                    }
+                    route
+                });
             if matches!(goal, Intent::Melee | Intent::Ranged) && route.is_none() {
                 self.nav_delay += 15;
             }
-            if route.is_some() || invalid.is_some() {
+            if route.is_some() {
                 self.path = route;
             }
         }
@@ -515,8 +546,8 @@ impl Mob {
         // Temporarily take ownership so the evaluator can read the mob while
         // the path advances, and free the route immediately when it ends.
         let step = self.path.take().and_then(|mut path| {
-            let step = path.follow(terrain, finder, self, speed);
-            if step.is_some() || path.invalid {
+            let step = path.follow(terrain, self, speed);
+            if step.is_some() {
                 self.path = Some(path);
             }
             step
@@ -553,7 +584,7 @@ impl Mob {
     /// The node its path last passed and the one it is heading for, while
     /// it follows one.
     pub fn path_doorway(&self) -> Option<(BlockPos, BlockPos)> {
-        let path = self.path.as_ref().filter(|path| !path.invalid)?;
+        let path = self.path.as_ref()?;
         let cursor = usize::from(path.cursor);
         let next = BlockPos::from_packed(*path.nodes.get(cursor)?);
         let previous = cursor
@@ -564,16 +595,70 @@ impl Mob {
 }
 
 impl Path {
-    fn follow(
-        &mut self,
-        terrain: &dyn Terrain,
-        finder: &mut SearchScratch,
-        mob: &Mob,
-        speed: f64,
-    ) -> Option<Step> {
-        if self.invalid {
-            return None;
+    /// Marks this path for recomputation if a collision-changing edit or chunk
+    /// boundary event touched its remaining area, matching vanilla's midpoint
+    /// radius check.
+    fn observe_changes(&mut self, terrain: &dyn Terrain, mob_pos: [f64; 3]) {
+        let revision = terrain.path_revision();
+        if self.revision == revision {
+            return;
         }
+        if !self.recompute {
+            match terrain.path_changes_since(self.revision) {
+                TerrainChanges::None => {}
+                TerrainChanges::Exact(head, tail) => {
+                    if head
+                        .iter()
+                        .chain(tail.iter())
+                        .any(|&change| self.affected_by(mob_pos, change))
+                    {
+                        self.recompute = true;
+                    }
+                }
+                TerrainChanges::Overflow => {
+                    self.recompute = true;
+                }
+            }
+        }
+        self.revision = revision;
+    }
+
+    fn affected_by(&self, mob_pos: [f64; 3], change: TerrainChange) -> bool {
+        let remaining = self.nodes.len().saturating_sub(usize::from(self.cursor));
+        let Some(&last) = self.nodes.last() else {
+            return false;
+        };
+        if remaining == 0 {
+            return false;
+        }
+        let end = BlockPos::from_packed(last);
+        let mid = [
+            (f64::from(end.x) + mob_pos[0]) * 0.5,
+            (f64::from(end.y) + mob_pos[1]) * 0.5,
+            (f64::from(end.z) + mob_pos[2]) * 0.5,
+        ];
+        let radius = remaining as f64;
+        let radius_sq = radius * radius;
+        match change {
+            TerrainChange::Block(pos) => {
+                let dx = (f64::from(pos.x) + 0.5) - mid[0];
+                let dy = (f64::from(pos.y) + 0.5) - mid[1];
+                let dz = (f64::from(pos.z) + 0.5) - mid[2];
+                dx * dx + dy * dy + dz * dz < radius_sq
+            }
+            TerrainChange::Chunk(chunk) => {
+                let min_x = f64::from(chunk.x * 16);
+                let max_x = f64::from(chunk.x * 16 + 16);
+                let min_z = f64::from(chunk.z * 16);
+                let max_z = f64::from(chunk.z * 16 + 16);
+                let dx = mid[0] - mid[0].clamp(min_x, max_x);
+                let dz = mid[2] - mid[2].clamp(min_z, max_z);
+                dx * dx + dz * dz < radius_sq
+            }
+        }
+    }
+
+    fn follow(&mut self, terrain: &dyn Terrain, mob: &Mob, speed: f64) -> Option<Step> {
         let evaluator = mob.ty.navigation;
         let mut node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
         let mut point = evaluator.waypoint(terrain, mob, node);
@@ -592,28 +677,8 @@ impl Path {
             node = BlockPos::from_packed(*self.nodes.get(usize::from(self.cursor))?);
             point = evaluator.waypoint(terrain, mob, node);
         }
-
-        let revision = terrain.navigation_revision();
-        let needs_check = revision != self.revision || (self.edited && reached);
         if !terrain.is_loaded(ChunkPos::of_block(node)) {
-            self.invalid = true;
             return None;
-        }
-        if needs_check {
-            self.edited = true;
-            self.revision = revision;
-            if self.cursor != 0 {
-                let from = BlockPos::from_packed(self.nodes[usize::from(self.cursor) - 1]);
-                let mut view = finder.view(terrain);
-                if !evaluator
-                    .edges(&mut view, mob, from)
-                    .iter()
-                    .any(|&(pos, _)| pos == node)
-                {
-                    self.invalid = true;
-                    return None;
-                }
-            }
         }
 
         let speed = mob.speed() * speed;

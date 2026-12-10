@@ -152,7 +152,7 @@ impl Game {
             arrow.changed = true;
         }
         if arrow.in_ground {
-            let revision = self.world.navigation_revision();
+            let revision = self.world.block_revision();
             if arrow.support_revision != revision {
                 let state = self.world.block(ground_pos);
                 if arrow.last_block != Some(state)

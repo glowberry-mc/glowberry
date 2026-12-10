@@ -8,6 +8,66 @@ use smallvec::SmallVec;
 
 use crate::world::chunk::ChunkPos;
 
+/// A block edit or chunk boundary event that may affect cached navigation data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerrainChange {
+    Block(BlockPos),
+    Chunk(ChunkPos),
+}
+
+/// Changes recorded since a caller's last observed revision.
+pub enum TerrainChanges<'a> {
+    None,
+    Exact(&'a [TerrainChange], &'a [TerrainChange]),
+    Overflow,
+}
+
+const CHANGE_LOG_CAPACITY: usize = 128;
+
+/// Bounded ring of recent terrain changes, allocated on first edit.
+#[derive(Default)]
+pub struct ChangeLog {
+    revision: u64,
+    entries: Option<Box<[TerrainChange; CHANGE_LOG_CAPACITY]>>,
+}
+
+impl ChangeLog {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn push(&mut self, change: TerrainChange) {
+        let entries = self.entries.get_or_insert_with(|| {
+            Box::new([TerrainChange::Block(BlockPos::new(0, 0, 0)); CHANGE_LOG_CAPACITY])
+        });
+        entries[(self.revision as usize) & (CHANGE_LOG_CAPACITY - 1)] = change;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Forces every observer to treat the log as wrapped, e.g. in tests.
+    #[cfg(test)]
+    pub fn invalidate_all(&mut self) {
+        self.revision = self.revision.wrapping_add(CHANGE_LOG_CAPACITY as u64 + 1);
+    }
+
+    pub fn since(&self, since: u64) -> TerrainChanges<'_> {
+        let count = self.revision.wrapping_sub(since);
+        if count == 0 {
+            return TerrainChanges::None;
+        }
+        if count > CHANGE_LOG_CAPACITY as u64 {
+            return TerrainChanges::Overflow;
+        }
+        let Some(entries) = self.entries.as_deref() else {
+            return TerrainChanges::Overflow;
+        };
+        let start = (since as usize) & (CHANGE_LOG_CAPACITY - 1);
+        let len = count as usize;
+        let first = (CHANGE_LOG_CAPACITY - start).min(len);
+        TerrainChanges::Exact(&entries[start..start + first], &entries[..len - first])
+    }
+}
+
 /// Read access to blocks, so physics runs against the world or a test grid.
 pub trait Terrain {
     fn block(&self, pos: BlockPos) -> BlockState;
@@ -16,8 +76,26 @@ pub trait Terrain {
         true
     }
 
-    fn navigation_revision(&self) -> u64 {
+    /// Revision of collision-shape edits and chunk loads or unloads.
+    fn path_revision(&self) -> u64 {
         0
+    }
+
+    fn path_changes_since(&self, since: u64) -> TerrainChanges<'_> {
+        if since == self.path_revision() {
+            TerrainChanges::None
+        } else {
+            TerrainChanges::Overflow
+        }
+    }
+
+    /// Revision of pathfinding-surface edits and chunk loads or unloads.
+    fn surface_revision(&self) -> u64 {
+        self.path_revision()
+    }
+
+    fn surface_changes_since(&self, since: u64) -> TerrainChanges<'_> {
+        self.path_changes_since(since)
     }
 }
 
@@ -30,8 +108,20 @@ impl Terrain for crate::world::World {
         self.has_entity_chunk(pos)
     }
 
-    fn navigation_revision(&self) -> u64 {
-        crate::world::World::navigation_revision(self)
+    fn path_revision(&self) -> u64 {
+        crate::world::World::path_revision(self)
+    }
+
+    fn path_changes_since(&self, since: u64) -> TerrainChanges<'_> {
+        crate::world::World::path_changes_since(self, since)
+    }
+
+    fn surface_revision(&self) -> u64 {
+        crate::world::World::surface_revision(self)
+    }
+
+    fn surface_changes_since(&self, since: u64) -> TerrainChanges<'_> {
+        crate::world::World::surface_changes_since(self, since)
     }
 }
 
