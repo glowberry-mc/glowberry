@@ -1308,6 +1308,8 @@ impl slabmc_structures::World for Region<'_> {
     }
 
     fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
+        // A placement above the build limit sees the top block's biome.
+        let y = y.clamp(self.bounds.min_y, self.bounds.max_y);
         let [qx, qy, qz] = self.ground.biome_cell(x, y, z);
         let quart_y = (qy - (self.bounds.min_y >> 2))
             .clamp(0, (self.bounds.max_y >> 2) - (self.bounds.min_y >> 2));
