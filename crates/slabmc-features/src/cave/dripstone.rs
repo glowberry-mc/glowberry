@@ -45,6 +45,7 @@ impl Stone {
         direction: Direction,
         length: i32,
         merge: bool,
+        attach: bool,
     ) {
         if !self.can_anchor(level, anchor) {
             return;
@@ -71,6 +72,14 @@ impl Stone {
                 .and_then(|state| state.with_str("thickness", thickness))
                 .and_then(|state| state.with_str("waterlogged", water))
                 .unwrap();
+            // Icicles mark the block touching their anchor.
+            let state = if attach {
+                state
+                    .with_str("attached", if i == 0 { "true" } else { "false" })
+                    .unwrap()
+            } else {
+                state
+            };
             set(level, pos, state);
         }
     }
@@ -132,7 +141,8 @@ impl Point {
         } else {
             1
         };
-        self.stone.spike(level, anchor, direction, length, false);
+        self.stone
+            .spike(level, anchor, direction, length, false, false);
         true
     }
 }
@@ -151,6 +161,10 @@ pub struct Cluster {
     edge_distance: i32,
     edge_chance: f32,
     height_difference: i32,
+    ceiling_only: bool,
+    attach: bool,
+    /// Whether a column may start in water. Icicles only start in air.
+    water: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -162,6 +176,7 @@ struct ClusterSample {
 
 impl Cluster {
     pub fn parse(json: &Value) -> Self {
+        let options = &json["placement_options"];
         Self {
             stone: Stone::parse(json),
             reach: integer(json, "floor_to_ceiling_search_range"),
@@ -178,10 +193,21 @@ impl Cluster {
             ),
             edge_chance: number(json, "chance_of_speleothem_at_max_distance_from_center"),
             height_difference: integer(json, "max_stalagmite_stalactite_height_diff"),
+            ceiling_only: match options["placement_mode"].as_str() {
+                None => false,
+                Some("ceiling_only") => true,
+                Some(other) => panic!("unknown speleothem placement mode {other}"),
+            },
+            water: options["allow_water_placement"].as_bool().unwrap_or(true),
+            attach: match options["base_block_transformer"].as_str() {
+                None => false,
+                Some("set_attached") => true,
+                Some(other) => panic!("unknown speleothem base transformer {other}"),
+            },
         }
     }
 
-        if !hollow(get(level, pos)) {
+        if !self.open(get(level, pos)) {
             return false;
         }
         let sample = ClusterSample {
@@ -216,11 +242,11 @@ impl Cluster {
         chance: f32,
         bias: f32,
     ) {
-        if !hollow(get(level, pos)) {
+        if !self.open(get(level, pos)) {
             return;
         }
-        let ceiling = scan(level, pos, Direction::Up, self.reach);
-        let mut floor = scan(level, pos, Direction::Down, self.reach);
+        let ceiling = self.anchor(level, pos, Direction::Up);
+        let mut floor = self.anchor(level, pos, Direction::Down);
         if ceiling.is_none() && floor.is_none() {
             return;
         }
@@ -234,6 +260,12 @@ impl Cluster {
         let (gap, max) = match (ceiling, floor) {
             // Size each spike using the distance between its anchors, then
             // shorten the pair if it occupies more blocks than fit between them.
+            // Nothing grows up to meet a ceiling-only spike, so the open
+            // gap bounds it.
+            (Some(top), Some(bottom)) if self.ceiling_only => {
+                let gap = top[1] - bottom[1] - 1;
+                (gap, height.min(gap))
+            }
             (Some(top), Some(bottom)) => {
                 let distance = top[1] - bottom[1];
                 (distance - 1, height.min(distance))
@@ -250,7 +282,9 @@ impl Cluster {
             upper = self.height(random, max, density, bias);
         }
         let mut lower = 0;
+        // A ceiling-only cluster still draws the floor's chance.
         if random.next_f64() < f64::from(chance)
+            && !self.ceiling_only
             && let Some(at) = floor
             && get(level, at).block() != LAVA.block()
         {
@@ -261,7 +295,14 @@ impl Cluster {
                 self.height(random, max, density, bias)
             };
         }
-        if upper + lower > gap && ceiling.is_some() && floor.is_some() {
+        if self.ceiling_only
+            && let Some(at) = ceiling
+        {
+            // The spike stops short of anything in its way, water included.
+            upper = (1..=upper)
+                .find(|&i| !self.open(get(level, add(at, [0, -i, 0]))))
+                .map_or(upper, |i| i - 1);
+        } else if upper + lower > gap && ceiling.is_some() && floor.is_some() {
             let smaller = (gap - upper).max(0);
             let bigger = lower.min(gap);
             lower = random.between(smaller, bigger);
@@ -269,10 +310,26 @@ impl Cluster {
         }
         let merged = random.next_bool() && upper > 0 && lower > 0 && upper + lower == gap;
         if let Some(at) = ceiling {
-            self.stone.spike(level, at, Direction::Down, upper, merged);
+            self.stone
+                .spike(level, at, Direction::Down, upper, merged, self.attach);
         }
         if let Some(at) = floor {
-            self.stone.spike(level, at, Direction::Up, lower, merged);
+            self.stone
+                .spike(level, at, Direction::Up, lower, merged, self.attach);
+        }
+    }
+
+    /// The first block in `direction` that isn't open, unless that is water
+    /// a cluster can't grow in.
+        let at = scan_until(level, pos, direction, self.reach, |state| self.open(state))?;
+        (!hollow(get(level, at))).then_some(at)
+    }
+
+    fn open(&self, state: BlockState) -> bool {
+        if self.water {
+            hollow(state)
+        } else {
+            state.data().is_air()
         }
     }
 
@@ -319,14 +376,19 @@ fn hollow(block: BlockState) -> bool {
     block.data().is_air() || block.block() == WATER.block()
 }
 
-fn scan(
+    scan_until(level, pos, direction, reach, hollow)
+}
+
+/// The first position within `reach` that isn't `open`.
+fn scan_until(
     mut pos: [i32; 3],
     direction: Direction,
     reach: i32,
+    open: impl Fn(BlockState) -> bool,
 ) -> Option<[i32; 3]> {
     for _ in 0..reach {
         let state = get(level, pos);
-        if !hollow(state) {
+        if !open(state) {
             return Some(pos);
         }
         pos = add(pos, direction.offset());

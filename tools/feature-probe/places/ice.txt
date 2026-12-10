@@ -1,0 +1,16 @@
+bedrock,stone*64,air*10,packed_ice*4,stone*20 | 0..19 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*60,packed_ice*4,air*10,packed_ice*4,stone*20 | 0..19 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,air*10,stone*20 | 0..4 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,air*6,packed_ice*4,stone*20 / -3..2 -3..0 : bedrock,stone*64,air*3,packed_ice*7,stone*20 / -6..-4 -6..6 : bedrock,stone*64,water*3,air*3,calcite*4,stone*20 | 0..19 | 0 2 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,air*40,packed_ice*4,stone*20 | 0..9 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,air*20,packed_ice*4,stone*20 | 0..19 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:large_icicle","placement":[]}
+bedrock,stone*60,packed_ice*4,air*14,calcite*2,packed_ice*4,stone*20 | 0..19 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:large_icicle","placement":[]}
+bedrock,stone*64,air*24,stone*20 / -4..4 -4..4 : bedrock,stone*64,air*30,stone*20 | 0..19 | 0 10 0 | minecraft:ice_caves | {"feature":"minecraft:large_icicle","placement":[]}
+bedrock,stone*64,air*2,packed_ice*4,stone*20 | 0..9 | 0 1 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,air*3,packed_ice*4,stone*20 / -2..2 -6..6 : bedrock,stone*64,air*4,packed_ice*4,stone*20 | 0..9 | 0 1 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,water*4,air*3,packed_ice*4,stone*20 | 0..9 | 0 6 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,water*6,air*1,packed_ice*4,stone*20 | 0..9 | 0 7 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,water*6,packed_ice*4,stone*20 | 0..4 | 0 3 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,air*8,packed_ice*4,stone*20 / -3..3 -3..3 : bedrock,stone*64,air*3,water*1,air*4,packed_ice*4,stone*20 | 0..9 | 0 6 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,air*50,packed_ice*4,stone*20 | 0..9 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
+bedrock,stone*64,air*8,packed_ice*1,air*1,packed_ice*3,stone*20 | 0..9 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
