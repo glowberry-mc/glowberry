@@ -12,7 +12,7 @@ use slabmc_data::{ItemId, StaticRegistry, SyncedRegistry};
 use super::{
     BlockStateProperty, Component, ComponentPatch, ComponentType, ComponentValue, CompoundData,
     Enchantment, EntityData, ItemStack,
-    persistent::{DYE_COLOURS, component_value, transient},
+    persistent::{DYE_COLOURS, EQUIPMENT_SLOTS, USE_ANIMATIONS, component_value, transient},
     registry_entries,
 };
 use crate::{
@@ -182,6 +182,10 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "map_id" => Component::Other(ComponentValue::VarInt(tag.as_int()?)),
         "banner_patterns" => Component::Other(banner_patterns(tag.as_list()?)?),
         "potion_contents" => Component::Other(potion(tag.as_compound()?)?),
+        "consumable" => Component::Other(consumable(tag.as_compound()?)?),
+        "equippable" => Component::Other(equippable(tag.as_compound()?)?),
+        "tooltip_display" => Component::Other(tooltip(tag.as_compound()?)?),
+        "dispense_behavior" => Component::Other(ComponentValue::Nbt(tag.clone())),
         "potion_duration_scale" => {
             Component::Other(ComponentValue::Float(tag.as_float()?.to_bits()))
         }
@@ -230,6 +234,180 @@ fn banner_patterns(layers: &[Tag]) -> Option<ComponentValue> {
     ))
 }
 
+fn consumable(saved: &Compound) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    Some(V::Record(
+        [
+            V::Float(
+                saved
+                    .get("consume_seconds")
+                    .and_then(Tag::as_float)
+                    .unwrap_or(1.6)
+                    .to_bits(),
+            ),
+            enum_value(saved.str("animation").unwrap_or("eat"), USE_ANIMATIONS)?,
+            optional(saved, "sound", sound)?,
+            V::Bool(saved.bool("has_consume_particles").unwrap_or(true)),
+            V::List(
+                saved
+                    .list("on_consume_effects")
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|effect| consume_effect(effect.as_compound()?))
+                    .collect::<Option<_>>()?,
+            ),
+        ]
+        .into(),
+    ))
+}
+
+fn equippable(saved: &Compound) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    Some(V::Record(
+        [
+            enum_value(saved.str("slot")?, EQUIPMENT_SLOTS)?,
+            optional(saved, "equip_sound", sound)?,
+            optional(saved, "asset_id", string)?,
+            optional(saved, "camera_overlay", string)?,
+            optional(saved, "allowed_entities", |tag| {
+            })?,
+            V::Bool(saved.bool("dispensable").unwrap_or(true)),
+            V::Bool(saved.bool("swappable").unwrap_or(true)),
+            V::Bool(saved.bool("damage_on_hurt").unwrap_or(true)),
+            V::Bool(saved.bool("equip_on_interact").unwrap_or(false)),
+            V::Bool(saved.bool("can_be_sheared").unwrap_or(false)),
+            optional(saved, "shearing_sound", sound)?,
+        ]
+        .into(),
+    ))
+}
+
+fn tooltip(saved: &Compound) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let hidden = saved
+        .list("hidden_components")
+        .unwrap_or_default()
+        .iter()
+        .map(|tag| {
+            Some(V::VarInt(registry_id(
+                "minecraft:data_component_type",
+                tag.as_str()?,
+            )?))
+        })
+        .collect::<Option<_>>()?;
+    Some(V::Record(
+        [
+            V::Bool(saved.bool("split_lines").unwrap_or(true)),
+            V::Bool(saved.bool("hide_tooltip").unwrap_or(false)),
+            V::List(hidden),
+        ]
+        .into(),
+    ))
+}
+
+fn optional(
+    saved: &Compound,
+    field: &str,
+    read: impl FnOnce(&Tag) -> Option<ComponentValue>,
+) -> Option<ComponentValue> {
+    Some(ComponentValue::Optional(match saved.get(field) {
+        Some(tag) => Some(Box::new(read(tag)?)),
+        None => None,
+    }))
+}
+
+fn string(tag: &Tag) -> Option<ComponentValue> {
+    Some(ComponentValue::String(tag.as_str()?.into()))
+}
+
+fn enum_value(name: &str, values: &[&str]) -> Option<ComponentValue> {
+    Some(ComponentValue::VarInt(
+        values.iter().position(|&value| name == value)? as i32,
+    ))
+}
+
+fn sound(tag: &Tag) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    if let Some(name) = tag.as_str() {
+        return Some(V::VarInt(registry_id("minecraft:sound_event", name)? + 1));
+    }
+    let value = tag.as_compound()?;
+    let range = optional(value, "range", |tag| {
+        Some(V::Float(tag.as_float()?.to_bits()))
+    })?;
+    Some(V::Record(
+        [
+            V::VarInt(0),
+            V::Record([string(value.get("sound_id")?)?, range].into()),
+        ]
+        .into(),
+    ))
+}
+
+    use ComponentValue as V;
+    if let Some(value) = tag.as_str() {
+        return Some(if let Some(tag) = value.strip_prefix('#') {
+        } else {
+        });
+    }
+        tag.as_list()?
+            .iter()
+            .map(|tag| Some(V::VarInt(registry_id(registry, tag.as_str()?)?)))
+            .collect::<Option<_>>()?,
+    ))
+}
+
+fn consume_effect(saved: &Compound) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let name = saved.str("type")?;
+    let id = registry_id("minecraft:consume_effect_type", name)?;
+    let value = match name {
+        "minecraft:apply_effects" => V::Record(
+            [
+                V::List(
+                    saved
+                        .list("effects")?
+                        .iter()
+                        .map(mob_effect)
+                        .collect::<Option<_>>()?,
+                ),
+                V::Float(
+                    saved
+                        .get("probability")
+                        .and_then(Tag::as_float)
+                        .unwrap_or(1.0)
+                        .to_bits(),
+                ),
+            ]
+            .into(),
+        ),
+        "minecraft:clear_all_effects" => V::Unit,
+        "minecraft:teleport_randomly" => V::Record(
+            [
+                V::Float(
+                    saved
+                        .get("diameter")
+                        .and_then(Tag::as_float)
+                        .unwrap_or(16.0)
+                        .to_bits(),
+                ),
+                V::Bool(saved.bool("directional_particles").unwrap_or(true)),
+            ]
+            .into(),
+        ),
+        "minecraft:play_sound" => sound(saved.get("sound")?)?,
+        _ => return None,
+    };
+    Some(V::Record([V::VarInt(id), value].into()))
+}
+
+fn mob_effect(effect: &Tag) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let saved = effect.as_compound()?;
+    let id = registry_id("minecraft:mob_effect", saved.str("id")?)?;
+    Some(V::Record([V::VarInt(id), effect_details(saved, 0)?].into()))
+}
+
 fn potion(saved: &Compound) -> Option<ComponentValue> {
     use ComponentValue as V;
     let potion = if let Some(name) = saved.get("potion") {
@@ -247,11 +425,7 @@ fn potion(saved: &Compound) -> Option<ComponentValue> {
         .list("custom_effects")
         .unwrap_or_default()
         .iter()
-        .map(|effect| {
-            let saved = effect.as_compound()?;
-            let id = registry_id("minecraft:mob_effect", saved.str("id")?)?;
-            Some(V::Record([V::VarInt(id), effect_details(saved, 0)?].into()))
-        })
+        .map(mob_effect)
         .collect::<Option<_>>()?;
     let name = saved
         .str("custom_name")

@@ -28,15 +28,15 @@ fn read_stack(value: &str, codec: StackCodec) -> ItemStack {
     item
 }
 
-// Captured with Mojang's 26.3 stream codecs and the vanilla registries.
+// Captured with Mojang's 26.4 stream codecs and the vanilla registries.
 const STACKS: &[(&str, &str, &str)] = &[
     ("empty", "00", "00"),
     ("plain", "01010000", "01010000"),
     ("stacked", "40010000", "40010000"),
     (
         "damage",
-        "019a08020003800102d00f",
-        "019a080200030280010202d00f",
+        "01b108020003800102d00f",
+        "01b1080200030280010202d00f",
     ),
     (
         "name_lore",
@@ -45,45 +45,45 @@ const STACKS: &[(&str, &str, &str)] = &[
     ),
     (
         "enchanted",
-        "019a0801000d0217012105",
-        "019a0801000d050217012105",
+        "01b10801000d0221051701",
+        "01b10801000d050221051701",
     ),
-    ("stored", "01f30a01002d012105", "01f30a01002d03012105"),
+    ("stored", "018c0b01002e012105", "018c0b01002e03012105"),
     (
         "attribute",
-        "01a40801001001030b706174696e613a746573744004000000000000000100",
-        "01a4080100101901030b706174696e613a746573744004000000000000000100",
+        "01bb0801001001030b706174696e613a746573744004000000000000000100",
+        "01bb080100101901030b706174696e613a746573744004000000000000000100",
     ),
     (
         "dyed_trim",
-        "01ac0802002f001234563a050d",
-        "01ac0802002f04001234563a02050d",
+        "01c308020030001234563b050d",
+        "01c30802003004001234563b02050d",
     ),
     (
         "potion",
-        "01f7090100350118010000ff000100015000010100010673616d706c65",
-        "01f709010035170118010000ff000100015000010100010673616d706c65",
+        "018f0a0100360118010000ff000100015000010100010673616d706c65",
+        "018f0a010036170118010000ff000100015000010100010673616d706c65",
     ),
     (
         "book",
-        "01dc0a010039055469746c650105436c65616e06506174696e61020208000548656c6c6f000a080005636f6c6f720003726564080004746578740005576f726c6400010800032e2e2e01",
-        "01dc0a01003944055469746c650105436c65616e06506174696e61020208000548656c6c6f000a080005636f6c6f720003726564080004746578740005576f726c6400010800032e2e2e01",
+        "01f50a01003a055469746c650105436c65616e06506174696e61020208000548656c6c6f000a080005636f6c6f720003726564080004746578740005576f726c6400010800032e2e2e01",
+        "01f50a01003a44055469746c650105436c65616e06506174696e61020208000548656c6c6f000a080005636f6c6f720003726564080004746578740005576f726c6400010800032e2e2e01",
     ),
     (
         "block_entity",
-        "01940301003e010a010007436f756e7465720708000a437573746f6d4e616d65000673616d706c6500",
-        "01940301003e23010a010007436f756e7465720708000a437573746f6d4e616d65000673616d706c6500",
+        "01a00301003f010a010007436f756e7465720708000a437573746f6d4e616d65000673616d706c6500",
+        "01a00301003f23010a010007436f756e7465720708000a437573746f6d4e616d65000673616d706c6500",
     ),
     (
         "container",
-        "01900501004d0300000101030100060800064e6573746564",
-        "01900501004d120300000101030100060800064e6573746564",
+        "01a60501004e0300000101030100060800064e6573746564",
+        "01a60501004e120300000101030100060800064e6573746564",
     ),
     ("removed", "010100020b13", "010100020b13"),
     (
         "profile",
-        "0101010048010000007b000001c8000003150000000a07666978747572650107666978747572650576616c756501067369676e6564010b706174696e613a736b696e00000101",
-        "010101004841010000007b000001c8000003150000000a07666978747572650107666978747572650576616c756501067369676e6564010b706174696e613a736b696e00000101",
+        "0101010049010000007b000001c8000003150000000a07666978747572650107666978747572650576616c756501067369676e6564010b706174696e613a736b696e00000101",
+        "010101004941010000007b000001c8000003150000000a07666978747572650107666978747572650576616c756501067369676e6564010b706174696e613a736b696e00000101",
     ),
     (
         "placement",
@@ -92,18 +92,49 @@ const STACKS: &[(&str, &str, &str)] = &[
     ),
     (
         "fallback",
-        "010103004409080000000100166d696e6563726166743a73746f6e655f627574746f6e520a04000473656564000000000000303908000a6c6f6f745f7461626c65001f6d696e6563726166743a6368657374732f73696d706c655f64756e67656f6e003b0a0800116d696e6563726166743a6f616b5f6c6f6700046178697300",
-        "01010300441e09080000000100166d696e6563726166743a73746f6e655f627574746f6e523f0a04000473656564000000000000303908000a6c6f6f745f7461626c65001f6d696e6563726166743a6368657374732f73696d706c655f64756e67656f6e003b1c0a0800116d696e6563726166743a6f616b5f6c6f6700046178697300",
+        "010103004509080000000100166d696e6563726166743a73746f6e655f627574746f6e530a04000473656564000000000000303908000a6c6f6f745f7461626c65001f6d696e6563726166743a6368657374732f73696d706c655f64756e67656f6e003c0a0800116d696e6563726166743a6f616b5f6c6f6700046178697300",
+        "01010300451e09080000000100166d696e6563726166743a73746f6e655f627574746f6e533f0a04000473656564000000000000303908000a6c6f6f745f7461626c65001f6d696e6563726166743a6368657374732f73696d706c655f64756e67656f6e003c1c0a0800116d696e6563726166743a6f616b5f6c6f6700046178697300",
     ),
     (
         "custom_nbt",
         "01010100000a0b000361727200000003000000050000000600000007010003796573010900056d697865640a0000000301000001000600004008000000000000000800000001780008000474657874000841eda0bdedb88042030007726567756c61720000000c00",
         "0101010000630a0b000361727200000003000000050000000600000007010003796573010900056d697865640a0000000301000001000600004008000000000000000800000001780008000474657874000841eda0bdedb88042030007726567756c61720000000c00",
     ),
+    (
+        "consumable_omitted",
+        "01010100183fcccccd01000100",
+        "0101010018083fcccccd01000100",
+    ),
+    (
+        "consumable_sound",
+        "0101010018400000000101f503010104f403",
+        "01010100180d400000000101f503010104f403",
+    ),
+    (
+        "equippable_omitted",
+        "01010100200400000000010101000000",
+        "01010100200b0400000000010101000000",
+    ),
+    (
+        "equippable_sounds",
+        "0101010020060133000001031e74010101010001000b706174696e613a736e69700140a00000",
+        "010101002021060133000001031e74010101010001000b706174696e613a736e69700140a00000",
+    ),
+    ("tooltip", "01010100120001020b0d", "0101010012050001020b0d"),
+    (
+        "dispense_ref",
+        "010101002d0800106d696e6563726166743a736865617273",
+        "010101002d130800106d696e6563726166743a736865617273",
+    ),
+    (
+        "dispense_direct",
+        "010101002d090a000000010800047479706500136d696e6563726166743a64726f705f6974656d00",
+        "010101002d23090a000000010800047479706500136d696e6563726166743a64726f705f6974656d00",
+    ),
 ];
 
 #[test]
-fn stack_stream_codecs_match_vanilla_26_3() {
+fn stack_stream_codecs_match_vanilla_26_4() {
     for &(name, trusted, untrusted) in STACKS {
         let stack = read_stack(trusted, StackCodec::Trusted);
         let creative = read_stack(untrusted, StackCodec::Untrusted);
@@ -132,7 +163,7 @@ fn stack_stream_codecs_match_vanilla_26_3() {
 }
 
 #[test]
-fn component_hashes_match_vanilla_26_3() {
+fn component_hashes_match_vanilla_26_4() {
     let expectations: &[(&str, &str, u32)] = &[
         ("damage", "minecraft:damage", 0xd2b5b49b),
         ("damage", "minecraft:max_damage", 0xe4873e28),
@@ -154,6 +185,13 @@ fn component_hashes_match_vanilla_26_3() {
         ("fallback", "minecraft:container_loot", 0x6f8ff3b9),
         ("fallback", "minecraft:debug_stick_state", 0xee8ff9e9),
         ("custom_nbt", "minecraft:custom_data", 0x87ef8284),
+        ("consumable_omitted", "minecraft:consumable", 0xc574b4c8),
+        ("consumable_sound", "minecraft:consumable", 0x63d07fcf),
+        ("equippable_omitted", "minecraft:equippable", 0x1dabb010),
+        ("equippable_sounds", "minecraft:equippable", 0xe32aa225),
+        ("tooltip", "minecraft:tooltip_display", 0x063f1a12),
+        ("dispense_ref", "minecraft:dispense_behavior", 0xb1477bc5),
+        ("dispense_direct", "minecraft:dispense_behavior", 0xadc751a2),
     ];
     for &(name, kind, expected) in expectations {
         let (_, bytes, _) = STACKS.iter().find(|test| test.0 == name).unwrap();
@@ -197,7 +235,7 @@ fn hostile_creative_components_are_rejected() {
 }
 
 #[test]
-fn inventory_packets_match_vanilla_26_3() {
+fn inventory_packets_match_vanilla_26_4() {
     let mut creative = Vec::new();
     creative.put_varint(serverbound::SET_CREATIVE_MODE_SLOT);
     creative.extend(hex("ffff0101020006090800064372c3a86d650b29020800084c696e65206f6e650a0800047465787400084c696e652074776f0100066974616c69630000"));
@@ -259,7 +297,7 @@ fn inventory_packets_match_vanilla_26_3() {
     );
     assert_eq!(packet.input, ContainerInput::Swap);
     assert!(packet.carried_item.matches(&ItemStack::EMPTY).unwrap());
-    let damaged = read_stack("019a08020003800102d00f", StackCodec::Trusted);
+    let damaged = read_stack("01b108020003800102d00f", StackCodec::Trusted);
     assert!(packet.changed_slots[&4].matches(&damaged).unwrap());
 }
 
@@ -273,7 +311,7 @@ fn constructed_patch_shares_storage_with_vanilla_stack() {
     ])
     .unwrap()
     .unwrap();
-    let captured = read_stack("019a08020003800102d00f", StackCodec::Trusted);
+    let captured = read_stack("01b108020003800102d00f", StackCodec::Trusted);
     assert!(Arc::ptr_eq(&patch, captured.patch().unwrap()));
     assert_eq!(captured.max_stack_size(), 1);
 }
@@ -293,7 +331,20 @@ fn saved_stacks_round_trip() {
         assert!(skipped.is_empty(), "{name} can't save {skipped:?}");
         let read = ItemStack::from_nbt(&nbt).unwrap();
         assert_eq!(read.to_nbt(|_| panic!("{name}")), Some(nbt), "{name}");
-        if read.patch().is_none_or(|patch| patch.kept().is_empty()) {
+        let fully_modelled = read.patch().is_none_or(|patch| patch.kept().is_empty());
+        if matches!(
+            name,
+            "consumable_omitted"
+                | "consumable_sound"
+                | "equippable_omitted"
+                | "equippable_sounds"
+                | "tooltip"
+                | "dispense_ref"
+                | "dispense_direct"
+        ) {
+            assert!(fully_modelled, "{name} lost its wire value");
+        }
+        if fully_modelled {
             let mut bytes = BytesMut::new();
             read.encode_optional(&mut bytes, StackCodec::Trusted);
             assert_eq!(bytes.as_ref(), hex(trusted).as_slice(), "{name}");

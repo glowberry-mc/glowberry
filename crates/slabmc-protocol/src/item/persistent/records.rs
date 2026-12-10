@@ -1,9 +1,10 @@
 //! Persistent fields for components whose stream values use the generic model.
 
 use super::{
-    ComponentType, DYE_COLOURS, Persistent, Tag, TransposeOption, Value, boolean, component_value,
-    effect, enumeration, fields, identifier, list, map, nbt_compound, nbt_value, registry,
-    registry_entries, string, template_value, text_value, transient, value_int, value_string,
+    ComponentType, DYE_COLOURS, EQUIPMENT_SLOTS, Persistent, Tag, TransposeOption, USE_ANIMATIONS,
+    Value, boolean, component_value, effect, enumeration, fields, identifier, list, map,
+    nbt_compound, nbt_value, registry, registry_entries, string, template_value, text_value,
+    transient, value_int, value_string,
 };
 
 type Persist = fn(&Value) -> Option<Persistent>;
@@ -42,14 +43,6 @@ fn record(value: &Value, schema: &[Field]) -> Option<Persistent> {
                 continue;
             }
             (Value::Float(bits), Float(default)) if *bits == default.to_bits() => continue,
-                if id
-                    .checked_sub(1)
-                    .and_then(|n| registry_entries(reg)?.get(n as usize))
-                    .copied()
-                    == Some(key) =>
-            {
-                continue;
-            }
             _ => value,
         };
         entries.push((string(name), persist(value)?));
@@ -156,6 +149,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
         "tooltip_display" => record(
             value,
             &[
+                ("split_lines", flag, Bool(true)),
                 ("hide_tooltip", flag, Bool(false)),
                 (
                     "hidden_components",
@@ -231,23 +225,8 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
         "equippable" => record(
             value,
             &[
-                (
-                    "slot",
-                    |v| {
-                        enum_value(
-                            v,
-                            &[
-                                "mainhand", "feet", "legs", "chest", "head", "offhand", "body",
-                                "saddle",
-                            ],
-                        )
-                    },
-                    Required,
-                ),
-                (
-                    "equip_sound",
-                    sound,
-                ),
+                ("slot", |v| enum_value(v, EQUIPMENT_SLOTS), Required),
+                ("equip_sound", sound, Optional),
                 ("asset_id", value_identifier, Optional),
                 ("camera_overlay", value_identifier, Optional),
                 (
@@ -259,10 +238,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                 ("damage_on_hurt", flag, Bool(true)),
                 ("equip_on_interact", flag, Bool(false)),
                 ("can_be_sheared", flag, Bool(false)),
-                (
-                    "shearing_sound",
-                    sound,
-                ),
+                ("shearing_sound", sound, Optional),
             ],
         ),
         "blocks_attacks" => blocks_attacks(value),
@@ -316,33 +292,8 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
             value,
             &[
                 ("consume_seconds", float, Float(1.6)),
-                (
-                    "animation",
-                    |v| {
-                        enum_value(
-                            v,
-                            &[
-                                "none",
-                                "eat",
-                                "drink",
-                                "block",
-                                "bow",
-                                "trident",
-                                "crossbow",
-                                "spyglass",
-                                "toot_horn",
-                                "brush",
-                                "bundle",
-                                "spear",
-                            ],
-                        )
-                    },
-                    Int(1),
-                ),
-                (
-                    "sound",
-                    sound,
-                ),
+                ("animation", |v| enum_value(v, USE_ANIMATIONS), Int(1)),
+                ("sound", sound, Optional),
                 ("has_consume_particles", flag, Bool(true)),
                 (
                     "on_consume_effects",
@@ -461,6 +412,12 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                 .iter()
                 .map(|(block, property)| Some((identifier(block), string(property.as_str()?))))
                 .collect::<Option<Vec<_>>>()?))
+        }
+        "dispense_behavior" => {
+            let Value::Nbt(tag @ (Tag::String(_) | Tag::List(_))) = value else {
+                return None;
+            };
+            Some(nbt_value(tag))
         }
         "container_loot" => {
             let Value::Nbt(Tag::Compound(tag)) = value else {

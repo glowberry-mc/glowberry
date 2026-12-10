@@ -23,6 +23,25 @@ pub(super) const DYE_COLOURS: &[&str] = &[
     "black",
 ];
 
+pub(super) const USE_ANIMATIONS: &[&str] = &[
+    "none",
+    "eat",
+    "drink",
+    "block",
+    "bow",
+    "trident",
+    "crossbow",
+    "spyglass",
+    "toot_horn",
+    "brush",
+    "bundle",
+    "spear",
+];
+
+pub(super) const EQUIPMENT_SLOTS: &[&str] = &[
+    "mainhand", "feet", "legs", "chest", "head", "offhand", "body", "saddle",
+];
+
 pub(in crate::item) fn component_value(
     ty: ComponentType,
     component: &Component,

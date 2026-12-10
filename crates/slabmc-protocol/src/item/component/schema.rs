@@ -96,7 +96,8 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
         | "debug_stick_state"
         | "recipes"
         | "lock"
-        | "container_loot" => Nbt,
+        | "container_loot"
+        | "dispense_behavior" => Nbt,
         "enchantment_glint_override" => Bool,
         "use_effects" => record!(Bool, Bool, Float),
         "minimum_attack_charge" | "potion_duration_scale" => Float,
@@ -134,9 +135,9 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
             AttributeDisplay,
         )),
         "custom_model_data" => record!(list!(Float), list!(Bool), list!(STR), list!(Int)),
-        "tooltip_display" => record!(Bool, list!(Registry("minecraft:data_component_type"))),
+        "tooltip_display" => record!(Bool, Bool, list!(Registry("minecraft:data_component_type"))),
         "food" => record!(Range(0, i32::MAX), Float, Bool),
-        "consumable" => record!(Float, VarInt, SOUND, Bool, list!(ConsumeEffect)),
+        "consumable" => record!(Float, VarInt, optional!(SOUND), Bool, list!(ConsumeEffect)),
         "use_remainder" | "sulfur_cube_content" => Stack,
         "use_cooldown" => record!(Float, optional!(Identifier)),
         "damage_resistant" => DAMAGE_TYPES,
@@ -151,7 +152,7 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
         "enchantable" => Range(1, i32::MAX),
         "equippable" => record!(
             VarInt,
-            SOUND,
+            optional!(SOUND),
             optional!(Identifier),
             optional!(Identifier),
             optional!(ENTITY_TYPES),
@@ -160,7 +161,7 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
             Bool,
             Bool,
             Bool,
-            SOUND,
+            optional!(SOUND),
         ),
         "death_protection" => list!(ConsumeEffect),
         "blocks_attacks" => record!(
