@@ -136,6 +136,11 @@ Biomes are almost always uniform per section, so the enum above is enough. All f
 ### Light
 
 ```rust
+    Uniform(u8),
+    Nibbles(Box<[u8; 2048]>),
+    Sparse(Box<[u8]>),                     // 64 B and 32 B per mixed cube
+    Implied,
+}
 struct ChunkLight {
     tops: [u64; 37],                       // open sky height per column, 9 bits
     // section masks: non empty, stored, written, changed
@@ -146,7 +151,11 @@ One copy, owned by the game thread and lit in place by `patinamc-light`. Vanilla
 
 Vanilla's null-array trick only covers layers that were never written. PatinaMC also re-collapses: when the light queue for a chunk drains, any layer whose 2,048 bytes are all equal becomes `Uniform`. That catches sky light above the terrain (all 15), sealed underground sections (all 0) and block light after the last torch is removed. Sky sections vanilla doesn't store read the bottom row of the stored section above; while that holds they are `Implied` and cost nothing.
 
-A lit flat chunk holds one 2,048 B array (the section with the surface in it) and about 1.2 KB of slots and masks: 3.3 KB against 14 KB. A test keeps it under 3,400 B.
+A layer that is left is mostly one level too. Lava at the bottom of a cave or a patch of glow lichen lights a corner of its section, and the surface cuts a sky layer into open sky above and dark below. When the queue drains, such a layer becomes `Sparse`: a byte for each of the section's 64 cubes of 4x4x4 blocks, which is either the level the whole cube holds or the number of a 32 byte block with the cube's own levels. A layer with more than 48 mixed cubes stays a full array. Reads take one more lookup, the first real write turns the layer back into `Nibbles` until the queue next drains, and the chunk packet and the saved chunk expand it, so the values on the wire and on disk are the same.
+
+With five players on normal terrain (seed 42, 1,267 chunks) there were 4,700 block light arrays and 1,847 sky light arrays, 5.2 per chunk and 13.4 MB together. On average 12.5 of a block light array's 64 cubes were mixed and 36.6 of a sky light array's, so the sparse forms come to about 4.5 MB.
+
+A lit flat chunk holds one sparse layer with no mixed cubes (the section with the surface in it) and about 1.7 KB of slots and masks: 1,728 B against vanilla's 14 KB. A test keeps it under 1,800 B.
 
 Light is not recomputed on load. See the parity traps in section 3.
 

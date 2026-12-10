@@ -19,7 +19,7 @@
 use patinamc_data::BlockState;
 
 use crate::{
-    chunk::{local_index, mask_range},
+    chunk::{bits, local_index, mask_range},
     occlusion,
 };
 
@@ -974,16 +974,6 @@ fn neighbours(x: i32, z: i32) -> impl Iterator<Item = (i32, i32)> {
     (-1..=1)
         .flat_map(move |dz| (-1..=1).map(move |dx| (x + dx, z + dz)))
         .filter(move |&p| p != (x, z))
-}
-
-fn bits(mut mask: u64) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        (mask != 0).then(|| {
-            let index = mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            index
-        })
-    })
 }
 
 /// Whether straight-down sky light stops between two vertically touching blocks.

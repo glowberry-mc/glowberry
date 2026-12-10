@@ -1,11 +1,32 @@
 //! One section's worth of one light channel.
 
+/// Bytes in a full layer: 4,096 levels at 4 bits each.
+const BYTES: usize = 2048;
+/// A sparse layer splits the section into this many 4x4x4 cubes.
+const CUBES: usize = 64;
+/// Bytes of one cube's levels: four rows of four levels for each of four
+/// heights, two bytes a row.
+const CUBE_BYTES: usize = 32;
+/// The first cube table value that names stored levels, not a level itself.
+const STORED: u8 = 16;
+/// More mixed cubes than this and a sparse layer saves under a fifth of the
+/// full array, which isn't worth the slower reads.
+const MAX_STORED_CUBES: usize = 48;
+
 /// Light levels for a 16x16x16 section, in vanilla's YZX order.
 #[derive(Clone, Debug, PartialEq, Eq)]
     /// Every voxel at one level. Costs no heap.
     Uniform(u8),
     /// Two 4 bit levels per byte, low nibble first.
-    Nibbles(Box<[u8; 2048]>),
+    Nibbles(Box<[u8; BYTES]>),
+    /// A settled layer that is mostly dark or mostly open sky. One byte for
+    /// each 4x4x4 cube, ordered like the levels, gives the level the whole
+    /// cube holds, or [`STORED`] plus the number of the 32 byte block that
+    /// follows the table with the cube's own levels. Lava at the bottom of a
+    /// cave lights a few cubes of its section, so this is a few hundred
+    /// bytes where the full array is 2,048. A write turns it back into
+    /// [`Nibbles`](Self::Nibbles) until the engine has settled again.
+    Sparse(Box<[u8]>),
     /// Sky light in a section that stores nothing: each column carries the
     /// level at the bottom of the nearest concrete layer above it, or 15 if
     /// there is none. That is what open air under an overhang settles to, so
@@ -13,17 +34,80 @@
     Implied,
 }
 
-    /// A stored array, collapsed when every level is the same.
-    pub fn from_nibbles(nibbles: Box<[u8; 2048]>) -> Self {
-        let first = nibbles[0];
-        if first >> 4 == first & 0xF && nibbles.iter().all(|&b| b == first) {
-        } else {
+/// Where the two bytes of each of a cube's 16 rows sit in a full layer.
+fn cube_rows(cube: usize) -> impl Iterator<Item = usize> {
+    let (y, z, x) = (cube >> 4, cube >> 2 & 3, cube & 3);
+    let first = y << 9 | z << 5 | x << 1;
+    (0..16).map(move |row| first + ((row >> 2) << 7) + ((row & 3) << 3))
+}
+
+/// The sparse form of a full layer, if few enough cubes are mixed.
+fn sparse(nibbles: &[u8; BYTES]) -> Option<Box<[u8]>> {
+    let mut packed = [0; CUBES + MAX_STORED_CUBES * CUBE_BYTES];
+    let mut len = CUBES;
+    for cube in 0..CUBES {
+        let first = nibbles[cube_rows(cube).next().expect("a cube has rows")];
+        let uniform = first >> 4 == first & 0xF
+            && cube_rows(cube).all(|at| nibbles[at] == first && nibbles[at + 1] == first);
+        if uniform {
+            packed[cube] = first & 0xF;
+            continue;
         }
+        if len == packed.len() {
+            return None;
+        }
+        packed[cube] = STORED + ((len - CUBES) / CUBE_BYTES) as u8;
+        for at in cube_rows(cube) {
+            packed[len..len + 2].copy_from_slice(&nibbles[at..at + 2]);
+            len += 2;
+        }
+    }
+    Some(packed[..len].into())
+}
+
+fn sparse_level(packed: &[u8], index: usize) -> u8 {
+    let (y, z, x) = (index >> 8, index >> 4 & 15, index & 15);
+    let cube = packed[(y >> 2) << 4 | (z >> 2) << 2 | x >> 2];
+    if cube < STORED {
+        return cube;
+    }
+    let block = CUBES + usize::from(cube - STORED) * CUBE_BYTES;
+    let byte = packed[block + ((y & 3) << 3 | (z & 3) << 1 | (x >> 1 & 1))];
+    (byte >> ((x & 1) * 4)) & 0xF
+}
+
+    /// A stored array, in the smallest form that holds it.
+    pub fn from_nibbles(nibbles: Box<[u8; BYTES]>) -> Self {
+        layer.collapse();
+        layer.thin();
+        layer
     }
 
     /// The 2,048 bytes vanilla stores and sends.
-    pub fn to_nibbles(&self) -> Box<[u8; 2048]> {
+    pub fn to_nibbles(&self) -> Box<[u8; BYTES]> {
+        let mut nibbles = Box::new([0; BYTES]);
+        self.write_nibbles(&mut nibbles);
+        nibbles
+    }
+
+    /// Writes the 2,048 bytes vanilla stores and sends.
+    pub(crate) fn write_nibbles(&self, out: &mut [u8; BYTES]) {
         match self {
+                for cube in 0..CUBES {
+                    let stored = packed[cube].checked_sub(STORED).map(|block| {
+                        let from = CUBES + usize::from(block) * CUBE_BYTES;
+                        &packed[from..from + CUBE_BYTES]
+                    });
+                    for (row, at) in cube_rows(cube).enumerate() {
+                        match stored {
+                            Some(levels) => {
+                                out[at..at + 2].copy_from_slice(&levels[row * 2..row * 2 + 2]);
+                            }
+                            None => out[at..at + 2].fill(packed[cube] * 0x11),
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -37,6 +121,9 @@
     /// Sets one level on a concrete layer, returning whether it changed.
     pub(crate) fn set(&mut self, index: usize, level: u8) -> bool {
         let nibbles = match self {
+            // A write that changes nothing leaves the compact forms alone.
+            _ if self.get(index) == Some(level) => return false,
+            _ => {
                     unreachable!()
                 };
                 nibbles
@@ -50,14 +137,28 @@
     }
 
     /// Back to `Uniform` if every level is the same.
-    pub(crate) fn compact(&mut self) {
+    pub(crate) fn collapse(&mut self) {
             let first = nibbles[0];
             if first >> 4 == first & 0xF && nibbles.iter().all(|&b| b == first) {
             }
         }
     }
 
+    /// From a full array to `Sparse` if that is much smaller.
+    pub(crate) fn thin(&mut self) {
+            && let Some(packed) = sparse(nibbles)
+        {
+        }
+    }
+
     pub(crate) fn is_zero(&self) -> bool {
+        match self {
+            // Only cubes hold levels here, and a stored cube is never uniform.
+        }
+    }
+
+    /// Heap bytes behind this layer, for measurements.
+    pub(crate) fn heap_bytes(&self) -> usize {
         match self {
         }
     }
@@ -75,8 +176,64 @@ mod tests {
         };
         assert_eq!(bytes[0], 0x70);
         assert!(layer.set(1, 0));
-        layer.compact();
+        layer.collapse();
         assert_eq!(
         );
+    }
+
+    /// A dim light in an otherwise dark section, as a full array.
+    fn glow() -> Box<[u8; 2048]> {
+        for index in 0..4096usize {
+            let (y, z, x) = (index >> 8, index >> 4 & 15, index & 15);
+            let distance = y.abs_diff(5) + z.abs_diff(9) + x.abs_diff(2);
+            layer.set(index, 7u8.saturating_sub(distance as u8));
+        }
+        layer.to_nibbles()
+    }
+
+    #[test]
+    fn sparse_layers_read_and_expand_as_the_array_they_came_from() {
+        let full = glow();
+            panic!("one dim light leaves most cubes dark")
+        };
+        assert!(packed.len() < 2048 / 2, "{} bytes", packed.len());
+        assert!(!layer.is_zero());
+
+        // Scattered levels over open sky, from a few voxels to most cubes.
+        let mut seed = 42u32;
+        let mut random = move |below: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % below
+        };
+        let scattered = (0..40).map(|round| {
+            for _ in 0..round * 3 {
+                layer.set(random(4096) as usize, random(16) as u8);
+            }
+            layer.to_nibbles()
+        });
+        for full in scattered.chain([full]) {
+            assert_eq!(layer.to_nibbles(), full);
+            assert!((0..4096).all(|index| layer.get(index) == direct.get(index)));
+        }
+    }
+
+    #[test]
+    fn sparse_layers_expand_on_a_real_write_only() {
+        let lit = layer.get(5 << 8 | 9 << 4 | 2);
+        assert_eq!(lit, Some(7));
+        assert!(!layer.set(5 << 8 | 9 << 4 | 2, 7));
+        assert!(layer.set(5 << 8 | 9 << 4 | 2, 0));
+        assert_eq!(layer.get(5 << 8 | 9 << 4 | 3), Some(6));
+    }
+
+    #[test]
+    fn busy_layers_stay_full_arrays() {
+        // Every cube mixed: nothing to gain.
+        let mut noisy = Box::new([0; 2048]);
+        for (at, byte) in noisy.iter_mut().enumerate() {
+            *byte = (at % 7) as u8;
+        }
+        assert!(matches!(
+        ));
     }
 }

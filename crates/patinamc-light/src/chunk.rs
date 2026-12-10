@@ -206,9 +206,11 @@ impl ChunkLight {
             return;
         };
         let layer = match &sky[source] {
-                let mut copy = Box::new([0; 2048]);
-                for row in copy.as_chunks_mut::<128>().0 {
-                    row.copy_from_slice(&nibbles[..128]);
+            concrete => {
+                let mut copy = concrete.to_nibbles();
+                let (bottom, above) = copy.split_at_mut(128);
+                for row in above.as_chunks_mut::<128>().0 {
+                    row.copy_from_slice(bottom);
                 }
             }
         };
@@ -228,24 +230,26 @@ impl ChunkLight {
     }
 
     /// Collapses the layers written this drain: uniform ones lose their
-    /// arrays, and sky in sections nothing stores becomes implied again where
-    /// it matches what the layers above imply.
+    /// arrays, sky in sections nothing stores becomes implied again where
+    /// it matches what the layers above imply, and what is left goes sparse
+    /// where that is smaller.
     pub(crate) fn compact(&mut self) {
+        let touched = std::mem::take(&mut self.touched);
         for channel in Channel::BOTH {
-            let mut touched = std::mem::take(&mut self.touched[channel as usize]);
-            while touched != 0 {
-                let index = touched.trailing_zeros() as usize;
-                touched &= touched - 1;
-                self.layers[channel as usize][index].compact();
+            for index in bits(touched[channel as usize]) {
+                self.layers[channel as usize][index].collapse();
             }
         }
         let sky = &self.layers[Channel::Sky as usize];
+        let mut nibbles = [0; 2048];
         for index in (0..sky.len()).rev() {
             if self.stored >> index & 1 != 0 {
                 continue;
             }
+            let layer = &self.layers[Channel::Sky as usize][index];
                 continue;
-            };
+            }
+            layer.write_nibbles(&mut nibbles);
             // Every row matches the bottom row of what is above.
             let rows = nibbles.as_chunks::<128>().0;
             let rows_equal = rows.iter().all(|row| row == &rows[0]);
@@ -257,6 +261,11 @@ impl ChunkLight {
             if implied {
                 // The layer now inherits light and has no array to save.
                 self.written[Channel::Sky as usize] &= !(1 << index);
+            }
+        }
+        for channel in Channel::BOTH {
+            for index in bits(touched[channel as usize]) {
+                self.layers[channel as usize][index].thin();
             }
         }
     }
@@ -306,6 +315,10 @@ impl ChunkLight {
                 mask &= mask - 1;
                 out.put_varint(2048);
                 match self.layer(channel, index) {
+                        let mut nibbles = [0; 2048];
+                        sparse.write_nibbles(&mut nibbles);
+                        out.put_slice(&nibbles);
+                    }
                 }
             }
         }
@@ -320,9 +333,7 @@ impl ChunkLight {
             .layers
             .iter()
             .flat_map(|l| l.iter())
-            .count()
-            * 2048;
-        layers.sum::<usize>() + arrays
+        layers.sum::<usize>() + arrays.sum::<usize>()
     }
 }
 
@@ -342,6 +353,17 @@ impl LightData for PacketLight<'_> {
 /// Index within a section, in vanilla's YZX order.
 pub(crate) fn local_index(x: usize, y: i32, z: usize) -> usize {
     (((y & 15) as usize) << 8) | (z << 4) | x
+}
+
+/// The set bits of `mask`, lowest first.
+pub(crate) fn bits(mut mask: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        (mask != 0).then(|| {
+            let index = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            index
+        })
+    })
 }
 
 /// Bits `from..to`.

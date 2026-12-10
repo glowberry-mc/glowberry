@@ -1609,10 +1609,11 @@ mod tests {
         }
         let center = world.chunk(ChunkPos { x: 0, z: 0 }).unwrap();
         assert!(center.light.is_lit());
-        // One array for the section holding the surface; every other layer
-        // is uniform. Within the budget in docs/memory.md.
+        // One sparse layer for the section holding the surface, with no
+        // mixed cubes; every other layer is uniform. Within the budget in
+        // docs/memory.md.
         let bytes = size_of::<patinamc_light::ChunkLight>() + center.light.heap_bytes();
-        assert!(bytes <= 3400, "{bytes} bytes of light in a flat chunk");
+        assert!(bytes <= 1800, "{bytes} bytes of light in a flat chunk");
         // Classic flat: grass at y -61, open sky from -60 up.
         assert_eq!(center.light.level(Channel::Sky, 3, -60, 3), 15);
         assert_eq!(center.light.level(Channel::Sky, 3, -61, 3), 0);
