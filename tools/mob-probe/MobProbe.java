@@ -118,7 +118,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("natural") || args[0].equals("suffocation");
+            boolean live = args[0].equals("natural") || args[0].equals("suffocation") || args[0].equals("path");
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
@@ -146,6 +146,7 @@ public final class MobProbe {
                     case "nether-mobs" -> netherMobs(server.overworld());
                     case "ghast" -> ghast(server.overworld());
                     case "strider" -> strider(server.getLevel(Level.NETHER));
+                    case "path" -> pathRecompute(server.overworld());
                     default -> throw new IllegalArgumentException(args[0]);
                 }
             }
@@ -462,6 +463,214 @@ public final class MobProbe {
             if (tick >= 300)
                 dump.printf("conversion tick %d removed %s%n", tick,
                     List.of(hoglin, piglin, brute).stream().map(Mob::isRemoved).toList());
+        }
+    }
+
+    static void pathRecompute(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        var rules = world.getGameRules();
+        rules.set(GameRules.SPAWN_MOBS, false, server);
+        rules.set(GameRules.RANDOM_TICK_SPEED, 0, server);
+        rules.set(GameRules.ADVANCE_WEATHER, false, server);
+        rules.set(GameRules.ADVANCE_TIME, false, server);
+        var chunks = world.getChunkSource();
+        chunks.setViewDistance(10);
+        chunks.setSimulationDistance(10);
+        anchor(world, 0, 16.5, 110.0, 8.5, true);
+        for (int cx = -2; cx <= 5; cx++) {
+            for (int cz = -2; cz <= 3; cz++) {
+                world.getChunk(cx, cz);
+            }
+        }
+        for (int w = 0; w < 5; w++) {
+            world.tick(() -> true);
+        }
+        var goalField = Mob.class.getDeclaredField("goalSelector");
+        goalField.setAccessible(true);
+        var targetField = Mob.class.getDeclaredField("targetSelector");
+        targetField.setAccessible(true);
+        int y = 80;
+        var air = Blocks.AIR.defaultBlockState();
+        var stone = Blocks.STONE.defaultBlockState();
+        var cobble = Blocks.COBBLESTONE.defaultBlockState();
+        var dirt = Blocks.DIRT.defaultBlockState();
+        var grass = Blocks.GRASS_BLOCK.defaultBlockState();
+        var shortGrass = Blocks.SHORT_GRASS.defaultBlockState();
+        var leaves1 = Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.DISTANCE, 1).setValue(BlockStateProperties.PERSISTENT, true);
+        var leaves2 = Blocks.OAK_LEAVES.defaultBlockState().setValue(BlockStateProperties.DISTANCE, 2).setValue(BlockStateProperties.PERSISTENT, true);
+        var lowerClosed = Blocks.OAK_DOOR.defaultBlockState();
+        var upperClosed = lowerClosed.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER);
+        var lowerOpen = lowerClosed.setValue(BlockStateProperties.OPEN, true);
+        var upperOpen = upperClosed.setValue(BlockStateProperties.OPEN, true);
+
+        for (var scenario : List.of(
+                "wall_late", "wall_early", "floor_removed",
+                "door_closed", "door_opened", "shortcut_wall",
+                "cosmetic_same_class", "far_solid",
+                "near_fire", "near_water", "near_lava", "near_cactus")) {
+            // Reset arena: stone floor at y-1, air at y..y+2, cleared chasm below.
+            for (int x = -2; x <= 44; x++) {
+                for (int z = 0; z <= 16; z++) {
+                    for (int dy = -5; dy <= 2; dy++) {
+                        var p = new BlockPos(x, y + dy, z);
+                        world.setBlock(p, dy == -1 ? stone : air, Block.UPDATE_NONE);
+                        world.getPathTypeCache().invalidate(p);
+                    }
+                }
+            }
+            if (scenario.equals("door_closed") || scenario.equals("door_opened") || scenario.equals("shortcut_wall")) {
+                int zMin = scenario.equals("door_closed") ? 6 : 5;
+                int zMax = scenario.equals("door_closed") ? 10 : 11;
+                for (int z = zMin; z <= zMax; z++) {
+                    for (int dy = 0; dy <= 1; dy++) {
+                        var p = new BlockPos(10, y + dy, z);
+                        world.setBlock(p, stone, Block.UPDATE_NONE);
+                        world.getPathTypeCache().invalidate(p);
+                    }
+                }
+                if (scenario.equals("door_closed")) {
+                    world.setBlock(new BlockPos(10, y, 8), lowerOpen, Block.UPDATE_NONE);
+                    world.setBlock(new BlockPos(10, y + 1, 8), upperOpen, Block.UPDATE_NONE);
+                    world.getPathTypeCache().invalidate(new BlockPos(10, y, 8));
+                    world.getPathTypeCache().invalidate(new BlockPos(10, y + 1, 8));
+                } else if (scenario.equals("door_opened")) {
+                    world.setBlock(new BlockPos(10, y, 8), lowerClosed, Block.UPDATE_NONE);
+                    world.setBlock(new BlockPos(10, y + 1, 8), upperClosed, Block.UPDATE_NONE);
+                    world.getPathTypeCache().invalidate(new BlockPos(10, y, 8));
+                    world.getPathTypeCache().invalidate(new BlockPos(10, y + 1, 8));
+                }
+            }
+            if (scenario.equals("cosmetic_same_class")) {
+                var p = new BlockPos(8, y, 7);
+                world.setBlock(p, leaves1, Block.UPDATE_NONE);
+                world.getPathTypeCache().invalidate(p);
+            }
+            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 2.5, y, 8.5);
+            pig.setNoGravity(false);
+            ((net.minecraft.world.entity.ai.goal.GoalSelector) goalField.get(pig)).removeAllGoals(g -> true);
+            ((net.minecraft.world.entity.ai.goal.GoalSelector) targetField.get(pig)).removeAllGoals(g -> true);
+            // Advance game time so each scenario starts cleanly past any previous timer.
+            for (int w = 0; w < 25; w++) {
+                world.tick(() -> true);
+            }
+            pig.setPos(2.5, y, 8.5);
+            pig.setDeltaMovement(Vec3.ZERO);
+            pig.setOnGround(true);
+            var nav = pig.getNavigation();
+            boolean moved = nav.moveTo(14.5, y, 8.5, 1.0);
+            var lastPath = nav.getPath();
+            int recomputes = 0;
+            var recomputeTicks = new ArrayList<Integer>();
+            boolean detoured = false;
+            boolean fell = false;
+            dump.printf("scenario %s moved=%s ground=%s below=%s start_nodes=%d start_reach=%s%n",
+                scenario, moved, pig.onGround(), world.getBlockState(new BlockPos(2, y - 1, 8)),
+                lastPath == null ? 0 : lastPath.getNodeCount(), lastPath != null && lastPath.canReach());
+
+            for (int t = 1; t <= 160; t++) {
+                switch (scenario) {
+                    case "wall_late" -> {
+                        if (t == 25) {
+                            for (int z = 6; z <= 10; z++) {
+                                world.setBlock(new BlockPos(10, y, z), stone, Block.UPDATE_ALL);
+                                world.setBlock(new BlockPos(10, y + 1, z), stone, Block.UPDATE_ALL);
+                            }
+                        }
+                    }
+                    case "wall_early" -> {
+                        if (t == 5) {
+                            for (int z = 6; z <= 10; z++) {
+                                world.setBlock(new BlockPos(8, y, z), stone, Block.UPDATE_ALL);
+                                world.setBlock(new BlockPos(8, y + 1, z), stone, Block.UPDATE_ALL);
+                            }
+                        }
+                    }
+                    case "floor_removed" -> {
+                        if (t == 25) {
+                            for (int x = 9; x <= 12; x++) {
+                                for (int z = 0; z <= 16; z++) {
+                                    world.setBlock(new BlockPos(x, y - 1, z), air, Block.UPDATE_ALL);
+                                }
+                            }
+                        }
+                    }
+                    case "door_closed" -> {
+                        if (t == 25) {
+                            world.setBlock(new BlockPos(10, y, 8), lowerClosed, Block.UPDATE_ALL);
+                            world.setBlock(new BlockPos(10, y + 1, 8), upperClosed, Block.UPDATE_ALL);
+                        }
+                    }
+                    case "door_opened" -> {
+                        if (t == 25) {
+                            world.setBlock(new BlockPos(10, y, 8), lowerOpen, Block.UPDATE_ALL);
+                            world.setBlock(new BlockPos(10, y + 1, 8), upperOpen, Block.UPDATE_ALL);
+                        }
+                    }
+                    case "shortcut_wall" -> {
+                        if (t == 25) {
+                            world.setBlock(new BlockPos(10, y, 8), air, Block.UPDATE_ALL);
+                            world.setBlock(new BlockPos(10, y + 1, 8), air, Block.UPDATE_ALL);
+                        }
+                    }
+                    case "cosmetic_same_class" -> {
+                        if (t >= 22 && t <= 45) {
+                            world.setBlock(new BlockPos(9, y - 1, 8), (t % 2 == 0) ? cobble : stone, Block.UPDATE_ALL);
+                            world.setBlock(new BlockPos(10, y - 1, 8), (t % 2 == 0) ? dirt : grass, Block.UPDATE_ALL);
+                            world.setBlock(new BlockPos(11, y, 8), (t % 2 == 0) ? shortGrass : air, Block.UPDATE_ALL);
+                            world.setBlock(new BlockPos(8, y, 7), (t % 2 == 0) ? leaves2 : leaves1, Block.UPDATE_ALL);
+                        }
+                    }
+                    case "far_solid" -> {
+                        if (t >= 22 && t <= 45) {
+                            world.setBlock(new BlockPos(40, y, 8), (t % 2 == 0) ? stone : air, Block.UPDATE_ALL);
+                            world.setBlock(new BlockPos(40, y + 1, 8), (t % 2 == 0) ? stone : air, Block.UPDATE_ALL);
+                        }
+                    }
+                    case "near_fire" -> {
+                        if (t == 25) {
+                            world.setBlock(new BlockPos(10, y, 8), Blocks.FIRE.defaultBlockState(), Block.UPDATE_ALL);
+                        }
+                    }
+                    case "near_water" -> {
+                        if (t == 25) {
+                            world.setBlock(new BlockPos(10, y, 8), Blocks.WATER.defaultBlockState(), Block.UPDATE_ALL);
+                        }
+                    }
+                    case "near_lava" -> {
+                        if (t == 25) {
+                            world.setBlock(new BlockPos(10, y, 8), Blocks.LAVA.defaultBlockState(), Block.UPDATE_ALL);
+                        }
+                    }
+                    case "near_cactus" -> {
+                        if (t == 25) {
+                            world.setBlock(new BlockPos(10, y - 1, 8), Blocks.SAND.defaultBlockState(), Block.UPDATE_ALL);
+                            world.setBlock(new BlockPos(10, y, 8), Blocks.CACTUS.defaultBlockState(), Block.UPDATE_ALL);
+                        }
+                    }
+                }
+                var afterEdit = nav.getPath();
+                if (afterEdit != lastPath && afterEdit != null) {
+                    recomputes++;
+                    recomputeTicks.add(t);
+                    lastPath = afterEdit;
+                    dump.printf("  recompute_on_edit tick=%d pos=%.2f,%.2f,%.2f nodes=%d reach=%s%n",
+                        t, pig.getX(), pig.getY(), pig.getZ(), afterEdit.getNodeCount(), afterEdit.canReach());
+                }
+                world.tick(() -> true);
+                var afterTick = nav.getPath();
+                if (afterTick != lastPath && afterTick != null) {
+                    recomputes++;
+                    recomputeTicks.add(t);
+                    lastPath = afterTick;
+                    dump.printf("  recompute_on_tick tick=%d pos=%.2f,%.2f,%.2f nodes=%d reach=%s%n",
+                        t, pig.getX(), pig.getY(), pig.getZ(), afterTick.getNodeCount(), afterTick.canReach());
+                }
+                if (Math.abs(pig.getZ() - 8.5) > 1.5) detoured = true;
+                if (pig.getY() < y - 0.5) fell = true;
+            }
+            dump.printf("result %s pos=%.2f,%.2f,%.2f recomputes=%d ticks=%s detoured=%s fell=%s done=%s%n",
+                scenario, pig.getX(), pig.getY(), pig.getZ(), recomputes, recomputeTicks, detoured, fell, nav.isDone());
+            pig.discard();
         }
     }
 

@@ -300,3 +300,17 @@ air too); the top of the world counts as air. The standing surface is half
 a block above the base of the exposed lava. Dry speed is 0.11550 against
 0.17500 on lava. Set `SLABMC_STRIDER_PROBE` to the probe directory for
 `strider_nbt_matches_vanilla_probe`, covering a saddled adult and a baby.
+
+
+## Path recomputation
+
+`tools/mob-probe/run.sh <directory> path` sends a pig across a stone platform
+with its goals cleared so only navigation runs, then edits blocks on, beside
+and far from its route: walls placed early and late, a removed floor, doors
+closed and opened, a shortcut opened in a wall, cosmetic edits with the same
+collision shape and surface class, distant solid edits, and fire, water, lava
+and cactus placed on the route. Vanilla only notifies navigating mobs when a
+block's collision shape changes and the block sits within the remaining node
+count of the midpoint between the mob and the path's end, subject to a 20-tick
+recomputation cooldown. Set `SLABMC_PATH_TRACE` to the resulting `mobs.txt`
+when running `path_recompute_matches_vanilla_probe`.
