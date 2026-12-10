@@ -139,29 +139,7 @@ jobs:
           - recipe
           - skeleton
           - piglin
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run the bot
-        env:
-          BOT_MODE: ${{ matrix.mode }}
-        run: |
-          mkdir -p e2e-bin
-          tar -xf e2e-binaries.tar -C e2e-bin
-          tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
-
-  # Modes that fail today. They run here without gating merges until they
-  # pass, then move into e2e.
-  e2e-watch:
-    name: e2e watch (${{ matrix.mode }})
-    needs: build
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
-    timeout-minutes: 15
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [fortress]
+          - fortress
     steps:
       - uses: actions/checkout@v4
 
