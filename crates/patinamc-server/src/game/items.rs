@@ -281,7 +281,24 @@ fn pairing(item: &DroppedItem, kind: i32) -> [Bytes; 2] {
         data: 0,
         velocity: item.sync.velocity,
     });
-    [add, stack_data(item)]
+    let data = small_entity_pairing_data(
+        item.id,
+        item.saved.fire > 0,
+        (play::ITEM_ENTITY_ITEM, EntityData::ItemStack(&item.stack)),
+    );
+    [add, data]
+}
+
+pub(super) fn small_entity_pairing_data(
+    id: i32,
+    burning: bool,
+    data: (u8, EntityData<'_>),
+) -> Bytes {
+    let values = [(play::ENTITY_SHARED_FLAGS, EntityData::Byte(1)), data];
+    encode(&play::SetEntityData {
+        entity_id: id,
+        values: &values[usize::from(!burning)..],
+    })
 }
 
 fn stack_data(item: &DroppedItem) -> Bytes {
@@ -374,4 +391,46 @@ pub(super) fn position_sync(
         pitch,
         on_ground,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::{BufMut, BytesMut};
+    use patinamc_data::ItemId;
+    use patinamc_protocol::{Clientbound, WriteExt, item::StackCodec};
+
+    use super::*;
+    use crate::rng::Rng;
+
+    #[test]
+    fn item_pairing_omits_default_flags_and_stack_updates_contain_only_the_stack() {
+        let stack = ItemStack::new(ItemId::from_name("stick").unwrap(), 2, None);
+        let mut item = DroppedItem::new(9, 1, [0.0; 3], [0.0; 3], stack, &mut Rng::seeded(42));
+        let expected = |burning| {
+            let mut packet = BytesMut::new();
+            packet.put_varint(play::SetEntityData::ID);
+            packet.put_u8(9);
+            if burning {
+                packet.put_slice(&[0, 0, 1]);
+            }
+            packet.put_slice(&[8, 7]);
+            item.stack.encode_optional(&mut packet, StackCodec::Trusted);
+            packet.put_u8(0xff);
+            packet.freeze()
+        };
+        let unlit = expected(false);
+        let lit = expected(true);
+        assert_eq!(pairing(&item, 0)[1], unlit);
+        item.saved.fire = 300;
+        assert_eq!(pairing(&item, 0)[1], lit);
+
+        item.stack = item.stack.with_count(3);
+        item.sync.stack_changed = true;
+        let mut merge = BytesMut::new();
+        merge.put_varint(play::SetEntityData::ID);
+        merge.put_slice(&[9, 8, 7]);
+        item.stack.encode_optional(&mut merge, StackCodec::Trusted);
+        merge.put_u8(0xff);
+        assert_eq!(changes(&mut item).last(), Some(&merge.freeze()));
+    }
 }

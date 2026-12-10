@@ -13,6 +13,7 @@
 //! With `--gravity` it checks falling sand, torch drops and leaf decay.
 //! With `--suffocate` it checks in-wall damage inside stone and safety inside glass.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
+//! With `--cauldron` it fills and drains cauldrons, uses bottles and washes dye.
 //! With `--mob` it summons a pig, attacks it twice and picks up its drops.
 //! With `--breed` it breeds two cows and checks the calf and experience.
 //! With `--path` it leads a cow around a wall with wheat.
@@ -49,6 +50,7 @@ use std::{
 use azalea::{ClientInformation, WalkDirection, core::position::ChunkPos, prelude::*};
 
 mod buckets;
+mod cauldrons;
 mod creeper;
 mod enchant;
 mod enderman;
@@ -101,6 +103,7 @@ async fn main() -> AppExit {
             "--craft" => state.craft = true,
             "--smelt" => state.smelt = true,
             "--bucket" => state.bucket = true,
+            "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
             "--gravity" => state.gravity = true,
             "--suffocate" => state.suffocate = true,
@@ -155,6 +158,7 @@ pub struct State {
     craft: bool,
     smelt: bool,
     bucket: bool,
+    cauldron: bool,
     plants: bool,
     gravity: bool,
     suffocate: bool,
@@ -296,6 +300,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.plants {
         return plants::handle(bot, event).await;
+    }
+    if state.cauldron {
+        return cauldrons::handle(bot, event).await;
     }
     if state.bucket {
         return buckets::handle(bot, event).await;

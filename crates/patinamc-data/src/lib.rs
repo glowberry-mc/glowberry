@@ -99,6 +99,19 @@ pub struct RegistryTags {
     pub tags: &'static [Tag],
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct BiomeClimate {
+    pub temperature: f32,
+    pub frozen: bool,
+    pub precipitation: bool,
+}
+
+impl BiomeClimate {
+    pub fn get(biome: u16) -> Option<Self> {
+        BIOME_CLIMATES.get(usize::from(biome)).copied()
+    }
+}
+
 #[derive(Debug)]
 pub struct Tag {
     pub name: &'static str,

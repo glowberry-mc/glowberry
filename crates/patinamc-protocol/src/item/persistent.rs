@@ -4,6 +4,25 @@ mod records;
 use super::{Component, ComponentType, ComponentValue as Value, ItemStack, registry_entries};
 use crate::nbt::{Compound, Tag};
 
+pub(super) const DYE_COLOURS: &[&str] = &[
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+
 pub(in crate::item) fn component_value(
     ty: ComponentType,
     component: &Component,

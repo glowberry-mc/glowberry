@@ -1,8 +1,8 @@
 //! Persistent fields for components whose stream values use the generic model.
 
 use super::{
-    ComponentType, Persistent, Tag, TransposeOption, Value, boolean, component_value, effect,
-    enumeration, fields, identifier, list, map, nbt_compound, nbt_value, registry,
+    ComponentType, DYE_COLOURS, Persistent, Tag, TransposeOption, Value, boolean, component_value,
+    effect, enumeration, fields, identifier, list, map, nbt_compound, nbt_value, registry,
     registry_entries, string, template_value, text_value, transient, value_int, value_string,
 };
 
@@ -58,24 +58,6 @@ fn record(value: &Value, schema: &[Field]) -> Option<Persistent> {
 }
 
 const SOUND_REGISTRY: &str = "minecraft:sound_event";
-const DYE_COLOURS: &[&str] = &[
-    "white",
-    "orange",
-    "magenta",
-    "light_blue",
-    "yellow",
-    "lime",
-    "pink",
-    "gray",
-    "light_gray",
-    "cyan",
-    "purple",
-    "blue",
-    "brown",
-    "green",
-    "red",
-    "black",
-];
 
 pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> {
     match name {

@@ -39,6 +39,9 @@ impl Game {
     }
 
     pub(super) fn random_tick_chunk(&mut self, pos: ChunkPos, speed: i32) {
+        if self.world.is_raining() && self.world.loaded(pos).is_some() {
+            self.tick_precipitation(pos, speed);
+        }
         let Some(chunk) = self.world.loaded(pos) else {
             return;
         };
@@ -57,10 +60,31 @@ impl Game {
                 let state = self.world.block(at);
                     let mut level =
                         BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                    (self.rules.behaviour(state).random_tick)(&mut level, at, state);
+                    (self.rules.behaviour(state).random_tick)(&mut level, at, state, &mut self.rng);
                     let effects = level.effects;
                     self.apply_effects(effects);
                 }
+            }
+        }
+    }
+
+    fn tick_precipitation(&mut self, chunk: ChunkPos, speed: i32) {
+        for _ in 0..speed {
+            if self.rng.below(48) != 0 {
+                continue;
+            }
+            let offset = self.rng.below(256);
+            let (x, z) = ((offset & 15) as usize, (offset >> 4) as usize);
+            let y = self.world.loaded(chunk).unwrap().height(2, x, z) - 1;
+            let pos = BlockPos::new(chunk.x * 16 + x as i32, y, chunk.z * 16 + z as i32);
+            let state = self.world.block(pos);
+            if let Some(precipitate) = self.rules.behaviour(state).precipitation
+                && let Some(precipitation) = self.world.precipitation_at_surface(pos)
+            {
+                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                precipitate(&mut level, pos, state, precipitation, &mut self.rng);
+                let effects = level.effects;
+                self.apply_effects(effects);
             }
         }
     }

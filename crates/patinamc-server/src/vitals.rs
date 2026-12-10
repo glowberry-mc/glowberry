@@ -26,6 +26,7 @@ pub enum DamageKind {
     Stalactite,
     FallingBlock,
     OnFire,
+    Lava,
     Fireball,
     /// A fireball whose shooter is gone.
     UnattributedFireball,
@@ -53,6 +54,7 @@ impl DamageKind {
             DamageKind::Stalactite => "minecraft:falling_stalactite",
             DamageKind::FallingBlock => "minecraft:falling_block",
             DamageKind::OnFire => "minecraft:on_fire",
+            DamageKind::Lava => "minecraft:lava",
             DamageKind::Fireball => "minecraft:fireball",
             DamageKind::UnattributedFireball => "minecraft:unattributed_fireball",
             DamageKind::Drown => "minecraft:drown",
@@ -226,6 +228,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::FallingBlock => "death.attack.fallingBlock",
         DamageKind::OnFire | DamageKind::UnattributedFireball => "death.attack.onFire",
         DamageKind::Fireball => "death.attack.fireball",
+        DamageKind::Lava => "death.attack.lava",
         DamageKind::GenericKill => "death.attack.genericKill",
         DamageKind::Drown => "death.attack.drown",
         DamageKind::InWall => "death.attack.inWall",

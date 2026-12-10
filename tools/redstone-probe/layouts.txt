@@ -698,3 +698,17 @@ case daylight 216 2200 -1 2
 2165 10 0 5 daylight_detector[inverted=true]
 2190 10 0 2 air
 2190 10 0 5 air
+
+case comparator_cauldron 224 27 -1 1
+0 0 -1 0 15 -1 15 stone
+0 2 0 2 cauldron
+0 3 0 2 comparator[facing=west]
+0 place 4 0 2 7 0 2 redstone_wire
+3 2 0 2 water_cauldron[level=1]
+6 2 0 2 water_cauldron[level=2]
+9 2 0 2 water_cauldron[level=3]
+12 2 0 2 water_cauldron[level=1]
+15 2 0 2 lava_cauldron
+18 2 0 2 powder_snow_cauldron[level=2]
+21 2 0 2 powder_snow_cauldron[level=3]
+24 2 0 2 cauldron

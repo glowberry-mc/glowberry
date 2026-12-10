@@ -61,6 +61,7 @@ use crate::{
 mod bows;
 mod bubbles;
 mod buckets;
+mod cauldrons;
 #[path = "commands/mod.rs"]
 mod commands;
 mod dimensions;
@@ -1797,7 +1798,7 @@ impl Game {
             let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
             let mut level = BlockWorld::new(world, rules, changes);
             let old = level.block(pos);
-            let result = block::use_item_on(&mut level, &actor, item, hit, &obstacles);
+            let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             placed = result == UseResult::Placed;
             pass = result == UseResult::Ignored;
             ignited = result == UseResult::Ignited;
@@ -2091,6 +2092,7 @@ impl Game {
             self.tick_vitals(i);
             self.tick_player_use(i);
             self.tick_player_projectiles(i);
+            self.tick_player_cauldron(i);
             self.tick_player_bubbles(i);
             self.tick_portal(i);
             self.pick_up_items(i);
@@ -2332,7 +2334,8 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::FallingBlock { .. }
             | Effect::PrimeTnt { .. }
             | Effect::Dispense { .. }
-            | Effect::OpenMenu { .. } => {
+            | Effect::OpenMenu { .. }
+            | Effect::ChangeHeldItem { .. } => {
                 continue;
             }
         };

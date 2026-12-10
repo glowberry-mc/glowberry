@@ -637,6 +637,16 @@ impl Game {
                         self.open_menu(index, pos);
                     }
                 }
+                block::Effect::ChangeHeldItem {
+                    entity_id,
+                    hand,
+                    change,
+                } => {
+                    if let Some(index) = self.players.iter().position(|p| p.entity_id == entity_id)
+                    {
+                        self.change_held_item(index, hand, change);
+                    }
+                }
                 other => rest.push(other),
             }
         }
@@ -777,7 +787,9 @@ impl Game {
         {
             return false;
         }
-        if kind == DamageKind::OnFire && player.effects.level("minecraft:fire_resistance") > 0 {
+        if matches!(kind, DamageKind::OnFire | DamageKind::Lava)
+            && player.effects.level("minecraft:fire_resistance") > 0
+        {
             return false;
         }
         let resistance = player.effects.resistance(kind.registry_name());

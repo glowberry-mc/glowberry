@@ -24,6 +24,7 @@ pub(crate) const ORB: &str = "minecraft:experience_orb";
 #[derive(Clone)]
 pub struct SavedFields {
     health: i16,
+    pub fire: i16,
     pub no_gravity: bool,
     extra: Option<Arc<Compound>>,
 }
@@ -32,6 +33,7 @@ impl Default for SavedFields {
     fn default() -> Self {
         Self {
             health: 5,
+            fire: 0,
             no_gravity: false,
             extra: None,
         }
@@ -40,17 +42,18 @@ impl Default for SavedFields {
 
 impl SavedFields {
     /// Items and orbs truncate their remaining health to an integer after a hit.
-    pub fn hurt(&mut self, amount: f32) -> bool {
+    /// Returns whether the hit killed it, or nothing if it did not take damage.
+    pub fn hurt(&mut self, amount: f32) -> Option<bool> {
         if self
             .extra
             .as_ref()
             .and_then(|extra| extra.bool("Invulnerable"))
             == Some(true)
         {
-            return false;
+            return None;
         }
         self.health = (f32::from(self.health) - amount) as i16;
-        self.health <= 0
+        Some(self.health <= 0)
     }
 }
 
@@ -210,7 +213,7 @@ impl Base {
             .with("Motion", self.velocity.map(Tag::Double).to_vec())
             .with("Rotation", self.rotation.map(Tag::Float).to_vec())
             .with("fall_distance", 0.0_f64)
-            .with("Fire", 0_i16)
+            .with("Fire", saved.fire)
             .with("Air", 300_i16)
             .with("OnGround", self.on_ground)
             .with("Invulnerable", false)
@@ -238,8 +241,8 @@ impl SavedFields {
                     | "NoGravity",
                     _,
                 )
+                | ("Fire", Tag::Short(_))
                 | ("Air", Tag::Short(300))
-                | ("Fire", Tag::Short(0))
                 | ("Invulnerable", Tag::Byte(0))
                 | ("PortalCooldown", Tag::Int(0))
                 | ("fall_distance", Tag::Double(0.0)) => true,
@@ -256,6 +259,7 @@ impl SavedFields {
         }
         Self {
             health: nbt.short("Health").unwrap_or(5),
+            fire: nbt.short("Fire").unwrap_or(0),
             no_gravity: nbt.bool("NoGravity").unwrap_or(false),
             extra: (!extra.is_empty()).then(|| Arc::new(extra)),
         }

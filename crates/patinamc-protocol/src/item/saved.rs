@@ -12,7 +12,7 @@ use patinamc_data::{ItemId, StaticRegistry, SyncedRegistry};
 use super::{
     BlockStateProperty, Component, ComponentPatch, ComponentType, ComponentValue, CompoundData,
     Enchantment, EntityData, ItemStack,
-    persistent::{component_value, transient},
+    persistent::{DYE_COLOURS, component_value, transient},
     registry_entries,
 };
 use crate::{
@@ -179,6 +179,7 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         }
         "dyed_color" => Component::Other(ComponentValue::Int(tag.as_int()?)),
         "map_id" => Component::Other(ComponentValue::VarInt(tag.as_int()?)),
+        "banner_patterns" => Component::Other(banner_patterns(tag.as_list()?)?),
         "potion_contents" => Component::Other(potion(tag.as_compound()?)?),
         "potion_duration_scale" => {
             Component::Other(ComponentValue::Float(tag.as_float()?.to_bits()))
@@ -191,6 +192,41 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         }
         _ => return None,
     })
+}
+
+fn banner_patterns(layers: &[Tag]) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    Some(V::List(
+        layers
+            .iter()
+            .map(|layer| {
+                let layer = layer.as_compound()?;
+                let colour = DYE_COLOURS
+                    .iter()
+                    .position(|&colour| Some(colour) == layer.str("color"))?;
+                let pattern = layer.get("pattern")?;
+                let pattern = if let Some(name) = pattern.as_str() {
+                    V::VarInt(registry_id("minecraft:banner_pattern", name)? + 1)
+                } else {
+                    let direct = pattern.as_compound()?;
+                    V::Record(
+                        [
+                            V::VarInt(0),
+                            V::Record(
+                                [
+                                    V::String(direct.str("asset_id")?.into()),
+                                    V::String(direct.str("translation_key")?.into()),
+                                ]
+                                .into(),
+                            ),
+                        ]
+                        .into(),
+                    )
+                };
+                Some(V::Record([pattern, V::VarInt(colour as i32)].into()))
+            })
+            .collect::<Option<_>>()?,
+    ))
 }
 
 fn potion(saved: &Compound) -> Option<ComponentValue> {

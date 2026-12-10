@@ -179,9 +179,14 @@ impl Game {
                 ITEMS => {
                     let bubbles = self.entities.tick_item(slot, &self.world, &mut self.rng);
                     self.bubble_particles(bubbles);
+                    self.tick_item_cauldron(slot);
                 }
                 ORBS => self.tick_orb(slot),
-                ARROWS => self.tick_arrow(slot),
+                ARROWS => {
+                    let before = self.entities.arrow(slot).pos;
+                    self.tick_arrow(slot);
+                    self.tick_arrow_cauldron(slot, before);
+                }
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
                 FIREBALLS | LARGE_FIREBALLS => self.tick_fireball(slot),
@@ -336,6 +341,7 @@ impl Game {
         if self.entities.mob(slot).villager().is_some() {
             self.pick_up_villager_items(slot);
         }
+        self.tick_mob_cauldron(slot);
         self.bubble_particles(result.bubble_surfaces);
         if result.growth_particle {
             self.send_growth_particle(slot);
@@ -578,7 +584,8 @@ impl Game {
         if (mob.ty.hooks.fire_immune
             && !reflected_ghast_shot
             && enchanting::damage_tag(source, "minecraft:is_fire"))
-            || (source == "minecraft:on_fire" && mob.effects.level("minecraft:fire_resistance") > 0)
+            || (matches!(source, "minecraft:on_fire" | "minecraft:lava")
+                && mob.effects.level("minecraft:fire_resistance") > 0)
         {
             return false;
         }

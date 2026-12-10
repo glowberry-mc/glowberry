@@ -150,6 +150,11 @@ impl ItemId {
         self.data().tool()
     }
 
+    /// Whether the item's default damage resistance covers fire.
+    pub fn fireproof(self) -> bool {
+        FIREPROOF_ITEMS.binary_search(&self.0).is_ok()
+    }
+
     pub fn placed_block(self) -> Option<BlockId> {
         let block = self.data().block;
         (block != u16::MAX).then_some(BlockId(block))

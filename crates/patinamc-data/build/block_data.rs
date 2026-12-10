@@ -320,6 +320,7 @@ pub fn generate(
     let mut melee = Vec::new();
     let mut armour = Vec::new();
     let mut villager_food = Vec::new();
+    let mut fireproof = Vec::new();
     out.push_str("];\nstatic ITEM_DATA: &[ItemData] = &[\n");
     for (id, item) in data.items.iter().enumerate() {
         assert_eq!(usize::from(item.id), id);
@@ -335,6 +336,9 @@ pub fn generate(
         if let Some(nutrition) = defaults.villager_food {
             villager_food.push((id, nutrition));
         }
+        if defaults.fireproof {
+            fireproof.push(id as u16);
+        }
         writeln!(
             out,
             "ItemData {{ block: {}, max_damage: {}, max_stack_size: {}, equipment_slot: {}, creative_breaking: {}, tool: {} }},",
@@ -348,6 +352,7 @@ pub fn generate(
         .unwrap();
     }
     out.push_str("];\n");
+    writeln!(out, "static FIREPROOF_ITEMS: &[u16] = &{fireproof:?};").unwrap();
     out.push_str("static ITEM_MELEE: &[(u16, MeleeData)] = &[\n");
     for (id, (damage, speed, durability, piercing)) in melee {
         writeln!(out, "({id}, MeleeData {{ damage: {damage:?}, speed: {speed:?}, durability: {durability}, piercing: {piercing} }}),").unwrap();
@@ -468,6 +473,7 @@ struct ItemDefaults {
     melee: (f64, f64, u8, bool),
     armour: (f32, f32),
     villager_food: Option<i32>,
+    fireproof: bool,
 }
 
 /// The default components the server needs to judge inventory clicks,
@@ -615,6 +621,7 @@ fn item_defaults(
         villager_food: components["minecraft:villager_food"]["nutrition"]
             .as_i64()
             .map(|nutrition| i32::try_from(nutrition).expect("villager food nutrition")),
+        fireproof: components["minecraft:damage_resistant"]["types"] == "#minecraft:is_fire",
     }
 }
 

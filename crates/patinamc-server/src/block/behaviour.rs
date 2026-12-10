@@ -1,7 +1,15 @@
-use patinamc_data::{Aabb, BlockId, BlockState, ItemId, property::Direction};
-use patinamc_protocol::packets::block::BlockPos;
+use std::collections::HashMap;
 
-use super::{BlockWorld, Placing, Support, interact::Actor, shape, vanilla::Vanilla};
+use patinamc_data::{Aabb, BlockId, BlockState, ItemId, property::Direction};
+use patinamc_protocol::{
+    item::ItemStack,
+    packets::block::{BlockPos, Hand},
+};
+
+use super::{
+    BlockWorld, CauldronExchange, Placing, Support, interact::Actor, shape, vanilla::Vanilla,
+};
+use crate::rng::Rng;
 
 /// What a family of blocks does beyond its static data, as plain
 /// functions. A family fills in what it changes and takes the rest from
@@ -24,6 +32,8 @@ pub struct Behaviour {
     /// A player right clicked the block. Returns whether the block used the
     /// click, as doors do by opening; if not, the held item gets it.
     pub interact: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool,
+    /// The held item is offered to the clicked block before ordinary interaction.
+    pub interact_item: InteractItem,
     /// A player hit the block, before any digging.
     pub attack: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
     /// Runs when a player breaks the block, before its break effect.
@@ -37,7 +47,10 @@ pub struct Behaviour {
     /// A tick the block scheduled for itself came due.
     pub scheduled_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
     /// A random position selected this block during the chunk tick.
-    pub random_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState),
+    pub random_tick: fn(&mut BlockWorld<'_>, BlockPos, BlockState, &mut Rng),
+    /// Rain or snow has reached the top block of a sampled column.
+    pub precipitation: Option<Precipitate>,
+    /// An effect entities get from touching a block's interior.
     /// Another block took this one's place, given the state that went and
     /// whether a piston moved it. Only writes that notify neighbours, or a
     /// piston's, get here.
@@ -55,8 +68,30 @@ pub struct Behaviour {
     pub block_event: fn(&mut BlockWorld<'_>, BlockPos, BlockState, u8, u8) -> bool,
 }
 
+pub struct InsideEffect {
+    pub shape: Aabb,
+    pub action: InsideAction,
+}
+
+#[derive(Clone, Copy)]
+pub enum InsideAction {
+    Extinguish(fn(&mut BlockWorld<'_>, BlockPos)),
+    Lava,
+}
+
+pub type Precipitate = fn(&mut BlockWorld<'_>, BlockPos, BlockState, Precipitation, &mut Rng);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Precipitation {
+    Rain,
+    Snow,
+}
+
 /// What a right click on a block does, if not the family's own reaction.
 pub type Interact = fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>) -> bool;
+
+pub type InteractItem =
+    fn(&mut BlockWorld<'_>, BlockPos, BlockState, &Actor<'_>, Hand, &ItemStack) -> bool;
 
 /// A neighbour of `pos` changed.
 #[derive(Clone, Copy, Debug)]
@@ -103,6 +138,7 @@ impl Behaviour {
         generation: None,
         after_place: |_, _, _| {},
         interact: |_, _, _, _| false,
+        interact_item: |_, _, _, _, _, _| false,
         attack: |_, _, _| {},
         before_break: |_, _, _, _| {},
         on_write: |_, _, _, _| {},
@@ -114,7 +150,8 @@ impl Behaviour {
         strong_power: |_, _, _, _| 0,
         comparator_output: super::vanilla::redstone::read_analog,
         block_event: |_, _, _, _, _| false,
-        random_tick: |_, _, _| {},
+        random_tick: |_, _, _, _| {},
+        precipitation: None,
     };
 }
 
@@ -155,6 +192,7 @@ pub enum ItemPlacement {
 pub struct Rules {
     blocks: Vec<BlockRules>,
     items: Vec<ItemPlacement>,
+    cauldron_exchanges: HashMap<(BlockState, ItemId), CauldronExchange>,
     pub vanilla: Vanilla,
 }
 
@@ -175,6 +213,7 @@ impl Rules {
                 block_count
             ],
             items: vec![ItemPlacement::None; item_count],
+            cauldron_exchanges: HashMap::new(),
             vanilla,
         }
     }
@@ -216,6 +255,25 @@ impl Rules {
 
     pub fn register_item(&mut self, item: ItemId, placement: ItemPlacement) {
         self.items[usize::from(item.0)] = placement;
+    }
+
+    /// Adds or replaces an exchange for a particular cauldron state and held item.
+    /// Register the block with the cauldron behaviour to dispatch these exchanges.
+    pub fn register_cauldron_exchange(
+        &mut self,
+        state: BlockState,
+        item: ItemId,
+        exchange: CauldronExchange,
+    ) {
+        self.cauldron_exchanges.insert((state, item), exchange);
+    }
+
+    pub(super) fn cauldron_exchange(
+        &self,
+        state: BlockState,
+        item: ItemId,
+    ) -> Option<&CauldronExchange> {
+        self.cauldron_exchanges.get(&(state, item))
     }
 
     pub fn behaviour(&self, state: BlockState) -> &'static Behaviour {

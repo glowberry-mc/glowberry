@@ -241,15 +241,15 @@ fn spike_direction(state: BlockState) -> Direction {
     }
 }
 
-fn spike(state: BlockState, direction: Direction) -> bool {
-    state.get(VERTICAL_DIRECTION).is_some() && spike_direction(state) == direction
+fn spike(level: &BlockWorld<'_>, state: BlockState, direction: Direction) -> bool {
+    super::has(level.rules.vanilla.speleothems, state) && spike_direction(state) == direction
 }
 
 fn spike_supported(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
     let tip = spike_direction(state);
     let base = level.block(relative(pos, tip.opposite()));
     holds(level, pos, tip.opposite(), Support::Full)
-        || base.block() == state.block() && spike(base, tip)
+        || base.block() == state.block() && spike(level, base, tip)
 }
 
 fn spike_shape(
@@ -260,20 +260,20 @@ fn spike_shape(
 ) -> BlockState {
     let tip = spike_direction(state);
     let front = level.block(relative(pos, tip));
-    let thickness = if front.block() == state.block() && spike(front, tip.opposite()) {
+    let thickness = if front.block() == state.block() && spike(level, front, tip.opposite()) {
         if merge || front.get(THICKNESS) == Some(Thickness::TipMerge) {
             Thickness::TipMerge
         } else {
             Thickness::Tip
         }
-    } else if !spike(front, tip) {
+    } else if !spike(level, front, tip) {
         Thickness::Tip
     } else if matches!(
         front.get(THICKNESS),
         Some(Thickness::Tip | Thickness::TipMerge)
     ) {
         Thickness::Frustum
-    } else if spike(level.block(relative(pos, tip.opposite())), tip) {
+    } else if spike(level, level.block(relative(pos, tip.opposite())), tip) {
         Thickness::Middle
     } else {
         Thickness::Base
@@ -329,7 +329,7 @@ static SPIKE: Behaviour = Behaviour {
         // Only the tip deals damage; the rest of the spike falls with it.
         let mut at = pos;
         let mut current = state;
-        while spike(current, Direction::Down) {
+        while spike(level, current, Direction::Down) {
             let tip = matches!(
                 current.get(THICKNESS),
                 Some(Thickness::Tip | Thickness::TipMerge)
@@ -343,6 +343,11 @@ static SPIKE: Behaviour = Behaviour {
         }
     },
     ..LIVE
+};
+
+static POINTED_DRIPSTONE: Behaviour = Behaviour {
+    random_tick: super::dripstone::sample_drip,
+    ..SPIKE
 };
 
 fn scaffolding_distance(level: &BlockWorld<'_>, pos: BlockPos) -> u8 {
@@ -512,7 +517,7 @@ static LEAVES: Behaviour = Behaviour {
     scheduled_tick: |level, pos, state| {
         level.set_block(pos, leaf_shape(level, pos, state), flags::DEFAULT);
     },
-    random_tick: |level, pos, state| {
+    random_tick: |level, pos, state, _| {
         if state.get(DISTANCE) == Some(7) && state.get(PERSISTENT) == Some(false) {
             level
                 .effects
@@ -646,7 +651,8 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "tripwire_hook" | "shelf_mushroom" => &WALL_ATTACHMENT,
         "tripwire" => &TRIPWIRE,
         "redstone_wire" => &WIRE,
-        "pointed_dripstone" | "sulfur_spike" => &SPIKE,
+        "pointed_dripstone" => &POINTED_DRIPSTONE,
+        "sulfur_spike" => &SPIKE,
         "scaffolding" => &SCAFFOLDING,
         "farmland" | "dirt_path" => &EARTH,
         "nether_portal" => &PORTAL,

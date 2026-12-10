@@ -10,7 +10,10 @@ use patinamc_protocol::{
 };
 use uuid::Uuid;
 
-use super::{Game, Player, items::position_sync};
+use super::{
+    Game, Player,
+    items::{position_sync, small_entity_pairing_data},
+};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{ORBS, Slot, intersects, orb::Orb, physics},
@@ -27,7 +30,7 @@ const MERGE_GROUPS: i32 = 40;
 const TRACKING_RANGE: f64 = 96.0;
 
 impl Orb {
-    fn hitbox(&self) -> Aabb {
+    pub(super) fn hitbox(&self) -> Aabb {
         let [x, y, z] = self.pos;
         Aabb {
             min: [x - SIZE * 0.5, y, z - SIZE * 0.5],
@@ -54,10 +57,11 @@ impl Orb {
             data: 0,
             velocity: self.velocity,
         });
-        let data = encode(&play::SetEntityData {
-            entity_id: self.id,
-            values: &[(play::EXPERIENCE_ORB_VALUE, EntityData::VarInt(self.points))],
-        });
+        let data = small_entity_pairing_data(
+            self.id,
+            self.saved.fire > 0,
+            (play::EXPERIENCE_ORB_VALUE, EntityData::VarInt(self.points)),
+        );
         [add, data]
     }
 
@@ -253,6 +257,7 @@ impl Game {
             .tick(&self.world, &self.players, &mut self.rng);
         self.entities.refile(slot, before);
         self.bubble_particles(bubbles);
+        self.tick_orb_cauldron(slot);
     }
 
     pub(super) fn pick_up_orbs(&mut self) {

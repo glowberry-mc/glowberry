@@ -18,6 +18,16 @@ pub fn generate(out: &mut String, root: &Path, category_report: &Path, ids: &IdM
             read_json(&file)
         })
         .collect();
+    out.push_str("pub(crate) static BIOME_CLIMATES: &[crate::BiomeClimate] = &[\n");
+    for biome in &biomes {
+        let temperature = biome["temperature"].as_f64().expect("biome temperature") as f32;
+        let frozen = biome["temperature_modifier"] == "frozen";
+        let precipitation = biome["has_precipitation"]
+            .as_bool()
+            .expect("biome precipitation");
+        writeln!(out, "crate::BiomeClimate {{ temperature: {temperature:?}, frozen: {frozen}, precipitation: {precipitation} }},").unwrap();
+    }
+    out.push_str("];\n");
     out.push_str("pub(crate) static CREATURE_SPAWNS: &[crate::spawns::BiomeSpawns] = &[\n");
     let mut max_probability = 0.0_f32;
     for (id, biome) in biomes.iter().enumerate() {

@@ -3,7 +3,7 @@
 use patinamc_data::{Aabb, BlockId, BlockState, block, property::Direction};
 use patinamc_protocol::{
     item::{Component, ComponentType, ComponentValue, ItemStack},
-    packets::block::{BlockHit, BlockPos, LevelEvent},
+    packets::block::{BlockHit, BlockPos, Hand, LevelEvent},
 };
 
 use super::{BlockWorld, DirectionExt, ItemPlacement, Placing, level::flags, relative};
@@ -80,6 +80,7 @@ pub fn use_item_on(
     level: &mut BlockWorld<'_>,
     actor: &Actor<'_>,
     item: &ItemStack,
+    hand: Hand,
     hit: BlockHit,
     obstacles: &[Aabb],
 ) -> UseResult {
@@ -88,7 +89,9 @@ pub fn use_item_on(
     let holding = !actor.main_hand.is_empty() || !actor.off_hand.is_empty();
     if !(actor.sneaking && holding) {
         let state = level.block(hit.pos);
-        if (level.rules.interact(state))(level, hit.pos, state, actor) {
+        if (level.rules.behaviour(state).interact_item)(level, hit.pos, state, actor, hand, item)
+            || (level.rules.interact(state))(level, hit.pos, state, actor)
+        {
             return UseResult::Done;
         }
     }

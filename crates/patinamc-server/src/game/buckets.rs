@@ -7,7 +7,10 @@ use patinamc_protocol::packets::{
 };
 
 use super::*;
-use crate::inventory::{HOTBAR, MAIN, OFF_HAND, same_kind};
+use crate::{
+    block::HeldItemChange,
+    inventory::{HOTBAR, MAIN, OFF_HAND, same_kind},
+};
 
 use super::ray;
 
@@ -195,6 +198,28 @@ impl Game {
     pub(super) fn finish_bucket(&mut self, index: usize, hand: Hand, result: ItemStack) {
         let player = &mut self.players[index];
         exchange(&mut player.inventory, hand, result);
+        self.finish_item_exchange(index, hand);
+    }
+
+    pub(super) fn change_held_item(&mut self, index: usize, hand: Hand, change: HeldItemChange) {
+        let player = &mut self.players[index];
+        match change {
+            HeldItemChange::Replace(stack) => {
+                let slot = super::bows::hand_slot(player, hand);
+                player.inventory.set_slot(slot, stack);
+            }
+            HeldItemChange::Exchange {
+                result,
+                duplicate_in_creative,
+            } => {
+                exchange_stack(&mut player.inventory, hand, result, duplicate_in_creative);
+            }
+        }
+        self.finish_item_exchange(index, hand);
+    }
+
+    fn finish_item_exchange(&mut self, index: usize, hand: Hand) {
+        let player = &self.players[index];
         let swing = encode(&HandSwing {
             entity_id: player.entity_id,
             hand,
@@ -232,20 +257,25 @@ fn bucket_sound(
 }
 
 fn exchange(inventory: &mut Inventory, hand: Hand, result: ItemStack) {
+    let duplicate = result.item().name() != "minecraft:bucket";
+    if !inventory.creative() || duplicate {
+        exchange_stack(inventory, hand, result, true);
+    }
+}
+
+fn exchange_stack(inventory: &mut Inventory, hand: Hand, result: ItemStack, duplicate: bool) {
     let slot = match hand {
         Hand::Main => HOTBAR.start + inventory.selected(),
         Hand::Off => OFF_HAND,
     };
     let held = inventory.slot(slot);
     if inventory.creative() {
-        // Creative fills keep the empty bucket and grant one copy of the
-        // filled bucket. Creative pours only keep the original item.
-        if held.item() != result.item()
-            && result.item().name() != "minecraft:bucket"
-            && !MAIN
-                .chain(HOTBAR)
-                .chain([OFF_HAND])
-                .any(|i| same_kind(inventory.slot(i), &result))
+        if !duplicate {
+            inventory.add_or_throw(result);
+        } else if !MAIN
+            .chain(HOTBAR)
+            .chain([OFF_HAND])
+            .any(|i| same_kind(inventory.slot(i), &result))
         {
             inventory.add(result);
         }
@@ -491,7 +521,7 @@ mod tests {
             world_border: false,
         };
         assert_eq!(
-            block::use_item_on(&mut level, &actor, &bucket, powdered, &[]),
+            block::use_item_on(&mut level, &actor, &bucket, Hand::Main, powdered, &[]),
             UseResult::Placed
         );
         assert_eq!(level.block(west), blocks::POWDER_SNOW);

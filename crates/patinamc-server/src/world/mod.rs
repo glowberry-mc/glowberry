@@ -977,6 +977,31 @@ impl World {
         self.daylight_detectors = detectors;
     }
 
+    /// The precipitation at the surface, based on the biome above the block
+    /// and its temperature at the block being rained or snowed on.
+    pub fn precipitation_at_surface(&self, pos: BlockPos) -> Option<crate::block::Precipitation> {
+        use crate::block::Precipitation;
+        use patinamc_terrain::Temperature;
+        static FLAT_TEMPERATURE: std::sync::LazyLock<Temperature> =
+            std::sync::LazyLock::new(Temperature::new);
+        let at = [pos.x, pos.y, pos.z];
+        let biome = self.biome([pos.x, pos.y + 1, pos.z]);
+        let climate = patinamc_data::BiomeClimate::get(biome)?;
+        if !climate.precipitation {
+            return None;
+        }
+        let cold = if let Some(overworld) = &self.overworld {
+            overworld.generator.is_cold(biome, at)
+        } else {
+            Temperature::cold(FLAT_TEMPERATURE.at(climate.temperature, climate.frozen, at, -63))
+        };
+        Some(if cold {
+            Precipitation::Snow
+        } else {
+            Precipitation::Rain
+        })
+    }
+
     pub fn rains_at(&self, pos: BlockPos) -> bool {
         self.is_raining()
             && self.sees_sky(pos)

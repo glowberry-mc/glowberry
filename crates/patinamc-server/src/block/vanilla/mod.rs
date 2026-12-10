@@ -6,7 +6,10 @@
 
 mod attached;
 mod attachments;
+mod cauldron;
+pub use cauldron::{CAULDRON, CauldronExchange};
 mod connecting;
+mod dripstone;
 mod fire;
 pub use fire::burning_at;
 pub(crate) mod gravity;
@@ -47,6 +50,7 @@ pub use usable::{BUTTON, LEVER};
 pub struct Vanilla {
     pub water: FluidId,
     pub flowing_water: FluidId,
+    pub speleothems: &'static [u32],
     pub fences: &'static [u32],
     pub wooden_fences: &'static [u32],
     pub walls: &'static [u32],
@@ -89,6 +93,7 @@ impl Vanilla {
         Self {
             water: fluid("water"),
             flowing_water: fluid("flowing_water"),
+            speleothems: block_tag("minecraft:speleothems"),
             fences: block_tag("minecraft:fences"),
             wooden_fences: block_tag("minecraft:wooden_fences"),
             walls: block_tag("minecraft:walls"),
@@ -159,6 +164,7 @@ impl Rules {
             let item = ItemId(index as u16);
             rules.register_item(item, item_placement(item, blocks.entries.len()));
         }
+        cauldron::register_exchanges(&mut rules);
         rules
     }
 }
@@ -182,6 +188,9 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "fire" => &fire::FIRE,
         "soul_fire" => &fire::SOUL_FIRE,
         "torch" | "soul_torch" | "copper_torch" | "redstone_torch" => &TORCH,
+        "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => {
+            &super::CAULDRON
+        }
         "bubble_column" => &BUBBLE_COLUMN,
         "water" => &COLUMN_WATER,
         "ladder" => &LADDER,

@@ -17,9 +17,12 @@ mod tests;
 mod vanilla;
 pub(crate) use vanilla::gravity;
 
-pub use behaviour::{Behaviour, Interact, ItemPlacement, NeighbourChange, Rules};
+pub use behaviour::{
+    Behaviour, InsideAction, InsideEffect, Interact, ItemPlacement, NeighbourChange, Precipitation,
+    Rules,
+};
 pub use interact::{Actor, UseResult, bounding_box, place_on_water, player_break, use_item_on};
-pub use level::{BlockWorld, Blocks, Changes, Effect, EntityView, flags};
+pub use level::{BlockWorld, Blocks, Changes, Effect, EntityView, HeldItemChange, flags};
 pub use place::Placing;
 pub use shape::Support;
 pub(crate) use shape::{is_full_block, seals_face};
@@ -28,7 +31,7 @@ pub(crate) use vanilla::redstone::{
     is_daylight_detector, is_plate, is_target, is_tripwire, measure_daylight, stepped_on,
 };
 pub(crate) use vanilla::set_door_open;
-pub use vanilla::{burning_at, portal};
+pub use vanilla::{CAULDRON, CauldronExchange, burning_at, portal};
 
 use patinamc_data::property::{Axis, Direction};
 use patinamc_protocol::packets::block::BlockPos;

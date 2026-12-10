@@ -1,0 +1,354 @@
+//! Cauldron contents touch entities without acting like flowing fluids.
+
+use std::sync::LazyLock;
+
+use patinamc_data::{Aabb, SyncedRegistry};
+use patinamc_protocol::{
+    encode,
+    item::{Component, ComponentType, ComponentValue, ItemStack},
+    packets::{
+        block::BlockPos,
+        play::{self, EntityData, GameMode},
+    },
+};
+
+use super::{Game, ray::Ray};
+use crate::{
+    block::{BlockWorld, InsideAction},
+    enchantments::damage_tag,
+    entity::{Slot, mob::block_at, physics},
+    vitals::DamageKind,
+    world::chunk::ChunkPos,
+};
+use smallvec::SmallVec;
+
+const LAVA_FIRE_TICKS: i16 = 15 * 20;
+
+const CONTACT_INSET: f64 = 1.0e-5;
+
+type LowerWater = fn(&mut BlockWorld<'_>, BlockPos);
+
+#[derive(Default)]
+struct CauldronContact {
+    water: SmallVec<[(BlockPos, LowerWater); 4]>,
+    lava: bool,
+}
+
+impl Game {
+    fn cauldron_contact(&self, bounds: Aabb, burning: bool) -> CauldronContact {
+        let mut contact = CauldronContact::default();
+        self.scan_cauldron_contact(bounds, burning, &mut contact, |shape| {
+            (0..3).all(|axis| {
+                bounds.min[axis] + CONTACT_INSET < shape.max[axis]
+                    && bounds.max[axis] - CONTACT_INSET > shape.min[axis]
+            })
+        });
+        contact
+    }
+
+    fn scan_cauldron_contact(
+        &self,
+        bounds: Aabb,
+        burning: bool,
+        contact: &mut CauldronContact,
+        overlaps: impl Fn(Aabb) -> bool,
+    ) {
+        let min = bounds.min.map(|v| (v + CONTACT_INSET).floor() as i32);
+        let max = bounds.max.map(|v| (v - CONTACT_INSET).floor() as i32);
+        for y in min[1]..=max[1] {
+            for z in min[2]..=max[2] {
+                for x in min[0]..=max[0] {
+                    let pos = BlockPos::new(x, y, z);
+                    let state = self.world.block(pos);
+                    let Some(effect) = self
+                        .rules
+                        .behaviour(state)
+                        .and_then(|effect| effect(state))
+                    else {
+                        continue;
+                    };
+                    if !burning && matches!(effect.action, InsideAction::Extinguish(_)) {
+                        continue;
+                    }
+                    let origin = [x, y, z].map(f64::from);
+                    if !overlaps(Aabb {
+                        min: std::array::from_fn(|axis| origin[axis] + effect.shape.min[axis]),
+                        max: std::array::from_fn(|axis| origin[axis] + effect.shape.max[axis]),
+                    }) {
+                        continue;
+                    }
+                    match effect.action {
+                        InsideAction::Lava => contact.lava = true,
+                        InsideAction::Extinguish(lower) => {
+                            if !contact.water.iter().any(|&(at, _)| at == pos) {
+                                contact.water.push((pos, lower));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn swept_cauldron_contact(
+        &self,
+        bounds: Aabb,
+        from: [f64; 3],
+        to: [f64; 3],
+    ) -> CauldronContact {
+        let motion: [f64; 3] = std::array::from_fn(|axis| to[axis] - from[axis]);
+        // Scan one short stretch at a time so a long diagonal does not visit
+        // the entire box between its two ends.
+        let steps = motion.into_iter().map(f64::abs).fold(0.0, f64::max).ceil() as u32;
+        if steps == 0 {
+            return self.cauldron_contact(bounds, true);
+        }
+        let path = Ray::between(from, to);
+        let mut contact = CauldronContact::default();
+        for step in 0..steps {
+            let start = 1.0 - f64::from(step) / f64::from(steps);
+            let end = 1.0 - f64::from(step + 1) / f64::from(steps);
+            let span = Aabb {
+                min: std::array::from_fn(|axis| {
+                    bounds.min[axis] - (motion[axis] * start).max(motion[axis] * end)
+                }),
+                max: std::array::from_fn(|axis| {
+                    bounds.max[axis] - (motion[axis] * start).min(motion[axis] * end)
+                }),
+            };
+            self.scan_cauldron_contact(span, true, &mut contact, |shape| {
+                path.intersects(&Aabb {
+                    min: std::array::from_fn(|axis| {
+                        shape.min[axis] - (bounds.max[axis] - to[axis]) + CONTACT_INSET
+                    }),
+                    max: std::array::from_fn(|axis| {
+                        shape.max[axis] - (bounds.min[axis] - to[axis]) - CONTACT_INSET
+                    }),
+                })
+            });
+        }
+        contact
+    }
+
+    fn use_cauldron_water(&mut self, contact: CauldronContact, player: Option<usize>) {
+        for (at, lower) in contact.water {
+            if player.is_some_and(|index| self.spawn_protects(index, at)) {
+                continue;
+            }
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            lower(&mut level, at);
+            let effects = level.effects;
+            self.apply_effects(effects);
+        }
+    }
+
+    fn cauldron_extinguish_sound(&mut self, pos: [f64; 3], category: i32) {
+        let pitch = 1.6 + (self.rng.next_f32() - self.rng.next_f32()) * 0.4;
+        self.entity_sound_from(
+            "minecraft:entity.generic.extinguish_fire",
+            pos,
+            0.7,
+            pitch,
+            category,
+        );
+    }
+
+    fn cauldron_lava_sound(&mut self, pos: [f64; 3], category: i32) {
+        let pitch = 2.0 + self.rng.next_f32() * 0.4;
+        self.entity_sound_from("minecraft:entity.generic.burn", pos, 0.4, pitch, category);
+    }
+
+    pub(super) fn tick_player_cauldron(&mut self, index: usize) {
+        let player = &self.players[index];
+        if player.vitals.is_dead() || player.game_mode == GameMode::Spectator {
+            return;
+        }
+        let burning = player.projectile_fire > 0;
+        let pos = player.position;
+        let contact = self.cauldron_contact(player.hitbox(), burning);
+        if !contact.water.is_empty() {
+            self.use_cauldron_water(contact, Some(index));
+            self.players[index].projectile_fire = 0;
+            self.cauldron_extinguish_sound(pos, 7);
+        } else if contact.lava && !player.game_mode.is_invulnerable() {
+            self.set_player_alight(index, LAVA_FIRE_TICKS);
+            if self.hurt_from(index, DamageKind::Lava, 4.0, None) {
+                self.cauldron_lava_sound(pos, 7);
+            }
+        }
+        if burning != (self.players[index].projectile_fire > 0) {
+            self.sync_player_use(index);
+        }
+    }
+
+    pub(super) fn tick_mob_cauldron(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        if mob.health <= 0.0 {
+            return;
+        }
+        let (pos, silent) = (mob.pos, mob.flags.silent());
+        let category = if mob.ty.hostile.is_some() { 5 } else { 6 };
+        let contact = self.cauldron_contact(mob.bbox(), mob.fire > 0);
+        if !contact.water.is_empty() {
+            self.use_cauldron_water(contact, None);
+            let mob = self.entities.mob_mut(slot);
+            mob.fire = 0;
+            mob.sync.dirty = true;
+            self.cauldron_extinguish_sound(pos, category);
+        } else if contact.lava && !mob.ty.hooks.fire_immune {
+            self.entities.mob_mut(slot).ignite(LAVA_FIRE_TICKS);
+            if self.damage_mob(slot, 4.0, DamageKind::Lava.registry_name(), None, 0, false)
+                && !silent
+            {
+                self.cauldron_lava_sound(pos, category);
+            }
+        }
+    }
+
+    pub(super) fn tick_arrow_cauldron(&mut self, slot: Slot, before: [f64; 3]) {
+        let arrow = self.entities.arrow(slot);
+        if arrow.removed
+            || !self
+                .world
+                .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
+        {
+            return;
+        }
+        let burning = arrow.fire > 0;
+        let pos = arrow.pos;
+        let contact = if burning {
+            self.swept_cauldron_contact(arrow.hitbox(), before, pos)
+        } else {
+            self.cauldron_contact(arrow.hitbox(), false)
+        };
+        let fire = if !contact.water.is_empty() {
+            self.use_cauldron_water(contact, None);
+            self.cauldron_extinguish_sound(pos, 6);
+            0
+        } else if contact.lava {
+            LAVA_FIRE_TICKS
+        } else {
+            return;
+        };
+        let arrow = self.entities.arrow_mut(slot);
+        arrow.fire = fire;
+        arrow.changed |= burning != (fire > 0);
+    }
+
+    pub(super) fn tick_item_cauldron(&mut self, slot: Slot) {
+        let item = self.entities.item(slot);
+        let pos = item.pos;
+        if item.removed
+            || !self
+                .world
+                .has_entity_chunk(ChunkPos::containing(pos[0], pos[2]))
+        {
+            return;
+        }
+        let (id, old_fire) = (item.id, item.saved.fire);
+        let bounds = item.bbox();
+        let (fire, damage) = self.small_entity_cauldron(bounds, pos, old_fire, |game| {
+            item_resists(&game.entities.item(slot).stack, "minecraft:in_fire")
+        });
+        let item = self.entities.item_mut(slot);
+        item.saved.fire = fire;
+        let mut burn_sound = false;
+        if let Some((kind, amount)) = damage
+            && !item_resists(&item.stack, kind)
+            && let Some(dead) = item.saved.hurt(amount)
+        {
+            item.removed = dead;
+            burn_sound = kind == "minecraft:lava" && (dead || item.age % 10 == 0);
+        }
+        if burn_sound {
+            self.cauldron_lava_sound(pos, 6);
+        }
+        self.sync_small_entity_fire(id, old_fire, fire);
+    }
+
+    pub(super) fn tick_orb_cauldron(&mut self, slot: Slot) {
+        let orb = self.entities.orb(slot);
+        if orb.count <= 0 {
+            return;
+        }
+        let (id, pos, old_fire) = (orb.id, orb.pos, orb.saved.fire);
+        let (fire, damage) = self.small_entity_cauldron(orb.hitbox(), pos, old_fire, |_| false);
+        let orb = self.entities.orb_mut(slot);
+        orb.saved.fire = fire;
+        if let Some((kind, amount)) = damage
+            && let Some(dead) = orb.saved.hurt(amount)
+        {
+            if dead {
+                orb.count = 0;
+            }
+            if kind == "minecraft:lava" {
+                self.cauldron_lava_sound(pos, 6);
+            }
+        }
+        self.sync_small_entity_fire(id, old_fire, fire);
+    }
+
+    fn small_entity_cauldron(
+        &mut self,
+        bounds: Aabb,
+        pos: [f64; 3],
+        fire: i16,
+        fireproof: impl FnOnce(&Self) -> bool,
+    ) -> (i16, Option<(&'static str, f32)>) {
+        let burning = fire > 0;
+        let contact = self.cauldron_contact(bounds, burning);
+        if !contact.water.is_empty() {
+            self.use_cauldron_water(contact, None);
+            self.cauldron_extinguish_sound(pos, 6);
+            (0, None)
+        } else if contact.lava && !fireproof(self) {
+            (fire.max(LAVA_FIRE_TICKS), Some(("minecraft:lava", 4.0)))
+        } else if !burning {
+            (fire, None)
+        } else if physics::in_water(&self.world, pos) || self.world.rains_at(block_at(pos)) {
+            (0, None)
+        } else {
+            (
+                fire - 1,
+                (fire % 20 == 0).then_some(("minecraft:on_fire", 1.0)),
+            )
+        }
+    }
+
+    fn sync_small_entity_fire(&self, id: i32, before: i16, after: i16) {
+        if (before > 0) != (after > 0) {
+            self.broadcast_entity(
+                id,
+                encode(&play::SetEntityData {
+                    entity_id: id,
+                    values: &[(
+                        play::ENTITY_SHARED_FLAGS,
+                        EntityData::Byte(u8::from(after > 0)),
+                    )],
+                }),
+            );
+        }
+    }
+}
+
+fn item_resists(stack: &ItemStack, damage: &str) -> bool {
+    let Some(patch) = stack.patch() else {
+        return stack.item().fireproof();
+    };
+    static DAMAGE_RESISTANT: LazyLock<ComponentType> =
+        LazyLock::new(|| ComponentType::from_name("minecraft:damage_resistant").unwrap());
+    match patch.get(*DAMAGE_RESISTANT) {
+        None => stack.item().fireproof(),
+            static DAMAGE_TYPES: LazyLock<&SyncedRegistry> =
+                LazyLock::new(|| SyncedRegistry::get("minecraft:damage_type").unwrap());
+            DAMAGE_TYPES.id_of(damage).is_some_and(|id| {
+                ids.iter()
+                    .any(|value| matches!(value, ComponentValue::VarInt(raw) if *raw as u32 == id))
+            })
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;

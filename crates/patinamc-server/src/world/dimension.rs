@@ -62,6 +62,11 @@ impl Dimension {
         }
     }
 
+    /// The dimension type's water evaporation attribute.
+    pub const fn water_evaporates(self) -> bool {
+        matches!(self, Self::Nether)
+    }
+
     /// Network id of the dimension type.
     pub fn type_id(self) -> i32 {
         SyncedRegistry::get("minecraft:dimension_type")

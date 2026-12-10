@@ -241,7 +241,14 @@ fn placement_matches_vanilla() {
             creative: true,
             may_build: true,
         };
-        let result = use_item_on(&mut level, &actor, &item, scenario.hit.unwrap(), &[]);
+        let result = use_item_on(
+            &mut level,
+            &actor,
+            &item,
+            patinamc_protocol::packets::block::Hand::Main,
+            scenario.hit.unwrap(),
+            &[],
+        );
         let mut key = format!("place {}", scenario.name);
         if let Some(pos) = scenario.broken {
             key = format!("break {}", level.block(pos).block().name());
@@ -343,7 +350,14 @@ impl Player {
             inside: false,
             world_border: false,
         };
-        use_item_on(&mut level, &self.actor(&item, &empty), &item, hit, &[])
+        use_item_on(
+            &mut level,
+            &self.actor(&item, &empty),
+            &item,
+            patinamc_protocol::packets::block::Hand::Main,
+            hit,
+            &[],
+        )
     }
 }
 

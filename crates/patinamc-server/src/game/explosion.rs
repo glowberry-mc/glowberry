@@ -199,7 +199,7 @@ impl Game {
                     let impact =
                         blast.impact(&self.world, pos, ITEM_HEIGHT * 0.85, item.bbox(), 0.0);
                     let item = self.entities.item_mut(slot);
-                    item.removed = item.saved.hurt(impact.damage);
+                    item.removed = item.saved.hurt(impact.damage) == Some(true);
                     push(&mut item.vel, impact.impulse);
                     item.sync.urgent = true;
                 }
@@ -216,7 +216,7 @@ impl Game {
                     };
                     let impact = blast.impact(&self.world, pos, 0.5 * 0.85_f32 as f64, bounds, 0.0);
                     let orb = self.entities.orb_mut(slot);
-                    if orb.saved.hurt(impact.damage) {
+                    if orb.saved.hurt(impact.damage) == Some(true) {
                         orb.count = 0;
                     }
                     push(&mut orb.velocity, impact.impulse);

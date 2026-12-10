@@ -6,7 +6,10 @@ use patinamc_data::{
     property::{LEVEL, WATERLOGGED},
 };
 use patinamc_nbt::Compound;
-use patinamc_protocol::packets::block::{BlockPos, LevelEvent, Sound};
+use patinamc_protocol::{
+    item::ItemStack,
+    packets::block::{BlockPos, Hand, LevelEvent, Sound},
+};
 
 use super::{Behaviour, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, Rules, relative};
 use crate::{
@@ -192,6 +195,18 @@ impl Changes {
     }
 }
 
+/// The result of a block using a player's held item.
+#[derive(Debug)]
+pub enum HeldItemChange {
+    /// Edit the held stack in place in all game modes.
+    Replace(ItemStack),
+    /// Consume one held item and give back the result. Creative keeps its held stack.
+    Exchange {
+        result: ItemStack,
+        duplicate_in_creative: bool,
+    },
+}
+
 /// Something the game loop sends straight away rather than at the end of the tick.
 #[derive(Debug)]
 pub enum Effect {
@@ -219,6 +234,11 @@ pub enum Effect {
     Drops { pos: BlockPos, state: BlockState },
     /// A player right-clicked a block that opens a container screen.
     OpenMenu { entity_id: i32, pos: BlockPos },
+    ChangeHeldItem {
+        entity_id: i32,
+        hand: Hand,
+        change: HeldItemChange,
+    },
     FallingBlock {
         pos: BlockPos,
         state: BlockState,
@@ -265,6 +285,10 @@ pub trait Blocks {
     fn world_mut(&mut self) -> Option<&mut World> {
         None
     }
+    /// Whether the environment evaporates water.
+    fn water_evaporates(&self) -> bool {
+        false
+    }
     /// The lowest block y, which differs between dimensions.
     fn min_y(&self) -> i32 {
         MIN_Y
@@ -295,6 +319,10 @@ impl Blocks for World {
     fn block_entity_data(&self, pos: BlockPos) -> Option<Box<Compound>> {
         self.block_entity(pos)
             .map(|be| Box::new(be.data.save_nbt(pos)))
+    }
+
+    fn water_evaporates(&self) -> bool {
+        self.dimension().water_evaporates()
     }
 
     fn min_y(&self) -> i32 {

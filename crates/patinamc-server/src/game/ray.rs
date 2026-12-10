@@ -68,6 +68,10 @@ impl Ray {
         std::array::from_fn(|axis| self.origin[axis] + self.direction[axis] * time)
     }
 
+    pub(super) fn intersects(&self, bounds: &Aabb) -> bool {
+        self.clip([0.0; 3], bounds).is_some()
+    }
+
     pub(super) fn entry(&self, bounds: &Aabb) -> Option<f64> {
         let (time, _) = self.clip([0.0; 3], bounds)?;
         (time > 0.0).then_some(time)
