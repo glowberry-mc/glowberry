@@ -821,6 +821,16 @@ impl Carving<'_> {
     /// What the material rules put at `x`, `y`, `z` in the chunk as the top
     /// block of the ground, under fluid or not. Slopes come from the noise terrain.
     pub fn top_material(&mut self, x: i32, y: i32, z: i32, under_fluid: bool) -> Option<State> {
+        self.floor_material([x, y, z], under_fluid.then_some(y + 1), 1)
+    }
+
+    /// The surface rule for a newly exposed floor in its original column.
+    pub fn floor_material(
+        &mut self,
+        [x, y, z]: [i32; 3],
+        water: Option<i32>,
+        stone_below: i32,
+    ) -> Option<State> {
         let generator = self.surface.generator;
         if self.surface.column != [x, z] {
             self.surface.start_column(x, z);
@@ -830,8 +840,8 @@ impl Carving<'_> {
         let here = Here {
             y,
             stone_above: 1,
-            stone_below: 1,
-            water: under_fluid.then_some(y + 1),
+            stone_below,
+            water,
         };
         generator.material.apply(&mut self.surface, &info, &here)
     }

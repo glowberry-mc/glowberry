@@ -4,7 +4,7 @@
 //! The walks of every carver that starts within eight chunks only mark
 //! cells. Then each column is carved top down: a marked block becomes what
 //! the aquifer holds there, and dirt left under a run of marked blocks that
-//! began at grass or mycelium gets its surface block back. Bedrock and the
+//! reached the original surface gets its surface block back. Bedrock and the
 //! two lowest layers are never carved.
 //!
 //! The order, the seeding and what a carved cell becomes were matched
@@ -31,7 +31,12 @@ pub trait Carvable {
     /// it stays solid.
     fn opened(&mut self, x: i32, y: i32, z: i32) -> Option<u16>;
     /// The surface block to restore over dirt a carver exposed.
-    fn top_material(&mut self, x: i32, y: i32, z: i32, under_fluid: bool) -> Option<u16>;
+    fn floor_material(
+        &mut self,
+        position: [i32; 3],
+        water: Option<i32>,
+        stone_below: i32,
+    ) -> Option<u16>;
 }
 
 /// A dimension's carvers, in the order a biome lists them.
@@ -40,7 +45,7 @@ pub struct Carvers {
 }
 
 impl Carvers {
-    /// Every overworld biome lists the same carvers in 26.3, so they are
+    /// Every overworld biome lists the same carvers, so they are
     /// read once from plains.
     pub fn overworld() -> Self {
         Self::of("minecraft:plains")
@@ -116,58 +121,106 @@ impl Carvers {
             for z in 0..16 {
                 let col = ((x as usize) << 4) | (z as usize);
                 let words = &carved[col * col_words..(col + 1) * col_words];
-                if words.iter().all(|&w| w == 0) {
-                    continue;
-                }
-                // Grass met on the way down means the dirt under the hole
-                // needs its surface back.
-                let mut surface = false;
-                // Vanilla never carves the two lowest layers of the world.
-                for w_idx in (0..col_words).rev() {
-                    let word = words[w_idx];
-                    if word == 0 {
-                        surface = false;
-                        continue;
-                    }
-                    let dy_lo = (w_idx * 64).max(2);
-                    let dy_hi = ((w_idx + 1) * 64).min(height);
-                    for dy in (dy_lo..dy_hi).rev() {
-                        if word & (1u64 << (dy & 63)) != 0 {
-                            let y = bounds.min_y + dy as i32;
-                            self.carve_block(chunk, terrain, [x, y, z], &mut surface);
-                        } else {
-                            surface = false;
-                        }
-                    }
-                }
+                self.carve_column(terrain, [chunk.0 * 16 + x, chunk.1 * 16 + z], bounds, words);
             }
         }
     }
 
-    fn carve_block(
+    fn carve_column(
         &self,
-        chunk: (i32, i32),
         terrain: &mut impl Carvable,
-        [x, y, z]: [i32; 3],
-        surface: &mut bool,
+        [wx, wz]: [i32; 2],
+        bounds: Bounds,
+        words: &[u64],
     ) {
-        let block = BlockState(terrain.block(x, y, z)).block();
-        if tags::block::UNCARVABLE.contains(block.0) {
-            return;
-        }
-        if block == block::GRASS_BLOCK.block() || block == block::MYCELIUM.block() {
-            *surface = true;
-        }
-        let (world_x, world_z) = (chunk.0 * 16 + x, chunk.1 * 16 + z);
-        let Some(new) = terrain.opened(world_x, y, world_z) else {
-            return;
-        };
-        terrain.set_block(x, y, z, new);
-        if *surface && terrain.block(x, y - 1, z) == block::DIRT.0 {
-            let under_fluid = !BlockState(new).data().fluid.is_empty();
-            if let Some(top) = terrain.top_material(world_x, y - 1, world_z, under_fluid) {
-                terrain.set_block(x, y - 1, z, top);
+        let (x, z) = (wx & 15, wz & 15);
+        let mut above = Cover::Rock;
+        let mut previous = i32::MAX;
+        for (index, &word) in words.iter().enumerate().rev() {
+            let mut bits = word;
+            while bits != 0 {
+                let high = 63 - bits.leading_zeros();
+                bits ^= 1 << high;
+                let dy = index * 64 + high as usize;
+                if dy < 2 {
+                    continue;
+                }
+                let y = bounds.min_y + dy as i32;
+                if previous != y + 1 {
+                    above = Cover::above(terrain, x, y + 1, z, bounds.max_y);
+                }
+                previous = y;
+                let state = BlockState(terrain.block(x, y, z));
+                if state.data().is_air() {
+                    above = Cover::Air;
+                } else if !state.data().fluid.is_empty() && !matches!(above, Cover::Fluid(_)) {
+                    above = Cover::Fluid(y + 1);
+                }
+                if !tags::block::UNCARVABLE.contains(state.block().0)
+                    && let Some(new) = terrain.opened(wx, y, wz)
+                {
+                    terrain.set_block(x, y, z, new);
+                    above.restore_floor(terrain, [wx, y - 1, wz], bounds.min_y);
+                } else if !state.data().is_air() && state.data().fluid.is_empty() {
+                    above = Cover::Rock;
+                }
             }
         }
+    }
+}
+
+/// What covered a column before carving. The first solid block an aquifer
+/// keeps ends an opening, even if the carving mask continues below it.
+enum Cover {
+    Rock,
+    Air,
+    Fluid(i32),
+}
+
+impl Cover {
+    fn restore_floor(&self, terrain: &mut impl Carvable, pos @ [wx, y, wz]: [i32; 3], min_y: i32) {
+        let water = match *self {
+            Self::Rock => return,
+            Self::Air => None,
+            Self::Fluid(top) => Some(top),
+        };
+        let (x, z) = (wx & 15, wz & 15);
+        if terrain.block(x, y, z) != block::DIRT.0 {
+            return;
+        }
+        let mut bottom = y;
+        while bottom > min_y {
+            let state = BlockState(terrain.block(x, bottom - 1, z)).data();
+            if state.is_air() || !state.fluid.is_empty() {
+                break;
+            }
+            bottom -= 1;
+        }
+        let depth = if bottom == min_y {
+            i32::MAX
+        } else {
+            y - bottom + 1
+        };
+        if let Some(top) = terrain.floor_material(pos, water, depth) {
+            terrain.set_block(x, y, z, top);
+        }
+    }
+
+    fn above(terrain: &impl Carvable, x: i32, y: i32, z: i32, max_y: i32) -> Self {
+        if y > max_y {
+            return Self::Air;
+        }
+        let state = BlockState(terrain.block(x, y, z)).data();
+        if state.is_air() {
+            return Self::Air;
+        }
+        if state.fluid.is_empty() {
+            return Self::Rock;
+        }
+        let mut top = y + 1;
+        while top <= max_y && !BlockState(terrain.block(x, top, z)).data().fluid.is_empty() {
+            top += 1;
+        }
+        Self::Fluid(top)
     }
 }

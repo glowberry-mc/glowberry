@@ -14,6 +14,31 @@ use super::{
     storage,
 };
 
+/// Vanilla's TERRAIN chunks for seed 42, with structures disabled.
+#[test]
+fn carved_floors_keep_the_original_water_level_and_aquifer_walls() {
+    use slabmc_data::block::{DIRT, GRASS_BLOCK, GRAVEL};
+    let world = Overworld::new(42).with_structures(false);
+    let mut scratch = Scratch::default();
+    for ([x, y, z], expected) in [
+        ([-15, 52, -104], GRAVEL),
+        ([-37, 63, -64], GRASS_BLOCK),
+        ([-34, 62, -34], DIRT),
+    ] {
+        let chunk = world.terrain(
+            &mut scratch,
+            ChunkPos {
+                x: x >> 4,
+                z: z >> 4,
+            },
+        );
+        assert_eq!(
+            chunk.block((x & 15) as usize, y, (z & 15) as usize),
+            expected
+        );
+    }
+}
+
 /// A vanilla world's seed, whether it has structures, and its finished
 /// overworld chunks.
 struct Vanilla {

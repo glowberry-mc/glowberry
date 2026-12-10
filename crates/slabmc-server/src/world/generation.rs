@@ -1015,8 +1015,13 @@ impl Carvable for CarvedTerrain<'_, '_> {
         state
     }
 
-    fn top_material(&mut self, x: i32, y: i32, z: i32, under_fluid: bool) -> Option<u16> {
-        self.carving.top_material(x, y, z, under_fluid)
+    fn floor_material(
+        &mut self,
+        position: [i32; 3],
+        water: Option<i32>,
+        stone_below: i32,
+    ) -> Option<u16> {
+        self.carving.floor_material(position, water, stone_below)
     }
 }
 
@@ -1044,7 +1049,7 @@ impl Carvable for NetherCarved<'_> {
         })
     }
 
-    fn top_material(&mut self, _: i32, _: i32, _: i32, _: bool) -> Option<u16> {
+    fn floor_material(&mut self, _: [i32; 3], _: Option<i32>, _: i32) -> Option<u16> {
         None
     }
 }
