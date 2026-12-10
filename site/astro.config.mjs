@@ -18,8 +18,8 @@ export default defineConfig({
   markdown: { processor: unified({ remarkPlugins: [remarkRepository] }) },
   integrations: [
     starlight({
-      title: 'SlabMC',
-      description: 'Documentation for SlabMC, a Minecraft Java Edition server written in Rust.',
+      title: 'Glowberry',
+      description: 'Documentation for Glowberry, a Minecraft Java Edition server written in Rust.',
       social: [{ icon: 'github', label: 'GitHub', href: github }],
       pagination: false,
       sidebar: [

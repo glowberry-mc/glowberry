@@ -22,7 +22,7 @@ const docs = defineCollection({
             ...rendered.metadata?.frontmatter,
             editUrl: `${github}/edit/main/${encodePath(path)}`,
             // The README's heading is the site title, so the home page would
-            // otherwise read "SlabMC | SlabMC".
+            // otherwise read "Glowberry | Glowberry".
             ...(id === 'index' && { head: [{ tag: 'title', content: rendered.metadata?.frontmatter.title }] }),
           },
         });

@@ -60,7 +60,7 @@ public final class FluidProbe {
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not start ticking blocks");
             Thread.sleep(1);
         }
-        String inspect = System.getenv("SLABMC_PROBE_TICK_ORDER");
+        String inspect = System.getenv("GLOWBERRY_PROBE_TICK_ORDER");
         var report = new ArrayList<String>();
         for (var state : Block.BLOCK_STATE_REGISTRY) {
             var name = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();

@@ -1,6 +1,6 @@
 # Redstone probe
 
-This tests redstone against vanilla 26.3 as a black box. SlabMC's redstone,
+This tests redstone against vanilla 26.3 as a black box. Glowberry's redstone,
 piston, neighbour update and tick scheduling code was written without reading
 the decompiled server: only against what this probe records.
 
@@ -15,16 +15,16 @@ Run both sides from the repository root with Java 25 and the server jar from
 `cargo xtask datagen`.
 
 ```sh
-work="$(mktemp -d /tmp/slabmc-redstone-probe.XXXXXX)"
+work="$(mktemp -d /tmp/glowberry-redstone-probe.XXXXXX)"
 tools/redstone-probe/run.sh "$work"
-SLABMC_REDSTONE_TRACE="$work/vanilla.txt" \
-  cargo test -p slabmc-server matches_vanilla_redstone_traces -- --nocapture
+GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server matches_vanilla_redstone_traces -- --nocapture
 ```
 
 The Rust test builds the same circuits, takes the same actions and compares
-every line. Set `SLABMC_REDSTONE_LAYOUTS` to another layouts file, with a
-trace recorded from it, to run a few cases, and `SLABMC_REDSTONE_ACTUAL` to a
-scratch file to keep SlabMC's trace for a diff. Keep traces and test worlds outside the
+every line. Set `GLOWBERRY_REDSTONE_LAYOUTS` to another layouts file, with a
+trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
+scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
 
 ## Trace lines
@@ -68,4 +68,4 @@ the open), so keep the daylight case on top and its detectors uncovered.
 `run.sh bench <work> <layouts>` times each tick of the given layouts instead,
 with the actions made just before it, and writes `vanilla-bench.txt`.
 `cargo xtask redstone-bench` runs it on the heavy circuits in `bench.txt`,
-times SlabMC on the same circuits and prints both.
+times Glowberry on the same circuits and prints both.

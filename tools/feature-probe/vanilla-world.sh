@@ -11,11 +11,11 @@ dir="$(realpath -m "$1")"
 seed="$2"
 x1="$3" z1="$4" x2="$5" z2="$6"
 pack="${7:-}"
-port="${SLABMC_PROBE_PORT:-25791}"
-if [ -n "${SLABMC_SERVER_JAR:-}" ]; then
-    jar="$(realpath "$SLABMC_SERVER_JAR")"
+port="${GLOWBERRY_PROBE_PORT:-25791}"
+if [ -n "${GLOWBERRY_SERVER_JAR:-}" ]; then
+    jar="$(realpath "$GLOWBERRY_SERVER_JAR")"
 else
-    data="$(realpath "${SLABMC_DATA_DIR:-$repo/data/generated}")"
+    data="$(realpath "${GLOWBERRY_DATA_DIR:-$repo/data/generated}")"
     version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$data/version.json")"
     jar="$(dirname "$data")/server-$version.jar"
 fi

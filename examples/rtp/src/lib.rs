@@ -1,11 +1,11 @@
 #![cfg(target_arch = "wasm32")]
 
-use slabmc_plugin::{Player, random_f64, register_command};
+use glowberry_plugin::{Player, random_f64, register_command};
 
 const REACH: f64 = 10_000.0;
 const HEIGHT: f64 = 150.0;
 
-slabmc_plugin::plugin!(init = init, command = rtp);
+glowberry_plugin::plugin!(init = init, command = rtp);
 
 fn init() {
     assert!(register_command("rtp", 2, 0));

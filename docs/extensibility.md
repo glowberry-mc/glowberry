@@ -1,51 +1,51 @@
 # Extensibility
 
-SlabMC has a small WASM plugin ABI. Compiled mods and the wider plugin API are designs. Section 7 lists the work they still need.
+Glowberry has a small WASM plugin ABI. Compiled mods and the wider plugin API are designs. Section 7 lists the work they still need.
 
 - **Plugins** react to events and act through a narrow API. They are untrusted, sandboxed, capped and hot reloadable. Vanilla clients connect unchanged.
-- **Mods** add content (blocks, items, entities, worldgen, recipes) and are ports of Java mods. They are trusted Rust crates that an admin drops into `mods/`; SlabMC builds a server with them compiled in, and they register exactly as vanilla does.
+- **Mods** add content (blocks, items, entities, worldgen, recipes) and are ports of Java mods. They are trusted Rust crates that an admin drops into `mods/`; Glowberry builds a server with them compiled in, and they register exactly as vanilla does.
 
 ## 1. Recommendations
 
 1. **Plugins run as WASM on Wasmtime, loaded precompiled.** The server links the Wasmtime runtime. A helper binary compiles `plugins/*.wasm` to a cached `.cwasm` in a child process. Prototype measurements were about 0.5 MiB of RSS for the runtime and first plugin, about 20 KiB per further instance and 46 ns per event. The engine is created on demand.
 2. **The plugin ABI is plain core WASM**: one export per event, scalar arguments, strings as pointer and length. No component model. wasmi can run the same plugins if the helper binary ever becomes a nuisance.
 3. **Events fire at fixed points on the game thread, and plugin writes are queued.** A handler may cancel before the action runs. Its queued writes apply after the triggering action in handler order. Vanilla actions keep their existing order.
-4. **Mods are Rust crates in `mods/`, compiled into the server.** An admin drops a mod in and starts the server. `slabmc` sees that the set of mods has changed, builds a server with them linked in, caches it under a hash of the set and runs it. Calls are native, static data is in rodata, and there is no dynamic library ABI and no WASM for mods. The machine that builds needs a Rust toolchain and Java; a prebuilt bundle covers machines with neither.
-5. **Mods compile against `slabmc-mod-api`, a versioned crate, never against the server.** The server's internals can change in any release without breaking a mod.
+4. **Mods are Rust crates in `mods/`, compiled into the server.** An admin drops a mod in and starts the server. `glowberry` sees that the set of mods has changed, builds a server with them linked in, caches it under a hash of the set and runs it. Calls are native, static data is in rodata, and there is no dynamic library ABI and no WASM for mods. The machine that builds needs a Rust toolchain and Java; a prebuilt bundle covers machines with neither.
+5. **Mods compile against `glowberry-mod-api`, a versioned crate, never against the server.** The server's internals can change in any release without breaking a mod.
 6. **Mod data goes through the same build-time pipeline as vanilla's.** The build merges each mod's data into the generated data, with mod blocks and states numbered after vanilla's, and the build script bakes one set of tables into rodata. Vanilla ids never move, lookups stay a static index, and mods cost no heap for static data.
-7. **Data packs load without a build.** A pack in `mods/` or in the world's `datapacks/` is an overlay on the baked tables, built at startup and on `/reload` only when there is a pack beyond the built-in ones. No packs, no heap. What a pack holds that SlabMC can't apply is reported, never ignored silently.
+7. **Data packs load without a build.** A pack in `mods/` or in the world's `datapacks/` is an overlay on the baked tables, built at startup and on `/reload` only when there is a pack beyond the built-in ones. No packs, no heap. What a pack holds that Glowberry can't apply is reported, never ignored silently.
 8. **Compiled mods are trusted native code and the design does not pretend otherwise.** No sandbox. What it offers is pinning: checksums for every mod and dependency, sources recorded in a lockfile, and nothing updating by itself.
 9. **Three client tiers, one wire view per server.**
    - A, data only: vanilla clients, nothing to map.
    - B, server-side content: real blocks and items on the server, each mapped to a vanilla stand-in on the wire (as Polymer does). Vanilla clients, with an optional resource pack.
-   - C, client mod required: a Fabric client with the original Java mod. SlabMC speaks Fabric's registry sync. A server with any tier C mod refuses clients without it, so every client sees the same bytes and broadcasts are still encoded once.
+   - C, client mod required: a Fabric client with the original Java mod. Glowberry speaks Fabric's registry sync. A server with any tier C mod refuses clients without it, so every client sees the same bytes and broadcasts are still encoded once.
 10. **Shared machinery: one event bus, one command dispatcher, one set of registries.** Mods use them natively; plugins see a narrow, versioned slice.
 
 ## 2. Plugins
 
 ### ABI v1
 
-Each `plugins/<id>.wasm` file defines one plugin. Plugin ids and command names are 1 to 32 ASCII characters drawn from lowercase letters, digits, underscores and hyphens. Wasmtime loads core WebAssembly. The host supplies just the `slabmc` imports below. Players are identified by their entity id. An action can target the current handler's player.
+Each `plugins/<id>.wasm` file defines one plugin. Plugin ids and command names are 1 to 32 ASCII characters drawn from lowercase letters, digits, underscores and hyphens. Wasmtime loads core WebAssembly. The host supplies just the `glowberry` imports below. Players are identified by their entity id. An action can target the current handler's player.
 
 | Export | WASM signature | When called |
 | --- | --- | --- |
-| `slabmc_abi` | `() -> i32` | Required at load. Returns `1`. |
-| `slabmc_init` | `() -> ()` | Optional. Runs once after version checking. |
-| `slabmc_command` | `(player: i32, handler: i32) -> ()` | Required when a plugin registers a command. The handler number is the one supplied at registration. |
-| `slabmc_buffer` | `(len: i32) -> i32` | Required for `on_chat`. Returns the offset of a writable buffer in the exported `memory`. |
+| `glowberry_abi` | `() -> i32` | Required at load. Returns `1`. |
+| `glowberry_init` | `() -> ()` | Optional. Runs once after version checking. |
+| `glowberry_command` | `(player: i32, handler: i32) -> ()` | Required when a plugin registers a command. The handler number is the one supplied at registration. |
+| `glowberry_buffer` | `(len: i32) -> i32` | Required for `on_chat`. Returns the offset of a writable buffer in the exported `memory`. |
 | `on_chat` | `(player: i32, ptr: i32, len: i32) -> i32` | Optional. Fires after chat validation, before relay. Returns `0` to continue or `1` to cancel. |
 | `memory` | wasm32 linear memory | Required when passing strings in either direction. |
 
 String pointers and lengths are unsigned byte offsets and byte counts in linear memory, passed as `i32` values. The host checks bounds and UTF-8. The buffer handed to `on_chat` is valid during that call. Mutating imports return `0` when accepted or `1` when rejected.
 
-| Import in `slabmc` | WASM signature | Effect |
+| Import in `glowberry` | WASM signature | Effect |
 | --- | --- | --- |
-| `register_command` | `(ptr: i32, len: i32, level: i32, handler: i32) -> i32` | Registers a literal command during `slabmc_init`. The required op level is 0 to 4. |
+| `register_command` | `(ptr: i32, len: i32, level: i32, handler: i32) -> i32` | Registers a literal command during `glowberry_init`. The required op level is 0 to 4. |
 | `random_f64` | `() -> f64` | Samples uniformly in [0, 1) from a random source per plugin. |
 | `teleport` | `(player: i32, x: f64, y: f64, z: f64, feedback: i32) -> i32` | Queues an absolute teleport through the server's existing path, preserving rotation. Set `feedback` to `1` for vanilla's translated command feedback or `0` for silence. The same coordinate limits and feedback rule as `/teleport` apply. |
 | `send_message` | `(player: i32, ptr: i32, len: i32) -> i32` | Queues a plain system message. |
 
-The [Rust guest crate](../crates/slabmc-plugin) wraps these imports and exports. [The RTP example](../examples/rtp) shows how to register and run a command. The [README](../README.md#plugins) gives the build and install commands. The example is shipped as source, so admins choose whether to install it.
+The [Rust guest crate](../crates/glowberry-plugin) wraps these imports and exports. [The RTP example](../examples/rtp) shows how to register and run a command. The [README](../README.md#plugins) gives the build and install commands. The example is shipped as source, so admins choose whether to install it.
 
 ### Events and queued actions
 
@@ -81,13 +81,13 @@ Block events are for direct player actions. The existing neighbour and fluid upd
 | Luau | +1.9 MB | +0.5 MiB, on a baseline 3 MiB higher from the C++ runtime | 264 KiB | 208 KiB | 273 ns |
 | Native `cdylib` | 0 | 0 | 0 | The library | A call |
 
-A second, different plugin also maps its own code: about 0.3 MiB for Wasmtime (a 78 KB `.cwasm`, file backed) and about 0.7 MiB for wasmi. For scale, an idle SlabMC is 8.4 MiB.
+A second, different plugin also maps its own code: about 0.3 MiB for Wasmtime (a 78 KB `.cwasm`, file backed) and about 0.7 MiB for wasmi. For scale, an idle Glowberry is 8.4 MiB.
 
-**Runtime implementation.** The separate `slabmc-plugc` workspace keeps Cranelift out of production server builds. The server invokes the sibling executable with source bytes on stdin and accepts its compiled output in a fresh private file. Cache keys include the source, target, Wasmtime version and engine settings. The compiler targets baseline CPU features, so machines on the same target can reuse compatible artifacts.
+**Runtime implementation.** The separate `glowberry-plugc` workspace keeps Cranelift out of production server builds. The server invokes the sibling executable with source bytes on stdin and accepts its compiled output in a fresh private file. Cache keys include the source, target, Wasmtime version and engine settings. The compiler targets baseline CPU features, so machines on the same target can reuse compatible artifacts.
 
 - **Cache trust.** Only matching files under `plugins/.cache/` are eligible for native loading. The cache directory is owned by the server user with mode 0700. The loader opens paths relative to the cache directory descriptor, rejects symlinks and only maps server-owned, read-only files. The server publishes artifacts by atomic rename because Wasmtime can read mapped pages after loading. The cache and sibling helper have the same trust requirements as the server binary. Delete cache files to reclaim space.
 - **Memory and CPU.** A store has one linear memory capped at 8 MiB, one table capped at 4,096 elements and a 256 KiB WASM stack. Loading has 100,000 fuel for the start function, version check and initialisation together. Each command and each chat dispatch to a plugin gets 100,000 fuel. Fuel bounds guest work without a timer thread. Every invocation can enqueue up to 16 actions. Text is capped at 1,024 bytes. Each plugin gets 16 command registrations. The limits are fixed for ABI v1. The server loads up to 32 plugins, with source files capped at 1 MiB and compiled files at 16 MiB.
-- **Hot reload.** A level 4 operator runs `/slabmc reload <id>`. A worker prepares the compiled module outside the game thread. At the start of a tick, the game thread initialises it, swaps it in and resends the command trees. If compilation or initialisation fails, the current plugin keeps running. Removing the source file and reloading unloads the plugin. A successful replacement starts with fresh guest state.
+- **Hot reload.** A level 4 operator runs `/glowberry reload <id>`. A worker prepares the compiled module outside the game thread. At the start of a tick, the game thread initialises it, swaps it in and resends the command trees. If compilation or initialisation fails, the current plugin keeps running. Removing the source file and reloading unloads the plugin. A successful replacement starts with fresh guest state.
 
 Rejected:
 
@@ -112,11 +112,11 @@ Literal registration covers `/rtp`. Parsed arguments, custom suggestions, permis
 
 | Entry | Recognised by | Handling |
 | --- | --- | --- |
-| Mod crate, source | A directory with a `Cargo.toml` that has `[package.metadata.slabmc]` | Compiled in. For mod authors and local changes |
+| Mod crate, source | A directory with a `Cargo.toml` that has `[package.metadata.glowberry]` | Compiled in. For mod authors and local changes |
 | Mod crate, packaged | `name-version.pmod`: a gzipped tarball of the same crate, which is what `cargo package` writes | Compiled in. What admins normally install |
 | Data pack | A directory or `.zip` with `pack.mcmeta` at its root | Loaded at startup through the overlay. No build, no toolchain |
 | A Java mod (`.jar`) | Its extension | Refused by name: Java mods need a port |
-| `.build/`, `mods.lock`, `Cargo.lock` | | SlabMC's own; see below |
+| `.build/`, `mods.lock`, `Cargo.lock` | | Glowberry's own; see below |
 
 Anything else gets a warning and is ignored.
 
@@ -128,9 +128,9 @@ name = "farmers-delight"
 version = "1.2.0"
 
 [dependencies]
-slabmc-mod-api = "1.3"
+glowberry-mod-api = "1.3"
 
-[package.metadata.slabmc]
+[package.metadata.glowberry]
 id = "farmersdelight"            # namespace of its content, unique in the folder
 minecraft = "26.3"
 client = "mod"                   # "vanilla" (tier A), "stand-in" (tier B) or "mod" (tier C)
@@ -138,7 +138,7 @@ client-mod = "farmersdelight@1.2" # tier C only: the Java mod a client must have
 depends = { create = ">=0.5" }   # other mods by id, optional
 ```
 
-SlabMC reads this as plain TOML before anything is compiled, so a clash of ids, a missing dependency or a wrong Minecraft or API version is reported by mod name, not as a cargo error. A server's tier is the highest of its mods'.
+Glowberry reads this as plain TOML before anything is compiled, so a clash of ids, a missing dependency or a wrong Minecraft or API version is reported by mod name, not as a cargo error. A server's tier is the highest of its mods'.
 
 ### Registration
 
@@ -148,16 +148,16 @@ pub static MOD: Mod = Mod { id: "farmersdelight", register };
 
 // generated by the build
 fn main() {
-    slabmc_server::run(&[&create::MOD, &farmers_delight::MOD]);
+    glowberry_server::run(&[&create::MOD, &farmers_delight::MOD]);
 }
 ```
 
-`slabmc-server` becomes a library with `run(mods)`, and every server binary, stock or modded, is that generated `main`. Mods are listed with dependencies first and then by id, so registration order, event order and id allocation depend only on the set.
+`glowberry-server` becomes a library with `run(mods)`, and every server binary, stock or modded, is that generated `main`. Mods are listed with dependencies first and then by id, so registration order, event order and id allocation depend only on the set.
 
 `Registrar` hands out what vanilla itself registers through: block behaviours and item placement (`Rules`), commands, event handlers, and as they come to exist, entity types and their pools, block entity types, recipe and loot function types, worldgen feature and density function types, tier B client views and tier C payload channels. Vanilla is the first `Mod` in the list.
 
 Farm animals, zombies, creepers, skeletons and strays use this registration
-pattern inside the server. At startup, [the vanilla mob module](../crates/slabmc-server/src/entity/mob/vanilla.rs)
+pattern inside the server. At startup, [the vanilla mob module](../crates/glowberry-server/src/entity/mob/vanilla.rs)
 calls `MobRegistry::register` for pig, cow, sheep, chicken, zombie, creeper,
 skeleton and stray. To register a mob, give it a baked `minecraft:entity_type`
 id and a static `MobType`. The
@@ -204,7 +204,7 @@ navigation as melee, and reserves the first four type-specific state bytes
 for sight, strafing, draw time and hand flags. Skeletons and strays share
 this goal and choose different ammunition.
 
-[Projectile definitions](../crates/slabmc-server/src/entity/projectile.rs)
+[Projectile definitions](../crates/glowberry-server/src/entity/projectile.rs)
 associate a baked entity id with a simulation pool. Arrows use the shared
 launch calculation, ray clipping and damage pipeline. A new projectile can
 share those paths and add its own pool dispatch, persistence and client
@@ -233,24 +233,24 @@ Java mods lean on mixins, which have no general equivalent. A port replaces a va
 
 ### The build
 
-`slabmc build` does the work, and the server runs it at startup when it has to. Everything it writes is under `mods/.build/`, which is safe to delete.
+`glowberry build` does the work, and the server runs it at startup when it has to. Everything it writes is under `mods/.build/`, which is safe to delete.
 
 1. **Check.** Parse every manifest; check ids, mod dependencies, Minecraft and API versions, and each archive's checksum against `mods.lock`. Every failure names the mod and stops here.
 2. **Unpack** archives into `.build/src/`.
 3. **Vanilla data.** Run Mojang's data generator into `.build/data/vanilla-<version>`, once per Minecraft version, as `cargo xtask datagen` does today. This downloads the server jar from Mojang and needs Java 25.
 4. **Merge** each mod's `data/` into a copy at `.build/data/<key>`, allocating ids as described below.
-5. **Generate a workspace** in `.build/workspace/`: a `Cargo.toml` that depends on `slabmc-server` at exactly the running version (from crates.io) and on each mod by path, the `main` above, and `mods/Cargo.lock` if there is one.
-6. **Compile**: `cargo build --release` with `SLABMC_DATA_DIR` pointing at the merged data and one shared target directory, so later builds reuse everything that did not change.
-7. **Install** the result as `.build/bin/slabmc-<key>` and copy the lockfile back. The previous binary is kept, older ones are deleted.
+5. **Generate a workspace** in `.build/workspace/`: a `Cargo.toml` that depends on `glowberry-server` at exactly the running version (from crates.io) and on each mod by path, the `main` above, and `mods/Cargo.lock` if there is one.
+6. **Compile**: `cargo build --release` with `GLOWBERRY_DATA_DIR` pointing at the merged data and one shared target directory, so later builds reuse everything that did not change.
+7. **Install** the result as `.build/bin/glowberry-<key>` and copy the lockfile back. The previous binary is kept, older ones are deleted.
 
 The key is a SHA-256 over the server version, the API version, the target triple and each crate mod's id, version and content hash. Data packs are not in it.
 
-**Startup.** Admins always start the same `slabmc`.
+**Startup.** Admins always start the same `glowberry`.
 
 1. No crate mods in `mods/`: run. The stock binary is the build for the empty set, and the check is one directory listing.
 2. Compute the key. If it is the key baked into the running binary, run.
-3. If `.build/bin/slabmc-<key>` exists, replace this process with it (`exec` on Unix; on Windows, a child whose exit code is passed on).
-4. Otherwise log what changed ("added farmersdelight 1.2.0"), build, and go to 3. `SLABMC_AUTO_BUILD=false` makes this step an error that says to run `slabmc build`, for admins who want builds to be deliberate.
+3. If `.build/bin/glowberry-<key>` exists, replace this process with it (`exec` on Unix; on Windows, a child whose exit code is passed on).
+4. Otherwise log what changed ("added farmersdelight 1.2.0"), build, and go to 3. `GLOWBERRY_AUTO_BUILD=false` makes this step an error that says to run `glowberry build`, for admins who want builds to be deliberate.
 
 Nothing is swapped in place, so a failed build leaves the last working binary alone, and taking a mod out again starts the binary cached for the smaller set at once.
 
@@ -260,11 +260,11 @@ Nothing is swapped in place, so a failed build leaves the last working binary al
 mods/ changed (added farmersdelight 1.2.0) and there is no build for this set.
 Building needs cargo 1.100 or newer and Java 25; cargo was not found on PATH.
 Either install Rust from https://rustup.rs and start again,
-or run `slabmc build` on another machine and copy mods/ across,
+or run `glowberry build` on another machine and copy mods/ across,
 or install a prebuilt bundle for this mod set.
 ```
 
-SlabMC installs neither Rust nor Java itself. Admins who want neither have plugins and data packs, which need no build.
+Glowberry installs neither Rust nor Java itself. Admins who want neither have plugins and data packs, which need no build.
 
 
 | | Time | Notes |
@@ -285,9 +285,9 @@ Allow 3 GB of disk and 2 GiB of free memory. A server that idles at 8.4 MiB may 
 
 ### Static content: one pipeline
 
-Today `cargo xtask datagen` writes `data/generated` and the `slabmc-data` build script turns it into rodata. Mods join at the merge (step 4):
+Today `cargo xtask datagen` writes `data/generated` and the `glowberry-data` build script turns it into rodata. Mods join at the merge (step 4):
 
-- A mod ships `data/` in the generator's own formats: a `blocks.json` fragment, registry entries, `slabmc/block_data.json` rows, item components, and its data pack (tags, recipes, loot tables, worldgen). A tier B mod ships its resource pack beside it.
+- A mod ships `data/` in the generator's own formats: a `blocks.json` fragment, registry entries, `glowberry/block_data.json` rows, item components, and its data pack (tags, recipes, loot tables, worldgen). A tier B mod ships its resource pack beside it.
 - The build script bakes one set of tables. `STATES`, `BLOCKS`, tags and property arithmetic need no second code path, and `BlockState::data()` stays a static index.
 - The build script also emits the list of merged mod ids, and `run` checks it against the `Mod`s it was given. The generated workspace cannot get this wrong; a hand-built one can.
 - A mod finds its own blocks and items by name while registering, which is a lookup in the baked tables at startup.
@@ -308,25 +308,25 @@ Baking beats building and leaking a combined table at startup: no heap copy, no 
 
 ### Distribution
 
-A mod is published as an ordinary crate. `slabmc mod add` fetches one and writes it into `mods/` as a `.pmod`, so every route ends with the same file in the same folder:
+A mod is published as an ordinary crate. `glowberry mod add` fetches one and writes it into `mods/` as a `.pmod`, so every route ends with the same file in the same folder:
 
 | Source | Install | Pinned by |
 | --- | --- | --- |
-| crates.io | `slabmc mod add farmers-delight` or `farmers-delight@1.2.0` | Version and checksum |
-| Git | `slabmc mod add --git <url> --rev <commit>` | Commit and checksum |
+| crates.io | `glowberry mod add farmers-delight` or `farmers-delight@1.2.0` | Version and checksum |
+| Git | `glowberry mod add --git <url> --rev <commit>` | Commit and checksum |
 | Archive | Download a `.pmod` from anywhere and drop it in | Checksum, on first sight |
 
-- **Pinning.** The file in the folder is the pin. Nothing updates by itself; `slabmc mod update [id]` fetches a newer version from the recorded source and says what changed.
+- **Pinning.** The file in the folder is the pin. Nothing updates by itself; `glowberry mod update [id]` fetches a newer version from the recorded source and says what changed.
 - **`mods/mods.lock`** records each mod's id, version, source and SHA-256. An archive whose bytes differ from its lock entry stops the build until the admin accepts it with `mod update`. Source directories are hashed for the cache only, since they are meant to change.
 - **`mods/Cargo.lock`** is cargo's lockfile for the generated workspace and pins every transitive dependency with its checksum. A build with both lockfiles present resolves nothing afresh.
 - **Reproducible** here means the same sources for the same folder and lockfiles. Identical binaries across machines are not promised.
-- **Prebuilt bundles.** `slabmc bundle` packs `mods/` (archives, lockfiles, data packs) and `.build/bin/slabmc-<key>` into one archive per target triple. An admin extracts it into the server folder and starts as usual; step 3 of startup finds the binary and no toolchain is involved. A modpack is a bundle. Since the sources travel with it, anyone with a toolchain can rebuild it instead of trusting the binary.
+- **Prebuilt bundles.** `glowberry bundle` packs `mods/` (archives, lockfiles, data packs) and `.build/bin/glowberry-<key>` into one archive per target triple. An admin extracts it into the server folder and starts as usual; step 3 of startup finds the binary and no toolchain is involved. A modpack is a bundle. Since the sources travel with it, anyone with a toolchain can rebuild it instead of trusting the binary.
 
 ### Trust
 
 A compiled mod is native code in the server process. It can read and write anything the server's user can, and there is no sandbox, memory cap or permission system that could honestly be claimed for it. Its build script and proc macros also run during the build, so building a mod already means running its author's code. Installing a mod is trusting its author and every crate it depends on, exactly as with a Java mod.
 
-What SlabMC does:
+What Glowberry does:
 
 - Checksums and recorded sources for every mod and dependency, as above, so what was reviewed is what gets built and a swapped archive is caught.
 - No automatic updates and no fetching of mods at startup. New code arrives only when an admin adds or updates it.
@@ -338,7 +338,7 @@ Anything that should run untrusted belongs in a plugin.
 
 ### API stability
 
-Mods depend on `slabmc-mod-api` and nothing else of ours. It holds `Mod`, `Registrar`, the `Behaviour` and world traits, event and command types, and re-exports the id types and baked tables. The server depends on it too and implements it, so the dependency points away from the internals and a mod never sees them.
+Mods depend on `glowberry-mod-api` and nothing else of ours. It holds `Mod`, `Registrar`, the `Behaviour` and world traits, event and command types, and re-exports the id types and baked tables. The server depends on it too and implements it, so the dependency points away from the internals and a mod never sees them.
 
 - The crate has its own semver, separate from the server's. A mod asks for `"1.3"`; any server shipping API 1.3 or a later 1.x builds it unchanged. Additions are minor versions.
 - A server release ships exactly one API version. Step 1 of the build compares it with each mod's requirement and names the mods that need an update, before cargo is involved.
@@ -348,7 +348,7 @@ Mods depend on `slabmc-mod-api` and nothing else of ours. It holds `Mod`, `Regis
 
 ### Data packs
 
-Vanilla loads its data pack and the world's `datapacks/` at startup. SlabMC bakes vanilla's (and compiled mods') pack at build time and keeps doing so: the 30 MB of JSON becomes rodata that is resident only where touched.
+Vanilla loads its data pack and the world's `datapacks/` at startup. Glowberry bakes vanilla's (and compiled mods') pack at build time and keeps doing so: the 30 MB of JSON becomes rodata that is resident only where touched.
 
 Packs in `mods/` and in the world's `datapacks/`, as directories or `.zip` files, will form an overlay on the baked tables. Startup discovery may allocate temporary paths and lists. A packless server retains no pack entries or overlay heap, and discovery leaves the baked resource hashes untouched.
 
@@ -360,7 +360,7 @@ Discovery rejects symbolic links in directory packs. The ZIP reader supports sto
 
 **`/datapack list`** shows the startup selection and the packs that were available then. Restart to pick up changes on disk. Pack title and description hover text is deferred.
 
-**What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. SlabMC reports pack content as follows.
+**What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. Glowberry reports pack content as follows.
 
 | Content | Action |
 | --- | --- |
@@ -368,8 +368,8 @@ Discovery rejects symbolic links in directory packs. The ZIP reader supports sto
 | Worldgen or dimension tags, and edits to vanilla block or fluid tags | Startup error while generation still uses baked tag data |
 | A world whose `enabled_features` is more than `minecraft:vanilla` | Startup error |
 | A filter that might hide world generation resources | Startup error. Broad patterns are treated conservatively |
-| Other changes to vanilla resources that SlabMC cannot apply yet | Warning per file, or once for an unsupported filter section |
-| New resources of a kind SlabMC doesn't load yet (functions, advancements, predicates) | One line per pack with counts per kind |
+| Other changes to vanilla resources that Glowberry cannot apply yet | Warning per file, or once for an unsupported filter section |
+| New resources of a kind Glowberry doesn't load yet (functions, advancements, predicates) | One line per pack with counts per kind |
 | Pre-1.21 directory names such as `recipes/` or `tags/blocks/` | One line per pack. Vanilla skips these directories too |
 
 The refusal and reporting policy lives in `packs::policy`. The build bakes a sorted table of hashes of vanilla's resource paths for the report to consult when it scans a pack.
@@ -382,7 +382,7 @@ The refusal and reporting policy lives in `packs::policy`. The build bakes a sor
 - Recipes and loot tables: the baked slice, a list of baked entries a pack hid, and the pack's own entries, compiled by the same code the build script uses. Recipe displays a pack adds take ids after the baked ones; an override whose displays change retires its baked ids.
 - Synced registries: pack entries append after the baked ones and overrides keep their id. Each registry's entries go through its own network projection, since a malformed entry would disconnect every client. A filter that hides a baked entry stops startup.
 
-**Wire.** The known pack offer stays `minecraft:core`. The client numbers a registry's entries in the order they arrive, so appended entries get the ids SlabMC uses and stock ids are unchanged. An entry goes without contents only when it is baked, not overridden, and the client echoed the offer exactly. A vanilla server would sort pack entries in among its own; the client doesn't depend on that, and matching it would end copy encoding of chunks.
+**Wire.** The known pack offer stays `minecraft:core`. The client numbers a registry's entries in the order they arrive, so appended entries get the ids Glowberry uses and stock ids are unchanged. An entry goes without contents only when it is baked, not overridden, and the client echoed the offer exactly. A vanilla server would sort pack entries in among its own; the client doesn't depend on that, and matching it would end copy encoding of chunks.
 
 **`/reload`** rediscovers packs and rebuilds tags, recipes and loot on a worker thread. The game thread waits for running worldgen jobs, swaps the generation at a tick boundary, resends tags, recipes and each player's recipe book, and writes the pack lists to `level.dat`. A failed reload changes nothing. A player who configured against the old generation is sent the new tags on joining. Synced registry entries and worldgen wait for a restart, as in vanilla.
 
@@ -430,7 +430,7 @@ So, by tier:
 - The stand-in should share the real state's collision shape, since the client predicts movement against it. Registration warns when it does not.
 - Limits to be honest about: mining progress and sounds are the stand-in's, sacrificial states are a finite pool, and display entities cost client frame time and server tracking.
 
-**Tier C mechanics.** Fabric's sync is one clientbound payload in configuration: for each modded registry, entry name to raw id. The client remaps to the server's ids, which is why allocation rule 2 is enough. SlabMC sends it, refuses clients that cannot receive it (as Fabric servers do), and gives ports a way to register their own payload channels. NeoForge has a larger handshake of its own and comes later, when a wanted mod exists only there.
+**Tier C mechanics.** Fabric's sync is one clientbound payload in configuration: for each modded registry, entry name to raw id. The client remaps to the server's ids, which is why allocation rule 2 is enough. Glowberry sends it, refuses clients that cannot receive it (as Fabric servers do), and gives ports a way to register their own payload channels. NeoForge has a larger handshake of its own and comes later, when a wanted mod exists only there.
 
 **One wire view.** A server either requires the mod set or it does not, so all clients decode the same bytes. Per-client views would mean encoding broadcasts and chunks twice.
 
@@ -463,7 +463,7 @@ Different:
 | Installing | Drop a `.wasm` in `plugins/` | Drop a `.pmod` in `mods/`; needs a toolchain or a bundle |
 | Adds registry entries | Never | Yes |
 | Behaviour hooks | Events at the edges of actions | `Behaviour` tables inside them |
-| API | Narrow, versioned ABI | Wide, typed `slabmc-mod-api` with its own semver |
+| API | Narrow, versioned ABI | Wide, typed `glowberry-mod-api` with its own semver |
 | Clients | Always vanilla | By tier |
 | Cost when absent | One mask test per site | One directory listing at startup |
 
@@ -489,31 +489,31 @@ Sizes are rough lines of Rust, tests included.
 
 | # | Build | Unlocks | Size |
 | --- | --- | --- | --- |
-| 1 | `slabmc-mod-api` with `Mod`, `Registrar` and the traits moved out of the server; `slabmc-server` as a library with `run(mods)`; vanilla becomes the first mod | Everything below | 600, mostly moves |
+| 1 | `glowberry-mod-api` with `Mod`, `Registrar` and the traits moved out of the server; `glowberry-server` as a library with `run(mods)`; vanilla becomes the first mod | Everything below | 600, mostly moves |
 | 2 | Event bus: mask, native handlers, the fire sites in section 2, cancellation along vanilla's refusal paths | Mods reacting to players; built-in features such as spawn protection | 400 |
 | 3 | Dispatcher: `Execute` and requirement as data, a console source, permission nodes, per-player trees | Commands from mods and plugins | 400 |
-| 4 | Plugin host: Wasmtime runtime, `slabmc-plugc`, the ABI, the guest crate, action queue, caps, reload, one example plugin | Plugins | 1,800 |
+| 4 | Plugin host: Wasmtime runtime, `glowberry-plugc`, the ABI, the guest crate, action queue, caps, reload, one example plugin | Plugins | 1,800 |
 | 5 | Data merge as a library shared with `xtask`, namespaces in the build scripts, the mod id check | Tier A mods and compiled-in content, built by hand | 600 |
-| 6 | The `mods/` folder: recognition, manifest checks, the build key, workspace generation, `slabmc build`, the startup check and exec, the no-toolchain error, one example mod. Publish the crates | Drop-in mods for admins with a toolchain | 900 |
-| 7 | `mod add` and `mod update`, `mods.lock`, `slabmc bundle` | Pinned installs from crates.io and git; modpacks; admins without a toolchain | 500 |
+| 6 | The `mods/` folder: recognition, manifest checks, the build key, workspace generation, `glowberry build`, the startup check and exec, the no-toolchain error, one example mod. Publish the crates | Drop-in mods for admins with a toolchain | 900 |
+| 7 | `mod add` and `mod update`, `mods.lock`, `glowberry bundle` | Pinned installs from crates.io and git; modpacks; admins without a toolchain | 500 |
 | 8 | `wire()` views, palette remap, item mapping both ways, resource pack push | Tier B: custom content on vanilla clients | 1,200 |
 | 9 | Data packs, in the stages listed under [Data packs](#data-packs): the report, tag keys, tags, `/reload`, recipes, loot, synced registry entries | Data packs | 4,500 |
 | 10 | Custom payload packets, Fabric registry sync, payload channels for ports | Tier C | 600 |
 
-ABI v1 implements the plugin portions of steps 2 to 4. The current binary already owns the command graph and the chat fire site, so the mod API, native event handlers and the server library can wait for a mod to use them. Steps 5 to 7 deliver the mods folder; 8 and 10 widen what a mod can show clients. Step 9 depends on none of the others. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `slabmc-features` and `slabmc-terrain` still match by name. Every type that enters `slabmc-mod-api` is a promise, so add to it as ports need things, not ahead of them.
+ABI v1 implements the plugin portions of steps 2 to 4. The current binary already owns the command graph and the chat fire site, so the mod API, native event handlers and the server library can wait for a mod to use them. Steps 5 to 7 deliver the mods folder; 8 and 10 widen what a mod can show clients. Step 9 depends on none of the others. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `glowberry-features` and `glowberry-terrain` still match by name. Every type that enters `glowberry-mod-api` is a promise, so add to it as ports need things, not ahead of them.
 
 ## 7. What blocks this today
 
-- **The server is a binary only** ([`crates/slabmc-server/Cargo.toml`](../crates/slabmc-server/Cargo.toml)). `Behaviour`, `BlockWorld` and `Rules` cannot be named from another crate, and there is no API crate for them to live in. Step 1.
-- **The crates cannot be fetched.** The workspace marks its crates `publish = false`. A generated workspace needs `slabmc-server` and `slabmc-mod-api` from crates.io at the running version. Step 6.
-- **Datagen lives in `xtask`** (`xtask/src/main.rs:59`), which admins do not have, and it shells out to `java` and `javac`. The download, the generator run and the merge have to move into a library that `slabmc build` can call. `SLABMC_DATA_DIR` is already honoured by both build scripts (`slabmc-data/build.rs:58`, `slabmc-terrain/build.rs:17`), so pointing a build at merged data needs nothing new.
+- **The server is a binary only** ([`crates/glowberry-server/Cargo.toml`](../crates/glowberry-server/Cargo.toml)). `Behaviour`, `BlockWorld` and `Rules` cannot be named from another crate, and there is no API crate for them to live in. Step 1.
+- **The crates cannot be fetched.** The workspace marks its crates `publish = false`. A generated workspace needs `glowberry-server` and `glowberry-mod-api` from crates.io at the running version. Step 6.
+- **Datagen lives in `xtask`** (`xtask/src/main.rs:59`), which admins do not have, and it shells out to `java` and `javac`. The download, the generator run and the merge have to move into a library that `glowberry build` can call. `GLOWBERRY_DATA_DIR` is already honoured by both build scripts (`glowberry-data/build.rs:58`, `glowberry-terrain/build.rs:17`), so pointing a build at merged data needs nothing new.
 - **Build commands.** The binary recognises `pregen`. The mod commands `build`, `mod` and `bundle` need their own CLI and build metadata.
 - **Command extensions.** The dispatcher handles native commands and plugin literals, and command trees use op levels. A mod registrar still needs access to the private builder. Console input, plugin arguments, plugin suggestions and per-player permission grants need their own designs.
 - **More fire sites.** Placement decides its state inside `block::use_item_on`, where the placement hook will live. Break and interact hooks need to preserve client correction. Damage hooks need a common point before health changes. Item grants will need to go through the existing inventory and drop paths.
-- **The data build reads one namespace.** `build.rs:85` roots at `data/minecraft`, and `:266`, `:409` and `:417` unwrap a `minecraft:` prefix. `slabmc-terrain/build.rs` embeds vanilla's worldgen the same way.
+- **The data build reads one namespace.** `build.rs:85` roots at `data/minecraft`, and `:266`, `:409` and `:417` unwrap a `minecraft:` prefix. `glowberry-terrain/build.rs` embeds vanilla's worldgen the same way.
 - **Vanilla families are found by name** (`block/vanilla/mod.rs:143`). Fine for vanilla, but `Rules::vanilla()` (`:117`, called at `game.rs:382`) has to become the first `Mod`.
 - **Tags are baked.** Every reader goes through `TagKey` and `UpdateTags` writes from the keys, so nothing holds a tag's members. The members still come from rodata alone until a pack or a mod can change them.
 - **Configuration is all or nothing.** `net.rs:484` sends every synced entry with or without contents depending on one known pack, straight from the statics. Overlays and mod entries need it per entry.
 - **Missing packets.** No custom payload in either direction (`packets/config.rs:66` and `game.rs:781` drop unknown ids) and no resource pack push. Tiers B and C need them.
 - **Wire ids equal server ids everywhere.** Chunk encoding (`world/palette.rs`), block updates, and the inventory's idea of what the client holds (`inventory.rs:35`) all assume it. Tier B needs the `wire()` boundary. Tier A and tier C mods do not.
-- **Derived tables assume the baked counts**, which stays correct with merged data: `GLOBAL_BITS` (`world/palette.rs:19`) and the occlusion table (`slabmc-light/src/occlusion.rs:38`). Only the biome bit width has to follow the overlay's count.
+- **Derived tables assume the baked counts**, which stays correct with merged data: `GLOBAL_BITS` (`world/palette.rs:19`) and the occlusion table (`glowberry-light/src/occlusion.rs:38`). Only the biome bit width has to follow the overlay's count.

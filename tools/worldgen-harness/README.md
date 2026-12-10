@@ -8,7 +8,7 @@ and the server's generation test:
 tools/worldgen-harness/run.sh /tmp/worldgen-ref          # everything, a few minutes
 tools/worldgen-harness/run.sh /tmp/worldgen-wide wide    # far chunks on extreme seeds
 tools/worldgen-harness/run.sh /tmp/worldgen-ref chunk 0 5 7
-SLABMC_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p slabmc-terrain
+GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
 ```
 
 Put `nether` before the mode (`run.sh /tmp/worldgen-ref nether all`) for the
@@ -32,4 +32,4 @@ printf 'state 42\nclimate 0 64 0\n' | tools/run-java.sh tools/worldgen-harness/P
 Never commit the dumps or probe output: they are Mojang's output.
 
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
-`SLABMC_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.
+`GLOWBERRY_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.

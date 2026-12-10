@@ -12,8 +12,8 @@ if [ "$1" = bench ]; then
 fi
 work="$(realpath -m "$1")"
 layouts="$(realpath "${2:-$here/layouts.txt}")"
-if [ -n "${SLABMC_DATA_DIR:-}" ]; then
-    data="$(dirname "$(realpath "$SLABMC_DATA_DIR")")/datagen-work"
+if [ -n "${GLOWBERRY_DATA_DIR:-}" ]; then
+    data="$(dirname "$(realpath "$GLOWBERRY_DATA_DIR")")/datagen-work"
 else
     data="$repo/data/datagen-work"
 fi

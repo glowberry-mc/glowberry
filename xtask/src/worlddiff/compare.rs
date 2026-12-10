@@ -3,11 +3,11 @@ use std::{
     path::Path,
 };
 
-use serde::Serialize;
-use slabmc_anvil::{
+use glowberry_anvil::{
     ChunkData, Paletted,
     chunk::{Kind, packed_len},
 };
+use serde::Serialize;
 
 use super::{
     Dimension, MAX_Y, MIN_Y, Square,

@@ -18,13 +18,13 @@ use uuid::Uuid;
 
 use crate::{MC_VERSION, Result, workspace_root};
 
-const SLABMC_ADDRESS: &str = "127.0.0.1:25731";
+const GLOWBERRY_ADDRESS: &str = "127.0.0.1:25731";
 const VANILLA_ADDRESS: &str = "127.0.0.1:25732";
 const HEAP_STEP_MIB: u32 = 32;
 const QUIET: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(90);
-/// How long SlabMC gets after the workload settles before its settled
+/// How long Glowberry gets after the workload settles before its settled
 /// reading. Idle worldgen workers drop their scratch and trim one after
 /// another, 10 seconds apart, and there are at most four.
 const SETTLE: Duration = Duration::from_secs(45);
@@ -33,7 +33,7 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut runs = 3;
     let mut scenarios = vec![0, 1, 5];
-    let mut slabmc_only = false;
+    let mut glowberry_only = false;
     let mut structures = false;
     let mut level = Level::Flat;
     let mut seed = 1;
@@ -58,7 +58,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                 scenarios.sort_unstable();
                 scenarios.dedup();
             }
-            "--slabmc-only" => slabmc_only = true,
+            "--glowberry-only" => glowberry_only = true,
             "--structures" => structures = true,
             "--level" => {
                 level = match args.next().as_deref() {
@@ -70,7 +70,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             "--seed" => seed = args.next().ok_or("--seed needs a number")?.parse()?,
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--slabmc-only [--structures]] [--level flat|normal] [--seed N]"
+                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--glowberry-only [--structures]] [--level flat|normal] [--seed N]"
                 );
                 return Ok(());
             }
@@ -78,34 +78,34 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
     }
 
-    if structures && !slabmc_only {
-        return Err("--structures needs --slabmc-only".into());
+    if structures && !glowberry_only {
+        return Err("--structures needs --glowberry-only".into());
     }
 
     ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))?;
     let root = workspace_root();
-    let jar = if slabmc_only {
+    let jar = if glowberry_only {
         None
     } else {
-        let path = env::var_os("SLABMC_SERVER_JAR")
+        let path = env::var_os("GLOWBERRY_SERVER_JAR")
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
         Some(path.canonicalize().map_err(|error| {
             format!(
-                "{}: {error}. Run cargo xtask datagen or set SLABMC_SERVER_JAR",
+                "{}: {error}. Run cargo xtask datagen or set GLOWBERRY_SERVER_JAR",
                 path.display()
             )
         })?)
     };
 
     let target = root.join("target");
-    build(&root, &target, &["-p", "slabmc-server"])?;
+    build(&root, &target, &["-p", "glowberry-server"])?;
     let bot_target = target.join("azbot-ram");
     if scenarios.iter().any(|&count| count != 0) {
         build(&root.join("tools/azbot"), &bot_target, &[])?;
     }
     let bench = Benchmark {
-        slabmc: target.join("release/slabmc"),
+        glowberry: target.join("release/glowberry"),
         bot: bot_target.join("release/azbot"),
         runs,
         level,
@@ -150,12 +150,12 @@ fn build(dir: &Path, target: &Path, args: &[&str]) -> Result<()> {
 }
 
 struct Benchmark {
-    slabmc: PathBuf,
+    glowberry: PathBuf,
     bot: PathBuf,
     runs: usize,
     level: Level,
     seed: i64,
-    /// Whether SlabMC generates structures.
+    /// Whether Glowberry generates structures.
     structures: bool,
 }
 
@@ -169,7 +169,7 @@ enum Level {
 
 #[derive(Clone, Copy)]
 enum Server<'a> {
-    SlabMC,
+    Glowberry,
     Vanilla {
         jar: &'a Path,
         heap_mib: Option<u32>,
@@ -179,14 +179,14 @@ enum Server<'a> {
 impl Server<'_> {
     fn address(self) -> &'static str {
         match self {
-            Self::SlabMC => SLABMC_ADDRESS,
+            Self::Glowberry => GLOWBERRY_ADDRESS,
             Self::Vanilla { .. } => VANILLA_ADDRESS,
         }
     }
 
     fn label(self) -> String {
         match self {
-            Self::SlabMC => "SlabMC".into(),
+            Self::Glowberry => "Glowberry".into(),
             Self::Vanilla { heap_mib: None, .. } => "Vanilla defaults".into(),
             Self::Vanilla {
                 heap_mib: Some(heap),
@@ -199,7 +199,7 @@ impl Server<'_> {
 #[derive(Clone, Copy)]
 struct Reading {
     rss_kib: u64,
-    /// RSS once idle worldgen memory has been returned. SlabMC only.
+    /// RSS once idle worldgen memory has been returned. Glowberry only.
     settled_kib: Option<u64>,
     peak_kib: u64,
     chunks: Option<u64>,
@@ -237,31 +237,31 @@ impl Benchmark {
             SETTLE.as_secs(),
         );
         println!(
-            "| Bots | Server | RSS (MiB) | Settled RSS (MiB) | Peak RSS (MiB) | Loaded chunks | Extra RSS per chunk (KiB) | Settled per chunk (KiB) | RSS / SlabMC |"
+            "| Bots | Server | RSS (MiB) | Settled RSS (MiB) | Peak RSS (MiB) | Loaded chunks | Extra RSS per chunk (KiB) | Settled per chunk (KiB) | RSS / Glowberry |"
         );
         println!("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 
         let mut idle = None;
         for &bots in scenarios {
-            let slabmc = self.measure(Server::SlabMC, bots)?;
+            let glowberry = self.measure(Server::Glowberry, bots)?;
             if bots == 0 {
-                idle = Some(slabmc);
+                idle = Some(glowberry);
             }
-            print_row(bots, Server::SlabMC, &slabmc, slabmc.rss_kib, idle);
+            print_row(bots, Server::Glowberry, &glowberry, glowberry.rss_kib, idle);
             if let Some(jar) = jar {
                 let defaults = Server::Vanilla {
                     jar,
                     heap_mib: None,
                 };
                 let reading = self.measure(defaults, bots)?;
-                print_row(bots, defaults, &reading, slabmc.rss_kib, None);
+                print_row(bots, defaults, &reading, glowberry.rss_kib, None);
 
                 let (heap, reading) = self.smallest_heap(jar, bots)?;
                 let server = Server::Vanilla {
                     jar,
                     heap_mib: Some(heap),
                 };
-                print_row(bots, server, &reading, slabmc.rss_kib, None);
+                print_row(bots, server, &reading, glowberry.rss_kib, None);
             }
         }
         Ok(())
@@ -356,25 +356,25 @@ impl Benchmark {
         let mut command = Command::new("nice");
         command.args(["-n", "15"]);
         let ready = match server {
-            Server::SlabMC => {
+            Server::Glowberry => {
                 command
-                    .arg(&self.slabmc)
-                    .env("SLABMC_BIND", SLABMC_ADDRESS)
-                    .env("SLABMC_ONLINE_MODE", "false")
-                    .env("SLABMC_VIEW_DISTANCE", "10")
-                    .env("SLABMC_WORLD", "world")
-                    .env("SLABMC_GAMEMODE", game_mode)
+                    .arg(&self.glowberry)
+                    .env("GLOWBERRY_BIND", GLOWBERRY_ADDRESS)
+                    .env("GLOWBERRY_ONLINE_MODE", "false")
+                    .env("GLOWBERRY_VIEW_DISTANCE", "10")
+                    .env("GLOWBERRY_WORLD", "world")
+                    .env("GLOWBERRY_GAMEMODE", game_mode)
                     .env(
-                        "SLABMC_LEVEL_TYPE",
+                        "GLOWBERRY_LEVEL_TYPE",
                         match self.level {
                             Level::Flat => "flat",
                             Level::Normal => "normal",
                         },
                     )
-                    .env("SLABMC_SEED", self.seed.to_string())
-                    // Vanilla runs without structures, so SlabMC does too
+                    .env("GLOWBERRY_SEED", self.seed.to_string())
+                    // Vanilla runs without structures, so Glowberry does too
                     // unless it is measured on its own.
-                    .env("SLABMC_GENERATE_STRUCTURES", self.structures.to_string())
+                    .env("GLOWBERRY_GENERATE_STRUCTURES", self.structures.to_string())
                     .env("RUST_LOG", "info")
                     .env("NO_COLOR", "1");
                 "listening on 127.0.0.1:25731"
@@ -475,13 +475,13 @@ impl Benchmark {
 
             if last_activity.elapsed() >= QUIET {
                 if chunks.is_none() && log.matches("status players=").count() > stale_statuses {
-                    chunks = slabmc_chunks(&log, count);
+                    chunks = glowberry_chunks(&log, count);
                 }
                 if reading.is_none() {
                     reading = Some((Instant::now(), Reading::read(process.0.id())?));
                 }
                 let (sampled_at, mut sample) = reading.expect("sampled above");
-                if !matches!(server, Server::SlabMC) {
+                if !matches!(server, Server::Glowberry) {
                     return Ok(Ok(sample));
                 }
                 if chunks.is_some() && sampled_at.elapsed() >= SETTLE {
@@ -491,7 +491,7 @@ impl Benchmark {
                 }
                 if chunks.is_none() && sampled_at.elapsed() >= STATUS_TIMEOUT {
                     return Ok(Err(log_tail(
-                        "SlabMC stopped reporting its chunk count",
+                        "Glowberry stopped reporting its chunk count",
                         &log,
                     )));
                 }
@@ -526,7 +526,7 @@ fn check_interrupt() -> Result<()> {
     Ok(())
 }
 
-fn slabmc_chunks(log: &str, bots: usize) -> Option<u64> {
+fn glowberry_chunks(log: &str, bots: usize) -> Option<u64> {
     let status = log
         .lines()
         .rev()
@@ -595,7 +595,7 @@ fn print_row(
     bots: usize,
     server: Server<'_>,
     reading: &Reading,
-    slabmc_rss: u64,
+    glowberry_rss: u64,
     idle: Option<Reading>,
 ) {
     let mib = |kib: Option<u64>| {
@@ -626,7 +626,7 @@ fn print_row(
             .map_or_else(|| "n/a".into(), |chunks| chunks.to_string()),
         per_chunk(Some(reading.rss_kib), idle.map(|idle| idle.rss_kib)),
         per_chunk(reading.settled_kib, idle.and_then(|idle| idle.settled_kib)),
-        reading.rss_kib as f64 / slabmc_rss as f64
+        reading.rss_kib as f64 / glowberry_rss as f64
     );
 }
 
@@ -657,7 +657,7 @@ struct TrialDir(PathBuf);
 
 impl TrialDir {
     fn new() -> Result<Self> {
-        let path = Path::new("/tmp").join(format!("slabmc-ram-{}", Uuid::new_v4()));
+        let path = Path::new("/tmp").join(format!("glowberry-ram-{}", Uuid::new_v4()));
         match fs::create_dir(&path) {
             Ok(()) => Ok(Self(path)),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => Self::new(),

@@ -60,7 +60,10 @@ impl Maps {
             let name = layer
                 .y
                 .map_or_else(|| "surface".to_owned(), |y| format!("y{y}"));
-            for (side, pixels) in ["vanilla", "slabmc", "diff"].into_iter().zip(layer.pixels) {
+            for (side, pixels) in ["vanilla", "glowberry", "diff"]
+                .into_iter()
+                .zip(layer.pixels)
+            {
                 let file = File::create(out.join(format!("{name}-{side}.png")))?;
                 let mut png = png::Encoder::new(file, self.side as u32, self.side as u32);
                 png.set_color(png::ColorType::Rgb);

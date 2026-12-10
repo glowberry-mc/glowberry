@@ -1,0 +1,15 @@
+[package]
+name = "glowberry-nbt"
+description = "Minecraft Java Edition NBT reader and writer for disk and network formats."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+flate2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "glowberry-features"
+description = "Carvers and features on top of generated terrain."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glowberry-data.workspace = true
+glowberry-nbt.workspace = true
+glowberry-terrain.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+glowberry-nbt.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

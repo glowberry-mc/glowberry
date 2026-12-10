@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: places.sh <directory> [prefix]. Writes the `place` dumps that
-# `cargo test -p slabmc-structures` replays into <directory>/place, or
+# `cargo test -p glowberry-structures` replays into <directory>/place, or
 # only those whose name starts with the prefix. Four run at a time.
 set -euo pipefail
 here="$(dirname "$0")"
@@ -20,7 +20,7 @@ hole="$flat / 51..51 85..85 : bedrock,stone*10"
 place() {
     case "$1" in "$only"*) ;; *) return ;; esac
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
-    PROBE_BIOME="$5" SLABMC_PROBE_WORK="${SLABMC_PROBE_WORK:-/tmp/structure-probe}/$1" "$here/run.sh" place "$2" "$3" ${PROBE_CHUNK:-3 5} "$4" all 2>/dev/null \
+    PROBE_BIOME="$5" GLOWBERRY_PROBE_WORK="${GLOWBERRY_PROBE_WORK:-/tmp/structure-probe}/$1" "$here/run.sh" place "$2" "$3" ${PROBE_CHUNK:-3 5} "$4" all 2>/dev/null \
         | sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //' \
         | grep -E '^(run|dimension|tag|nbt|chunk|tag after|nbt after|final|block entity|start) ' > "$out/$1.txt" || echo "$1: nothing dumped" >&2 &
 }

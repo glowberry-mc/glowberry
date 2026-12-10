@@ -1,4 +1,4 @@
-//! Times heavy redstone on SlabMC and on vanilla, tick by tick.
+//! Times heavy redstone on Glowberry and on vanilla, tick by tick.
 //!
 //! Both sides build the circuits in `tools/redstone-probe/bench.txt` in a
 //! world with no players and time each tick, with the changes made just
@@ -12,31 +12,37 @@ use crate::{Result, workspace_root};
 const WARM_UP: u32 = 200;
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
-    let mut slabmc_only = false;
+    let mut glowberry_only = false;
     let mut layouts = workspace_root().join("tools/redstone-probe/bench.txt");
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--slabmc-only" => slabmc_only = true,
+            "--glowberry-only" => glowberry_only = true,
             "--layouts" => layouts = args.next().ok_or("--layouts needs a file")?.into(),
             other => return Err(format!("unknown option {other}").into()),
         }
     }
-    let work = env::temp_dir().join(format!("slabmc-redstone-bench-{}", std::process::id()));
+    let work = env::temp_dir().join(format!("glowberry-redstone-bench-{}", std::process::id()));
     fs::create_dir_all(&work)?;
-    let ours = work.join("slabmc-bench.txt");
+    let ours = work.join("glowberry-bench.txt");
     let status = Command::new("cargo")
         .current_dir(workspace_root())
-        .args(["test", "--release", "-p", "slabmc-server", "redstone_bench"])
+        .args([
+            "test",
+            "--release",
+            "-p",
+            "glowberry-server",
+            "redstone_bench",
+        ])
         .args(["--", "--ignored", "--exact"])
         .arg("game::redstone::tests::redstone_bench")
-        .env("SLABMC_REDSTONE_BENCH", &layouts)
-        .env("SLABMC_REDSTONE_BENCH_OUT", &ours)
+        .env("GLOWBERRY_REDSTONE_BENCH", &layouts)
+        .env("GLOWBERRY_REDSTONE_BENCH_OUT", &ours)
         .status()?;
     if !status.success() {
-        return Err("the SlabMC run failed".into());
+        return Err("the Glowberry run failed".into());
     }
     let ours = timings(&ours)?;
-    let theirs = if slabmc_only {
+    let theirs = if glowberry_only {
         BTreeMap::new()
     } else {
         let status = Command::new(workspace_root().join("tools/redstone-probe/run.sh"))
@@ -51,7 +57,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     };
     println!(
         "{:<18} {:>14} {:>14} {:>14} {:>14} {:>8}",
-        "circuit", "SlabMC mean", "SlabMC p95", "vanilla mean", "vanilla p95", "speed-up"
+        "circuit", "Glowberry mean", "Glowberry p95", "vanilla mean", "vanilla p95", "speed-up"
     );
     for (name, ours) in &ours {
         let (mean, p95) = summary(ours);

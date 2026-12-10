@@ -1,6 +1,6 @@
 [package]
-name = "slabmc-rtp"
-description = "SlabMC's random teleport example plugin."
+name = "glowberry-rtp"
+description = "Glowberry's random teleport example plugin."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ name = "rtp"
 crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-slabmc-plugin.workspace = true
+glowberry-plugin.workspace = true
 
 [lints]
 workspace = true

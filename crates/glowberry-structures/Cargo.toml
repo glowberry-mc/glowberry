@@ -1,0 +1,19 @@
+[package]
+name = "glowberry-structures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glowberry-data.workspace = true
+glowberry-features.workspace = true
+glowberry-nbt.workspace = true
+glowberry-terrain.workspace = true
+
+[build-dependencies]
+glowberry-nbt.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -70,7 +70,7 @@ import net.minecraft.world.level.levelgen.synth.Noise;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
 
 /**
- * Dumps reference values from Mojang's own classes for slabmc-terrain's parity tests.
+ * Dumps reference values from Mojang's own classes for glowberry-terrain's parity tests.
  * Output goes to the directory given as the first argument. Never commit it.
  */
 public final class Harness {

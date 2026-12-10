@@ -1,6 +1,6 @@
 # Memory layout
 
-SlabMC's first goal is low RAM. This document says where a vanilla 26.3 server spends memory, what SlabMC stores instead, which ideas are worth their complexity, and how to measure the result.
+Glowberry's first goal is low RAM. This document says where a vanilla 26.3 server spends memory, what Glowberry stores instead, which ideas are worth their complexity, and how to measure the result.
 
 Every byte figure for vanilla is an estimate derived from reading the decompiled 26.3 source and assuming a 64-bit JVM with compressed pointers (12 byte object headers, 16 byte array headers). Nothing here has been measured yet. Section 4 is the plan for replacing the estimates with numbers.
 
@@ -55,7 +55,7 @@ A player adds inventory, advancement progress (a map over roughly 1,500 advancem
 
 About 400 to 500 MB live (300 MB static and runtime, 120 MB chunks, 20 MB entities and players), which the JVM turns into **2 to 3 GB of RSS**.
 
-## 2. SlabMC's layouts
+## 2. Glowberry's layouts
 
 The headline: most of the saving comes from not being a JVM and from keeping static data out of the heap. The layouts below are deliberately plain. They remove object overhead and stop there unless a measurement says otherwise.
 
@@ -135,7 +135,7 @@ The world's chunk map holds `Box<Chunk>`. A chunk is 1,680 B inline, and a hash 
 
 Since 26.4 the server sends and saves a biome for every block, picked from the 64 noise cells of the section and its neighbours by the zoom the client used to do. Biomes use the same container as blocks, generic over its entry: a section with one biome is inline and costs nothing, and the rest are packed at vanilla's widths from one bit, so encoding and saving stay a copy. The terrain crate zooms each section as it generates, so nothing zooms at run time.
 
-Measured on seed 42's 441 chunks round 0,0, in SlabMC's own world and in vanilla's: 8.84 mixed sections per chunk and 5.82 KB of biomes per chunk on the heap (the words, the palette and the 48 B `Packed`), where 64 cells per section held about 0.8 KB: about 15% on the 34 KB per chunk of the scenario estimate below, or 2 MiB for one player's 441 chunks. Flat worlds are unchanged. The wire grows the same way for vanilla. Keeping 216 one-byte cells per mixed section and zooming each chunk packet would hold about 2.1 KB, at about 0.33 ms more per packet on the game thread; that is left until the RAM benchmark argues for it.
+Measured on seed 42's 441 chunks round 0,0, in Glowberry's own world and in vanilla's: 8.84 mixed sections per chunk and 5.82 KB of biomes per chunk on the heap (the words, the palette and the 48 B `Packed`), where 64 cells per section held about 0.8 KB: about 15% on the 34 KB per chunk of the scenario estimate below, or 2 MiB for one player's 441 chunks. Flat worlds are unchanged. The wire grows the same way for vanilla. Keeping 216 one-byte cells per mixed section and zooming each chunk packet would hold about 2.1 KB, at about 0.33 ms more per packet on the game thread; that is left until the RAM benchmark argues for it.
 
 A chunk still generating also keeps its 64 cells per section beside its worldgen heightmaps (3 KB), because a saved `terrain` or `features` chunk must carry `noise_biomes`: vanilla zooms the edge of a neighbour it generates later from them. A finished chunk drops them. All four heightmaps stay inline in wire layout: the two the client needs are copied straight into the packet, and deriving the other two lazily would save 600 B per chunk, which is not worth a code path.
 
@@ -153,9 +153,9 @@ struct ChunkLight {
 }
 ```
 
-One copy, owned by the game thread and lit in place by `slabmc-light`. Vanilla needs two views because lighting runs on its own thread.
+One copy, owned by the game thread and lit in place by `glowberry-light`. Vanilla needs two views because lighting runs on its own thread.
 
-Vanilla's null-array trick only covers layers that were never written. SlabMC also re-collapses: when the light queue for a chunk drains, any layer whose 2,048 bytes are all equal becomes `Uniform`. That catches sky light above the terrain (all 15), sealed underground sections (all 0) and block light after the last torch is removed. Sky sections vanilla doesn't store read the bottom row of the stored section above; while that holds they are `Implied` and cost nothing.
+Vanilla's null-array trick only covers layers that were never written. Glowberry also re-collapses: when the light queue for a chunk drains, any layer whose 2,048 bytes are all equal becomes `Uniform`. That catches sky light above the terrain (all 15), sealed underground sections (all 0) and block light after the last torch is removed. Sky sections vanilla doesn't store read the bottom row of the stored section above; while that holds they are `Implied` and cost nothing.
 
 A layer that is left is mostly one level too. Lava at the bottom of a cave or a patch of glow lichen lights a corner of its section, and the surface cuts a sky layer into open sky above and dark below. When the queue drains, such a layer becomes `Sparse`: a byte for each of the section's 64 cubes of 4x4x4 blocks, which is either the level the whole cube holds or the number of a 32 byte block with the cube's own levels. A layer with more than 48 mixed cubes stays a full array. Reads take one more lookup, the first real write turns the layer back into `Nibbles` until the queue next drains, and the chunk packet and the saved chunk expand it, so the values on the wire and on disk are the same.
 
@@ -179,7 +179,7 @@ struct ItemStack {                       // 16 B, an empty slot is item 0
 
 A sorted `Vec` with binary search replaces the hash map and its position objects. A 27 slot chest is 432 B inline. Component patches are interned by hash, so a chest of identical enchanted books shares one patch; mutation goes through `Arc::make_mut`.
 
-So far (`crates/slabmc-server/src/block_entity.rs`): each chunk holds a sorted `Vec<BlockEntity>` (24 B inline, 0 B heap when empty). Each `BlockEntity` entry is 32 B inline (`LocalPos(u32)` packed as 17 bits plus an enum of either a modelled `StorageBlockEntity` for chests, trapped chests and barrels, or an unmodelled `Box<Compound>` kept for lossless saving). A normal chest, trapped chest or barrel allocates one boxed inventory (440 B, including 432 B of item slots and 8 B for a hopper deadline) and `None` for its `Option<Box<Compound>>` extra keys, for **472 B total** (checked by `block_entity_layout_stays_compact`). Open viewer counts live in a small level-wide `HashMap<BlockPos, u32>` that holds only currently open containers.
+So far (`crates/glowberry-server/src/block_entity.rs`): each chunk holds a sorted `Vec<BlockEntity>` (24 B inline, 0 B heap when empty). Each `BlockEntity` entry is 32 B inline (`LocalPos(u32)` packed as 17 bits plus an enum of either a modelled `StorageBlockEntity` for chests, trapped chests and barrels, or an unmodelled `Box<Compound>` kept for lossless saving). A normal chest, trapped chest or barrel allocates one boxed inventory (440 B, including 432 B of item slots and 8 B for a hopper deadline) and `None` for its `Option<Box<Compound>>` extra keys, for **472 B total** (checked by `block_entity_layout_stays_compact`). Open viewer counts live in a small level-wide `HashMap<BlockPos, u32>` that holds only currently open containers.
 
 Ticking block entities are listed in one level-wide `Vec` in insertion order, because that order is observable.
 
@@ -241,7 +241,7 @@ box on the mob. Every `Mob` is 280 B on x86-64, including the 16 B optional
 trait object pointer. A villager's box is 368 B. Its lists use 80 B per
 offer, 32 B per gossip entry and 8 B per door it has left open. Vanilla
 keeps a point of interest record for every bed, bell and job site block in
-its POI files and memory. In SlabMC, a villager without a bed, bell or
+its POI files and memory. In Glowberry, a villager without a bed, bell or
 job reads only the sections within 48 blocks whose palette holds one, every
 one or two seconds. A block is claimed while a loaded villager remembers
 it. A search allocates a short candidate list and keeps nothing.
@@ -291,7 +291,7 @@ The mob struct went from 240 B to 232 B. The original benchmark recorded
 mean ticks of 0.55 ms idle and 1.01 ms wandering.
 
 ```sh
-CARGO_BUILD_JOBS=2 cargo test --release -p slabmc-server farm_mob_benchmark \
+CARGO_BUILD_JOBS=2 cargo test --release -p glowberry-server farm_mob_benchmark \
   -- --ignored --nocapture --test-threads=1
 ```
 
@@ -344,7 +344,7 @@ player receives no chunks. Heap includes the pools, entity indexes and
 958 zombies held a route at the end of each chase. Moving the target all
 at once makes many of them request new paths on the same tick. The slowest
 tick was 20.38 ms. Run the benchmark with
-`CARGO_BUILD_JOBS=2 cargo test --release -p slabmc-server zombie_benchmark -- --ignored --nocapture`.
+`CARGO_BUILD_JOBS=2 cargo test --release -p glowberry-server zombie_benchmark -- --ignored --nocapture`.
 
 The same session interleaved three runs of the farm benchmark with
 `13c0007` as the baseline. Median heap per pig stayed at 280.7 B idle and
@@ -379,7 +379,7 @@ while p99 went from 28.087 to 27.954 ms. Individual chase means overlapped
 on the busy host, so the mean tick regression needs a quieter comparison.
 
 Run the wall-clock benchmark with
-`CARGO_BUILD_JOBS=2 cargo test --release -p slabmc-server explosion_benchmark -- --ignored --nocapture`.
+`CARGO_BUILD_JOBS=2 cargo test --release -p glowberry-server explosion_benchmark -- --ignored --nocapture`.
 
 The timed thread used the Linux thread CPU clock because competing jobs
 made wall times vary considerably. The harness normally reports wall time.
@@ -396,7 +396,7 @@ The flight phase resets the arrows every 20 ticks outside the measurement.
 | Arrows in flight | 232.9 | 0.863 | 1.02 |
 | Stuck arrows | 225.5 | 0.054 | 0.079 |
 
-Run the phases with `cargo test --release -p slabmc-server skeleton_benchmark
+Run the phases with `cargo test --release -p glowberry-server skeleton_benchmark
 -- --ignored --nocapture` and the same command with `arrow_benchmark`.
 
 Four further interleaved runs compared the pig and zombie benchmarks with
@@ -468,7 +468,7 @@ ruins' archaeology shuffle.
 
 Kept, because behaviour depends on it: the simulation area and every other simulation ticket (forced, portal, ender pearl, dragon) with the same timeouts, the one-tick ticket for chunks game logic touches, and every chunk inside a player's view distance.
 
-Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. SlabMC loads `max(VD, simulation distance + 1)` around each player, since a ticking chunk needs its eight neighbours present. That is 441 chunks per player against 625.
+Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. Glowberry loads `max(VD, simulation distance + 1)` around each player, since a ticking chunk needs its eight neighbours present. That is 441 chunks per player against 625.
 
 Unloading happens at the end of the tick in which the last reason to stay loaded goes away: the chunk is serialised and handed to the IO task. A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
 
@@ -521,7 +521,7 @@ with it.
 - A player carries two more `u32`s, the time spent in a portal and the
   cooldown. A `Travel` exists only while a player waits for the far side.
 
-`cargo xtask ram --slabmc-only --bots 1` on a flat world, with nobody in
+`cargo xtask ram --glowberry-only --bots 1` on a flat world, with nobody in
 the Nether, gave these medians of three before and after the Nether was
 added.
 
@@ -572,14 +572,14 @@ The plan is jemalloc as the global allocator. glibc malloc fragments under many 
 The server uses the system allocator. On glibc, it caps the allocator at two arenas and sets the mmap threshold to 16 KiB before starting any worker threads. This lets glibc release large allocations separately from the arenas that hold the block palettes. It calls `malloc_trim(0)` at two points where a burst of short-lived allocations ends. Other allocators use their built-in settings.
 
 - **After startup.** Building the terrain generator and finding spawn leave about 4 MB of freed heap in the main thread's arena, which chunks, allocated on worldgen threads in other arenas, never reuse.
-- **When a worldgen worker goes idle.** `slabmc-terrain` keeps nothing between chunks: a chunk's working memory, about 100 KiB on top of the 200 KiB chunk it returns, is freed when the chunk is done. A burst still leaves free heap in the worker's arena, so after 10 seconds with no job a worker drops its (empty) `Scratch` and trims. The job queue lets every worker wait with its own deadline.
+- **When a worldgen worker goes idle.** `glowberry-terrain` keeps nothing between chunks: a chunk's working memory, about 100 KiB on top of the 200 KiB chunk it returns, is freed when the chunk is done. A burst still leaves free heap in the worker's arena, so after 10 seconds with no job a worker drops its (empty) `Scratch` and trims. The job queue lets every worker wait with its own deadline.
 
 The crate it replaced kept a 2.65 MiB scratch warm per worker, and the figures that follow were measured with it; they have not been re-run since. On normal terrain with seed 42 (median of three runs) the trims took an idle server from 12.1 to 8.4 MiB and a settled one-bot server with 385 chunks from 29.9 to 20.0 MiB, or from 47.6 to 30.8 KiB per chunk above idle. `cargo xtask ram --level normal --seed 42` reports both the reading as chunks settle and the settled one after the trims.
 
 Carvers and features raised that run from 22.9 to 32.7 MiB, settled from 19.9 to 29.6 MiB and peak from 26.4 to 43.4 MiB. Idle grows by 1.1 MiB, the parsed carver and feature tables. Block storage grows from 15.3 to 20.3 KiB per chunk, since ores and plants widen section palettes. A later heap profile attributed about 4.7 MiB of the increase to live allocations, including about 2.7 MiB of block palettes, and about 4.6 MiB to glibc arena fragmentation. The peak includes the partial chunks a burst holds.
 
 The table shows medians of three fresh-world runs of
-`cargo xtask ram --slabmc-only --runs 3 --bots 1 --level normal --seed 42`
+`cargo xtask ram --glowberry-only --runs 3 --bots 1 --level normal --seed 42`
 the same workload with one worldgen worker. Generation time is the mean
 terrain job time plus the mean decoration job time within each trial. Tick
 times cover ticks with the bot connected.
@@ -619,8 +619,8 @@ The benchmark alternates their order across three runs per seed and worker
 count. It uses the ticket-based pregenerator in fresh worlds under `/tmp`.
 
 ```sh
-CARGO_BUILD_JOBS=2 RUSTC_WRAPPER= nice -n 15 cargo build --release -p slabmc-server
-python3 tools/worldgen-harness/benchmark.py /tmp/slabmc-before target/release/slabmc --radius 12
+CARGO_BUILD_JOBS=2 RUSTC_WRAPPER= nice -n 15 cargo build --release -p glowberry-server
+python3 tools/worldgen-harness/benchmark.py /tmp/glowberry-before target/release/glowberry --radius 12
 ```
 
 Each run finishes 625 chunks. Terrain and decoration also generate their
@@ -662,7 +662,7 @@ they could land once their chunks arrived.
 
 ### Scenario estimate
 
-| | Vanilla | SlabMC |
+| | Vanilla | Glowberry |
 | --- | --- | --- |
 | Loaded chunks | 2,200 x 55 KB = 120 MB | 1,550 x 34 KB = 53 MB |
 | Entities and players | 20 MB | 3 MB |
@@ -714,7 +714,7 @@ Checkpoints: empty server after startup, one player idle, five players idle, fiv
 
 - **RSS and PSS** from `/proc/<pid>/smaps_rollup`, plus `VmHWM` from `/proc/<pid>/status` for the peak. PSS matters because rodata is file-backed.
 - **jemalloc's own counters**, read from Rust after advancing the `epoch`: `stats.allocated`, `stats.active`, `stats.resident`, `stats.mapped`, `stats.metadata`. Active minus allocated is fragmentation; resident minus active is pages not yet purged.
-- **Heap by subsystem.** A `/slabmc mem` debug command walks live structures and reports bytes for block data, light, block entities, ticks, entities, players and network queues, with counts (loaded chunks, sections per bit width, uniform against nibble light layers). It is cheap, always available, and its histograms decide items 11 and 12.
+- **Heap by subsystem.** A `/glowberry mem` debug command walks live structures and reports bytes for block data, light, block entities, ticks, entities, players and network queues, with counts (loaded chunks, sections per bit width, uniform against nibble light layers). It is cheap, always available, and its histograms decide items 11 and 12.
 - **Allocation sites and churn.** jemalloc heap profiling for live bytes by call stack, and a DHAT-style profiler behind a cargo feature for total allocations per tick. The aim on the game thread is zero steady-state allocations in an idle tick. The exact crates and their current APIs still need checking.
 - **Tick time** (mean and 99th percentile), so a memory saving that costs speed shows up in the same run.
 

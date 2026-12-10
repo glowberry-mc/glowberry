@@ -20,7 +20,7 @@ jobs:
       - name: Check formatting
         run: |
           cargo fmt --all --check
-          cargo fmt --manifest-path tools/slabmc-plugc/Cargo.toml --check
+          cargo fmt --manifest-path tools/glowberry-plugc/Cargo.toml --check
 
       - uses: actions/setup-java@v4
         with:
@@ -45,9 +45,9 @@ jobs:
 
       - name: Check the compiler helper and example plugin
         run: |
-          cargo clippy --locked --manifest-path tools/slabmc-plugc/Cargo.toml --all-targets -- -D warnings
-          cargo build --locked --target wasm32-unknown-unknown -p slabmc-rtp
-          cargo check --locked -p slabmc-server --no-default-features
+          cargo clippy --locked --manifest-path tools/glowberry-plugc/Cargo.toml --all-targets -- -D warnings
+          cargo build --locked --target wasm32-unknown-unknown -p glowberry-rtp
+          cargo check --locked -p glowberry-server --no-default-features
 
       - name: Run tests
         run: cargo test --workspace

@@ -9,15 +9,15 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-slabmc-anvil = { path = "crates/slabmc-anvil" }
-slabmc-data = { path = "crates/slabmc-data" }
-slabmc-features = { path = "crates/slabmc-features" }
-slabmc-light = { path = "crates/slabmc-light" }
-slabmc-nbt = { path = "crates/slabmc-nbt" }
-slabmc-plugin = { path = "crates/slabmc-plugin" }
-slabmc-protocol = { path = "crates/slabmc-protocol" }
-slabmc-structures = { path = "crates/slabmc-structures" }
-slabmc-terrain = { path = "crates/slabmc-terrain" }
+glowberry-anvil = { path = "crates/glowberry-anvil" }
+glowberry-data = { path = "crates/glowberry-data" }
+glowberry-features = { path = "crates/glowberry-features" }
+glowberry-light = { path = "crates/glowberry-light" }
+glowberry-nbt = { path = "crates/glowberry-nbt" }
+glowberry-plugin = { path = "crates/glowberry-plugin" }
+glowberry-protocol = { path = "crates/glowberry-protocol" }
+glowberry-structures = { path = "crates/glowberry-structures" }
+glowberry-terrain = { path = "crates/glowberry-terrain" }
 
 bytes = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

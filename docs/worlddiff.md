@@ -17,13 +17,13 @@ summary, a full JSON report, and three PNGs for the surface and each requested
 slice. Successful runs clear the temporary worlds. Generation failures leave
 the world and server log in place for inspection.
 
-The tool builds SlabMC in release mode and runs its offline pregenerator
+The tool builds Glowberry in release mode and runs its offline pregenerator
 through the normal generation pipeline. Vanilla runs from the datagen server
-jar or `SLABMC_SERVER_JAR`, on loopback using a free port from 25771 to 25779.
+jar or `GLOWBERRY_SERVER_JAR`, on loopback using a free port from 25771 to 25779.
 Running the tool accepts Mojang's EULA for these temporary servers. Vanilla
 uses a peaceful normal world with ticks frozen while generating, and no
 structures unless `--structures` is given, which also puts it on easy, as a
-new SlabMC world is. Vanilla still runs generation
+new Glowberry world is. Vanilla still runs generation
 post-processing, so naturally generated bubble columns appear in the saved
 sample while ticks are frozen.
 Both sides generate a two-chunk margin. Only full chunks inside the
@@ -55,8 +55,8 @@ cargo xtask worlddiff --dimension the_nether --seed 42 --radius 8 --exact-order
 ```
 
 Vanilla force-loads the square in the Nether (or, with `--exact-order`, the
-probe requests the Nether level's chunks), and SlabMC runs
-`slabmc pregen ... --dimension minecraft:the_nether`. Only the Nether's 256
+probe requests the Nether level's chunks), and Glowberry runs
+`glowberry pregen ... --dimension minecraft:the_nether`. Only the Nether's 256
 blocks of height are counted. `--structures` works there as in the overworld.
 
 With structures off, radius 8 and `--exact-order`, six squares had no
@@ -78,7 +78,7 @@ hoglins. Two tick queues differ:
 - Seed 12345 at 0,0 has one block tick queue. Vanilla saves a tick, two game
   ticks away, for two blocks of gravel that an ore put back where the ruined
   portal at `(1, 0)` had laid netherrack, each directly above or below the
-  portal's magma. SlabMC saves none. Both blocks are supported, so the tick
+  portal's magma. Glowberry saves none. Both blocks are supported, so the tick
   does nothing when it runs.
 
 Without `--exact-order`, expect a handful of differences where features
@@ -166,7 +166,7 @@ Flight Recorder records the features stages vanilla actually ran. The probe
 checks that every chunk able to write into the full sample finished in
 the requested order before lighting began. Finishing the sample can prompt
 vanilla to decorate more distant chunks whose writes cannot reach it.
-The probe saves the verified order in `decoration-order.txt`. SlabMC
+The probe saves the verified order in `decoration-order.txt`. Glowberry
 replays those rows using its terrain, carver, feature and lighting code
 through its offline pregenerator.
 
@@ -188,7 +188,7 @@ CARGO_BUILD_JOBS=2 RUSTC_WRAPPER= nice -n 15 cargo run --release -p xtask -- \
     worlddiff --sweep 20 --sweep-seed 20261207 --exact-order --radius 4
 ```
 
-A sweep runs one sample at a time and builds SlabMC once. It draws signed
+A sweep runs one sample at a time and builds Glowberry once. It draws signed
 64-bit world seeds and centre coordinates between -256 and 255 chunks on
 each axis. Omit `--sweep-seed` to draw a new sweep seed, which the tool
 prints and records. Use the same sweep seed and radius to repeat a run.
@@ -197,7 +197,7 @@ Replay one row with `--seed`, `--center` and `--radius` in exact-order mode.
 The root `summary.md` gains a row after each sample, with exact block-state
 counts, the three most frequent block ID substitutions and differences in
 light values and saved tick queues. Each row links to its full report.
-Set `SLABMC_WORLDDIFF_SERVER` to a release binary to compare revisions
+Set `GLOWBERRY_WORLDDIFF_SERVER` to a release binary to compare revisions
 with the same tool and skip the server build.
 
 ### 26.4 block-state comparisons
@@ -227,7 +227,7 @@ before the ice cave work, the second the current one.
 | 10 | -26,80 | Ice caves and taiga | 27,093 | 1 |
 | 21 | 122,-66 | Ice caves | 42,174 | 0 |
 
-Of seed 25's 13, one is at `(-35,29,-1073)`, where SlabMC's terrain
+Of seed 25's 13, one is at `(-35,29,-1073)`, where Glowberry's terrain
 already has air before any feature runs and vanilla's has packed ice. The
 other 12 are around an iceberg and the frozen ocean floor. Seed 10's one is
 the upper half of a large fern at `(-423,66,1372)` that vanilla doesn't have.
@@ -235,7 +235,7 @@ the upper half of a large fern at `(-423,66,1372)` that vanilla doesn't have.
 ### 26.3 measurements with structures disabled
 
 All of these samples use radius 8 and compare 28,409,856 block states each.
-The baseline uses the same vanilla decoration order, replayed on SlabMC
+The baseline uses the same vanilla decoration order, replayed on Glowberry
 before the generation fixes. The second comparison uses `860fc3d`, the
 starting point for the underground work.
 
@@ -256,7 +256,7 @@ seed 7 repeats before the cave fixes.
 
 On seed 4, marked water flows into `(52,55,-1782)` and `(76,55,-1747)`
 and makes a source at `(77,55,-1746)` during generation post-processing.
-SlabMC now runs the same immediate update and saves the five-tick fluid
+Glowberry now runs the same immediate update and saves the five-tick fluid
 entries. Aquifer marks come from differences in fluid level or type between
 nearby cells and survive when a partial chunk is saved. All 963 pending
 fluid entries match on seed 4. Their order differs in 18 chunks, mainly
@@ -271,14 +271,14 @@ from the sample. Refreshing blocks marked by disks and lava lakes clears
 the grass differences. Generation post-processing accounts for the final
 44 positions. Both servers now place 36 flowing states and eight sources
 with the expected pending fluid entries. Nine other water entries are
-absent from SlabMC's save. Eight already existed before post-processing
+absent from Glowberry's save. Eight already existed before post-processing
 in vanilla and one comes from a bubble column. Another 26 chunks have
 matching entries in a different order.
 
 Correcting glow lichen placement also restores the seed 12345 dungeon at
 `(-89,-16,-27)`, including vanilla's generated spawner and chest data.
 In the same sample, both servers start a sculk patch at `(41,-31,-120)`.
-The first 182 writes that changed a block agreed. SlabMC then attached
+The first 182 writes that changed a block agreed. Glowberry then attached
 vein faces at `(37,-29,-122)` across a solid corner that vanilla skipped.
 Veins now try one placement per direction and can grow through replaceable
 plants such as short grass. The isolated patch replay matched all
@@ -389,7 +389,7 @@ to extract the spring templates.
 In the second sweep, sand and gravel disks also left firefly bushes
 unsupported. Vanilla removes them during post-processing. A marked,
 waterlogged dripstone tip at `(-746,16,573)` lost its merged shape when
-the other tip was missing. SlabMC now refreshes that shape too.
+the other tip was missing. Glowberry now refreshes that shape too.
 
 In the jungle sample, a tree refreshes short grass over sand even when
 the changed neighbour is beside it. That changes what the grass patch
@@ -402,7 +402,7 @@ chunks. They consist of 738 gravel checks, 274 sand checks, 20 bubble
 column ticks and one water tick. The fluid queue contents match but
 appear in a different order in 27 chunks. Another 11 chunks have
 different entries, mostly vanilla water ticks with no delay and extra
-SlabMC lava ticks with a 30-tick delay.
+Glowberry lava ticks with a 30-tick delay.
 
 Sample 14 of the initial sweep has 2,093 differing block light values in
 the ordered probe's save. Repeating it while waiting for vanilla's
@@ -411,7 +411,7 @@ lighting queue to drain gave 0 light differences.
 The fresh sweep found a cave vine whose tip lava removes during
 post-processing at `(3021,-24,-570)`. Vanilla turns the body above it into
 a new tip. The original save has age 22 and a replay with the same
-decoration order has age 19. SlabMC still leaves the body there.
+decoration order has age 19. Glowberry still leaves the body there.
 Matching the exact tip state will also need the post-processing random
 draw, which the decoration replay currently cannot reproduce.
 

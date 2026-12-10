@@ -1,0 +1,280 @@
+//! Settings and runtime state shared by hostile mob types.
+
+use super::{GoalMemory, Mob};
+
+pub struct Hostile {
+    pub targeting: PlayerTargeting,
+    pub despawn: Despawn,
+    pub melee: Option<Melee>,
+    pub ranged: Option<Ranged>,
+    pub burns_in_daylight: bool,
+    pub water_breathing: bool,
+    pub baby: Option<Baby>,
+    pub armour: f32,
+    pub experience: i32,
+    pub loot: Option<Loot>,
+}
+
+pub struct Despawn {
+    pub in_peaceful: bool,
+    pub near: f64,
+    pub far: f64,
+}
+
+impl Despawn {
+    pub const MONSTER: Self = Self {
+        in_peaceful: true,
+        near: 32.0,
+        far: 128.0,
+    };
+}
+
+pub struct PlayerTargeting {
+    /// Number of full goal updates, which run every other tick.
+    pub search_interval: u32,
+    pub unseen_updates: u8,
+    pub disguise: Option<&'static str>,
+}
+
+/// A ranged goal can share targeting and supply its own projectile and ammunition.
+pub struct Ranged {
+    pub weapon: &'static str,
+    pub projectile: &'static crate::entity::projectile::ProjectileType,
+    pub ammunition: fn() -> glowberry_protocol::item::ItemStack,
+    pub range: f64,
+    pub speed: f64,
+    pub draw: u8,
+    pub intervals: [u8; 2],
+    pub velocity: f32,
+    pub aim_lift: f64,
+    pub base_damage: fn(crate::vitals::Difficulty, &mut crate::rng::Rng) -> f64,
+    pub spread: fn(crate::vitals::Difficulty) -> f32,
+    pub sound: &'static str,
+}
+
+impl Ranged {
+    pub fn hand(&self, mob: &Mob) -> Option<glowberry_protocol::packets::block::Hand> {
+        use glowberry_protocol::packets::block::Hand;
+        if mob.equipment("mainhand").item().name() == self.weapon {
+            Some(Hand::Main)
+        } else if mob.equipment("offhand").item().name() == self.weapon {
+            Some(Hand::Off)
+        } else {
+            None
+        }
+    }
+}
+
+pub struct Melee {
+    pub damage: f32,
+    pub speed: f64,
+    pub interval: u8,
+    pub reach: f64,
+    /// Ticks into the goal before the aggressive pose can appear.
+    pub raise_arms_after: u8,
+}
+
+#[derive(Clone, Copy)]
+pub struct Baby {
+    pub dimensions: [f64; 3],
+    pub speed_multiplier: f64,
+    pub experience_multiplier: f32,
+}
+
+pub struct Loot {
+    pub common: &'static str,
+    pub count: (i32, i32),
+    pub secondary: Option<&'static str>,
+    pub player_bonus: Option<fn(u8, &mut crate::rng::Rng) -> glowberry_protocol::item::ItemStack>,
+    pub rare: &'static [&'static str],
+    pub cooked: Option<(&'static str, &'static str)>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct HostileState {
+    pub idle_ticks: u16,
+    pub unseen: u8,
+    pub melee_ticks: u8,
+    pub attack_cooldown: u8,
+}
+
+impl GoalMemory {
+    pub fn hostile(self) -> HostileState {
+        let [a, b, unseen, melee_ticks, attack_cooldown] = self.0;
+        HostileState {
+            idle_ticks: u16::from_ne_bytes([a, b]),
+            unseen,
+            melee_ticks,
+            attack_cooldown,
+        }
+    }
+
+    pub fn set_hostile(&mut self, state: HostileState) {
+        let [a, b] = state.idle_ticks.to_ne_bytes();
+        self.0 = [a, b, state.unseen, state.melee_ticks, state.attack_cooldown];
+    }
+}
+
+impl Mob {
+    pub fn set_aggressive(&mut self, aggressive: bool) {
+        if self.flags.aggressive() != aggressive {
+            self.flags.0 ^= super::MobFlags::AGGRESSIVE;
+            self.sync.dirty = true;
+        }
+    }
+
+    pub fn follow_range(&self) -> f64 {
+        let bonus = if self.follow_bonus.is_finite() {
+            self.follow_bonus
+        } else {
+            0.0
+        };
+        let base = self.ty.follow_range * (1.0 + bonus);
+        if self.ty.hostile.is_some() {
+            self.attribute("minecraft:follow_range", base)
+                .clamp(0.0, 2048.0)
+        } else {
+            base.min(2048.0)
+        }
+    }
+
+    /// Unusual saved attributes stay sparse alongside the rest of the entity NBT.
+    pub fn attribute(&self, name: &str, fallback: f64) -> f64 {
+        let Some(attribute) = self
+            .extra
+            .as_ref()
+            .and_then(|nbt| nbt.list("attributes"))
+            .into_iter()
+            .flatten()
+            .filter_map(glowberry_nbt::Tag::as_compound)
+            .find(|entry| entry.str("id") == Some(name))
+        else {
+            return fallback;
+        };
+        let mut base = attribute.double("base").unwrap_or(fallback);
+        let (mut relative, mut multiplier) = (0.0, 1.0);
+        for modifier in attribute
+            .list("modifiers")
+            .into_iter()
+            .flatten()
+            .filter_map(glowberry_nbt::Tag::as_compound)
+        {
+            let amount = modifier.double("amount").unwrap_or(0.0);
+            match modifier.str("operation") {
+                Some("add_value") => base += amount,
+                Some("add_multiplied_base") => relative += amount,
+                Some("add_multiplied_total") => multiplier *= 1.0 + amount,
+                _ => {}
+            }
+        }
+        let value = base * (1.0 + relative) * multiplier;
+        if value.is_finite() { value } else { fallback }
+    }
+}
+
+impl Mob {
+    /// Saves a new base for an attribute, keeping its modifiers. A follow
+    /// range bonus held in the mob moves into the same list first, because
+    /// a saved list replaces the one written from the bonus.
+    pub fn set_attribute(&mut self, name: &str, base: f64) {
+        use glowberry_nbt::{Compound, Tag};
+        let follow = self
+            .follow_bonus
+            .is_finite()
+            .then(|| crate::entity::saved::follow_entry(self.ty.follow_range, self.follow_bonus));
+        if follow.is_some() {
+            self.follow_bonus = f64::NAN;
+        }
+        let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
+        let mut list: Vec<Tag> = extra
+            .list("attributes")
+            .map(<[Tag]>::to_vec)
+            .unwrap_or_default();
+        list.extend(follow);
+        match list
+            .iter_mut()
+            .filter_map(Tag::as_compound_mut)
+            .find(|entry| entry.str("id") == Some(name))
+        {
+            Some(entry) => {
+                entry.insert("base", base);
+            }
+            None => list.push(Tag::compound(
+                Compound::new().with("id", name).with("base", base),
+            )),
+        }
+        extra.insert("attributes", list);
+    }
+}
+
+const EQUIPMENT: [&str; 8] = [
+    "mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle",
+];
+
+impl Mob {
+    pub fn equipment(&self, slot: &str) -> glowberry_protocol::item::ItemStack {
+        self.extra
+            .as_ref()
+            .and_then(|nbt| nbt.compound("equipment"))
+            .and_then(|equipment| equipment.compound(slot))
+            .and_then(|stack| glowberry_protocol::item::ItemStack::from_nbt(stack).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn equipped(
+        &self,
+    ) -> impl Iterator<Item = (u8, &'static str, glowberry_protocol::item::ItemStack)> {
+        EQUIPMENT
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let stack = self.equipment(slot);
+                (!stack.is_empty()).then_some((index as u8, slot, stack))
+            })
+    }
+
+    pub fn equipment_drop_chance(&self, slot: &str) -> f32 {
+        self.extra
+            .as_ref()
+            .and_then(|nbt| nbt.compound("drop_chances"))
+            .and_then(|chances| chances.float(slot))
+            .unwrap_or(0.085)
+    }
+
+    /// Mutate only the damage component so unknown saved components round-trip.
+    pub fn wear_helmet(&mut self, rng: &mut crate::rng::Rng) -> bool {
+        let helmet = self.equipment("head");
+        let Some(max) = helmet.integer_component(
+            "minecraft:max_damage",
+            helmet.item().max_damage().map(i32::from),
+        ) else {
+            return false;
+        };
+        if helmet.has_unit_component("minecraft:unbreakable")
+            || crate::enchantments::durability(&helmet, 1, rng) == 0
+        {
+            return false;
+        }
+        let damage = helmet
+            .integer_component("minecraft:damage", Some(0))
+            .unwrap_or(0)
+            .saturating_add(1);
+        let equipment = std::sync::Arc::make_mut(self.extra.as_mut().unwrap())
+            .compound_mut("equipment")
+            .unwrap();
+        if damage >= max {
+            equipment.remove("head");
+            return true;
+        }
+        let head = equipment.compound_mut("head").unwrap();
+        if let Some(components) = head.compound_mut("components") {
+            components.insert("minecraft:damage", damage);
+        } else {
+            head.insert(
+                "components",
+                glowberry_nbt::Compound::new().with("minecraft:damage", damage),
+            );
+        }
+        false
+    }
+}

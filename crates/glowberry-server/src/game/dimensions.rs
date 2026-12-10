@@ -1,0 +1,456 @@
+//! More than one dimension on the one game thread.
+//!
+//! The game thread works in one dimension at a time. `Game`'s world,
+//! players, entities and pending block changes are that dimension's, and
+//! the other open dimensions wait in `Game::parked`. [`Game::enter`] swaps
+//! them, so game code never has to ask which dimension it is in: it sees
+//! the players and chunks of the dimension being ticked or of the player
+//! whose packet is being handled.
+//!
+//! Only the overworld is always open. The Nether and End open when a player
+//! or a command first needs them. They close, threads and all, once they
+//! have been empty for a while.
+
+use std::{collections::HashMap, thread::JoinHandle};
+
+use glowberry_protocol::{
+    Clientbound, encode,
+    packets::{
+        block::{BlockPos, LevelEvent},
+        play,
+    },
+};
+use tracing::info;
+
+use super::{ChunkSender, ConnId, Game, Player, entity_chunks::EntityChunkState, survival};
+use crate::{
+    block::Changes,
+    entity::{Entities, mob::navigation::SearchScratch},
+    world::{Dimension, View, World, chunk::ChunkPos},
+};
+
+/// Ticks a dimension stays open with no players and no chunks: half a
+/// minute, so a player stepping back through a portal doesn't restart its
+/// threads.
+const CLOSE_AFTER_TICKS: u64 = 600;
+
+/// A dimension the game thread isn't working in at the moment.
+pub(super) struct Parked {
+    world: World,
+    players: Vec<Player>,
+    entities: Entities,
+    entity_chunks: HashMap<ChunkPos, EntityChunkState>,
+    changes: Changes,
+    open_counts: HashMap<BlockPos, u32>,
+    pathfinder: SearchScratch,
+    views_changed: bool,
+    /// The tick it was last seen with a player or a chunk.
+    last_used: u64,
+}
+
+impl Game {
+    pub(super) fn dimension(&self) -> Dimension {
+        self.world.dimension()
+    }
+
+    pub(super) fn is_open(&self, dimension: Dimension) -> bool {
+        self.dimension() == dimension
+            || self.parked.iter().any(|p| p.world.dimension() == dimension)
+    }
+
+    /// Makes `dimension` the one the game thread works in, opening it if
+    /// it is closed.
+    pub(super) fn enter(&mut self, dimension: Dimension) {
+        if self.dimension() == dimension {
+            return;
+        }
+        let index = self
+            .parked
+            .iter()
+            .position(|p| p.world.dimension() == dimension)
+            .unwrap_or_else(|| {
+                // Its last session must have finished writing before this
+                // one reads the same region files.
+                if let Some(index) = self.closing.iter().position(|(d, _)| *d == dimension) {
+                    let _ = self.closing.swap_remove(index).1.join();
+                }
+                let world = self.world.open_dimension(dimension);
+                world.difficulty_changed(self.world.difficulty());
+                self.parked.push(Parked {
+                    entities: Entities::new(world.mob_registry()),
+                    world,
+                    players: Vec::new(),
+                    entity_chunks: HashMap::new(),
+                    changes: Changes::default(),
+                    open_counts: HashMap::new(),
+                    pathfinder: SearchScratch::default(),
+                    views_changed: false,
+                    last_used: self.ticks,
+                });
+                self.parked.len() - 1
+            });
+        let parked = &mut self.parked[index];
+        self.world.hand_over(&mut parked.world);
+        std::mem::swap(&mut self.world, &mut parked.world);
+        std::mem::swap(&mut self.players, &mut parked.players);
+        std::mem::swap(&mut self.entities, &mut parked.entities);
+        std::mem::swap(&mut self.entity_chunks, &mut parked.entity_chunks);
+        std::mem::swap(&mut self.changes, &mut parked.changes);
+        std::mem::swap(&mut self.open_counts, &mut parked.open_counts);
+        std::mem::swap(&mut self.pathfinder, &mut parked.pathfinder);
+        std::mem::swap(&mut self.views_changed, &mut parked.views_changed);
+    }
+
+    /// Enters the dimension a connection's player is in and returns their
+    /// index there.
+    pub(super) fn locate(&mut self, conn: ConnId) -> Option<usize> {
+        let here = |players: &[Player]| players.iter().position(|p| p.conn == conn);
+        if let Some(index) = here(&self.players) {
+            return Some(index);
+        }
+        let dimension = self
+            .parked
+            .iter()
+            .find(|parked| here(&parked.players).is_some())?
+            .world
+            .dimension();
+        self.enter(dimension);
+        here(&self.players)
+    }
+
+    /// Every player online, whichever dimension they are in.
+    pub(super) fn all_players(&self) -> impl Iterator<Item = &Player> {
+        self.players
+            .iter()
+            .chain(self.parked.iter().flat_map(|parked| &parked.players))
+    }
+
+    pub(super) fn all_players_mut(&mut self) -> impl Iterator<Item = &mut Player> {
+        self.players.iter_mut().chain(
+            self.parked
+                .iter_mut()
+                .flat_map(|parked| &mut parked.players),
+        )
+    }
+
+    pub(super) fn online(&self) -> usize {
+        self.all_players().count()
+    }
+
+    /// Sends a packet to the players in one dimension.
+    pub(super) fn broadcast_in<P: Clientbound>(&self, dimension: Dimension, packet: &P) {
+        let players = if self.dimension() == dimension {
+            &self.players
+        } else {
+            match self
+                .parked
+                .iter()
+                .find(|p| p.world.dimension() == dimension)
+            {
+                Some(parked) => &parked.players,
+                None => return,
+            }
+        };
+        let body = encode(packet);
+        players.iter().for_each(|p| p.send_bytes(body.clone()));
+    }
+
+    /// Global level sounds come from at most 32 blocks away, or right at
+    /// the listener if they are in another dimension.
+    pub(super) fn send_global_level_event(&self, event: LevelEvent) {
+        let centre = [event.pos.x, event.pos.y, event.pos.z].map(|axis| f64::from(axis) + 0.5);
+        let nearby = encode(&event);
+        let here = self.dimension();
+        for (dimension, players) in std::iter::once((here, &self.players)).chain(
+            self.parked
+                .iter()
+                .map(|parked| (parked.world.dimension(), &parked.players)),
+        ) {
+            for player in players {
+                if let Some(pos) = global_event_position(centre, player.position, dimension == here)
+                {
+                    player.send(&LevelEvent { pos, ..event });
+                } else {
+                    player.send_bytes(nearby.clone());
+                }
+            }
+        }
+    }
+
+    /// Loaded chunks and live entities over every open dimension, for the
+    /// status line.
+    pub(super) fn totals(&self) -> (usize, usize) {
+        self.parked.iter().fold(
+            (self.world.loaded_chunks(), self.entities.len()),
+            |(chunks, entities), parked| {
+                (
+                    chunks + parked.world.loaded_chunks(),
+                    entities + parked.entities.len(),
+                )
+            },
+        )
+    }
+
+    /// Tells every open dimension's generator about a change of difficulty.
+    pub(super) fn difficulty_changed(&self) {
+        let difficulty = self.world.difficulty();
+        for parked in &self.parked {
+            parked.world.difficulty_changed(difficulty);
+        }
+    }
+
+    /// Closes the dimensions, other than the overworld, that have been
+    /// empty for a while: an empty dimension should cost nothing. Their
+    /// last writes finish on a thread of their own.
+    pub(super) fn close_idle_dimensions(&mut self) {
+        self.closing.retain(|(_, thread)| !thread.is_finished());
+        let ticks = self.ticks;
+        let mut index = 0;
+        while index < self.parked.len() {
+            let parked = &mut self.parked[index];
+            let dimension = parked.world.dimension();
+            if !parked.players.is_empty()
+                || !parked.world.is_idle()
+                || !parked.entities.is_empty()
+                || dimension == Dimension::Overworld
+            {
+                parked.last_used = ticks;
+            }
+            if ticks - parked.last_used < CLOSE_AFTER_TICKS {
+                index += 1;
+                continue;
+            }
+            let parked = self.parked.swap_remove(index);
+            info!(dimension = dimension.id(), "closing an empty dimension");
+            let thread: JoinHandle<()> = std::thread::Builder::new()
+                .name("dimension-close".into())
+                .spawn(move || {
+                    parked.world.shutdown();
+                    crate::memory::trim();
+                })
+                .expect("spawning a thread to close a dimension");
+            self.closing.push((dimension, thread));
+        }
+    }
+
+    /// Saves every dimension and waits for the writes, the overworld last:
+    /// its IO thread also keeps `level.dat` and the player files.
+    pub(super) fn shutdown(mut self) {
+        for dimension in Dimension::ALL {
+            if self.is_open(dimension) {
+                self.enter(dimension);
+                self.save_players();
+                self.shutdown_entities();
+            }
+        }
+        self.enter(Dimension::Overworld);
+        for parked in self.parked.drain(..) {
+            parked.world.shutdown();
+        }
+        for (_, thread) in self.closing.drain(..) {
+            let _ = thread.join();
+        }
+        self.world.shutdown();
+    }
+
+    /// Moves player `index` to `position` in another dimension, as vanilla
+    /// does for a portal or a teleport across dimensions. Returns their
+    /// index there, and leaves the game thread working there.
+    pub(super) fn change_dimension(
+        &mut self,
+        index: usize,
+        dimension: Dimension,
+        position: [f64; 3],
+        rotation: [f32; 2],
+        keep_velocity: bool,
+    ) -> usize {
+        let mut player = self.take_player(index, dimension);
+        player.credits_pending = false;
+        let level = self.commands.permission(&self.shared, player.uuid);
+        player.send(&play::Respawn {
+            spawn: self.spawn_info_for(&player),
+            data_to_keep: play::Respawn::KEEP_ALL_DATA,
+        });
+        player.send(&play::ChangeDifficulty {
+            difficulty: self.world.difficulty() as u8,
+            locked: self.world.difficulty_locked(),
+        });
+        player.send(&play::EntityEvent {
+            entity_id: player.entity_id,
+            event: 24 + level,
+        });
+
+        // The client starts its world afresh: no chunks, no entities.
+        player.tracking.clear();
+        player.chunks = ChunkSender::new();
+        player.digging = survival::Digging::default();
+        player.position = position;
+        player.last_tick_position = position;
+        if !keep_velocity {
+            player.known_movement = [0.0; 3];
+        }
+        [player.yaw, player.pitch] = rotation;
+        player.moved = false;
+        player.on_ground = false;
+        player.last_teleport_id = if player.last_teleport_id == i32::MAX - 1 {
+            0
+        } else {
+            player.last_teleport_id + 1
+        };
+        player.awaiting_teleport = Some(player.last_teleport_id);
+        player.send(&play::PlayerPosition {
+            teleport_id: player.last_teleport_id,
+            position,
+            yaw: player.yaw,
+            pitch: player.pitch,
+            relative_flags: if keep_velocity {
+                play::PlayerPosition::KEEP_VELOCITY
+            } else {
+                0
+            },
+        });
+        player.send(&player.abilities());
+
+        self.send_level_info(&player);
+        let center = ChunkPos::containing(position[0], position[2]);
+        player.view = View {
+            center,
+            ..player.view
+        };
+        player.send(&play::SetChunkCacheCenter {
+            x: center.x,
+            z: center.z,
+        });
+        player.chunks.update(player.view);
+        let Player { inventory, out, .. } = &mut player;
+        inventory.send_all(&mut Player::sink(out));
+        player.send(&glowberry_protocol::packets::inventory::SetHeldSlot(
+            player.inventory.selected() as i32,
+        ));
+        player.sent_vitals = None;
+        player.send(&player.experience.packet());
+
+        self.pair_with_others(&player);
+        self.players.push(player);
+        self.views_changed = true;
+        self.players.len() - 1
+    }
+
+    /// Takes player `index` out of this dimension and enters `dimension`,
+    /// where the caller adds them.
+    pub(super) fn take_player(&mut self, index: usize, dimension: Dimension) -> Player {
+        debug_assert_ne!(dimension, self.dimension());
+        self.close_open_container(index, false);
+        self.cancel_bow(index);
+        let player = self.players.remove(index);
+        self.views_changed = true;
+        // Those left behind see the player go.
+        let gone = encode(&play::RemoveEntities(&[player.entity_id]));
+        self.players.iter().for_each(|p| p.send_bytes(gone.clone()));
+        self.enter(dimension);
+        player
+    }
+
+    /// What a player is told of a dimension as they arrive in it.
+    pub(super) fn send_level_info(&self, player: &Player) {
+        self.send_time(player);
+        let spawn = self.world.spawn();
+        player.send(&play::SetDefaultSpawnPosition {
+            dimension: Dimension::Overworld.id(),
+            pos: BlockPos::new(spawn.pos[0], spawn.pos[1], spawn.pos[2]),
+            yaw: spawn.yaw,
+            pitch: spawn.pitch,
+        });
+        if self.world.is_raining() {
+            player.send(&play::GameEvent {
+                kind: play::GameEventKind::StartRaining,
+                param: 0.0,
+            });
+            player.send(&play::GameEvent {
+                kind: play::GameEventKind::RainLevelChange,
+                param: self.world.rain_level(),
+            });
+            player.send(&play::GameEvent {
+                kind: play::GameEventKind::ThunderLevelChange,
+                param: self.world.thunder_level(),
+            });
+        }
+        player.send(&play::GameEvent {
+            kind: play::GameEventKind::LevelChunksLoadStart,
+            param: 0.0,
+        });
+    }
+
+    /// Shows an arriving player and the players already in the dimension
+    /// to each other.
+    pub(super) fn pair_with_others(&self, player: &Player) {
+        let spawn = encode(&player.add_entity(self.player_entity_type));
+        let data = player.pairing_data();
+        for other in self
+            .players
+            .iter()
+            .filter(|p| p.conn != player.conn && !p.credits_pending)
+        {
+            other.send_bytes(spawn.clone());
+            if let Some(data) = &data {
+                other.send_bytes(data.clone());
+            }
+            other.send(&play::SetEquipment {
+                entity_id: player.entity_id,
+                slots: &player.hand_equipment(),
+            });
+            player.send(&other.add_entity(self.player_entity_type));
+            player.send(&play::SetEquipment {
+                entity_id: other.entity_id,
+                slots: &other.hand_equipment(),
+            });
+            if let Some(data) = other.pairing_data() {
+                player.send_bytes(data);
+            }
+        }
+    }
+}
+
+// None means the listener can use the original event.
+fn global_event_position(
+    centre: [f64; 3],
+    listener: [f64; 3],
+    same_dimension: bool,
+) -> Option<BlockPos> {
+    let mut at = listener;
+    if same_dimension {
+        let delta = std::array::from_fn::<_, 3, _>(|axis| centre[axis] - at[axis]);
+        let distance_squared = delta.iter().map(|d| d * d).sum::<f64>();
+        if distance_squared < 32.0 * 32.0 {
+            return None;
+        }
+        let scale = 32.0 / distance_squared.sqrt();
+        for (axis, offset) in at.iter_mut().zip(delta) {
+            *axis += offset * scale;
+        }
+    }
+    let [x, y, z] = at.map(|n| n.floor() as i32);
+    Some(BlockPos::new(x, y, z))
+}
+
+#[cfg(test)]
+#[test]
+fn end_portal_sound_is_clamped_to_thirty_two_blocks() {
+    let centre = [0.5, 64.5, 0.5];
+    assert_eq!(
+        global_event_position(centre, [32.49, 64.5, 0.5], true),
+        None
+    );
+    assert_eq!(
+        global_event_position(centre, [32.5, 64.5, 0.5], true),
+        Some(BlockPos::new(0, 64, 0))
+    );
+    assert_eq!(
+        global_event_position(centre, [100.5, 64.5, 0.5], true),
+        Some(BlockPos::new(68, 64, 0))
+    );
+    assert_eq!(
+        global_event_position(centre, [100.5, 64.5, 0.5], false),
+        Some(BlockPos::new(100, 64, 0))
+    );
+}

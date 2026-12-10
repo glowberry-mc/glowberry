@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::{MC_VERSION, Result, version_metadata, workspace_root};
 
-const DEFAULT_USERNAME: &str = "SlabMCRig";
+const DEFAULT_USERNAME: &str = "GlowberryRig";
 
 /// Launcher features the client's arguments are gated on. Everything else
 /// (demo mode, the other quick play kinds) stays off.
@@ -114,7 +114,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             ("resolution_height", "720"),
             ("quickPlayMultiplayer", address),
             ("natives_directory", path_str(&natives)?),
-            ("launcher_name", "slabmc-xtask"),
+            ("launcher_name", "glowberry-xtask"),
             ("launcher_version", "1"),
             ("classpath", &classpath),
         ] {

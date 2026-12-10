@@ -1,7 +1,7 @@
 /*
  * Vanilla 26.3 light engine reference harness.
  * runs vanilla's chunk lighting stages, and dumps exact light values and
- * face occlusion results for parity testing against slabmc-light.
+ * face occlusion results for parity testing against glowberry-light.
  */
 
 import io.netty.buffer.ByteBuf;

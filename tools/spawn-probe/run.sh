@@ -9,4 +9,4 @@ if [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ]; then
     cat "$work/mobs.txt"
     exit
 fi
-exec "$here/../run-java.sh" "$here/SpawnProbe.java" "${TMPDIR:-/tmp}/slabmc-spawn-probe" "$@"
+exec "$here/../run-java.sh" "$here/SpawnProbe.java" "${TMPDIR:-/tmp}/glowberry-spawn-probe" "$@"

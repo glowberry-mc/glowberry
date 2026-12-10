@@ -3,12 +3,12 @@
 
 ```sh
 tools/feature-probe/run.sh <command> [arguments...] > out.txt
-SLABMC_FEATURE_PROBE=/tmp/probe cargo test --release -p slabmc-features
+GLOWBERRY_FEATURE_PROBE=/tmp/probe cargo test --release -p glowberry-features
 ```
 
 Server log prefixes go to stdout too; strip them with
 `sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //'`. The tests read these files
-from `SLABMC_FEATURE_PROBE` and skip when it is unset:
+from `GLOWBERRY_FEATURE_PROBE` and skip when it is unset:
 
 | Command | File | What it shows |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ for f in tools/feature-probe/places/*.txt; do
 done
 ```
 
-Set `SLABMC_FEATURE_PROBE_CASE` to a filename stem, such as `tree_shapes`,
+Set `GLOWBERRY_FEATURE_PROBE_CASE` to a filename stem, such as `tree_shapes`,
 to replay a single experiment file with the `places_match_vanilla` test.
 Run the probe with `PROBE_NEXT_RANDOM=1` to also compare the random source's
 next value after each placement. The fake level creates vanilla block entities
@@ -64,7 +64,7 @@ Never commit the dumps: they are Mojang's output.
 ## Vanilla worlds
 
 `vanilla-world.sh <dir> <seed> x1 z1 x2 z2 [data pack]` runs the server jar
-in `<dir>` on loopback (`SLABMC_PROBE_PORT`, default 25791) with
+in `<dir>` on loopback (`GLOWBERRY_PROBE_PORT`, default 25791) with
 structures off, freezes ticking, force loads the box of chunks given (at most
 256), saves and stops. The world ends up in `<dir>/world`.
 `datapack.py <data dir> <out> nofeatures` writes a pack with every biome's
@@ -75,7 +75,7 @@ that flowed.
 ```sh
 python3 tools/feature-probe/datapack.py data/generated /tmp/nofeatures nofeatures
 tools/feature-probe/vanilla-world.sh /tmp/v42 42 -8 -8 7 7 /tmp/nofeatures
-SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
+GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server parity
 ```
 
 ## What the probes showed
@@ -103,7 +103,7 @@ SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
 - **Trees.** The trunk height is drawn first, then the foliage's height and
   radius. Each trunk and foliage placer's shape, draws and order came from
   `place` traces, as did the decorators. The fancy oak's crown is measured
-  in `slabmc-features`' `tree.rs`.
+  in `glowberry-features`' `tree.rs`.
 - **Leaf distance.** In 26.4 each leaf takes its nearest distance from the
   new logs and their soil. The walk crosses existing leaves in overlapping
   canopies when the new path is equally short or shorter. A placed leaf at
@@ -148,13 +148,13 @@ SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
 - **Mushrooms on fallen logs.** `attached_to_logs` puts its block on a log
   whatever the brightness, and vanilla keeps it: in a real seed 42 world
   with fallen oaks made common and their mushroom chance set to 1, 81 of
-  121 logs kept one, 49 red and 32 brown. Where vanilla and SlabMC grow
+  121 logs kept one, 49 red and 32 brown. Where vanilla and Glowberry grow
   the same fallen tree its mushrooms match in colour and place, far from
   the origin too (`places/fallen_far.txt`). In dark forests the count
   still differs, because decoration order changes which fallen trees
   grow. On seed 42 vanilla grew a fallen oak with two red mushrooms at
   -117 70 5 in both runs of one forceload layout and in none of four
-  other layouts, and SlabMC's own runs disagree with each other in the
+  other layouts, and Glowberry's own runs disagree with each other in the
   same way.
 - **Shelf mushrooms.** On a fallen tree the decorator works differently
   from a standing trunk (`places/shelf_x.txt`, `places/shelf_y.txt`):
@@ -176,17 +176,17 @@ SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
   are decoration order, not ore placement. Each of these ores replaces
   the other two, so where blobs from two chunks overlap the chunk
   decorated last wins. Three checks on seed 4, chunks -4,-116 to 3,-109,
-  with data packs from `datapack.py` and SlabMC built against the same
-  data through `SLABMC_DATA_DIR`:
+  with data packs from `datapack.py` and Glowberry built against the same
+  data through `GLOWBERRY_DATA_DIR`:
   - With only `ore_andesite_upper` and `ore_andesite_lower`, vanilla and
-    SlabMC match on every block.
+    Glowberry match on every block.
   - With all six stone ores, every difference is one of the three stones
     for another, never stone for a variant: 657 blocks between the two
     servers, 242 between two identical vanilla runs, and 6,626 between
-    SlabMC and itself in reverse order.
+    Glowberry and itself in reverse order.
   - With the blobs kept inside their chunks (size 24, a fixed offset of 8
     in place of `in_square`, 30 per ore between y 20 and 30), the two
-    servers match on all 40,963 stone blocks, and SlabMC matches itself
+    servers match on all 40,963 stone blocks, and Glowberry matches itself
     in reverse order.
 
   `places/stone.txt` replays the overlap on the fake level: three or four

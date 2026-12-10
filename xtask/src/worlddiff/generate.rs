@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use slabmc_anvil::{ChunkData, Compression, RegionStorage, WorldGenSettings};
+use glowberry_anvil::{ChunkData, Compression, RegionStorage, WorldGenSettings};
 
 use super::{Dimension, Square};
 use crate::{Result, workspace_root};
@@ -35,16 +35,16 @@ pub fn build_server(root: &Path, out: &Path) -> Result<PathBuf> {
     let mut build = Command::new("nice");
     build
         .args(["-n", "15", "cargo", "build", "--release", "--locked"])
-        .args(["-p", "slabmc-server", "--target-dir"])
+        .args(["-p", "glowberry-server", "--target-dir"])
         .arg(&target)
         .env_remove("RUSTUP_TOOLCHAIN")
         .env("CARGO_BUILD_JOBS", "2")
         .current_dir(root);
     ChildRun::start(build, out.join("build.log"))?.finish()?;
-    Ok(target.join("release/slabmc"))
+    Ok(target.join("release/glowberry"))
 }
 
-pub fn slabmc(
+pub fn glowberry(
     dir: &Path,
     server: &Path,
     seed: i64,
@@ -61,12 +61,12 @@ pub fn slabmc(
         .arg("pregen")
         .args(square.bounds().map(|coord| coord.to_string()))
         .current_dir(dir)
-        .env("SLABMC_WORLD", "world")
-        .env("SLABMC_LEVEL_TYPE", "normal")
-        .env("SLABMC_SEED", seed.to_string())
-        .env("SLABMC_GENERATE_STRUCTURES", structures.to_string())
-        .env("SLABMC_ONLINE_MODE", "false")
-        .env("SLABMC_WORLDGEN_THREADS", "2");
+        .env("GLOWBERRY_WORLD", "world")
+        .env("GLOWBERRY_LEVEL_TYPE", "normal")
+        .env("GLOWBERRY_SEED", seed.to_string())
+        .env("GLOWBERRY_GENERATE_STRUCTURES", structures.to_string())
+        .env("GLOWBERRY_ONLINE_MODE", "false")
+        .env("GLOWBERRY_WORLDGEN_THREADS", "2");
     if square.dimension != Dimension::Overworld {
         let id = format!("minecraft:{}", square.dimension.name());
         command.args(["--dimension", &id]);
@@ -118,7 +118,7 @@ pub fn vanilla(
         .ok_or("no free loopback port in 25771 to 25779")?;
 
     // A structure's hostile mobs only appear off peaceful, so a structure
-    // run takes the difficulty a new SlabMC world has.
+    // run takes the difficulty a new Glowberry world has.
     let difficulty = if structures { "easy" } else { "peaceful" };
     fs::create_dir(dir)?;
     fs::write(dir.join("eula.txt"), "eula=true\n")?;

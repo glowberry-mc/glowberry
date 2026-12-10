@@ -11,13 +11,13 @@ from time import monotonic
 
 
 def measure(server, seed, workers, radius):
-    with TemporaryDirectory(prefix="slabmc-worldgen-bench-", dir="/tmp") as tmp:
+    with TemporaryDirectory(prefix="glowberry-worldgen-bench-", dir="/tmp") as tmp:
         env = os.environ | {
-            "SLABMC_LEVEL_TYPE": "normal",
-            "SLABMC_ONLINE_MODE": "false",
-            "SLABMC_SEED": str(seed),
-            "SLABMC_WORLD": str(Path(tmp) / "world"),
-            "SLABMC_WORLDGEN_THREADS": str(workers),
+            "GLOWBERRY_LEVEL_TYPE": "normal",
+            "GLOWBERRY_ONLINE_MODE": "false",
+            "GLOWBERRY_SEED": str(seed),
+            "GLOWBERRY_WORLD": str(Path(tmp) / "world"),
+            "GLOWBERRY_WORLDGEN_THREADS": str(workers),
         }
         bounds = [str(-radius)] * 2 + [str(radius)] * 2
         start = monotonic()

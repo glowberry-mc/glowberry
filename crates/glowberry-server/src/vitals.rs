@@ -1,0 +1,382 @@
+//! A player's health, hunger and falling, as vanilla keeps them. Pure
+//! state and arithmetic: the game thread applies the outcomes (packets,
+//! death) and decides who is exempt by game mode.
+
+pub use glowberry_anvil::Difficulty;
+
+pub const MAX_HEALTH: f32 = 20.0;
+pub const MAX_FOOD: i32 = 20;
+/// Falls up to this far are harmless.
+const SAFE_FALL_DISTANCE: f64 = 3.0;
+/// Exhaustion over this costs saturation, then food.
+const EXHAUSTION_PER_POINT: f32 = 4.0;
+
+/// Damage types the game knows so far, with what vanilla's registry says of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageKind {
+    Fall,
+    /// Below the world.
+    OutOfWorld,
+    Starve,
+    MobAttack,
+    Explosion,
+    SourcedExplosion,
+    Arrow,
+    Thrown,
+    Freeze,
+    Anvil,
+    Stalactite,
+    Stalagmite,
+    FallingBlock,
+    OnFire,
+    Lava,
+    Fireball,
+    /// A fireball whose shooter is gone.
+    UnattributedFireball,
+    Drown,
+    InWall,
+    Magic,
+    Wither,
+    Thorns,
+    /// `/kill`.
+    GenericKill,
+}
+
+impl DamageKind {
+    /// The id in the `minecraft:damage_type` registry.
+    pub fn registry_name(self) -> &'static str {
+        match self {
+            DamageKind::Fall => "minecraft:fall",
+            DamageKind::OutOfWorld => "minecraft:out_of_world",
+            DamageKind::Starve => "minecraft:starve",
+            DamageKind::MobAttack => "minecraft:mob_attack",
+            DamageKind::Explosion => "minecraft:explosion",
+            DamageKind::SourcedExplosion => "minecraft:player_explosion",
+            DamageKind::Arrow => "minecraft:arrow",
+            DamageKind::Thrown => "minecraft:thrown",
+            DamageKind::Freeze => "minecraft:freeze",
+            DamageKind::Anvil => "minecraft:falling_anvil",
+            DamageKind::Stalactite => "minecraft:falling_stalactite",
+            DamageKind::Stalagmite => "minecraft:stalagmite",
+            DamageKind::FallingBlock => "minecraft:falling_block",
+            DamageKind::OnFire => "minecraft:on_fire",
+            DamageKind::Lava => "minecraft:lava",
+            DamageKind::Fireball => "minecraft:fireball",
+            DamageKind::UnattributedFireball => "minecraft:unattributed_fireball",
+            DamageKind::Drown => "minecraft:drown",
+            DamageKind::InWall => "minecraft:in_wall",
+            DamageKind::Magic => "minecraft:magic",
+            DamageKind::Wither => "minecraft:wither",
+            DamageKind::Thorns => "minecraft:thorns",
+            DamageKind::GenericKill => "minecraft:generic_kill",
+        }
+    }
+
+    pub fn is_explosion(self) -> bool {
+        matches!(self, Self::Explosion | Self::SourcedExplosion)
+    }
+
+    /// Whether ordinary armour reduces this damage.
+    pub fn uses_armour(self) -> bool {
+        !crate::enchantments::damage_tag(
+            self.registry_name(),
+            glowberry_data::tags::damage_type::BYPASSES_ARMOR,
+        )
+    }
+
+    pub fn damages_helmet(self) -> bool {
+        matches!(self, Self::Anvil | Self::Stalactite | Self::FallingBlock)
+    }
+
+    /// Hurts even creative and spectator players.
+    pub fn bypasses_invulnerability(self) -> bool {
+        matches!(self, DamageKind::OutOfWorld | DamageKind::GenericKill)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vitals {
+    pub health: f32,
+    pub food: i32,
+    pub saturation: f32,
+    pub exhaustion: f32,
+    /// Ticks towards the next heal or starvation hit.
+    pub food_timer: i32,
+    pub fall_distance: f64,
+    /// Ticks of protection left after a hit; only a bigger hit gets through
+    /// while more than half remain.
+    pub invulnerable_ticks: i32,
+    /// The hit that started the protection.
+    pub last_hurt: f32,
+    /// How far the fall that last hurt them was, for the death message.
+    pub last_fall_distance: f64,
+    /// What hurt them last, for the death message.
+    pub last_damage: Option<DamageKind>,
+}
+
+impl Default for Vitals {
+    fn default() -> Self {
+        Self {
+            health: MAX_HEALTH,
+            food: MAX_FOOD,
+            saturation: 5.0,
+            exhaustion: 0.0,
+            food_timer: 0,
+            fall_distance: 0.0,
+            invulnerable_ticks: 0,
+            last_hurt: 0.0,
+            last_fall_distance: 0.0,
+            last_damage: None,
+        }
+    }
+}
+
+impl Vitals {
+    pub fn is_dead(&self) -> bool {
+        self.health <= 0.0
+    }
+
+    pub fn heal(&mut self, amount: f32) {
+        if !self.is_dead() {
+            self.health = (self.health + amount).clamp(0.0, MAX_HEALTH);
+        }
+    }
+
+    pub fn eat(&mut self, nutrition: i32, saturation: f32) {
+        self.food = (self.food + nutrition).clamp(0, MAX_FOOD);
+        self.saturation = (self.saturation + saturation).clamp(0.0, self.food as f32);
+    }
+
+    pub fn add_exhaustion(&mut self, amount: f32) {
+        self.exhaustion = (self.exhaustion + amount).min(40.0);
+    }
+
+
+    /// Counts a vertical move towards the fall. On landing, returns the
+    /// distance fallen if there is any, and starts counting afresh.
+    pub fn fall(&mut self, dy: f64, on_ground: bool, in_water: bool) -> Option<f64> {
+        if !in_water && dy < 0.0 {
+            self.fall_distance -= f64::from(dy as f32);
+        }
+        if on_ground {
+            let fallen = std::mem::take(&mut self.fall_distance);
+            return (fallen > 0.0).then_some(fallen);
+        }
+        None
+    }
+
+    /// Returns the damage that got past the cooldown, before armour.
+    pub fn hurt(
+        &mut self,
+        kind: DamageKind,
+        amount: f32,
+        mitigate: impl FnOnce(f32) -> f32,
+    ) -> Option<f32> {
+        if self.is_dead() || amount <= 0.0 {
+            return None;
+        }
+        let dealt = if self.invulnerable_ticks > 10 {
+            if amount <= self.last_hurt {
+                return None;
+            }
+            let extra = amount - self.last_hurt;
+            self.last_hurt = amount;
+            extra
+        } else {
+            self.last_hurt = amount;
+            self.invulnerable_ticks = 20;
+            amount
+        };
+        self.health = (self.health - mitigate(dealt)).max(0.0);
+        self.last_damage = Some(kind);
+        Some(dealt)
+    }
+
+    /// Counts down the protection from the last hit.
+    pub fn tick(&mut self) {
+        if self.invulnerable_ticks > 0 {
+            self.invulnerable_ticks -= 1;
+        }
+    }
+}
+
+/// Armour points are less effective against harder blows.
+pub fn after_armour(damage: f32, points: f32, toughness: f32) -> f32 {
+    damage * (1.0 - armour_fraction(damage, points, toughness))
+}
+
+pub fn armour_fraction(damage: f32, points: f32, toughness: f32) -> f32 {
+    let points = points.clamp(0.0, 30.0);
+    let toughness = toughness.clamp(0.0, 20.0);
+    let absorbed = (points - damage / (2.0 + toughness / 4.0)).clamp(points * 0.2, 20.0);
+    absorbed / 25.0
+}
+
+/// Damage from landing after falling `distance` onto a block that scales
+/// falls by `multiplier` (hay, beds and the like soften them).
+pub fn fall_damage(distance: f64, multiplier: f32) -> f32 {
+    let power = distance + 1.0e-6 - SAFE_FALL_DISTANCE;
+    (power * f64::from(multiplier)).floor().max(0.0) as f32
+}
+
+/// The translation key of the message when this damage kills, given the
+/// length of the fall that hurt them last.
+pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
+    match kind {
+        // Vanilla names the fall only when it was a long one.
+        DamageKind::Fall if fall_distance > 5.0 => "death.fell.accident.generic",
+        DamageKind::Fall => "death.attack.fall",
+        DamageKind::OutOfWorld => "death.attack.outOfWorld",
+        DamageKind::Starve => "death.attack.starve",
+        DamageKind::MobAttack => "death.attack.mob",
+        DamageKind::Explosion => "death.attack.explosion",
+        DamageKind::SourcedExplosion => "death.attack.explosion.player",
+        DamageKind::Arrow => "death.attack.arrow",
+        DamageKind::Thrown => "death.attack.thrown",
+        DamageKind::Freeze => "death.attack.freeze",
+        DamageKind::Anvil => "death.attack.anvil",
+        DamageKind::Stalactite => "death.attack.fallingStalactite",
+        DamageKind::Stalagmite => "death.attack.stalagmite",
+        DamageKind::FallingBlock => "death.attack.fallingBlock",
+        DamageKind::OnFire | DamageKind::UnattributedFireball => "death.attack.onFire",
+        DamageKind::Fireball => "death.attack.fireball",
+        DamageKind::Lava => "death.attack.lava",
+        DamageKind::GenericKill => "death.attack.genericKill",
+        DamageKind::Drown => "death.attack.drown",
+        DamageKind::InWall => "death.attack.inWall",
+        DamageKind::Magic => "death.attack.magic",
+        DamageKind::Wither => "death.attack.wither",
+        DamageKind::Thorns => "death.attack.thorns",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fall_damage_matches_vanilla() {
+        // A jump is about 1.25 blocks; 4 blocks costs 1 health, 23 kills.
+        assert_eq!(fall_damage(1.25, 1.0), 0.0);
+        assert_eq!(fall_damage(3.0, 1.0), 0.0);
+        assert_eq!(fall_damage(4.0, 1.0), 1.0);
+        assert_eq!(fall_damage(3.999, 1.0), 0.0);
+        assert_eq!(fall_damage(23.0, 1.0), 20.0);
+        // Hay bales take 80% off.
+        assert_eq!(fall_damage(23.0, 0.2), 4.0);
+    }
+
+    #[test]
+    fn falls_accumulate_until_landing() {
+        let mut vitals = Vitals::default();
+        for _ in 0..10 {
+            assert_eq!(vitals.fall(-0.5, false, false), None);
+        }
+        assert_eq!(vitals.fall(-0.5, true, false), Some(5.5));
+        assert_eq!(vitals.fall_distance, 0.0);
+        // Water stops the count.
+        vitals.fall(-3.0, false, false);
+        vitals.fall(-3.0, false, true);
+        assert_eq!(vitals.fall(0.0, true, true), Some(3.0));
+    }
+
+    #[test]
+    fn exhaustion_drains_saturation_then_food() {
+        let mut vitals = Vitals::default();
+        // Sprinting a block costs 0.1; 40 blocks spends one point.
+        vitals.add_exhaustion(4.1);
+        vitals.tick_food(Difficulty::Easy);
+        assert_eq!(vitals.saturation, 4.0);
+        assert_eq!(vitals.food, 20);
+        vitals.saturation = 0.0;
+        vitals.add_exhaustion(4.1);
+        vitals.tick_food(Difficulty::Easy);
+        assert_eq!(vitals.food, 19);
+        // Peaceful never costs food.
+        vitals.add_exhaustion(4.1);
+        vitals.tick_food(Difficulty::Peaceful);
+        assert_eq!(vitals.food, 19);
+    }
+
+    #[test]
+    fn full_players_heal_from_saturation_every_half_second() {
+        let mut vitals = Vitals {
+            health: 10.0,
+            ..Vitals::default()
+        };
+        for _ in 0..9 {
+            vitals.tick_food(Difficulty::Easy);
+        }
+        assert_eq!(vitals.health, 10.0);
+        vitals.tick_food(Difficulty::Easy);
+        // 5 saturation heals 5/6 and costs 5 exhaustion.
+        assert!((vitals.health - (10.0 + 5.0 / 6.0)).abs() < 1e-6);
+        assert_eq!(vitals.exhaustion, 5.0);
+    }
+
+    #[test]
+    fn fed_players_heal_every_four_seconds() {
+        let mut vitals = Vitals {
+            health: 10.0,
+            food: 18,
+            saturation: 0.0,
+            ..Vitals::default()
+        };
+        for _ in 0..79 {
+            vitals.tick_food(Difficulty::Easy);
+        }
+        assert_eq!(vitals.health, 10.0);
+        vitals.tick_food(Difficulty::Easy);
+        assert_eq!(vitals.health, 11.0);
+        assert_eq!(vitals.exhaustion, 6.0);
+    }
+
+    #[test]
+    fn starvation_stops_at_half_health_on_easy() {
+        let mut vitals = Vitals {
+            health: 11.0,
+            food: 0,
+            saturation: 0.0,
+            ..Vitals::default()
+        };
+        let mut hits = 0;
+        for _ in 0..240 {
+            if let Some(damage) = vitals.tick_food(Difficulty::Easy) {
+                vitals.health -= damage;
+                hits += 1;
+            }
+        }
+        assert_eq!((hits, vitals.health), (1, 10.0));
+        assert!((0..80).any(|_| vitals.tick_food(Difficulty::Hard).is_some()));
+    }
+
+    #[test]
+    fn protection_after_a_hit_absorbs_smaller_ones() {
+        let mut vitals = Vitals::default();
+        assert_eq!(
+            vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+            Some(4.0)
+        );
+        // The void hits every tick but only lands every ten.
+        for _ in 0..9 {
+            vitals.tick();
+            assert_eq!(
+                vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+                None
+            );
+        }
+        vitals.tick();
+        assert_eq!(
+            vitals.hurt(DamageKind::OutOfWorld, 4.0, |damage| damage),
+            Some(4.0)
+        );
+        assert_eq!(vitals.health, 12.0);
+        // A bigger hit during protection deals the difference.
+        vitals.tick();
+        assert_eq!(
+            vitals.hurt(DamageKind::Fall, 6.0, |damage| damage),
+            Some(2.0)
+        );
+        assert_eq!(vitals.health, 10.0);
+    }
+}

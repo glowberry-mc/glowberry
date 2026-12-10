@@ -1,0 +1,601 @@
+//! Natural spawning runs after scheduled ticks and before random block ticks.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasherDefault;
+
+use glowberry_anvil::Difficulty;
+use glowberry_data::{
+    Aabb, block,
+    spawns::{self, Category, Counts},
+};
+use glowberry_features::random::{CarverRandom, FeatureRandom};
+use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
+use uuid::Uuid;
+
+use super::{Game, Player, entity_chunks::EntityChunkState};
+use crate::{
+    entity::{
+        intersects,
+        mob::{BABY_AGE, Mob, NaturalSpawn, RegisteredMob, vanilla::frostbite},
+        physics,
+    },
+    world::{ChunkHasher, chunk::ChunkPos},
+};
+
+const RANGE: f64 = 128.0;
+const CAP_RADIUS: i32 = 8;
+const FULL_CAP_AREA: u32 = (2 * CAP_RADIUS + 1).pow(2) as u32;
+const CREATURE_INTERVAL: i64 = 400;
+
+#[derive(Clone, Copy)]
+struct Anchor {
+    at: [f64; 3],
+    centre: ChunkPos,
+    counts: Counts,
+}
+
+impl Anchor {
+    fn in_range(self, chunk: ChunkPos) -> bool {
+        let dx = f64::from(chunk.x * 16 + 8) - self.at[0];
+        let dz = f64::from(chunk.z * 16 + 8) - self.at[2];
+        dx * dx + dz * dz < RANGE * RANGE
+    }
+
+    fn ticks(self, chunk: ChunkPos, simulation: u32) -> bool {
+        self.centre.x.abs_diff(chunk.x) < simulation && self.centre.z.abs_diff(chunk.z) < simulation
+    }
+}
+
+pub(super) struct Cycle {
+    categories: u8,
+    anchors: Vec<Anchor>,
+    centres: Vec<ChunkPos>,
+    cap_chunks: HashSet<ChunkPos, BuildHasherDefault<ChunkHasher>>,
+    candidates: Vec<ChunkPos>,
+    random: CarverRandom,
+}
+
+impl Cycle {
+    pub(super) fn new(categories: u8) -> Self {
+        Self {
+            categories,
+            anchors: Vec::new(),
+            centres: Vec::new(),
+            cap_chunks: HashSet::default(),
+            candidates: Vec::new(),
+            random: CarverRandom::new(getrandom::u64().unwrap_or(42) as i64),
+        }
+    }
+
+    fn collect_anchors(&mut self, players: &[Player], spectators_load_chunks: bool) {
+        self.anchors.clear();
+        let active = players.iter().filter(|player| !player.credits_pending);
+        self.anchors.extend(active.clone().filter_map(|player| {
+            (player.game_mode != GameMode::Spectator).then_some(Anchor {
+                at: player.position,
+                centre: ChunkPos::containing(player.position[0], player.position[2]),
+                counts: [0; Category::ALL.len()],
+            })
+        }));
+        // Spectators can load chunks and contribute to the global cap, but
+        // only active players contribute to local caps or spawn attempts.
+        let centres = active
+            .filter(|player| spectators_load_chunks || player.game_mode != GameMode::Spectator)
+            .map(|player| ChunkPos::containing(player.position[0], player.position[2]));
+        if centres.clone().eq(self.centres.iter().copied()) {
+            return;
+        }
+        self.centres.clear();
+        self.centres.extend(centres);
+        self.cap_chunks.clear();
+        for centre in &self.centres {
+            for x in centre.x - CAP_RADIUS..=centre.x + CAP_RADIUS {
+                for z in centre.z - CAP_RADIUS..=centre.z + CAP_RADIUS {
+                    self.cap_chunks.insert(ChunkPos { x, z });
+                }
+            }
+        }
+    }
+
+    fn count_local(&mut self, chunk: ChunkPos, category: usize, count: u32) {
+        for anchor in &mut self.anchors {
+            if anchor.in_range(chunk) {
+                anchor.counts[category] += count;
+            }
+        }
+    }
+
+    fn count(&mut self, world: &SpawnWorld<'_>) -> Counts {
+        let mut total = [0; Category::ALL.len()];
+        for slot in world.entities.mob_slots() {
+            let mob = world.entities.mob(slot);
+            let Some(category) = spawns::category(mob.type_id) else {
+                continue;
+            };
+            let [x, _, z] = mob.pos;
+            let chunk = ChunkPos::containing(x, z);
+            if mob.excluded_from_spawn_caps() || !world.terrain.has_entity_chunk(chunk) {
+                continue;
+            }
+            total[category as usize] += 1;
+            self.count_local(chunk, category as usize, 1);
+        }
+        for (&chunk, state) in world.entity_chunks {
+            if let Some(counts) = &state.raw_counts {
+                for (category, &count) in counts.iter().enumerate().filter(|&(_, &count)| count > 0)
+                {
+                    total[category] += count;
+                    self.count_local(chunk, category, count);
+                }
+            }
+        }
+        total
+    }
+}
+
+impl Game {
+    pub(super) fn spawn_natural_mobs(&mut self) {
+        if self.players.is_empty()
+            || !self
+                .world
+                .game_rules()
+                .get_bool("minecraft:spawn_mobs", true)
+        {
+            return;
+        }
+        // The buffers survive every pass, including ticks with no attempts.
+        self.spawning.run(
+            &mut SpawnWorld {
+                terrain: &self.world,
+                entities: &mut self.entities,
+                next_id: &mut self.next_entity_id,
+                entity_chunks: &self.entity_chunks,
+            },
+            &self.players,
+            u32::from(self.shared.config.simulation_distance),
+        );
+    }
+}
+
+struct SpawnWorld<'a> {
+    terrain: &'a crate::world::World,
+    entities: &'a mut crate::entity::Entities,
+    next_id: &'a mut i32,
+    entity_chunks: &'a HashMap<ChunkPos, EntityChunkState>,
+}
+
+impl Cycle {
+    fn run(&mut self, world: &mut SpawnWorld<'_>, players: &[Player], simulation: u32) {
+        let mut categories = self.categories;
+        if world.terrain.game_time().rem_euclid(CREATURE_INTERVAL) != 0 {
+            categories &= !(1 << Category::Creature as usize);
+        }
+        if world.terrain.difficulty() == Difficulty::Peaceful
+            || !world
+                .terrain
+                .game_rules()
+                .get_bool("minecraft:spawn_monsters", true)
+        {
+            categories &= !(1 << Category::Monster as usize);
+        }
+        if categories == 0 {
+            return;
+        }
+
+        self.collect_anchors(
+            players,
+            world
+                .terrain
+                .game_rules()
+                .get_bool("minecraft:spectators_generate_chunks", true),
+        );
+        if self.anchors.is_empty() {
+            return;
+        }
+        let mut total = self.count(world);
+        let cap = Category::ALL
+            .map(|category| category.cap() * self.cap_chunks.len() as u32 / FULL_CAP_AREA);
+        let category_open = |total: &Counts, category: Category| {
+            let index = category as usize;
+            categories & (1 << index) != 0 && total[index] < cap[index]
+        };
+        if !Category::ALL
+            .iter()
+            .any(|&category| category_open(&total, category))
+        {
+            return;
+        }
+
+        self.candidates.clear();
+        self.candidates
+            .extend(self.cap_chunks.iter().copied().filter(|&chunk| {
+                self.anchors
+                    .iter()
+                    .any(|anchor| anchor.in_range(chunk) && anchor.ticks(chunk, simulation))
+                    && world.can_spawn_in(chunk)
+            }));
+        for i in (1..self.candidates.len()).rev() {
+            let j = self.random.below((i + 1) as i32) as usize;
+            self.candidates.swap(i, j);
+        }
+
+        let shade = current_shade(world.terrain);
+        let spawn = world.terrain.spawn().pos.map(|axis| f64::from(axis) + 0.5);
+        for i in 0..self.candidates.len() {
+            let chunk = self.candidates[i];
+            for category in Category::ALL {
+                let index = category as usize;
+                if !category_open(&total, category)
+                    || !self.anchors.iter().any(|anchor| {
+                        anchor.in_range(chunk) && anchor.counts[index] < category.cap()
+                    })
+                {
+                    continue;
+                }
+                let added = self.try_chunk(world, chunk, category, shade, spawn, simulation);
+                total[index] += added;
+            }
+        }
+    }
+
+    fn try_chunk(
+        &mut self,
+        world: &mut SpawnWorld<'_>,
+        chunk: ChunkPos,
+        category: Category,
+        shade: u8,
+        spawn: [f64; 3],
+        simulation: u32,
+    ) -> u32 {
+        let x = self.random.below(16);
+        let z = self.random.below(16);
+        let start = world.terrain.loaded(chunk).expect("candidate is loaded");
+        let top = start.height(0, x as usize, z as usize);
+        let (min_y, ceiling) = (start.min_y(), start.max_y());
+        let y = self.random.between(min_y, top);
+        if !(min_y + 1..=ceiling).contains(&y)
+            || (y < ceiling && start.block(x as usize, y, z as usize).blocks_spawn_column())
+        {
+            return 0;
+        }
+        let start_x = chunk.x * 16 + x;
+        let start_z = chunk.z * 16 + z;
+        let mut added = 0;
+        for _ in 0..3 {
+            let (mut x, mut z) = (start_x, start_z);
+            let mut attempts = (self.random.next_f32() * 4.0).ceil() as u8;
+            let mut step = 0;
+            let mut group = None;
+            let mut placed = 0;
+            let mut baby_group = false;
+            while step < attempts {
+                step += 1;
+                let [dx, dz] = walk_step(&mut self.random);
+                x += dx;
+                z += dz;
+                let at = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+                let distance = self
+                    .anchors
+                    .iter()
+                    .map(|anchor| distance_squared(at, anchor.at))
+                    .fold(f64::INFINITY, f64::min);
+                if distance <= 24.0_f64.powi(2) || distance_squared(at, spawn) < 24.0_f64.powi(2) {
+                    continue;
+                }
+                let pos = BlockPos::new(x, y, z);
+                let destination = ChunkPos::of_block(pos);
+                if destination != chunk
+                    && (!self
+                        .anchors
+                        .iter()
+                        .any(|anchor| anchor.ticks(destination, simulation))
+                        || !world.can_spawn_in(destination))
+                {
+                    continue;
+                }
+
+                let biome = world.terrain.biome([x, y, z]);
+                let list = world
+                    .terrain
+                    .spawn_override(pos, category)
+                    .unwrap_or_else(|| spawns::natural(biome, category));
+                let (entry, ty, kind) = match group {
+                    Some(group) => group,
+                    None => {
+                        if list.weight == 0 {
+                            break;
+                        }
+                        let entry = list
+                            .pick(self.random.below(list.weight as i32) as u32)
+                            .unwrap();
+                        attempts = if entry.min == entry.max {
+                            entry.min
+                        } else {
+                            self.random
+                                .between(i32::from(entry.min), i32::from(entry.max))
+                                as u8
+                        };
+                        let registered = world
+                            .terrain
+                            .mob_registry()
+                            .get(entry.entity)
+                            .and_then(|ty| Some((entry, ty, ty.natural_spawn()?)));
+                        let Some(registered) = registered else {
+                            // A skipped type still uses its weighted draw, count and walk.
+                            for _ in step..attempts {
+                                walk_step(&mut self.random);
+                            }
+                            break;
+                        };
+                        group = Some(registered);
+                        registered
+                    }
+                };
+                if !list
+                    .entries
+                    .iter()
+                    .any(|other| other.entity == entry.entity)
+                    || (!matches!(
+                        kind,
+                        NaturalSpawn::Animal { .. } | NaturalSpawn::LavaCreature
+                    ) && distance > RANGE * RANGE)
+                    || !world.ground_allows(pos, ty, kind, shade, &mut self.random)
+                {
+                    continue;
+                }
+
+                let (width, height) = ty.dimensions();
+                let radius = f64::from(width) * 0.5;
+                let area = Aabb {
+                    min: [at[0] - radius, at[1], at[2] - radius],
+                    max: [at[0] + radius, at[1] + f64::from(height), at[2] + radius],
+                };
+                if physics::is_stuck(world.terrain, &area) || world.mob_obstructs(&area) {
+                    continue;
+                }
+
+                let uuid = Uuid::new_v4().as_u128();
+                let mut mob = Mob::new(ty, uuid, at);
+                mob.yaw = self.random.next_f32() * 360.0;
+                mob.head_yaw = mob.yaw;
+                let mut individual = FeatureRandom::new(uuid as i64);
+                match kind {
+                    NaturalSpawn::Animal { .. } => {
+                        mob.set_generated(biome, placed, &mut individual)
+                    }
+                    NaturalSpawn::AnyLightMonster
+                    | NaturalSpawn::Ghast
+                    | NaturalSpawn::LavaCreature => mob.set_generated(biome, 0, &mut individual),
+                    NaturalSpawn::Monster { baby_chance, .. }
+                    | NaturalSpawn::NetherMonster {
+                        baby_group_chance: baby_chance,
+                    } => {
+                        if placed == 0 && baby_chance > 0.0 {
+                            baby_group = self.random.next_f32() < baby_chance;
+                        }
+                        mob.set_generated(biome, 0, &mut individual);
+                        if baby_group {
+                            mob.set_age(BABY_AGE);
+                        }
+                    }
+                }
+                if mob.type_id.name() == frostbite::NAME {
+                    let chance = 0.55
+                        * world
+                            .terrain
+                            .spawn_equipment_factor(ChunkPos::of_block(pos));
+                    frostbite::set_pickup(&mut mob, individual.next_f32() < chance);
+                }
+                mob.id = *world.next_id;
+                *world.next_id += 1;
+                world.entities.add_mob(mob, world.terrain.mob_registry());
+                self.count_local(destination, category as usize, 1);
+                placed += 1;
+                added += 1;
+                if added == 4 || matches!(kind, NaturalSpawn::Ghast) {
+                    return added;
+                }
+            }
+        }
+        added
+    }
+}
+
+impl SpawnWorld<'_> {
+    fn can_spawn_in(&self, pos: ChunkPos) -> bool {
+        self.terrain.has_entity_chunk(pos)
+            && !self
+                .entity_chunks
+                .get(&pos)
+                .is_some_and(EntityChunkState::failed)
+    }
+
+    fn ground_allows(
+        &self,
+        pos: BlockPos,
+        ty: RegisteredMob,
+        kind: NaturalSpawn,
+        shade: u8,
+        random: &mut CarverRandom,
+    ) -> bool {
+        if matches!(kind, NaturalSpawn::LavaCreature) {
+            return physics::is_lava(self.terrain.block(pos))
+                && crate::entity::mob::vanilla::strider::has_open_column(
+                    self.terrain,
+                    pos,
+                    self.terrain.max_y(),
+                );
+        }
+        let below = self.terrain.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
+        let permits_powder_snow = matches!(
+            kind,
+            NaturalSpawn::Monster {
+                sky_above_powder_snow: true,
+                ..
+            }
+        );
+        let allows_spawn = |pos| {
+            let state = self.terrain.block(pos);
+            state.allows_spawn_inside()
+                || (permits_powder_snow && state == glowberry_data::block::POWDER_SNOW)
+        };
+        if !ty.has_spawn_ground(below)
+            || !allows_spawn(pos)
+            || !allows_spawn(BlockPos::new(pos.x, pos.y + 1, pos.z))
+        {
+            return false;
+        }
+        match kind {
+            NaturalSpawn::Animal { ground_tag } => ground_tag.contains(below.block().0),
+            NaturalSpawn::AnyLightMonster => true,
+            NaturalSpawn::Ghast => random.below(20) == 0,
+            NaturalSpawn::LavaCreature => unreachable!("lava has its own placement"),
+            NaturalSpawn::NetherMonster { .. } => below != block::NETHER_WART_BLOCK,
+            NaturalSpawn::Monster {
+                sky_above_powder_snow,
+                ..
+            } => {
+                let chunk = self
+                    .terrain
+                    .loaded(ChunkPos::of_block(pos))
+                    .expect("spawn chunk loaded");
+                let level = |channel| {
+                    chunk.light().level(
+                        channel,
+                        (pos.x & 15) as usize,
+                        pos.y,
+                        (pos.z & 15) as usize,
+                    )
+                };
+                monster_light(
+                    level(Channel::Sky),
+                    || level(Channel::Block),
+                    shade,
+                    random,
+                    monster_light_rule(self.terrain.dimension()),
+                ) && (!sky_above_powder_snow || self.sees_sky_above_powder_snow(pos))
+            }
+        }
+    }
+
+    fn sees_sky_above_powder_snow(&self, mut pos: BlockPos) -> bool {
+        use glowberry_data::block::POWDER_SNOW;
+        while self.terrain.block(BlockPos::new(pos.x, pos.y + 1, pos.z)) == POWDER_SNOW {
+            pos.y += 1;
+        }
+        self.terrain.sees_sky(pos)
+    }
+
+    fn mob_obstructs(&self, area: &Aabb) -> bool {
+        let mut obstructed = false;
+        self.entities.visit_sections(area, |slot| {
+            if slot.is_mob() {
+                let mob = self.entities.mob(slot);
+                obstructed |= mob.health > 0.0 && intersects(area, &mob.bbox());
+            }
+        });
+        obstructed
+    }
+}
+
+/// What the monster light test draws, so a spawner can use the game's own
+/// random where natural spawning uses its carver one.
+pub(super) trait LightDraws {
+    fn below(&mut self, bound: i32) -> i32;
+    fn between(&mut self, min: i32, max: i32) -> i32;
+}
+
+impl LightDraws for CarverRandom {
+    fn below(&mut self, bound: i32) -> i32 {
+        CarverRandom::below(self, bound)
+    }
+
+    fn between(&mut self, min: i32, max: i32) -> i32 {
+        CarverRandom::between(self, min, max)
+    }
+}
+
+impl LightDraws for crate::rng::Rng {
+    fn below(&mut self, bound: i32) -> i32 {
+        crate::rng::Rng::below(self, bound as u32) as i32
+    }
+
+    fn between(&mut self, min: i32, max: i32) -> i32 {
+        crate::rng::Rng::between(self, i64::from(min), i64::from(max)) as i32
+    }
+}
+
+/// The dimension's block light limit and range of light levels a monster
+/// can spawn in.
+pub(super) fn monster_light_rule(dimension: crate::world::Dimension) -> (u8, u8, u8) {
+    match dimension {
+        crate::world::Dimension::Overworld => spawns::OVERWORLD_MONSTER_LIGHT,
+        crate::world::Dimension::Nether => spawns::NETHER_MONSTER_LIGHT,
+        crate::world::Dimension::End => spawns::END_MONSTER_LIGHT,
+    }
+}
+
+pub(super) fn monster_light(
+    sky: u8,
+    block: impl FnOnce() -> u8,
+    shade: u8,
+    random: &mut impl LightDraws,
+    (block_limit, min, max): (u8, u8, u8),
+) -> bool {
+    if i32::from(sky) > random.below(32) {
+        return false;
+    }
+    let block = block();
+    block <= block_limit
+        && i32::from(block.max(sky.saturating_sub(shade)))
+            <= random.between(i32::from(min), i32::from(max))
+}
+
+/// How much the sky is darkened for monster light tests right now.
+pub(super) fn current_shade(world: &crate::world::World) -> u8 {
+    if world.dimension().has_fixed_time() {
+        return world.sky_darken();
+    }
+    let rain = world.rain_level();
+    let thunder = world.thunder_level() * rain;
+    if thunder > 0.9 {
+        // Vanilla's thunderstorm check uses a fixed sky darkening of ten.
+        10
+    } else {
+        sky_darken(world.day_time(), rain, thunder)
+    }
+}
+
+pub(super) fn sky_darken(time: i64, rain: f32, thunder: f32) -> u8 {
+    const DAY: i64 = 24_000;
+    let time = time.rem_euclid(DAY);
+    let frames = spawns::OVERWORLD_SKY_LIGHT;
+    let (first_tick, dawn) = frames[0];
+    let (last_tick, night) = frames[frames.len() - 1];
+    let time = if time < first_tick { time + DAY } else { time };
+    let [(from, start), (to, end)] = frames
+        .windows(2)
+        .find(|pair| time < pair[1].0)
+        .map_or([(last_tick, night), (first_tick + DAY, dawn)], |pair| {
+            [pair[0], pair[1]]
+        });
+    let progress = (time - from) as f32 / (to - from) as f32;
+    let sky = start + (end - start) * progress;
+    // Rain and thunder cut the daylight contribution above the night floor.
+    let weather = (1.0 - rain * 5.0 / 16.0) * (1.0 - thunder * 5.0 / 16.0);
+    (11.0 - (15.0 * sky - 4.0) * weather) as u8
+}
+
+fn walk_step(random: &mut CarverRandom) -> [i32; 2] {
+    [
+        random.below(6) - random.below(6),
+        random.below(6) - random.below(6),
+    ]
+}
+
+fn distance_squared(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+#[cfg(test)]
+mod tests;

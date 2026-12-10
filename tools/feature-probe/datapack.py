@@ -24,7 +24,7 @@ mode = sys.argv[3]
 pack = out / "data/minecraft/worldgen"
 out.mkdir(parents=True, exist_ok=True)
 (out / "pack.mcmeta").write_text(
-    json.dumps({"pack": {"description": "SlabMC probe", "min_format": pack_format, "max_format": pack_format}})
+    json.dumps({"pack": {"description": "Glowberry probe", "min_format": pack_format, "max_format": pack_format}})
 )
 
 if mode == "nofeatures":

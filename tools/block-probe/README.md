@@ -8,9 +8,9 @@ and both halves after the full break.
 
 ```sh
 tools/block-probe/run.sh /tmp/block-ref
-SLABMC_VANILLA_DUMP=/tmp/block-ref cargo test -p slabmc-server block::tests::wall_posts_match_vanilla -- --ignored
-SLABMC_VANILLA_DUMP=/tmp/block-ref cargo test -p slabmc-server block::tests::tall_breaks_match_vanilla -- --ignored
+GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server block::tests::wall_posts_match_vanilla -- --ignored
+GLOWBERRY_VANILLA_DUMP=/tmp/block-ref cargo test -p glowberry-server block::tests::tall_breaks_match_vanilla -- --ignored
 ```
 
 It needs Java 25 and the server jar from `cargo xtask datagen`, either in
-`data/` or next to `SLABMC_DATA_DIR`. Keep the dumps outside the repository.
+`data/` or next to `GLOWBERRY_DATA_DIR`. Keep the dumps outside the repository.

@@ -9,10 +9,10 @@ charged creeper metadata.
 Run it with Java 25 and the server jar from `cargo xtask datagen`.
 
 ```sh
-work="$(mktemp -d /tmp/slabmc-explosion-probe.XXXXXX)"
+work="$(mktemp -d /tmp/glowberry-explosion-probe.XXXXXX)"
 tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$work"
 ```
 
 It opens no network socket. Keep the temporary world and output outside
 the repository. Rust tests compare against the probe values using the same
-seed and Java random source. Live gameplay uses SlabMC's gameplay RNG.
+seed and Java random source. Live gameplay uses Glowberry's gameplay RNG.
