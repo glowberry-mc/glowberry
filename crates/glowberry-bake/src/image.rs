@@ -44,6 +44,10 @@ const CONTAINER_VERSION: u32 = 2;
 const BYTE_ORDER: u32 = 0x0A0B_0C0D;
 /// Records are aligned to at most this, and so is the root.
 pub(crate) const RECORD_ALIGN: usize = 8;
+const _: () = assert!(
+    align_of::<u64>() >= RECORD_ALIGN,
+    "images are read into `u64`s"
+);
 
 /// The header, laid out as the module's table.
 #[repr(C)]
@@ -194,17 +198,27 @@ impl Checked {
             .ok()
             .filter(|&len| len <= u32::MAX as usize)
             .ok_or_else(|| OpenError::Damaged("larger than an image can be".into()))?;
+        let read = |mut file: &File, bytes: &mut [u8]| match file.read_exact(bytes) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                Err(OpenError::Damaged("changed while it was read".into()))
+            }
+            Err(e) => Err(OpenError::Io(e)),
+        };
+        // The header first, so a file grown past the image it holds is
+        // refused before a buffer its size is allocated.
+        if len < HEADER_LEN {
+            return Err(OpenError::Damaged("shorter than its header".into()));
+        }
+        let mut header = Header::zeroed();
+        file.seek(SeekFrom::Start(0)).map_err(OpenError::Io)?;
+        read(file, bytemuck::bytes_of_mut(&mut header))?;
+        Self::check_header(&header, key, len).map_err(OpenError::Damaged)?;
         // Words, so records are aligned however the allocator places them.
         let mut words = vec![0u64; len.div_ceil(8)];
         let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
         file.seek(SeekFrom::Start(0)).map_err(OpenError::Io)?;
-        match file.read_exact(bytes) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                return Err(OpenError::Damaged("changed while it was read".into()));
-            }
-            Err(e) => return Err(OpenError::Io(e)),
-        }
+        read(file, bytes)?;
         let header = Self::check(bytes, key).map_err(OpenError::Damaged)?;
         // A file that grew while it was read isn't what was checked.
         if file.read(&mut [0]).map_err(OpenError::Io)? != 0 {
@@ -218,25 +232,7 @@ impl Checked {
             .get(..HEADER_LEN)
             .map(bytemuck::pod_read_unaligned)
             .ok_or("shorter than its header")?;
-        if header.magic != MAGIC {
-            return Err("not a content image".into());
-        }
-        if header.version != CONTAINER_VERSION {
-            return Err(format!("container version {}", header.version));
-        }
-        if header.byte_order != BYTE_ORDER {
-            return Err("baked with another byte order".into());
-        }
-        if &header.key != key {
-            return Err("its header has another key".into());
-        }
-        let payload = bytes.len() - HEADER_LEN;
-        if header.payload_len != payload as u64 {
-            return Err(format!(
-                "{payload} bytes of payload where its header says {}",
-                header.payload_len
-            ));
-        }
+        Self::check_header(&header, key, bytes.len())?;
         if checksum(bytes) != header.checksum {
             return Err("it fails its checksum".into());
         }
@@ -252,6 +248,30 @@ impl Checked {
             return Err("its root record is out of bounds".into());
         }
         Ok(header)
+    }
+
+    /// What the header alone can say about a file of `len` bytes.
+    fn check_header(header: &Header, key: &[u8; 16], len: usize) -> Result<(), String> {
+        if header.magic != MAGIC {
+            return Err("not a content image".into());
+        }
+        if header.version != CONTAINER_VERSION {
+            return Err(format!("container version {}", header.version));
+        }
+        if header.byte_order != BYTE_ORDER {
+            return Err("baked with another byte order".into());
+        }
+        if &header.key != key {
+            return Err("its header has another key".into());
+        }
+        let payload = len - HEADER_LEN;
+        if header.payload_len != payload as u64 {
+            return Err(format!(
+                "{payload} bytes of payload where its header says {}",
+                header.payload_len
+            ));
+        }
+        Ok(())
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -418,6 +438,24 @@ mod tests {
         bytes.pop();
         std::fs::write(&path, &bytes).unwrap();
         assert!(damaged(&path, &[7; 16]), "cut short");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file grown far past the image its header describes is refused
+    /// from the header, before a buffer the file's size is allocated.
+    #[test]
+    fn an_oversized_file_is_refused_from_its_header() {
+        let dir = tempdir("oversized");
+        let path = dir.join("image.bin");
+        image(&path);
+        // Sparse, so the test costs no disk.
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(u64::from(u32::MAX)).unwrap();
+        let file = File::open(&path).unwrap();
+        match Checked::read(&file, &[7; 16]) {
+            Err(OpenError::Damaged(reason)) => assert!(reason.contains("payload"), "{reason}"),
+            _ => panic!("an oversized image opened"),
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

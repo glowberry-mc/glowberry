@@ -166,14 +166,10 @@ fn load(spec: &Spec) -> Result<&'static Image, Error> {
     let key = key(spec.name, store()?.source.id(), spec.fingerprint);
     let image = Checked::read(file, &key)
         .map_err(|e| {
-            let reason = match e {
-                OpenError::Missing => "it vanished".into(),
-                OpenError::Damaged(reason) => reason,
-                OpenError::Io(e) => e.to_string(),
-            };
             Error::new(format!(
-                "the {} content image changed after startup ({reason})",
-                spec.name
+                "the {} content image changed after startup ({})",
+                spec.name,
+                reason(e)
             ))
         })?
         .keep();
@@ -204,49 +200,49 @@ fn open_or_bake(
     }: &Spec,
 ) -> Result<fs::File, Error> {
     let store = store()?;
-    let key = key(name, store.source.id(), fingerprint);
+    let source = &*store.source;
+    let key = key(name, source.id(), fingerprint);
     let path = store.dir.join(file_name(name, &key));
-    let mut baked = false;
-    loop {
-        let problem = match verify(&path, &key, &*store.source) {
+    let problem = match fs::File::open(&path) {
+        Ok(file) => match verify(file, &key, source) {
             Ok(file) => return Ok(file),
-            Err(Unusable::Open(OpenError::Io(e))) => {
-                return Err(Error::new(format!("opening {}: {e}", path.display())));
-            }
             Err(problem) => problem,
-        };
-        if baked {
-            return Err(Error::new(match problem {
-                Unusable::Open(OpenError::Missing) => format!(
-                    "the {name} content image vanished from {} as soon as it was baked",
-                    path.display()
-                ),
-                Unusable::Stale => format!(
-                    "{} changed while the {name} content image was baked from it",
-                    store.source.describe()
-                ),
-                Unusable::Open(OpenError::Damaged(reason)) => format!(
-                    "the {name} content image {} was unusable again straight after baking ({reason}). \
-                     Check the disk.",
-                    path.display()
-                ),
-                Unusable::Open(OpenError::Io(_)) => unreachable!(),
-            }));
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Unusable::Open(OpenError::Missing),
+        Err(e) => return Err(Error::new(format!("opening {}: {e}", path.display()))),
+    };
+    match problem {
+        Unusable::Open(OpenError::Io(e)) => {
+            return Err(Error::new(format!("reading {}: {e}", path.display())));
         }
-        match problem {
-            Unusable::Open(OpenError::Damaged(reason)) => warn!(
-                "The {name} content image {} is unusable ({reason}). Baking it again.",
-                path.display()
-            ),
-            Unusable::Stale => info!(
-                "{} has changed since the {name} content image was baked. Baking it again.",
-                store.source.describe()
-            ),
-            _ => {}
-        }
-        bake_into(store, name, key, &path, bake)?;
-        baked = true;
+        Unusable::Open(OpenError::Damaged(reason)) => warn!(
+            "The {name} content image {} is unusable ({reason}). Baking it again.",
+            path.display()
+        ),
+        Unusable::Stale => info!(
+            "{} has changed since the {name} content image was baked. Baking it again.",
+            source.describe()
+        ),
+        Unusable::Open(OpenError::Missing) => {}
     }
+    // Checked through the file this process wrote, not the path: another
+    // server with another tree at the same path shares the key and may
+    // publish over it at any moment, and its image says nothing about ours.
+    let file = bake_into(store, name, key, &path, bake)?;
+    verify(file, &key, source).map_err(|problem| {
+        Error::new(match problem {
+            Unusable::Stale => format!(
+                "{} changed while the {name} content image was baked from it",
+                source.describe()
+            ),
+            Unusable::Open(e) => format!(
+                "the {name} content image {} was unusable straight after baking ({}). \
+                 Check the disk.",
+                path.display(),
+                reason(e)
+            ),
+        })
+    })
 }
 
 enum Unusable {
@@ -255,16 +251,17 @@ enum Unusable {
     Stale,
 }
 
-/// Checks the image at `path` and that its source still holds what it was
-/// baked from, and returns it still open.
-fn verify(path: &Path, key: &[u8; 16], source: &dyn Source) -> Result<fs::File, Unusable> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err(Unusable::Open(OpenError::Missing));
-        }
-        Err(e) => return Err(Unusable::Open(OpenError::Io(e))),
-    };
+fn reason(e: OpenError) -> String {
+    match e {
+        OpenError::Missing => "it vanished".into(),
+        OpenError::Damaged(reason) => reason,
+        OpenError::Io(e) => e.to_string(),
+    }
+}
+
+/// Checks the image in `file` and that its source still holds what it was
+/// baked from, and returns the file still open.
+fn verify(file: fs::File, key: &[u8; 16], source: &dyn Source) -> Result<fs::File, Unusable> {
     let image = Checked::read(&file, key).map_err(Unusable::Open)?;
     let inputs = image
         .inputs()
@@ -310,13 +307,15 @@ fn file_name(name: &str, key: &[u8; 16]) -> String {
     format!("{name}-{hex}.bin")
 }
 
+/// Bakes the image, publishes it at `path` and returns the file written,
+/// open for reading whatever is renamed over `path` since.
 fn bake_into(
     store: &Store,
     name: &str,
     key: [u8; 16],
     path: &Path,
     bake: Bake,
-) -> Result<(), Error> {
+) -> Result<fs::File, Error> {
     let started = Instant::now();
     let mut writer = Writer::new();
     let recorder = Recorder::new(&*store.source);
@@ -324,24 +323,30 @@ fn bake_into(
     // did. Turn that into an error the server can report.
     catch_unwind(AssertUnwindSafe(|| bake(&recorder, &mut writer)))
         .map_err(|_| Error::new(format!("baking {name} content panicked")))??;
-    let (inputs, inputs_hash) = recorder.finish();
+    let (inputs, inputs_hash) = recorder.finish().map_err(|call| {
+        Error::new(format!(
+            "{} changed while the {name} content image was baked from it ({call} answered differently)",
+            store.source.describe()
+        ))
+    })?;
     let bytes = writer.finish(key, store.source.id(), &inputs, inputs_hash)?;
-    publish(&store.dir, path, &bytes)
+    let file = publish(&store.dir, path, &bytes)
         .map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
     info!(
         "Baked {name} content ({} KiB) in {:.2} s",
         bytes.len() / 1024,
         started.elapsed().as_secs_f64()
     );
-    Ok(())
+    Ok(file)
 }
 
 /// Writes an image beside `path` and renames it over, so a reader sees all
 /// of an image or none, and a damaged file is replaced without ever being
-/// missing. Several processes may publish the same image at once: each
-/// renames identical bytes. Nothing else in the directory is touched,
-/// since another build or another server may be using it.
-fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// missing. Several processes may publish under one name at once; the last
+/// rename wins, and each keeps the file it wrote. Nothing else in the
+/// directory is touched, since another build or another server may be
+/// using it.
+fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<fs::File> {
     fs::create_dir_all(dir)?;
     let (temporary, mut file) = create_temporary(path)?;
     let mut write = || -> io::Result<()> {
@@ -353,18 +358,20 @@ fn publish(dir: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::File::open(dir)?.sync_all()?;
         Ok(())
     };
-    let result = write();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
+    match write() {
+        Ok(()) => Ok(file),
+        Err(e) => {
+            let _ = fs::remove_file(&temporary);
+            Err(e)
+        }
     }
-    result
 }
 
 /// A new file beside `path` that no other writer has: created exclusively,
 /// under a name fresh for each attempt. Two servers in containers that
 /// share a cache can both be PID 1, so the PID alone doesn't do. It is
 /// created read only, which binds only later opens: an image is never
-/// written in place.
+/// written in place. This open can read it back.
 fn create_temporary(path: &Path) -> io::Result<(PathBuf, fs::File)> {
     static ATTEMPTS: AtomicU64 = AtomicU64::new(0);
     let name = path
@@ -381,7 +388,7 @@ fn create_temporary(path: &Path) -> io::Result<(PathBuf, fs::File)> {
             std::process::id()
         ));
         let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
+        options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o444);
         match options.open(&temporary) {

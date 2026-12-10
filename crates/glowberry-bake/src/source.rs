@@ -1,7 +1,7 @@
 //! Where bakers read Minecraft's files from.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -45,12 +45,15 @@ pub trait Source: Send + Sync {
 
     /// Every JSON file of one kind (`recipe`, `worldgen/noise`) in every
     /// namespace, sorted by id. Folders below the kind's are part of the
-    /// id, as in vanilla.
+    /// id, as in vanilla. Bakers only ask for kinds vanilla always has, so
+    /// a tree without `data/minecraft/<kind>` is partial and fails here,
+    /// not as a missing entry later.
     fn resources(&self, kind: &str) -> Result<Vec<Resource>, Error> {
         let failed = |what: &str, e: io::Error| {
             Error::new(format!("listing {what} in {}: {e}", self.describe()))
         };
         let mut out = Vec::new();
+        let mut vanilla = false;
         for namespace in self.namespaces().map_err(|e| failed("data", e))? {
             let dir = format!("data/{namespace}/{kind}");
             let files = match self.list(&dir) {
@@ -58,12 +61,20 @@ pub trait Source: Send + Sync {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(failed(&dir, e)),
             };
+            vanilla |= namespace == "minecraft";
             out.extend(files.iter().filter_map(|file| {
                 Some(Resource {
                     id: format!("{namespace}:{}", file.strip_suffix(".json")?),
                     path: format!("{dir}/{file}"),
                 })
             }));
+        }
+        if !vanilla {
+            return Err(Error::new(format!(
+                "{} has no data/minecraft/{kind}, which vanilla always has. \
+                 Run `cargo xtask datagen` again.",
+                self.describe()
+            )));
         }
         out.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         Ok(out)
@@ -141,7 +152,7 @@ impl Source for DirSource {
                 let name = name
                     .to_str()
                     .ok_or_else(|| io::Error::other("a file name isn't UTF-8"))?;
-                if entry.file_type()?.is_dir() {
+                if is_dir(&entry)? {
                     walk(&entry.path(), &format!("{prefix}{name}/"), out)?;
                 } else {
                     out.push(format!("{prefix}{name}"));
@@ -159,7 +170,7 @@ impl Source for DirSource {
         let mut out = Vec::new();
         for entry in fs::read_dir(self.root.join("data"))? {
             let entry = entry?;
-            if entry.file_type()?.is_dir() {
+            if is_dir(&entry)? {
                 let name = entry.file_name().into_string();
                 out.push(name.map_err(|_| io::Error::other("a namespace isn't UTF-8"))?);
             }
@@ -169,10 +180,26 @@ impl Source for DirSource {
     }
 }
 
+/// Whether an entry is a directory, following a symbolic link as reading
+/// a file through it would. A dangling link is an error, but not
+/// `NotFound`, which would read as a kind the tree doesn't have.
+fn is_dir(entry: &fs::DirEntry) -> io::Result<bool> {
+    let kind = entry.file_type()?;
+    if !kind.is_symlink() {
+        return Ok(kind.is_dir());
+    }
+    let path = entry.path();
+    fs::metadata(&path)
+        .map(|meta| meta.is_dir())
+        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
+}
+
 /// A source that remembers every call a baker makes and hashes what each
 /// returned, so an image can name exactly what it was baked from. Calls
 /// are `read:<path>`, `list:<dir>` and `namespaces:`, each kept once: the
-/// recipe book reads some tags hundreds of times.
+/// recipe book reads some tags hundreds of times. A call made again must
+/// answer as it did the first time, or the image would mix two versions of
+/// a file under one record.
 pub(crate) struct Recorder<'a> {
     source: &'a dyn Source,
     calls: Mutex<Calls>,
@@ -181,8 +208,11 @@ pub(crate) struct Recorder<'a> {
 #[derive(Default)]
 struct Calls {
     order: Vec<String>,
-    seen: HashSet<String>,
+    /// Each call's answer, hashed alone, to compare a repeat against.
+    seen: HashMap<String, u128>,
     hasher: Xxh3,
+    /// The first call whose repeat answered differently.
+    changed: Option<String>,
 }
 
 impl<'a> Recorder<'a> {
@@ -193,17 +223,32 @@ impl<'a> Recorder<'a> {
         }
     }
 
-    /// The calls in order, and the hash of what they returned.
-    pub fn finish(self) -> (Vec<String>, [u8; 16]) {
+    /// The calls in order, and the hash of what they returned, or the
+    /// first call that answered differently when made again.
+    pub fn finish(self) -> Result<(Vec<String>, [u8; 16]), String> {
         let calls = self.calls.into_inner().unwrap();
-        (calls.order, calls.hasher.digest128().to_le_bytes())
+        match calls.changed {
+            Some(call) => Err(call),
+            None => Ok((calls.order, calls.hasher.digest128().to_le_bytes())),
+        }
     }
 
     fn record(&self, call: String, answer: Result<&[u8], io::ErrorKind>) {
+        let mut alone = Xxh3::new();
+        feed(&mut alone, &call, answer);
+        let alone = alone.digest128();
         let mut calls = self.calls.lock().unwrap();
-        if calls.seen.insert(call.clone()) {
-            feed(&mut calls.hasher, &call, answer);
-            calls.order.push(call);
+        match calls.seen.get(&call) {
+            Some(&first) => {
+                if first != alone && calls.changed.is_none() {
+                    calls.changed = Some(call);
+                }
+            }
+            None => {
+                feed(&mut calls.hasher, &call, answer);
+                calls.seen.insert(call.clone(), alone);
+                calls.order.push(call);
+            }
         }
     }
 
@@ -289,39 +334,97 @@ impl Source for Recorder<'_> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn resources_keep_every_namespace() {
-        let dir = std::env::temp_dir().join(format!("glowberry-bake-ns-{}", std::process::id()));
-        for file in [
-            "data/minecraft/worldgen/noise/cave.json",
-            "data/minecraft/worldgen/noise/nested/deep.json",
-            "data/mymod/worldgen/noise/glow.json",
-            "data/othermod/recipe/cake.json",
-        ] {
+    fn tree(name: &str, files: &[&str]) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("glowberry-bake-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for file in files {
             let path = dir.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "{}").unwrap();
         }
         fs::write(dir.join("version.json"), "{}").unwrap();
+        dir
+    }
+
+    fn ids(source: &DirSource, kind: &str) -> Vec<String> {
+        let resources = source.resources(kind).unwrap();
+        resources.into_iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn resources_keep_every_namespace() {
+        let dir = tree(
+            "ns",
+            &[
+                "data/minecraft/worldgen/noise/cave.json",
+                "data/minecraft/worldgen/noise/nested/deep.json",
+                "data/mymod/worldgen/noise/glow.json",
+                "data/minecraft/recipe/cake.json",
+                "data/mymod/recipe/tools/hammer.json",
+                // Linked in below as a namespace of its own.
+                "elsewhere/data/linked/worldgen/noise/lent.json",
+            ],
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("elsewhere/data/linked"), dir.join("data/linked"))
+            .unwrap();
         let source = DirSource::new(&dir).unwrap();
 
-        let ids: Vec<_> = source
-            .resources("worldgen/noise")
-            .unwrap()
-            .into_iter()
-            .map(|r| r.id)
-            .collect();
-        assert_eq!(
-            ids,
-            ["minecraft:cave", "minecraft:nested/deep", "mymod:glow"]
-        );
-        for id in ids {
+        let noise = ids(&source, "worldgen/noise");
+        let mut expected = vec!["minecraft:cave", "minecraft:nested/deep", "mymod:glow"];
+        if cfg!(unix) {
+            expected.insert(0, "linked:lent");
+        }
+        assert_eq!(noise, expected);
+        for id in noise {
             source.json(&resource_path("worldgen/noise", &id)).unwrap();
         }
+        assert_eq!(
+            ids(&source, "recipe"),
+            ["minecraft:cake", "mymod:tools/hammer"]
+        );
         assert_eq!(
             resource_path("recipe", "cake"),
             "data/minecraft/recipe/cake.json"
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A partial tree fails when a baker lists it, not later as an entry
+    /// that isn't there, even if another namespace has the kind.
+    #[test]
+    fn a_kind_vanilla_lacks_is_an_error() {
+        let dir = tree("partial", &["data/mymod/worldgen/density_function/a.json"]);
+        let source = DirSource::new(&dir).unwrap();
+        let error = source.resources("worldgen/density_function").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("data/minecraft/worldgen/density_function"),
+            "{error}"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file read twice must say the same both times, or an image would
+    /// hold displays from two versions of it under one record.
+    #[test]
+    fn a_reread_that_differs_fails_the_bake() {
+        let dir = tree("reread", &["data/minecraft/tags/item/maps.json"]);
+        let source = DirSource::new(&dir).unwrap();
+        let path = "data/minecraft/tags/item/maps.json";
+
+        let same = Recorder::new(&source);
+        same.read(path).unwrap();
+        same.read(path).unwrap();
+        assert!(same.finish().is_ok());
+
+        let changed = Recorder::new(&source);
+        changed.read(path).unwrap();
+        fs::write(dir.join(path), r#"{"values":[]}"#).unwrap();
+        changed.read(path).unwrap();
+        assert_eq!(changed.finish().unwrap_err(), format!("read:{path}"));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

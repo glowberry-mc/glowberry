@@ -16,7 +16,7 @@ use glowberry_bake::{
     Content, Error, Pod, Source, Span, Spec, View, Writer, Zeroable, resource_path,
 };
 
-use crate::{StaticRegistry, SyncedRegistry};
+use crate::{StaticRegistry, SyncedRegistry, recipe_book::BOOK_RECIPES};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -112,26 +112,25 @@ fn book_displays(source: &dyn Source, out: &mut Writer) -> Result<Span<BookDispl
         trim_pattern: &trim_patterns,
         read: &read,
     };
-    // Brewing recipes live in a folder of their own and are never learnt.
-    let names: Vec<String> = source
-        .resources("recipe")?
-        .into_iter()
-        .map(|recipe| recipe.id)
-        .filter(|id| {
-            !id.split_once(':')
-                .is_some_and(|(_, path)| path.contains('/'))
-        })
-        .collect();
-    let recipes = book::learnable_recipes(&ids, &names);
-    let (blob, spans) = book::encode(&ids, &recipes);
-    if spans.len() != crate::recipe_book::BOOK_DISPLAY_COUNT {
-        return Err(Error::new(format!(
-            "{} has {} recipe book displays where this build expects {}",
-            source.describe(),
-            spans.len(),
-            crate::recipe_book::BOOK_DISPLAY_COUNT
-        )));
+    // The book is the one this build compiled: placing and crafting a
+    // recipe go by `BOOK_RECIPES`, so a recipe it doesn't list can't be
+    // shown, and display ids must line up with it. The source gives each
+    // listed recipe's displays, and has to agree on how many there are.
+    let mut recipes = Vec::with_capacity(BOOK_RECIPES.len());
+    for compiled in BOOK_RECIPES {
+        let doc = source.json(&resource_path("recipe", compiled.id))?;
+        let recipe = book::learnable(&ids, compiled.id, &doc)
+            .filter(|recipe| recipe.displays.len() == usize::from(compiled.displays.1))
+            .ok_or_else(|| {
+                Error::new(format!(
+                    "{}'s {} isn't the recipe this build's recipe book holds",
+                    source.describe(),
+                    compiled.id
+                ))
+            })?;
+        recipes.push(recipe);
     }
+    let (blob, spans) = book::encode(&ids, &recipes);
     let blob = out.slice(&blob);
     let at = |(start, end): (u32, u32)| -> Span<u8> {
         // Sub-spans of the blob just written.

@@ -28,8 +28,15 @@ impl Writer {
         }
     }
 
-    /// Writes `items` aligned for `T` and returns where they went.
+    /// Writes `items` aligned for `T` and returns where they went. A type
+    /// aligned beyond what an image is read into can't be written.
     pub fn slice<T: Pod>(&mut self, items: &[T]) -> Span<T> {
+        const {
+            assert!(
+                align_of::<T>() <= RECORD_ALIGN,
+                "a content image record is aligned to at most 8 bytes"
+            )
+        };
         let padding = self.bytes.len().next_multiple_of(align_of::<T>()) - self.bytes.len();
         self.bytes.extend(std::iter::repeat_n(0, padding));
         let offset = self.offset();
@@ -46,8 +53,10 @@ impl Writer {
         Str(self.slice(text.as_bytes()))
     }
 
-    /// Writes the record the image opens at. Every image has exactly one.
+    /// Writes the record the image opens at. Every image has exactly one,
+    /// and it isn't zero sized, which the opener refuses as damage.
     pub fn root<T: Pod>(&mut self, root: &T) {
+        const { assert!(size_of::<T>() > 0, "a content image root has a size") };
         assert!(self.root.is_none(), "an image has one root");
         // Aligned to the most any record needs, which the opener checks.
         self.bytes

@@ -98,9 +98,8 @@ jobs:
         working-directory: tools/azbot
         run: cargo build --locked --release
 
-      - name: Pack the binaries
-        run: tar -cf e2e-binaries.tar -C target/release glowberry -C "$PWD/tools/azbot/target/release" azbot
-
+      # The server bakes its content images from the generated data at
+      # startup, so the e2e jobs need it beside the binaries.
   e2e:
     name: e2e (${{ matrix.mode }})
     needs: build
@@ -148,8 +147,9 @@ jobs:
           BOT_MODE: ${{ matrix.mode }}
         run: |
           mkdir -p e2e-bin
-          tar -xf e2e-binaries.tar -C e2e-bin
-          tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
+          tar -xzf e2e-binaries.tar.gz -C e2e-bin
+          GLOWBERRY_DATA_DIR="$PWD/e2e-bin/data/generated" \
+            tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
 
   gate:
     name: CI passed

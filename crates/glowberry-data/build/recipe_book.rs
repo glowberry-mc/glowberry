@@ -12,6 +12,8 @@ use std::{
 
 use serde_json::Value;
 
+use glowberry_bake::Source as _;
+
 use super::book::{Ids, Menu, Recipe, learnable_recipes, ns};
 
 fn registry<'a>(registries: &'a Value, name: &str) -> HashMap<&'a str, u32> {
@@ -46,36 +48,22 @@ pub fn generate(
         read: &read,
     };
 
-    // Brewing recipes live in a folder of their own and are never learnt.
-    let recipe_dir = data_root.join("recipe");
-    let mut names: Vec<String> = fs::read_dir(&recipe_dir)
-        .unwrap()
-        .filter_map(|entry| {
-            let path = entry.unwrap().path();
-            (path.extension()? == "json")
-                .then(|| format!("minecraft:{}", path.file_stem().unwrap().to_str().unwrap()))
-        })
+    // Every recipe in every namespace, nested ids included. Brewing and the
+    // special recipes aren't learnable, so they end up in `others`.
+    let names: Vec<String> = glowberry_bake::DirSource::new(root)
+        .and_then(|source| source.resources("recipe"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .map(|recipe| recipe.id)
         .collect();
-    names.sort();
 
     let recipes = learnable_recipes(&ids, &names);
     // Every other recipe id, so `/recipe` can tell one that exists but
     // can't be learnt from one that doesn't exist.
-    let mut others: Vec<String> = names
+    let others: Vec<&String> = names
         .iter()
         .filter(|id| recipes.binary_search_by(|r| r.id.as_str().cmp(id)).is_err())
-        .cloned()
-        .chain(
-            fs::read_dir(recipe_dir.join("brewing"))
-                .unwrap()
-                .map(|entry| {
-                    let path = entry.unwrap().path();
-                    let stem = path.file_stem().unwrap().to_str().unwrap();
-                    format!("minecraft:brewing/{stem}")
-                }),
-        )
         .collect();
-    others.sort();
 
     let mut book = String::new();
     let mut display_id = 0u32;
@@ -126,8 +114,6 @@ pub fn generate(
     writeln!(
         out,
         "pub static BOOK_RECIPES: &[BookRecipe] = &[\n{book}];\n\
-         /// How many displays the book has; the data image holds their bytes.\n\
-         pub const BOOK_DISPLAY_COUNT: usize = {display_id};\n\
          pub static OTHER_RECIPES: &[&str] = &{others:?};\n\
          {unlocks}"
     )
