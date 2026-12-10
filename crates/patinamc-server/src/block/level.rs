@@ -318,7 +318,7 @@ impl Blocks for World {
 
     fn block_entity_data(&self, pos: BlockPos) -> Option<Box<Compound>> {
         self.block_entity(pos)
-            .map(|be| Box::new(be.data.save_nbt(pos)))
+            .map(|be| Box::new(be.data.save_nbt(pos, self.game_time())))
     }
 
     fn water_evaporates(&self) -> bool {

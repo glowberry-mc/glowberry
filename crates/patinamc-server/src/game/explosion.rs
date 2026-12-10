@@ -16,7 +16,7 @@ use patinamc_protocol::{
 use super::{Game, mobs::hostile::mob_damage, ray::Ray};
 use crate::{
     block::{BlockWorld, Blocks, Effect, flags},
-    block_entity::BlockEntityData,
+    block_entity::{BlockEntityData, StorageKind},
     entity::{
         ITEMS, ORBS, Slot, TNT,
         item::HEIGHT as ITEM_HEIGHT,
@@ -341,24 +341,42 @@ impl Game {
                 explosion_radius: radius,
                 block_at: &|at| self.world.block(at),
             };
+            let shulker = match &entity {
+                Some(BlockEntityData::Storage(storage))
+                    if storage.kind == StorageKind::ShulkerBox =>
+                {
+                    Some(storage)
+                }
+                _ => None,
+            };
             loot::for_block_drop(&context, &mut self.rng, |stack| {
+                let stack = match shulker {
+                    Some(storage) => storage.pack_shulker(stack),
+                    None => stack,
+                };
                 combine_drop(drops, pos, stack)
             });
-            if let Some(BlockEntityData::Storage(mut storage)) = entity {
-                let table_context = Breaking {
-                    breaker: false,
-                    luck: 0.0,
-                    explosion_radius: None,
-                    ..context
-                };
-                if let Some(rolled) = storage.roll_loot(&table_context, &mut self.rng) {
-                    storage.store_rolled_loot(rolled);
+            match entity {
+                Some(BlockEntityData::Storage(mut storage))
+                    if storage.kind != StorageKind::ShulkerBox =>
+                {
+                    let table_context = Breaking {
+                        breaker: false,
+                        luck: 0.0,
+                        explosion_radius: None,
+                        ..context
+                    };
+                    if let Some(rolled) = storage.roll_loot(&table_context, &mut self.rng) {
+                        storage.store_rolled_loot(rolled);
+                    }
+                    for stack in storage.into_items() {
+                    }
                 }
-                for stack in storage.into_items() {
+                Some(BlockEntityData::Furnace(furnace)) => {
+                    for stack in furnace.items {
+                    }
                 }
-            } else if let Some(BlockEntityData::Furnace(furnace)) = entity {
-                for stack in furnace.items {
-                }
+                _ => {}
             }
         }
         self.blast_write(pos, block::AIR, effects);

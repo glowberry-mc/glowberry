@@ -356,6 +356,13 @@ pub static HOPPER: Behaviour = Behaviour {
     neighbour_changed: redstone::hopper_changed,
     on_write: |level, pos, state, old| {
         if old.block() != state.block() {
+            if let Some(world) = level.world_mut() {
+                use crate::block_entity::{BlockEntityData, StorageBlockEntity, StorageKind};
+                world.set_block_entity(
+                    pos,
+                    BlockEntityData::Storage(StorageBlockEntity::new(StorageKind::Hopper)),
+                );
+            }
             redstone::hopper_changed(level, pos, state);
         }
     },

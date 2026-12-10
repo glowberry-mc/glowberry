@@ -174,6 +174,8 @@ pub struct Chunk {
     /// The save under way has yet to copy this chunk, which is still as the
     /// save's tick left it (see `chunks.rs`).
     pub(super) awaits_save: bool,
+    /// The last save needs another write if it stored a running hopper cooldown.
+    pub(super) saved_hopper_cooldowns_at: Option<i64>,
 }
 
 impl Chunk {
@@ -202,6 +204,7 @@ impl Chunk {
             generation: None,
             dirty: false,
             awaits_save: false,
+            saved_hopper_cooldowns_at: None,
         }
     }
 
@@ -232,15 +235,31 @@ impl Chunk {
             + self.ticks.as_ref().map_or(0, |ticks| ticks.heap_bytes())
     }
 
-    /// Whether blocks or light changed since the last save.
-    pub fn is_unsaved(&self) -> bool {
-        self.dirty || self.light.is_unsaved()
+    pub fn is_unsaved(&self, time: i64) -> bool {
+        self.dirty || self.light.is_unsaved() || self.hopper_cooldowns_changed(time)
     }
 
-    /// Whether blocks or light changed since the last save, clearing both.
-    pub fn needs_saving(&mut self) -> bool {
+    pub fn needs_saving(&mut self, time: i64) -> bool {
         let light = self.light.take_unsaved();
-        std::mem::take(&mut self.dirty) | light
+        let changed = std::mem::take(&mut self.dirty) | light | self.hopper_cooldowns_changed(time);
+        if changed {
+            // A deadline stays fixed as the clock advances. Only chunks whose
+            // last write included a running cooldown need saving again for it.
+            self.saved_hopper_cooldowns_at = self
+                .block_entities
+                .iter()
+                .filter_map(BlockEntity::as_storage)
+                .any(|store| {
+                    store.kind == block_entity::StorageKind::Hopper && store.cooldown_running(time)
+                })
+                .then_some(time);
+        }
+        changed
+    }
+
+    fn hopper_cooldowns_changed(&self, time: i64) -> bool {
+        self.saved_hopper_cooldowns_at
+            .is_some_and(|saved| saved != time)
     }
 
     /// Sets the biome of every section.
@@ -397,20 +416,29 @@ impl Chunk {
         self.sections[y >> 2].biomes.get((y & 3) << 4 | z << 2 | x)
     }
 
-    /// Adds this chunk's daylight detectors to `found`. Only sections whose
-    /// palette lists one are searched.
-    pub(super) fn daylight_detectors(&self, pos: ChunkPos, found: &mut Vec<BlockPos>) {
-        let detector = |state: BlockState| state.block() == block::DAYLIGHT_DETECTOR.block();
+    /// Only sections whose palette lists the block are searched.
+    pub(super) fn block_positions(
+        &self,
+        pos: ChunkPos,
+        block: patinamc_data::BlockId,
+        mut found: impl FnMut(BlockPos),
+    ) {
+        let matches = |state: BlockState| state.block() == block;
         for (section, held) in self.sections.iter().enumerate() {
-            if !held.blocks.any_state(detector) {
+            if !held.blocks.any_state(matches) {
                 continue;
             }
             let bottom = self.min_y() + (section as i32) * 16;
-            found.extend((0..4096).filter_map(|index| {
+            for index in 0..4096 {
                 let (x, y, z) = (index & 15, bottom + (index >> 8) as i32, (index >> 4) & 15);
-                detector(self.block(x, y, z))
-                    .then(|| BlockPos::new(pos.x * 16 + x as i32, y, pos.z * 16 + z as i32))
-            }));
+                if matches(self.block(x, y, z)) {
+                    found(BlockPos::new(
+                        pos.x * 16 + x as i32,
+                        y,
+                        pos.z * 16 + z as i32,
+                    ));
+                }
+            }
         }
     }
 

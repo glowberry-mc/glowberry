@@ -110,3 +110,14 @@ case observer_chains 32 600 -1 1 0 0 47 47
 0 1 0 0 46 0 47 observer[facing=west]
 2%8 0 0 0 0 0 47 stone
 6%8 0 0 0 0 0 47 air
+
+# 2,160 idle hoppers, a 32 hopper chain and a dropped item elsewhere in the level.
+case hopper_grid 40 600 -1 2 0 0 47 47
+0 0 -1 0 47 -1 47 stone
+0 0 0 0 47 0 44 hopper
+0 1 0 46 32 0 46 hopper[facing=east]
+0 1 1 46 1 1 46 chest
+0 33 0 46 33 0 46 chest
+0 items 1 1 46 0 stone 64
+0 items 1 1 46 1 stone 64
+0 summon item 46.5 0.5 46.5 {Item:{id:"minecraft:stick",count:1}}

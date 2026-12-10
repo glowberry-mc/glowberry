@@ -78,7 +78,11 @@ use patinamc_protocol::{
 use tracing::{error, info};
 
 use crate::{
-    block_entity::{BlockEntityData, LocalPos, furnace::Tick as FurnaceTick},
+    block_entity::{
+        BlockEntityData, LocalPos, StorageBlockEntity, StorageKind,
+        furnace::{FurnaceKind, Tick as FurnaceTick},
+        transfer::{HopperContents, hopper_facing},
+    },
     config::{Config, LevelType},
     entity::mob::MobRegistry,
 };
@@ -184,13 +188,30 @@ struct LevelState {
     _lock: File,
 }
 
+pub enum InventoryTick {
+    Furnace(FurnaceTick),
+    Hopper(HopperTick),
+    Idle,
+}
+
+pub struct HopperTick {
+    pub facing: patinamc_data::property::Direction,
+    pub cover: BlockState,
+    pub contents: crate::block_entity::transfer::HopperContents,
+}
+
+const REMOVED_INVENTORY_TICKER: BlockPos = BlockPos::new(0, i32::MIN, 0);
+
 /// One dimension of a world: its chunks, light, pending ticks and IO.
 pub struct World {
     dimension: Dimension,
     height: Height,
     dir: PathBuf,
     chunks: Chunks,
-    furnace_tickers: Vec<BlockPos>,
+    /// Furnaces and hoppers tick together in the order they joined the level.
+    inventory_tickers: Vec<BlockPos>,
+    ticking_inventories: bool,
+    inventories_pending: bool,
     /// Loaded monster spawners, which count down while a player is near.
     spawner_tickers: Vec<BlockPos>,
     /// Blocks pistons are moving, in the order they set off, which is the
@@ -361,7 +382,9 @@ impl World {
             height: dimension.height(),
             dir: dir.to_owned(),
             chunks: Chunks::new(io.saves()),
-            furnace_tickers: Vec::new(),
+            inventory_tickers: Vec::new(),
+            ticking_inventories: false,
+            inventories_pending: false,
             spawner_tickers: Vec::new(),
             moving_blocks: Vec::new(),
             handling_tick: false,
@@ -415,7 +438,9 @@ impl World {
             height: dimension.height(),
             dir: self.dir.clone(),
             chunks: Chunks::new(io.saves()),
-            furnace_tickers: Vec::new(),
+            inventory_tickers: Vec::new(),
+            ticking_inventories: false,
+            inventories_pending: false,
             spawner_tickers: Vec::new(),
             moving_blocks: Vec::new(),
             handling_tick: false,
@@ -680,6 +705,7 @@ impl World {
     pub fn tick_at(&mut self, time: i64) {
         self.time = time;
         self.handling_tick = true;
+        self.inventories_pending = true;
         let start = Instant::now();
         loop {
             let mut entity_chunks = smallvec::SmallVec::<[_; LIGHT_BATCH_SIZE]>::new();
@@ -699,13 +725,41 @@ impl World {
                             ticks.activate(self.time);
                             self.ticking.insert(pos);
                         }
-                        self.furnace_tickers.extend(
-                            chunk
-                                .block_entities
-                                .iter()
-                                .filter(|entry| entry.as_furnace().is_some())
-                                .map(|entry| entry.pos.world_pos(pos)),
-                        );
+                        let mut saved_cooldown = false;
+                        for entry in &mut chunk.block_entities {
+                            if entry.data.ticks_inventory() {
+                                self.inventory_tickers.push(entry.pos.world_pos(pos));
+                            }
+                            if let Some(storage) = entry.as_storage_mut()
+                                && storage.kind == StorageKind::Hopper
+                            {
+                                storage
+                                    .last_transfer_tick
+                                    .set((self.time as u16).wrapping_sub(2));
+                                saved_cooldown |=
+                                    storage.activate_cooldown(self.time.saturating_sub(1));
+                            }
+                        }
+                        chunk.saved_hopper_cooldowns_at =
+                            saved_cooldown.then(|| self.time.saturating_sub(1));
+                        // Older PatinaMC worlds could save a hopper block
+                        // placed by command without its inventory.
+                        let mut missing = smallvec::SmallVec::<[LocalPos; 4]>::new();
+                        chunk.block_positions(pos, block::HOPPER.block(), |at| {
+                            let local = LocalPos::from_block(at).expect("hopper inside world");
+                            if chunk.block_entity(local).is_none() {
+                                missing.push(local);
+                            }
+                        });
+                        for local in missing {
+                            let mut hopper = StorageBlockEntity::new(StorageKind::Hopper);
+                            hopper
+                                .last_transfer_tick
+                                .set((self.time as u16).wrapping_sub(2));
+                            hopper.activate_cooldown(self.time.saturating_sub(1));
+                            chunk.set_block_entity(local, BlockEntityData::Storage(hopper));
+                            self.inventory_tickers.push(local.world_pos(pos));
+                        }
                         self.spawner_tickers.extend(
                             chunk
                                 .block_entities
@@ -713,7 +767,9 @@ impl World {
                                 .filter(|entry| is_spawner_entity(&entry.data))
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
-                        chunk.daylight_detectors(pos, &mut self.daylight_detectors);
+                        chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
+                            self.daylight_detectors.push(at);
+                        });
                         self.moving_blocks.extend(
                             chunk
                                 .block_entities
@@ -1091,7 +1147,14 @@ impl World {
         }
         if old.block() != state.block() {
             if let Some(local) = crate::block_entity::LocalPos::from_block(pos) {
-                chunk.remove_block_entity(local);
+                let removed = chunk.remove_block_entity(local);
+                if removed.is_some_and(|data| data.ticks_inventory())
+                    || (old.block().data().block_entity_type().is_some()
+                        && (old.block() == block::HOPPER.block()
+                            || FurnaceKind::from_id(old.block().name()).is_some()))
+                {
+                    self.remove_inventory_ticker(pos);
+                }
             }
             self.portals.block_changed(pos, old, state);
         }
@@ -1133,6 +1196,14 @@ impl World {
         else {
             return;
         };
+        if storage
+            .extra
+            .as_deref()
+            .and_then(|nbt| nbt.str("LootTable"))
+            .is_none()
+        {
+            return;
+        }
         let mut rng = self.rng.clone();
         let rolled = storage.roll_loot(
             &crate::loot::Breaking {
@@ -1156,14 +1227,29 @@ impl World {
         }
     }
 
-    pub fn set_block_entity(&mut self, pos: BlockPos, data: BlockEntityData) {
+    pub fn set_block_entity(&mut self, pos: BlockPos, mut data: BlockEntityData) {
         let Some(local) = crate::block_entity::LocalPos::from_block(pos) else {
             return;
         };
         if let Some(chunk) = self.chunks.get_mut(&ChunkPos::of_block(pos)) {
-            if matches!(&data, BlockEntityData::Furnace(_)) && !self.furnace_tickers.contains(&pos)
+            if data.ticks_inventory() && !self.inventory_tickers.contains(&pos) {
+                self.inventory_tickers.push(pos);
+            }
+            if let BlockEntityData::Storage(storage) = &mut data
+                && storage.kind == StorageKind::Hopper
             {
-                self.furnace_tickers.push(pos);
+                storage.last_transfer_tick.set(
+                    chunk
+                        .block_entity(local)
+                        .and_then(|entity| entity.as_storage())
+                        .filter(|previous| previous.kind == StorageKind::Hopper)
+                        .map_or((self.time as u16).wrapping_sub(2), |previous| {
+                            previous.last_transfer_tick.get()
+                        }),
+                );
+                let still_to_tick = self.inventories_pending
+                    && storage.last_transfer_tick.get() != self.time as u16;
+                storage.activate_cooldown(self.time.saturating_sub(i64::from(still_to_tick)));
             }
             if matches!(&data, BlockEntityData::Moving(_)) {
                 self.moving_blocks.push(pos);
@@ -1223,42 +1309,95 @@ impl World {
             .spawner_nbt_mut(local)
     }
 
-    /// Only loaded furnaces take part in the block entity tick.
-    pub fn tick_furnaces(&mut self) -> Vec<(BlockPos, FurnaceTick)> {
-        let mut effects = Vec::new();
-        let chunks = &mut self.chunks;
-        let changes = &mut self.container_changes;
-        self.furnace_tickers.retain(|&pos| {
-            let Some(local) = LocalPos::from_block(pos) else {
-                return false;
-            };
-            let at = ChunkPos::of_block(pos);
-            // Most furnaces are out and a tick leaves them as they are.
-            // Those are only looked at: taking a chunk to change makes a
-            // save under way copy it first.
-            let furnace = chunks
-                .get(&at)
-                .and_then(|chunk| chunk.block_entity(local)?.as_furnace());
-            match furnace {
-                None => return false,
-                Some(furnace) if furnace.is_at_rest() => return true,
-                Some(_) => {}
+    pub fn has_inventory_tickers(&self) -> bool {
+        !self.inventory_tickers.is_empty()
+    }
+
+    pub fn begin_inventory_ticks(&mut self) -> usize {
+        self.ticking_inventories = true;
+        self.inventory_tickers.len()
+    }
+
+    pub fn inventory_ticker(&self, index: usize) -> BlockPos {
+        self.inventory_tickers[index]
+    }
+
+    pub fn skip_inventory_ticker(&mut self, index: usize) {
+        self.inventory_tickers[index] = REMOVED_INVENTORY_TICKER;
+    }
+
+    pub fn finish_inventory_ticks(&mut self) {
+        self.ticking_inventories = false;
+        self.inventories_pending = false;
+        self.inventory_tickers
+            .retain(|&pos| pos != REMOVED_INVENTORY_TICKER);
+    }
+
+    fn remove_inventory_ticker(&mut self, pos: BlockPos) {
+        if self.ticking_inventories {
+            // Keep the indices stable. Replacements join after this pass's last ticker.
+            if let Some(ticker) = self
+                .inventory_tickers
+                .iter_mut()
+                .find(|ticker| **ticker == pos)
+            {
+                *ticker = REMOVED_INVENTORY_TICKER;
             }
-            let Some(change) = chunks
-                .get_mut(&at)
-                .and_then(|chunk| chunk.tick_furnace(local))
-            else {
-                return false;
-            };
-            if change.changed {
-                changes.push(pos);
+        } else {
+            self.inventory_tickers.retain(|&ticker| ticker != pos);
+        }
+    }
+
+    /// Before a hopper's turn, its countdown still measures from the last tick.
+    pub fn hopper_clock(&self, storage: &StorageBlockEntity) -> i64 {
+        let still_to_tick =
+            self.inventories_pending && storage.last_transfer_tick.get() != self.time as u16;
+        self.time.saturating_sub(i64::from(still_to_tick))
+    }
+
+    pub fn tick_inventory(&mut self, pos: BlockPos) -> Option<InventoryTick> {
+        let local = LocalPos::from_block(pos)?;
+        let at = ChunkPos::of_block(pos);
+        let chunk = self.chunks.get(&at)?;
+        let entry = chunk.block_entity(local)?;
+        let hopper = match &entry.data {
+            BlockEntityData::Furnace(furnace) => {
+                return if furnace.is_at_rest() {
+                    Some(InventoryTick::Furnace(FurnaceTick::default()))
+                } else {
+                    self.chunks
+                        .get_mut(&at)?
+                        .tick_furnace(local)
+                        .map(InventoryTick::Furnace)
+                };
             }
-            if change.lit.is_some() || !change.remainder.is_empty() {
-                effects.push((pos, change));
-            }
-            true
-        });
-        effects
+            BlockEntityData::Storage(hopper) if hopper.kind == StorageKind::Hopper => hopper,
+            _ => return None,
+        };
+        hopper.last_transfer_tick.set(self.time as u16);
+        if hopper.cooldown_running(self.time) {
+            return Some(InventoryTick::Idle);
+        }
+        let min_y = chunk.min_y();
+        let get = |y| {
+            let y = (y - min_y) as usize;
+            chunk
+                .sections
+                .get(y >> 4)
+                .map_or(block::VOID_AIR, |section| {
+                    section
+                        .blocks
+                        .get(palette::section_index(local.x(), y & 15, local.z()))
+                })
+        };
+        let Some(facing) = hopper_facing(get(pos.y)) else {
+            return Some(InventoryTick::Idle);
+        };
+        Some(InventoryTick::Hopper(HopperTick {
+            facing,
+            cover: get(pos.y + 1),
+            contents: HopperContents::read(hopper),
+        }))
     }
 
     /// `light_update` packets for chunks whose light changed since the last
@@ -1329,7 +1468,7 @@ impl World {
             self.chunks.unload(pos, self.time);
             self.navigation_revision = self.navigation_revision.wrapping_add(1);
         }
-        self.furnace_tickers
+        self.inventory_tickers
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));
         self.daylight_detectors
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));

@@ -20,7 +20,7 @@ pub mod tnt;
 use std::{collections::HashMap, hash::BuildHasherDefault};
 
 use patinamc_data::Aabb;
-use patinamc_protocol::item::ItemStack;
+use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use crate::{
     rng::Rng,
@@ -40,7 +40,10 @@ use tnt::PrimedTnt;
 type SectionKey = u64;
 
 fn section_of(pos: [f64; 3]) -> SectionKey {
-    let [x, y, z] = pos.map(|v| (v.floor() as i64) >> 4);
+    section_key(pos.map(|v| (v.floor() as i64) >> 4))
+}
+
+fn section_key([x, y, z]: [i64; 3]) -> SectionKey {
     // 22 bits each for x and z, 20 for y: far beyond the world's limits.
     ((x as u64 & 0x3F_FFFF) << 42) | ((z as u64 & 0x3F_FFFF) << 20) | (y as u64 & 0xF_FFFF)
 }
@@ -499,11 +502,40 @@ impl Entities {
         }
     }
 
+    pub fn has_items(&self) -> bool {
+        self.items.entries.len() != self.items.free.len()
+    }
+
     /// Entities whose boxes meet `area`, section by section, each section
     /// in arrival order.
     pub fn items_in(&self, area: &Aabb) -> Vec<Slot> {
+        // Item positions are at the bottom centre of their boxes.
+        let lo = [item::HALF_WIDTH, item::HEIGHT, item::HALF_WIDTH];
+        let hi = [item::HALF_WIDTH, 0.0, item::HALF_WIDTH];
+        let lo = std::array::from_fn(|axis| ((area.min[axis] - lo[axis]).floor() as i64) >> 4);
+        let hi = std::array::from_fn(|axis| {
+            (((area.max[axis] + hi[axis]).ceil() as i64).saturating_sub(1)) >> 4
+        });
+        self.items_in_sections(area, lo, hi)
+    }
+
+    pub fn hopper_items(&self, pos: BlockPos) -> Vec<Slot> {
+        let [x, y, z] = [pos.x, pos.y, pos.z].map(i64::from);
+        // An item's centre can be over the edge of the bowl, but its
+        // bottom has to be above the hopper's base and below y + 2.
+        let lo = [(x - 1) >> 4, y >> 4, (z - 1) >> 4];
+        let hi = [(x + 1) >> 4, (y + 1) >> 4, (z + 1) >> 4];
+        let [x, y, z] = [pos.x, pos.y, pos.z].map(f64::from);
+        let area = Aabb {
+            min: [x, y + 11.0 / 16.0, z],
+            max: [x + 1.0, y + 2.0, z + 1.0],
+        };
+        self.items_in_sections(&area, lo, hi)
+    }
+
+    fn items_in_sections(&self, area: &Aabb, lo: [i64; 3], hi: [i64; 3]) -> Vec<Slot> {
         let mut items = Vec::new();
-        self.visit_sections(area, |slot| {
+        self.visit_section_box(lo, hi, |slot| {
             if slot.pool() == ITEMS {
                 let item = self.item(slot);
                 if !item.removed && intersects(area, &item.bbox()) {
@@ -514,16 +546,20 @@ impl Entities {
         items
     }
 
-    pub fn visit_sections(&self, area: &Aabb, mut visit: impl FnMut(Slot)) {
+    pub fn visit_sections(&self, area: &Aabb, visit: impl FnMut(Slot)) {
         let lo = std::array::from_fn::<_, 3, _>(|axis| {
             let padding = if axis == 1 { 4.0 } else { 2.0 };
             ((area.min[axis] - padding).floor() as i64) >> 4
         });
         let hi = area.max.map(|v| ((v + 2.0).floor() as i64) >> 4);
+        self.visit_section_box(lo, hi, visit);
+    }
+
+    fn visit_section_box(&self, lo: [i64; 3], hi: [i64; 3], mut visit: impl FnMut(Slot)) {
         for x in lo[0]..=hi[0] {
             for z in lo[2]..=hi[2] {
                 for y in lo[1]..=hi[1] {
-                    let key = section_of([x, y, z].map(|c| (c * 16) as f64));
+                    let key = section_key([x, y, z]);
                     if let Some(slots) = self.sections.get(&key) {
                         slots.iter().copied().for_each(&mut visit);
                     }
@@ -532,31 +568,38 @@ impl Entities {
         }
     }
 
-    pub fn tick_item(
+    pub fn move_item(
         &mut self,
         slot: Slot,
         terrain: &dyn Terrain,
         rng: &mut Rng,
-    ) -> BubbleSurfaces {
+    ) -> Option<(bool, BubbleSurfaces)> {
         let item = self.item(slot);
         let before = item.pos;
         if item.removed || !terrain.is_loaded(ChunkPos::containing(before[0], before[2])) {
-            return BubbleSurfaces::new();
+            return None;
         }
-        let (moved, bubbles) = self.item_mut(slot).tick(terrain, rng);
+        let result = self.item_mut(slot).move_for_tick(terrain, rng);
         self.refile(slot, before);
+        Some(result)
+    }
+
+    pub fn finish_item_tick(&mut self, slot: Slot, moved: bool) {
         let entity = self.item(slot);
         let rate = if moved { 2 } else { 40 };
         if !entity.removed && entity.ticks.is_multiple_of(rate) && entity.mergeable() {
             self.merge_neighbours(slot);
         }
-        bubbles
+        self.item_mut(slot).age_after_tick();
     }
 
     #[cfg(test)]
     fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) {
         for index in 0..self.len() {
-            self.tick_item(self.at(index), terrain, rng);
+            let slot = self.at(index);
+            if let Some((moved, _)) = self.move_item(slot, terrain, rng) {
+                self.finish_item_tick(slot, moved);
+            }
         }
     }
 

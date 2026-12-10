@@ -210,7 +210,7 @@ impl Chunks {
         self.progress = Progress::default();
         let mut marked = 0;
         for (&pos, chunk) in &mut self.map {
-            if !chunk.awaits_save && chunk.is_unsaved() && !self.failed.contains(&pos) {
+            if !chunk.awaits_save && chunk.is_unsaved(time) && !self.failed.contains(&pos) {
                 chunk.awaits_save = true;
                 self.waiting.push(pos);
             }
@@ -287,7 +287,7 @@ impl Index<&ChunkPos> for Chunks {
 fn copy(saves: &Saves, failed: &HashSet<ChunkPos>, time: i64, pos: ChunkPos, chunk: &mut Chunk) {
     chunk.awaits_save = false;
     // From here the chunk matches its copy until something changes it.
-    if !failed.contains(&pos) && chunk.needs_saving() {
+    if !failed.contains(&pos) && chunk.needs_saving(time) {
         saves.send_copy(pos, chunk, time);
     }
 }
@@ -295,7 +295,7 @@ fn copy(saves: &Saves, failed: &HashSet<ChunkPos>, time: i64, pos: ChunkPos, chu
 /// Hands the IO thread a chunk that has left the world, if it has changes
 /// and didn't fail to load. Returns whether it did.
 fn leave(saves: &Saves, failed: bool, pos: ChunkPos, mut chunk: Box<Chunk>, time: i64) -> bool {
-    let save = !failed && chunk.needs_saving();
+    let save = !failed && chunk.needs_saving(time);
     if save {
         // The IO thread serves a read from its write queue by copying this.
         chunk.awaits_save = false;

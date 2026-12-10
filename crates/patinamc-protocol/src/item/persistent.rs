@@ -123,6 +123,7 @@ fn generic_value(name: &str, value: &Value) -> Option<Persistent> {
     Some(match (name, value) {
         ("unbreakable" | "glider" | "waxed", Value::Unit) => map([]),
         ("intangible_projectile", Value::Nbt(Tag::Compound(_))) => map([]),
+        ("lock", Value::Nbt(tag)) => nbt_value(tag),
         ("minimum_attack_charge" | "potion_duration_scale", Value::Float(bits)) => {
             Persistent::Float(f32::from_bits(*bits))
         }

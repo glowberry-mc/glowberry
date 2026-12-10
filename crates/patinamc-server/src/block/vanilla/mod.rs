@@ -114,6 +114,7 @@ impl Rules {
                 rules.set_solid(block, solid);
             }
             usable::register(&mut rules, block, name);
+            crate::block_entity::transfer::register_vanilla(&mut rules, block);
         }
         for (tag, drag) in [
             (tags::block::ENABLES_BUBBLE_COLUMN_DRAG_DOWN, true),

@@ -747,7 +747,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         }
         None => (FULL.into(), new_chunk_extra(chunk.sections.len())),
     };
-    crate::block_entity::save_into_extra(pos, &chunk.block_entities, &mut extra);
+    crate::block_entity::save_into_extra(pos, &chunk.block_entities, time, &mut extra);
     ChunkTicks::save(chunk.ticks.as_deref(), pos, time, &mut extra);
     let settled_faces = chunk.light.settled_faces();
     if chunk.light.is_lit() && settled_faces != 0 {

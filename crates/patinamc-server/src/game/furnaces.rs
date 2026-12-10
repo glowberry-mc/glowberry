@@ -9,6 +9,7 @@ use crate::{
         furnace::{Furnace, FurnaceKind},
     },
     container::OpenContainer,
+    world::InventoryTick,
 };
 
 impl Game {
@@ -44,16 +45,31 @@ impl Game {
 
     pub(super) fn tick_block_entities(&mut self) {
         self.tick_moving_blocks();
-        for (pos, change) in self.world.tick_furnaces() {
-            if let Some(lit) = change.lit
-                && let Some(state) = self.world.block(pos).with(LIT, lit)
-            {
-                let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-                level.set_block(pos, state, flags::DEFAULT);
-                let effects = std::mem::take(&mut level.effects);
-                self.apply_effects(effects);
+        let count = self.world.begin_inventory_ticks();
+        for index in 0..count {
+            let pos = self.world.inventory_ticker(index);
+            match self.world.tick_inventory(pos) {
+                Some(InventoryTick::Furnace(change)) => {
+                    if change.changed {
+                        self.world.container_changes.push(pos);
+                    }
+                    if let Some(lit) = change.lit
+                        && let Some(state) = self.world.block(pos).with(LIT, lit)
+                    {
+                        let mut level =
+                            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+                        level.set_block(pos, state, flags::DEFAULT);
+                        let effects = std::mem::take(&mut level.effects);
+                        self.apply_effects(effects);
+                    }
+                    self.notify_container_changes();
+                }
+                Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),
+                Some(InventoryTick::Idle) => {}
+                None => self.world.skip_inventory_ticker(index),
             }
         }
+        self.world.finish_inventory_ticks();
         if self.world.game_time() % 20 == 0 {
             self.look_at_the_sky();
         }

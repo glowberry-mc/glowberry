@@ -20,6 +20,7 @@ use patinamc_protocol::{
 use super::{Game, Player, View, projectiles::HitSource, redstone::Present, send_effects};
 use crate::{
     block::{self, BlockWorld},
+    block_entity::{BlockEntityData, StorageKind},
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{item::BLOCK_DROP_DELAY, physics},
     loot::{self, Breaking},
@@ -435,8 +436,14 @@ impl Game {
         let effects = std::mem::take(&mut level.effects);
         drop(level);
         let removed = broke.is_some_and(|(_, removed)| removed);
+        let mut shulker = None;
         match block_entity {
-            Some(crate::block_entity::BlockEntityData::Storage(mut storage)) if removed => {
+            Some(BlockEntityData::Storage(storage))
+                if removed && storage.kind == StorageKind::ShulkerBox =>
+            {
+                shulker = Some(storage);
+            }
+            Some(BlockEntityData::Storage(mut storage)) if removed => {
                 let (state, _) = broke.expect("removed block has a state");
                 if let Some(items) = storage.roll_loot(
                     &Breaking {
@@ -455,7 +462,7 @@ impl Game {
                 for stack in storage.take_all() {
                 }
             }
-            Some(crate::block_entity::BlockEntityData::Furnace(mut furnace)) if removed => {
+            Some(BlockEntityData::Furnace(mut furnace)) if removed => {
                 for stack in std::mem::take(&mut furnace.items) {
                 }
                 for points in furnace.take_experience(&mut self.rng) {
@@ -473,6 +480,11 @@ impl Game {
             self.anger_piglins_near_player(index, false);
         }
         if self.players[index].game_mode == GameMode::Creative {
+            if let Some(storage) = shulker
+                && storage.items.iter().any(|item| !item.is_empty())
+                && let Some(item) = patinamc_data::ItemId::from_name(state.block().name())
+            {
+            }
             return true;
         }
         let tool_data = tool.item().tool();
@@ -493,6 +505,10 @@ impl Game {
                 &mut self.rng,
             );
             for stack in drops {
+                let stack = match &shulker {
+                    Some(storage) => storage.pack_shulker(stack),
+                    None => stack,
+                };
             }
             if self
                 .world

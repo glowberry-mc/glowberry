@@ -73,6 +73,7 @@ mod falling_blocks;
 mod fireballs;
 mod food;
 mod furnaces;
+mod hoppers;
 mod items;
 pub(crate) mod mobs;
 mod orbs;
@@ -1779,6 +1780,7 @@ impl Game {
         };
         let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
         let mut placed = false;
+        let mut shulker = None;
         let mut pass = false;
         let flint = item.item().name() == "minecraft:flint_and_steel";
         let mut ignited = false;
@@ -1800,6 +1802,12 @@ impl Game {
             let old = level.block(pos);
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             placed = result == UseResult::Placed;
+            if placed
+                && item.item().placed_block().and_then(StorageKind::for_block)
+                    == Some(StorageKind::ShulkerBox)
+            {
+                shulker = Some(item.clone());
+            }
             pass = result == UseResult::Ignored;
             ignited = result == UseResult::Ignited;
             if powder_bucket && placed {
@@ -1856,13 +1864,17 @@ impl Game {
             // Initialise storage block entities immediately on placement so
             // they are saved and sent in chunk packets even while empty.
             for at in [pos, block::relative(pos, hit.face)] {
-                if let Some(kind) = StorageKind::from_id(self.world.block(at).block().name())
+                if let Some(kind) = StorageKind::for_block(self.world.block(at).block())
                     && self.world.block_entity(at).is_none()
                 {
-                    self.world.set_block_entity(
-                        at,
-                        BlockEntityData::Storage(StorageBlockEntity::new(kind)),
-                    );
+                    let mut storage = StorageBlockEntity::new(kind);
+                    if kind == StorageKind::ShulkerBox
+                        && let Some(stack) = &shulker
+                    {
+                        storage.unpack_shulker(stack);
+                    }
+                    self.world
+                        .set_block_entity(at, BlockEntityData::Storage(storage));
                 }
             }
         }

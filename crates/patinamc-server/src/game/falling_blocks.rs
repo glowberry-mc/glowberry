@@ -197,7 +197,9 @@ impl Game {
         let mut nbt = self
             .world
             .block_entity(pos)
-            .map_or_else(Compound::new, |be| be.data.save_nbt(pos));
+            .map_or_else(Compound::new, |be| {
+                be.data.save_nbt(pos, self.world.game_time())
+            });
         for (key, value) in carried.iter() {
             nbt.insert(key, value.clone());
         }
@@ -740,7 +742,7 @@ mod tests {
             .block_entity(landed)
             .unwrap()
             .data
-            .save_nbt(landed);
+            .save_nbt(landed, game.world.game_time());
         assert_eq!(loaded.get("CustomName"), payload.get("CustomName"));
         assert_eq!(loaded.int("y"), Some(landed.y));
         game.world.shutdown();

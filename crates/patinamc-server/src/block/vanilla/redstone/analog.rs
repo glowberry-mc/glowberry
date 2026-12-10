@@ -47,7 +47,7 @@ impl Fill {
     fn add(&mut self, stacks: impl IntoIterator<Item = (i32, u8)>, slots: usize) {
         self.slots += slots;
         for (count, size) in stacks {
-            self.stacks += count as f32 / f32::from(size.min(64));
+            self.stacks += count as f32 / f32::from(size.min(99));
         }
     }
 

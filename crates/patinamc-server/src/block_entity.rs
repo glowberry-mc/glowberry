@@ -3,19 +3,29 @@
 //! Each chunk holds a `Vec<BlockEntity>` sorted by packed chunk-local position
 //! (`LocalPos`), costing zero heap in chunks without block entities. A chest,
 //! trapped chest or barrel stores its 27 `ItemStack` slots in one boxed array
-//! (432 bytes) and keeps any unmodelled NBT keys (such as `CustomName`, `Lock`,
+//! with room for a hopper cooldown. It keeps unmodelled NBT keys (such as `CustomName`, `lock`,
 //! `LootTable`) in an optional boxed `Compound` so loading and saving a vanilla
 //! world is lossless. Furnaces box their three slots, timers and recipe tally.
 
+use std::{
+    cell::Cell,
+    ops::{Deref, DerefMut},
+};
+
 use bytes::{BufMut, BytesMut};
-use patinamc_data::{BlockState, StaticRegistry, property::Direction};
+use patinamc_data::{BlockId, BlockState, StaticRegistry, property::Direction};
 use patinamc_nbt::{Compound, Tag};
-use patinamc_protocol::{WriteExt, item::ItemStack, packets::block::BlockPos};
+use patinamc_protocol::{
+    WriteExt,
+    item::{Component, ComponentType, ComponentValue, ItemStack},
+    packets::block::BlockPos,
+};
 use tracing::warn;
 
 use crate::world::chunk::{ChunkPos, HEIGHT, MIN_Y};
 
 pub mod furnace;
+pub mod transfer;
 use furnace::{Furnace, FurnaceKind};
 
 pub const STORAGE_SLOTS: usize = 27;
@@ -69,6 +79,7 @@ pub enum StorageKind {
     Dispenser,
     Dropper,
     Hopper,
+    ShulkerBox,
 }
 
 impl StorageKind {
@@ -80,13 +91,14 @@ impl StorageKind {
             Self::Dispenser => "minecraft:dispenser",
             Self::Dropper => "minecraft:dropper",
             Self::Hopper => "minecraft:hopper",
+            Self::ShulkerBox => "minecraft:shulker_box",
         }
     }
 
     /// How many of the 27 stored slots the container uses.
     pub fn slots(self) -> usize {
         match self {
-            Self::Chest | Self::TrappedChest | Self::Barrel => STORAGE_SLOTS,
+            Self::Chest | Self::TrappedChest | Self::Barrel | Self::ShulkerBox => STORAGE_SLOTS,
             Self::Dispenser | Self::Dropper => 9,
             Self::Hopper => 5,
         }
@@ -104,8 +116,13 @@ impl StorageKind {
             "minecraft:dispenser" | "dispenser" => Some(Self::Dispenser),
             "minecraft:dropper" | "dropper" => Some(Self::Dropper),
             "minecraft:hopper" | "hopper" => Some(Self::Hopper),
+            "minecraft:shulker_box" | "shulker_box" => Some(Self::ShulkerBox),
             _ => None,
         }
+    }
+
+    pub fn for_block(block: BlockId) -> Option<Self> {
+        Self::from_id(block.data().block_entity_type()?.name())
     }
 
     pub fn network_type_id(self) -> Option<i32> {
@@ -118,17 +135,93 @@ impl StorageKind {
 #[derive(Clone, Debug)]
 pub struct StorageBlockEntity {
     pub kind: StorageKind,
-    pub items: Box<[ItemStack; STORAGE_SLOTS]>,
-    /// Unmodelled keys (CustomName, Lock, LootTable, components, ...) kept for lossless saving.
+    cooldown: Cooldown,
+    /// Tick order for hopper transfers. This scratch value is never saved.
+    pub last_transfer_tick: Cell<u16>,
+    pub items: Box<StorageItems>,
+    /// Unmodelled keys (CustomName, lock, LootTable, components, ...) kept for lossless saving.
     pub extra: Option<Box<Compound>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Cooldown {
+    Saved,
+    Running,
+    Ready,
+}
+
+#[derive(Clone, Debug)]
+pub struct StorageItems {
+    slots: [ItemStack; STORAGE_SLOTS],
+    /// Remaining ticks off-world, and an absolute game tick while loaded.
+    cooldown: i64,
+}
+
+impl Deref for StorageItems {
+    type Target = [ItemStack; STORAGE_SLOTS];
+
+    fn deref(&self) -> &Self::Target {
+        &self.slots
+    }
+}
+
+impl DerefMut for StorageItems {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.slots
+    }
 }
 
 impl StorageBlockEntity {
     pub fn new(kind: StorageKind) -> Self {
         Self {
             kind,
-            items: Box::new(std::array::from_fn(|_| ItemStack::EMPTY)),
+            items: Box::new(StorageItems {
+                slots: std::array::from_fn(|_| ItemStack::EMPTY),
+                cooldown: -1,
+            }),
             extra: None,
+            cooldown: Cooldown::Saved,
+            last_transfer_tick: Cell::new(0),
+        }
+    }
+
+    pub fn cooldown_at(&self, time: i64) -> i32 {
+        match self.cooldown {
+            Cooldown::Ready => 0,
+            Cooldown::Saved => self.items.cooldown as i32,
+            Cooldown::Running => self
+                .items
+                .cooldown
+                .saturating_sub(time)
+                .clamp(0, i64::from(i32::MAX)) as i32,
+        }
+    }
+
+    pub fn set_cooldown(&mut self, time: i64, delay: i32) {
+        if delay > 0 {
+            self.items.cooldown = time.saturating_add(i64::from(delay));
+            self.cooldown = Cooldown::Running;
+        } else {
+            self.cooldown = Cooldown::Ready;
+        }
+    }
+
+    pub fn activate_cooldown(&mut self, time: i64) -> bool {
+        let delay = self.cooldown_at(time);
+        self.set_cooldown(time, delay);
+        delay > 0
+    }
+
+    pub fn freeze_cooldown(&mut self, time: i64) {
+        self.items.cooldown = i64::from(self.cooldown_at(time));
+        self.cooldown = Cooldown::Saved;
+    }
+
+    pub fn cooldown_running(&self, time: i64) -> bool {
+        match self.cooldown {
+            Cooldown::Ready => false,
+            Cooldown::Saved => self.items.cooldown > 0,
+            Cooldown::Running => self.items.cooldown > time,
         }
     }
 
@@ -141,14 +234,14 @@ impl StorageBlockEntity {
         let extra = self.extra.as_deref()?;
         let table = extra.str("LootTable")?;
         let seed = extra.long("LootTableSeed").unwrap_or_default();
-        let mut items = (*self.items).clone();
-        crate::loot::fill_container(table, seed, context, rng, &mut items);
+        let mut items = self.items.slots.clone();
+        crate::loot::fill_container(table, seed, context, rng, &mut items[..self.kind.slots()]);
         Some(items)
     }
 
     /// Commits the items and clears the saved table so it can only roll once.
     pub fn store_rolled_loot(&mut self, items: [ItemStack; STORAGE_SLOTS]) {
-        *self.items = items;
+        self.items.slots = items;
         if let Some(extra) = &mut self.extra {
             extra.remove("LootTable");
             extra.remove("LootTableSeed");
@@ -158,8 +251,86 @@ impl StorageBlockEntity {
         }
     }
 
+    pub fn pack_shulker(&self, mut stack: ItemStack) -> ItemStack {
+        if let Some(last) = self.items.iter().rposition(|item| !item.is_empty()) {
+            let slots = self.items[..=last]
+                .iter()
+                .map(|item| (!item.is_empty()).then(|| item.clone()))
+                .collect();
+            stack =
+                with_shulker_component(stack, "minecraft:container", Component::Container(slots));
+        }
+        if let Some(extra) = &self.extra {
+            if let Some(name) = extra.get("CustomName") {
+                stack = with_shulker_component(
+                    stack,
+                    "minecraft:custom_name",
+                    Component::Text(name.clone()),
+                );
+            }
+            if let Some(lock) = extra.get("lock") {
+                stack = with_shulker_component(
+                    stack,
+                    "minecraft:lock",
+                    Component::Other(ComponentValue::Nbt(lock.clone())),
+                );
+            }
+            if let Some(table) = extra.str("LootTable") {
+                let mut loot = Compound::new().with("loot_table", table);
+                if let Some(seed) = extra.long("LootTableSeed").filter(|&seed| seed != 0) {
+                    loot.insert("seed", seed);
+                }
+                stack = with_shulker_component(
+                    stack,
+                    "minecraft:container_loot",
+                    Component::Other(ComponentValue::Nbt(Tag::compound(loot))),
+                );
+            }
+        }
+        stack
+    }
+
+    pub fn unpack_shulker(&mut self, stack: &ItemStack) {
+        let Some(patch) = stack.patch() else {
+            return;
+        };
+        let component = |name| {
+            patch
+                .get(ComponentType::from_name(name).expect("shulker component"))
+                .flatten()
+        };
+        if let Some(Component::Container(slots)) = component("minecraft:container") {
+            for (target, slot) in self.items.iter_mut().zip(slots.iter()) {
+                *target = slot.clone().unwrap_or_default();
+            }
+        }
+        if let Some(Component::Text(name)) = component("minecraft:custom_name") {
+            self.extra
+                .get_or_insert_with(Default::default)
+                .insert("CustomName", name.clone());
+        }
+        if let Some(Component::Other(ComponentValue::Nbt(lock))) = component("minecraft:lock") {
+            self.extra
+                .get_or_insert_with(Default::default)
+                .insert("lock", lock.clone());
+        }
+        if let Some(Component::Other(ComponentValue::Nbt(Tag::Compound(loot)))) =
+            component("minecraft:container_loot")
+            && let Some(table) = loot.str("loot_table")
+        {
+            let extra = self.extra.get_or_insert_with(Default::default);
+            extra.insert("LootTable", table);
+            if let Some(seed) = loot.long("seed") {
+                extra.insert("LootTableSeed", seed);
+            }
+        }
+    }
+
     pub fn into_items(self) -> impl Iterator<Item = ItemStack> {
-        (*self.items).into_iter().filter(|stack| !stack.is_empty())
+        self.items
+            .slots
+            .into_iter()
+            .filter(|stack| !stack.is_empty())
     }
 
     /// Takes every non-empty stack out of the container, for dropping when broken.
@@ -173,6 +344,11 @@ impl StorageBlockEntity {
         }
         out
     }
+}
+
+fn with_shulker_component(stack: ItemStack, name: &str, value: Component) -> ItemStack {
+    let component = ComponentType::from_name(name).expect("shulker component");
+    stack.with_component(component, Some(value))
 }
 
 const COMPARATOR_ID: &str = "minecraft:comparator";
@@ -243,6 +419,17 @@ pub enum BlockEntityData {
 }
 
 impl BlockEntityData {
+    pub fn ticks_inventory(&self) -> bool {
+        matches!(
+            self,
+            Self::Furnace(_)
+                | Self::Storage(StorageBlockEntity {
+                    kind: StorageKind::Hopper,
+                    ..
+                })
+        )
+    }
+
     pub fn from_nbt(nbt: Box<Compound>) -> Self {
         let id = nbt.str("id").unwrap_or_default();
         if let Some(kind) = StorageKind::from_id(id) {
@@ -325,11 +512,15 @@ fn parse_storage(kind: StorageKind, nbt: Compound) -> StorageBlockEntity {
     let mut storage = StorageBlockEntity::new(kind);
     let mut extra = Compound::new();
     let unrolled = nbt.str("LootTable").is_some();
+    if kind == StorageKind::Hopper {
+        storage.items.cooldown = i64::from(nbt.int("TransferCooldown").unwrap_or(-1));
+    }
     for (key, tag) in nbt {
         match &*key {
             "id" | "x" | "y" | "z" => {}
-            "Items" if !unrolled => load_items(Some(tag), storage.items.as_mut()),
+            "Items" if !unrolled => load_items(Some(tag), &mut storage.items.slots),
             "Items" => {}
+            "TransferCooldown" if kind == StorageKind::Hopper => {}
             _ => {
                 extra.insert(key, tag);
             }
@@ -378,7 +569,7 @@ fn save_items(nbt: &mut Compound, slots: &[ItemStack]) {
 }
 
 impl BlockEntityData {
-    pub fn save_nbt(&self, pos: BlockPos) -> Compound {
+    pub fn save_nbt(&self, pos: BlockPos, time: i64) -> Compound {
         let base = |id: &'static str| {
             Compound::new()
                 .with("id", id)
@@ -391,6 +582,9 @@ impl BlockEntityData {
             Self::Storage(storage) => {
                 let mut nbt = base(storage.kind.id());
                 save_items(&mut nbt, storage.items.as_slice());
+                if storage.kind == StorageKind::Hopper {
+                    nbt.insert("TransferCooldown", storage.cooldown_at(time));
+                }
                 if let Some(kept) = &storage.extra {
                     for (key, value) in kept.iter() {
                         nbt.insert(key, value.clone());
@@ -417,10 +611,15 @@ impl BlockEntityData {
 }
 
 /// Writes `block_entities` into a chunk's `extra` NBT compound.
-pub fn save_into_extra(chunk_pos: ChunkPos, block_entities: &[BlockEntity], extra: &mut Compound) {
+pub fn save_into_extra(
+    chunk_pos: ChunkPos,
+    block_entities: &[BlockEntity],
+    time: i64,
+    extra: &mut Compound,
+) {
     let list = block_entities
         .iter()
-        .map(|be| Tag::compound(be.data.save_nbt(be.pos.world_pos(chunk_pos))))
+        .map(|be| Tag::compound(be.data.save_nbt(be.pos.world_pos(chunk_pos), time)))
         .collect::<Vec<_>>();
     extra.insert("block_entities", Tag::list(list));
 }
@@ -524,12 +723,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shulker_keeps_name_lock_contents_and_pending_loot_when_replaced() {
+        let mut box_entity = StorageBlockEntity::new(StorageKind::ShulkerBox);
+        let item = ItemStack::new(
+            patinamc_data::ItemId::from_name("blue_shulker_box").unwrap(),
+            1,
+            None,
+        );
+        let stone = patinamc_data::ItemId::from_name("stone").unwrap();
+        let lock = Compound::new().with("items", "minecraft:stick");
+        let extra = Compound::new()
+            .with("CustomName", "Named shulker")
+            .with("lock", lock)
+            .with("LootTable", "minecraft:chests/simple_dungeon")
+            .with("LootTableSeed", 42_i64);
+        box_entity.extra = Some(Box::new(extra.clone()));
+        box_entity.items[4] = ItemStack::new(stone, 12, None);
+
+        let dropped = box_entity.pack_shulker(item);
+        let saved = dropped
+            .to_nbt(|ty| panic!("missing saved component {ty:?}"))
+            .unwrap();
+        let loaded = ItemStack::from_nbt(&saved).unwrap();
+        let mut replaced = StorageBlockEntity::new(StorageKind::ShulkerBox);
+        replaced.unpack_shulker(&loaded);
+
+        assert_eq!(replaced.extra.as_deref(), Some(&extra));
+        assert_eq!(replaced.items[4].item(), stone);
+        assert_eq!(replaced.items[4].count(), 12);
+    }
+
+    #[test]
     fn block_entity_layout_stays_compact() {
         // 16 B per ItemStack -> 432 B for a 27-slot chest array.
         assert_eq!(size_of::<ItemStack>(), 16);
         assert_eq!(size_of::<[ItemStack; STORAGE_SLOTS]>(), 432);
         // Sorted Vec entry stays compact (32 bytes inline).
         assert!(size_of::<BlockEntity>() <= 32);
+    }
+
+    #[test]
+    fn vanilla_hopper_nbt_keeps_items_and_transfer_cooldown() {
+        let pos = BlockPos::new(7, -20, 9);
+        let disk = Compound::new()
+            .with("id", "minecraft:hopper")
+            .with("x", pos.x)
+            .with("y", pos.y)
+            .with("z", pos.z)
+            .with("keepPacked", 0i8)
+            .with("TransferCooldown", 7)
+            .with(
+                "Items",
+                Tag::list(vec![Tag::compound(
+                    Compound::new()
+                        .with("Slot", 4i8)
+                        .with("id", "minecraft:iron_ingot")
+                        .with("count", 31),
+                )]),
+            );
+        let data = BlockEntityData::from_nbt(Box::new(disk.clone()));
+        assert_eq!(data.save_nbt(pos, 0), disk);
     }
 
     #[test]
@@ -567,7 +820,7 @@ mod tests {
         let saved = initial.clone();
         let mut entries = Vec::new();
         load_from_extra(&mut initial, &mut entries);
-        save_into_extra(ChunkPos { x: 0, z: 0 }, &entries, &mut initial);
+        save_into_extra(ChunkPos { x: 0, z: 0 }, &entries, 0, &mut initial);
         assert_eq!(initial, saved);
         let furnace = entries[0].as_furnace_mut().unwrap();
         furnace.tick();
@@ -600,7 +853,7 @@ mod tests {
         let mut extra = Compound::new().with("block_entities", disk.clone());
         let mut block_entities = Vec::new();
         load_from_extra(&mut extra, &mut block_entities);
-        save_into_extra(ChunkPos { x: 0, z: 0 }, &block_entities, &mut extra);
+        save_into_extra(ChunkPos { x: 0, z: 0 }, &block_entities, 0, &mut extra);
         assert_eq!(extra.get("block_entities"), Some(&disk));
 
         let mut bytes = BytesMut::new();
@@ -734,7 +987,7 @@ mod tests {
 
         // Save back into NBT and reload to verify lossless round-trip.
         let mut out_extra = Compound::new();
-        save_into_extra(ChunkPos { x: 1, z: -1 }, &list, &mut out_extra);
+        save_into_extra(ChunkPos { x: 1, z: -1 }, &list, 0, &mut out_extra);
         let mut reloaded = Vec::new();
         load_from_extra(&mut out_extra, &mut reloaded);
         assert_eq!(reloaded.len(), 2);

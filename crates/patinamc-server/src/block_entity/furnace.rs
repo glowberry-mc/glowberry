@@ -225,7 +225,7 @@ impl Furnace {
 
     /// Whether a tick would leave the furnace exactly as it is: out, with
     /// no progress to lose and nothing it could start on. The world only
-    /// looks at such a furnace (see `World::tick_furnaces`).
+    /// looks at such a furnace (see `World::tick_inventory`).
     pub fn is_at_rest(&self) -> bool {
         self.burn == 0
             && self.progress == 0

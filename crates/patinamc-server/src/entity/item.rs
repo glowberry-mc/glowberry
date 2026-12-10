@@ -117,9 +117,13 @@ impl DroppedItem {
             && self.stack.count() < i32::from(self.stack.max_stack_size())
     }
 
-    /// One game tick of movement and ageing. Returns whether the item moved
-    /// into another block, which makes it look for stacks to merge with sooner.
-    pub fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) -> (bool, BubbleSurfaces) {
+    /// Moves the item before block contacts, merging and ageing.
+    /// Changing block positions makes the item look for stacks to merge with sooner.
+    pub(super) fn move_for_tick(
+        &mut self,
+        terrain: &dyn Terrain,
+        rng: &mut Rng,
+    ) -> (bool, BubbleSurfaces) {
         self.ticks += 1;
         if self.stack.is_empty() || self.pos[1] < f64::from(MIN_Y - 64) {
             self.removed = true;
@@ -160,20 +164,27 @@ impl DroppedItem {
             BubbleSurfaces::new()
         };
 
-        if self.age != NEVER_DESPAWN {
-            self.age = self.age.saturating_add(1);
-        }
         let change: f64 = (0..3).map(|i| (self.vel[i] - old_vel[i]).powi(2)).sum();
         if change > 0.01 {
             self.sync.urgent = true;
-        }
-        if self.age >= LIFETIME {
-            self.removed = true;
         }
         (
             (0..3).any(|i| old_pos[i].floor() != self.pos[i].floor()),
             bubbles,
         )
+    }
+
+    pub(super) fn age_after_tick(&mut self) {
+        if !self.removed && self.age != NEVER_DESPAWN {
+            self.age = self.age.saturating_add(1);
+            self.removed = self.age >= LIFETIME;
+        }
+    }
+
+    #[cfg(test)]
+    fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) {
+        self.move_for_tick(terrain, rng);
+        self.age_after_tick();
     }
 
     /// Moves by the velocity, then applies friction and bounces.

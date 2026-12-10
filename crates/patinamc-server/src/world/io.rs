@@ -495,7 +495,7 @@ impl Worker {
                         promote,
                         ..
                     } = loaded
-                        && chunk.needs_saving()
+                        && chunk.needs_saving(time)
                     {
                         let stage = promote.then_some(Stage::Decorated);
                         self.queue_write(pos, chunk, time, stage, None);
@@ -894,6 +894,15 @@ fn read(
         let mut chunk = chunk.clone();
         if let Some(ticks) = &mut chunk.ticks {
             ticks.freeze_at(*time);
+        }
+        for storage in chunk
+            .block_entities
+            .iter_mut()
+            .filter_map(|entry| entry.as_storage_mut())
+        {
+            if storage.kind == crate::block_entity::StorageKind::Hopper {
+                storage.freeze_cooldown(*time);
+            }
         }
         // As if read back from disk once the write lands.
         chunk.dirty = stage.is_none() && chunk.retained.as_ref().is_none_or(|r| r.is_full());

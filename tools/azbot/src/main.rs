@@ -10,6 +10,7 @@
 //! crafting table in the 2x2 player grid, and verifies `crafting_table x1`
 //! landed in its inventory.
 //! With `--smelt` it places and fuels a furnace, then collects an ingot and XP.
+//! With `--hopper` it checks furnace automation, dropped items and redstone locking.
 //! With `--gravity` it checks falling sand, torch drops and leaf decay.
 //! With `--suffocate` it checks in-wall damage inside stone and safety inside glass.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
@@ -57,6 +58,7 @@ mod enderman;
 mod fortress;
 mod ghast;
 mod gravity;
+mod hopper;
 mod nether;
 mod piglin;
 mod plants;
@@ -102,6 +104,7 @@ async fn main() -> AppExit {
             "--survival" => state.survival = true,
             "--craft" => state.craft = true,
             "--smelt" => state.smelt = true,
+            "--hopper" => state.hopper = true,
             "--bucket" => state.bucket = true,
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
@@ -157,6 +160,7 @@ pub struct State {
     survival: bool,
     craft: bool,
     smelt: bool,
+    hopper: bool,
     bucket: bool,
     cauldron: bool,
     plants: bool,
@@ -306,6 +310,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.bucket {
         return buckets::handle(bot, event).await;
+    }
+    if state.hopper {
+        return hopper::handle(bot, event).await;
     }
     if state.smelt {
         return smelt(bot, event).await;

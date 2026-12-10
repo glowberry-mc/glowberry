@@ -176,11 +176,7 @@ impl Game {
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             match slot.pool() {
-                ITEMS => {
-                    let bubbles = self.entities.tick_item(slot, &self.world, &mut self.rng);
-                    self.bubble_particles(bubbles);
-                    self.tick_item_cauldron(slot);
-                }
+                ITEMS => self.tick_item(slot),
                 ORBS => self.tick_orb(slot),
                 ARROWS => {
                     let before = self.entities.arrow(slot).pos;

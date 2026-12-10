@@ -10,12 +10,7 @@ use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 use super::{super::LOOKING_AWAY, simple::prime};
 use crate::{
     block::{Behaviour, BlockWorld, DirectionExt, Effect, flags, redstone, relative},
-    block_entity::{
-        BlockEntityData, StorageBlockEntity, StorageKind,
-        furnace::{self, Furnace, FurnaceKind},
-    },
-    container::resolve_chest_pair,
-    inventory::same_kind,
+    block_entity::transfer::Container,
     world::World,
 };
 
@@ -60,6 +55,7 @@ pub enum Dispense {
 fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     let facing = state.get(FACING).unwrap_or(Direction::North);
     let dropper = state.block().name() == "minecraft:dropper";
+    let rules = level.rules;
     let Some(world) = level.world_mut() else {
         return;
     };
@@ -69,14 +65,24 @@ fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     };
     let one = stack.with_count(1);
     let front = relative(pos, facing);
-    if dropper && is_container(world, front) {
-        // A dropper hands its item to a container in front, or keeps it.
-        if insert(world, front, facing.opposite(), &one) {
-            take(world, pos, slot);
-            redstone::notify_comparators(level, front);
-            redstone::notify_comparators(level, pos);
+    if dropper {
+        if let Some(target) = Container::at(world, rules, front) {
+            target.unpack(world);
+            if target.insert(world, facing.opposite(), &one, None) == 1 {
+                take(world, pos, slot);
+                let (first, second) = target.positions();
+                redstone::notify_comparators(level, first);
+                if let Some(second) = second {
+                    redstone::notify_comparators(level, second);
+                }
+                redstone::notify_comparators(level, pos);
+            }
+            return;
         }
-        return;
+        // Keep the item when facing a block entity with unsupported storage.
+        if world.block_entity(front).is_some() {
+            return;
+        }
     }
     take(world, pos, slot);
     let name = one.item().name();
@@ -128,84 +134,6 @@ fn take(world: &mut World, pos: BlockPos, slot: usize) {
     {
         let stack = &storage.items[slot];
         storage.items[slot] = stack.with_count(stack.count() - 1);
-    }
-}
-
-fn is_container(world: &World, pos: BlockPos) -> bool {
-    let name = world.block(pos).block().name();
-    world.block_entity(pos).is_some()
-        || StorageKind::from_id(name).is_some()
-        || FurnaceKind::from_id(name).is_some()
-}
-
-/// Puts one item into the container at `pos` through its `face`, in the
-/// first slot that takes it. A container PatinaMC doesn't model takes none.
-fn insert(world: &mut World, pos: BlockPos, face: Direction, stack: &ItemStack) -> bool {
-    let name = world.block(pos).block().name();
-    if let Some(kind) = FurnaceKind::from_id(name) {
-        if world.block_entity(pos).is_none() {
-            world.set_block_entity(pos, BlockEntityData::Furnace(Box::new(Furnace::new(kind))));
-        }
-        let Some(furnace) = world
-            .block_entity_mut(pos)
-            .and_then(|entity| entity.as_furnace_mut())
-        else {
-            return false;
-        };
-        // In at the top to smelt, at the sides to burn.
-        let slot = match face {
-            Direction::Up => furnace::INPUT,
-            _ if kind.is_fuel(stack) => furnace::FUEL,
-            _ => return false,
-        };
-        return match merged(&furnace.items[slot], stack) {
-            Some(merged) => {
-                furnace.set_slot(slot, merged);
-                true
-            }
-            None => false,
-        };
-    }
-    let Some(kind) = StorageKind::from_id(name) else {
-        return false;
-    };
-    let (primary, secondary) = if kind.is_chest() {
-        resolve_chest_pair(pos, |at| world.block(at))
-    } else {
-        (pos, None)
-    };
-    for half in std::iter::once(primary).chain(secondary) {
-        if world.block_entity(half).is_none() {
-            world.set_block_entity(
-                half,
-                BlockEntityData::Storage(StorageBlockEntity::new(kind)),
-            );
-        }
-        world.roll_container_loot(half, 0.0);
-        let Some(storage) = world
-            .block_entity_mut(half)
-            .and_then(|entity| entity.as_storage_mut())
-        else {
-            continue;
-        };
-        for slot in &mut storage.items[..kind.slots()] {
-            if let Some(merged) = merged(slot, stack) {
-                *slot = merged;
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// `slot` with one more `stack` in it, if it has room for that.
-fn merged(slot: &ItemStack, stack: &ItemStack) -> Option<ItemStack> {
-    if slot.is_empty() {
-        Some(stack.clone())
-    } else if same_kind(slot, stack) && slot.count() < i32::from(slot.max_stack_size()) {
-        Some(slot.with_count(slot.count() + 1))
-    } else {
-        None
     }
 }
 

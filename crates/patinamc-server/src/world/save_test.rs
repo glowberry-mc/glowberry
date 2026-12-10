@@ -18,7 +18,7 @@ use patinamc_data::{ItemId, block};
 use patinamc_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
-    Dimension, World,
+    Dimension, InventoryTick, World,
     chunk::ChunkPos,
     chunks::SAVE_BACKLOG,
     io::COPY_BYTES,
@@ -28,7 +28,7 @@ use super::{
 };
 use crate::{
     block_entity::{
-        BlockEntityData,
+        BlockEntityData, StorageBlockEntity, StorageKind,
         furnace::{Furnace, FurnaceKind},
     },
     config::{Config, LevelType},
@@ -486,11 +486,78 @@ fn a_furnace_at_rest_leaves_its_chunk_for_the_saves_turn() {
 
     let resume = world.io.pause();
     world.begin_save();
-    let effects = world.tick_furnaces();
-    assert_eq!(effects.len(), 1, "the fuelled furnace lights");
+    let mut lit_furnaces = 0;
+    for index in 0..world.begin_inventory_ticks() {
+        let pos = world.inventory_ticker(index);
+        if let Some(InventoryTick::Furnace(effect)) = world.tick_inventory(pos)
+            && effect.lit == Some(true)
+        {
+            lit_furnaces += 1;
+        }
+    }
+    world.finish_inventory_ticks();
+    assert_eq!(lit_furnaces, 1, "the fuelled furnace lights");
     assert_eq!(world.chunks.early_copies(), 1);
     assert_eq!(world.io.copies(), 1);
     drop(resume);
+    world.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A waiting cooldown advances with the game clock. A paced save still
+/// writes the remaining delay as it was at the start of the save.
+#[test]
+fn idle_hoppers_leave_their_chunks_for_the_saves_turn() {
+    let dir = temp_world("save-hoppers");
+    let mut world = World::open(&flat(&dir)).unwrap();
+    let positions = row(SAVE_BACKLOG);
+    load_all(&mut world, &positions);
+    for &at in &positions {
+        let pos = here(at);
+        world.set_block(pos, block::HOPPER);
+        world.set_block_entity(
+            pos,
+            BlockEntityData::Storage(StorageBlockEntity::new(StorageKind::Hopper)),
+        );
+    }
+    world.tick();
+    world.finish_inventory_ticks();
+    let save_time = world.game_time();
+    world
+        .block_entity_mut(here(ORIGIN))
+        .unwrap()
+        .as_storage_mut()
+        .unwrap()
+        .set_cooldown(save_time, 8);
+    world.begin_save();
+
+    for elapsed in 1..=8 {
+        world.tick();
+        for index in 0..world.begin_inventory_ticks() {
+            let pos = world.inventory_ticker(index);
+            let ready = matches!(world.tick_inventory(pos), Some(InventoryTick::Hopper(_)));
+            assert_eq!(ready, pos != here(ORIGIN) || elapsed == 8);
+        }
+        world.finish_inventory_ticks();
+    }
+    assert_eq!(world.chunks.early_copies(), 0);
+    assert_eq!(world.io.copies(), 0);
+    finish_save(&mut world);
+    let cooldown_on_disk = || {
+        stored_chunk(&dir, ORIGIN)
+            .extra
+            .list("block_entities")
+            .unwrap()[0]
+            .as_compound()
+            .unwrap()
+            .int("TransferCooldown")
+            .unwrap()
+    };
+    assert_eq!(cooldown_on_disk(), 8);
+
+    world.begin_save();
+    finish_save(&mut world);
+    assert_eq!(cooldown_on_disk(), 0);
     world.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }

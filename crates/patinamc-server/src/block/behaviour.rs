@@ -9,7 +9,7 @@ use patinamc_protocol::{
 use super::{
     BlockWorld, CauldronExchange, Placing, Support, interact::Actor, shape, vanilla::Vanilla,
 };
-use crate::rng::Rng;
+use crate::{block_entity::transfer::ContainerRules, rng::Rng};
 
 /// What a family of blocks does beyond its static data, as plain
 /// functions. A family fills in what it changes and takes the rest from
@@ -193,6 +193,7 @@ pub struct Rules {
     blocks: Vec<BlockRules>,
     items: Vec<ItemPlacement>,
     cauldron_exchanges: HashMap<(BlockState, ItemId), CauldronExchange>,
+    containers: Vec<(BlockId, &'static ContainerRules)>,
     pub vanilla: Vanilla,
 }
 
@@ -214,6 +215,7 @@ impl Rules {
             ],
             items: vec![ItemPlacement::None; item_count],
             cauldron_exchanges: HashMap::new(),
+            containers: Vec::new(),
             vanilla,
         }
     }
@@ -221,6 +223,25 @@ impl Rules {
     /// Gives `block` a behaviour, replacing whatever it had.
     pub fn register(&mut self, block: BlockId, behaviour: &'static Behaviour) {
         self.blocks[usize::from(block.0)].behaviour = behaviour;
+    }
+
+    /// Registers the inventory that machines can access on this block.
+    pub fn register_container(&mut self, block: BlockId, rules: &'static ContainerRules) {
+        match self
+            .containers
+            .binary_search_by_key(&block.0, |(id, _)| id.0)
+        {
+            Ok(index) => self.containers[index].1 = rules,
+            Err(index) => self.containers.insert(index, (block, rules)),
+        }
+    }
+
+    pub fn container(&self, block: BlockId) -> Option<&'static ContainerRules> {
+        let index = self
+            .containers
+            .binary_search_by_key(&block.0, |(id, _)| id.0)
+            .ok()?;
+        Some(self.containers[index].1)
     }
 
     /// Sets the shape other blocks rest on, if it isn't the collision shape.

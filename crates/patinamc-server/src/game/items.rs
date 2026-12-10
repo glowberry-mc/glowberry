@@ -27,6 +27,15 @@ const TRACKING_RANGE: f64 = 96.0;
 const MIN_MOVE_SQ: f64 = 7.629_394_5e-6;
 
 impl Game {
+    pub(super) fn tick_item(&mut self, slot: Slot) {
+        if let Some((moved, bubbles)) = self.entities.move_item(slot, &self.world, &mut self.rng) {
+            self.bubble_particles(bubbles);
+            self.item_inside_hopper(slot);
+            self.entities.finish_item_tick(slot, moved);
+            self.tick_item_cauldron(slot);
+        }
+    }
+
     /// Adds an item to the world with vanilla's age and the given delay.
     pub(super) fn spawn_item(
         &mut self,
