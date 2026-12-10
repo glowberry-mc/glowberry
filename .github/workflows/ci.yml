@@ -131,6 +131,12 @@ jobs:
           - ghast
           - strider
           - spawning
+          - bucket
+          - nether
+          - redstone
+          - fortress
+          - end
+          - end-eye
     steps:
       - uses: actions/checkout@v4
 
@@ -142,8 +148,8 @@ jobs:
           tar -xf e2e-binaries.tar -C e2e-bin
           tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
 
-  # Modes that failed on a loaded local machine. They run here without gating
-  # merges until they prove stable on clean runners, then move into e2e.
+  # Modes that fail today. They run here without gating merges until they
+  # pass, then move into e2e.
   e2e-watch:
     name: e2e watch (${{ matrix.mode }})
     needs: build
@@ -153,7 +159,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [bucket, recipe, skeleton, piglin, nether, redstone, fortress, end, end-eye]
+        mode: [recipe, skeleton, piglin]
     steps:
       - uses: actions/checkout@v4
 
