@@ -86,7 +86,8 @@ impl<W: World> Tunnel<'_, W> {
 
     fn floor(&mut self, [x, y, z]: [i32; 3]) {
         let spot = [x, y, z];
-            self.set(spot, self.wood.plank);
+            // The floor crosses chains and fences from earlier passages.
+            self.frame.set(spot, self.wood.plank);
         }
     }
 }
