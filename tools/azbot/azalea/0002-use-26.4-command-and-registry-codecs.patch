@@ -1,0 +1,168 @@
+diff --git a/azalea-protocol/src/packets/common/c_commands.rs b/azalea-protocol/src/packets/common/c_commands.rs
+index bb7cc0e7..614d3d24 100644
+--- a/azalea-protocol/src/packets/common/c_commands.rs
++++ b/azalea-protocol/src/packets/common/c_commands.rs
+@@ -172,19 +172,6 @@ struct ArgumentNodeStubWithoutSuggestion {
+     argument: CommandArgument,
+ }
+
+-#[derive(AzBuf, Clone, Copy, Debug, Eq, PartialEq, Codec)]
+-#[codec(default_snake_case_key)]
+-pub enum StringArgument {
+-    /// Reads a single word
+-    Word = 0,
+-    // If it starts with a ", keeps reading until another " (allowing escaping
+-    // with \). Otherwise behaves the same as SINGLE_WORD
+-    Quoted = 1,
+-    // Reads the rest of the content after the cursor. Quotes will not be
+-    // removed.
+-    Greedy = 2,
+-}
+-
+ // see ArgumentTypeInfos.java
+ /// A [CommandArgumentKind] with data attached to it.
+ #[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
+@@ -211,6 +198,7 @@ pub enum CommandArgument {
+     Function,
+     GameProfile,
+     Gamemode,
++    GreedyString,
+     Heightmap,
+     HexColor,
+     IntRange,
+@@ -232,6 +220,7 @@ pub enum CommandArgument {
+     Operation,
+     Particle,
+     Pattern,
++    QuotedString,
+     Resource {
+         registry_key: Identifier,
+     },
+@@ -248,10 +237,6 @@ pub enum CommandArgument {
+     },
+     ScoreboardSlot,
+     SlotSource,
+-    String {
+-        #[codec(rename = "type")]
+-        kind: StringArgument,
+-    },
+     Style,
+     SwingAnimation,
+     Swizzle,
+@@ -259,12 +244,11 @@ pub enum CommandArgument {
+     TeamColor,
+     TemplateMirror,
+     TemplateRotation,
+-    Time {
+-        min: i32,
+-    },
++    Time { min: Option<i32> },
+     Uuid,
+     Vec2,
+-    Vec3,
++    Vec3 { auto_center: bool },
++    Word,
+ }
+ #[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
+ #[codec(tag = "type", tag_as = CommandSuggestionKind)]
+@@ -369,7 +353,7 @@ mod tests {
+             redirect_node: Some(5),
+             node_type: NodeType::Argument(ArgumentNode {
+                 id: "position".into(),
+-                argument: CommandArgument::Vec3,
++                argument: CommandArgument::Vec3 { auto_center: true },
+                 custom_suggestion: Some(CommandSuggestion::Literal {
+                     values: vec!["meow".into()],
+                 }),
+diff --git a/azalea-registry/azalea-registry-builtin/src/builtin.rs b/azalea-registry/azalea-registry-builtin/src/builtin.rs
+index caccd60c..e0db5ef1 100644
+--- a/azalea-registry/azalea-registry-builtin/src/builtin.rs
++++ b/azalea-registry/azalea-registry-builtin/src/builtin.rs
+@@ -200,6 +200,7 @@ enum CommandArgumentKind => "minecraft:command_argument_type" {
+     Function => "function",
+     GameProfile => "game_profile",
+     Gamemode => "gamemode",
++    GreedyString => "greedy_string",
+     Heightmap => "heightmap",
+     HexColor => "hex_color",
+     IntRange => "int_range",
+@@ -221,6 +222,7 @@ enum CommandArgumentKind => "minecraft:command_argument_type" {
+     Operation => "operation",
+     Particle => "particle",
+     Pattern => "pattern",
++    QuotedString => "quoted_string",
+     Resource => "resource",
+     ResourceLocation => "resource_location",
+     ResourceOrTag => "resource_or_tag",
+@@ -229,7 +231,6 @@ enum CommandArgumentKind => "minecraft:command_argument_type" {
+     ScoreHolder => "score_holder",
+     ScoreboardSlot => "scoreboard_slot",
+     SlotSource => "slot_source",
+-    String => "string",
+     Style => "style",
+     SwingAnimation => "swing_animation",
+     Swizzle => "swizzle",
+@@ -241,6 +242,7 @@ enum CommandArgumentKind => "minecraft:command_argument_type" {
+     Uuid => "uuid",
+     Vec2 => "vec2",
+     Vec3 => "vec3",
++    Word => "word",
+ }
+ }
+
+@@ -1335,7 +1337,6 @@ enum SoundEvent => "minecraft:sound_event" {
+     BlockBubbleColumnUpwardsInside => "block.bubble_column.upwards_inside",
+     BlockBubbleColumnWhirlpoolAmbient => "block.bubble_column.whirlpool_ambient",
+     BlockBubbleColumnWhirlpoolInside => "block.bubble_column.whirlpool_inside",
+-    UiHudBubblePop => "ui.hud.bubble_pop",
+     ItemBucketEmpty => "item.bucket.empty",
+     ItemBucketEmptyAxolotl => "item.bucket.empty_axolotl",
+     ItemBucketEmptyFish => "item.bucket.empty_fish",
+@@ -1733,6 +1734,7 @@ enum SoundEvent => "minecraft:sound_event" {
+     EntityHappyGhastDeath => "entity.happy_ghast.death",
+     EntityHappyGhastHurt => "entity.happy_ghast.hurt",
+     EntityHappyGhastRiding => "entity.happy_ghast.riding",
++    UiHudBubblePop => "ui.hud.bubble_pop",
+     BlockTrialSpawnerSpawnMob => "block.trial_spawner.spawn_mob",
+     BlockTrialSpawnerAboutToSpawnItem => "block.trial_spawner.about_to_spawn_item",
+     BlockTrialSpawnerSpawnItem => "block.trial_spawner.spawn_item",
+@@ -5059,6 +5061,7 @@ enum DataComponentKind => "minecraft:data_component_type" {
+     AdditionalTradeCost => "additional_trade_cost",
+     BlockTransformer => "block_transformer",
+     VillagerFood => "villager_food",
++    DispenseBehavior => "dispense_behavior",
+     StoredEnchantments => "stored_enchantments",
+     Dye => "dye",
+     DyedColor => "dyed_color",
+diff --git a/azalea-registry/src/item/components/mod.rs b/azalea-registry/src/item/components/mod.rs
+index aa334e57..f39345cd 100644
+--- a/azalea-registry/src/item/components/mod.rs
++++ b/azalea-registry/src/item/components/mod.rs
+@@ -17,7 +17,7 @@ use azalea_core::{
+ };
+ use azalea_registry_macros::registry;
+ pub use profile::*;
+-use simdnbt::owned::NbtCompound;
++use simdnbt::owned::{NbtCompound, NbtTag};
+ use tracing::trace;
+
+ use crate::{
+@@ -276,6 +276,7 @@ define_data_components!(
+     AttackAnimation,
+     InteractAnimation,
+     VillagerFood,
++    DispenseBehavior,
+     Compostable,
+     CookingFuel,
+     BrewingFuel,
+@@ -289,6 +290,10 @@ define_data_components!(
+ #[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
+ pub struct CustomData(pub NbtCompound);
+
++#[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
++#[codec(transparent)]
++pub struct DispenseBehavior(pub NbtTag);
++
+ #[derive(AzBuf, Clone, Debug, PartialEq, Codec)]
+ #[codec(transparent)]
+ pub struct MaxStackSize {

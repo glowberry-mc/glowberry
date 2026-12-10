@@ -10,7 +10,6 @@ use azalea::{
     buf::{AzBuf, Ctx},
     core::direction::Direction,
     entity::Physics,
-    inventory::operations::{ClickOperation, PickupClick, QuickMoveClick},
     prelude::*,
     protocol::packets::game::{
         ClientboundGamePacket,
@@ -26,6 +25,7 @@ use azalea::{
         item::components::{CustomName, Damage, Enchantments},
     },
 };
+use azalea_inventory::operations::{ClickOperation, PickupClick, QuickMoveClick};
 
 #[derive(Default)]
 pub(super) struct Heard {

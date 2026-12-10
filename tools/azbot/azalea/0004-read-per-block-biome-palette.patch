@@ -1,0 +1,64 @@
+diff --git a/azalea-core/src/position.rs b/azalea-core/src/position.rs
+index 80bfb7a6..a63de986 100644
+--- a/azalea-core/src/position.rs
++++ b/azalea-core/src/position.rs
+@@ -654,7 +654,7 @@ vec3_impl!(ChunkSectionBlockPos, u8);
+
+ /// The coordinates of a biome inside of a chunk section.
+ ///
+-/// Each coordinate should be in the range 0..=3.
++/// Each coordinate should be in the range 0..=15.
+ #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+ pub struct ChunkSectionBiomePos {
+     pub x: u8,
+@@ -666,7 +666,7 @@ impl From<&ChunkBiomePos> for ChunkSectionBiomePos {
+     fn from(pos: &ChunkBiomePos) -> Self {
+         ChunkSectionBiomePos {
+             x: pos.x,
+-            y: (pos.y & 0b11) as u8,
++            y: (pos.y & 15) as u8,
+             z: pos.z,
+         }
+     }
+@@ -681,7 +681,7 @@ vec3_impl!(ChunkSectionBiomePos, u8);
+
+ /// The coordinates of a biome inside a chunk.
+ ///
+-/// Biomes are 4x4 blocks.
++/// Each block has its own biome.
+ #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+ pub struct ChunkBiomePos {
+     pub x: u8,
+@@ -704,9 +704,9 @@ impl From<&ChunkBlockPos> for ChunkBiomePos {
+     #[inline]
+     fn from(pos: &ChunkBlockPos) -> Self {
+         ChunkBiomePos {
+-            x: pos.x >> 2,
+-            y: pos.y >> 2,
+-            z: pos.z >> 2,
++            x: pos.x,
++            y: pos.y,
++            z: pos.z,
+         }
+     }
+ }
+diff --git a/azalea-world/src/palette/container.rs b/azalea-world/src/palette/container.rs
+index 5f6b91ab..da35f462 100644
+--- a/azalea-world/src/palette/container.rs
++++ b/azalea-world/src/palette/container.rs
+@@ -55,12 +55,13 @@ impl PalletedContainerKind for BlockState {
+ impl PalletedContainerKind for BiomeId {
+     type SectionPos = ChunkSectionBiomePos;
+     fn size_bits() -> usize {
+-        2
++        4
+     }
+     fn bits_per_entry_to_palette_kind(bits_per_entry: u8) -> PaletteKind {
+         match bits_per_entry {
+             0 => PaletteKind::SingleValue,
+-            1..=3 => PaletteKind::Linear,
++            1..=4 => PaletteKind::Linear,
++            5..=8 => PaletteKind::Hashmap,
+             _ => PaletteKind::Global,
+         }
+     }

@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use azalea::{
     BlockPos, SprintDirection, Vec3, WalkDirection,
-    core::entity_id::MinecraftEntityId,
+    core::{delta::LpVec3, entity_id::MinecraftEntityId},
     ecs::query::With,
     entity::metadata::{Creeper, SwellDir},
     prelude::*,
@@ -11,6 +11,7 @@ use azalea::{
 };
 
 static SAW_EXPLOSION: AtomicBool = AtomicBool::new(false);
+static SAW_KNOCKBACK: AtomicBool = AtomicBool::new(false);
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
@@ -25,9 +26,17 @@ pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
             if let ClientboundGamePacket::Explode(explode) = &*packet
                 && explode.radius == 3.0
                 && explode.block_count > 0
-                && explode.player_knockback.is_some()
             {
                 SAW_EXPLOSION.store(true, Ordering::Relaxed);
+            }
+            if let ClientboundGamePacket::AddEntityMotion(motion) = &*packet
+                && motion.impulse != LpVec3::Zero
+                && bot
+                    .entity()
+                    .get_component::<MinecraftEntityId>()
+                    .is_some_and(|id| *id == motion.entity_id)
+            {
+                SAW_KNOCKBACK.store(true, Ordering::Relaxed);
             }
         }
         Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
@@ -65,8 +74,10 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.walk(WalkDirection::Forward);
     bot.wait_ticks(9).await;
     bot.walk(WalkDirection::None);
+    let received_blast =
+        || SAW_EXPLOSION.load(Ordering::Relaxed) && SAW_KNOCKBACK.load(Ordering::Relaxed);
     for _ in 0..50 {
-        if bot.health()? < health && block(turf)? == Some(BlockKind::Air) {
+        if bot.health()? < health && block(turf)? == Some(BlockKind::Air) && received_blast() {
             break;
         }
         bot.wait_ticks(1).await;
@@ -77,7 +88,7 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         "blast did not leave a crater"
     );
     eyre::ensure!(
-        SAW_EXPLOSION.load(Ordering::Relaxed),
+        received_blast(),
         "missing explosion packet or player knockback"
     );
     eyre::ensure!(

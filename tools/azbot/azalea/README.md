@@ -1,0 +1,19 @@
+# Azalea for Minecraft 26.4
+
+Azalea is MIT licensed, copyright (c) 2022 mat. The upstream checkout retains
+Azalea's `LICENSE`. We pin revision `b596da0f7e2d37ace08cbc6e4001adfe6f5b7f27`
+(26.4 snapshot 8).
+
+From the repository root, run `tools/azbot/azalea/fetch.sh`. It puts the patched
+checkout in `data/azalea`. Then run `cargo run --release` from `tools/azbot`.
+For a changed pin or patch set, move the old checkout aside and run the script
+again.
+
+- `0001-use-26.4-offline-login.patch` sets protocol 778 and enables compression
+  after sending the login acknowledgement. The bot uses offline login.
+- `0002-use-26.4-command-and-registry-codecs.patch` updates the command arguments,
+  item components and sound IDs for the release.
+- `0003-use-26.4-play-packet-codecs.patch` updates world entry, digging and item actions,
+  and decodes the explosion sound as a registry holder.
+- `0004-read-per-block-biome-palette.patch` reads biomes at block resolution in
+  each chunk section.

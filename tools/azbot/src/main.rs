@@ -407,18 +407,6 @@ async fn survival(bot: Client, event: Event) -> eyre::Result<()> {
             bot.mine(below).await;
             let took = TICKS.load(Ordering::Relaxed) - started;
             println!("[{}] dug in {took} ticks", bot.username());
-            // This Azalea predates 26.x's change destroy direction action, so
-            // its stop goes out as 2, which is now abort. Id 3, its drop all,
-            // is the real stop.
-            use azalea::protocol::packets::game::s_player_action::{
-                Action, ServerboundPlayerAction,
-            };
-            bot.write_packet(ServerboundPlayerAction {
-                action: Action::DropAllItems,
-                pos: below,
-                direction: azalea::core::direction::Direction::Up,
-                seq: 100,
-            });
         }
         Event::Tick => {
             let t = TICKS.fetch_add(1, Ordering::Relaxed);
@@ -454,7 +442,7 @@ async fn survival(bot: Client, event: Event) -> eyre::Result<()> {
 /// table in the 2x2 inventory grid, and verifies `crafting_table x1` is in the
 /// inventory.
 async fn craft(bot: Client, event: Event) -> eyre::Result<()> {
-    use azalea::inventory::operations::{ClickOperation, PickupClick, QuickMoveClick};
+    use azalea_inventory::operations::{ClickOperation, PickupClick, QuickMoveClick};
 
     match event {
         Event::Spawn => {
@@ -513,12 +501,12 @@ async fn smelt(bot: Client, event: Event) -> eyre::Result<()> {
     use azalea::{
         BlockPos,
         core::direction::Direction,
-        inventory::operations::{ClickOperation, PickupClick, QuickMoveClick},
         protocol::packets::game::{
             s_interact::InteractionHand,
             s_use_item_on::{BlockHit, ServerboundUseItemOn},
         },
     };
+    use azalea_inventory::operations::{ClickOperation, PickupClick, QuickMoveClick};
 
     match event {
         Event::Spawn => {

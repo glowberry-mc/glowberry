@@ -129,12 +129,11 @@ async fn check_columns(bot: &Client) -> eyre::Result<()> {
         })
         .await?;
 
-        // Mine the support by hand. Azalea's old action enum encodes the
-        // current stop-digging action as DropAllItems.
+        // Mine the support by hand.
         bot.set_selected_hotbar_slot((slot - 36) as u8);
         bot.look_at(support.center());
         bot.wait_ticks(3).await;
-        for action in [Action::StartDestroyBlock, Action::DropAllItems] {
+        for action in [Action::StartDestroyBlock, Action::StopDestroyBlock] {
             bot.write_packet(ServerboundPlayerAction {
                 action,
                 pos: support,

@@ -17,13 +17,13 @@ use std::{
 };
 
 use azalea::{
-    inventory::operations::{ClickOperation, QuickMoveClick},
     prelude::*,
     protocol::{
         common::recipe::{RecipeDisplayData, SlotDisplayData},
         packets::game::{ClientboundGamePacket, c_recipe_book_add::Entry},
     },
 };
+use azalea_inventory::operations::{ClickOperation, QuickMoveClick};
 
 /// What the bot has heard about its recipe book.
 #[derive(Default)]

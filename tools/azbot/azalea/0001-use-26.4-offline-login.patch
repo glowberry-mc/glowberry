@@ -1,0 +1,96 @@
+diff --git a/azalea-client/src/plugins/packet/login/mod.rs b/azalea-client/src/plugins/packet/login/mod.rs
+index 919c4956..c9a6a3e4 100644
+--- a/azalea-client/src/plugins/packet/login/mod.rs
++++ b/azalea-client/src/plugins/packet/login/mod.rs
+@@ -86,21 +86,26 @@ impl LoginPacketHandler<'_> {
+         as_system::<(Commands, Query<&mut RawConnection>)>(
+             self.ecs,
+             |(mut commands, mut query)| {
+-                commands.trigger(SendLoginPacketEvent::new(
+-                    self.player,
+-                    ServerboundLoginAcknowledged,
+-                ));
++                let mut conn = query
++                    .get_mut(self.player)
++                    .expect("RawConnection component should be present when receiving packets");
++                if let Err(error) = conn.write(Default::default(), ServerboundLoginAcknowledged) {
++                    warn!("failed to acknowledge login: {error}");
++                    return;
++                }
++                let threshold = conn.pending_opts.compression_threshold.take();
++                if p.options.compression
++                    && let Some(network) = conn.net_conn()
++                {
++                    network.set_compression_threshold(threshold);
++                }
++                conn.state = ConnectionProtocol::Configuration;
+
+                 commands
+                     .entity(self.player)
+                     .remove::<InLoginState>()
+                     .insert(InConfigState)
+                     .insert(GameProfileComponent(p.game_profile.clone()));
+-
+-                let mut conn = query
+-                    .get_mut(self.player)
+-                    .expect("RawConnection component should be present when receiving packets");
+-                conn.state = ConnectionProtocol::Configuration;
+             },
+         );
+     }
+@@ -111,9 +116,8 @@ impl LoginPacketHandler<'_> {
+             let mut conn = query
+                 .get_mut(self.player)
+                 .expect("RawConnection component should be present when receiving packets");
+-            if let Some(net_conn) = &mut conn.net_conn() {
+-                net_conn.set_compression_threshold(Some(p.compression_threshold as u32));
+-            }
++            // Login Finished tells us whether to apply the threshold, after its acknowledgement.
++            conn.pending_opts.compression_threshold = u32::try_from(p.compression_threshold).ok();
+         })
+     }
+     pub fn custom_query(&mut self, p: &ClientboundCustomQuery) {
+diff --git a/azalea-protocol/src/packets/login/c_apply_options.rs b/azalea-protocol/src/packets/login/c_apply_options.rs
+index 1075ce6f..7fd2a0eb 100644
+--- a/azalea-protocol/src/packets/login/c_apply_options.rs
++++ b/azalea-protocol/src/packets/login/c_apply_options.rs
+@@ -14,6 +14,6 @@ pub struct ConnectionOptions {
+ }
+ impl_azbuf_bitset! {
+     ConnectionOptions as FixedBitSet<2>,
+-    encryption = 1,
+-    compression = 2,
++    encryption = 0,
++    compression = 1,
+ }
+diff --git a/azalea-protocol/src/packets/login/c_login_finished.rs b/azalea-protocol/src/packets/login/c_login_finished.rs
+index ae434724..2675fe08 100644
+--- a/azalea-protocol/src/packets/login/c_login_finished.rs
++++ b/azalea-protocol/src/packets/login/c_login_finished.rs
+@@ -3,8 +3,11 @@ use azalea_buf::AzBuf;
+ use azalea_protocol_macros::ClientboundLoginPacket;
+ use uuid::Uuid;
+
++use super::c_apply_options::ConnectionOptions;
++
+ #[derive(AzBuf, ClientboundLoginPacket, Clone, Debug, PartialEq)]
+ pub struct ClientboundLoginFinished {
+     pub game_profile: GameProfile,
+     pub session_id: Uuid,
++    pub options: ConnectionOptions,
+ }
+diff --git a/azalea-protocol/src/packets/mod.rs b/azalea-protocol/src/packets/mod.rs
+index db587f6c..53a0d7c4 100644
+--- a/azalea-protocol/src/packets/mod.rs
++++ b/azalea-protocol/src/packets/mod.rs
+@@ -11,8 +11,8 @@ use azalea_buf::{AzBuf, AzBufVar, BufReadError, BufReadErrorRepr};
+
+ use crate::read::ReadPacketError;
+
+-pub const PROTOCOL_VERSION: i32 = 1073742170;
+-pub const VERSION_NAME: &str = "26.4-snapshot-8";
++pub const PROTOCOL_VERSION: i32 = 778;
++pub const VERSION_NAME: &str = "26.4";
+
+ #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+ pub enum ConnectionProtocol {

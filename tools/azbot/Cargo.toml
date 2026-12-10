@@ -8,8 +8,9 @@ license = "MIT"
 publish = false
 
 [dependencies]
-# Pinned to the commit that matches the Minecraft version SlabMC targets.
-azalea = { git = "https://github.com/azalea-rs/azalea", rev = "d3f0ed613c07c9dcf6046271a6b721553ac39034" }
+# Run azalea/fetch.sh to prepare the pinned checkout with the 26.4 patches.
+azalea = { path = "../../data/azalea/azalea" }
+azalea-inventory = { path = "../../data/azalea/azalea-inventory" }
 tokio = { version = "1", features = ["full"] }
 eyre = "0.6"
 

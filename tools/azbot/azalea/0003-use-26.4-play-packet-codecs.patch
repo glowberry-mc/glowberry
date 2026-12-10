@@ -1,0 +1,133 @@
+diff --git a/azalea-client/src/test_utils/simulation.rs b/azalea-client/src/test_utils/simulation.rs
+index 82af5771..0ebef32d 100644
+--- a/azalea-client/src/test_utils/simulation.rs
++++ b/azalea-client/src/test_utils/simulation.rs
+@@ -350,7 +350,6 @@ pub fn make_basic_login_packet(
+             dimension,
+             game_type: GameMode::Survival,
+             previous_game_type: OptionalGameType(None),
+-            is_debug: false,
+             is_flat: false,
+             last_death_location: None,
+             portal_cooldown: 0,
+@@ -371,7 +370,6 @@ pub fn make_basic_respawn_packet(
+             dimension,
+             game_type: GameMode::Survival,
+             previous_game_type: OptionalGameType(None),
+-            is_debug: false,
+             is_flat: false,
+             last_death_location: None,
+             portal_cooldown: 0,
+diff --git a/azalea-core/src/game_type.rs b/azalea-core/src/game_type.rs
+index fff9e870..f4251587 100644
+--- a/azalea-core/src/game_type.rs
++++ b/azalea-core/src/game_type.rs
+@@ -27,12 +27,9 @@ impl GameMode {
+         }
+     }
+
+-    /// Get the ID of the game mode, but return -1 if the game type is invalid.
+-    pub fn to_optional_id<T: Into<Option<GameMode>>>(game_type: T) -> i8 {
+-        match game_type.into() {
+-            Some(game_type) => game_type.to_id() as i8,
+-            None => -1,
+-        }
++    /// The optional wire ID is zero for no game mode.
++    pub fn to_optional_id<T: Into<Option<GameMode>>>(game_type: T) -> u32 {
++        game_type.into().map_or(0, |mode| u32::from(mode.to_id()) + 1)
+     }
+
+     pub fn from_id(id: u8) -> Option<GameMode> {
+@@ -45,14 +42,11 @@ impl GameMode {
+         })
+     }
+
+-    pub fn from_optional_id(id: i8) -> Option<OptionalGameType> {
+-        Some(
+-            match id {
+-                -1 => None,
+-                id => Some(GameMode::from_id(id as u8)?),
+-            }
+-            .into(),
+-        )
++    pub fn from_optional_id(id: u32) -> Option<OptionalGameType> {
++        if id == 0 {
++            return Some(OptionalGameType(None));
++        }
++        Self::from_id(u8::try_from(id - 1).ok()?).map(|mode| Some(mode).into())
+     }
+
+     /// The translation key for the short display name for the gamemode, like
+@@ -150,11 +144,11 @@ impl From<OptionalGameType> for Option<GameMode> {
+
+ impl AzBuf for OptionalGameType {
+     fn azalea_read(ctx: azalea_buf::Ctx, buf: &mut Cursor<&[u8]>) -> Result<Self, BufReadError> {
+-        let id = i8::azalea_read(ctx, buf)?;
++        let id = u32::azalea_read_var(ctx, buf)?;
+         GameMode::from_optional_id(id)
+             .ok_or(BufReadErrorRepr::UnexpectedEnumVariant { id: id as i32 }.into())
+     }
+     fn azalea_write(&self, ctx: azalea_buf::Ctx, buf: &mut impl Write) -> io::Result<()> {
+-        GameMode::to_optional_id(*self).azalea_write(ctx, buf)
++        GameMode::to_optional_id(*self).azalea_write_var(ctx, buf)
+     }
+ }
+diff --git a/azalea-protocol/src/packets/common/mod.rs b/azalea-protocol/src/packets/common/mod.rs
+index 4430bbe5..e36fda31 100644
+--- a/azalea-protocol/src/packets/common/mod.rs
++++ b/azalea-protocol/src/packets/common/mod.rs
+@@ -21,7 +21,6 @@ pub struct CommonPlayerSpawnInfo {
+     pub dimension: Identifier,
+     pub game_type: GameMode,
+     pub previous_game_type: OptionalGameType,
+-    pub is_debug: bool,
+     pub is_flat: bool,
+     pub last_death_location: Option<GlobalPos>,
+     #[var]
+diff --git a/azalea-protocol/src/packets/game/c_explode.rs b/azalea-protocol/src/packets/game/c_explode.rs
+index 3ff8232e..dbb8e362 100644
+--- a/azalea-protocol/src/packets/game/c_explode.rs
++++ b/azalea-protocol/src/packets/game/c_explode.rs
+@@ -1,7 +1,7 @@
+ use azalea_buf::AzBuf;
+-use azalea_core::position::Vec3;
++use azalea_core::{position::Vec3, sound::CustomSound};
+ use azalea_protocol_macros::ClientboundGamePacket;
+-use azalea_registry::{builtin::SoundEvent, registry_holder::particle::Particle};
++use azalea_registry::{Holder, builtin::SoundEvent, registry_holder::particle::Particle};
+
+ #[derive(AzBuf, ClientboundGamePacket, Clone, Debug, PartialEq)]
+ pub struct ClientboundExplode {
+@@ -9,7 +9,7 @@ pub struct ClientboundExplode {
+     pub radius: f32,
+     pub block_count: i32,
+     pub explosion_particle: Option<Particle>,
+-    pub explosion_sound: Option<SoundEvent>,
++    pub explosion_sound: Option<Holder<SoundEvent, CustomSound>>,
+     pub block_particles: Vec<Weighted<ExplosionParticleInfo>>,
+ }
+
+diff --git a/azalea-protocol/src/packets/game/s_player_action.rs b/azalea-protocol/src/packets/game/s_player_action.rs
+index ba17f525..305c9160 100644
+--- a/azalea-protocol/src/packets/game/s_player_action.rs
++++ b/azalea-protocol/src/packets/game/s_player_action.rs
+@@ -14,10 +14,13 @@ pub struct ServerboundPlayerAction {
+ #[derive(AzBuf, Clone, Copy, Debug, Eq, PartialEq)]
+ pub enum Action {
+     StartDestroyBlock = 0,
+-    AbortDestroyBlock = 1,
+-    StopDestroyBlock = 2,
+-    DropAllItems = 3,
+-    DropItem = 4,
+-    ReleaseUseItem = 5,
+-    SwapItemWithOffhand = 6,
++    ChangeDestroyDirection = 1,
++    AbortDestroyBlock = 2,
++    StopDestroyBlock = 3,
++    DropAllItems = 4,
++    DropItem = 5,
++    ReleaseUseItem = 6,
++    CancelUseItem = 7,
++    SwapItemWithOffhand = 8,
++    Stab = 9,
+ }

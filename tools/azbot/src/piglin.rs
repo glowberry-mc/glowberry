@@ -5,12 +5,12 @@ use azalea::{
     core::direction::Direction,
     ecs::query::With,
     entity::metadata::{Aggressive, Item, ItemItem, Piglin, ZombifiedPiglin},
-    inventory::operations::{ClickOperation, QuickMoveClick},
     prelude::*,
     protocol::packets::game::s_player_action::{Action, ServerboundPlayerAction},
     registry::builtin::ItemKind,
     world::WorldName,
 };
+use azalea_inventory::operations::{ClickOperation, QuickMoveClick};
 
 use super::buckets::{select, wait_for};
 

@@ -162,8 +162,7 @@ dependencies = [
 
 [[package]]
 name = "azalea"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-auth",
  "azalea-block",
@@ -171,7 +170,6 @@ dependencies = [
  "azalea-buf",
  "azalea-chat",
  "azalea-client",
- "azalea-codec",
  "azalea-core",
  "azalea-entity",
  "azalea-inventory",
@@ -192,6 +190,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "radix-heap",
  "rustc-hash 2.1.4",
+ "serde",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -200,8 +199,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-auth"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-buf",
  "azalea-codec",
@@ -221,8 +219,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-block"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-block-macros",
  "azalea-buf",
@@ -231,8 +228,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-block-macros"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -241,8 +237,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-brigadier"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-buf",
  "azalea-chat",
@@ -251,8 +246,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-buf"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-buf-macros",
  "azalea-codec",
@@ -268,8 +262,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-buf-macros"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -278,8 +271,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-chat"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-buf",
  "azalea-codec",
@@ -292,8 +284,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-client"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "async-compat",
  "azalea-auth",
@@ -331,8 +322,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-codec"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-codec-macros",
  "indexmap",
@@ -346,8 +336,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-codec-macros"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -356,8 +345,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-core"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-buf",
  "azalea-codec",
@@ -374,8 +362,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-crypto"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "aes",
  "azalea-buf",
@@ -392,8 +379,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-entity"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-block",
  "azalea-buf",
@@ -414,8 +400,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-inventory"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-auth",
  "azalea-buf",
@@ -434,8 +419,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-inventory-macros"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -444,8 +428,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-language"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "compact_str",
  "serde_json",
@@ -453,14 +436,12 @@ dependencies = [
 
 [[package]]
 name = "azalea-physics"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-block",
  "azalea-core",
  "azalea-entity",
  "azalea-inventory",
- "azalea-physics-collision",
  "azalea-registry",
  "azalea-world",
  "bevy_app",
@@ -470,19 +451,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "azalea-physics-collision"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
-dependencies = [
- "azalea-block",
- "azalea-core",
- "azalea-registry",
-]
-
-[[package]]
 name = "azalea-protocol"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-auth",
  "azalea-block",
@@ -516,8 +486,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-protocol-macros"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -526,8 +495,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-registry"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-auth",
  "azalea-block",
@@ -548,8 +516,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-registry-builtin"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-buf",
  "azalea-codec",
@@ -559,8 +526,7 @@ dependencies = [
 
 [[package]]
 name = "azalea-registry-macros"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -568,13 +534,11 @@ dependencies = [
 
 [[package]]
 name = "azalea-world"
-version = "0.16.0+mc26.3"
-source = "git+https://github.com/azalea-rs/azalea?rev=d3f0ed613c07c9dcf6046271a6b721553ac39034#d3f0ed613c07c9dcf6046271a6b721553ac39034"
+version = "0.16.0+mc26.4-snapshot-8"
 dependencies = [
  "azalea-block",
  "azalea-buf",
  "azalea-core",
- "azalea-physics-collision",
  "azalea-registry",
  "bevy_ecs",
  "derive_more",
@@ -589,6 +553,7 @@ name = "azbot"
 version = "0.1.0"
 dependencies = [
  "azalea",
+ "azalea-inventory",
  "eyre",
  "tokio",
 ]

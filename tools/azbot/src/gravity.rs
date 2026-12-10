@@ -54,7 +54,7 @@ async fn check_gravity(bot: &Client) -> eyre::Result<()> {
     bot.look_at(support.center());
     for (seq, action) in [
         (300, Action::StartDestroyBlock),
-        (301, Action::DropAllItems),
+        (301, Action::StopDestroyBlock),
     ] {
         bot.write_packet(ServerboundPlayerAction {
             action,
