@@ -21,8 +21,8 @@ use crate::{
 
 pub use ground::{ENDER_GROUND, FARM_GROUND, VILLAGE_GROUND, surface_changed};
 
-#[derive(Clone, Copy, PartialEq)]
-enum Intent {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Intent {
     Stroll,
     Visit,
     Panic,
@@ -40,14 +40,11 @@ pub(super) struct Path {
     target: BlockPos,
     checkpoint: [f32; 3],
     revision: u64,
-    recomputed_at: u32,
     cursor: u16,
     node_ticks: u16,
     node_timeout: u16,
     progress_ticks: u8,
     goal: Intent,
-    recomputed: bool,
-    recompute: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -212,14 +209,11 @@ impl SearchScratch {
             target: target.unwrap_or(self.nodes[end].pos),
             checkpoint: relative_position(start, mob.pos),
             revision: terrain.path_revision(),
-            recomputed_at: 0,
             cursor: 0,
             node_ticks: 0,
             node_timeout: 0,
             progress_ticks: 0,
             goal,
-            recomputed: false,
-            recompute: false,
         }))
     }
 
@@ -337,6 +331,63 @@ impl Mob {
         matches!(self.tempt_ticks, 0 | u8::MAX)
     }
 
+    fn stop_navigation(&mut self) {
+        self.path = None;
+        self.nav_pending_goal = None;
+    }
+
+    fn queue_replan(&mut self, target: BlockPos, goal: Intent) {
+        self.nav_pending_target = target.packed();
+        self.nav_pending_goal = Some(goal);
+    }
+
+    fn pending_replan(&self) -> Option<(BlockPos, Intent)> {
+        self.nav_pending_goal
+            .map(|goal| (BlockPos::from_packed(self.nav_pending_target), goal))
+    }
+
+    /// Observes collision-changing terrain edits on the active path and runs
+    /// any pending edit-triggered replan once vanilla's 20-tick level-time
+    /// cooldown has elapsed.
+    ///
+    fn advance_path(
+        &mut self,
+        terrain: &dyn Terrain,
+        finder: &mut SearchScratch,
+        rng: &mut Rng,
+    ) -> bool {
+        if let Some(path) = &mut self.path {
+            if self.nav_pending_goal.is_some() {
+                path.revision = terrain.path_revision();
+            } else if path.observe_changes(terrain, self.pos) {
+                let (target, goal) = (path.target, path.goal);
+                self.queue_replan(target, goal);
+            }
+        }
+        if let Some((destination, pending_goal)) = self.pending_replan()
+            && terrain.game_time().saturating_sub(self.nav_replan_at) > 20
+            && self.ty.navigation.can_plan(terrain, self)
+        {
+            self.nav_replan_at = terrain.game_time();
+            self.nav_pending_goal = None;
+            self.path = finder.find(terrain, self, pending_goal, Some(destination), rng);
+            return true;
+        }
+        false
+    }
+
+    fn follow_path(&mut self, terrain: &dyn Terrain, speed: f64) -> Option<Step> {
+        // Temporarily take ownership so the evaluator can read the mob while
+        // the path advances, and free the route immediately when it ends.
+        self.path.take().and_then(|mut path| {
+            let step = path.follow(terrain, self, speed);
+            if step.is_some() {
+                self.path = Some(path);
+            }
+            step
+        })
+    }
+
     pub fn navigate(
         &mut self,
         terrain: &dyn Terrain,
@@ -345,7 +396,7 @@ impl Mob {
         rng: &mut Rng,
     ) -> Option<Step> {
         if self.no_ai || self.health <= 0.0 {
-            self.path = None;
+            self.stop_navigation();
             return None;
         }
         self.nav_delay = self.nav_delay.saturating_sub(1);
@@ -364,8 +415,7 @@ impl Mob {
             let (goal, speed) = match pursuit {
                 Pursuit::Tempt => {
                     if distance_squared(self.pos, feet) < 2.5 * 2.5 {
-                        self.path = None;
-                        self.nav_delay = 0;
+                        self.reset_navigation();
                         return None;
                     }
                     (Intent::Tempt, self.ty.tempt_speed)
@@ -412,14 +462,13 @@ impl Mob {
                 Pursuit::Walk { speed } => (Intent::Walk, speed),
                 Pursuit::Visit { speed, close } => {
                     if distance_squared(self.pos, feet) < f64::from(close * close) {
-                        self.path = None;
-                        self.nav_delay = 0;
+                        self.reset_navigation();
                         return None;
                     }
                     (Intent::Visit, f64::from(speed))
                 }
                 Pursuit::Hold => {
-                    self.path = None;
+                    self.stop_navigation();
                     return None;
                 }
                 Pursuit::Hop { yaw, speed } => {
@@ -456,6 +505,9 @@ impl Mob {
                 {
                     self.path = None;
                 }
+                if self.nav_pending_goal == Some(Intent::Melee) {
+                    self.nav_pending_goal = None;
+                }
                 return None;
             }
             (
@@ -469,25 +521,10 @@ impl Mob {
             self.path = None;
             self.nav_delay = 0;
         }
-        if let Some(path) = &mut self.path {
-            path.observe_changes(terrain, self.pos);
+        if self.nav_pending_goal.is_some_and(|pending| pending != goal) {
+            self.nav_pending_goal = None;
         }
-        let mut recomputed = false;
-        if let Some(path) = &self.path
-            && path.recompute
-            && (!path.recomputed || self.ticks.wrapping_sub(path.recomputed_at) > 20)
-            && self.ty.navigation.can_plan(terrain, self)
-        {
-            let destination = target.unwrap_or(path.target);
-            self.path = finder
-                .find(terrain, self, goal, Some(destination), rng)
-                .map(|mut route| {
-                    route.recomputed = true;
-                    route.recomputed_at = self.ticks;
-                    route
-                });
-            recomputed = true;
-        }
+        let recomputed = self.advance_path(terrain, finder, rng);
         let update = self.goal_update();
         let should_search = if recomputed || !update || self.nav_delay != 0 {
             false
@@ -521,37 +558,17 @@ impl Mob {
                 Intent::Visit => 20,
                 Intent::Stroll => 0,
             };
-            let last_recompute = self
-                .path
-                .as_ref()
-                .filter(|path| path.recomputed)
-                .map(|path| path.recomputed_at);
-            let route = finder
-                .find(terrain, self, goal, target, rng)
-                .map(|mut route| {
-                    if let Some(at) = last_recompute {
-                        route.recomputed = true;
-                        route.recomputed_at = at;
-                    }
-                    route
-                });
+            let route = finder.find(terrain, self, goal, target, rng);
             if matches!(goal, Intent::Melee | Intent::Ranged) && route.is_none() {
                 self.nav_delay += 15;
             }
             if route.is_some() {
                 self.path = route;
+                self.nav_pending_goal = None;
             }
         }
 
-        // Temporarily take ownership so the evaluator can read the mob while
-        // the path advances, and free the route immediately when it ends.
-        let step = self.path.take().and_then(|mut path| {
-            let step = path.follow(terrain, self, speed);
-            if step.is_some() {
-                self.path = Some(path);
-            }
-            step
-        });
+        let step = self.follow_path(terrain, speed);
         match target {
             Some(target)
                 if step.is_none() && goal == Intent::Melee && self.ty.hooks.climbs_walls =>
@@ -595,32 +612,24 @@ impl Mob {
 }
 
 impl Path {
-    /// Marks this path for recomputation if a collision-changing edit or chunk
-    /// boundary event touched its remaining area, matching vanilla's midpoint
-    /// radius check.
-    fn observe_changes(&mut self, terrain: &dyn Terrain, mob_pos: [f64; 3]) {
+    /// Returns whether a collision-changing edit or chunk boundary event
+    /// touched this path's remaining area, matching vanilla's midpoint radius
+    /// check.
+    fn observe_changes(&mut self, terrain: &dyn Terrain, mob_pos: [f64; 3]) -> bool {
         let revision = terrain.path_revision();
         if self.revision == revision {
-            return;
+            return false;
         }
-        if !self.recompute {
-            match terrain.path_changes_since(self.revision) {
-                TerrainChanges::None => {}
-                TerrainChanges::Exact(head, tail) => {
-                    if head
-                        .iter()
-                        .chain(tail.iter())
-                        .any(|&change| self.affected_by(mob_pos, change))
-                    {
-                        self.recompute = true;
-                    }
-                }
-                TerrainChanges::Overflow => {
-                    self.recompute = true;
-                }
-            }
-        }
+        let affected = match terrain.path_changes_since(self.revision) {
+            TerrainChanges::None => false,
+            TerrainChanges::Exact(head, tail) => head
+                .iter()
+                .chain(tail.iter())
+                .any(|&change| self.affected_by(mob_pos, change)),
+            TerrainChanges::Overflow => true,
+        };
         self.revision = revision;
+        affected
     }
 
     fn affected_by(&self, mob_pos: [f64; 3], change: TerrainChange) -> bool {

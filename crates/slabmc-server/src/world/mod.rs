@@ -1035,6 +1035,7 @@ impl World {
     }
 
     pub fn path_revision(&self) -> u64 {
+        self.path_changes.watch();
         self.path_changes.revision()
     }
 
@@ -1043,11 +1044,22 @@ impl World {
     }
 
     pub fn surface_revision(&self) -> u64 {
+        self.surface_changes.watch();
         self.surface_changes.revision()
     }
 
     pub fn surface_changes_since(&self, since: u64) -> crate::entity::physics::TerrainChanges<'_> {
         self.surface_changes.since(since)
+    }
+
+    #[cfg(test)]
+    pub fn path_log_allocated(&self) -> bool {
+        self.path_changes.is_allocated()
+    }
+
+    #[cfg(test)]
+    pub fn surface_log_allocated(&self) -> bool {
+        self.surface_changes.is_allocated()
     }
 
     pub fn sees_sky(&self, pos: BlockPos) -> bool {
@@ -1209,11 +1221,13 @@ impl World {
             }
             self.block_revision = self.block_revision.wrapping_add(1);
             // Vanilla only notifies navigating mobs when the collision shape changes.
-            if old.data().collision != state.data().collision {
+            if self.path_changes.is_watching() && old.data().collision != state.data().collision {
                 self.path_changes
                     .push(crate::entity::physics::TerrainChange::Block(pos));
             }
-            if crate::entity::mob::navigation::surface_changed(old, state) {
+            if self.surface_changes.is_watching()
+                && crate::entity::mob::navigation::surface_changed(old, state)
+            {
                 self.surface_changes
                     .push(crate::entity::physics::TerrainChange::Block(pos));
             }

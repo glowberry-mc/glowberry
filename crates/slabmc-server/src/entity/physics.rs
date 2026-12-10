@@ -2,6 +2,8 @@
 //! entity movement does for anything without step-up: each axis in turn,
 //! Y first, then the larger horizontal one.
 
+use std::cell::Cell;
+
 use slabmc_data::{Aabb, BlockState};
 use slabmc_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
@@ -24,19 +26,37 @@ pub enum TerrainChanges<'a> {
 
 const CHANGE_LOG_CAPACITY: usize = 128;
 
-/// Bounded ring of recent terrain changes, allocated on first edit.
+/// Bounded ring of recent terrain changes, dormant until a navigation consumer
+/// watches the dimension and allocated only on the first change after that.
 #[derive(Default)]
 pub struct ChangeLog {
     revision: u64,
+    watching: Cell<bool>,
     entries: Option<Box<[TerrainChange; CHANGE_LOG_CAPACITY]>>,
 }
 
 impl ChangeLog {
+    pub fn watch(&self) {
+        self.watching.set(true);
+    }
+
+    pub fn is_watching(&self) -> bool {
+        self.watching.get()
+    }
+
+    #[cfg(test)]
+    pub fn is_allocated(&self) -> bool {
+        self.entries.is_some()
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
     pub fn push(&mut self, change: TerrainChange) {
+        if !self.watching.get() {
+            return;
+        }
         let entries = self.entries.get_or_insert_with(|| {
             Box::new([TerrainChange::Block(BlockPos::new(0, 0, 0)); CHANGE_LOG_CAPACITY])
         });
@@ -76,6 +96,12 @@ pub trait Terrain {
         true
     }
 
+    /// Level game time in ticks. Used for vanilla's 20-tick path
+    /// recomputation cooldown.
+    fn game_time(&self) -> i64 {
+        0
+    }
+
     /// Revision of collision-shape edits and chunk loads or unloads.
     fn path_revision(&self) -> u64 {
         0
@@ -106,6 +132,10 @@ impl Terrain for crate::world::World {
 
     fn is_loaded(&self, pos: ChunkPos) -> bool {
         self.has_entity_chunk(pos)
+    }
+
+    fn game_time(&self) -> i64 {
+        crate::world::World::game_time(self)
     }
 
     fn path_revision(&self) -> u64 {

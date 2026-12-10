@@ -469,6 +469,9 @@ pub struct Mob {
     pub ticks: u32,
     pub player_damage_ticks: u8,
     path: Option<Box<navigation::Path>>,
+    nav_replan_at: i64,
+    nav_pending_target: i64,
+    nav_pending_goal: Option<navigation::Intent>,
     nav_delay: u8,
     tempt_ticks: u8,
     panic_ticks: u8,
@@ -714,6 +717,9 @@ impl Mob {
             ticks: 0,
             player_damage_ticks: 0,
             path: None,
+            nav_replan_at: 0,
+            nav_pending_target: 0,
+            nav_pending_goal: None,
             nav_delay: 0,
             tempt_ticks: 0,
             panic_ticks: 0,
@@ -843,6 +849,7 @@ impl Mob {
 
     pub fn reset_navigation(&mut self) {
         self.path = None;
+        self.nav_pending_goal = None;
         self.nav_delay = 0;
     }
 
@@ -941,8 +948,7 @@ impl Mob {
 
     pub fn flee(&mut self) {
         if !self.panicking() {
-            self.path = None;
-            self.nav_delay = 0;
+            self.reset_navigation();
         }
         self.panic_ticks = 100;
     }

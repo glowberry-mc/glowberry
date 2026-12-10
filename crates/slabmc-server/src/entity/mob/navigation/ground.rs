@@ -133,11 +133,11 @@ impl Cache {
     pub fn prepare(&mut self, terrain: &dyn Terrain) {
         let revision = terrain.surface_revision();
         if self.cells.is_empty() {
-            // Initialise the surface table before recording the revision so
-            // every subsequent surface edit is tracked for this cache.
+            // Initialise the surface table so every subsequent surface edit
+            // in this dimension is classified and tracked for this cache.
             let _ = surfaces();
             self.cells = vec![Cell::EMPTY; CACHE_SIZE].into_boxed_slice();
-            self.revision = terrain.surface_revision();
+            self.revision = revision;
             return;
         }
         if self.revision == revision {

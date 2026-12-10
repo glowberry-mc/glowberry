@@ -291,19 +291,21 @@ CARGO_BUILD_JOBS=2 cargo test --release -p slabmc-server farm_mob_benchmark \
   -- --ignored --nocapture --test-threads=1
 ```
 
-Ground navigation kept `Mob` at 232 B when it was introduced. A live path
-requests 64 B for its state and another 8 B per waypoint, before allocator
-overhead. The waypoint store is sized to the route and freed when the path
-ends. Paths are transient and are left out of save snapshots.
+Ground navigation kept `Mob` at 232 B when it was introduced; holding the
+level-time replan clock and queued destination on the mob adds 16 B inline and
+shrinks each live `Path` header from 64 B to 56 B (plus 8 B per waypoint,
+before allocator overhead). The waypoint store is sized to the route and freed
+when the path ends. Paths are transient and are left out of save snapshots.
 
 The game thread reuses one set of search buffers for all mobs. The terrain
 cache takes 32 KiB on first use and invalidates incrementally from a bounded
-128-entry ring of surface-class edits (2 KiB per open dimension once used,
-paired with a 2 KiB ring of collision-shape edits for active path
-recomputation). The frontier, visited nodes and route buffer
-keep their capacity between searches. A pig with a base follow range of 16
-expands at most 255 nodes per search. Spawn modifiers that increase follow
-range also increase that limit.
+128-entry ring of surface-class edits (2 KiB per open dimension, paired with a
+2 KiB ring of collision-shape edits for active path recomputation). Each
+dimension's rings stay dormant and unallocated through chunk loads and block
+edits until a navigation consumer watches that dimension and a change arrives.
+The frontier, visited nodes and route buffer keep their capacity between
+searches. A pig with a base follow range of 16 expands at most 255 nodes per
+search. Spawn modifiers that increase follow range also increase that limit.
 
 Three interleaved release runs of the same benchmark before and after ground
 navigation gave these medians:

@@ -312,5 +312,9 @@ collision shape and surface class, distant solid edits, and fire, water, lava
 and cactus placed on the route. Vanilla only notifies navigating mobs when a
 block's collision shape changes and the block sits within the remaining node
 count of the midpoint between the mob and the path's end, subject to a 20-tick
-recomputation cooldown. Set `SLABMC_PATH_TRACE` to the resulting `mobs.txt`
-when running `path_recompute_matches_vanilla_probe`.
+level-time recomputation cooldown. Because vanilla notifies synchronously
+block and queues a delayed replan 20 ticks later for the second; SlabMC
+coalesces same-tick edits into a single observation on the mob's tick, so
+multi-block batches replan once against the settled state. Set
+`SLABMC_PATH_TRACE` to the resulting `mobs.txt` when running
+`path_recompute_matches_vanilla_probe`.
