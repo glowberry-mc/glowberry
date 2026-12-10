@@ -274,6 +274,7 @@ struct Player {
     previous_game_mode: Option<GameMode>,
     vitals: Vitals,
     effects: crate::effects::Effects,
+    frozen_ticks: u8,
     air: i16,
     experience: Experience,
     enchantment_seed: i32,
@@ -709,6 +710,11 @@ impl Game {
             .as_ref()
             .and_then(|data| data.data.short("Air"))
             .unwrap_or(300);
+        let frozen_ticks = data
+            .as_ref()
+            .and_then(|data| data.data.int("TicksFrozen"))
+            .unwrap_or(0)
+            .clamp(0, i32::from(crate::effects::FULLY_FROZEN)) as u8;
         let enchantment_seed = data
             .as_ref()
             .and_then(|data| data.data.int("XpSeed"))
@@ -755,6 +761,7 @@ impl Game {
             previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
             vitals,
             effects,
+            frozen_ticks,
             air,
             experience: restored
                 .as_ref()
@@ -1333,6 +1340,12 @@ impl Game {
         data.data.insert("Fire", player.projectile_fire);
         data.data.insert("XpSeed", player.enchantment_seed);
         data.data.insert("Air", player.air);
+        if player.frozen_ticks > 0 {
+            data.data
+                .insert("TicksFrozen", i32::from(player.frozen_ticks));
+        } else {
+            data.data.remove("TicksFrozen");
+        }
         player.effects.save(&mut data.data);
         self.world.save_player(player.uuid.as_u128(), data.clone());
     }

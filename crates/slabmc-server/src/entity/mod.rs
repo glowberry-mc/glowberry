@@ -81,7 +81,8 @@ pub const TNT: usize = 4;
 pub const FIREBALLS: usize = 5;
 pub const LARGE_FIREBALLS: usize = 6;
 pub const EYES: usize = 7;
-const FIRST_MOB: usize = 8;
+pub const ICE_BALLS: usize = 8;
+const FIRST_MOB: usize = 9;
 
 struct Pool<T> {
     entries: Vec<Option<T>>,
@@ -131,6 +132,7 @@ pub struct Entities {
     tnt: Pool<PrimedTnt>,
     fireballs: Pool<Fireball>,
     large_fireballs: Pool<Fireball>,
+    ice_balls: Pool<Fireball>,
     eyes: Pool<Eye>,
     mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
@@ -218,20 +220,20 @@ impl Entities {
     }
 
     pub fn fireball(&self, slot: Slot) -> &Fireball {
-        if slot.pool() == LARGE_FIREBALLS {
-            self.large_fireballs.get(slot)
-        } else {
-            debug_assert_eq!(slot.pool(), FIREBALLS);
-            self.fireballs.get(slot)
+        match slot.pool() {
+            LARGE_FIREBALLS => self.large_fireballs.get(slot),
+            FIREBALLS => self.fireballs.get(slot),
+            ICE_BALLS => self.ice_balls.get(slot),
+            _ => unreachable!("ball projectile slot"),
         }
     }
 
     pub fn fireball_mut(&mut self, slot: Slot) -> &mut Fireball {
-        if slot.pool() == LARGE_FIREBALLS {
-            self.large_fireballs.get_mut(slot)
-        } else {
-            debug_assert_eq!(slot.pool(), FIREBALLS);
-            self.fireballs.get_mut(slot)
+        match slot.pool() {
+            LARGE_FIREBALLS => self.large_fireballs.get_mut(slot),
+            FIREBALLS => self.fireballs.get_mut(slot),
+            ICE_BALLS => self.ice_balls.get_mut(slot),
+            _ => unreachable!("ball projectile slot"),
         }
     }
 
@@ -328,7 +330,9 @@ impl Entities {
 
     pub fn add_fireball(&mut self, entity: Fireball) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = if entity.explosion_power.is_some() {
+        let slot = if entity.ice_ball {
+            self.ice_balls.add(ICE_BALLS, entity)
+        } else if entity.explosion_power.is_some() {
             self.large_fireballs.add(LARGE_FIREBALLS, entity)
         } else {
             self.fireballs.add(FIREBALLS, entity)
@@ -373,7 +377,7 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (!entity.removed).then(|| StoredEntity::Tnt(entity.clone()))
             }
-            FIREBALLS | LARGE_FIREBALLS => {
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => {
                 let entity = self.fireball(slot);
                 (!entity.removed).then(|| StoredEntity::Fireball(entity.clone()))
             }
@@ -415,7 +419,7 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (!entity.removed).then(|| entity.bounds())
             }
-            FIREBALLS | LARGE_FIREBALLS => {
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => {
                 let entity = self.fireball(slot);
                 (!entity.removed).then(|| entity.hitbox())
             }
@@ -464,7 +468,7 @@ impl Entities {
                 let entity = self.tnt(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
-            FIREBALLS | LARGE_FIREBALLS => {
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => {
                 let entity = self.fireball(slot);
                 (entity.id, entity.uuid, entity.pos)
             }
@@ -486,7 +490,7 @@ impl Entities {
             ARROWS => entities.arrow(slot).removed,
             FALLING_BLOCKS => entities.falling_block(slot).removed,
             TNT => entities.tnt(slot).removed,
-            FIREBALLS | LARGE_FIREBALLS => entities.fireball(slot).removed,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => entities.fireball(slot).removed,
             EYES => entities.eye(slot).expired(),
             _ => entities.mob(slot).death_ticks >= 20,
         })
@@ -514,6 +518,7 @@ impl Entities {
                 TNT => self.tnt.remove(slot),
                 FIREBALLS => self.fireballs.remove(slot),
                 LARGE_FIREBALLS => self.large_fireballs.remove(slot),
+                ICE_BALLS => self.ice_balls.remove(slot),
                 EYES => self.eyes.remove(slot),
                 pool => self.mobs[pool - FIRST_MOB].remove(slot),
             }

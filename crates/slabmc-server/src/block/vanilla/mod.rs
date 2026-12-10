@@ -14,6 +14,7 @@ mod end_portal;
 mod fire;
 pub use fire::burning_at;
 pub(crate) mod gravity;
+pub(crate) mod ice;
 mod plants;
 pub mod portal;
 mod rails;
@@ -156,6 +157,8 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         "water" => &COLUMN_WATER,
         "ladder" => &LADDER,
         "snow" => &SNOW_LAYER,
+        "brittle_ice" => &ice::BRITTLE_ICE,
+        "ice_crystal" => &ice::ICE_CRYSTAL,
         "anvil" | "chipped_anvil" | "damaged_anvil" => &ANVIL,
         "sand" | "red_sand" | "gravel" | "suspicious_sand" | "suspicious_gravel" => {
             &gravity::GRAVITY

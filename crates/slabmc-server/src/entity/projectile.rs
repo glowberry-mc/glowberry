@@ -28,7 +28,12 @@ pub const LARGE_FIREBALL: ProjectileType = ProjectileType {
     pool: super::LARGE_FIREBALLS,
 };
 
-pub const TYPES: &[ProjectileType] = &[ARROW, SMALL_FIREBALL, LARGE_FIREBALL];
+pub const ICE_BALL: ProjectileType = ProjectileType {
+    name: fireball::ICE_NAME,
+    pool: super::ICE_BALLS,
+};
+
+pub const TYPES: &[ProjectileType] = &[ARROW, SMALL_FIREBALL, LARGE_FIREBALL, ICE_BALL];
 
 pub struct Flight {
     pub gravity: f64,

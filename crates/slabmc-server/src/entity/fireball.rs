@@ -1,14 +1,21 @@
-//! Flight state shared by blaze and ghast fireballs.
+//! Flight state for blaze and ghast fireballs and thrown ice balls.
 
 use std::sync::Arc;
 
-use slabmc_data::Aabb;
+use slabmc_data::{Aabb, ItemId};
 use slabmc_nbt::Compound;
+use slabmc_protocol::item::ItemStack;
 
-use super::projectile::angles;
+use super::projectile::{Flight, angles, length_squared};
 
 pub const SMALL_NAME: &str = "minecraft:small_fireball";
 pub const LARGE_NAME: &str = "minecraft:fireball";
+pub const ICE_NAME: &str = "minecraft:ice_ball";
+const ICE_FLIGHT: Flight = Flight {
+    gravity: 0.03,
+    air_drag: 0.99_f32 as f64,
+    water_drag: 0.8_f32 as f64,
+};
 
 /// Added along the direction of travel each tick before drag.
 pub const DEFAULT_POWER: f64 = 0.1;
@@ -32,6 +39,8 @@ pub struct Fireball {
     pub left_owner: bool,
     pub has_been_shot: bool,
     pub removed: bool,
+    pub ice_ball: bool,
+    pub flight_ticks: u8,
     pub explosion_power: Option<i8>,
     pub extra: Option<Arc<Compound>>,
 }
@@ -51,6 +60,8 @@ impl Fireball {
             left_owner: false,
             has_been_shot: false,
             removed: false,
+            ice_ball: false,
+            flight_ticks: 0,
             explosion_power: None,
             extra: None,
         };
@@ -70,17 +81,34 @@ impl Fireball {
     }
 
     pub fn name(&self) -> &'static str {
-        if self.explosion_power.is_some() {
+        if self.ice_ball {
+            ICE_NAME
+        } else if self.explosion_power.is_some() {
             LARGE_NAME
         } else {
             SMALL_NAME
         }
     }
 
+    pub fn ice_stack(&self) -> ItemStack {
+        self.extra
+            .as_ref()
+            .and_then(|nbt| nbt.compound("Item"))
+            .and_then(|stack| ItemStack::from_nbt(stack).ok())
+            .filter(|stack| !stack.is_empty())
+            .unwrap_or_else(|| ItemStack::new(ItemId::from_name(ICE_NAME).unwrap(), 1, None))
+    }
+
+    pub fn ice_damage(&self) -> f32 {
+        (length_squared(self.velocity).sqrt() as f32 * 1.3).ceil()
+    }
+
     pub fn hitbox(&self) -> Aabb {
         let [x, y, z] = self.pos;
         let size = if self.explosion_power.is_some() {
             1.0
+        } else if self.ice_ball {
+            0.25
         } else {
             SIZE
         };
@@ -91,8 +119,20 @@ impl Fireball {
         }
     }
 
-    /// This tick's velocity: a push along the line of flight, then drag.
+    /// This tick's velocity, including acceleration and drag.
     pub fn accelerate(&mut self, wet: bool) {
+        if self.ice_ball {
+            self.flight_ticks = self.flight_ticks.saturating_add(1);
+            if !self
+                .extra
+                .as_ref()
+                .is_some_and(|nbt| nbt.bool("NoGravity") == Some(true))
+            {
+                self.velocity[1] -= ICE_FLIGHT.gravity;
+            }
+            ICE_FLIGHT.apply_drag(&mut self.velocity, wet);
+            return;
+        }
         let speed = self.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
         let inertia = if wet { WATER_INERTIA } else { AIR_INERTIA };
         for axis in &mut self.velocity {

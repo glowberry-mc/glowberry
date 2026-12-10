@@ -1162,6 +1162,41 @@ impl World {
         self.local_brightness(pos, 0)
     }
 
+    pub fn block_light(&self, pos: BlockPos) -> u8 {
+        self.chunks
+            .get(&ChunkPos::of_block(pos))
+            .map_or(0, |chunk| {
+                chunk.light().level(
+                    Channel::Block,
+                    (pos.x & 15) as usize,
+                    pos.y,
+                    (pos.z & 15) as usize,
+                )
+            })
+    }
+
+    /// Regional difficulty's equipment and loot-pickup factor.
+    pub(crate) fn spawn_equipment_factor(&self, pos: ChunkPos) -> f32 {
+        let difficulty = self.difficulty();
+        let days = self.day_time();
+        let age_bonus = ((days as f32 - 72_000.0) / 1_440_000.0).clamp(0.0, 1.0) * 0.25;
+        let phase = days.div_euclid(24_000).rem_euclid(8) as usize;
+        let moon = [1.0_f32, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75][phase];
+        let inhabited = self.loaded(pos).map_or(0, |chunk| chunk.inhabited_time);
+        let local = (inhabited as f32 / 3_600_000.0).clamp(0.0, 1.0);
+        let local = match difficulty {
+            slabmc_anvil::Difficulty::Hard => local,
+            _ => 0.75 * local,
+        } + (moon * 0.25).min(age_bonus);
+        let local = if difficulty == slabmc_anvil::Difficulty::Easy {
+            local * 0.5
+        } else {
+            local
+        };
+        let regional = f32::from(difficulty as u8) * (0.75 + age_bonus + local);
+        ((regional - 2.0) * 0.5).clamp(0.0, 1.0)
+    }
+
     pub fn local_brightness(&self, pos: BlockPos, sky_darken: u8) -> u8 {
         self.chunks.get(&ChunkPos::of_block(pos)).map_or(
             15_u8.saturating_sub(sky_darken),

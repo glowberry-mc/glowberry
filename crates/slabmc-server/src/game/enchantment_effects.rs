@@ -1,4 +1,4 @@
-use slabmc_data::{BlockId, StaticRegistry, block};
+use slabmc_data::{StaticRegistry, block};
 use slabmc_protocol::{
     item::ItemStack,
     packets::{
@@ -115,10 +115,6 @@ impl Game {
         }
         let centre = block_at(position);
         let width = radius.ceil() as i32;
-        let frost = BlockId::from_name("minecraft:frosted_ice").expect("frosted ice");
-        let water = BlockId::from_name("minecraft:water")
-            .expect("water")
-            .default_state();
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         for z in centre.z - width..=centre.z + width {
             for x in centre.x - width..=centre.x + width {
@@ -128,9 +124,10 @@ impl Game {
                     continue;
                 }
                 let pos = BlockPos::new(x, centre.y - 1, z);
-                if level.block(pos) == water
+                if level.block(pos).block() == block::WATER.block()
+                    && level.is_water_source(pos)
                     && level.block(BlockPos::new(x, centre.y, z)).data().is_air()
-                    && level.set_block(pos, frost.default_state(), flags::DEFAULT)
+                    && level.set_block(pos, block::FROSTED_ICE, flags::DEFAULT)
                 {
                     level.schedule_tick(pos, self.rng.between(60, 120) as u32);
                 }
@@ -191,5 +188,76 @@ impl Game {
         }
         let effects = level.effects;
         self.apply_effects(effects);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slabmc_data::{
+        ItemId, SyncedRegistry,
+        property::{LEVEL, WATERLOGGED},
+    };
+    use slabmc_protocol::item::Enchantment;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{
+        game::entity_chunks::tests::{TestWorld, load, open_game},
+        world::chunk::ChunkPos,
+    };
+
+    #[test]
+    fn frost_walker_freezes_only_exposed_water_source_blocks() {
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("slabmc-frost-walker-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        let source = BlockPos::new(6, 80, 5);
+        let flowing = BlockPos::new(6, 80, 7);
+        let grate = BlockPos::new(7, 80, 6);
+        let covered = BlockPos::new(5, 80, 6);
+        let occupied = BlockPos::new(5, 80, 5);
+        let flow = block::WATER.with(LEVEL, 1).unwrap();
+        let wet_grate = block::COPPER_GRATE.with(WATERLOGGED, true).unwrap();
+        for (pos, state) in [
+            (source, block::WATER),
+            (flowing, flow),
+            (grate, wet_grate),
+            (covered, block::WATER),
+            (BlockPos::new(5, 81, 6), block::STONE),
+            (occupied, block::WATER),
+        ] {
+            game.world.set_block(pos, state);
+        }
+        game.summon(
+            "minecraft:pig",
+            [5.5, 80.0, 5.5],
+            slabmc_nbt::Compound::new(),
+        )
+        .unwrap();
+        let frost_walker = SyncedRegistry::get("minecraft:enchantment")
+            .unwrap()
+            .id_of("minecraft:frost_walker")
+            .unwrap();
+        let boots = ItemStack::new(ItemId::from_name("minecraft:iron_boots").unwrap(), 1, None);
+        let boots = enchantments::with_list(
+            &boots,
+            false,
+            &[Enchantment {
+                id: frost_walker as i32,
+                level: 1,
+            }],
+        );
+        game.frost_walk([6.5, 81.0, 6.5], &boots);
+        for (pos, expected) in [
+            (source, block::FROSTED_ICE),
+            (flowing, flow),
+            (grate, wet_grate),
+            (covered, block::WATER),
+            (occupied, block::FROSTED_ICE),
+        ] {
+            assert_eq!(game.world.block(pos), expected);
+        }
+        game.world.shutdown();
     }
 }

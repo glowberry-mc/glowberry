@@ -49,7 +49,6 @@ const HOOKS: MobHooks = MobHooks {
     metadata: Some(|mob, values| {
         values.push((16, EntityData::Byte(u8::from(mob.flags.climbing()))));
     }),
-    immune_effects: &[POISON],
     climbs_walls: true,
     shy_in_light: true,
     leap: Some(0.4_f32 as f64),

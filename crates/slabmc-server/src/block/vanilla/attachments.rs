@@ -3,8 +3,8 @@
 use slabmc_data::{
     BlockState, TagKey, block,
     property::{
-        AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, PERSISTENT, PISTON_TYPE,
-        VERTICAL_DIRECTION, VerticalDirection,
+        ATTACHED, AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, PERSISTENT,
+        VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED,
     },
     tags,
 };
@@ -291,16 +291,29 @@ static SPIKE: Behaviour = Behaviour {
             };
             let state = set(block.default_state(), VERTICAL_DIRECTION, vertical);
             spike_supported(context.level, context.pos(), state).then(|| {
-                waterlog(
-                    context,
-                    spike_shape(context.level, context.pos(), state, !context.sneaking()),
-                )
+                let pos = context.pos();
+                let state = spike_shape(context.level, pos, state, !context.sneaking());
+                if state.block() == block::ICICLE.block() {
+                    let attached = spike_start(context.level, pos, state);
+                    set(
+                        set(state, ATTACHED, attached),
+                        WATERLOGGED,
+                        context.level.is_water_source(pos),
+                    )
+                } else {
+                    waterlog(context, state)
+                }
             })
         })
     },
     supported: spike_supported,
     reshape: |level, change| {
         if change.direction.is_horizontal()
+            || spike_direction(change.state) == Direction::Down
+                && level
+                    .blocks()
+                    .world()
+                    .is_some_and(|world| world.has_block_tick(change.pos, change.state.block()))
             || change.direction == spike_direction(change.state).opposite()
                 && !spike_supported(level, change.pos, change.state)
         {
@@ -325,27 +338,96 @@ static SPIKE: Behaviour = Behaviour {
             break_unsupported(level, pos, state);
             return;
         }
-        // Only the tip deals damage; the rest of the spike falls with it.
-        let mut at = pos;
-        let mut current = state;
-        while spike(current, Direction::Down) {
-            let tip = matches!(
-                current.get(THICKNESS),
-                Some(Thickness::Tip | Thickness::TipMerge)
-            );
-            level.start_fall(at, current, if tip { 6.0 } else { 0.0 });
-            if tip {
-                break;
-            }
-            at = relative(at, Direction::Down);
-            current = level.block(at);
-        }
+        drop_spike(level, pos, state);
     },
     ..LIVE
 };
 
 static POINTED_DRIPSTONE: Behaviour = Behaviour {
     random_tick: super::dripstone::sample_drip,
+    ..SPIKE
+};
+
+fn spike_start(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
+    level
+        .block(relative(pos, spike_direction(state).opposite()))
+        .block()
+        != state.block()
+}
+
+fn drop_spike(level: &mut BlockWorld<'_>, pos: BlockPos, mut state: BlockState) {
+    let mut at = pos;
+    // Only the tip deals damage. Long columns give it a larger multiplier.
+    while spike(state, Direction::Down) {
+        let tip = matches!(
+            state.get(THICKNESS),
+            Some(Thickness::Tip | Thickness::TipMerge)
+        );
+        level.start_fall(
+            at,
+            state,
+            if tip {
+                (pos.y - at.y + 1).max(6) as f32
+            } else {
+                0.0
+            },
+        );
+        if tip {
+            break;
+        }
+        at = relative(at, Direction::Down);
+        state = level.block(at);
+    }
+}
+
+static ICICLE: Behaviour = Behaviour {
+    random_tick: |level, pos, state, rng| {
+        let starts = spike_start(level, pos, state);
+        let down = spike_direction(state) == Direction::Down;
+        let below = relative(pos, Direction::Down);
+        let warm = level.blocks().water_evaporates()
+            || level
+                .blocks()
+                .world()
+                .is_some_and(|world| world.block_light(pos) > 4)
+            || [below, relative(below, Direction::Down)]
+                .into_iter()
+                .any(|at| has(tags::block::MELTS_ICICLE_ABOVE, level.block(at)));
+        if warm && !starts {
+            if down
+                && (state.get(THICKNESS) != Some(Thickness::Tip)
+                    || level.block(below).data().is_air())
+            {
+                drop_spike(level, pos, state);
+            } else {
+                level.break_unsupported(pos);
+            }
+        } else if rng.next_f32() < 0.011_377_778
+            && starts
+            && down
+            && !warm
+            && level.block(relative(pos, Direction::Up)) == block::PACKED_ICE
+        {
+            for offset in 0..4 {
+                let at = BlockPos::new(pos.x, pos.y - offset, pos.z);
+                let current = level.block(at);
+                if !spike(current, Direction::Down) {
+                    break;
+                }
+                if current.get(THICKNESS) == Some(Thickness::Tip) {
+                    let target = relative(at, Direction::Down);
+                    if level.block(target).data().is_air() {
+                        level.set_block(
+                            target,
+                            set(block::ICICLE, VERTICAL_DIRECTION, VerticalDirection::Down),
+                            flags::DEFAULT,
+                        );
+                    }
+                    break;
+                }
+            }
+        }
+    },
     ..SPIKE
 };
 
@@ -651,6 +733,7 @@ pub(super) fn family(name: &str) -> Option<&'static Behaviour> {
         "tripwire" => &TRIPWIRE,
         "redstone_wire" => &WIRE,
         "pointed_dripstone" => &POINTED_DRIPSTONE,
+        "icicle" => &ICICLE,
         "sulfur_spike" => &SPIKE,
         "scaffolding" => &SCAFFOLDING,
         "farmland" | "dirt_path" => &EARTH,

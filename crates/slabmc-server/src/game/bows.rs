@@ -75,12 +75,16 @@ impl Player {
         ]
     }
 
-    pub(super) fn hands_metadata(&self) -> [(u8, EntityData<'static>); 3] {
+    pub(super) fn hands_metadata(&self) -> [(u8, EntityData<'static>); 4] {
         let hands = self
             .draw
             .as_ref()
             .map_or(0, |draw| 1 | (u8::from(draw.hand == Hand::Off) << 1));
         [
+            (
+                play::ENTITY_TICKS_FROZEN,
+                EntityData::VarInt(i32::from(self.frozen_ticks)),
+            ),
             (play::LIVING_HAND_STATES, EntityData::Byte(hands)),
             (
                 play::ENTITY_SHARED_FLAGS,
@@ -105,6 +109,10 @@ impl Game {
         let bow = player.inventory.slot(slot);
         if bow.item().name() == "minecraft:ender_eye" {
             self.use_ender_eye(index, packet, slot);
+            return;
+        }
+        if bow.item().name() == crate::entity::fireball::ICE_NAME {
+            self.use_ice_ball(index, packet, slot);
             return;
         }
         if bow.item().name() != "minecraft:bow" {

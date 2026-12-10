@@ -16,7 +16,7 @@ use super::{Game, Player, entity_chunks::EntityChunkState};
 use crate::{
     entity::{
         intersects,
-        mob::{BABY_AGE, Mob, NaturalSpawn, RegisteredMob},
+        mob::{BABY_AGE, Mob, NaturalSpawn, RegisteredMob, vanilla::frostbite},
         physics,
     },
     world::{ChunkHasher, chunk::ChunkPos},
@@ -378,6 +378,13 @@ impl Cycle {
                             mob.set_age(BABY_AGE);
                         }
                     }
+                }
+                if mob.type_id.name() == frostbite::NAME {
+                    let chance = 0.55
+                        * world
+                            .terrain
+                            .spawn_equipment_factor(ChunkPos::of_block(pos));
+                    frostbite::set_pickup(&mut mob, individual.next_f32() < chance);
                 }
                 mob.id = *world.next_id;
                 *world.next_id += 1;

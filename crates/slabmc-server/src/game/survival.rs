@@ -786,12 +786,23 @@ impl Game {
                 (to[1] - 0.2).floor() as i32,
                 to[2].floor() as i32,
             );
-            let multiplier = fall_multiplier(self.world.block(below), player.crouching());
+            let floor = self.world.block(below);
+            let multiplier = fall_multiplier(floor, player.crouching());
             let safe_bonus = f64::from(player.effects.level("minecraft:jump_boost"));
-            let damage = vitals::fall_damage(distance - safe_bonus, multiplier);
+            let (kind, damage) = if crate::block::upwards_icicle_tip(floor) {
+                (
+                    DamageKind::Stalagmite,
+                    ((distance + 2.5 - safe_bonus - 3.0) * 2.0).ceil() as f32,
+                )
+            } else {
+                (
+                    DamageKind::Fall,
+                    vitals::fall_damage(distance - safe_bonus, multiplier),
+                )
+            };
             if damage > 0.0 {
                 self.players[index].vitals.last_fall_distance = distance;
-                self.hurt(index, DamageKind::Fall, damage);
+                self.hurt(index, kind, damage);
             }
         }
         let player = &self.players[index];
@@ -800,6 +811,32 @@ impl Game {
         {
             let boots = player.inventory.slot(8).clone();
             self.frost_walk(to, &boots);
+        }
+        if self.players[index].on_ground && self.players[index].game_mode != GameMode::Spectator {
+            self.step_on_brittle_ice(to, Some(index));
+        }
+    }
+
+    pub(super) fn step_on_brittle_ice(&mut self, at: [f64; 3], player: Option<usize>) {
+        let pos = BlockPos::new(
+            at[0].floor() as i32,
+            (at[1] - 0.000_001).floor() as i32,
+            at[2].floor() as i32,
+        );
+        if self.world.block(pos).block() == slabmc_data::block::BRITTLE_ICE.block()
+            && player.map_or_else(
+                || {
+                    self.world
+                        .game_rules()
+                        .get_bool("minecraft:mob_griefing", true)
+                },
+                |index| !self.spawn_protects(index, pos),
+            )
+        {
+            let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+            crate::block::crack_ice(&mut level, pos);
+            let effects = level.effects;
+            self.apply_effects(effects);
         }
     }
 
@@ -1090,6 +1127,7 @@ impl Game {
         player.vitals = Vitals::default();
         player.stance = Stance::Standing;
         player.effects = crate::effects::Effects::default();
+        player.frozen_ticks = 0;
         player.air = 300;
         player.sent_vitals = None;
         player.spawn_protection = 60;

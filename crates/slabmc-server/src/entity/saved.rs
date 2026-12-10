@@ -102,11 +102,9 @@ impl StoredEntity {
             {
                 Some(Self::Arrow(read_arrow(nbt, base)))
             }
-            fireball::SMALL_NAME | fireball::LARGE_NAME => Some(Self::Fireball(read_fireball(
-                nbt,
-                base,
-                name == fireball::LARGE_NAME,
-            ))),
+            fireball::SMALL_NAME | fireball::LARGE_NAME | fireball::ICE_NAME => {
+                Some(Self::Fireball(read_fireball(nbt, base, name)))
+            }
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
             name if name.contains(':') => {
                 let ty = mobs.get(EntityTypeId::from_name(name)?)?;
@@ -605,7 +603,7 @@ fn write_eye(entity: Eye) -> Compound {
     nbt
 }
 
-fn read_fireball(nbt: &Compound, base: Base, large: bool) -> Fireball {
+fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     let mut entity = Fireball::new(base.uuid, base.pos, base.velocity);
     // A saved shot keeps the speed it had, not the one a new shot starts at.
     entity.velocity = base.velocity;
@@ -617,7 +615,9 @@ fn read_fireball(nbt: &Compound, base: Base, large: bool) -> Fireball {
     entity.owner = read_uuid(nbt, "Owner").unwrap_or(0);
     entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
-    entity.explosion_power = large.then(|| nbt.byte("ExplosionPower").unwrap_or(1));
+    entity.ice_ball = name == fireball::ICE_NAME;
+    entity.explosion_power =
+        (name == fireball::LARGE_NAME).then(|| nbt.byte("ExplosionPower").unwrap_or(1));
     entity.extra = SavedFields::read(
         nbt,
         &[
@@ -649,7 +649,9 @@ fn write_fireball(entity: Fireball) -> Compound {
         },
     );
     nbt.remove("Health");
-    nbt.insert("acceleration_power", entity.power);
+    if !entity.ice_ball {
+        nbt.insert("acceleration_power", entity.power);
+    }
     if let Some(power) = entity.explosion_power {
         nbt.insert("ExplosionPower", power);
     }
@@ -660,12 +662,19 @@ fn write_fireball(entity: Fireball) -> Compound {
     if entity.left_owner {
         nbt.insert("LeftOwner", true);
     }
-    // Every fireball saves the stack it is drawn as.
+    // A ball saves the stack it is drawn as.
     if !nbt.contains("Item") {
         nbt.insert(
             "Item",
             Compound::new()
-                .with("id", "minecraft:fire_charge")
+                .with(
+                    "id",
+                    if entity.ice_ball {
+                        fireball::ICE_NAME
+                    } else {
+                        "minecraft:fire_charge"
+                    },
+                )
                 .with("count", 1_i32),
         );
     }
@@ -729,6 +738,10 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     mob.hurt_ticks = nbt.short("HurtTime").unwrap_or(0).clamp(0, 10) as u8;
     mob.death_ticks = nbt.short("DeathTime").unwrap_or(0).clamp(0, 20) as u8;
     mob.air = nbt.short("Air").unwrap_or(300);
+    mob.frozen_ticks = nbt
+        .int("TicksFrozen")
+        .unwrap_or(0)
+        .clamp(0, i32::from(crate::effects::FULLY_FROZEN)) as u8;
     mob.effects = crate::effects::Effects::load(nbt);
     mob.fall = nbt
         .double("fall_distance")
@@ -753,15 +766,18 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     for (key, value) in nbt.iter() {
         let handled = match key {
             "id" | "UUID" | "Pos" | "Motion" | "Rotation" | "OnGround" | "Health" | "HurtTime"
-            | "DeathTime" | "Air" | "fall_distance" | "Fire" | "Invulnerable" | "NoGravity"
-            | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age" | "AgeLocked" => {
-                true
-            }
+            | "DeathTime" | "Air" | "fall_distance" | "Fire" | "TicksFrozen" | "Invulnerable"
+            | "NoGravity" | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age"
+            | "AgeLocked" => true,
             "InLove" if mob.ty.breeding.is_some() => true,
             "CanPickUpLoot" => {
                 // Older SlabMC villager saves always wrote false and included
                 // the animal-only InLove field. Vanilla never writes it.
-                value.as_bool() == Some(mob.ty.hooks.picks_up_loot)
+                mob.ty
+                    .hooks
+                    .read_field
+                    .is_some_and(|read| read(&mut mob, key, value))
+                    || value.as_bool() == Some(mob.ty.hooks.picks_up_loot)
                     || (mob.villager().is_some()
                         && value.as_bool() == Some(false)
                         && nbt.int("InLove") == Some(0))
@@ -822,6 +838,9 @@ fn write_mob(mob: Mob) -> Compound {
     nbt.insert("Fire", mob.fire);
     nbt.insert("CanPickUpLoot", mob.ty.hooks.picks_up_loot);
     nbt.insert("Air", mob.air);
+    if mob.frozen_ticks > 0 {
+        nbt.insert("TicksFrozen", i32::from(mob.frozen_ticks));
+    }
     mob.effects.save(&mut nbt);
     nbt.insert("Invulnerable", mob.flags.invulnerable());
     nbt.insert("Health", mob.health);

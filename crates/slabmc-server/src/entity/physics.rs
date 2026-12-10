@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use slabmc_data::{Aabb, BlockState};
+use slabmc_data::{Aabb, BlockState, block};
 use slabmc_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
 
@@ -445,10 +445,10 @@ fn shifted(b: &Aabb, axis: usize, by: f64) -> Aabb {
 
 /// Moves `bbox` by `delta` as far as the blocks allow.
 pub fn collide(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3]) -> Moved {
-    collide_with_support::<false>(terrain, bbox, delta)
+    collide_with_support::<false, false>(terrain, bbox, delta)
 }
 
-pub fn collide_with_support<const LAVA: bool>(
+pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(
     terrain: &dyn Terrain,
     bbox: &Aabb,
     delta: [f64; 3],
@@ -464,22 +464,22 @@ pub fn collide_with_support<const LAVA: bool>(
         max: std::array::from_fn(|i| bbox.max[i] + delta[i].max(0.0)),
     };
     let mut boxes = colliders(terrain, &swept);
-    if LAVA && delta[1] < 0.0 {
+    if (LAVA || POWDER) && delta[1] < 0.0 {
         let lo = swept.min.map(|v| v.floor() as i32);
         let hi = swept.max.map(|v| v.floor() as i32);
-        for y in lo[1]..=((bbox.min[1] - LAVA_FLOOR + EPSILON).floor() as i32) {
+        let height = if POWDER { 1.0 } else { LAVA_FLOOR };
+        for y in lo[1]..=((bbox.min[1] - height + EPSILON).floor() as i32) {
             for x in lo[0]..=hi[0] {
                 for z in lo[2]..=hi[2] {
-                    if is_lava(terrain.block(BlockPos::new(x, y, z)))
-                        && !is_lava(terrain.block(BlockPos::new(x, y + 1, z)))
+                    let state = terrain.block(BlockPos::new(x, y, z));
+                    if (POWDER && state == block::POWDER_SNOW)
+                        || (LAVA
+                            && is_lava(state)
+                            && !is_lava(terrain.block(BlockPos::new(x, y + 1, z))))
                     {
                         boxes.push(Aabb {
                             min: [f64::from(x), f64::from(y), f64::from(z)],
-                            max: [
-                                f64::from(x + 1),
-                                f64::from(y) + LAVA_FLOOR,
-                                f64::from(z + 1),
-                            ],
+                            max: [f64::from(x + 1), f64::from(y) + height, f64::from(z + 1)],
                         });
                     }
                 }
@@ -510,21 +510,22 @@ pub fn collide_with_support<const LAVA: bool>(
 
 /// Try a small step, clipping up before moving sideways, then settling down.
 pub fn step_up(terrain: &dyn Terrain, bbox: &Aabb, delta: [f64; 3], height: f64) -> Moved {
-    step_up_with_support::<false>(terrain, bbox, delta, height)
+    step_up_with_support::<false, false>(terrain, bbox, delta, height)
 }
 
-pub fn step_up_with_support<const LAVA: bool>(
+pub fn step_up_with_support<const LAVA: bool, const POWDER: bool>(
     terrain: &dyn Terrain,
     bbox: &Aabb,
     delta: [f64; 3],
     height: f64,
 ) -> Moved {
-    let mut raised = collide_with_support::<LAVA>(terrain, bbox, [delta[0], height, delta[2]]);
+    let mut raised =
+        collide_with_support::<LAVA, POWDER>(terrain, bbox, [delta[0], height, delta[2]]);
     let stepped = Aabb {
         min: std::array::from_fn(|i| bbox.min[i] + raised.delta[i]),
         max: std::array::from_fn(|i| bbox.max[i] + raised.delta[i]),
     };
-    let down = collide(
+    let down = collide_with_support::<false, POWDER>(
         terrain,
         &stepped,
         [0.0, delta[1].min(0.0) - raised.delta[1], 0.0],

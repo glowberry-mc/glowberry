@@ -1057,6 +1057,7 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 /// Entity data slot for dropped item stacks on `minecraft:item`.
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EYE_OF_ENDER_ITEM: u8 = 8;
+pub const ICE_BALL_ITEM: u8 = 8;
 
 /// Original block position of a falling block.
 pub const FALLING_BLOCK_ORIGIN: u8 = 8;
@@ -1078,6 +1079,8 @@ pub const CREEPER_SWELL: u8 = 16;
 pub const CREEPER_POWERED: u8 = 17;
 pub const CREEPER_IGNITED: u8 = 18;
 pub const MOB_BABY: u8 = 16;
+pub const ZOMBIE_DROWNING_CONVERSION: u8 = 18;
+pub const ZOMBIE_FREEZING_CONVERSION: u8 = 19;
 pub const MOB_AGE_LOCKED: u8 = 17;
 pub const SHEEP_WOOL: u8 = 18;
 pub const LIVING_EFFECT_PARTICLES: u8 = 10;

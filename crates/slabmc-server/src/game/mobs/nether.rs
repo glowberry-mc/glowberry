@@ -231,11 +231,14 @@ impl Game {
         if mob.type_id.name() == PIGLIN {
             self.drop_piglin_inventory(slot, true);
         }
-        self.zombify(slot, kind, sound);
+        let (source, silent) = self.convert_mob(slot, kind, true);
+        if !silent {
+            self.entity_sound_from(sound, source, 1.0, 1.0, 5);
+        }
         true
     }
 
-    fn zombify(&mut self, slot: Slot, kind: &str, sound: &str) {
+    pub(super) fn convert_mob(&mut self, slot: Slot, kind: &str, nausea: bool) -> ([f64; 3], bool) {
         let registry = self.world.mob_registry();
         let ty = registry
             .get(EntityTypeId::from_name(kind).unwrap())
@@ -257,10 +260,12 @@ impl Game {
         replacement.no_gravity = mob.no_gravity;
         replacement.player_damage_ticks = mob.player_damage_ticks;
         replacement.effects = std::mem::take(&mut mob.effects);
-        replacement.effects.add(
-            replacement.id,
-            Effect::new(EffectId::named("minecraft:nausea").unwrap(), 200, 0, true),
-        );
+        if nausea {
+            replacement.effects.add(
+                replacement.id,
+                Effect::new(EffectId::named("minecraft:nausea").unwrap(), 200, 0, true),
+            );
+        }
         replacement.age = if mob.age < 0 { BABY_AGE } else { 0 };
         if let Some(data) = &mob.extra {
             let mut kept = slabmc_nbt::Compound::new();
@@ -274,6 +279,7 @@ impl Game {
                 "PortalCooldown",
                 "equipment",
                 "drop_chances",
+                "CanPickUpLoot",
             ] {
                 if let Some(value) = data.get(key) {
                     kept.insert(key, value.clone());
@@ -283,13 +289,23 @@ impl Game {
                 replacement.extra = Some(std::sync::Arc::new(kept));
             }
         }
+        use crate::entity::mob::vanilla::frostbite;
+        if kind == frostbite::NAME
+            && mob
+                .extra
+                .as_ref()
+                .is_some_and(|nbt| nbt.bool("CanPickUpLoot") == Some(true))
+        {
+            frostbite::set_pickup(&mut replacement, true);
+        } else if mob.type_id.name() == frostbite::NAME && frostbite::picks_up_loot(mob) {
+            std::sync::Arc::make_mut(replacement.extra.get_or_insert_with(Default::default))
+                .insert("CanPickUpLoot", true);
+        }
         let (source, silent) = (mob.pos, mob.flags.silent());
         mob.health = 0.0;
         mob.death_ticks = 20;
         self.entities.add_mob(replacement, registry);
-        if !silent {
-            self.entity_sound_from(sound, source, 1.0, 1.0, 5);
-        }
+        (source, silent)
     }
 
     pub(super) fn hoglin_avoidance(&mut self, slot: Slot) -> Option<Option<Target>> {

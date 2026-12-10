@@ -1,14 +1,16 @@
 //! Applies status effects to living entities on the game thread.
 
-use slabmc_data::{StaticRegistry, tags};
+use slabmc_data::{Aabb, EntityTypeId, StaticRegistry, block, tags};
 use slabmc_protocol::packets::play::{self, AttributeModifier, EntityData};
+use slabmc_protocol::{encode, packets::block::BlockPos};
 use smallvec::SmallVec;
 
 use super::{Game, Player};
 use crate::{
-    effects::{Action, Change, Effect, EffectId, Effects},
+    effects::{Action, Change, Effect, EffectId, Effects, FULLY_FROZEN, freezing_slowdown},
     entity::{Slot, physics},
     vitals::DamageKind,
+    world::World,
 };
 
 #[derive(Clone, Copy)]
@@ -38,11 +40,61 @@ impl Living {
             Self::Mob(slot) => game.entities.mob(slot).health,
         }
     }
+
+    fn entity_type(self, game: &Game) -> EntityTypeId {
+        match self {
+            Self::Player(_) => EntityTypeId::from_name("minecraft:player").unwrap(),
+            Self::Mob(slot) => game.entities.mob(slot).type_id,
+        }
+    }
+
+    fn freezes(self, game: &Game) -> bool {
+        match self {
+            Self::Player(index) => {
+                let player = &game.players[index];
+                player.projectile_fire <= 0
+                    && player.game_mode != play::GameMode::Spectator
+                    && (5..=8).all(|slot| {
+                        !tags::item::FREEZE_IMMUNE_WEARABLES
+                            .contains(player.inventory.slot(slot).item().0)
+                    })
+            }
+            Self::Mob(slot) => {
+                let mob = game.entities.mob(slot);
+                mob.fire <= 0
+                    && !tags::entity_type::IMMUNE_TO_FREEZING.contains(mob.type_id.0)
+                    && !mob.freeze_immune_wearables()
+            }
+        }
+    }
+}
+
+pub(super) fn in_powder_snow(world: &World, bounds: Aabb) -> bool {
+    let min = bounds.min.map(|a| (a + 0.000_001).floor() as i32);
+    let max = bounds.max.map(|a| (a - 0.000_001).floor() as i32);
+    (min[1]..=max[1]).any(|y| {
+        (min[2]..=max[2]).any(|z| {
+            (min[0]..=max[0]).any(|x| world.block(BlockPos::new(x, y, z)) == block::POWDER_SNOW)
+        })
+    })
+}
+
+impl crate::entity::mob::Mob {
+    pub(super) fn freeze_immune_wearables(&self) -> bool {
+        self.extra
+            .as_ref()
+            .is_some_and(|nbt| nbt.contains("equipment"))
+            && ["feet", "legs", "chest", "head", "body"]
+                .into_iter()
+                .any(|slot| {
+                    tags::item::FREEZE_IMMUNE_WEARABLES.contains(self.equipment(slot).item().0)
+                })
+    }
 }
 
 impl Player {
     pub(super) fn send_effects_on_join(&self) {
-        if self.effects.iter().next().is_some() {
+        if self.frozen_ticks > 0 || self.effects.iter().next().is_some() {
             self.send_effect_attributes();
             for effect in self.effects.iter() {
                 self.send(&effect.packet(self.entity_id, false));
@@ -66,6 +118,13 @@ impl Player {
                 });
             }
         }
+        if self.frozen_ticks > 0 {
+            movement.push(AttributeModifier {
+                id: "minecraft:powder_snow",
+                amount: freezing_slowdown(self.frozen_ticks),
+                operation: 0,
+            });
+        }
         if self.sprinting {
             movement.push(AttributeModifier {
                 id: "minecraft:sprinting",
@@ -88,19 +147,18 @@ impl Game {
         if target.health(self) <= 0.0 {
             return false;
         }
-        if let Living::Mob(slot) = target {
-            let mob = self.entities.mob(slot);
-            if mob.ty.hooks.immune_effects.contains(&effect.id.name()) {
-                return false;
-            }
-            let immunity = match effect.id.name() {
-                "minecraft:infested" => Some(tags::entity_type::IMMUNE_TO_INFESTED),
-                "minecraft:oozing" => Some(tags::entity_type::IMMUNE_TO_OOZING),
-                _ => None,
-            };
-            if immunity.is_some_and(|tag| tag.contains(mob.type_id.0)) {
-                return false;
-            }
+        let immunity = match effect.id.name() {
+            "minecraft:infested" => Some(tags::entity_type::IMMUNE_TO_INFESTED),
+            "minecraft:oozing" => Some(tags::entity_type::IMMUNE_TO_OOZING),
+            "minecraft:freezing" => Some(tags::entity_type::IMMUNE_TO_FREEZING),
+            "minecraft:poison" => Some(tags::entity_type::IMMUNE_TO_POISON),
+            "minecraft:regeneration" => Some(tags::entity_type::IMMUNE_TO_REGENERATION),
+            "minecraft:wither" => Some(tags::entity_type::IMMUNE_TO_WITHER),
+            "minecraft:weakness" => Some(tags::entity_type::IMMUNE_TO_WEAKNESS),
+            _ => None,
+        };
+        if immunity.is_some_and(|tag| tag.contains(target.entity_type(self).0)) {
+            return false;
         }
         let entity_id = target.id(self);
         let Some(packet) = target.effects(self).add(entity_id, effect) else {
@@ -215,6 +273,10 @@ impl Game {
                 (_, Action::Poison) if target.health(self) > 1.0 => {
                     self.effect_damage(target, DamageKind::Magic, 1.0)
                 }
+                (_, Action::Freeze) if target.freezes(self) => {
+                    let ticks = self.frozen_ticks(target);
+                    self.set_frozen_ticks(target, ticks.saturating_add(1).min(FULLY_FROZEN));
+                }
                 _ => {}
             }
         }
@@ -250,6 +312,8 @@ impl Game {
         if self.players[index].effects.iter().next().is_some() {
             self.tick_effects(target, self.ticks, false);
         }
+        let powder = in_powder_snow(&self.world, self.players[index].hitbox());
+        self.tick_freezing(target, powder, self.ticks);
         let player = &mut self.players[index];
         if player.vitals.is_dead() || player.game_mode.is_invulnerable() {
             return;
@@ -289,6 +353,65 @@ impl Game {
         }
         if drown {
             self.hurt(index, DamageKind::Drown, 2.0);
+        }
+    }
+
+    fn frozen_ticks(&self, target: Living) -> u8 {
+        match target {
+            Living::Player(index) => self.players[index].frozen_ticks,
+            Living::Mob(slot) => self.entities.mob(slot).frozen_ticks,
+        }
+    }
+
+    fn set_frozen_ticks(&mut self, target: Living, ticks: u8) {
+        if self.frozen_ticks(target) == ticks {
+            return;
+        }
+        let id = target.id(self);
+        let body = encode(&play::SetEntityData {
+            entity_id: id,
+            values: &[(
+                play::ENTITY_TICKS_FROZEN,
+                EntityData::VarInt(i32::from(ticks)),
+            )],
+        });
+        match target {
+            Living::Player(index) => {
+                let player = &mut self.players[index];
+                player.frozen_ticks = ticks;
+                player.send_bytes(body.clone());
+                player.send_effect_attributes();
+            }
+            Living::Mob(slot) => self.entities.mob_mut(slot).frozen_ticks = ticks,
+        }
+        self.broadcast_entity(id, body);
+    }
+
+    pub(super) fn tick_mob_freezing(&mut self, slot: Slot, powder: bool) {
+        let mob = self.entities.mob(slot);
+        self.tick_freezing(Living::Mob(slot), powder, u64::from(mob.ticks));
+    }
+
+    fn tick_freezing(&mut self, target: Living, powder: bool, age: u64) {
+        if target.health(self) <= 0.0 {
+            return;
+        }
+        let ticks = self.frozen_ticks(target);
+        let effect = target.effects(self).level("minecraft:freezing") > 0;
+        if !powder && ticks == 0 {
+            return;
+        }
+        let susceptible = target.freezes(self);
+        let next = if !susceptible || !powder && !effect {
+            ticks.saturating_sub(2)
+        } else if powder {
+            ticks.saturating_add(1).min(FULLY_FROZEN)
+        } else {
+            ticks
+        };
+        self.set_frozen_ticks(target, next);
+        if susceptible && next == FULLY_FROZEN && age.is_multiple_of(40) {
+            self.effect_damage(target, DamageKind::Freeze, if effect { 1.5 } else { 1.0 });
         }
     }
 }

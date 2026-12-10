@@ -214,6 +214,9 @@ impl Game {
             state.melee_ticks = 0;
             state.attack_cooldown = 0;
             mob.reset_navigation();
+            if mob.ty.hooks.attack == Some(AttackGoal::IceBalls) {
+                mob.state[4] &= !crate::entity::mob::vanilla::frostbite::THROWING;
+            }
             if hostile.ranged.is_some() {
                 super::ranged::clear(mob);
             }
@@ -259,7 +262,7 @@ impl Game {
                 mob.goals.set_hostile(state);
                 return self.hop_goal(slot, target);
             }
-            Some(AttackGoal::Gaze) | None => {}
+            Some(AttackGoal::IceBalls) | Some(AttackGoal::Gaze) | None => {}
         }
         let Some(index) = target else {
             mob.goals.set_hostile(state);
@@ -282,6 +285,11 @@ impl Game {
             });
         }
         let player = &self.players[index];
+        if mob.ty.hooks.attack == Some(AttackGoal::IceBalls) {
+            let visible = sight.unwrap_or_else(|| can_see(mob, player));
+            mob.goals.set_hostile(state);
+            return Some(self.frostbite_attack(slot, index, visible));
+        }
         let target = Target {
             feet: player.position,
             eyes: Some(player.actor().eye_position()[1]),

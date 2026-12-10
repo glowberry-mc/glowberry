@@ -14,7 +14,7 @@ use super::{Game, Player, items::position_sync, ray::Ray};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
-        ARROWS, Entities, Slot,
+        ARROWS, Entities, ICE_BALLS, Slot,
         arrow::{self, Arrow, FLIGHT, Pickup},
         intersects,
         mob::block_at,
@@ -82,6 +82,34 @@ impl Game {
                 arrow.fire = enchanting::projectile_fire_ticks(&shot.weapon);
                 arrow.weapon = shot.weapon;
                 self.entities.add_arrow(arrow);
+            }
+            ICE_BALLS => {
+                let velocity =
+                    projectile::launch(shot.direction, shot.speed, shot.spread, &mut self.rng);
+                let mut ball = crate::entity::fireball::Fireball::new(
+                    Uuid::new_v4().as_u128(),
+                    shot.position,
+                    shot.direction,
+                );
+                ball.ice_ball = true;
+                ball.id = self.next_entity_id;
+                self.next_entity_id += 1;
+                (ball.owner_id, ball.owner) = shot.owner;
+                ball.velocity = std::array::from_fn(|axis| velocity[axis] + shot.inherited[axis]);
+                ball.rotation = projectile::angles(ball.velocity);
+                if shot.ammunition.patch().is_some()
+                    && let Some(stack) = shot.ammunition.to_nbt(|component| {
+                        tracing::warn!(
+                            component = component.name(),
+                            "ice ball component has no saved form"
+                        );
+                    })
+                {
+                    ball.extra = Some(std::sync::Arc::new(
+                        slabmc_nbt::Compound::new().with("Item", stack),
+                    ));
+                }
+                self.entities.add_fireball(ball);
             }
             _ => unreachable!("unregistered projectile pool"),
         }
@@ -331,7 +359,7 @@ impl Game {
             arrow.pierced = None;
             arrow.changed = true;
             self.arrow_hit_sound(slot);
-            self.hit_target_block(pos, stop);
+            self.hit_target_block(pos, stop, 20);
         } else {
             arrow.pos = end;
         }

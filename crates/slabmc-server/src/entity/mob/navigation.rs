@@ -393,6 +393,11 @@ impl SearchScratch {
 }
 
 impl Mob {
+    pub fn partial_path_to(&self, target: BlockPos) -> bool {
+        self.path.as_ref().is_some_and(|path| {
+            path.target == target && path.nodes.last().is_some_and(|&end| end != target.packed())
+        })
+    }
     #[cfg(test)]
     pub fn path_layout(&self) -> Option<(usize, usize)> {
         let path = self.path.as_ref()?;

@@ -11,6 +11,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:sheep", &SHEEP);
     registry.register("minecraft:chicken", &CHICKEN);
     registry.register("minecraft:zombie", &zombie::ZOMBIE);
+    registry.register(frostbite::NAME, &frostbite::FROSTBITE);
     registry.register("minecraft:creeper", &creeper::CREEPER);
     registry.register("minecraft:skeleton", &skeleton::SKELETON);
     registry.register("minecraft:stray", &skeleton::STRAY);
@@ -47,6 +48,7 @@ macro_rules! sounds {
 pub(crate) mod blaze;
 mod creeper;
 pub(crate) mod enderman;
+pub(crate) mod frostbite;
 pub(crate) mod ghast;
 pub(crate) mod magma_cube;
 pub(crate) mod nether;
@@ -55,7 +57,7 @@ pub(crate) mod spider;
 pub(crate) mod strider;
 mod villager;
 pub(crate) mod wither_skeleton;
-mod zombie;
+pub(crate) mod zombie;
 
 static PIG: MobType = MobType {
     translation: "entity.minecraft.pig",

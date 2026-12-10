@@ -9,6 +9,7 @@ pub(super) use hostile::mob_damage;
 mod blaze;
 mod cube;
 mod enderman;
+mod frostbite;
 mod ghast;
 mod ranged;
 mod spider;
@@ -30,8 +31,8 @@ use uuid::Uuid;
 use super::{Game, Player, projectiles::HitSource};
 use crate::{
     entity::{
-        ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ITEMS, LARGE_FIREBALLS, ORBS, Slot, TNT,
-        falling_block,
+        ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS, LARGE_FIREBALLS, ORBS,
+        Slot, TNT, falling_block,
         item::BLOCK_DROP_DELAY,
         mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target, vanilla::strider},
         physics, projectile,
@@ -151,7 +152,9 @@ impl Game {
             }
             StoredEntity::Fireball(mut entity) => {
                 entity.id = id;
-                let name = if entity.explosion_power.is_some() {
+                let name = if entity.ice_ball {
+                    "entity.minecraft.ice_ball"
+                } else if entity.explosion_power.is_some() {
                     "entity.minecraft.fireball"
                 } else {
                     "entity.minecraft.small_fireball"
@@ -195,7 +198,7 @@ impl Game {
                 }
                 FALLING_BLOCKS => self.tick_falling_block(slot),
                 TNT => self.tick_tnt(slot),
-                FIREBALLS | LARGE_FIREBALLS => self.tick_fireball(slot),
+                FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => self.tick_fireball(slot),
                 EYES => self.tick_eye(slot),
                 _ => self.tick_mob(slot, shade),
             }
@@ -333,9 +336,23 @@ impl Game {
         };
         let mut result = mob.tick(&self.world, target.as_ref(), step, &mut self.rng);
         self.entities.refile(slot, before);
+        let mob = self.entities.mob(slot);
+        let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
+        self.tick_mob_freezing(slot, powder);
+        if self.tick_ice_conversion(slot, powder) {
+            return;
+        }
+        let mob = self.entities.mob(slot);
+        if mob.on_ground
+            && mob.health > 0.0
+            && !slabmc_data::tags::entity_type::DOES_NOT_BREAK_BRITTLE_ICE.contains(mob.type_id.0)
+        {
+            self.step_on_brittle_ice(mob.pos, None);
+        }
         if let Some((kind, amount)) = result.damage {
             let source = match kind {
                 Hazard::Fall => "minecraft:fall",
+                Hazard::Stalagmite => "minecraft:stalagmite",
                 Hazard::Drown => "minecraft:drown",
                 Hazard::Fire => "minecraft:on_fire",
                 Hazard::Void => "minecraft:out_of_world",
@@ -347,6 +364,9 @@ impl Game {
         }
         if self.entities.mob(slot).villager().is_some() {
             self.pick_up_villager_items(slot);
+        }
+        if self.entities.mob(slot).type_id.name() == crate::entity::mob::vanilla::frostbite::NAME {
+            self.frostbite_pickup(slot);
         }
         self.tick_mob_cauldron(slot);
         self.bubble_particles(result.bubble_surfaces);
@@ -550,6 +570,14 @@ impl Game {
             .cause
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
         let victim = self.entities.mob(slot).type_id.name();
+        let amount = if slabmc_data::tags::entity_type::FREEZE_HURTS_EXTRA_TYPES
+            .contains(self.entities.mob(slot).type_id.0)
+            && crate::enchantments::damage_tag(source, slabmc_data::tags::damage_type::IS_FREEZING)
+        {
+            amount * 5.0
+        } else {
+            amount
+        };
         let reflected_ghast_shot = victim == crate::entity::mob::vanilla::ghast::NAME
             && source == "minecraft:fireball"
             && attacker.is_some()
@@ -1066,6 +1094,12 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     let name = if full { custom_name(mob) } else { None };
     let particles = mob.effects.particles();
     let mut values = Metadata::new();
+    if full && mob.frozen_ticks > 0 {
+        values.push((
+            play::ENTITY_TICKS_FROZEN,
+            EntityData::VarInt(i32::from(mob.frozen_ticks)),
+        ));
+    }
     let sync_effects = if full {
         !particles.is_empty()
     } else {
@@ -1338,7 +1372,7 @@ mod tests {
     }
 
     #[test]
-    fn zombie_uses_vanilla_aggressive_and_baby_metadata() {
+    fn zombie_uses_vanilla_aggressive_baby_and_freezing_metadata() {
         let mut zombie = Mob::new(test_type("zombie"), 0, [0.0; 3]);
         zombie.id = 1;
         zombie.set_age(-24_000);
@@ -1346,9 +1380,13 @@ mod tests {
         assert_eq!(
             &metadata(&zombie, false)[..],
             &[
-                102, 1, 15, 0, 4, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x41, 0xa0, 0, 0, 16, 8, 1, 0xff,
+                102, 1, 15, 0, 4, 0, 0, 0, 1, 1, 0xac, 2, 9, 3, 0x41, 0xa0, 0, 0, 16, 8, 1, 19, 8,
+                0, 0xff,
             ]
         );
+        use crate::entity::mob::vanilla::zombie::{FREEZING_EXPOSURE, load_countdown};
+        load_countdown(&mut zombie, FREEZING_EXPOSURE, 300);
+        assert!(metadata(&zombie, false).ends_with(&[19, 8, 1, 0xff]));
     }
 
     #[test]

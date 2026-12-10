@@ -205,6 +205,7 @@ impl Effect {
         match self.id.name() {
             "minecraft:regeneration" if interval(50) => Some(Action::Heal(1.0)),
             "minecraft:poison" if interval(25) => Some(Action::Poison),
+            "minecraft:freezing" => Some(Action::Freeze),
             "minecraft:wither" if interval(40) => Some(Action::Hurt(DamageKind::Wither, 1.0)),
             "minecraft:hunger" => Some(Action::Exhaust(0.005 * level)),
             "minecraft:saturation" => Some(Action::Saturate(level as i32)),
@@ -232,6 +233,7 @@ pub enum Action {
     Heal(f32),
     Hurt(DamageKind, f32),
     Poison,
+    Freeze,
     Exhaust(f32),
     Saturate(i32),
 }
@@ -309,7 +311,9 @@ impl Effects {
             .filter(|effect| effect.flags & PARTICLES != 0)
             .filter_map(|effect| {
                 let colour = match effect.id.name() {
-                    name @ ("minecraft:raid_omen" | "minecraft:trial_omen") => {
+                    name @ ("minecraft:freezing"
+                    | "minecraft:raid_omen"
+                    | "minecraft:trial_omen") => {
                         return Some((registry.id_of(name)? as i32, None));
                     }
                     "minecraft:absorption" => 0x2552a5,
@@ -494,6 +498,12 @@ impl Effects {
             * (1.0 - f64::from(0.15_f32) * f64::from(self.level("minecraft:slowness"))))
         .max(0.0)
     }
+}
+
+pub const FULLY_FROZEN: u8 = 140;
+
+pub fn freezing_slowdown(ticks: u8) -> f64 {
+    f64::from(-0.05 * (f32::from(ticks) / f32::from(FULLY_FROZEN)))
 }
 
 #[cfg(test)]

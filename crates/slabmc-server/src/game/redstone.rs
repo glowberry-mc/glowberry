@@ -93,14 +93,14 @@ impl super::Game {
         self.apply_effects(effects);
     }
 
-    /// An arrow that sticks in a target block lights it for a second.
-    pub(super) fn hit_target_block(&mut self, pos: BlockPos, point: [f64; 3]) {
+    /// Projectiles pulse the target for a duration matching their type.
+    pub(super) fn hit_target_block(&mut self, pos: BlockPos, point: [f64; 3], duration: u32) {
         let state = self.world.block(pos);
         if !is_target(state) {
             return;
         }
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
-        hit_target(&mut level, pos, state, point, 20);
+        hit_target(&mut level, pos, state, point, duration);
         let effects = level.effects;
         self.apply_effects(effects);
     }

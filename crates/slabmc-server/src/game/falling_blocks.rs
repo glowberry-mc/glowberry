@@ -120,8 +120,7 @@ impl Game {
         if entity.hurt_entities && damage > 0.0 {
             let kind = if entity.anvil() {
                 DamageKind::Anvil
-            } else if matches!(entity.state.block(), id if id == block::POINTED_DRIPSTONE.block() || id == block::SULFUR_SPIKE.block())
-            {
+            } else if slabmc_data::tags::block::SPELEOTHEMS.contains(entity.state.block().0) {
                 DamageKind::Stalactite
             } else {
                 DamageKind::FallingBlock
@@ -229,6 +228,7 @@ impl Game {
             let event = match (placed, anvil, state.block().name()) {
                 (true, true, _) => Some(1031),  // Anvil lands.
                 (false, true, _) => Some(1029), // Anvil breaks.
+                (false, _, "minecraft:icicle") => Some(1055),
                 (
                     false,
                     _,
@@ -625,6 +625,85 @@ mod tests {
         }
     }
 
+    #[test]
+    fn winter_blocks_match_vanilla_support_and_melt() {
+        use slabmc_data::property::{
+            AGE, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection,
+        };
+
+        let (_dir, mut game) = new_test_world();
+        let at = position(5, 8, 5);
+        let above = relative(at, Direction::Up);
+        let below = relative(at, Direction::Down);
+        let icicle = block::ICICLE
+            .with(VERTICAL_DIRECTION, VerticalDirection::Down)
+            .unwrap();
+        edit(&mut game, above, block::STONE);
+        edit(&mut game, at, icicle);
+        edit(&mut game, below, icicle);
+        assert_eq!(
+            game.world.block(at).get(THICKNESS),
+            Some(Thickness::Frustum)
+        );
+        edit(&mut game, above, block::AIR);
+        step(&mut game, 0);
+        assert_eq!(game.world.block(below), icicle);
+        step(&mut game, 0);
+        assert_eq!(game.world.block(at), block::AIR);
+        assert_eq!(game.world.block(below), block::AIR);
+        let falls = (0..game.entities.len())
+            .filter(|&index| {
+                let slot = game.entities.at(index);
+                slot.pool() == FALLING_BLOCKS
+                    && game.entities.falling_block(slot).state.block() == block::ICICLE.block()
+            })
+            .count();
+        assert_eq!(falls, 2);
+
+        let support = position(8, 8, 8);
+        let crystal = relative(support, Direction::Up);
+        edit(&mut game, support, block::STONE);
+        edit(
+            &mut game,
+            crystal,
+            block::ICE_CRYSTAL.with(WATERLOGGED, true).unwrap(),
+        );
+        edit(&mut game, support, block::AIR);
+        assert_eq!(game.world.block(crystal), block::WATER);
+
+        edit(&mut game, above, block::STONE);
+        edit(&mut game, at, icicle);
+        edit(&mut game, below, icicle);
+        edit(&mut game, position(5, 5, 5), block::MAGMA_BLOCK);
+        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        for pos in [at, below] {
+            let state = level.block(pos);
+            (level.behaviour(state).random_tick)(&mut level, pos, state, &mut game.rng);
+        }
+        assert_eq!(level.block(at), icicle);
+        assert_eq!(level.block(below), block::AIR);
+
+        let brittle = position(11, 8, 11);
+        edit(&mut game, brittle, block::BRITTLE_ICE);
+        let at = [11.5, f64::from(brittle.y + 1), 11.5];
+        for (mob, age) in [("stray", 0), ("frostbite", 0), ("pig", 1)] {
+            game.summon(
+                &format!("minecraft:{mob}"),
+                at,
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+            step(&mut game, 0);
+            step(&mut game, 0);
+            assert_eq!(game.world.block(brittle).get(AGE), Some(age));
+        }
+        for _ in 0..72 {
+            step(&mut game, 0);
+        }
+        assert_eq!(game.world.block(brittle), block::AIR);
+        game.world.shutdown();
+    }
+
     fn compare_vanilla(trace: &str, path: &Path, decay: &[u32]) {
         let vanilla = std::fs::read_to_string(path).unwrap();
         let actual = trace
@@ -634,6 +713,11 @@ mod tests {
             .lines()
             .filter(|line| !line.starts_with("family "))
             .take_while(|line| !line.starts_with("leaves "));
+        let expected = expected.filter(|line| {
+            !line.starts_with("icicle ")
+                && !line.starts_with("ice_crystal ")
+                && !line.starts_with("brittle ")
+        });
         assert_eq!(actual.clone().count(), expected.clone().count());
         for (actual, expected) in actual.zip(expected) {
             let normalise = |row: &str| {

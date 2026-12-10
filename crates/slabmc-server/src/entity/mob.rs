@@ -283,8 +283,6 @@ pub struct MobHooks {
     /// An effect (registry name, ticks) a melee hit that lands adds to its
     /// victim on a difficulty, if any.
     pub hit_effect: Option<HitEffect>,
-    /// Effects it can't be given.
-    pub immune_effects: &'static [&'static str],
     /// Multiplies its dimensions, as a cube's size does.
     pub scale: Option<fn(&Mob) -> f32>,
     /// Multiplies the box a spawn has to fit in, before it knows its size.
@@ -314,6 +312,8 @@ pub struct Split {
 /// Attack goals that need the game thread: they fire projectiles or jump.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AttackGoal {
+    /// Throws a held ice ball at range and strikes in reach.
+    IceBalls,
     /// Charge up, then three small fireballs, as a blaze does.
     Fireballs,
     /// Charge and launch a large, redirectable fireball.
@@ -351,7 +351,6 @@ impl MobHooks {
         drops: None,
         experience: None,
         hit_effect: None,
-        immune_effects: &[],
         scale: None,
         spawn_scale: 1.0,
         split: None,
@@ -451,6 +450,7 @@ pub struct Mob {
     pub no_gravity: bool,
     pub flags: MobFlags,
     pub fire: i16,
+    pub frozen_ticks: u8,
     pub age: i32,
     pub age_locked: bool,
     /// Runtime network id of the mate, adult or player this mob follows.
@@ -638,6 +638,7 @@ pub enum Pursuit {
 #[derive(Clone, Copy)]
 pub enum Hazard {
     Fall,
+    Stalagmite,
     Drown,
     Fire,
     Void,
@@ -684,6 +685,7 @@ impl Mob {
             no_gravity: false,
             flags: MobFlags::default(),
             fire: 0,
+            frozen_ticks: 0,
             age: 0,
             age_locked: false,
             goal_target: 0,
@@ -819,12 +821,16 @@ impl Mob {
     }
 
     pub fn speed(&self) -> f64 {
+        let freezing = crate::effects::freezing_slowdown(self.frozen_ticks);
         let Some(hostile) = &self.ty.hostile else {
-            return (self.ty.speed + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self)))
+            return (self.ty.speed
+                + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
+                + freezing)
                 * self.effects.move_multiplier();
         };
         let speed = (self.attribute("minecraft:movement_speed", self.ty.speed)
-            + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self)))
+            + self.ty.hooks.speed_bonus.map_or(0.0, |bonus| bonus(self))
+            + freezing)
             * self.effects.move_multiplier();
         // Vanilla also saves the baby modifier in the attribute list.
         let has_baby_modifier = self
@@ -1056,17 +1062,23 @@ impl Mob {
             self.vel[1] = self.vel[1].max(-0.15);
         }
         let b = self.bbox();
+        let snow_walker =
+            slabmc_data::tags::entity_type::POWDER_SNOW_WALKABLE_MOBS.contains(self.type_id.0);
         let collide = if self.ty.hooks.lava_walker {
-            physics::collide_with_support::<true>
+            physics::collide_with_support::<true, false>
+        } else if snow_walker {
+            physics::collide_with_support::<false, true>
         } else {
-            physics::collide_with_support::<false>
+            physics::collide
         };
         let mut moved = collide(terrain, &b, self.vel);
         let blocked = moved.collided[0] || moved.collided[2];
         if blocked && on_ground && self.health > 0.0 && !self.no_ai {
             let height = self.ty.navigation.step_height();
             let stepped = if self.ty.hooks.lava_walker {
-                physics::step_up_with_support::<true>(terrain, &b, self.vel, height)
+                physics::step_up_with_support::<true, false>(terrain, &b, self.vel, height)
+            } else if snow_walker {
+                physics::step_up_with_support::<false, true>(terrain, &b, self.vel, height)
             } else {
                 physics::step_up(terrain, &b, self.vel, height)
             };
@@ -1111,12 +1123,25 @@ impl Mob {
             {
                 landed(self, distance);
             }
-            let damage =
-                (distance + 1.0e-6 - 3.0 - f64::from(self.effects.level("minecraft:jump_boost")))
-                    .floor() as f32;
+            let [x, y, z] = self.pos;
+            let tip = distance > 0.0
+                && crate::block::upwards_icicle_tip(terrain.block(block_at([x, y - 0.01, z])));
+            let safe = 3.0 + f64::from(self.effects.level("minecraft:jump_boost"));
+            let damage = if tip {
+                ((distance + 2.5 - safe) * 2.0).ceil()
+            } else {
+                (distance + 1.0e-6 - safe).floor()
+            };
             self.fall = 0.0;
-            if self.ty.fall_damage && !in_lava && damage > 0.0 {
-                result.damage = Some((Hazard::Fall, damage));
+            if self.ty.fall_damage && !in_lava && distance > 0.0 && damage > 0.0 {
+                result.damage = Some((
+                    if tip {
+                        Hazard::Stalagmite
+                    } else {
+                        Hazard::Fall
+                    },
+                    damage as f32,
+                ));
             }
             self.step_distance += moved.delta[0].hypot(moved.delta[2]) as f32;
             if self.step_distance >= 1.65 {

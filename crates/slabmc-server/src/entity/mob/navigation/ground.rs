@@ -329,17 +329,14 @@ fn classify(state: BlockState) -> Surface {
 fn work_out(state: BlockState) -> Surface {
     let tagged = |state: BlockState, tag: TagKey| tag.contains(state.block().0);
     let data = state.data();
-    if data.is_air() {
+    if tagged(state, tags::block::PATHFINDING_OPEN) {
         return Surface::Air;
     }
-    if data.is_leaves() {
+    if tagged(state, tags::block::PATHFINDING_LEAVES) {
         return Surface::Leaves;
     }
     let id = state.block();
-    if [block::CACTUS, block::SWEET_BERRY_BUSH]
-        .iter()
-        .any(|s| s.block() == id)
-    {
+    if tagged(state, tags::block::PATHFINDING_DAMAGING) {
         return Surface::Harmful;
     }
     if [
@@ -357,19 +354,19 @@ fn work_out(state: BlockState) -> Surface {
     {
         return Surface::Burning;
     }
-    if id == block::HONEY_BLOCK.block() {
+    if tagged(state, tags::block::PATHFINDING_STICKY) {
         return Surface::Honey;
     }
     if physics::is_full_block(state) {
         return Surface::Solid;
     }
-    if id == block::POWDER_SNOW.block() {
+    if tagged(state, tags::block::PATHFINDING_POWDER_SNOW) {
         return Surface::Powder;
     }
-    if id == block::COCOA.block() {
+    if tagged(state, tags::block::PATHFINDING_AVOID_IN_AIR) {
         return Surface::Cocoa;
     }
-    if id == block::WITHER_ROSE.block() || tagged(state, tags::block::SPELEOTHEMS) {
+    if tagged(state, tags::block::PATHFINDING_DAMAGE_CAUTIOUS) {
         return Surface::Caution;
     }
 
@@ -377,10 +374,7 @@ fn work_out(state: BlockState) -> Surface {
     if fluid.is_lava() {
         return Surface::Lava;
     }
-    if id == block::LILY_PAD.block()
-        || id == block::BIG_DRIPLEAF.block()
-        || tagged(state, tags::block::TRAPDOORS)
-    {
+    if tagged(state, tags::block::PATHFINDING_DROP_DOWN) {
         return Surface::Trapdoor;
     }
     if tagged(state, tags::block::DOORS) {
@@ -392,7 +386,7 @@ fn work_out(state: BlockState) -> Surface {
             Surface::ClosedDoor
         };
     }
-    if tagged(state, tags::block::RAILS) {
+    if tagged(state, tags::block::PATHFINDING_RAILS) {
         return Surface::Rail;
     }
     if tagged(state, tags::block::FENCES)
@@ -473,6 +467,11 @@ impl Ground {
 
     fn surface_at(&self, view: &mut View<'_>, mob: &Mob, pos: BlockPos) -> Surface {
         let surface = view.surface(pos);
+        if matches!(surface, Surface::Powder | Surface::AbovePowder)
+            && mob.type_id.name() == crate::entity::mob::vanilla::frostbite::NAME
+        {
+            return Surface::Ground;
+        }
         if !mob.ty.hooks.lava_walker {
             return surface;
         }
@@ -778,6 +777,9 @@ mod tests {
             (block::POWDER_SNOW, Powder, AbovePowder, Ground),
             (block::WITHER_ROSE, Caution, Caution, Caution),
             (block::SULFUR_SPIKE, Caution, Caution, Caution),
+            (block::ICICLE, Caution, Caution, Caution),
+            (block::ICE_CRYSTAL, Ground, Air, Ground),
+            (block::BRITTLE_ICE, Solid, Ground, Ground),
             (block::OAK_FENCE, Fence, Ground, Ground),
             (block::OAK_TRAPDOOR, Trapdoor, AboveTrapdoor, Ground),
             (block::OAK_LEAVES, Leaves, Ground, Ground),

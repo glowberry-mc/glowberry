@@ -21,6 +21,7 @@ fn down(state: BlockState) -> bool {
 
 fn tip(state: BlockState) -> bool {
     has(tags::block::SPELEOTHEMS, state)
+        && state.block() != block::ICICLE.block()
         && down(state)
         && state.get(THICKNESS) == Some(Thickness::Tip)
 }
