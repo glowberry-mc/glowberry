@@ -17,10 +17,55 @@ pub enum TerrainChange {
     Chunk(ChunkPos),
 }
 
+/// Compact 16-byte ring entry pairing a [`TerrainChange`] with the lower 32
+/// bits of the level `game_time` when it occurred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoggedChange {
+    payload: u64,
+    tick: u32,
+    is_chunk: bool,
+}
+
+const _: () = assert!(std::mem::size_of::<LoggedChange>() == 16);
+
+impl LoggedChange {
+    pub fn new(change: TerrainChange, game_time: i64) -> Self {
+        let (payload, is_chunk) = match change {
+            TerrainChange::Block(pos) => (pos.packed() as u64, false),
+            TerrainChange::Chunk(chunk) => (
+                u64::from(chunk.x as u32) | (u64::from(chunk.z as u32) << 32),
+                true,
+            ),
+        };
+        Self {
+            payload,
+            tick: game_time as u32,
+            is_chunk,
+        }
+    }
+
+    pub fn change(self) -> TerrainChange {
+        if self.is_chunk {
+            TerrainChange::Chunk(ChunkPos {
+                x: self.payload as u32 as i32,
+                z: (self.payload >> 32) as u32 as i32,
+            })
+        } else {
+            TerrainChange::Block(BlockPos::from_packed(self.payload as i64))
+        }
+    }
+
+    /// Reconstructs the level game time when this change was recorded, given
+    /// the current level game time `now`.
+    pub fn time(self, now: i64) -> i64 {
+        now.saturating_sub(i64::from((now as u32).wrapping_sub(self.tick)))
+    }
+}
+
 /// Changes recorded since a caller's last observed revision.
 pub enum TerrainChanges<'a> {
     None,
-    Exact(&'a [TerrainChange], &'a [TerrainChange]),
+    Exact(&'a [LoggedChange], &'a [LoggedChange]),
     Overflow,
 }
 
@@ -32,7 +77,7 @@ const CHANGE_LOG_CAPACITY: usize = 128;
 pub struct ChangeLog {
     revision: u64,
     watching: Cell<bool>,
-    entries: Option<Box<[TerrainChange; CHANGE_LOG_CAPACITY]>>,
+    entries: Option<Box<[LoggedChange; CHANGE_LOG_CAPACITY]>>,
 }
 
 impl ChangeLog {
@@ -53,14 +98,18 @@ impl ChangeLog {
         self.revision
     }
 
-    pub fn push(&mut self, change: TerrainChange) {
+    pub fn push(&mut self, change: TerrainChange, game_time: i64) {
         if !self.watching.get() {
             return;
         }
         let entries = self.entries.get_or_insert_with(|| {
-            Box::new([TerrainChange::Block(BlockPos::new(0, 0, 0)); CHANGE_LOG_CAPACITY])
+            Box::new(
+                [LoggedChange::new(TerrainChange::Block(BlockPos::new(0, 0, 0)), 0);
+                    CHANGE_LOG_CAPACITY],
+            )
         });
-        entries[(self.revision as usize) & (CHANGE_LOG_CAPACITY - 1)] = change;
+        entries[(self.revision as usize) & (CHANGE_LOG_CAPACITY - 1)] =
+            LoggedChange::new(change, game_time);
         self.revision = self.revision.wrapping_add(1);
     }
 

@@ -29,10 +29,11 @@ impl Layout {
         self.grid.0.insert((x, y, z), state);
         if old != state {
             if self.path_changes.is_watching() && old.data().collision != state.data().collision {
-                self.path_changes.push(TerrainChange::Block(pos));
+                self.path_changes.push(TerrainChange::Block(pos), self.time);
             }
             if self.surface_changes.is_watching() && surface_changed(old, state) {
-                self.surface_changes.push(TerrainChange::Block(pos));
+                self.surface_changes
+                    .push(TerrainChange::Block(pos), self.time);
             }
         }
     }
@@ -419,8 +420,8 @@ fn path_recompute_matches_vanilla_probe() {
     };
 
     // When SLABMC_PATH_TRACE points at a `tools/mob-probe/run.sh <dir> path`
-    // dump, compare the full edit-triggered replan sequence and final outcomes
-    // against vanilla, explicitly allowing the documented same-tick coalescing.
+    // dump, compare the full edit-triggered replan sequence and signed final
+    // outcomes directly against vanilla.
     let expected = std::env::var_os("SLABMC_PATH_TRACE")
         .map(|path| parse_path_trace(&path))
         .unwrap_or_default();
@@ -458,23 +459,10 @@ fn path_recompute_matches_vanilla_probe() {
     let leaves1: BlockState = "oak_leaves[distance=1,persistent=true]".parse().unwrap();
     let leaves2: BlockState = "oak_leaves[distance=2,persistent=true]".parse().unwrap();
 
-    let coalesced_batch = |scenario: &str| {
-        matches!(
-            scenario,
-            "wall_late"
-                | "wall_early"
-                | "floor_removed"
-                | "door_closed"
-                | "door_opened"
-                | "shortcut_wall"
-        )
-    };
-    let coalesced_detour_side = |scenario: &str| matches!(scenario, "wall_late" | "door_closed");
-
     for (scenario, want_ticks, want_pos, want_detour, want_fell, want_done) in [
         (
             "wall_late",
-            &[25usize][..],
+            &[25usize, 45][..],
             [14.18, 80.00, 8.82],
             true,
             false,
@@ -482,7 +470,7 @@ fn path_recompute_matches_vanilla_probe() {
         ),
         (
             "wall_early",
-            &[5][..],
+            &[5, 25][..],
             [13.22, 80.00, 8.75],
             true,
             false,
@@ -490,7 +478,7 @@ fn path_recompute_matches_vanilla_probe() {
         ),
         (
             "floor_removed",
-            &[25][..],
+            &[25, 45][..],
             [8.32, 80.00, 8.50],
             false,
             false,
@@ -498,7 +486,7 @@ fn path_recompute_matches_vanilla_probe() {
         ),
         (
             "door_closed",
-            &[25][..],
+            &[25, 45][..],
             [14.18, 80.00, 8.82],
             true,
             false,
@@ -506,7 +494,7 @@ fn path_recompute_matches_vanilla_probe() {
         ),
         (
             "door_opened",
-            &[25][..],
+            &[25, 45][..],
             [9.55, 80.00, 8.50],
             false,
             false,
@@ -514,7 +502,7 @@ fn path_recompute_matches_vanilla_probe() {
         ),
         (
             "shortcut_wall",
-            &[25][..],
+            &[25, 45][..],
             [13.30, 80.00, 8.50],
             false,
             false,
@@ -823,18 +811,9 @@ fn path_recompute_matches_vanilla_probe() {
         }
         let done = mob.path.is_none();
         if let Some(vanilla) = expected.get(scenario) {
-            let expected_ticks: Vec<usize> = if coalesced_batch(scenario)
-                && vanilla.ticks.len() == 2
-                && vanilla.ticks[1] == vanilla.ticks[0] + 20
-            {
-                vec![vanilla.ticks[0]]
-            } else {
-                vanilla.ticks.clone()
-            };
             assert_eq!(
-                recompute_ticks, expected_ticks,
-                "{scenario}: recompute sequence vs vanilla {:?}",
-                vanilla.ticks
+                recompute_ticks, vanilla.ticks,
+                "{scenario}: recompute sequence vs vanilla"
             );
             assert_eq!(detoured, vanilla.detoured, "{scenario}: detoured");
             assert_eq!(fell, vanilla.fell, "{scenario}: fell");
@@ -858,7 +837,8 @@ fn path_recompute_matches_vanilla_probe() {
                 assert_eq!(done, vanilla.done, "{scenario}: done");
                 // Pre-existing movement tolerances: cliff-edge stop (0.14 in
                 // floor_removed), water movement (0.04 in near_water), and
-                // one-tick phase after shortcut_wall's coalesced replan (0.02).
+                // partial-route offset before the shortcut opens (0.024 in
+                // shortcut_wall).
                 let x_tol = match scenario {
                     "floor_removed" => 0.15,
                     "near_water" => 0.05,
@@ -871,10 +851,7 @@ fn path_recompute_matches_vanilla_probe() {
                     mob.pos[0],
                     vanilla.pos[0]
                 );
-                if coalesced_detour_side(scenario) {
-                    // Signed check against SlabMC's tick-25 detour side
-                    // (south, 8.82) rather than vanilla's tick-45 detour side
-                    // (north, 8.18), caused by same-tick edit coalescing.
+                if matches!(scenario, "wall_late" | "door_closed") {
                     assert!(
                         (mob.pos[2] - want_pos[2]).abs() <= 0.02,
                         "{scenario}: signed z {:.2} vs expected {:.2} (vanilla {:.2})",
@@ -960,6 +937,52 @@ fn path_recompute_honours_twenty_tick_cooldown() {
     // One tick later: game_time = 42 (42 - 21 == 21 > 20).
     map.time = 42;
     assert!(mob.advance_path(&map, &mut finder, &mut rng));
+}
+
+#[test]
+fn same_tick_multiple_relevant_edits_queue_delayed_replan() {
+    let mut map = Layout::platform();
+    map.time = 100;
+    let mut mob = pig();
+    let mut finder = SearchScratch::default();
+    let mut rng = Rng::seeded(42);
+    let destination = BlockPos::new(14, Y, 8);
+    mob.path = finder.find(&map, &mob, Intent::Breed, Some(destination), &mut rng);
+
+    // One relevant edit plus a distant irrelevant edit in the same tick:
+    // replans once immediately and does not queue a delayed replan.
+    map.set(10, Y, 8, block::STONE);
+    map.set(40, Y, 8, block::STONE);
+    map.time = 101;
+    assert!(mob.advance_path(&map, &mut finder, &mut rng));
+    assert_eq!(mob.nav_replan_at, 100);
+    assert_eq!(mob.pending_replan(), None);
+    map.time = 121;
+    assert!(!mob.advance_path(&map, &mut finder, &mut rng));
+
+    // Two relevant edits in the same tick (with a distant edit between them):
+    // replans immediately, stamps the edit tick, carries stuck progress, and
+    // queues a delayed replan that fires once > 20 ticks have elapsed.
+    mob.path.as_mut().unwrap().progress_ticks = 37;
+    map.time = 130;
+    map.set(9, Y, 8, block::STONE);
+    map.set(40, Y, 8, block::AIR);
+    map.set(9, Y + 1, 8, block::STONE);
+    map.time = 131;
+    assert!(mob.advance_path(&map, &mut finder, &mut rng));
+    assert_eq!(mob.nav_replan_at, 130);
+    assert_eq!(mob.pending_replan(), Some((destination, Intent::Breed)));
+    assert_eq!(mob.path.as_ref().unwrap().progress_ticks, 37);
+
+    // At time 150 (150 - 130 == 20), cooldown has not yet elapsed.
+    map.time = 150;
+    assert!(!mob.advance_path(&map, &mut finder, &mut rng));
+    // At time 151 (151 - 130 == 21 > 20), the delayed replan fires.
+    map.time = 151;
+    assert!(mob.advance_path(&map, &mut finder, &mut rng));
+    assert_eq!(mob.nav_replan_at, 151);
+    assert_eq!(mob.pending_replan(), None);
+    assert_eq!(mob.path.as_ref().unwrap().progress_ticks, 37);
 }
 
 #[test]
@@ -1423,10 +1446,18 @@ fn chunk_boundaries_only_invalidate_nearby_paths_and_cells() {
 
     // Distant chunk load/unload must neither flag recompute nor wipe the cache.
     map.path_changes
-        .push(TerrainChange::Chunk(ChunkPos { x: 8, z: 8 }));
+        .push(TerrainChange::Chunk(ChunkPos { x: 8, z: 8 }), map.time);
     map.surface_changes
-        .push(TerrainChange::Chunk(ChunkPos { x: 8, z: 8 }));
-    assert!(!mob.path.as_mut().unwrap().observe_changes(&map, mob.pos));
+        .push(TerrainChange::Chunk(ChunkPos { x: 8, z: 8 }), map.time);
+    let mut hit = false;
+    mob.path
+        .as_mut()
+        .unwrap()
+        .observe_changes(&map, mob.pos, map.time, |_| {
+            hit = true;
+            false
+        });
+    assert!(!hit);
     {
         let mut view = finder.view(&map);
         assert_eq!(view.surface(boundary), ground::Surface::Ground);
@@ -1439,10 +1470,18 @@ fn chunk_boundaries_only_invalidate_nearby_paths_and_cells() {
     // distant cached cell stays warm and no full clear happens.
     map.grid.0.insert((16, Y, 8), block::FIRE);
     map.path_changes
-        .push(TerrainChange::Chunk(ChunkPos { x: 1, z: 0 }));
+        .push(TerrainChange::Chunk(ChunkPos { x: 1, z: 0 }), map.time);
     map.surface_changes
-        .push(TerrainChange::Chunk(ChunkPos { x: 1, z: 0 }));
-    assert!(mob.path.as_mut().unwrap().observe_changes(&map, mob.pos));
+        .push(TerrainChange::Chunk(ChunkPos { x: 1, z: 0 }), map.time);
+    let mut hit = false;
+    mob.path
+        .as_mut()
+        .unwrap()
+        .observe_changes(&map, mob.pos, map.time, |_| {
+            hit = true;
+            false
+        });
+    assert!(hit);
     {
         let mut view = finder.view(&map);
         assert_eq!(view.surface(boundary), ground::Surface::FireEdge);
@@ -1453,7 +1492,7 @@ fn chunk_boundaries_only_invalidate_nearby_paths_and_cells() {
     // Unloading chunk (1, 0) clears the hazard across the boundary again.
     map.grid.0.insert((16, Y, 8), block::AIR);
     map.surface_changes
-        .push(TerrainChange::Chunk(ChunkPos { x: 1, z: 0 }));
+        .push(TerrainChange::Chunk(ChunkPos { x: 1, z: 0 }), map.time);
     {
         let mut view = finder.view(&map);
         assert_eq!(view.surface(boundary), ground::Surface::Ground);
@@ -1505,8 +1544,14 @@ fn change_ring_wrap_and_overflow_update_paths_and_cache() {
         TerrainChanges::Exact(head, tail) => {
             assert_eq!(head.len(), 8);
             assert_eq!(tail.len(), 8);
-            assert_eq!(tail[6], TerrainChange::Block(BlockPos::new(7, Y, 8)));
-            assert_eq!(tail[7], TerrainChange::Block(BlockPos::new(7, Y + 1, 8)));
+            assert_eq!(
+                tail[6].change(),
+                TerrainChange::Block(BlockPos::new(7, Y, 8))
+            );
+            assert_eq!(
+                tail[7].change(),
+                TerrainChange::Block(BlockPos::new(7, Y + 1, 8))
+            );
         }
         _ => panic!("expected wrapped exact slice"),
     }

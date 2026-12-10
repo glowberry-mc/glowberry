@@ -827,8 +827,8 @@ impl World {
                 self.arrived += 1;
                 self.block_revision = self.block_revision.wrapping_add(1);
                 let change = crate::entity::physics::TerrainChange::Chunk(pos);
-                self.path_changes.push(change);
-                self.surface_changes.push(change);
+                self.path_changes.push(change, self.time);
+                self.surface_changes.push(change, self.time);
                 self.light.chunk_loaded(pos.x, pos.z);
                 count += 1;
                 if count == LIGHT_BATCH_SIZE {
@@ -1223,13 +1223,13 @@ impl World {
             // Vanilla only notifies navigating mobs when the collision shape changes.
             if self.path_changes.is_watching() && old.data().collision != state.data().collision {
                 self.path_changes
-                    .push(crate::entity::physics::TerrainChange::Block(pos));
+                    .push(crate::entity::physics::TerrainChange::Block(pos), self.time);
             }
             if self.surface_changes.is_watching()
                 && crate::entity::mob::navigation::surface_changed(old, state)
             {
                 self.surface_changes
-                    .push(crate::entity::physics::TerrainChange::Block(pos));
+                    .push(crate::entity::physics::TerrainChange::Block(pos), self.time);
             }
         }
         if old.block() != state.block() {
@@ -1562,8 +1562,8 @@ impl World {
             self.chunks.unload(pos, self.time);
             self.block_revision = self.block_revision.wrapping_add(1);
             let change = crate::entity::physics::TerrainChange::Chunk(pos);
-            self.path_changes.push(change);
-            self.surface_changes.push(change);
+            self.path_changes.push(change, self.time);
+            self.surface_changes.push(change, self.time);
         }
         self.inventory_tickers
             .retain(|&pos| self.chunks.contains_key(&ChunkPos::of_block(pos)));

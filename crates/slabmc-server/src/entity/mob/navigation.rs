@@ -431,22 +431,60 @@ impl Mob {
         finder: &mut SearchScratch,
         rng: &mut Rng,
     ) -> bool {
+        let now = terrain.game_time();
+        let mut replan_at = self.nav_replan_at;
+        let mut pending = self.pending_replan();
+        let mut immediate: Option<(BlockPos, Intent, i64)> = None;
+
         if let Some(path) = &mut self.path {
-            if self.nav_pending_goal.is_some() {
+            if pending.is_some() && now.saturating_sub(replan_at) <= 20 {
                 path.revision = terrain.path_revision();
-            } else if path.observe_changes(terrain, self.pos) {
+            } else {
                 let (target, goal) = (path.target, path.goal);
-                self.queue_replan(target, goal);
+                path.observe_changes(terrain, self.pos, now, |edit_time| {
+                    if edit_time.saturating_sub(replan_at) > 20 {
+                        replan_at = edit_time;
+                        immediate = Some((target, goal, edit_time));
+                        pending = None;
+                    } else {
+                        pending = Some((target, goal));
+                    }
+                    !(pending.is_some() && now.saturating_sub(replan_at) <= 20)
+                });
             }
         }
-        if let Some((destination, pending_goal)) = self.pending_replan()
-            && terrain.game_time().saturating_sub(self.nav_replan_at) > 20
-            && self.ty.navigation.can_plan(terrain, self)
+
+        if let Some((destination, pending_goal)) = pending
+            && now.saturating_sub(replan_at) > 20
         {
-            self.nav_replan_at = terrain.game_time();
-            self.nav_pending_goal = None;
-            self.path = finder.find(terrain, self, pending_goal, Some(destination), rng);
-            return true;
+            immediate = Some((destination, pending_goal, now));
+            pending = None;
+        }
+
+        if let Some((destination, goal, stamp)) = immediate {
+            if self.ty.navigation.can_plan(terrain, self) {
+                self.nav_replan_at = stamp;
+                let previous = self.path.take();
+                self.path = finder.find(terrain, self, goal, Some(destination), rng);
+                if let (Some(old), Some(new_path)) = (previous.as_deref(), self.path.as_deref_mut())
+                {
+                    new_path.carry_progress(old);
+                }
+                if self.path.is_some()
+                    && let Some((pending_target, pending_goal)) = pending
+                {
+                    self.queue_replan(pending_target, pending_goal);
+                } else {
+                    self.nav_pending_goal = None;
+                }
+                return true;
+            }
+            self.queue_replan(destination, goal);
+            return false;
+        }
+
+        if let Some((pending_target, pending_goal)) = pending {
+            self.queue_replan(pending_target, pending_goal);
         }
         false
     }
@@ -691,24 +729,48 @@ impl Mob {
 }
 
 impl Path {
-    /// Returns whether a collision-changing edit or chunk boundary event
-    /// touched this path's remaining area, matching vanilla's midpoint radius
-    /// check.
-    fn observe_changes(&mut self, terrain: &dyn Terrain, mob_pos: [f64; 3]) -> bool {
+    fn carry_progress(&mut self, old: &Path) {
+        let (Some(&old_start), Some(&new_start)) = (old.nodes.first(), self.nodes.first()) else {
+            return;
+        };
+        let old_origin = BlockPos::from_packed(old_start);
+        let new_origin = BlockPos::from_packed(new_start);
+        self.progress_ticks = old.progress_ticks;
+        self.checkpoint = [
+            old.checkpoint[0] + (old_origin.x - new_origin.x) as f32,
+            old.checkpoint[1] + (old_origin.y - new_origin.y) as f32,
+            old.checkpoint[2] + (old_origin.z - new_origin.z) as f32,
+        ];
+    }
+
+    /// Feeds each relevant collision-changing edit or chunk boundary event
+    /// since the last observation to `on_hit` with its level `game_time`,
+    /// stopping early if `on_hit` returns `false`.
+    fn observe_changes(
+        &mut self,
+        terrain: &dyn Terrain,
+        mob_pos: [f64; 3],
+        now: i64,
+        mut on_hit: impl FnMut(i64) -> bool,
+    ) {
         let revision = terrain.path_revision();
         if self.revision == revision {
-            return false;
+            return;
         }
-        let affected = match terrain.path_changes_since(self.revision) {
-            TerrainChanges::None => false,
-            TerrainChanges::Exact(head, tail) => head
-                .iter()
-                .chain(tail.iter())
-                .any(|&change| self.affected_by(mob_pos, change)),
-            TerrainChanges::Overflow => true,
-        };
+        match terrain.path_changes_since(self.revision) {
+            TerrainChanges::None => {}
+            TerrainChanges::Exact(head, tail) => {
+                for &entry in head.iter().chain(tail.iter()) {
+                    if self.affected_by(mob_pos, entry.change()) && !on_hit(entry.time(now)) {
+                        break;
+                    }
+                }
+            }
+            TerrainChanges::Overflow => {
+                let _ = on_hit(now);
+            }
+        }
         self.revision = revision;
-        affected
     }
 
     fn affected_by(&self, mob_pos: [f64; 3], change: TerrainChange) -> bool {

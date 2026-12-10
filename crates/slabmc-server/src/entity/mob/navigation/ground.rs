@@ -148,8 +148,8 @@ impl Cache {
             TerrainChanges::Exact(head, tail) => {
                 let mut blocks = 0usize;
                 let mut chunks = 0usize;
-                for change in head.iter().chain(tail.iter()) {
-                    match change {
+                for &entry in head.iter().chain(tail.iter()) {
+                    match entry.change() {
                         TerrainChange::Block(_) => blocks += 1,
                         TerrainChange::Chunk(_) => chunks += 1,
                     }
@@ -159,8 +159,8 @@ impl Cache {
                 if blocks > 32 || chunks > 4 {
                     self.clear();
                 } else {
-                    for &change in head.iter().chain(tail.iter()) {
-                        match change {
+                    for &entry in head.iter().chain(tail.iter()) {
+                        match entry.change() {
                             TerrainChange::Block(pos) => self.invalidate_block(pos),
                             TerrainChange::Chunk(chunk) => self.invalidate_chunk(chunk),
                         }
