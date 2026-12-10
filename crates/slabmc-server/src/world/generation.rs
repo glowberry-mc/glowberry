@@ -1150,7 +1150,7 @@ impl Region<'_> {
         let saved = slot
             .and_then(|slot| self.chunks[slot].as_deref())
             .and_then(|chunk| storage::structure_start(chunk, start.id()))
-            .and_then(Start::from_nbt);
+            .and_then(|tag| Start::from_nbt(start.id(), tag));
         let before = saved.unwrap_or_else(|| start.clone());
         let mut placed = before.clone();
         placed.place(self, random, clip);

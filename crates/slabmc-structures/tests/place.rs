@@ -509,7 +509,8 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         match fields[0] {
             "nbt" if start.is_none() && fields.len() == 2 => {
                 let tag = unhex(fields[1]);
-                let vanilla = Start::from_nbt(&tag).expect("a start this crate builds");
+                let vanilla = Start::from_nbt(STRUCTURES[structure].id, &tag)
+                    .expect("a start this crate builds");
                 if matches!(
                     kind,
                     Kind::Jigsaw(_)

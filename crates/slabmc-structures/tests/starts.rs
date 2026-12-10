@@ -190,7 +190,7 @@ fn starts_match_vanilla() {
                     Some(start) if start.nbt() != *tag => differ.push((key.1, key.2)),
                     Some(start) => {
                         // What was written must read back the same.
-                        assert_eq!(Start::from_nbt(tag).as_ref(), Some(&**start));
+                        assert_eq!(Start::from_nbt(definition.id, tag).as_ref(), Some(&**start));
                         matched += 1;
                     }
                 }

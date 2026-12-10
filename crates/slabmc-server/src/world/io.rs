@@ -1001,7 +1001,7 @@ mod tests {
         let mut start_chunk = Box::new(Chunk::empty());
         Overworld::new(42).begin_structures(root, &mut start_chunk);
         let record = storage::structure_start(&start_chunk, HOLD).unwrap();
-        let (index, _, _, (x, z)) = slabmc_structures::Start::from_nbt(record)
+        let (index, _, _, (x, z)) = slabmc_structures::Start::from_nbt(HOLD, record)
             .unwrap()
             .pending_flags()
             .find(|(_, flag, ..)| *flag == "Mob")

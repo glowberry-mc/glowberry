@@ -575,7 +575,6 @@ impl Start {
             .map(|piece| Tag::compound(piece.nbt()))
             .collect();
         Compound::new()
-            .with("id", self.id())
             .with("ChunkX", self.chunk.0)
             .with("ChunkZ", self.chunk.1)
             .with("references", 0i32)
@@ -584,8 +583,11 @@ impl Start {
 
     /// Reads a saved start back, or `None` if this crate can't place it:
     /// an unknown structure, or any piece it doesn't build.
-    pub fn from_nbt(tag: &Compound) -> Option<Self> {
-        let id = tag.str("id")?;
+    pub fn from_nbt(id: &str, tag: &Compound) -> Option<Self> {
+        // Older starts repeat the id inside the record, including the INVALID sentinel.
+        if tag.str("id").is_some_and(|saved| saved != id) {
+            return None;
+        }
         let structure = STRUCTURES.iter().position(|entry| entry.id == id)?;
         let pieces: Option<Vec<Piece>> = tag
             .list("Children")?

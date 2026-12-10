@@ -231,7 +231,7 @@ fn finish_rooms(extra: &mut Compound, mut completed: impl FnMut(Room, ChunkPos) 
         let Some(record) = starts.compound_mut(id) else {
             continue;
         };
-        let Some(start) = slabmc_structures::Start::from_nbt(record) else {
+        let Some(start) = slabmc_structures::Start::from_nbt(id, record) else {
             continue;
         };
         let Some(Tag::List(children)) = record.get_mut("Children") else {
