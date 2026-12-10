@@ -80,9 +80,13 @@ use crate::{
 };
 
 /// Chunk positions hash with a rotate and a multiply: the light engine
-/// looks chunks up for every voxel it crosses a chunk border into.
+/// looks chunks up for every voxel it crosses a chunk border into. Entity
+/// ids use it too, for the lookups entity tracking makes each tick.
 #[derive(Default)]
 pub struct ChunkHasher(u64);
+
+/// A set keyed by chunk positions or entity ids, hashed cheaply.
+pub type FastSet<K> = HashSet<K, BuildHasherDefault<ChunkHasher>>;
 
 impl Hasher for ChunkHasher {
     fn finish(&self) -> u64 {

@@ -2,7 +2,7 @@
 //! and handles packets between ticks, as vanilla's main thread does.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     net::IpAddr,
     sync::{
         Arc,
@@ -53,7 +53,7 @@ use crate::{
     rng::Rng,
     vitals::Vitals,
     world::{
-        Dimension, View, World,
+        Dimension, FastSet, View, World,
         chunk::{ChunkPacket, ChunkPos},
     },
 };
@@ -285,7 +285,7 @@ struct Player {
     spawn_protection: u32,
     digging: survival::Digging,
     /// Entities this player's client knows of.
-    tracking: HashSet<i32>,
+    tracking: FastSet<i32>,
     /// The latest block change sequence to acknowledge next tick.
     ack: Option<i32>,
 }
@@ -423,7 +423,7 @@ impl Player {
 /// Paces chunk sending the way vanilla's chunk batches do: the client says
 /// how many chunks per tick it can take, and acknowledges each batch.
 struct ChunkSender {
-    sent: HashSet<ChunkPos>,
+    sent: FastSet<ChunkPos>,
     /// Waiting to be sent, nearest last so `pop` takes the nearest.
     pending: Vec<ChunkPos>,
     batches_in_flight: u32,
@@ -433,7 +433,7 @@ struct ChunkSender {
 impl ChunkSender {
     fn new() -> Self {
         Self {
-            sent: HashSet::new(),
+            sent: FastSet::default(),
             pending: Vec::new(),
             batches_in_flight: 0,
             chunks_per_tick: 9.0,
@@ -764,7 +764,7 @@ impl Game {
             sent_vitals: None,
             spawn_protection: 60,
             digging: survival::Digging::default(),
-            tracking: HashSet::new(),
+            tracking: FastSet::default(),
             ack: None,
             open_container: None,
             next_container_id: 0,

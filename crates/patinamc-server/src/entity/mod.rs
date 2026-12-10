@@ -17,12 +17,15 @@ pub mod projectile;
 pub mod saved;
 pub mod tnt;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, hash::BuildHasherDefault};
 
 use patinamc_data::Aabb;
 use patinamc_protocol::item::ItemStack;
 
-use crate::{rng::Rng, world::chunk::ChunkPos};
+use crate::{
+    rng::Rng,
+    world::{ChunkHasher, chunk::ChunkPos},
+};
 use arrow::Arrow;
 use falling_block::FallingBlock;
 use fireball::Fireball;
@@ -125,7 +128,7 @@ pub struct Entities {
     mobs: Vec<Pool<Mob>>,
     order: Vec<Slot>,
     sections: HashMap<SectionKey, Vec<Slot>>,
-    by_id: HashMap<i32, Slot>,
+    by_id: HashMap<i32, Slot, BuildHasherDefault<ChunkHasher>>,
 }
 
 impl Entities {
