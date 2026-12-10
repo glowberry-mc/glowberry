@@ -410,23 +410,43 @@ mod tests {
             .collect()
     }
 
+    /// Checks one `reach` line: chunk, position, step, length and thickness.
+    fn check_reach(line: &str) {
+        let (input, output) = line.split_once(" : ").unwrap();
+        let fields: Vec<&str> = input.split(' ').collect();
+        if fields.len() < 8 {
+            // An older dump that left out the step, length and thickness.
+            return;
+        }
+        let n = |i: usize| fields[i].parse::<f64>().unwrap();
+        let chunk = (n(1) as i32, n(2) as i32);
+        let thickness = fields[7].parse().unwrap();
+        assert_eq!(got.to_string(), output, "{input}");
+    }
+
     #[test]
     fn ellipsoids_match_vanilla() {
         let Some(text) = probe("ellipsoids.txt") else {
             return;
         };
         for line in text.lines() {
+            if line.starts_with("reach ") {
+                check_reach(line);
+                continue;
+            }
             let (input, output) = line.split_once(" :").unwrap();
             let fields: Vec<&str> = input.split(' ').collect();
             let n = |i: usize| fields[i].parse::<f64>().unwrap();
             let chunk = (n(1) as i32, n(2) as i32);
-            if fields[0] == "reach" {
-                // Probed with the radius as the thickness and made up steps,
-                // which only the outcome depends on.
-                continue;
-            }
-            let mut got = Vec::new();
-            let mut carve = |x, y, z| got.push((x, y, z));
+            // `offered` refuses nothing, and lists the y the test was given
+            // before each cell.
+            let offered = fields[0] == "offered";
+            let tested = std::cell::RefCell::new(String::new());
+            let mut got = String::new();
+            let mut carve = |x, y, z| {
+                got.push_str(&tested.take());
+                got.push_str(&format!(" {x},{y},{z}"));
+            };
             let mut target = Target {
                 chunk,
                 bounds: OVERWORLD,
@@ -439,10 +459,24 @@ mod tests {
                 [n(3), n(4), n(5)],
                 n(6),
                 n(7),
-                |dx, dy, dz, _| dx * dx + dy * dy + dz * dz >= 1.0,
+                |dx, dy, dz, y| {
+                    if offered {
+                        tested.borrow_mut().push_str(&format!(" y{y}"));
+                        return false;
+                    }
+                    dx * dx + dy * dy + dz * dz >= 1.0
+                },
             );
-            assert_eq!(got, cells(output), "{input}");
+            assert_eq!(got, output, "{input}");
         }
+    }
+
+    #[test]
+    fn reach_matches_vanilla() {
+        let Some(text) = probe("reach.txt") else {
+            return;
+        };
+        text.lines().for_each(check_reach);
     }
 
     #[test]

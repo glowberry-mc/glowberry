@@ -79,6 +79,24 @@ pub struct Ore {
     scattered: bool,
 }
 
+/// One of the balls a vein is made of.
+struct Blob {
+    centre: [f64; 3],
+    radius: f64,
+}
+
+impl Blob {
+    /// Whether the middle of the block at `cell` is inside the ball.
+    fn holds(&self, cell: [i32; 3]) -> bool {
+        let reach: f64 = (0..3)
+            .map(|axis| {
+                let off = (f64::from(cell[axis]) + 0.5 - self.centre[axis]) / self.radius;
+                off * off
+            })
+            .sum();
+        reach < 1.0
+    }
+}
 
 impl Ore {
     pub fn parse(json: &Value) -> Self {
@@ -108,9 +126,12 @@ impl Ore {
         let size = self.size as f32;
         let angle = random.next_f32() * PI;
         let spread = size / 8.0;
+        // The ends lie along the angle by its sine and cosine in double
+        // precision: `places/ore_edge.txt` has veins where single precision
+        // would move a block on the edge.
         let (dx, dz) = (
-            f64::from(angle.sin() * spread),
-            f64::from(angle.cos() * spread),
+            f64::from(angle).sin() * f64::from(spread),
+            f64::from(angle).cos() * f64::from(spread),
         );
         let ends = [
             [
@@ -141,6 +162,86 @@ impl Ore {
         self.fill(level, random, ends, low, [width, height])
     }
 
+    /// Strings `size` balls from one end of the vein to the other, fattest
+    /// half way, then offers each block inside any of them to the targets
+    /// once. Every ball fits in the box from `low` that is `width` across
+    /// and `height` tall. Says whether any block was placed.
+    ///
+    /// From the probe's traces: each ball draws one double for its girth,
+    /// all before a block is looked at, and the blocks go in x, then z, then
+    /// y order, which decides which air exposure draw each one gets. A ball
+    /// sits its fraction of the way along in single precision and swells by
+    /// the quantised sine plus one, also in single precision:
+    /// `places/ore_sine.txt` and `places/ore_edge.txt` hold veins where any
+    /// other rounding moves a block. A ball inside another changes nothing,
+    /// so none are left out.
+    fn fill(
+        &self,
+        random: &mut FeatureRandom,
+        [from, to]: [[f64; 3]; 2],
+        low: [i32; 3],
+        [width, height]: [i32; 2],
+    ) -> bool {
+        // One bit per block of the box, in the order they are visited.
+        let (width, height) = (width as usize, height as usize);
+        let index = |[x, y, z]: [i32; 3]| {
+            let [x, y, z] = [x - low[0], y - low[1], z - low[2]].map(|n| n as usize);
+            (x * width + z) * height + y
+        };
+        let mut inside = vec![0_u64; (width * width * height).div_ceil(64)];
+        let girth = f64::from(self.size) / 16.0;
+        for i in 0..self.size {
+            let along = i as f32 / self.size as f32;
+            let swell = f64::from(trig::sin(f64::from(PI * along)) + 1.0);
+            let ball = Blob {
+                centre: std::array::from_fn(|axis| {
+                    from[axis] + (to[axis] - from[axis]) * f64::from(along)
+                }),
+                radius: (swell * (random.next_f64() * girth) + 1.0) / 2.0,
+            };
+            let span = |axis: usize| {
+                let (middle, r) = (ball.centre[axis], ball.radius);
+                (middle - r).floor() as i32..=(middle + r).floor() as i32
+            };
+            for x in span(0) {
+                for y in span(1) {
+                    for z in span(2) {
+                        if ball.holds([x, y, z]) {
+                            let bit = index([x, y, z]);
+                            inside[bit / 64] |= 1 << (bit % 64);
+                        }
+                    }
+                }
+            }
+        }
+        let bounds = level.bounds();
+        let mut placed = false;
+        for bit in (0..width * width * height).filter(|bit| inside[bit / 64] >> (bit % 64) & 1 == 1)
+        {
+            let (column, y) = (bit / height, bit % height);
+            let pos = [
+                low[0] + (column / width) as i32,
+                low[1] + y as i32,
+                low[2] + (column % width) as i32,
+            ];
+            let [x, y, z] = pos;
+            if !(bounds.min_y..=bounds.max_y).contains(&y) {
+                continue;
+            }
+            // Only the first target that takes the block is tried: one
+            // that loses the exposure draw doesn't hand it to the next.
+            let current = level.block(x, y, z);
+            let Some((_, state)) = self.targets.iter().find(|(rule, _)| rule.test(current, y))
+            else {
+                continue;
+            };
+            if self.keeps(level, random, pos) {
+                level.set_block(x, y, z, *state);
+                placed = true;
+            }
+        }
+        placed
+    }
 
     /// Up to `size` single blocks. Each may land one block further from
     /// the origin than the one before, up to seven.

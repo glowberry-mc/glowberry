@@ -1,2 +1,10 @@
 # The vein crosses the wall of an air pocket. Exposure draws depend on the order of its blocks.
 bedrock,stone*140 / 0..4 -2..1 : bedrock,stone*101,air*3,stone*36 | 1..12 | 0 40 0 | minecraft:plains | {"feature":"minecraft:ore_coal_buried","placement":[]}
+# Three pockets the vein can cross, with draws for half and most of the exposed blocks.
+bedrock,stone*140 / 0..4 -2..1 : bedrock,stone*101,air*3,stone*36 / -4..-1 -3..0 : bedrock,stone*102,air*2,stone*36 / -2..1 1..4 : bedrock,stone*100,air,stone*39 | 1..400 | 0 40 0 | minecraft:plains | {"feature":"minecraft:ore_coal_buried","placement":[]}
+bedrock,stone*140 / 0..4 -2..1 : bedrock,stone*101,air*3,stone*36 / -4..-1 -3..0 : bedrock,stone*102,air*2,stone*36 / -2..1 1..4 : bedrock,stone*100,air,stone*39 | 1..200 | 0 40 0 | minecraft:plains | {"feature":"minecraft:ore_diamond_large","placement":[]}
+# Tuff above y 4 matches two of coal's targets, so an exposed block can be offered twice.
+bedrock,tuff*140 / 0..4 -2..1 : bedrock,tuff*101,air*3,tuff*36 | 1..200 | 0 40 0 | minecraft:plains | {"feature":"minecraft:ore_coal_buried","placement":[]}
+# Veins that reach out of the world, with a target that takes anything.
+bedrock,stone*140 | 1..100 | 0 -63 0 | minecraft:plains | {"feature":{"type":"minecraft:ore","size":12,"discard_chance_on_air_exposure":0.5,"targets":[{"target":{"predicate_type":"minecraft:always_true"},"state":"minecraft:gold_block"}]},"placement":[]}
+bedrock,stone*140 | 1..100 | 0 318 0 | minecraft:plains | {"feature":{"type":"minecraft:ore","size":12,"discard_chance_on_air_exposure":0.5,"targets":[{"target":{"predicate_type":"minecraft:always_true"},"state":"minecraft:gold_block"}]},"placement":[]}

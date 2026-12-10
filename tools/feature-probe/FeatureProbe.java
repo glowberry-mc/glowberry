@@ -166,6 +166,7 @@ public final class FeatureProbe {
          case "order" -> order();
          case "carver" -> carver(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]), Integer.parseInt(args[5]), Integer.parseInt(args[6]));
          case "ellipsoids" -> ellipsoids();
+         case "reach" -> reach();
          case "mth" -> mth();
          case "providers" -> providers(args[1]);
          case "carvers" -> carvers(args[1], Long.parseLong(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4]));
@@ -284,10 +285,11 @@ public final class FeatureProbe {
    /** The cells the shared ellipsoid helper hands out, for random shapes around one chunk, with nothing skipped. */
    static void ellipsoids() {
       RandomSource pick = new XoroshiroRandomSource(7);
-      for (int i = 0; i < 300; i++) {
+      for (int i = 0; i < 500; i++) {
          ChunkPos chunk = new ChunkPos(pick.nextInt(9) - 4, pick.nextInt(9) - 4);
          double x = chunk.getMinBlockX() + pick.nextDouble() * 48 - 16;
-         double y = pick.nextDouble() * 400 - 80;
+         // The first 300 span the world; the rest sit by its floor.
+         double y = i < 300 ? pick.nextDouble() * 400 - 80 : pick.nextDouble() * 20 - 72;
          double z = chunk.getMinBlockZ() + pick.nextDouble() * 48 - 16;
          double hr = pick.nextDouble() * 8;
          double vr = pick.nextDouble() * 8;
@@ -299,8 +301,51 @@ public final class FeatureProbe {
          };
          WorldCarver.carveEllipsoid(chunk, x, y, z, hr, vr, output, (dx, dy, dz, by) -> dx * dx + dy * dy + dz * dz >= 1.0);
          System.out.println(sb);
-         boolean reach = WorldCarver.canReach(chunk, x, z, pick.nextInt(50), 50 + pick.nextInt(60), (float)hr);
-         System.out.println("reach " + chunk.x() + " " + chunk.z() + " " + x + " " + z + " : " + reach);
+         // Again with nothing refused, to show which cells the helper offers and the y it gives the test.
+         StringBuilder offered = new StringBuilder("offered " + chunk.x() + " " + chunk.z() + " " + x + " " + y + " " + z + " " + hr + " " + vr + " :");
+         CarverOutput all = new CarverOutput() {
+            public void carve(int cx, int cy, int cz) { offered.append(' ').append(cx).append(',').append(cy).append(',').append(cz); }
+            public int minY() { return -64; }
+            public int maxY() { return 319; }
+         };
+         WorldCarver.carveEllipsoid(chunk, x, y, z, hr, vr, all, (dx, dy, dz, by) -> {
+            offered.append(" y").append(by);
+            return false;
+         });
+         System.out.println(offered);
+         int step = pick.nextInt(50);
+         int length = 50 + pick.nextInt(60);
+         boolean reach = WorldCarver.canReach(chunk, x, z, step, length, (float)hr);
+         System.out.println("reach " + chunk.x() + " " + chunk.z() + " " + x + " " + z + " " + step + " " + length + " " + (float)hr + " : " + reach);
+      }
+   }
+
+   /** The carvers' reach test, for walks spread out to well beyond where it gives up on a chunk. */
+   static void reach() {
+      RandomSource pick = new XoroshiroRandomSource(13);
+      for (int i = 0; i < 20000; i++) {
+         ChunkPos chunk = new ChunkPos(pick.nextInt(9) - 4, pick.nextInt(9) - 4);
+         double x = chunk.getMinBlockX() + 8 + (pick.nextDouble() - 0.5) * 300;
+         double z = chunk.getMinBlockZ() + 8 + (pick.nextDouble() - 0.5) * 300;
+         int length = 1 + pick.nextInt(140);
+         int step = pick.nextInt(length);
+         float thickness = pick.nextFloat() * 12;
+         boolean reach = WorldCarver.canReach(chunk, x, z, step, length, thickness);
+         System.out.println("reach " + chunk.x() + " " + chunk.z() + " " + x + " " + z + " " + step + " " + length + " " + thickness + " : " + reach);
+      }
+      // Walks right on the edge, between the limits the margin gives when added up in single and in double
+      // precision, to show which one it is.
+      for (int i = 0; i < 4000; i++) {
+         float thickness = pick.nextFloat() * 12;
+         int length = 1 + pick.nextInt(140);
+         double single = (double)(thickness + 18.0F);
+         double wide = (double)thickness + 18.0;
+         double low = Math.min(single * single, wide * wide);
+         double high = Math.max(single * single, wide * wide);
+         if (low == high) continue;
+         double x = 8 + Math.sqrt((double)length * length + (low + high) / 2);
+         boolean reach = WorldCarver.canReach(new ChunkPos(0, 0), x, 8.0, 0, length, thickness);
+         System.out.println("reach 0 0 " + x + " 8.0 0 " + length + " " + thickness + " : " + reach);
       }
    }
 

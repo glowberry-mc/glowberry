@@ -1,0 +1,13 @@
+# Gravel veins that the sine in the balls' swelling decides: the quantised sine puts a block on the edge where the exact one wouldn't.
+bedrock,stone*140 | 2387..2387 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 2517..2517 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 2695..2695 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 2727..2727 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 2890..2890 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 5686..5686 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 5832..5832 | 0 20 0 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+# Gravel veins where the balls' fraction of the way along in double precision would move a block.
+bedrock,stone*140 | 210819..210819 | 3001 20 -2717 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 226748..226748 | 3001 20 -2717 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 333623..333623 | 3001 20 -2717 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}
+bedrock,stone*140 | 369834..369834 | 3001 20 -2717 | minecraft:plains | {"feature":"minecraft:ore_gravel","placement":[]}

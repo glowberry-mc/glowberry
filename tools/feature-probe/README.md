@@ -17,7 +17,8 @@ from `GLOWBERRY_FEATURE_PROBE` and skip when it is unset:
 | `order` | `order.txt` | Every overworld placed feature with its step and index |
 | `mth` | `mth.txt` | Vanilla's table sine and cosine, by angle |
 | `providers <in>` | `providers.txt` | Samples of int, float and height providers given as JSON |
-| `ellipsoids` | `ellipsoids.txt` | Cells one carver ellipsoid hands out, and the reach test |
+| `ellipsoids` | `ellipsoids.txt` | Cells one carver ellipsoid hands out, every cell it offers with the y its test sees, and the reach test |
+| `reach` | `reach.txt` | The carvers' reach test for walks spread well beyond a chunk |
 | `carvers <name> <seed> <radius> <limit>` | `carvers_<name>.txt` | Every cell a carver's walks hand a target chunk |
 | `carver <name> <seed> ox oz tx tz` | | One carver walk with its draws traced |
 | `simplex` | `simplex.txt` | The biome info noise and other simplex samples |
@@ -96,7 +97,15 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
 - **Providers.** Matched on all 5,800 samples, including how many draws each
   spends.
 - **Carvers.** Walks reach seven chunks, and every chunk within eight is
-  tried. They only mark cells. Each column is then carved top down: a marked
+  tried. A walk gives up on a chunk once its flat distance from the chunk's
+  middle, squared, passes the steps it has left squared plus its thickness
+  and 18 squared. The margin is added up in single precision, 2 and then 16:
+  the last part of the `reach` dump puts walks between the ways of adding it
+  up, and only that one fits all of them. An ellipsoid offers only
+  columns whose middle is inside its ellipse, each from one above the highest
+  whole y it reaches down to the lowest, above the world's floor and no
+  higher than the top it is given. Its vertical offset is taken half a block
+  below the cell, which is why a canyon's widths are read one layer down. They only mark cells. Each column is then carved top down: a marked
   cell becomes what the aquifer holds there at density zero, bedrock and the
   two lowest layers stay, and dirt under a run of marked cells that began at
   grass or mycelium takes the surface rule's top block.
@@ -191,6 +200,23 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
 
   `places/stone.txt` replays the overlap on the fake level: three or four
   stone ores in a `sequence`, each a few blocks from the last.
+- **Ore veins.** `size` balls are strung evenly from one end of the vein to
+  the other, each drawing one double for its girth before any block is read,
+  and fattest half way. Each block inside any ball is offered once, in x,
+  then z, then y order; `places/ore_exposure.txt` shows that order through
+  which air exposure draw each block takes. A block goes to the first target
+  that accepts it, and losing the exposure draw doesn't pass it to the next:
+  tuff above y 4 matches two of coal's targets. Blocks outside the world
+  draw nothing, even for a target that takes anything. Leaving out balls
+  that sit inside others can't change the result, so Glowberry doesn't.
+  The rounding decides a block on a vein's edge now and then, so it was
+  pinned down with veins picked to tell the candidates apart: a search
+  kept seeds with a block within 2e-6 of a ball's edge where the ways of
+  rounding disagreed, and vanilla placed them (`places/ore_edge.txt`,
+  `places/ore_sine.txt`). Only one way fits all of them: the ends lie along
+  the single precision angle by its sine and cosine in double precision, a
+  ball sits its fraction of the way along in single precision, and it
+  swells by the quantised sine plus one, added in single precision.
 - **Fossils.** One draw turns the fossil, one picks it. Its box is
   centred on the origin and sits 15 to 24 blocks under the lowest
   `OCEAN_FLOOR_WG` height of its footprint, no lower than ten above the
