@@ -129,6 +129,8 @@ Palettes are compacted when a chunk is saved, as vanilla does. A section that dr
 
 Per chunk: about 24 KB of block data plus 1 KB fixed.
 
+The world's chunk map holds `Box<Chunk>`. A chunk is 1,680 B inline, and a hash table always keeps slots spare (781 of 2,048 with 1,267 chunks) and holds two tables while it grows. Chunks stored in the table itself cost 3.46 MB there, where the boxes and a table of pointers cost 2.2 MB. The IO thread already hands chunks over boxed, so loading and unloading move a pointer.
+
 ### Biomes and heightmaps
 
 Biomes are almost always uniform per section, so the enum above is enough. All four heightmaps stay inline in wire layout: the two the client needs are copied straight into the packet, and deriving the other two lazily would save 600 B per chunk, which is not worth a code path.

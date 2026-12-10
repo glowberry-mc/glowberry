@@ -495,7 +495,7 @@ mod tests {
             let mut chunk = storage::load(data, patinamc_light::Height::OVERWORLD).unwrap();
             chunk.ticks.as_mut().unwrap().activate(100);
             world.time = 105;
-            world.chunks.insert(at, chunk);
+            world.chunks.insert(at, Box::new(chunk));
             world.ticking.insert(at);
 
             // A duplicate request leaves the earlier request and its priority alone.

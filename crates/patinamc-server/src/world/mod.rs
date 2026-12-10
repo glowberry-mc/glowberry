@@ -102,6 +102,8 @@ impl Hasher for ChunkHasher {
     }
 }
 
+/// Chunks are boxed: a chunk is 1,680 B inline, and a hash table keeps up
+/// to half its slots empty and holds two tables while it grows.
 
 // Share each light pass across nearby arrivals. Check the budget between
 // passes so the game thread never takes on the whole IO backlog at once.
@@ -114,11 +116,11 @@ impl LightWorld for Loaded<'_> {
     type Chunk = Chunk;
 
     fn chunk(&self, x: i32, z: i32) -> Option<&Chunk> {
-        self.0.get(&ChunkPos { x, z })
+        self.0.get(&ChunkPos { x, z }).map(Box::as_ref)
     }
 
     fn chunk_mut(&mut self, x: i32, z: i32) -> Option<&mut Chunk> {
-        self.0.get_mut(&ChunkPos { x, z })
+        self.0.get_mut(&ChunkPos { x, z }).map(Box::as_mut)
     }
 }
 
@@ -692,7 +694,7 @@ impl World {
                                 .map(|entry| entry.pos.world_pos(pos)),
                         );
                         self.portals.chunk_loaded(pos, &chunk);
-                        self.chunks.insert(pos, *chunk);
+                        self.chunks.insert(pos, chunk);
                         pos
                     }
                     io::Loaded::Failed(pos) => {
@@ -700,7 +702,7 @@ impl World {
                         let empty = Chunk::empty_in(self.height);
                         // Shown empty, so no portal in it can be a way out.
                         self.portals.chunk_loaded(pos, &empty);
-                        self.chunks.insert(pos, empty);
+                        self.chunks.insert(pos, Box::new(empty));
                         pos
                     }
                     io::Loaded::Cancelled(pos) => {
@@ -891,7 +893,7 @@ impl World {
 
     /// A chunk that is already loaded, without asking for it to load.
     pub fn loaded(&self, pos: ChunkPos) -> Option<&Chunk> {
-        self.chunks.get(&pos)
+        self.chunks.get(&pos).map(Box::as_ref)
     }
 
     pub fn entity_reads(&mut self) -> Vec<(ChunkPos, Result<Box<EntityRead>, ()>)> {
@@ -1219,7 +1221,7 @@ impl World {
             }
             return None;
         }
-        self.chunks.get(&pos)
+        self.chunks.get(&pos).map(Box::as_ref)
     }
 
     pub fn loaded_chunks(&self) -> usize {
@@ -1246,7 +1248,7 @@ impl World {
             if !self.failed.remove(&pos) && chunk.needs_saving() {
                 self.io.send(Request::Save {
                     pos,
-                    chunk: Box::new(chunk),
+                    chunk,
                     time: self.time,
                 });
             }
@@ -1268,7 +1270,7 @@ impl World {
             if chunk.needs_saving() && !self.failed.contains(&pos) {
                 self.io.send(Request::Save {
                     pos,
-                    chunk: Box::new(chunk.clone()),
+                    chunk: chunk.clone(),
                     time: self.time,
                 });
                 saved += 1;
@@ -1321,7 +1323,7 @@ impl World {
             if chunk.needs_saving() && !failed.contains(&pos) {
                 self.io.send(Request::Save {
                     pos,
-                    chunk: Box::new(chunk),
+                    chunk,
                     time: self.time,
                 });
                 saved += 1;
@@ -1487,7 +1489,9 @@ mod tests {
         let mut world = World::open(&config).unwrap();
         for z in -1..=1 {
             for x in -1..=1 {
-                world.chunks.insert(ChunkPos { x, z }, Chunk::empty());
+                world
+                    .chunks
+                    .insert(ChunkPos { x, z }, Box::new(Chunk::empty()));
             }
         }
         run(&mut world);

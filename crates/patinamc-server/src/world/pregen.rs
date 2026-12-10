@@ -172,13 +172,13 @@ fn generate_in_order(
             storage::Room::Mineshaft { at, .. } => terrain
                 .get(&room.chunk())
                 .map(Box::as_ref)
-                .or_else(|| world.chunks.get(&room.chunk()))
+                .or_else(|| world.chunks.get(&room.chunk()).map(Box::as_ref))
                 .is_some_and(|chunk| storage::cave_spider_spawner(chunk, at)),
         });
         if let Some(ticks) = &mut chunk.ticks {
             ticks.activate(world.time);
         }
-        world.chunks.insert(pos, *chunk);
+        world.chunks.insert(pos, chunk);
         world.light.chunk_loaded(pos.x, pos.z);
     }
     drop(terrain);
