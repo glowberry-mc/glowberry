@@ -134,7 +134,6 @@ jobs:
           - bucket
           - nether
           - redstone
-          - fortress
           - end
           - end-eye
     steps:
@@ -159,7 +158,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [recipe, skeleton, piglin]
+        mode: [recipe, skeleton, piglin, fortress]
     steps:
       - uses: actions/checkout@v4
 
