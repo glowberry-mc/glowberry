@@ -86,15 +86,44 @@ struct Blob {
 }
 
 impl Blob {
-    /// Whether the middle of the block at `cell` is inside the ball.
-    fn holds(&self, cell: [i32; 3]) -> bool {
-        let reach: f64 = (0..3)
-            .map(|axis| {
-                let off = (f64::from(cell[axis]) + 0.5 - self.centre[axis]) / self.radius;
+    /// Sets the bit of every block whose middle is inside the ball, through
+    /// `mark`. A block's offset from the centre is taken in radii on each
+    /// axis, squared and added up x, y, z; each axis's squares are worked
+    /// out once per ball into `squares`, so the sum for a block is the same
+    /// to the last bit as working it out afresh for every block.
+    fn mark(&self, squares: &mut [Vec<f64>; 3], mut mark: impl FnMut([i32; 3])) {
+        let mut lows = [0; 3];
+        for (axis, squares) in squares.iter_mut().enumerate() {
+            let (middle, r) = (self.centre[axis], self.radius);
+            let (low, high) = ((middle - r).floor() as i32, (middle + r).floor() as i32);
+            lows[axis] = low;
+            squares.clear();
+            squares.extend((low..=high).map(|cell| {
+                let off = (f64::from(cell) + 0.5 - middle) / r;
                 off * off
-            })
-            .sum();
-        reach < 1.0
+            }));
+        }
+        // Rounded addition never decreases, so a row whose x and y part
+        // already reaches 1 holds nothing, and the blocks a row holds are
+        // one run along z.
+        let [xs, ys, zs] = &*squares;
+        for (x, dx) in (lows[0]..).zip(xs) {
+            for (y, dy) in (lows[1]..).zip(ys) {
+                let flat = dx + dy;
+                if flat >= 1.0 {
+                    continue;
+                }
+                let mut entered = false;
+                for (z, dz) in (lows[2]..).zip(zs) {
+                    if flat + dz < 1.0 {
+                        mark([x, y, z]);
+                        entered = true;
+                    } else if entered {
+                        break;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -189,6 +218,7 @@ impl Ore {
             (x * width + z) * height + y
         };
         let mut inside = vec![0_u64; (width * width * height).div_ceil(64)];
+        let mut squares: [Vec<f64>; 3] = Default::default();
         let girth = f64::from(self.size) / 16.0;
         for i in 0..self.size {
             let along = i as f32 / self.size as f32;
@@ -199,25 +229,24 @@ impl Ore {
                 }),
                 radius: (swell * (random.next_f64() * girth) + 1.0) / 2.0,
             };
-            let span = |axis: usize| {
-                let (middle, r) = (ball.centre[axis], ball.radius);
-                (middle - r).floor() as i32..=(middle + r).floor() as i32
-            };
-            for x in span(0) {
-                for y in span(1) {
-                    for z in span(2) {
-                        if ball.holds([x, y, z]) {
-                            let bit = index([x, y, z]);
-                            inside[bit / 64] |= 1 << (bit % 64);
-                        }
-                    }
-                }
-            }
+            ball.mark(&mut squares, |cell| {
+                let bit = index(cell);
+                inside[bit / 64] |= 1 << (bit % 64);
+            });
         }
         let bounds = level.bounds();
         let mut placed = false;
-        for bit in (0..width * width * height).filter(|bit| inside[bit / 64] >> (bit % 64) & 1 == 1)
-        {
+        let set = inside.iter().enumerate().flat_map(|(word, &bits)| {
+            let mut bits = bits;
+            std::iter::from_fn(move || {
+                (bits != 0).then(|| {
+                    let bit = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    word * 64 + bit
+                })
+            })
+        });
+        for bit in set {
             let (column, y) = (bit / height, bit % height);
             let pos = [
                 low[0] + (column / width) as i32,
@@ -294,6 +323,45 @@ impl Ore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Marking a ball row by row finds the same blocks as testing each one
+    /// in its bounding cube, edges included.
+    #[test]
+    fn ball_marks_every_block_inside() {
+        let mut random = FeatureRandom::new(7);
+        let mut squares = Default::default();
+        for _ in 0..20_000 {
+            let ball = Blob {
+                centre: std::array::from_fn(|_| random.next_f64() * 8.0 - 4.0),
+                radius: (random.next_f64() * 9.0 + 1.0) / 2.0,
+            };
+            let mut marked = Vec::new();
+            ball.mark(&mut squares, |cell| marked.push(cell));
+            let span = |axis: usize| {
+                let (middle, r) = (ball.centre[axis], ball.radius);
+                (middle - r).floor() as i32..=(middle + r).floor() as i32
+            };
+            let mut expected = Vec::new();
+            for x in span(0) {
+                for y in span(1) {
+                    for z in span(2) {
+                        let reach: f64 = [x, y, z]
+                            .iter()
+                            .zip(ball.centre)
+                            .map(|(&cell, middle)| {
+                                let off = (f64::from(cell) + 0.5 - middle) / ball.radius;
+                                off * off
+                            })
+                            .sum();
+                        if reach < 1.0 {
+                            expected.push([x, y, z]);
+                        }
+                    }
+                }
+            }
+            assert_eq!(marked, expected, "{:?} {}", ball.centre, ball.radius);
+        }
+    }
 
     /// The box margin for every size vanilla accepts, 0 to 64, as recorded
     /// from the expression this replaced, which the `places` replays pin.

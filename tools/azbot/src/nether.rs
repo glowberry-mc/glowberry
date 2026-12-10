@@ -90,6 +90,29 @@ async fn walk_to(bot: &Client, z: f64, direction: WalkDirection) -> eyre::Result
     Ok(bot.position()?.z)
 }
 
+/// Walks into the pane of the portal in block `gate`, letting go at `z`.
+/// A busy machine can wake the bot a few ticks after it passes `z`, which
+/// carries it through the pane or short of it, so it steps back in from
+/// whichever side it ended up on.
+async fn walk_into(bot: &Client, z: f64, direction: WalkDirection, gate: f64) -> eyre::Result<f64> {
+    let mut stopped = walk_to(bot, z, direction).await?;
+    for _ in 0..3 {
+        if in_pane(stopped, gate) {
+            break;
+        }
+        println!(
+            "[{}] stopped at z {stopped:.3}, stepping back into the portal",
+            bot.username()
+        );
+        stopped = if stopped < gate + 0.5 {
+            walk_to(bot, gate + 0.23, WalkDirection::Forward).await?
+        } else {
+            walk_to(bot, gate + 0.78, WalkDirection::Backward).await?
+        };
+    }
+    Ok(stopped)
+}
+
 /// Whether a bot at `z` touches the portal in block `gate`: a thin pane in
 /// the middle of the block.
 fn in_pane(z: f64, gate: f64) -> bool {
@@ -162,7 +185,13 @@ async fn check_nether(bot: &Client) -> eyre::Result<()> {
     .await?;
     println!("[{}] lit a 2x3 portal with flint and steel", bot.username());
 
-    let stopped = walk_to(bot, f64::from(gate) + 0.23, WalkDirection::Forward).await?;
+    let stopped = walk_into(
+        bot,
+        f64::from(gate) + 0.23,
+        WalkDirection::Forward,
+        f64::from(gate),
+    )
+    .await?;
     eyre::ensure!(
         in_pane(stopped, f64::from(gate)),
         "Stopped at z {stopped}, outside the portal"
@@ -223,7 +252,7 @@ async fn check_nether(bot: &Client) -> eyre::Result<()> {
         dimension(bot)? == "minecraft:the_nether",
         "Left the Nether without going back into the portal"
     );
-    let stopped = walk_to(bot, portal + 0.78, WalkDirection::Backward).await?;
+    let stopped = walk_into(bot, portal + 0.78, WalkDirection::Backward, portal).await?;
     eyre::ensure!(
         in_pane(stopped, portal),
         "Stopped at z {stopped}, outside the portal"

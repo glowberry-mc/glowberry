@@ -215,13 +215,14 @@ pub fn ellipsoid<F: FnMut(i32, i32, i32)>(
 ) {
     let [x, y, z] = centre;
     let (west, north) = (target.chunk.0 * 16, target.chunk.1 * 16);
-    // Columns of the chunk that the ellipse's bounding square touches, and
-    // the one before them. That column's middle is outside the ellipse
-    // unless the radius is zero and the centre sits mid column on the other
-    // axis: then the offset there is 0/0, which no test refuses, and the
-    // probe shows vanilla offering it.
+    // Columns of the chunk that the ellipse's bounding square touches. With
+    // a zero radius, the one before them too: where the centre sits mid
+    // column on the other axis, the offset there is 0/0, which no test
+    // refuses, and the probe shows vanilla offering it. For any other
+    // radius that column's middle is outside the ellipse.
+    let before = i32::from(horizontal == 0.0);
     let span = |middle: f64, corner: i32| {
-        let low = ((middle - horizontal).floor() as i32 - 1 - corner).max(0);
+        let low = ((middle - horizontal).floor() as i32 - before - corner).max(0);
         let high = ((middle + horizontal).floor() as i32 - corner).min(15);
         low..=high
     };
