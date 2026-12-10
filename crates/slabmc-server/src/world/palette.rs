@@ -136,26 +136,31 @@ pub struct DiskContainer<T> {
 
 /// Maps each entry to its index in a palette built in first-appearance
 /// order, which is how vanilla compacts a container before saving it.
-fn compact<T: Copy + PartialEq>(entries: impl Iterator<Item = T>) -> (Vec<T>, Vec<u16>) {
-    let mut palette: Vec<T> = Vec::new();
+fn compact_indices<T: Copy + PartialEq>(
+    entries: impl Iterator<Item = T>,
+    palette: &mut Vec<T>,
+) -> impl Iterator<Item = u16> {
     let mut last: Option<(T, u16)> = None;
-    let indices = entries
-        .map(|entry| match last {
-            // Runs are common, so skip the search for a repeat.
-            Some((value, index)) if value == entry => index,
-            _ => {
-                let index = match palette.iter().position(|&p| p == entry) {
-                    Some(i) => i,
-                    None => {
-                        palette.push(entry);
-                        palette.len() - 1
-                    }
-                } as u16;
-                last = Some((entry, index));
-                index
-            }
-        })
-        .collect();
+    entries.map(move |entry| match last {
+        // Runs are common, so skip the search for a repeat.
+        Some((value, index)) if value == entry => index,
+        _ => {
+            let index = match palette.iter().position(|&p| p == entry) {
+                Some(i) => i,
+                None => {
+                    palette.push(entry);
+                    palette.len() - 1
+                }
+            } as u16;
+            last = Some((entry, index));
+            index
+        }
+    })
+}
+
+fn compact<T: Copy + PartialEq>(entries: impl Iterator<Item = T>) -> (Vec<T>, Vec<u16>) {
+    let mut palette = Vec::new();
+    let indices = compact_indices(entries, &mut palette).collect();
     (palette, indices)
 }
 
@@ -423,38 +428,52 @@ impl<T: Entry> Container<T> {
             }
             Self::Packed(packed) => packed,
         };
-        let (palette, indices) = if packed.is_global() {
-            let (palette, indices) = compact(packed.indices().map(|raw| T::from_id(raw as u16)));
-            (palette, indices)
-        } else {
-            // Local words already contain indices. Each index needs looking
-            // up only on its first appearance in the compacted palette.
-            let mut palette = Vec::with_capacity(packed.palette.len());
-            let mut remap = [u16::MAX; 1 << MAX_LOCAL_BITS];
-            let mut indices = vec![0u16; ENTRIES];
-            for (slot, index) in indices.iter_mut().zip(packed.indices()) {
-                let new_index = &mut remap[index];
-                if *new_index == u16::MAX {
-                    let entry = packed.palette[index];
-                    let compacted = palette
-                        .iter()
-                        .position(|&known| known == entry)
-                        .unwrap_or_else(|| {
-                            palette.push(entry);
-                            palette.len() - 1
-                        });
-                    *new_index = compacted as u16;
-                }
-                *slot = *new_index;
+        if packed.is_global() {
+            let mut palette = Vec::new();
+            let mut indices = [0u16; ENTRIES];
+            let entries = packed.indices().map(|raw| T::from_id(raw as u16));
+            for (slot, index) in indices
+                .iter_mut()
+                .zip(compact_indices(entries, &mut palette))
+            {
+                *slot = index;
             }
-            (palette, indices)
-        };
+            let bits = disk_bits(palette.len(), T::MIN_BITS);
+            let data = (bits > 0).then(|| pack(indices.into_iter(), bits));
+            return DiskContainer { palette, data };
+        }
+
+        // Local words already contain indices. Build the palette and remap
+        // from first appearances, then only repack if the words must change.
+        let mut palette = Vec::with_capacity(packed.palette.len());
+        let mut remap = [u16::MAX; 1 << MAX_LOCAL_BITS];
+        for index in packed.indices() {
+            if remap[index] != u16::MAX {
+                continue;
+            }
+            let entry = packed.palette[index];
+            let compacted = palette
+                .iter()
+                .position(|&known| known == entry)
+                .unwrap_or_else(|| {
+                    palette.push(entry);
+                    palette.len() - 1
+                });
+            remap[index] = compacted as u16;
+            if palette.len() == packed.palette.len() {
+                break;
+            }
+        }
         let bits = disk_bits(palette.len(), T::MIN_BITS);
         let data = if bits == 0 {
             None
         } else if bits == packed.bits && palette == packed.palette {
             Some(packed.words.clone())
         } else {
+            let mut indices = [0u16; ENTRIES];
+            for (slot, index) in indices.iter_mut().zip(packed.indices()) {
+                *slot = remap[index];
+            }
             Some(pack(indices.into_iter(), bits))
         };
         DiskContainer { palette, data }
