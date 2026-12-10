@@ -476,6 +476,7 @@ impl Large {
             y: pos[1],
             dx: 0.0,
             dz: 0.0,
+            limit: f64::from(16 - radius),
         };
         if radius >= self.wind_radius
             && upper.bluntness >= self.wind_bluntness
@@ -495,21 +496,22 @@ impl Large {
     }
 }
 
+/// The lean of a large speleothem, growing with the distance from the
+/// origin's height. Each axis's lean stops at 16 blocks less the drawn
+/// radius, measured on tall caves, so a wide formation hardly leans at all.
 #[derive(Clone, Copy)]
 struct Wind {
     y: i32,
     dx: f64,
     dz: f64,
+    limit: f64,
 }
 
 impl Wind {
     fn at(self, [x, y, z]: [i32; 3]) -> [i32; 3] {
         let distance = f64::from(y - self.y);
-        [
-            x + (self.dx * distance).floor() as i32,
-            y,
-            z + (self.dz * distance).floor() as i32,
-        ]
+        let lean = |speed: f64| (speed * distance).clamp(-self.limit, self.limit).floor() as i32;
+        [x + lean(self.dx), y, z + lean(self.dz)]
     }
 }
 
