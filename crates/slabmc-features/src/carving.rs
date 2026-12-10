@@ -136,6 +136,7 @@ impl Carvers {
         let (x, z) = (wx & 15, wz & 15);
         let mut above = Cover::Rock;
         let mut previous = i32::MAX;
+        let mut opened_above = false;
         for (index, &word) in words.iter().enumerate().rev() {
             let mut bits = word;
             while bits != 0 {
@@ -148,6 +149,7 @@ impl Carvers {
                 let y = bounds.min_y + dy as i32;
                 if previous != y + 1 {
                     above = Cover::above(terrain, x, y + 1, z, bounds.max_y);
+                    opened_above = false;
                 }
                 previous = y;
                 let state = BlockState(terrain.block(x, y, z));
@@ -160,9 +162,21 @@ impl Carvers {
                     && let Some(new) = terrain.opened(wx, y, wz)
                 {
                     terrain.set_block(x, y, z, new);
-                    above.restore_floor(terrain, [wx, y - 1, wz], bounds.min_y);
-                } else if !state.data().is_air() && state.data().fluid.is_empty() {
-                    above = Cover::Rock;
+                    opened_above = true;
+                    // A marked block below may still be kept by the aquifer.
+                    // Leave it alone until we know whether it is the floor.
+                    let below = dy - 1;
+                    if dy == 2 || words[below >> 6] & (1 << (below & 63)) == 0 {
+                        above.restore_floor(terrain, [wx, y - 1, wz], bounds.min_y);
+                    }
+                } else {
+                    if opened_above {
+                        above.restore_floor(terrain, [wx, y, wz], bounds.min_y);
+                    }
+                    opened_above = false;
+                    if !state.data().is_air() && state.data().fluid.is_empty() {
+                        above = Cover::Rock;
+                    }
                 }
             }
         }

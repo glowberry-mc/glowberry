@@ -37,6 +37,9 @@ fn carved_floors_keep_the_original_water_level_and_aquifer_walls() {
             expected
         );
     }
+    let coast = Overworld::new(-7698004251479945323).with_structures(false);
+    let chunk = coast.terrain(&mut scratch, ChunkPos { x: 7, z: 0 });
+    assert_eq!(chunk.block(0, 59, 0), GRASS_BLOCK);
 }
 
 /// A vanilla world's seed, whether it has structures, and its finished
