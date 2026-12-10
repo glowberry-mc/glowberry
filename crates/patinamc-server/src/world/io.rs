@@ -138,6 +138,7 @@ impl Io {
                     placed_rooms: HashMap::new(),
                     cave_spawners: HashMap::new(),
                     order: VecDeque::new(),
+                    written: 0,
                     loaded: loaded_tx,
                 };
                 worker.run(requests_rx);
@@ -205,6 +206,9 @@ struct Worker {
     cave_spawners: HashMap<ChunkPos, Vec<[i32; 3]>>,
     /// Pending writes, oldest first.
     order: VecDeque<ChunkPos>,
+    /// `order`'s length, for the game thread to pace its autosave by.
+    /// Chunks written since the heap was last trimmed.
+    written: usize,
     loaded: Sender<Loaded>,
 }
 
@@ -227,6 +231,19 @@ impl Worker {
                     Ok(request) => request,
                     Err(RecvTimeoutError::Timeout) => {
                         self.advance();
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else if self.written >= TRIM_AFTER_WRITES {
+                // Building a chunk's NBT churns through small allocations,
+                // and a run of saves leaves the allocator holding the pages.
+                // Hand them back once the run is over.
+                match requests.recv_timeout(SAVE_SETTLE) {
+                    Ok(request) => request,
+                    Err(RecvTimeoutError::Timeout) => {
+                        self.written = 0;
+                        crate::memory::trim();
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -485,6 +502,7 @@ impl Worker {
             .remove(&pos)
             .expect("queued writes are pending");
         debug!(partial = stage.is_some(), "chunk write");
+        self.written += 1;
         let mut data = match stage {
             None => storage::save(pos, &chunk, time),
             Some(stage) => storage::save_generating(pos, &chunk, stage, time),
@@ -575,6 +593,11 @@ impl<'a> SavedRoomChunks<'a> {
 
 /// How often the IO thread wakes while generating with nothing to do.
 const SWEEP_WAKE: Duration = Duration::from_millis(500);
+
+/// A run of at least this many chunk writes ends with a heap trim, once
+/// nothing has been asked of the IO thread for `SAVE_SETTLE`.
+const TRIM_AFTER_WRITES: usize = 64;
+const SAVE_SETTLE: Duration = Duration::from_secs(2);
 
 /// A chunk from the write queue or from disk. A chunk that fails to load is
 /// reported here, and then left untouched.
@@ -752,6 +775,7 @@ mod tests {
                 placed_rooms: HashMap::new(),
                 cave_spawners: HashMap::new(),
                 order: VecDeque::new(),
+                written: 0,
                 loaded,
             };
             (worker, requests, inbox)
