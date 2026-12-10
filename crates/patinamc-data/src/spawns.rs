@@ -105,7 +105,15 @@ pub const OVERWORLD_SKY_LIGHT: &[(i64, f32)] = crate::OVERWORLD_SKY_LIGHT;
 pub struct VariantRule {
     pub id: u8,
     pub priority: i32,
-    pub biome: Option<&'static str>,
+    pub biome: VariantBiome,
+}
+
+/// Where a variant's rule applies.
+pub enum VariantBiome {
+    Any,
+    Tag(crate::TagKey),
+    /// One biome, by its id in the registry.
+    One(u16),
 }
 
 pub fn variants(registry: &str) -> &'static [VariantRule] {
@@ -117,17 +125,10 @@ pub fn variants(registry: &str) -> &'static [VariantRule] {
 
 impl VariantRule {
     pub fn matches(&self, biome: u16) -> bool {
-        let registry = "minecraft:worldgen/biome";
         match self.biome {
-            None => true,
-            Some(name) => match name.strip_prefix('#') {
-                Some(tag) => crate::tag(registry, tag)
-                    .is_some_and(|ids| ids.binary_search(&u32::from(biome)).is_ok()),
-                None => {
-                    crate::SyncedRegistry::get(registry).and_then(|r| r.id_of(name))
-                        == Some(u32::from(biome))
-                }
-            },
+            VariantBiome::Any => true,
+            VariantBiome::Tag(tag) => tag.contains(biome),
+            VariantBiome::One(one) => one == biome,
         }
     }
 }

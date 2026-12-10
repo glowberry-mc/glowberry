@@ -1,18 +1,17 @@
 //! Support and shape updates for blocks other than plants.
 
-use std::sync::LazyLock;
-
 use patinamc_data::{
-    BlockState, block,
+    BlockState, TagKey, block,
     property::{
         AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, PERSISTENT, PISTON_TYPE,
         VERTICAL_DIRECTION, VerticalDirection,
     },
+    tags,
 };
 use patinamc_protocol::packets::block::BlockPos;
 
 use super::{
-    Behaviour, BlockWorld, block_tag, has,
+    Behaviour, BlockWorld, has,
     plants::{
         LIVE, break_unsupported, face_name, holds, reshape_unsupported, schedule_unsupported,
         schedule_water, survives,
@@ -241,15 +240,15 @@ fn spike_direction(state: BlockState) -> Direction {
     }
 }
 
-fn spike(level: &BlockWorld<'_>, state: BlockState, direction: Direction) -> bool {
-    super::has(level.rules.vanilla.speleothems, state) && spike_direction(state) == direction
+fn spike(state: BlockState, direction: Direction) -> bool {
+    has(tags::block::SPELEOTHEMS, state) && spike_direction(state) == direction
 }
 
 fn spike_supported(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
     let tip = spike_direction(state);
     let base = level.block(relative(pos, tip.opposite()));
     holds(level, pos, tip.opposite(), Support::Full)
-        || base.block() == state.block() && spike(level, base, tip)
+        || base.block() == state.block() && spike(base, tip)
 }
 
 fn spike_shape(
@@ -260,20 +259,20 @@ fn spike_shape(
 ) -> BlockState {
     let tip = spike_direction(state);
     let front = level.block(relative(pos, tip));
-    let thickness = if front.block() == state.block() && spike(level, front, tip.opposite()) {
+    let thickness = if front.block() == state.block() && spike(front, tip.opposite()) {
         if merge || front.get(THICKNESS) == Some(Thickness::TipMerge) {
             Thickness::TipMerge
         } else {
             Thickness::Tip
         }
-    } else if !spike(level, front, tip) {
+    } else if !spike(front, tip) {
         Thickness::Tip
     } else if matches!(
         front.get(THICKNESS),
         Some(Thickness::Tip | Thickness::TipMerge)
     ) {
         Thickness::Frustum
-    } else if spike(level, level.block(relative(pos, tip.opposite())), tip) {
+    } else if spike(level.block(relative(pos, tip.opposite())), tip) {
         Thickness::Middle
     } else {
         Thickness::Base
@@ -329,7 +328,7 @@ static SPIKE: Behaviour = Behaviour {
         // Only the tip deals damage; the rest of the spike falls with it.
         let mut at = pos;
         let mut current = state;
-        while spike(level, current, Direction::Down) {
+        while spike(current, Direction::Down) {
             let tip = matches!(
                 current.get(THICKNESS),
                 Some(Thickness::Tip | Thickness::TipMerge)
@@ -419,11 +418,11 @@ static SCAFFOLDING: Behaviour = Behaviour {
 };
 
 fn earth_supported(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
-    static FARMLAND: LazyLock<&[u32]> = LazyLock::new(|| block_tag("minecraft:maintains_farmland"));
+    const FARMLAND: TagKey = tags::block::MAINTAINS_FARMLAND;
     let above = level.block(relative(pos, Direction::Up));
     !above.data().is_solid()
         || if state.block() == block::FARMLAND.block() {
-            has(*FARMLAND, above)
+            has(FARMLAND, above)
         } else {
             above.block().name().ends_with("_fence_gate")
         }
@@ -480,8 +479,8 @@ static HUGE_MUSHROOM: Behaviour = Behaviour {
 };
 
 fn leaf_distance(state: BlockState) -> u8 {
-    static LOGS: LazyLock<&[u32]> = LazyLock::new(|| block_tag("minecraft:logs"));
-    if has(*LOGS, state) {
+    const LOGS: TagKey = tags::block::LOGS;
+    if has(LOGS, state) {
         return 0;
     }
     state

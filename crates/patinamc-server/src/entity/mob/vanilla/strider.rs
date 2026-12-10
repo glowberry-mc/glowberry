@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::entity::physics;
+use patinamc_data::tags;
 
 pub const NAME: &str = "minecraft:strider";
 const SADDLE: &str = "minecraft:saddle";
@@ -28,7 +29,7 @@ pub(super) static STRIDER: MobType = MobType {
     }),
     hostile: None,
     natural_spawn: Some(NaturalSpawn::LavaCreature),
-    food: Some("minecraft:strider_food"),
+    food: Some(tags::item::STRIDER_FOOD),
     tempt_item: Some("minecraft:warped_fungus_on_a_stick"),
     tracking_range: 160.0,
     fall_damage: true,
@@ -77,9 +78,7 @@ pub fn update_temperature(mob: &mut Mob, terrain: &dyn physics::Terrain) {
     let [x, y, z] = mob.pos;
     let warm = [y, y - 0.2].into_iter().any(|y| {
         let state = terrain.block(block_at([x, y, z]));
-        physics::is_lava(state)
-            || tag("minecraft:block", "minecraft:strider_warm_blocks")
-                .is_some_and(|blocks| blocks.binary_search(&u32::from(state.block().0)).is_ok())
+        physics::is_lava(state) || tags::block::STRIDER_WARM_BLOCKS.contains(state.block().0)
     });
     let chilled = !warm;
     mob.sync.dirty |= cold(mob) != chilled;

@@ -1,6 +1,8 @@
 //! Vanilla's structures and structure sets, as the build script bakes them
 //! from the data generator's output.
 
+use patinamc_data::TagKey;
+
 /// One entry of the structure registry.
 #[derive(Debug)]
 pub struct Definition {
@@ -14,7 +16,7 @@ pub struct Definition {
 /// The biomes a structure may start in.
 #[derive(Debug)]
 pub enum Biomes {
-    Tag(&'static str),
+    Tag(TagKey),
     List(&'static [&'static str]),
 }
 
@@ -158,7 +160,7 @@ pub struct RingSpread {
     pub distance: i32,
     pub spread: usize,
     pub count: usize,
-    pub preferred: &'static str,
+    pub preferred: TagKey,
 }
 
 /// A random spread: one possible start in each `spacing` by `spacing`

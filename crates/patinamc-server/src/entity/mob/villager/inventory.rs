@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use patinamc_data::{ItemId, tag};
+use patinamc_data::{ItemId, tags};
 use patinamc_nbt::Tag;
 use patinamc_protocol::item::{Component, ComponentType, ComponentValue, ItemStack};
 
@@ -10,9 +10,6 @@ use crate::inventory::{max_size, same_kind, take};
 
 pub const MEAL: i32 = 12;
 const SLOTS: usize = 8;
-static PICKUP_ITEMS: LazyLock<&'static [u32]> = LazyLock::new(|| {
-    tag("minecraft:item", "minecraft:villager_picks_up").expect("villager pickup tag")
-});
 static FOOD: LazyLock<ComponentType> = LazyLock::new(|| {
     ComponentType::from_name("minecraft:villager_food").expect("villager food component")
 });
@@ -55,7 +52,7 @@ impl Inventory {
         let item = stack.item();
         !stack.is_empty()
             && (nutrition(stack).is_some()
-                || PICKUP_ITEMS.binary_search(&u32::from(item.0)).is_ok()
+                || tags::item::VILLAGER_PICKS_UP.contains(item.0)
                 || profession.requested_items.contains(&item.name()))
             && self.0.as_ref().is_none_or(|slots| {
                 slots.iter().any(|slot| {

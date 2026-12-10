@@ -122,8 +122,11 @@ fn write_sets(structures: &[(String, Value)], sets: &[(String, Value)]) -> Strin
             .unwrap_or_else(|| panic!("unknown step {step}"));
         let biomes = match &json["biomes"] {
             Value::String(tag) => format!(
-                "Biomes::Tag({:?})",
-                tag.strip_prefix('#').expect("a biome tag")
+                "Biomes::Tag({})",
+                tag_key(
+                    "worldgen_biome",
+                    tag.strip_prefix('#').expect("a biome tag")
+                )
             ),
             Value::Array(list) => format!("Biomes::List(&{list:?})"),
             other => panic!("unexpected biomes {other}"),
@@ -172,8 +175,22 @@ fn rings(json: &Value) -> String {
         .and_then(|tag| tag.strip_prefix('#'))
         .expect("a preferred biome tag");
     format!(
-        "Some(RingSpread {{ distance: {}, spread: {}, count: {}, preferred: {preferred:?} }})",
-        json["distance"], json["spread"], json["count"],
+        "Some(RingSpread {{ distance: {}, spread: {}, count: {}, preferred: {} }})",
+        json["distance"],
+        json["spread"],
+        json["count"],
+        tag_key("worldgen_biome", preferred),
+    )
+}
+
+/// The path of a vanilla tag's key. `patinamc-data` names a tag's const after
+/// its path, in the module of its registry.
+fn tag_key(registry: &str, tag: &str) -> String {
+    let path = tag.trim_start_matches('#');
+    let path = path.strip_prefix("minecraft:").unwrap_or(path);
+    format!(
+        "patinamc_data::tags::{registry}::{}",
+        path.replace(['/', '.', '-'], "_").to_uppercase()
     )
 }
 

@@ -1,6 +1,6 @@
 //! One-off creature population, after the chunk's features and light.
 
-use patinamc_data::{Aabb, EntityTypeId, spawns, tag};
+use patinamc_data::{Aabb, EntityTypeId, TagKey, spawns, tags};
 use patinamc_features::random::{CarverRandom, FeatureRandom};
 use patinamc_protocol::packets::block::BlockPos;
 use uuid::Uuid;
@@ -128,7 +128,7 @@ fn positions(
 struct Placement {
     width: f32,
     height: f32,
-    floor: &'static str,
+    floor: TagKey,
     motion_blocking: bool,
 }
 
@@ -141,7 +141,7 @@ enum Attempt {
 }
 
 impl Placement {
-    fn ground(width: f32, height: f32, floor: &'static str) -> Self {
+    fn ground(width: f32, height: f32, floor: TagKey) -> Self {
         Self {
             width,
             height,
@@ -151,28 +151,28 @@ impl Placement {
     }
 
     fn for_type(mobs: &MobRegistry, entity: EntityTypeId) -> Self {
-        const ANIMALS: &str = "minecraft:animals_spawnable_on";
+        const ANIMALS: TagKey = tags::block::ANIMALS_SPAWNABLE_ON;
         match entity.name() {
-            "minecraft:armadillo" => Self::ground(0.7, 0.65, "minecraft:armadillo_spawnable_on"),
-            "minecraft:camel" => Self::ground(1.7, 2.375, "minecraft:camels_spawnable_on"),
+            "minecraft:armadillo" => Self::ground(0.7, 0.65, tags::block::ARMADILLO_SPAWNABLE_ON),
+            "minecraft:camel" => Self::ground(1.7, 2.375, tags::block::CAMELS_SPAWNABLE_ON),
             "minecraft:donkey" => Self::ground(1.396_484_4, 1.5, ANIMALS),
-            "minecraft:fox" => Self::ground(0.6, 0.7, "minecraft:foxes_spawnable_on"),
-            "minecraft:frog" => Self::ground(0.5, 0.5, "minecraft:frogs_spawnable_on"),
-            "minecraft:goat" => Self::ground(0.9, 1.3, "minecraft:goats_spawnable_on"),
+            "minecraft:fox" => Self::ground(0.6, 0.7, tags::block::FOXES_SPAWNABLE_ON),
+            "minecraft:frog" => Self::ground(0.5, 0.5, tags::block::FROGS_SPAWNABLE_ON),
+            "minecraft:goat" => Self::ground(0.9, 1.3, tags::block::GOATS_SPAWNABLE_ON),
             "minecraft:horse" => Self::ground(1.396_484_4, 1.6, ANIMALS),
             "minecraft:llama" => Self::ground(0.9, 1.87, ANIMALS),
-            "minecraft:mooshroom" => Self::ground(0.9, 1.4, "minecraft:mooshrooms_spawnable_on"),
+            "minecraft:mooshroom" => Self::ground(0.9, 1.4, tags::block::MOOSHROOMS_SPAWNABLE_ON),
             "minecraft:panda" => Self::ground(1.3, 1.25, ANIMALS),
             "minecraft:parrot" => Self {
                 motion_blocking: true,
-                ..Self::ground(0.5, 0.9, "minecraft:parrots_spawnable_on")
+                ..Self::ground(0.5, 0.9, tags::block::PARROTS_SPAWNABLE_ON)
             },
             "minecraft:polar_bear" => {
-                Self::ground(1.4, 1.4, "minecraft:polar_bears_spawnable_on_alternate")
+                Self::ground(1.4, 1.4, tags::block::POLAR_BEARS_SPAWNABLE_ON_ALTERNATE)
             }
-            "minecraft:rabbit" => Self::ground(0.49, 0.6, "minecraft:rabbits_spawnable_on"),
-            "minecraft:turtle" => Self::ground(1.2, 0.4, "minecraft:sand"),
-            "minecraft:wolf" => Self::ground(0.6, 0.85, "minecraft:wolves_spawnable_on"),
+            "minecraft:rabbit" => Self::ground(0.49, 0.6, tags::block::RABBITS_SPAWNABLE_ON),
+            "minecraft:turtle" => Self::ground(1.2, 0.4, tags::block::SAND),
+            "minecraft:wolf" => Self::ground(0.6, 0.85, tags::block::WOLVES_SPAWNABLE_ON),
             _ => {
                 let (width, height) = mobs.get(entity).map_or((0.9, 1.0), |mob| mob.dimensions());
                 Self::ground(width, height, ANIMALS)
@@ -193,18 +193,11 @@ impl Placement {
             return Attempt::Step;
         }
         let below = chunk.block(cx, y - 1, cz);
-        let block = |name| {
-            tag("minecraft:block", name)
-                .is_some_and(|ids| ids.binary_search(&u32::from(below.block().0)).is_ok())
-        };
-        let ground = if self.floor == "minecraft:polar_bears_spawnable_on_alternate" {
-            block("minecraft:animals_spawnable_on")
+        let block = |tag: TagKey| tag.contains(below.block().0);
+        let ground = if self.floor == tags::block::POLAR_BEARS_SPAWNABLE_ON_ALTERNATE {
+            block(tags::block::ANIMALS_SPAWNABLE_ON)
                 || (block(self.floor)
-                    && tag(
-                        "minecraft:worldgen/biome",
-                        "minecraft:polar_bears_spawn_on_alternate_blocks",
-                    )
-                    .is_some_and(|ids| ids.binary_search(&u32::from(biome)).is_ok()))
+                    && tags::worldgen_biome::POLAR_BEARS_SPAWN_ON_ALTERNATE_BLOCKS.contains(biome))
         } else {
             block(self.floor)
         };
@@ -213,20 +206,13 @@ impl Placement {
             let data = state.data();
             if !data.fluid.is_empty()
                 || physics::is_full_block(state)
-                || [
-                    "minecraft:prevent_mob_spawning_inside",
-                    "minecraft:invalid_spawn_inside",
-                ]
-                .iter()
-                .any(|name| {
-                    tag("minecraft:block", name)
-                        .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok())
-                })
+                || tags::block::PREVENT_MOB_SPAWNING_INSIDE.contains(state.block().0)
+                || tags::block::INVALID_SPAWN_INSIDE.contains(state.block().0)
             {
                 return Attempt::Step;
             }
         }
-        if !ground || (self.floor == "minecraft:sand" && y >= 67) {
+        if !ground || (self.floor == tags::block::SAND && y >= 67) {
             return Attempt::Stop;
         }
         let radius = f64::from(self.width) / 2.0;

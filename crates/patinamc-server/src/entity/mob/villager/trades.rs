@@ -8,6 +8,7 @@
 use patinamc_data::{
     ItemId,
     enchantments::definition,
+    tags,
     villagers::{Cost, Modifier, Trade, trade_sets},
 };
 use patinamc_nbt::{Compound, Tag};
@@ -70,8 +71,7 @@ pub(super) fn offer(trade: &Trade, kind: &str, rng: &mut Rng) -> Option<Offer> {
     let (sell, mut extra) = modify(stack(trade.gives), &trade.modifier, rng)?;
     if trade.double_price
         && enchantments::list(&sell, true).iter().any(|enchantment| {
-            patinamc_data::tag("minecraft:enchantment", "minecraft:double_trade_price")
-                .is_some_and(|ids| ids.binary_search(&(enchantment.id as u32)).is_ok())
+            tags::enchantment::DOUBLE_TRADE_PRICE.contains(enchantment.id as u32)
         })
     {
         extra *= 2;
@@ -294,11 +294,7 @@ mod tests {
             };
             let level = i32::from(enchantment.level);
             let extra = offer.buy.count() - books[0].wants.count;
-            let treasure =
-                patinamc_data::tag("minecraft:enchantment", "minecraft:double_trade_price")
-                    .unwrap()
-                    .binary_search(&(enchantment.id as u32))
-                    .is_ok();
+            let treasure = tags::enchantment::DOUBLE_TRADE_PRICE.contains(enchantment.id as u32);
             let (low, high) = (2 + 3 * level, 2 + 5 + 13 * level - 1);
             let (low, high) = if treasure {
                 (low * 2, high * 2)

@@ -242,18 +242,20 @@ fn variants(out: &mut String, root: &Path, ids: &IdMaps) {
             let variant = read_json(&file);
             for rule in variant["spawn_conditions"].as_array().into_iter().flatten() {
                 let condition = &rule["condition"];
+                const BIOME: &str = "minecraft:worldgen/biome";
                 let biome = match condition["type"].as_str() {
-                    None => None,
-                    Some("minecraft:biome") => {
-                        let Some(biome) = condition["biomes"].as_str() else {
-                            continue;
-                        };
-                        Some(biome)
-                    }
+                    None => "Any".to_owned(),
+                    Some("minecraft:biome") => match condition["biomes"].as_str() {
+                        Some(biome) => match biome.strip_prefix('#') {
+                            Some(tag) => format!("Tag({})", super::tag_key(BIOME, tag)),
+                            None => format!("One({})", ids[BIOME][biome]),
+                        },
+                        None => continue,
+                    },
                     Some(_) => continue,
                 };
                 let priority = rule["priority"].as_i64().unwrap();
-                writeln!(rules, "crate::spawns::VariantRule {{ id: {id}, priority: {priority}, biome: {biome:?} }},").unwrap();
+                writeln!(rules, "crate::spawns::VariantRule {{ id: {id}, priority: {priority}, biome: crate::spawns::VariantBiome::{biome} }},").unwrap();
             }
         }
         if !rules.is_empty() {

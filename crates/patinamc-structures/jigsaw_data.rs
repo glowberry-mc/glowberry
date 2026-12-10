@@ -139,7 +139,10 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
                     let integrity = processor["integrity"].as_f64().unwrap() as f32;
                     let filter = processor["rottable_blocks"].as_str().map_or_else(
                         || "None".into(),
-                        |tag| format!("Some({:?})", tag.strip_prefix('#').expect("a block tag")),
+                        |tag| {
+                            let tag = tag.strip_prefix('#').expect("a block tag");
+                            format!("Some({})", super::tag_key("block", tag))
+                        },
                     );
                     writeln!(
                         output,
@@ -152,7 +155,12 @@ pub fn pools(worldgen: &Path, blocks: &Value) -> String {
                         .as_str()
                         .and_then(|tag| tag.strip_prefix('#'))
                         .unwrap();
-                    writeln!(output, "        Processor::Protected({tag:?}),").unwrap();
+                    writeln!(
+                        output,
+                        "        Processor::Protected({}),",
+                        super::tag_key("block", tag)
+                    )
+                    .unwrap();
                 }
                 "minecraft:rule" => {
                     output.push_str("        Processor::Rules(&[\n");
@@ -286,7 +294,10 @@ fn pattern(blocks: &Value, value: &Value) -> String {
             "Pattern::State(BlockState({}))",
             processor_state(blocks, &value["block_state"])
         ),
-        "minecraft:tag_match" => format!("Pattern::Tag({})", value["tag"]),
+        "minecraft:tag_match" => format!(
+            "Pattern::Tag({})",
+            super::tag_key("block", value["tag"].as_str().expect("a block tag"))
+        ),
         other => panic!("unknown jigsaw processor predicate {other}"),
     }
 }

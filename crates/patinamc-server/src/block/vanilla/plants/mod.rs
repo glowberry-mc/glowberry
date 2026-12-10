@@ -1,16 +1,15 @@
 //! Plant support checks and the state changes that follow a lost attachment.
 
-use std::sync::LazyLock;
-
 use patinamc_data::{
     BlockId, BlockState, Property, block,
     property::{
         PICKLES, SEGMENT_AMOUNT, WATERLOGGED,
     },
+    tags,
 };
 use patinamc_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, BlockWorld, Placing, block_tag, has, set, unless, waterlog};
+use super::{Behaviour, BlockWorld, Placing, has, set, unless, waterlog};
 use crate::block::{
     DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, NeighbourChange, Support, flags, relative,
 };
@@ -65,17 +64,16 @@ pub(super) fn schedule_water(level: &mut BlockWorld<'_>, change: NeighbourChange
 }
 
 macro_rules! tag {
-    ($name:literal, $state:expr) => {{
-        static TAG: LazyLock<&[u32]> = LazyLock::new(|| block_tag(concat!("minecraft:", $name)));
-        has(*TAG, $state)
-    }};
+    ($name:ident, $state:expr) => {
+        has(patinamc_data::tags::block::$name, $state)
+    };
 }
 
 mod columns;
 mod faces;
 
 macro_rules! plants_on {
-    ($($family:ident: $tag:literal),+ $(,)?) => {
+    ($($family:ident: $tag:ident),+ $(,)?) => {
         $(static $family: Behaviour = Behaviour {
             supported: |level, pos, _| tag!($tag, below(level, pos)),
             reshape: reshape_unsupported,
@@ -85,15 +83,15 @@ macro_rules! plants_on {
 }
 
 plants_on! {
-    DRY_PLANT: "supports_dry_vegetation",
-    CRIMSON_FUNGUS: "supports_crimson_fungus",
-    WARPED_FUNGUS: "supports_warped_fungus",
-    CRIMSON_ROOTS: "supports_crimson_roots",
-    WARPED_ROOTS: "supports_warped_roots",
-    NETHER_SPROUTS: "supports_nether_sprouts",
-    NETHER_WART: "supports_nether_wart",
-    MELON_STEM: "supports_melon_stem",
-    PUMPKIN_STEM: "supports_pumpkin_stem",
+    DRY_PLANT: SUPPORTS_DRY_VEGETATION,
+    CRIMSON_FUNGUS: SUPPORTS_CRIMSON_FUNGUS,
+    WARPED_FUNGUS: SUPPORTS_WARPED_FUNGUS,
+    CRIMSON_ROOTS: SUPPORTS_CRIMSON_ROOTS,
+    WARPED_ROOTS: SUPPORTS_WARPED_ROOTS,
+    NETHER_SPROUTS: SUPPORTS_NETHER_SPROUTS,
+    NETHER_WART: SUPPORTS_NETHER_WART,
+    MELON_STEM: SUPPORTS_MELON_STEM,
+    PUMPKIN_STEM: SUPPORTS_PUMPKIN_STEM,
 }
 
 pub(super) fn face_name(face: Direction) -> &'static str {
@@ -109,7 +107,7 @@ pub(super) fn face_name(face: Direction) -> &'static str {
 
 static CROP: Behaviour = Behaviour {
     supported: |level, pos, _| {
-        tag!("supports_crops", below(level, pos)) && level.brightness(pos) >= 8
+        tag!(SUPPORTS_CROPS, below(level, pos)) && level.brightness(pos) >= 8
     },
     reshape: reshape_unsupported,
     ..LIVE
@@ -119,9 +117,9 @@ static ATTACHED_STEM: Behaviour = Behaviour {
     supported: |level, pos, state| {
         let base = below(level, pos);
         if state.block() == block::ATTACHED_MELON_STEM.block() {
-            tag!("supports_melon_stem", base)
+            tag!(SUPPORTS_MELON_STEM, base)
         } else {
-            tag!("supports_pumpkin_stem", base)
+            tag!(SUPPORTS_PUMPKIN_STEM, base)
         }
     },
     reshape: |level, change| {
@@ -187,7 +185,7 @@ static PITCHER_CROP: Behaviour = Behaviour {
 static MUSHROOM: Behaviour = Behaviour {
     supported: |level, pos, _| {
         let base = below(level, pos);
-        tag!("overrides_mushroom_light_requirement", base)
+        tag!(OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT, base)
                 && crate::block::is_full_block(base.data().occlusion.boxes())
                 && level.brightness(pos) < 13
     },
@@ -209,7 +207,7 @@ static COCOA: Behaviour = Behaviour {
     supported: |level, pos, state| {
         state
             .get(FACING)
-            .is_some_and(|face| tag!("supports_cocoa", level.block(relative(pos, face))))
+            .is_some_and(|face| tag!(SUPPORTS_COCOA, level.block(relative(pos, face))))
     },
     reshape: |level, change| {
         if change.state.get(FACING) == Some(change.direction) {
@@ -264,11 +262,11 @@ static MANGROVE_PROPAGULE: Behaviour = Behaviour {
     supported: |level, pos, state| {
         if state.get(HANGING) == Some(true) {
             tag!(
-                "supports_hanging_mangrove_propagule",
+                SUPPORTS_HANGING_MANGROVE_PROPAGULE,
                 level.block(relative(pos, Direction::Up))
             )
         } else {
-            tag!("supports_mangrove_propagule", below(level, pos))
+            tag!(SUPPORTS_MANGROVE_PROPAGULE, below(level, pos))
         }
     },
     reshape: reshape_unsupported,
@@ -279,7 +277,7 @@ static MANGROVE_PROPAGULE: Behaviour = Behaviour {
 static SPORE_BLOSSOM: Behaviour = Behaviour {
     supported: |level, pos, _| {
         !tag!(
-            "unstable_bottom_center",
+            UNSTABLE_BOTTOM_CENTER,
             level.block(relative(pos, Direction::Up))
         ) && holds(level, pos, Direction::Up, Support::Centre)
             && !level.is_water(pos)
@@ -314,7 +312,7 @@ static HANGING_ROOTS: Behaviour = Behaviour {
 
 fn seagrass_base(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
     holds(level, pos, Direction::Down, Support::Full)
-        && !tag!("cannot_support_seagrass", below(level, pos))
+        && !tag!(CANNOT_SUPPORT_SEAGRASS, below(level, pos))
 }
 
 static SEAGRASS: Behaviour = Behaviour {
@@ -384,7 +382,7 @@ static SEA_PICKLE: Behaviour = Behaviour {
 static LILY_PAD: Behaviour = Behaviour {
     supported: |level, pos, _| {
         let base = relative(pos, Direction::Down);
-        (level.is_water(base) || tag!("supports_lily_pad", level.block(base)))
+        (level.is_water(base) || tag!(SUPPORTS_LILY_PAD, level.block(base)))
             && level.block(pos).data().fluid.is_empty()
     },
     reshape: reshape_unsupported,
@@ -394,7 +392,7 @@ static LILY_PAD: Behaviour = Behaviour {
 static FROGSPAWN: Behaviour = Behaviour {
     supported: |level, pos, _| {
         let base = relative(pos, Direction::Down);
-        (level.is_water(base) || tag!("supports_frogspawn", level.block(base)))
+        (level.is_water(base) || tag!(SUPPORTS_FROGSPAWN, level.block(base)))
             && level.block(pos).data().fluid.is_empty()
     },
     reshape: reshape_unsupported,
@@ -419,8 +417,8 @@ static SMALL_DRIPLEAF: Behaviour = Behaviour {
             lower_half(level, pos, state)
         } else {
             let base = below(level, pos);
-            tag!("supports_small_dripleaf", base)
-                || level.is_water_source(pos) && has(level.rules.vanilla.supports_vegetation, base)
+            tag!(SUPPORTS_SMALL_DRIPLEAF, base)
+                || level.is_water_source(pos) && has(tags::block::SUPPORTS_VEGETATION, base)
         }
     },
     reshape: reshape_two_halves,
@@ -460,7 +458,7 @@ static BIG_DRIPLEAF: Behaviour = Behaviour {
     },
     supported: |level, pos, _| {
         let base = below(level, pos);
-        big_dripleaf(base) || tag!("supports_big_dripleaf", base)
+        big_dripleaf(base) || tag!(SUPPORTS_BIG_DRIPLEAF, base)
     },
     reshape: |level, change| match change.direction {
         Direction::Down => reshape_unsupported(level, change),
@@ -486,7 +484,7 @@ static BIG_DRIPLEAF: Behaviour = Behaviour {
 static BIG_DRIPLEAF_STEM: Behaviour = Behaviour {
     supported: |level, pos, state| {
         let base = below(level, pos);
-        (base.block() == state.block() || tag!("supports_big_dripleaf", base))
+        (base.block() == state.block() || tag!(SUPPORTS_BIG_DRIPLEAF, base))
             && big_dripleaf(level.block(relative(pos, Direction::Up)))
     },
     schedule_neighbour_ticks: |level, change| {
@@ -502,7 +500,7 @@ static BIG_DRIPLEAF_STEM: Behaviour = Behaviour {
 static CHORUS_FLOWER: Behaviour = Behaviour {
     supported: |level, pos, _| {
         let base = below(level, pos);
-        if base.block() == block::CHORUS_PLANT.block() || tag!("supports_chorus_flower", base) {
+        if base.block() == block::CHORUS_PLANT.block() || tag!(SUPPORTS_CHORUS_FLOWER, base) {
             return true;
         }
         if !base.data().is_air() {
@@ -529,7 +527,7 @@ static CHORUS_FLOWER: Behaviour = Behaviour {
 };
 
 fn chorus_base(base: BlockState) -> bool {
-    base.block() == block::CHORUS_PLANT.block() || tag!("supports_chorus_plant", base)
+    base.block() == block::CHORUS_PLANT.block() || tag!(SUPPORTS_CHORUS_PLANT, base)
 }
 
 fn chorus_face(state: BlockState, face: Direction, neighbour: BlockState) -> BlockState {

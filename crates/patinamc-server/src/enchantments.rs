@@ -1,9 +1,8 @@
 //! Evaluates gameplay effects from the generated enchantment definitions.
 
 use patinamc_data::{
-    ItemId, StaticRegistry, SyncedRegistry,
+    ItemId, StaticRegistry, SyncedRegistry, TagKey,
     enchantments::{Action, Condition, Operation, Target, ValueKind, definition},
-    tag,
 };
 use patinamc_protocol::item::{Component, ComponentType, ComponentValue, Enchantment, ItemStack};
 use smallvec::SmallVec;
@@ -54,8 +53,8 @@ pub fn enchantability(stack: &ItemStack) -> i32 {
 
 pub fn repairable(stack: &ItemStack, material: ItemId) -> bool {
     match component(stack, "minecraft:repairable") {
-            tag("minecraft:item", tag_id)
-                .is_some_and(|ids| ids.binary_search(&u32::from(material.0)).is_ok())
+            // The stack names its tag, so the key is found by name.
+            TagKey::lookup("minecraft:item", tag_id).is_some_and(|tag| tag.contains(material.0))
         }
             .iter()
             .any(|item| matches!(item, ComponentValue::VarInt(id) if *id == i32::from(material.0))),
@@ -121,7 +120,7 @@ impl Context {
                 name.is_some_and(|name| {
                     let id =
                         StaticRegistry::get("minecraft:entity_type").and_then(|r| r.id_of(name));
-                    id.is_some_and(|id| set.contains("minecraft:entity_type", id, name))
+                    id.is_some_and(|id| set.contains(id, name))
                 })
             }
             Condition::Direct(wanted) => {
@@ -130,11 +129,9 @@ impl Context {
             Condition::DamageTags(checks) => self.damage.is_some_and(|name| {
                 let id = SyncedRegistry::get("minecraft:damage_type")
                     .and_then(|registry| registry.id_of(name));
-                checks.iter().all(|(name, expected)| {
-                    id.zip(tag("minecraft:damage_type", name))
-                        .is_some_and(|(id, tag)| tag.binary_search(&id).is_ok())
-                        == *expected
-                })
+                checks
+                    .iter()
+                    .all(|&(tag, expected)| id.is_some_and(|id| tag.contains(id)) == expected)
             }),
             Condition::Tool(set) => self.item.is_some_and(|item| set.contains_item(item)),
             Condition::All(conditions) => conditions
@@ -326,11 +323,11 @@ pub fn frost_radius(stack: &ItemStack) -> f32 {
         .fold(0.0, f32::max)
 }
 
-pub fn damage_tag(name: &str, tag_name: &str) -> bool {
+/// Whether the damage type called `name` is in `tag`.
+pub fn damage_tag(name: &str, tag: TagKey) -> bool {
     SyncedRegistry::get("minecraft:damage_type")
         .and_then(|registry| registry.id_of(name))
-        .zip(tag("minecraft:damage_type", tag_name))
-        .is_some_and(|(id, entries)| entries.binary_search(&id).is_ok())
+        .is_some_and(|id| tag.contains(id))
 }
 
 pub fn armour_mask(slot: usize) -> u8 {

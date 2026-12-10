@@ -310,7 +310,7 @@ impl Ids<'_> {
         let items = match predicate.get("items") {
             None => "ItemSet::Any".to_owned(),
             Some(Value::String(tag)) if tag.starts_with('#') => {
-                format!("ItemSet::Tag({:?})", &tag[1..])
+                format!("ItemSet::Tag({})", super::tag_key("minecraft:item", tag))
             }
             Some(value) => {
                 let ids = many(Some(value))
@@ -442,7 +442,7 @@ impl Ids<'_> {
                     let max_level = definition["max_level"].as_u64().unwrap();
                     let item = &definition["supported_items"];
                     let supported = match item.as_str().and_then(|name| name.strip_prefix('#')) {
-                        Some(tag) => format!("ItemSet::Tag({tag:?})"),
+                        Some(tag) => format!("ItemSet::Tag({})", super::tag_key("minecraft:item", tag)),
                         None => format!("ItemSet::Items({})", slice(
                             many(Some(item)).into_iter().map(|item| format!("ItemId({})", self.items[item.as_str().unwrap()]))
                         )),

@@ -3,7 +3,7 @@
 use patinamc_data::{
     Aabb, BlockState, ItemId, StaticRegistry, block,
     property::{Direction, LEVEL},
-    tag,
+    tags,
 };
 use patinamc_nbt::Compound;
 use patinamc_protocol::{
@@ -130,19 +130,15 @@ fn exchange(result: ItemStack) -> HeldItemChange {
     }
 }
 
-fn in_item_tag(item: ItemId, name: &str) -> bool {
-    tag("minecraft:item", name).is_some_and(|ids| ids.binary_search(&u32::from(item.0)).is_ok())
-}
-
 fn wash(item: &ItemStack) -> Option<HeldItemChange> {
     let id = item.item();
-    if in_item_tag(id, "minecraft:cauldron_can_remove_dye") {
+    if tags::item::CAULDRON_CAN_REMOVE_DYE.contains(id.0) {
         let kind = ComponentType::from_name("minecraft:dyed_color").unwrap();
         item.patch()?.get(kind)??;
         return Some(HeldItemChange::Replace(item.with_component(kind, None)));
     }
 
-    let result = if in_item_tag(id, "minecraft:banners") {
+    let result = if tags::item::BANNERS.contains(id.0) {
         let kind = ComponentType::from_name("minecraft:banner_patterns").unwrap();
         let Component::Other(ComponentValue::List(layers)) = item.patch()?.get(kind)?? else {
             return None;
@@ -151,7 +147,7 @@ fn wash(item: &ItemStack) -> Option<HeldItemChange> {
         let layers = (!remaining.is_empty())
             .then(|| Component::Other(ComponentValue::List(remaining.into())));
         item.with_count(1).with_component(kind, layers)
-    } else if id.name() != "minecraft:shulker_box" && in_item_tag(id, "minecraft:shulker_boxes") {
+    } else if id.name() != "minecraft:shulker_box" && tags::item::SHULKER_BOXES.contains(id.0) {
         ItemStack::new(
             ItemId::from_name("shulker_box").unwrap(),
             1,

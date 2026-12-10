@@ -23,11 +23,11 @@ pub(super) fn generate(
         let weight = json["weight"].as_u64().unwrap();
         let max_level = json["max_level"].as_u64().unwrap();
         let anvil_cost = json["anvil_cost"].as_u64().unwrap();
-        let supported = set(&json["supported_items"]);
+        let supported = set(&json["supported_items"], ITEM);
         let primary = json
             .get("primary_items")
-            .map_or_else(|| supported.clone(), set);
-        let exclusive = set(&json["exclusive_set"]);
+            .map_or_else(|| supported.clone(), |items| set(items, ITEM));
+        let exclusive = set(&json["exclusive_set"], "minecraft:enchantment");
         let slots = json["slots"]
             .as_array()
             .unwrap()
@@ -84,7 +84,7 @@ pub(super) fn generate(
             enchantability[id] = value as u8;
         }
         if let Some(value) = components.get("minecraft:repairable") {
-            writeln!(&mut out, "({id}, {}),", set(&value["items"])).unwrap();
+            writeln!(&mut out, "({id}, {}),", set(&value["items"], ITEM)).unwrap();
         }
     }
     out.push_str("];\n");
@@ -116,11 +116,14 @@ fn cost(json: &Value) -> (i64, i64) {
     )
 }
 
-fn set(json: &Value) -> String {
+const ITEM: &str = "minecraft:item";
+
+/// A set of one registry's entries: an id, a `#tag` or a list of ids.
+fn set(json: &Value, registry: &str) -> String {
     if let Some(name) = json.as_str() {
         return name.strip_prefix('#').map_or_else(
             || format!("Set::One({name:?})"),
-            |tag| format!("Set::Tag({tag:?})"),
+            |tag| format!("Set::Tag({})", super::tag_key(registry, tag)),
         );
     }
     if let Some(values) = json.as_array() {
@@ -175,7 +178,10 @@ fn condition(json: &Value) -> String {
             {
                 return "Condition::Never".into();
             }
-            format!("Condition::Entity(Target::{target}, {})", set(entity))
+            format!(
+                "Condition::Entity(Target::{target}, {})",
+                set(entity, "minecraft:entity_type")
+            )
         }
         Some("minecraft:damage_source_properties") => {
             let predicate = &json["predicate"];
@@ -183,13 +189,14 @@ fn condition(json: &Value) -> String {
                 let tags: Vec<_> = tags
                     .iter()
                     .map(|t| {
-                        (
-                            t["id"].as_str().unwrap().trim_start_matches('#'),
+                        format!(
+                            "({}, {})",
+                            super::tag_key("minecraft:damage_type", t["id"].as_str().unwrap()),
                             t["expected"].as_bool().unwrap(),
                         )
                     })
                     .collect();
-                return format!("Condition::DamageTags(&{tags:?})");
+                return format!("Condition::DamageTags(&[{}])", tags.join(", "));
             }
             if let Some(direct) = predicate["is_direct"].as_bool() {
                 return format!("Condition::Direct({direct})");
@@ -197,7 +204,10 @@ fn condition(json: &Value) -> String {
             "Condition::Never".into()
         }
         Some("minecraft:match_tool") => {
-            format!("Condition::Tool({})", set(&json["predicate"]["items"]))
+            format!(
+                "Condition::Tool({})",
+                set(&json["predicate"]["items"], ITEM)
+            )
         }
         Some("minecraft:all_of") => {
             let terms: Vec<_> = json["terms"]

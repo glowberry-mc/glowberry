@@ -1,6 +1,6 @@
 use bytes::BytesMut;
 use patinamc_data::{
-    RegistryTags, SyncedRegistry,
+    SyncedRegistry, TagKey,
     packets::configuration::{clientbound, serverbound},
 };
 
@@ -151,20 +151,23 @@ impl Clientbound for RegistryData {
     }
 }
 
-pub struct UpdateTags(pub &'static [RegistryTags]);
+/// Every tag of every registry the client knows, each with its members in
+/// vanilla's order: the client picks from some tags by index.
+pub struct UpdateTags;
 
 impl Clientbound for UpdateTags {
     const ID: i32 = clientbound::UPDATE_TAGS;
     fn write(&self, out: &mut BytesMut) {
-        out.put_varint(self.0.len() as i32);
-        for registry in self.0 {
-            out.put_string(registry.registry);
-            out.put_varint(registry.tags.len() as i32);
-            for tag in registry.tags {
-                out.put_string(tag.name);
-                out.put_varint(tag.ids.len() as i32);
-                for &id in tag.ids {
-                    out.put_varint(id as i32);
+        let registries = TagKey::registries();
+        out.put_varint(registries.len() as i32);
+        for (registry, tags) in registries {
+            out.put_string(registry);
+            out.put_varint(tags.len() as i32);
+            for tag in tags {
+                out.put_string(tag.name());
+                out.put_varint(tag.ids().len() as i32);
+                for &id in tag.ids() {
+                    out.put_varint(i32::from(id));
                 }
             }
         }
@@ -207,5 +210,85 @@ impl Clientbound for UpdateEnabledFeatures<'_> {
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.0.len() as i32);
         self.0.iter().for_each(|flag| out.put_string(flag));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use bytes::BytesMut;
+
+    use super::*;
+    use crate::Reader;
+
+    /// Registry to tag to members, in the order the packet lists the members.
+    type Tags = BTreeMap<String, BTreeMap<String, Vec<i32>>>;
+
+    fn read_tags(body: &[u8]) -> Tags {
+        let mut reader = Reader::new(body);
+        let mut count = || reader.varint().unwrap();
+        let mut registries = Tags::new();
+        for _ in 0..count() {
+            let registry = reader.string(32767).unwrap().to_owned();
+            let tags = registries.entry(registry).or_default();
+            for _ in 0..reader.varint().unwrap() {
+                let name = reader.string(32767).unwrap().to_owned();
+                let members = (0..reader.varint().unwrap())
+                    .map(|_| reader.varint().unwrap())
+                    .collect();
+                tags.insert(name, members);
+            }
+        }
+        assert_eq!(reader.remaining(), 0, "bytes left after the last registry");
+        registries
+    }
+
+    /// The whole packet against the one a vanilla server sends, recorded by
+    /// `tools/datapack-probe`. Vanilla writes its registries and tags in hash
+    /// map order, which means nothing, so both are read into sorted maps. A
+    /// tag's members stay in the order sent.
+    #[test]
+    fn update_tags_match_vanilla() {
+        let Some(dir) = std::env::var_os("PATINAMC_DATAPACK_PROBE") else {
+            return;
+        };
+        let path = std::path::Path::new(&dir).join("update_tags.bin");
+        let vanilla = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let mut ours = BytesMut::new();
+        UpdateTags.write(&mut ours);
+
+        let (vanilla_tags, our_tags) = (read_tags(&vanilla), read_tags(&ours));
+        assert_eq!(
+            our_tags.keys().collect::<Vec<_>>(),
+            vanilla_tags.keys().collect::<Vec<_>>(),
+            "registries with tags"
+        );
+        for (registry, tags) in &vanilla_tags {
+            let ours = &our_tags[registry];
+            assert_eq!(
+                ours.keys().collect::<Vec<_>>(),
+                tags.keys().collect::<Vec<_>>(),
+                "tags of {registry}"
+            );
+            for (name, members) in tags {
+                assert_eq!(&ours[name], members, "{registry} #{name}");
+            }
+        }
+        // Vanilla's content written in our order is our packet byte for byte,
+        // and no longer or shorter than vanilla's own.
+        let mut sorted = BytesMut::new();
+        sorted.put_varint(vanilla_tags.len() as i32);
+        for (registry, tags) in &vanilla_tags {
+            sorted.put_string(registry);
+            sorted.put_varint(tags.len() as i32);
+            for (name, members) in tags {
+                sorted.put_string(name);
+                sorted.put_varint(members.len() as i32);
+                members.iter().for_each(|&id| sorted.put_varint(id));
+            }
+        }
+        assert!(ours == sorted, "the packets differ in their bytes");
+        assert_eq!(ours.len(), vanilla.len());
     }
 }

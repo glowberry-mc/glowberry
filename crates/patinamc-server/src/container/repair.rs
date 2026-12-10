@@ -3,7 +3,7 @@
 use patinamc_data::{
     ItemId,
     enchantments::{Enchantment as Definition, compatible, definition},
-    tag,
+    tags,
 };
 use patinamc_nbt::Tag;
 use patinamc_protocol::item::{Component, ComponentType, Enchantment, ItemStack};
@@ -232,8 +232,7 @@ pub(super) fn anvil(
 }
 
 fn curse(id: i32) -> bool {
-    tag("minecraft:enchantment", "minecraft:curse")
-        .is_some_and(|ids| ids.binary_search(&(id as u32)).is_ok())
+    tags::enchantment::CURSE.contains(id as u32)
 }
 
 pub(super) fn grind(first: &ItemStack, second: &ItemStack) -> ItemStack {

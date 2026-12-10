@@ -89,7 +89,7 @@ impl StateProvider {
             "minecraft:noise" | "minecraft:noise_threshold" | "minecraft:dual_noise" => {
                 Self::Noise(Box::new(NoiseProvider::parse(json, kind)))
             }
-            "minecraft:random_block" => Self::RandomBlock(Blocks::parse_ordered(&json["blocks"])),
+            "minecraft:random_block" => Self::RandomBlock(Blocks::parse(&json["blocks"])),
             other => Self::Unsupported(other.into()),
         }
     }

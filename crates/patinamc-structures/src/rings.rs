@@ -3,6 +3,7 @@
 
 use std::{f64::consts::TAU, sync::OnceLock};
 
+use patinamc_data::TagKey;
 use patinamc_features::random::CarverRandom;
 
 use crate::{Terrain, definition::RingSpread};
@@ -17,7 +18,7 @@ struct Slot {
 }
 
 impl Slot {
-    fn locate(&self, mut biome_at: impl FnMut([i32; 3]) -> u16, preferred: &[u32]) -> (i32, i32) {
+    fn locate(&self, mut biome_at: impl FnMut([i32; 3]) -> u16, preferred: TagKey) -> (i32, i32) {
         *self.result.get_or_init(|| {
             let mut random = CarverRandom::new(self.seed);
             let (cx, cz) = (self.centre.0 * 4 + 2, self.centre.1 * 4 + 2);
@@ -25,8 +26,7 @@ impl Slot {
             let mut selected = self.centre;
             for z in cz - BIAS_QUARTS..=cz + BIAS_QUARTS {
                 for x in cx - BIAS_QUARTS..=cx + BIAS_QUARTS {
-                    let biome = u32::from(biome_at([x, 0, z]));
-                    if preferred.binary_search(&biome).is_ok() {
+                    if preferred.contains(biome_at([x, 0, z])) {
                         found += 1;
                         if found == 1 || random.below(found) == 0 {
                             selected = (x >> 2, z >> 2);
@@ -74,18 +74,16 @@ fn slots(seed: i64, spread: RingSpread) -> Vec<Slot> {
 /// neighbourhood. The seed and raw centre keep everything else lazy.
 pub(crate) struct Rings {
     slots: Box<[Slot]>,
-    preferred: &'static [u32],
+    preferred: TagKey,
 }
 
 impl Rings {
     pub fn new(seed: i64, spread: RingSpread) -> Self {
         let mut slots = slots(seed, spread);
         slots.sort_unstable_by_key(|slot| slot.centre.0);
-        let preferred = patinamc_data::tag("minecraft:worldgen/biome", spread.preferred)
-            .expect("the ring's preferred biome tag");
         Self {
             slots: slots.into_boxed_slice(),
-            preferred,
+            preferred: spread.preferred,
         }
     }
 
@@ -145,14 +143,13 @@ fn rings_match_vanilla() {
             .unwrap()
             .rings
             .unwrap();
-        let preferred = patinamc_data::tag("minecraft:worldgen/biome", config.preferred).unwrap();
         let generator = Generator::new(seed);
         assert_eq!(expected.len(), config.count, "{name} seed {seed}");
         for (slot, wanted) in slots(seed, config).iter().zip(expected) {
             let mut last = None;
             let found = slot.locate(
                 |position| generator.biome_at_quart_with_previous(position, &mut last),
-                preferred,
+                config.preferred,
             );
             if found != wanted {
                 mismatches.push((seed, slot.centre, found, wanted));

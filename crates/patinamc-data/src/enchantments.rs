@@ -1,29 +1,29 @@
 //! The vanilla enchantment definitions and the effect components used by gameplay.
 
-use crate::{ItemId, tag};
+use crate::{ItemId, TagKey};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Set {
     Empty,
     One(&'static str),
-    Tag(&'static str),
+    Tag(TagKey),
     List(&'static [&'static str]),
 }
 
 impl Set {
-    pub fn contains(self, registry: &str, id: u32, name: &str) -> bool {
+    /// Whether the set holds an entry, given both its id and its name: a tag
+    /// goes by the one and a list by the other.
+    pub fn contains(self, id: u32, name: &str) -> bool {
         match self {
             Self::Empty => false,
             Self::One(one) => name == one,
-            Self::Tag(set) => {
-                tag(registry, set).is_some_and(|entries| entries.binary_search(&id).is_ok())
-            }
+            Self::Tag(tag) => tag.contains(id),
             Self::List(entries) => entries.contains(&name),
         }
     }
 
     pub fn contains_item(self, item: ItemId) -> bool {
-        self.contains("minecraft:item", u32::from(item.0), item.name())
+        self.contains(u32::from(item.0), item.name())
     }
 }
 
@@ -64,7 +64,7 @@ pub enum Condition {
     Never,
     Entity(Target, Set),
     Direct(bool),
-    DamageTags(&'static [(&'static str, bool)]),
+    DamageTags(&'static [(TagKey, bool)]),
     Tool(Set),
     All(&'static [Self]),
     Not(&'static Self),
@@ -142,12 +142,8 @@ pub fn compatible(a: i32, b: i32) -> bool {
         && definition(a)
             .zip(definition(b))
             .is_some_and(|(first, second)| {
-                !first
-                    .exclusive
-                    .contains("minecraft:enchantment", b as u32, second.name)
-                    && !second
-                        .exclusive
-                        .contains("minecraft:enchantment", a as u32, first.name)
+                !first.exclusive.contains(b as u32, second.name)
+                    && !second.exclusive.contains(a as u32, first.name)
             })
 }
 

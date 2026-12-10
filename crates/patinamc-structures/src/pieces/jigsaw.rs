@@ -4,7 +4,7 @@
 
 use std::{cmp::Reverse, collections::BinaryHeap, sync::OnceLock};
 
-use patinamc_data::{BlockState, block};
+use patinamc_data::{BlockState, TagKey, block};
 use patinamc_features::{
     block::Direction,
     decoration::Heightmap,
@@ -301,7 +301,7 @@ enum Pattern {
     Any,
     Block(BlockState),
     State(BlockState),
-    Tag(&'static str),
+    Tag(TagKey),
     Chance(BlockState, f32),
 }
 
@@ -319,9 +319,8 @@ impl Pattern {
     }
 }
 
-fn in_tag(state: BlockState, tag: &str) -> bool {
-    patinamc_data::tag("minecraft:block", tag)
-        .is_some_and(|blocks| blocks.contains(&u32::from(state.block().0)))
+fn in_tag(state: BlockState, tag: TagKey) -> bool {
+    tag.contains(state.block().0)
 }
 
 /// A chance that grows with a block's height above the bottom of the
@@ -362,9 +361,9 @@ enum Processor {
     Rules(&'static [Rule]),
     Loss {
         integrity: f32,
-        filter: Option<&'static str>,
+        filter: Option<TagKey>,
     },
-    Protected(&'static str),
+    Protected(TagKey),
     Capped {
         rule: Rule,
         limit: usize,
@@ -409,7 +408,7 @@ fn processed_state(
                 }
             }
             Processor::Protected(tag) => {
-                if in_tag(world.block(x, y, z), tag) {
+                if in_tag(world.block(x, y, z), *tag) {
                     return None;
                 }
             }

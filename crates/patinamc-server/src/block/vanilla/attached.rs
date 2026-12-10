@@ -6,6 +6,7 @@ use patinamc_data::{
     property::{
         ATTACHED, ATTACHMENT, Attachment, Direction, FACE, FACING, Face, HANGING, ROTATION,
     },
+    tags,
 };
 use patinamc_protocol::packets::block::BlockPos;
 
@@ -343,7 +344,7 @@ pub static CEILING_HANGING_SIGN: Behaviour = Behaviour {
             Support::Full,
         );
         let mut middle = !full_underside || secondary;
-        if has(level.rules.vanilla.all_hanging_signs, above) && !secondary {
+        if has(tags::block::ALL_HANGING_SIGNS, above) && !secondary {
             let above_direction = above
                 .get(FACING)
                 .or_else(|| above.get(ROTATION).and_then(direction_of_sixteenths));
@@ -378,7 +379,7 @@ fn hanging_sign_holds(
     face: Direction,
 ) -> bool {
     let holder = level.block(pos);
-    if has(level.rules.vanilla.wall_hanging_signs, holder) {
+    if has(tags::block::WALL_HANGING_SIGNS, holder) {
         let facing = state.get(FACING).unwrap_or(Direction::North);
         holder
             .get(FACING)

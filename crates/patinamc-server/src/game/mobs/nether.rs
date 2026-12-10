@@ -1,4 +1,4 @@
-use patinamc_data::{Aabb, BlockId, EntityTypeId, ItemId, tag};
+use patinamc_data::{Aabb, BlockId, EntityTypeId, ItemId, TagKey, tags};
 use patinamc_protocol::{
     encode,
     item::ItemStack,
@@ -49,7 +49,7 @@ pub(super) fn may_target(mob: &Mob, player: &Player, now: i64) -> bool {
                     || !armour.any(|slot| {
                         item_has_tag(
                             player.inventory.slot(slot).item(),
-                            "minecraft:piglin_safe_armor",
+                            tags::item::PIGLIN_SAFE_ARMOR,
                         )
                     }))
         }
@@ -396,7 +396,7 @@ impl Game {
 }
 
 fn nearest_hoglin_repellent(world: &crate::world::World, origin: BlockPos) -> Option<BlockPos> {
-    let repellents = tag("minecraft:block", "minecraft:hoglin_repellents")?;
+    let repellents = tags::block::HOGLIN_REPELLENTS;
     let mut best = 21;
     let mut found = None;
     for y in -4_i32..=4 {
@@ -411,10 +411,7 @@ fn nearest_hoglin_repellent(world: &crate::world::World, origin: BlockPos) -> Op
                     y: origin.y + y,
                     z: origin.z + z,
                 };
-                if repellents
-                    .binary_search(&u32::from(world.block(position).block().0))
-                    .is_ok()
-                {
+                if repellents.contains(world.block(position).block().0) {
                     best = distance;
                     found = Some(position);
                 }
@@ -424,13 +421,12 @@ fn nearest_hoglin_repellent(world: &crate::world::World, origin: BlockPos) -> Op
     found
 }
 
-pub(super) fn item_has_tag(item: ItemId, name: &str) -> bool {
-    tag("minecraft:item", name).is_some_and(|items| items.binary_search(&u32::from(item.0)).is_ok())
+pub(super) fn item_has_tag(item: ItemId, tag: TagKey) -> bool {
+    tag.contains(item.0)
 }
 
 pub(in crate::game) fn piglin_guarded(block: BlockId) -> bool {
-    tag("minecraft:block", "minecraft:guarded_by_piglins")
-        .is_some_and(|blocks| blocks.binary_search(&u32::from(block.0)).is_ok())
+    tags::block::GUARDED_BY_PIGLINS.contains(block.0)
 }
 
 fn mob_eye(mob: &Mob) -> [f64; 3] {
@@ -521,7 +517,7 @@ impl Game {
         tick_memory(mob, ADMIRE_DISABLED);
         tick_memory(mob, ADMIRES);
         let held = mob.equipment("offhand");
-        if !held.is_empty() && item_has_tag(held.item(), "minecraft:piglin_loved") {
+        if !held.is_empty() && item_has_tag(held.item(), tags::item::PIGLIN_LOVED) {
             if memory(mob, ADMIRES).is_some() {
                 return Some(Target {
                     feet: mob.pos,
@@ -563,7 +559,7 @@ impl Game {
             if d < best
                 && !item.removed
                 && item.pickup_delay != NEVER_PICK_UP
-                && item_has_tag(item.stack.item(), "minecraft:piglin_loved")
+                && item_has_tag(item.stack.item(), tags::item::PIGLIN_LOVED)
                 && !Ray::between(origin, [item.pos[0], item.pos[1] + 0.125, item.pos[2]])
                     .hits_collision(&self.world)
             {
@@ -735,7 +731,7 @@ impl Game {
         forget(mob, ADMIRES);
         remember(mob, ADMIRE_DISABLED, true, Some(400));
         remember(mob, ANGRY_AT, uuid_words(uuid), Some(600));
-        if !held.is_empty() && item_has_tag(held.item(), "minecraft:piglin_loved") {
+        if !held.is_empty() && item_has_tag(held.item(), tags::item::PIGLIN_LOVED) {
             self.piglin_offhand(slot, &ItemStack::EMPTY);
             if held.item().name() != INGOT {
                 let mob = self.entities.mob_mut(slot);

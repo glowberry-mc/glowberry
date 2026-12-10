@@ -1,6 +1,6 @@
 //! Plants that grow in one direction and keep their support across segments.
 
-use std::{cell::RefCell, sync::LazyLock};
+use std::cell::RefCell;
 
 use patinamc_data::{
     BlockState, block,
@@ -9,8 +9,8 @@ use patinamc_data::{
 use patinamc_protocol::packets::block::BlockPos;
 
 use super::{
-    Behaviour, BlockWorld, LIVE, below, block_tag, break_unsupported, has, holds,
-    reshape_unsupported, schedule_unsupported, set, survives,
+    Behaviour, BlockWorld, LIVE, below, break_unsupported, has, holds, reshape_unsupported,
+    schedule_unsupported, set, survives,
 };
 use crate::{
     block::{DirectionExt, HORIZONTAL, NeighbourChange, Support, relative},
@@ -26,11 +26,10 @@ static SUGAR_CANE: Behaviour = Behaviour {
         let base = relative(pos, Direction::Down);
         let ground = level.block(base);
         ground.block() == state.block()
-            || tag!("supports_sugar_cane", ground)
+            || tag!(SUPPORTS_SUGAR_CANE, ground)
                 && HORIZONTAL.into_iter().any(|dir| {
                     let side = relative(base, dir);
-                    level.is_water(side)
-                        || tag!("supports_sugar_cane_adjacently", level.block(side))
+                    level.is_water(side) || tag!(SUPPORTS_SUGAR_CANE_ADJACENTLY, level.block(side))
                 })
     },
     schedule_neighbour_ticks: schedule_unsupported,
@@ -42,7 +41,7 @@ static CACTUS: Behaviour = Behaviour {
     supported: |level, pos, state| {
         let base = below(level, pos);
         let above = level.block(relative(pos, Direction::Up));
-        (base.block() == state.block() || tag!("supports_cactus", base))
+        (base.block() == state.block() || tag!(SUPPORTS_CACTUS, base))
             && above.block() != block::WATER.block()
             && above.block() != block::LAVA.block()
             && HORIZONTAL.into_iter().all(|dir| {
@@ -61,7 +60,7 @@ static CACTUS: Behaviour = Behaviour {
 
 static CACTUS_FLOWER: Behaviour = Behaviour {
     supported: |level, pos, _| {
-        tag!("support_override_cactus_flower", below(level, pos))
+        tag!(SUPPORT_OVERRIDE_CACTUS_FLOWER, below(level, pos))
             || holds(level, pos, Direction::Down, Support::Centre)
     },
     reshape: reshape_unsupported,
@@ -69,7 +68,7 @@ static CACTUS_FLOWER: Behaviour = Behaviour {
 };
 
 fn bamboo_support(level: &BlockWorld<'_>, pos: BlockPos, _: BlockState) -> bool {
-    tag!("supports_bamboo", below(level, pos))
+    tag!(SUPPORTS_BAMBOO, below(level, pos))
 }
 
 static BAMBOO: Behaviour = Behaviour {
@@ -208,7 +207,7 @@ static GROWING_COLUMN: Behaviour = Behaviour {
         let column = Column::of(state);
         let towards = column.growth().opposite();
         let base = level.block(relative(pos, towards));
-        !(column.tip == block::KELP && tag!("cannot_support_kelp", base))
+        !(column.tip == block::KELP && tag!(CANNOT_SUPPORT_KELP, base))
             && (column.contains(base) || holds(level, pos, towards, Support::Full))
     },
     reshape: |level, change| Column::of(change.state).reshape(level, change),

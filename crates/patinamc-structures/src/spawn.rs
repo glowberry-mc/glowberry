@@ -12,6 +12,7 @@
 //! never, for a chunk being made: only Hard difficulty can let it happen
 //! there, and PatinaMC spawns the mob as Normal would.
 
+use patinamc_data::tags;
 use patinamc_nbt::{Compound, Tag};
 use patinamc_terrain::random::{Rng, Xoroshiro};
 
@@ -35,11 +36,6 @@ const JOCKEY: f32 = 0.05;
 const ARMED: f32 = 0.9;
 const SHELL: f32 = 0.03;
 const MOUNTED: f32 = 0.5;
-
-fn in_tag(biome: u16, tag: &str) -> bool {
-    patinamc_data::tag("minecraft:worldgen/biome", tag)
-        .is_some_and(|ids| ids.binary_search(&u32::from(biome)).is_ok())
-}
 
 /// What every mob draws first: two for its follow range and one for the
 /// hand it favours.
@@ -112,9 +108,9 @@ pub fn drowned(world: &mut impl World, pos: [i32; 3]) -> Option<Compound> {
     let mut chicken = None;
     if baby && random.next_float() >= JOCKEY && random.next_float() < JOCKEY {
         // Each variant is one choice among those its biome allows.
-        let variant = if in_tag(biome, "minecraft:spawns_cold_variant_farm_animals") {
+        let variant = if tags::worldgen_biome::SPAWNS_COLD_VARIANT_FARM_ANIMALS.contains(biome) {
             "minecraft:cold"
-        } else if in_tag(biome, "minecraft:spawns_warm_variant_farm_animals") {
+        } else if tags::worldgen_biome::SPAWNS_WARM_VARIANT_FARM_ANIMALS.contains(biome) {
             "minecraft:warm"
         } else {
             "minecraft:temperate"
@@ -161,7 +157,8 @@ pub fn drowned(world: &mut impl World, pos: [i32; 3]) -> Option<Compound> {
         return Some(chicken.with("Passengers", Tag::list(vec![Tag::from(drowned)])));
     }
     if trident && random.next_float() < MOUNTED && !baby {
-        let variant = if in_tag(biome, "minecraft:spawns_coral_variant_zombie_nautilus") {
+        let variant = if tags::worldgen_biome::SPAWNS_CORAL_VARIANT_ZOMBIE_NAUTILUS.contains(biome)
+        {
             "minecraft:warm"
         } else {
             "minecraft:temperate"

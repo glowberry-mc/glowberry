@@ -5,6 +5,7 @@ use patinamc_data::{
     BlockState, Property,
     property::{
     },
+    tags,
 };
 use patinamc_protocol::packets::block::BlockPos;
 
@@ -41,7 +42,7 @@ fn sturdy_towards(level: &BlockWorld<'_>, neighbour: BlockState, face: Direction
     let vanilla = &level.rules.vanilla;
     let refuses = neighbour.data().is_leaves()
         || vanilla.connection_exceptions.contains(&neighbour.block())
-        || has(vanilla.shulker_boxes, neighbour);
+        || has(tags::block::SHULKER_BOXES, neighbour);
     !refuses && level.rules.face_supports(neighbour, face, Support::Full)
 }
 
@@ -64,16 +65,15 @@ fn fence_joins(
     other: BlockState,
     face: Direction,
 ) -> bool {
-    let vanilla = &level.rules.vanilla;
-    let wooden = |state| has(vanilla.wooden_fences, state);
-    let same_kind = has(vanilla.fences, other) && wooden(other) == wooden(fence);
+    let wooden = |state| has(tags::block::WOODEN_FENCES, state);
+    let same_kind = has(tags::block::FENCES, other) && wooden(other) == wooden(fence);
     same_kind || gate_across(level, other, face) || sturdy_towards(level, other, face)
 }
 
 /// Panes and bars join each other, walls and sturdy faces.
 fn pane_joins(level: &BlockWorld<'_>, _: BlockState, other: BlockState, face: Direction) -> bool {
     level.rules.is(other, &PANE)
-        || has(level.rules.vanilla.walls, other)
+        || has(tags::block::WALLS, other)
         || sturdy_towards(level, other, face)
 }
 
@@ -121,7 +121,7 @@ pub static PANE: Behaviour = Behaviour {
 
 /// Walls join other walls, panes, gates across their path and sturdy faces.
 fn wall_joins(level: &BlockWorld<'_>, other: BlockState, face: Direction) -> bool {
-    has(level.rules.vanilla.walls, other)
+    has(tags::block::WALLS, other)
         || level.rules.is(other, &PANE)
         || gate_across(level, other, face)
         || sturdy_towards(level, other, face)
@@ -185,8 +185,7 @@ fn wall_post(
     let centre_available = tall & (tall >> 2) == 0;
     exposed_post
         || stacked_post
-        || (centre_available
-            && (has(level.rules.vanilla.wall_post_override, above) || centre_covered()))
+        || (centre_available && (has(tags::block::WALL_POST_OVERRIDE, above) || centre_covered()))
 }
 
 fn wall_joined(wall: BlockState) -> [bool; 4] {
@@ -230,7 +229,7 @@ fn gate_in_wall(level: &BlockWorld<'_>, pos: BlockPos, facing: Direction) -> boo
     let post = facing.clockwise();
     [post, post.opposite()]
         .into_iter()
-        .any(|side| has(level.rules.vanilla.walls, level.block(relative(pos, side))))
+        .any(|side| has(tags::block::WALLS, level.block(relative(pos, side))))
 }
 
 /// Fence gates face the player and drop lower between walls. Power opens
@@ -266,7 +265,7 @@ pub static FENCE_GATE: Behaviour = Behaviour {
             return change.state;
         }
         // The side that changed is read from the change, not the world.
-        let walls = level.rules.vanilla.walls;
+        let walls = tags::block::WALLS;
         let far = level.block(relative(change.pos, change.direction.opposite()));
         set(
             change.state,
@@ -335,8 +334,8 @@ pub static STAIRS: Behaviour = Behaviour {
 
 /// Whether `other` can pair with `chest`: the same block, or any two copper
 /// chests whatever their weathering.
-fn chests_pair(level: &BlockWorld<'_>, chest: BlockState, other: BlockState) -> bool {
-    let copper = level.rules.vanilla.copper_chests;
+fn chests_pair(chest: BlockState, other: BlockState) -> bool {
+    let copper = tags::block::COPPER_CHESTS;
     match has(copper, chest) {
         true => has(copper, other) && other.get(CHEST_TYPE).is_some(),
         false => other.block() == chest.block(),
@@ -360,7 +359,7 @@ pub static CHEST: Behaviour = Behaviour {
         // The facing of an unpaired chest on `side`, if it would pair.
         let lone = |side: Direction| {
             let other = context.block(relative(pos, side));
-            (single && chests_pair(context.level, chest, other))
+            (single && chests_pair(chest, other))
                 .then(|| other.get(FACING))
                 .flatten()
         };
@@ -381,10 +380,10 @@ pub static CHEST: Behaviour = Behaviour {
         let chest = set(set(chest, FACING, facing), CHEST_TYPE, kind);
         Some(waterlog(context, chest))
     },
-    reshape: |level, change| {
+    reshape: |_, change| {
         let state = change.state;
         let neighbour = change.neighbour;
-        if change.direction.is_horizontal() && chests_pair(level, state, neighbour) {
+        if change.direction.is_horizontal() && chests_pair(state, neighbour) {
             // A lone chest takes the other half of a pair reaching for it.
             let reaching = other_half(neighbour) == Some(change.direction.opposite());
             let kind = match neighbour.get(CHEST_TYPE) {

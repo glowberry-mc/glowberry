@@ -1,5 +1,6 @@
 //! An ocean monument's start and the sea around it.
 
+use patinamc_data::tags;
 use patinamc_features::{decoration::Heightmap, random::CarverRandom};
 
 use crate::{
@@ -17,17 +18,13 @@ pub(super) fn begin(
     let x = x + 8;
     let z = z + 8;
     let sea = terrain.sea_level();
-    let allowed = patinamc_data::tag(
-        "minecraft:worldgen/biome",
-        "minecraft:required_ocean_monument_surrounding",
-    )
-    .expect("monument's surrounding biomes");
+    let allowed = tags::worldgen_biome::REQUIRED_OCEAN_MONUMENT_SURROUNDING;
     let mut last = None;
     for qz in (z - 29) >> 2..=(z + 29) >> 2 {
         for qy in (sea - 29) >> 2..=(sea + 29) >> 2 {
             for qx in (x - 29) >> 2..=(x + 29) >> 2 {
                 let id = terrain.biome_with_previous([qx, qy, qz], &mut last);
-                if allowed.binary_search(&u32::from(id)).is_err() {
+                if !allowed.contains(id) {
                     return None;
                 }
             }

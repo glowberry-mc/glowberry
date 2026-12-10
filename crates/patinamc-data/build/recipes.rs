@@ -85,7 +85,7 @@ pub(super) fn format_ingredient(val: &Value, items: &HashMap<String, u32>) -> St
     match val {
         Value::String(s) => {
             if let Some(tag) = s.strip_prefix('#') {
-                format!("Ingredient::Tag({:?})", with_namespace(tag))
+                format!("Ingredient::Tag({})", super::tag_key("minecraft:item", tag))
             } else {
                 format!("Ingredient::Item(ItemId({}))", item_id(items, s))
             }

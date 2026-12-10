@@ -1,8 +1,6 @@
 //! The chambers, shafts and timber supports placed one chunk at a time.
 
-use std::sync::OnceLock;
-
-use patinamc_data::{BlockState, block};
+use patinamc_data::{BlockState, block, tags};
 use patinamc_features::{
     decoration::Heightmap,
     random::FeatureRandom,
@@ -150,20 +148,12 @@ pub(in crate::pieces) fn place(
 
 /// The border that this chunk will open must stay clear of water and lava.
 fn blocked(world: &impl World, bounds: Bounds, clip: Bounds) -> bool {
-    static BLOCKING: OnceLock<&[u32]> = OnceLock::new();
     let border = bounds.expanded(1);
     let min = std::array::from_fn::<_, 3, _>(|i| border.min[i].max(clip.min[i]));
     let max = std::array::from_fn::<_, 3, _>(|i| border.max[i].min(clip.max[i]));
     let [x, y, z] = std::array::from_fn(|i| min[i] + (max[i] - min[i] + 1) / 2);
     let biome = world.biome(x, y, z);
-    if BLOCKING
-        .get_or_init(|| {
-            patinamc_data::tag("minecraft:worldgen/biome", "minecraft:mineshaft_blocking")
-                .unwrap_or_default()
-        })
-        .binary_search(&u32::from(biome))
-        .is_ok()
-    {
+    if tags::worldgen_biome::MINESHAFT_BLOCKING.contains(biome) {
         return true;
     }
     let wet = |x, y, z| !world.block(x, y, z).data().fluid.is_empty();

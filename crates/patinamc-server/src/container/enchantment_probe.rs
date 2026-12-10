@@ -1,6 +1,6 @@
 //! Compares the same seeds and items with the offline vanilla probe.
 
-use patinamc_data::{ItemId, SyncedRegistry, enchantments::ValueKind};
+use patinamc_data::{ItemId, SyncedRegistry, enchantments::ValueKind, tags};
 use patinamc_protocol::item::{Component, ComponentType, Enchantment, ItemStack};
 
 use super::{enchanting, repair};
@@ -221,11 +221,12 @@ fn enchantment_outcomes_match_vanilla() {
                     },
                     None,
                 );
-                let absorbed = if enchantments::damage_tag(source, "minecraft:bypasses_armor") {
-                    10.0
-                } else {
-                    vitals::after_armour(10.0, 5.0, 2.0)
-                };
+                let absorbed =
+                    if enchantments::damage_tag(source, tags::damage_type::BYPASSES_ARMOR) {
+                        10.0
+                    } else {
+                        vitals::after_armour(10.0, 5.0, 2.0)
+                    };
                 let damage = absorbed * (1.0 - protection.clamp(0.0, 20.0) / 25.0);
                 (
                     close(protection, points) && close(damage, expected),

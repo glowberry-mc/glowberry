@@ -2,7 +2,7 @@
 //! drops and tool wear, damage, hunger, death and respawning.
 
 use patinamc_data::{
-    BlockState, MiningModifiers, destroy_progress_with_attributes, property::Direction,
+    BlockState, MiningModifiers, destroy_progress_with_attributes, property::Direction, tags,
 };
 use patinamc_data::{SyncedRegistry, enchantments::ValueKind};
 use patinamc_protocol::{
@@ -804,7 +804,7 @@ impl Game {
             ..EnchantContext::default()
         };
         let uses_effects =
-            !enchanting::damage_tag(kind.registry_name(), "minecraft:bypasses_effects");
+            !enchanting::damage_tag(kind.registry_name(), tags::damage_type::BYPASSES_EFFECTS);
         for slot in crate::inventory::ARMOUR {
             let stack = player.inventory.slot(slot);
             let mask = enchanting::armour_mask(slot);

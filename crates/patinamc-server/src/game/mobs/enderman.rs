@@ -1,10 +1,8 @@
 //! Endermen: a stare at the head turns them, they teleport about, and they
 //! move blocks around under `mob_griefing`.
 
-use std::sync::LazyLock;
-
 use patinamc_anvil::Difficulty;
-use patinamc_data::{Aabb, BlockState, block, tag};
+use patinamc_data::{Aabb, BlockState, TagKey, block, tags};
 use patinamc_protocol::{
     encode,
     packets::{
@@ -45,18 +43,12 @@ const HURT_MEMORY: u8 = 30;
 /// Level event for the trail of particles between two teleport ends.
 const TELEPORT_TRAIL: i32 = 2018;
 
-static CAN_TELEPORT_TO: LazyLock<&[u32]> =
-    LazyLock::new(|| block_tag("minecraft:entities_can_teleport_to"));
-static NO_TELEPORT: LazyLock<&[u32]> =
-    LazyLock::new(|| block_tag("minecraft:enderman_does_not_teleport_to"));
-static HOLDABLE: LazyLock<&[u32]> = LazyLock::new(|| block_tag("minecraft:enderman_holdable"));
+const CAN_TELEPORT_TO: TagKey = tags::block::ENTITIES_CAN_TELEPORT_TO;
+const NO_TELEPORT: TagKey = tags::block::ENDERMAN_DOES_NOT_TELEPORT_TO;
+const HOLDABLE: TagKey = tags::block::ENDERMAN_HOLDABLE;
 
-fn block_tag(name: &str) -> &'static [u32] {
-    tag("minecraft:block", name).unwrap_or_default()
-}
-
-fn tagged(tag: &[u32], state: BlockState) -> bool {
-    tag.binary_search(&u32::from(state.block().0)).is_ok()
+fn tagged(tag: TagKey, state: BlockState) -> bool {
+    tag.contains(state.block().0)
 }
 
 fn find(players: &[Player], id: i32) -> Option<usize> {
@@ -78,7 +70,7 @@ fn sees(world: &World, from: [f64; 3], to: [f64; 3]) -> bool {
 /// anything else in `gaze_disguise_equipment` on their head hides the stare.
 pub(super) fn stared_at_by(world: &World, mob: &Mob, player: &Player) -> bool {
     let head = player.inventory.slot(crate::inventory::ARMOUR.start).item();
-    if item_has_tag(head, "minecraft:gaze_disguise_equipment") {
+    if item_has_tag(head, tags::item::GAZE_DISGUISE_EQUIPMENT) {
         return false;
     }
     let eye = player.actor().eye_position();
@@ -348,7 +340,7 @@ impl Game {
             (z - 2.0 + self.rng.next_f64() * 4.0).floor() as i32,
         );
         let state = self.world.block(pos);
-        if !tagged(&HOLDABLE, state) {
+        if !tagged(HOLDABLE, state) {
             return;
         }
         // It only reaches blocks it could see from the middle of its own
@@ -467,8 +459,8 @@ impl Game {
         while pos.y > self.world.min_y() {
             pos.y -= 1;
             let ground = self.world.block(pos);
-            if tagged(&CAN_TELEPORT_TO, ground) {
-                return !tagged(&NO_TELEPORT, ground) && self.land_enderman(slot, [x, y, z]);
+            if tagged(CAN_TELEPORT_TO, ground) {
+                return !tagged(NO_TELEPORT, ground) && self.land_enderman(slot, [x, y, z]);
             }
             y -= 1.0;
         }
@@ -492,7 +484,7 @@ impl Game {
             for by in low.y..=high.y {
                 for bz in low.z..=high.z {
                     let state = self.world.block(BlockPos::new(bx, by, bz));
-                    if !state.data().fluid.is_empty() || tagged(&NO_TELEPORT, state) {
+                    if !state.data().fluid.is_empty() || tagged(NO_TELEPORT, state) {
                         return false;
                     }
                 }
@@ -558,7 +550,7 @@ impl Game {
         looting: u8,
         bypass: bool,
     ) -> bool {
-        if crate::enchantments::damage_tag(source, "minecraft:is_projectile") {
+        if crate::enchantments::damage_tag(source, tags::damage_type::IS_PROJECTILE) {
             for _ in 0..64 {
                 if self.enderman_teleport(slot) {
                     break;

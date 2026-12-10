@@ -1,6 +1,6 @@
 //! Applies status effects to living entities on the game thread.
 
-use patinamc_data::{StaticRegistry, tag};
+use patinamc_data::{StaticRegistry, tags};
 use patinamc_protocol::packets::play::{self, AttributeModifier, EntityData};
 use smallvec::SmallVec;
 
@@ -94,14 +94,11 @@ impl Game {
                 return false;
             }
             let immunity = match effect.id.name() {
-                "minecraft:infested" => Some("minecraft:immune_to_infested"),
-                "minecraft:oozing" => Some("minecraft:immune_to_oozing"),
+                "minecraft:infested" => Some(tags::entity_type::IMMUNE_TO_INFESTED),
+                "minecraft:oozing" => Some(tags::entity_type::IMMUNE_TO_OOZING),
                 _ => None,
             };
-            if immunity
-                .and_then(|name| tag("minecraft:entity_type", name))
-                .is_some_and(|ids| ids.binary_search(&u32::from(mob.type_id.0)).is_ok())
-            {
+            if immunity.is_some_and(|tag| tag.contains(mob.type_id.0)) {
                 return false;
             }
         }
@@ -243,11 +240,7 @@ impl Game {
     pub(super) fn tick_mob_effects(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
         if mob.effects.iter().next().is_some() {
-            let undead = tag(
-                "minecraft:entity_type",
-                "minecraft:inverted_healing_and_harm",
-            )
-            .is_some_and(|ids| ids.binary_search(&u32::from(mob.type_id.0)).is_ok());
+            let undead = tags::entity_type::INVERTED_HEALING_AND_HARM.contains(mob.type_id.0);
             self.tick_effects(Living::Mob(slot), u64::from(mob.ticks), undead);
         }
     }

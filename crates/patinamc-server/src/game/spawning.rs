@@ -5,9 +5,8 @@ use std::hash::BuildHasherDefault;
 
 use patinamc_anvil::Difficulty;
 use patinamc_data::{
-    Aabb, BlockState, block,
+    Aabb, block,
     spawns::{self, Category, Counts},
-    tag,
 };
 use patinamc_features::random::{CarverRandom, FeatureRandom};
 use patinamc_protocol::packets::{block::BlockPos, play::GameMode};
@@ -440,7 +439,7 @@ impl SpawnWorld<'_> {
             return false;
         }
         match kind {
-            NaturalSpawn::Animal { ground_tag } => in_tag(below, ground_tag),
+            NaturalSpawn::Animal { ground_tag } => ground_tag.contains(below.block().0),
             NaturalSpawn::AnyLightMonster => true,
             NaturalSpawn::Ghast => random.below(20) == 0,
             NaturalSpawn::LavaCreature => unreachable!("lava has its own placement"),
@@ -490,11 +489,6 @@ impl SpawnWorld<'_> {
         });
         obstructed
     }
-}
-
-fn in_tag(state: BlockState, name: &str) -> bool {
-    tag("minecraft:block", name)
-        .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok())
 }
 
 /// What the monster light test draws, so a spawner can use the game's own

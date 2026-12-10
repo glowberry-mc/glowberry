@@ -3,6 +3,7 @@
 use super::*;
 use crate::loot::{farm_stack, sheep_wool};
 use patinamc_data::recipes::find_crafting_recipe;
+use patinamc_data::{TagKey, tags};
 
 pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:pig", &PIG);
@@ -69,7 +70,7 @@ static PIG: MobType = MobType {
     tempt_speed: 1.2,
     hostile: None,
     natural_spawn: Some(NaturalSpawn::Animal {
-        ground_tag: "minecraft:animals_spawnable_on",
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
     }),
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
@@ -79,7 +80,7 @@ static PIG: MobType = MobType {
         offspring: inherit_appearance,
         eating_sound: Some(pig_eating_sound),
     }),
-    food: Some("minecraft:pig_food"),
+    food: Some(tags::item::PIG_FOOD),
     tempt_item: Some("minecraft:carrot_on_a_stick"),
     tracking_range: 160.0,
     fall_damage: true,
@@ -126,7 +127,7 @@ static COW: MobType = MobType {
     tempt_speed: 1.25,
     hostile: None,
     natural_spawn: Some(NaturalSpawn::Animal {
-        ground_tag: "minecraft:animals_spawnable_on",
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
     }),
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
@@ -136,7 +137,7 @@ static COW: MobType = MobType {
         offspring: inherit_appearance,
         eating_sound: None,
     }),
-    food: Some("minecraft:cow_food"),
+    food: Some(tags::item::COW_FOOD),
     tempt_item: None,
     tracking_range: 160.0,
     fall_damage: true,
@@ -183,7 +184,7 @@ static SHEEP: MobType = MobType {
     tempt_speed: 1.1,
     hostile: None,
     natural_spawn: Some(NaturalSpawn::Animal {
-        ground_tag: "minecraft:animals_spawnable_on",
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
     }),
     breeding: Some(Breeding {
         baby_width: 0.45_f32 as f64,
@@ -193,7 +194,7 @@ static SHEEP: MobType = MobType {
         offspring: inherit_wool,
         eating_sound: None,
     }),
-    food: Some("minecraft:sheep_food"),
+    food: Some(tags::item::SHEEP_FOOD),
     tempt_item: None,
     tracking_range: 160.0,
     fall_damage: true,
@@ -235,7 +236,7 @@ static CHICKEN: MobType = MobType {
     tempt_speed: 1.0,
     hostile: None,
     natural_spawn: Some(NaturalSpawn::Animal {
-        ground_tag: "minecraft:animals_spawnable_on",
+        ground_tag: tags::block::ANIMALS_SPAWNABLE_ON,
     }),
     breeding: Some(Breeding {
         baby_width: 0.3_f32 as f64,
@@ -245,7 +246,7 @@ static CHICKEN: MobType = MobType {
         offspring: new_chick,
         eating_sound: None,
     }),
-    food: Some("minecraft:chicken_food"),
+    food: Some(tags::item::CHICKEN_FOOD),
     tempt_item: None,
     tracking_range: 160.0,
     fall_damage: false,
@@ -406,13 +407,10 @@ fn write_sheep(mob: &Mob, nbt: &mut Compound) {
 }
 
 fn generated_sheep(mob: &mut Mob, biome: u16, random: &mut FeatureRandom) {
-    let climate = |name| {
-        tag("minecraft:worldgen/biome", name)
-            .is_some_and(|ids| ids.binary_search(&u32::from(biome)).is_ok())
-    };
-    let (common, uncommon) = if climate("minecraft:spawns_cold_variant_farm_animals") {
+    let climate = |tag: TagKey| tag.contains(biome);
+    let (common, uncommon) = if climate(tags::worldgen_biome::SPAWNS_COLD_VARIANT_FARM_ANIMALS) {
         (15, [0, 7, 8, 12])
-    } else if climate("minecraft:spawns_warm_variant_farm_animals") {
+    } else if climate(tags::worldgen_biome::SPAWNS_WARM_VARIANT_FARM_ANIMALS) {
         (12, [0, 7, 8, 15])
     } else {
         (0, [15, 7, 8, 12])

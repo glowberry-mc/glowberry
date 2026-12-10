@@ -10,8 +10,8 @@ pub enum Ingredient {
     Empty,
     Item(ItemId),
     Items(&'static [ItemId]),
-    /// Item tag id, e.g. `"minecraft:planks"`.
-    Tag(&'static str),
+    /// An item tag, such as `#minecraft:planks`.
+    Tag(crate::TagKey),
 }
 
 impl Ingredient {
@@ -22,8 +22,7 @@ impl Ingredient {
             (Self::Empty, None) => true,
             (Self::Item(expected), Some(actual)) => expected == actual,
             (Self::Items(expected), Some(actual)) => expected.contains(&actual),
-            (Self::Tag(tag), Some(actual)) => crate::tag("minecraft:item", tag)
-                .is_some_and(|ids| ids.binary_search(&u32::from(actual.0)).is_ok()),
+            (Self::Tag(tag), Some(actual)) => tag.contains(actual.0),
             _ => false,
         }
     }

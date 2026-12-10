@@ -22,10 +22,11 @@ mod tall;
 mod usable;
 
 use patinamc_data::{
-    Aabb, BlockId, BlockState, FluidId, ItemId, Property, PropertyValue, StaticRegistry, TAGS,
+    Aabb, BlockId, BlockState, FluidId, ItemId, Property, PropertyValue, StaticRegistry, TagKey,
     property::{
         AXIS, DOUBLE_BLOCK_HALF, Direction, FACE, FACING, LAYERS, OPEN, PART, ROTATION, WATERLOGGED,
     },
+    tags,
 };
 
 use patinamc_protocol::packets::block::BlockPos;
@@ -50,37 +51,14 @@ pub use usable::{BUTTON, LEVER};
 pub struct Vanilla {
     pub water: FluidId,
     pub flowing_water: FluidId,
-    pub speleothems: &'static [u32],
-    pub fences: &'static [u32],
-    pub wooden_fences: &'static [u32],
-    pub walls: &'static [u32],
-    pub wall_post_override: &'static [u32],
-    pub shulker_boxes: &'static [u32],
-    pub supports_vegetation: &'static [u32],
-    pub supports_azalea: &'static [u32],
-    pub supports_wither_rose: &'static [u32],
-    pub all_hanging_signs: &'static [u32],
-    pub wall_hanging_signs: &'static [u32],
-    pub snow: &'static [u32],
-    pub copper_chests: &'static [u32],
-    pub cannot_support_snow: &'static [u32],
-    pub support_override_snow: &'static [u32],
     /// Blocks fences, panes and walls ignore even when sturdy.
     pub connection_exceptions: [BlockId; 5],
     pub fire: [BlockId; 2],
     pub game_master: [BlockId; 7],
 }
 
-fn block_tag(name: &str) -> &'static [u32] {
-    TAGS.iter()
-        .find(|tags| tags.registry == "minecraft:block")
-        .and_then(|tags| tags.tags.iter().find(|tag| tag.name == name))
-        .map(|tag| tag.ids)
-        .unwrap_or_else(|| panic!("vanilla has the block tag {name}"))
-}
-
-pub fn has(tag: &[u32], state: BlockState) -> bool {
-    tag.binary_search(&u32::from(state.block().0)).is_ok()
+pub fn has(tag: TagKey, state: BlockState) -> bool {
+    tag.contains(state.block().0)
 }
 
 fn id(name: &str) -> BlockId {
@@ -93,21 +71,6 @@ impl Vanilla {
         Self {
             water: fluid("water"),
             flowing_water: fluid("flowing_water"),
-            speleothems: block_tag("minecraft:speleothems"),
-            fences: block_tag("minecraft:fences"),
-            wooden_fences: block_tag("minecraft:wooden_fences"),
-            walls: block_tag("minecraft:walls"),
-            wall_post_override: block_tag("minecraft:wall_post_override"),
-            shulker_boxes: block_tag("minecraft:shulker_boxes"),
-            supports_vegetation: block_tag("minecraft:supports_vegetation"),
-            supports_azalea: block_tag("minecraft:supports_azalea"),
-            supports_wither_rose: block_tag("minecraft:supports_wither_rose"),
-            all_hanging_signs: block_tag("minecraft:all_hanging_signs"),
-            wall_hanging_signs: block_tag("minecraft:wall_hanging_signs"),
-            snow: block_tag("minecraft:snow"),
-            copper_chests: block_tag("minecraft:copper_chests"),
-            cannot_support_snow: block_tag("minecraft:cannot_support_snow_layer"),
-            support_override_snow: block_tag("minecraft:support_override_snow_layer"),
             connection_exceptions: [
                 "barrier",
                 "carved_pumpkin",
@@ -153,11 +116,11 @@ impl Rules {
             usable::register(&mut rules, block, name);
         }
         for (tag, drag) in [
-            ("minecraft:enables_bubble_column_drag_down", true),
-            ("minecraft:enables_bubble_column_push_up", false),
+            (tags::block::ENABLES_BUBBLE_COLUMN_DRAG_DOWN, true),
+            (tags::block::ENABLES_BUBBLE_COLUMN_PUSH_UP, false),
         ] {
-            for &block in block_tag(tag) {
-                rules.set_bubble_base(BlockId(block as u16), drag);
+            for &block in tag.ids() {
+                rules.set_bubble_base(BlockId(block), drag);
             }
         }
         for index in 0..items.entries.len() {
@@ -591,9 +554,9 @@ pub(super) fn opens_by_hand(state: BlockState) -> bool {
 /// Only doors tagged for mobs answer. Returns whether it swung.
 pub(crate) fn set_door_open(level: &mut BlockWorld<'_>, pos: BlockPos, open: bool) -> bool {
     let state = level.block(pos);
-    let interactable = patinamc_data::tag("minecraft:block", "minecraft:mob_interactable_doors")
-        .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok());
-    if !interactable || state.get(OPEN).is_none_or(|was| was == open) {
+    if !has(tags::block::MOB_INTERACTABLE_DOORS, state)
+        || state.get(OPEN).is_none_or(|was| was == open)
+    {
         return false;
     }
     level.set_block(pos, set(state, OPEN, open), flags::SEND);

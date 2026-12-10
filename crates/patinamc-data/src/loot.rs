@@ -130,8 +130,7 @@ pub struct ToolMatch {
 pub enum ItemSet {
     Any,
     Items(&'static [ItemId]),
-    /// An item tag, without its `#`.
-    Tag(&'static str),
+    Tag(crate::TagKey),
 }
 
 #[derive(Debug)]

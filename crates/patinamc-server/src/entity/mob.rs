@@ -9,7 +9,7 @@ pub(crate) use vanilla::nether;
 use std::{any::Any, sync::Arc};
 
 use patinamc_data::{
-    Aabb, BlockState, EntityTypeId, ItemId, StaticRegistry, SyncedRegistry, block, tag,
+    Aabb, BlockState, EntityTypeId, ItemId, StaticRegistry, SyncedRegistry, TagKey, block,
 };
 use patinamc_features::random::FeatureRandom;
 use patinamc_nbt::{Compound, Tag};
@@ -141,7 +141,7 @@ pub struct MobType {
     pub breeding: Option<Breeding>,
     pub hostile: Option<hostile::Hostile>,
     pub natural_spawn: Option<NaturalSpawn>,
-    pub food: Option<&'static str>,
+    pub food: Option<TagKey>,
     pub tempt_item: Option<&'static str>,
     pub tracking_range: f64,
     pub fall_damage: bool,
@@ -157,7 +157,7 @@ pub struct MobType {
 #[derive(Clone, Copy)]
 pub enum NaturalSpawn {
     Animal {
-        ground_tag: &'static str,
+        ground_tag: TagKey,
     },
     Monster {
         baby_chance: f32,
@@ -387,9 +387,7 @@ impl MobType {
     }
 
     pub fn is_food(&self, item: ItemId) -> bool {
-        self.food
-            .and_then(|food| tag("minecraft:item", food))
-            .is_some_and(|ids| ids.binary_search(&u32::from(item.0)).is_ok())
+        self.food.is_some_and(|food| food.contains(item.0))
     }
 }
 

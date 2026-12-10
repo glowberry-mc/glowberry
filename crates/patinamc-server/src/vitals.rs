@@ -72,7 +72,10 @@ impl DamageKind {
 
     /// Whether ordinary armour reduces this damage.
     pub fn uses_armour(self) -> bool {
-        !crate::enchantments::damage_tag(self.registry_name(), "minecraft:bypasses_armor")
+        !crate::enchantments::damage_tag(
+            self.registry_name(),
+            patinamc_data::tags::damage_type::BYPASSES_ARMOR,
+        )
     }
 
     pub fn damages_helmet(self) -> bool {

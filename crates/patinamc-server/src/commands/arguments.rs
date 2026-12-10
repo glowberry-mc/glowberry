@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use patinamc_data::{BlockId, BlockState, ItemId, StaticRegistry, TAGS};
+use patinamc_data::{BlockId, BlockState, ItemId, StaticRegistry, TagKey};
 use patinamc_nbt::{Compound, Tag};
 use patinamc_protocol::{
     Text,
@@ -931,7 +931,7 @@ pub(super) struct BlockPredicate {
 
 enum BlockPredicateTarget {
     Block(BlockId),
-    Tag(&'static [u32]),
+    Tag(TagKey),
 }
 
 impl BlockPredicate {
@@ -940,19 +940,14 @@ impl BlockPredicate {
         let target = if reader.eat('#') {
             let raw_tag = parse_resource_location(reader)?;
             let full_tag = normalise_id(raw_tag);
-            let ids = TAGS
-                .iter()
-                .find(|r| r.registry == "minecraft:block")
-                .and_then(|r| r.tags.iter().find(|t| t.name == full_tag.as_ref()))
-                .map(|t| t.ids)
-                .ok_or_else(|| {
-                    CommandError::with_args(
-                        "arguments.block.tag.unknown",
-                        [full_tag.into_owned().into()],
-                        Some(start),
-                    )
-                })?;
-            BlockPredicateTarget::Tag(ids)
+            let tag = TagKey::lookup("minecraft:block", &full_tag).ok_or_else(|| {
+                CommandError::with_args(
+                    "arguments.block.tag.unknown",
+                    [full_tag.into_owned().into()],
+                    Some(start),
+                )
+            })?;
+            BlockPredicateTarget::Tag(tag)
         } else {
             let raw_id = parse_resource_location(reader)?;
             let full_id = normalise_id(raw_id);
@@ -973,7 +968,7 @@ impl BlockPredicate {
     pub fn matches(&self, state: BlockState) -> bool {
         let block_ok = match self.target {
             BlockPredicateTarget::Block(id) => state.block() == id,
-            BlockPredicateTarget::Tag(ids) => ids.contains(&u32::from(state.block().0)),
+            BlockPredicateTarget::Tag(tag) => tag.contains(state.block().0),
         };
         block_ok
             && self

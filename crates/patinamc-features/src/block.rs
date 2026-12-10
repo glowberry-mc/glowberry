@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use patinamc_data::{Aabb, BlockId, BlockState, FluidId, TAGS};
+use patinamc_data::{Aabb, BlockId, BlockState, FluidId, TagKey};
 use serde_json::Value;
 
 /// A block state as the data writes one: a bare id, or an object with
@@ -48,28 +48,29 @@ pub fn supports_seagrass(state: BlockState) -> bool {
     state.block() != patinamc_data::block::MAGMA_BLOCK.block()
 }
 
-/// A set of blocks: a tag, or a list in the data.
+/// A set of blocks: a tag, or a list in the data. A tag is held by its key,
+/// so the set never keeps a copy of the tag's members.
 #[derive(Clone, Debug)]
-pub struct Blocks(Box<[u16]>);
+pub enum Blocks {
+    Tag(TagKey),
+    List(Box<[u16]>),
+}
 
 impl Blocks {
     pub fn tag(name: &str) -> Self {
         let name = name.trim_start_matches('#');
-        let ids = TAGS
-            .iter()
-            .find(|tags| tags.registry == "minecraft:block")
-            .and_then(|tags| tags.tags.iter().find(|tag| tag.name == name))
-            .unwrap_or_else(|| panic!("no block tag {name}"))
-            .ids;
-        Self(ids.iter().map(|&id| id as u16).collect())
+        Self::Tag(
+            TagKey::lookup("minecraft:block", name)
+                .unwrap_or_else(|| panic!("no block tag {name}")),
+        )
     }
 
     /// A tag (`#name`), one block or a list of blocks.
     pub fn parse(json: &Value) -> Self {
         match json {
             Value::String(name) if name.starts_with('#') => Self::tag(name),
-            Value::String(name) => Self(Box::new([block(name).0])),
-            Value::Array(names) => Self(
+            Value::String(name) => Self::List(Box::new([block(name).0])),
+            Value::Array(names) => Self::List(
                 names
                     .iter()
                     .map(|name| block(name.as_str().expect("a block id")).0)
@@ -79,28 +80,21 @@ impl Blocks {
         }
     }
 
-    /// A tag (`#name`), one block or a list of blocks, preserving vanilla's
-    /// JSON tag declaration order for indexed picks such as `random_block`.
-    pub fn parse_ordered(json: &Value) -> Self {
-        match json {
-            Value::String(name) if name.starts_with('#') => {
-                let name = name.trim_start_matches('#');
-                let ids = crate::data::BLOCK_TAG_ORDER
-                    .binary_search_by_key(&name, |&(k, _)| k)
-                    .map(|idx| crate::data::BLOCK_TAG_ORDER[idx].1)
-                    .unwrap_or_else(|_| panic!("no block tag {name}"));
-                Self(ids.into())
-            }
-            _ => Self::parse(json),
+    pub fn contains(&self, state: BlockState) -> bool {
+        let block = state.block().0;
+        match self {
+            Self::Tag(tag) => tag.contains(block),
+            Self::List(blocks) => blocks.contains(&block),
         }
     }
 
-    pub fn contains(&self, state: BlockState) -> bool {
-        self.0.contains(&state.block().0)
-    }
-
+    /// The blocks in the data's order, a tag's as vanilla lists them:
+    /// `random_block` picks one by its place.
     pub fn ids(&self) -> &[u16] {
-        &self.0
+        match self {
+            Self::Tag(tag) => tag.ids(),
+            Self::List(blocks) => blocks,
+        }
     }
 }
 

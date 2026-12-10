@@ -11,7 +11,7 @@
 //! against vanilla worlds generated without features (see
 //! `tools/feature-probe/README.md`).
 
-use patinamc_data::{BlockState, TAGS, block};
+use patinamc_data::{BlockState, block, tags};
 
 use crate::{
     carver::{Carver, Target},
@@ -37,8 +37,6 @@ pub trait Carvable {
 /// A dimension's carvers, in the order a biome lists them.
 pub struct Carvers {
     carvers: Box<[Carver]>,
-    /// Block ids carvers leave alone.
-    uncarvable: Box<[u32]>,
 }
 
 impl Carvers {
@@ -66,20 +64,7 @@ impl Carvers {
                 Carver::parse(&data["carver"][name])
             })
             .collect();
-        let uncarvable = TAGS
-            .iter()
-            .find(|tags| tags.registry == "minecraft:block")
-            .and_then(|tags| {
-                tags.tags
-                    .iter()
-                    .find(|tag| tag.name == "minecraft:uncarvable")
-            })
-            .map_or(&[][..], |tag| tag.ids)
-            .into();
-        Self {
-            carvers,
-            uncarvable,
-        }
+        Self { carvers }
     }
 
     /// Carves the chunk at `chunk` of a world with `seed`.
@@ -167,7 +152,7 @@ impl Carvers {
         surface: &mut bool,
     ) {
         let block = BlockState(terrain.block(x, y, z)).block();
-        if self.uncarvable.contains(&u32::from(block.0)) {
+        if tags::block::UNCARVABLE.contains(block.0) {
             return;
         }
         if block == block::GRASS_BLOCK.block() || block == block::MYCELIUM.block() {

@@ -2,7 +2,7 @@ use patinamc_anvil::gamerules::{RuleValue, find_rule};
 
 use super::*;
 use crate::game::entity_chunks::tests::{TestWorld, join_probe, load, open_game};
-use patinamc_data::spawns::OVERWORLD_MONSTER_LIGHT as OVERWORLD_RULE;
+use patinamc_data::{BlockState, spawns::OVERWORLD_MONSTER_LIGHT as OVERWORLD_RULE};
 
 fn flat_game() -> (Game, TestWorld) {
     let dir = TestWorld(std::env::temp_dir().join(format!("patinamc-spawn-{}", Uuid::new_v4())));

@@ -11,7 +11,7 @@
 use patinamc_data::{
     Aabb, BlockState,
     property::{OCCUPIED, PART, Part},
-    tag,
+    tags,
     villagers::{Activity, activity},
 };
 use patinamc_protocol::{encode, packets::block::BlockPos, packets::play};
@@ -63,9 +63,7 @@ impl Kind {
     fn matches(self, state: BlockState) -> bool {
         match self {
             Self::Bed => {
-                tag("minecraft:block", "minecraft:beds")
-                    .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok())
-                    && state.get(PART) == Some(Part::Head)
+                tags::block::BEDS.contains(state.block().0) && state.get(PART) == Some(Part::Head)
             }
             Self::Bell => state.block().name() == "minecraft:bell",
             Self::JobSite(Some(profession)) => {
@@ -569,12 +567,7 @@ impl Game {
         let mut doors = std::mem::take(&mut brain.doors);
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         for (door, always) in [(from, true), (to, false)] {
-            let is_door =
-                tag("minecraft:block", "minecraft:mob_interactable_doors").is_some_and(|ids| {
-                    ids.binary_search(&u32::from(level.block(door).block().0))
-                        .is_ok()
-                });
-            if !is_door {
+            if !tags::block::MOB_INTERACTABLE_DOORS.contains(level.block(door).block().0) {
                 continue;
             }
             let opened = set_door_open(&mut level, door, true);

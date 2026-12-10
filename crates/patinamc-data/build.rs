@@ -503,6 +503,11 @@ fn collect_json_ids(root: &Path, dir: &Path, out: &mut Vec<String>) {
 /// registries the client never sees (structures, presets, trades) are skipped,
 /// as vanilla does. Returns the resolved block tags, for tool rule generation,
 /// and item tags, for recipe unlocks.
+///
+/// Each tag is written twice: in vanilla's order, which the client receives
+/// and world generation picks from by index, and sorted, for membership. The
+/// two share their ids where the orders agree. Everything sits in one array
+/// of `u16` and one string, with offsets, so the tables need no relocations.
 fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> (TagMap, TagMap) {
     let mut raw: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     for registry in ids.keys() {
@@ -521,34 +526,100 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> (TagMap, TagMap
 
     let mut block_tags = BTreeMap::new();
     let mut item_tags = BTreeMap::new();
-    out.push_str("/// Vanilla tags with nested tags resolved, by registry.\npub static TAGS: &[crate::RegistryTags] = &[\n");
-    for (registry, tags) in &raw {
+    let mut members: Vec<u16> = Vec::new();
+    let mut names = String::new();
+    let mut keys = String::from("/// A key for each vanilla tag, by registry.\npub mod tags {\n");
+    out.push_str("/// Vanilla tags with nested tags resolved, by registry and then by name.\nstatic TAGS: &[crate::RegistryTags] = &[\n");
+    for (registry_index, (registry, tags)) in raw.iter().enumerate() {
         let registry_ids = &ids[registry];
         writeln!(
             out,
             "crate::RegistryTags {{ registry: {registry:?}, tags: &["
         )
         .unwrap();
-        for name in tags.keys() {
-            let mut resolved = Vec::new();
-            resolve_tag(name, tags, registry_ids, &mut resolved, &mut Vec::new());
-            resolved.sort_unstable();
-            resolved.dedup();
-            writeln!(out, "crate::Tag {{ name: {name:?}, ids: &{resolved:?} }},").unwrap();
+        writeln!(
+            keys,
+            "pub mod {} {{\nuse crate::TagKey;",
+            tag_module(registry)
+        )
+        .unwrap();
+        for (index, name) in tags.keys().enumerate() {
+            let mut ordered = Vec::new();
+            resolve_tag(name, tags, registry_ids, &mut ordered, &mut Vec::new());
+            let mut sorted = ordered.clone();
+            sorted.sort_unstable();
+            let mut push = |ids: &[u32]| {
+                let start = members.len();
+                members.extend(ids.iter().map(|&id| {
+                    u16::try_from(id).unwrap_or_else(|_| panic!("{registry} has too many entries"))
+                }));
+                start
+            };
+            let ordered_start = push(&ordered);
+            let sorted_start = if sorted == ordered {
+                ordered_start
+            } else {
+                push(&sorted)
+            };
+            writeln!(
+                out,
+                "crate::Tag {{ name: {}, name_len: {}, len: {}, ordered: {ordered_start}, sorted: {sorted_start} }},",
+                names.len(),
+                name.len(),
+                ordered.len(),
+            )
+            .unwrap();
+            names.push_str(name);
+            writeln!(
+                keys,
+                "pub const {}: TagKey = TagKey::new({registry_index}, {index});",
+                const_name(name)
+            )
+            .unwrap();
             match registry.as_str() {
                 "minecraft:block" => {
-                    block_tags.insert(name.clone(), resolved);
+                    block_tags.insert(name.clone(), sorted);
                 }
                 "minecraft:item" => {
-                    item_tags.insert(name.clone(), resolved);
+                    item_tags.insert(name.clone(), sorted);
                 }
                 _ => {}
             }
         }
         out.push_str("] },\n");
+        keys.push_str("}\n");
     }
     out.push_str("];\n");
+    keys.push_str("}\n");
+    out.push_str(&keys);
+    writeln!(
+        out,
+        "static TAG_NAMES: &str = {names:?};\nstatic TAG_MEMBERS: [u16; {}] = {members:?};",
+        members.len()
+    )
+    .unwrap();
     (block_tags, item_tags)
+}
+
+/// The module holding a registry's tag keys: `minecraft:worldgen/biome`
+/// becomes `worldgen_biome`.
+fn tag_module(registry: &str) -> String {
+    const_name(registry).to_lowercase()
+}
+
+/// The path of a vanilla tag's generated key, for tables that refer to tags.
+fn tag_key(registry: &str, name: &str) -> String {
+    let name = name.trim_start_matches('#');
+    let name = if name.contains(':') {
+        name.to_owned()
+    } else {
+        format!("minecraft:{name}")
+    };
+    format!(
+        "crate::tags::{}::{}",
+        tag_module(registry),
+        const_name(&name)
+    )
 }
 
 /// Tag name to its resolved, sorted entry ids.
@@ -578,7 +649,10 @@ fn resolve_tag(
                 assert!(!required, "{name} needs missing tag {tag}");
             }
         } else if let Some(&entry) = ids.get(id) {
-            out.push(entry);
+            // Vanilla keeps the first place an entry turns up.
+            if !out.contains(&entry) {
+                out.push(entry);
+            }
         } else {
             assert!(!required, "{name} needs missing entry {id}");
         }

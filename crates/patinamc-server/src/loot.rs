@@ -468,8 +468,7 @@ fn matches_item(set: &ItemSet, item: ItemId) -> bool {
     match set {
         ItemSet::Any => true,
         ItemSet::Items(items) => items.contains(&item),
-        ItemSet::Tag(tag) => patinamc_data::tag("minecraft:item", tag)
-            .is_some_and(|ids| ids.binary_search(&u32::from(item.0)).is_ok()),
+        ItemSet::Tag(tag) => tag.contains(item.0),
     }
 }
 

@@ -1,20 +1,18 @@
 //! Nether portals, and the fire that lights them.
 
-use std::sync::LazyLock;
-
 use patinamc_data::{
-    Aabb, BlockState, block,
+    Aabb, BlockState, TagKey, block,
     property::{AXIS, Axis},
+    tags,
 };
 use patinamc_protocol::{item::ItemStack, packets::block::BlockHit, packets::block::BlockPos};
 
-use super::{Behaviour, BlockWorld, Rules, block_tag, fire, has};
+use super::{Behaviour, BlockWorld, Rules, fire, has};
 use crate::block::{
     DirectionExt, NEIGHBOUR_ORDER, UseResult, interact::Actor, level::flags, relative,
 };
 
-static FRAME_BLOCKS: LazyLock<&[u32]> =
-    LazyLock::new(|| block_tag("minecraft:nether_portal_frame"));
+const FRAME_BLOCKS: TagKey = tags::block::NETHER_PORTAL_FRAME;
 
 /// The longest side a portal's interior may have.
 pub const MAX_SIDE: i32 = 21;
@@ -53,7 +51,7 @@ fn is_open(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
 }
 
 fn is_frame(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
-    has(*FRAME_BLOCKS, level.block(pos))
+    has(FRAME_BLOCKS, level.block(pos))
 }
 
 pub fn is_portal(state: BlockState) -> bool {

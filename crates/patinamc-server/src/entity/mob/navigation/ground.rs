@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use patinamc_data::{Aabb, BLOCK_STATE_COUNT, BlockState, block, property, tag};
+use patinamc_data::{Aabb, BLOCK_STATE_COUNT, BlockState, TagKey, block, property, tags};
 
 use super::*;
 use crate::{
@@ -215,20 +215,9 @@ impl View<'_> {
 }
 
 /// Every block state's surface, worked out on first use. A search reads
-/// thousands of blocks, and a state's surface takes its tags, found by name.
-static SURFACES: LazyLock<Box<[Surface]>> = LazyLock::new(|| {
-    let tags = [
-        "minecraft:speleothems",
-        "minecraft:trapdoors",
-        "minecraft:doors",
-        "minecraft:rails",
-        "minecraft:fences",
-        "minecraft:walls",
-        "minecraft:fence_gates",
-    ]
-    .map(|name| (name, tag("minecraft:block", name).unwrap_or_default()));
-    per_state(BLOCK_STATE_COUNT, |state| work_out(state, &tags))
-});
+/// thousands of blocks, and a state's surface takes several tag lookups.
+static SURFACES: LazyLock<Box<[Surface]>> =
+    LazyLock::new(|| per_state(BLOCK_STATE_COUNT, work_out));
 
 /// One entry per state id below `count`. The count is a `u32` because the
 /// registry may fill all 65,536 ids a `BlockState` holds, and that count
@@ -244,12 +233,8 @@ fn classify(state: BlockState) -> Surface {
     SURFACES[usize::from(state.0)]
 }
 
-fn work_out(state: BlockState, tags: &[(&str, &[u32])]) -> Surface {
-    let tagged = |state: BlockState, name: &str| {
-        tags.iter()
-            .find(|(tag, _)| *tag == name)
-            .is_some_and(|(_, ids)| ids.binary_search(&u32::from(state.block().0)).is_ok())
-    };
+fn work_out(state: BlockState) -> Surface {
+    let tagged = |state: BlockState, tag: TagKey| tag.contains(state.block().0);
     let data = state.data();
     if data.is_air() {
         return Surface::Air;
@@ -291,7 +276,7 @@ fn work_out(state: BlockState, tags: &[(&str, &[u32])]) -> Surface {
     if id == block::COCOA.block() {
         return Surface::Cocoa;
     }
-    if id == block::WITHER_ROSE.block() || tagged(state, "minecraft:speleothems") {
+    if id == block::WITHER_ROSE.block() || tagged(state, tags::block::SPELEOTHEMS) {
         return Surface::Caution;
     }
 
@@ -306,11 +291,11 @@ fn work_out(state: BlockState, tags: &[(&str, &[u32])]) -> Surface {
     }
     if id == block::LILY_PAD.block()
         || id == block::BIG_DRIPLEAF.block()
-        || tagged(state, "minecraft:trapdoors")
+        || tagged(state, tags::block::TRAPDOORS)
     {
         return Surface::Trapdoor;
     }
-    if tagged(state, "minecraft:doors") {
+    if tagged(state, tags::block::DOORS) {
         return if state.get(property::OPEN) == Some(true) {
             Surface::OpenDoor
         } else if state.block().name().starts_with("minecraft:iron_") {
@@ -319,12 +304,12 @@ fn work_out(state: BlockState, tags: &[(&str, &[u32])]) -> Surface {
             Surface::ClosedDoor
         };
     }
-    if tagged(state, "minecraft:rails") {
+    if tagged(state, tags::block::RAILS) {
         return Surface::Rail;
     }
-    if tagged(state, "minecraft:fences")
-        || tagged(state, "minecraft:walls")
-        || (tagged(state, "minecraft:fence_gates") && state.get(property::OPEN) == Some(false))
+    if tagged(state, tags::block::FENCES)
+        || tagged(state, tags::block::WALLS)
+        || (tagged(state, tags::block::FENCE_GATES) && state.get(property::OPEN) == Some(false))
     {
         return Surface::Fence;
     }

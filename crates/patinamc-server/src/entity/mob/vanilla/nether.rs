@@ -1,3 +1,4 @@
+use patinamc_data::tags;
 use std::sync::{Arc, OnceLock};
 
 use super::*;
@@ -242,7 +243,7 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
     natural_spawn: Some(NaturalSpawn::NetherMonster {
         baby_group_chance: 0.0,
     }),
-    food: Some("minecraft:hoglin_food"),
+    food: Some(tags::item::HOGLIN_FOOD),
     tempt_item: None,
     tracking_range: 128.0,
     fall_damage: true,

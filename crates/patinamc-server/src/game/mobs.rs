@@ -14,7 +14,7 @@ mod ranged;
 mod spider;
 
 use bytes::Bytes;
-use patinamc_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry};
+use patinamc_data::{Aabb, EntityTypeId, SoundEventId, StaticRegistry, SyncedRegistry, tags};
 use patinamc_nbt::Compound;
 use patinamc_protocol::{
     Text, encode,
@@ -583,7 +583,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         if (mob.ty.hooks.fire_immune
             && !reflected_ghast_shot
-            && enchanting::damage_tag(source, "minecraft:is_fire"))
+            && enchanting::damage_tag(source, tags::damage_type::IS_FIRE))
             || (matches!(source, "minecraft:on_fire" | "minecraft:lava")
                 && mob.effects.level("minecraft:fire_resistance") > 0)
         {
@@ -597,8 +597,8 @@ impl Game {
         );
         let mut defence = [0.0; 2];
         let mut protection = 0.0;
-        let uses_armour = !enchanting::damage_tag(source, "minecraft:bypasses_armor");
-        let uses_effects = !enchanting::damage_tag(source, "minecraft:bypasses_effects");
+        let uses_armour = !enchanting::damage_tag(source, tags::damage_type::BYPASSES_ARMOR);
+        let uses_effects = !enchanting::damage_tag(source, tags::damage_type::BYPASSES_EFFECTS);
         if uses_armour {
             let natural = mob
                 .ty

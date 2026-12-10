@@ -17,8 +17,7 @@ use std::{
 use bytes::{Bytes, BytesMut};
 use md5::{Digest, Md5};
 use patinamc_data::{
-    PROTOCOL_VERSION, SYNCED_REGISTRIES, TAGS, VERSION_NAME,
-    packets::login::serverbound as login_ids,
+    PROTOCOL_VERSION, SYNCED_REGISTRIES, VERSION_NAME, packets::login::serverbound as login_ids,
 };
 use patinamc_protocol::{
     Clientbound, DecodeError, encode,
@@ -512,7 +511,7 @@ async fn configure(conn: &mut Conn) -> Result<ClientInformation, ConnError> {
                         with_contents,
                     });
                 }
-                conn.queue(&config::UpdateTags(TAGS));
+                conn.queue(&config::UpdateTags);
                 conn.queue(&config::FinishConfiguration);
                 conn.flush().await?;
             }

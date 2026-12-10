@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use patinamc_data::{Aabb, BlockId, SoundEventId, StaticRegistry, block, tag};
+use patinamc_data::{Aabb, BlockId, SoundEventId, StaticRegistry, block, tags};
 use patinamc_protocol::{
     encode,
     item::ItemStack,
@@ -365,7 +365,6 @@ impl Game {
     }
 
     fn light_blast_fires(&mut self, positions: &[BlockPos], effects: &mut Vec<Effect>) {
-        let base = tag("minecraft:block", "minecraft:soul_fire_base_blocks").unwrap_or_default();
         let fire = BlockId::from_name("minecraft:fire")
             .unwrap()
             .default_state();
@@ -378,7 +377,7 @@ impl Game {
             }
             let below = self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
             let data = below.data();
-                let state = if base.binary_search(&u32::from(below.block().0)).is_ok() {
+                let state = if tags::block::SOUL_FIRE_BASE_BLOCKS.contains(below.block().0) {
                     soul_fire
                 } else {
                     fire

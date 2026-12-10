@@ -6,7 +6,7 @@
 //! tables instead.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::HashSet,
     env,
     fmt::Write as _,
     fs,
@@ -86,7 +86,6 @@ fn main() {
         Value::Object(root).to_string(),
     )
     .unwrap();
-    write_block_tag_order(&data_dir, &out_dir.join("block_tag_order.rs"));
     write_templates(&data_dir, &out_dir.join("templates.rs"));
     write_sine_table(&out_dir.join("sine_table.rs"));
 }
@@ -201,83 +200,6 @@ fn collect_templates(dir: &Path, prefix: &str, into: &mut Vec<(String, PathBuf)>
             into.push((format!("minecraft:{prefix}{stem}"), path));
         }
     }
-}
-
-/// Emits every block tag in vanilla's JSON declaration order (deduplicated) as
-/// static rodata, for providers like `minecraft:random_block` that index a tag.
-fn write_block_tag_order(data_dir: &Path, out_path: &Path) {
-    let registries: Value = serde_json::from_str(
-        &fs::read_to_string(data_dir.join("reports/registries.json")).unwrap(),
-    )
-    .unwrap();
-    let mut block_ids: HashMap<String, u16> = HashMap::new();
-    for (name, entry) in registries["minecraft:block"]["entries"]
-        .as_object()
-        .expect("block registry entries")
-    {
-        let id = entry["protocol_id"].as_u64().expect("protocol_id") as u16;
-        block_ids.insert(name.clone(), id);
-    }
-
-    let mut raw: BTreeMap<String, Value> = BTreeMap::new();
-    let mut entries = Map::new();
-    collect(
-        &data_dir.join("data/minecraft/tags/block"),
-        "",
-        &mut entries,
-    );
-    for (name, val) in entries {
-        raw.insert(name, val);
-    }
-
-    let mut code = String::from("pub static BLOCK_TAG_ORDER: &[(&str, &[u16])] = &[\n");
-    for name in raw.keys() {
-        let mut ordered = Vec::new();
-        let mut seen = HashSet::new();
-        resolve_tag_order(
-            name,
-            &raw,
-            &block_ids,
-            &mut ordered,
-            &mut seen,
-            &mut Vec::new(),
-        );
-        writeln!(code, "    ({name:?}, &{ordered:?}),").unwrap();
-    }
-    code.push_str("];\n");
-    fs::write(out_path, code).unwrap();
-}
-
-fn resolve_tag_order(
-    name: &str,
-    tags: &BTreeMap<String, Value>,
-    ids: &HashMap<String, u16>,
-    out: &mut Vec<u16>,
-    seen: &mut HashSet<u16>,
-    stack: &mut Vec<String>,
-) {
-    if stack.iter().any(|s| s == name) {
-        return;
-    }
-    let Some(tag) = tags.get(name) else {
-        return;
-    };
-    stack.push(name.to_owned());
-    for value in tag["values"].as_array().expect("tag values") {
-        let entry = match value {
-            Value::String(s) => s.as_str(),
-            Value::Object(o) => o["id"].as_str().expect("tag entry id"),
-            _ => continue,
-        };
-        if let Some(sub) = entry.strip_prefix('#') {
-            resolve_tag_order(sub, tags, ids, out, seen, stack);
-        } else if let Some(&id) = ids.get(entry)
-            && seen.insert(id)
-        {
-            out.push(id);
-        }
-    }
-    stack.pop();
 }
 
 /// Reads every JSON file under `dir` into `into`, keyed by namespaced id.

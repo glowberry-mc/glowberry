@@ -94,11 +94,10 @@ impl SyncedRegistry {
     }
 }
 
-/// Every tag of one registry, already flattened to entry ids.
-#[derive(Debug)]
-pub struct RegistryTags {
-    pub registry: &'static str,
-    pub tags: &'static [Tag],
+/// Every tag of one registry, flattened to entry ids and sorted by name.
+struct RegistryTags {
+    registry: &'static str,
+    tags: &'static [Tag],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,26 +113,95 @@ impl BiomeClimate {
     }
 }
 
-#[derive(Debug)]
-pub struct Tag {
-    pub name: &'static str,
-    pub ids: &'static [u32],
+/// Where a tag's name and members sit in the shared tables. Offsets, not
+/// slices: three slices a tag would be as many relocations, which the loader
+/// writes at startup whether or not the tag is ever read.
+struct Tag {
+    name: u32,
+    name_len: u16,
+    len: u16,
+    /// The members in vanilla's order.
+    ordered: u32,
+    /// The same members ascending. The same offset when the orders agree.
+    sorted: u32,
+}
+
+impl Tag {
+    fn name(&self) -> &'static str {
+        let start = self.name as usize;
+        &TAG_NAMES[start..start + usize::from(self.name_len)]
+    }
+
+    fn members(&self, start: u32) -> &'static [u16] {
+        let start = start as usize;
+        &TAG_MEMBERS[start..start + usize::from(self.len)]
+    }
+}
+
+/// A tag of one registry. Readers hold the key, never the members: what the
+/// key leads to is looked up on each read, so nothing is left holding a list
+/// that a data pack could replace. Vanilla's tags have consts in [`tags`];
+/// [`TagKey::lookup`] is for names that arrive in data or commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TagKey {
+    registry: u8,
+    index: u16,
+}
+
+impl TagKey {
+    const fn new(registry: u8, index: u16) -> Self {
+        Self { registry, index }
+    }
+
+    /// Finds a tag by its registry and its name, without the `#`.
+    pub fn lookup(registry: &str, name: &str) -> Option<Self> {
+        let (registry_index, tags) = TAGS
+            .iter()
+            .enumerate()
+            .find(|(_, tags)| tags.registry == registry)?;
+        let index = tags
+            .tags
+            .binary_search_by(|tag| tag.name().cmp(name))
+            .ok()?;
+        Some(Self::new(registry_index as u8, index as u16))
+    }
+
+    /// Every tag of every registry the client is told about, by registry.
+    pub fn registries()
+    -> impl ExactSizeIterator<Item = (&'static str, impl ExactSizeIterator<Item = Self>)> {
+        TAGS.iter().enumerate().map(|(registry, tags)| {
+            let keys =
+                (0..tags.tags.len()).map(move |index| Self::new(registry as u8, index as u16));
+            (tags.registry, keys)
+        })
+    }
+
+    fn tag(self) -> &'static Tag {
+        &TAGS[usize::from(self.registry)].tags[usize::from(self.index)]
+    }
+
+    pub fn name(self) -> &'static str {
+        self.tag().name()
+    }
+
+    /// The members in vanilla's order: what the client is sent, and what a
+    /// pick by index counts through.
+    pub fn ids(self) -> &'static [u16] {
+        let tag = self.tag();
+        tag.members(tag.ordered)
+    }
+
+    /// Whether the entry with this id is in the tag.
+    pub fn contains(self, id: impl Into<u32>) -> bool {
+        let tag = self.tag();
+        u16::try_from(id.into()).is_ok_and(|id| tag.members(tag.sorted).binary_search(&id).is_ok())
+    }
 }
 
 pub mod enchantments;
 pub mod food;
 
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
-
-/// A vanilla tag's entry ids, sorted, so membership is a binary search.
-pub fn tag(registry: &str, name: &str) -> Option<&'static [u32]> {
-    TAGS.iter()
-        .find(|tags| tags.registry == registry)?
-        .tags
-        .iter()
-        .find(|tag| tag.name == name)
-        .map(|tag| tag.ids)
-}
 
 #[cfg(test)]
 mod registry_tests {
@@ -151,5 +219,48 @@ mod registry_tests {
 
         assert_eq!(block::AIR, BlockState(0));
         assert!(BLOCK_STATE_COUNT > u32::from(block::GRASS_BLOCK.0));
+    }
+
+    /// A tag lists its members as vanilla does: in the order its file names
+    /// them, a nested tag's members in its place, and each member once, where
+    /// it first turns up.
+    #[test]
+    fn tags_keep_vanilla_order() {
+        let names = |tag: TagKey, registry: &str| {
+            let entries = StaticRegistry::get(registry).unwrap().entries;
+            tag.ids()
+                .iter()
+                .map(|&id| entries[usize::from(id)].strip_prefix("minecraft:").unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(tags::item::PLANKS, "minecraft:item").join(" "),
+            "oak_planks spruce_planks birch_planks jungle_planks acacia_planks \
+             dark_oak_planks pale_oak_planks crimson_planks warped_planks mangrove_planks \
+             bamboo_planks cherry_planks poplar_planks"
+        );
+        // The wooden fences come first, in their own tag's order.
+        assert_eq!(
+            names(tags::block::FENCES, "minecraft:block").join(" "),
+            "oak_fence acacia_fence dark_oak_fence pale_oak_fence spruce_fence birch_fence \
+             jungle_fence crimson_fence warped_fence mangrove_fence bamboo_fence cherry_fence \
+             poplar_fence nether_brick_fence"
+        );
+        assert_eq!(
+            names(tags::block::LOGS_THAT_BURN, "minecraft:block")[..4].join(" "),
+            "dark_oak_log dark_oak_wood stripped_dark_oak_log stripped_dark_oak_wood"
+        );
+
+        // Membership doesn't depend on that order, and a name finds its key.
+        let fences = TagKey::lookup("minecraft:block", "minecraft:fences").unwrap();
+        assert_eq!(fences, tags::block::FENCES);
+        assert_eq!(fences.name(), "minecraft:fences");
+        let block = |name| BlockId::from_name(name).unwrap().0;
+        assert!(fences.contains(block("minecraft:nether_brick_fence")));
+        assert!(fences.contains(block("minecraft:oak_fence")));
+        assert!(!fences.contains(block("minecraft:oak_fence_gate")));
+        assert!(TagKey::lookup("minecraft:block", "minecraft:no_such_tag").is_none());
+        // Vanilla sends its empty tags too.
+        assert!(tags::block::DEFAULT_IMMUNE_TO.ids().is_empty());
     }
 }

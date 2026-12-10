@@ -20,6 +20,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use patinamc_data::{TagKey, tags};
 use patinamc_features::{decoration::Heightmap, random::CarverRandom};
 use patinamc_terrain::{Estimate, StructureDensity};
 
@@ -74,9 +75,9 @@ struct Cache {
 /// One dimension's structures for one world seed.
 pub struct Structures {
     seed: i64,
-    /// For each of [`STRUCTURES`], the sorted biome ids it may start in:
+    /// For each of [`STRUCTURES`], the tag of the biomes it may start in:
     /// none for a structure of another dimension.
-    biomes: Vec<Vec<u16>>,
+    biomes: Box<[Option<TagKey>]>,
     /// Indices into [`SETS`] of the sets with something this crate builds.
     sets: Vec<u16>,
     rings: Vec<(u16, Rings)>,
@@ -111,26 +112,18 @@ impl Structures {
     }
 
     fn new(seed: i64, unbuilt: bool, nether: bool) -> Self {
-        let tag = |tag: &str| {
-            patinamc_data::tag("minecraft:worldgen/biome", tag)
-                .unwrap_or_else(|| panic!("no biome tag {tag}"))
-        };
-        let nether_biomes = tag("minecraft:is_nether");
+        let nether_biomes = tags::worldgen_biome::IS_NETHER;
         // A structure belongs to the dimension its biomes are in. One of
         // another dimension could never pass its biome check here, so it
         // is left with no biomes and never worked out.
-        let biomes: Vec<Vec<u16>> = STRUCTURES
+        let biomes: Box<[Option<TagKey>]> = STRUCTURES
             .iter()
             .map(|structure| match (&structure.kind, &structure.biomes) {
-                (Kind::Unsupported, _) => Vec::new(),
-                (_, Biomes::Tag(name)) => {
-                    let biomes = tag(name);
-                    let of_nether = biomes.iter().any(|biome| nether_biomes.contains(biome));
-                    if of_nether == nether {
-                        biomes.iter().map(|&id| id as u16).collect()
-                    } else {
-                        Vec::new()
-                    }
+                (Kind::Unsupported, _) => None,
+                (_, &Biomes::Tag(tag)) => {
+                    let biomes = tag.ids();
+                    let of_nether = biomes.iter().any(|&biome| nether_biomes.contains(biome));
+                    (!biomes.is_empty() && of_nether == nether).then_some(tag)
                 }
                 (_, Biomes::List(_)) => panic!("{} lists its biomes", structure.id),
             })
@@ -138,7 +131,7 @@ impl Structures {
         let enabled = |set: &Set| {
             set.structures.iter().any(|&(structure, _)| {
                 let kind = &STRUCTURES[usize::from(structure)].kind;
-                !biomes[usize::from(structure)].is_empty() && (unbuilt || kind.is_placed())
+                biomes[usize::from(structure)].is_some() && (unbuilt || kind.is_placed())
             })
         };
         let sets = (0..SETS.len())
@@ -156,7 +149,7 @@ impl Structures {
                 let kind = STRUCTURES[usize::from(structure)].kind;
                 kind.is_placed()
                     && kind.adjusts_terrain()
-                    && !biomes[usize::from(structure)].is_empty()
+                    && biomes[usize::from(structure)].is_some()
             })
         });
         Self {
@@ -353,9 +346,7 @@ impl Structures {
     /// Starts one structure in `chunk` if its biome and ground allow.
     fn begin(&self, terrain: &impl Terrain, structure: u16, chunk: (i32, i32)) -> Option<Start> {
         let definition = &STRUCTURES[usize::from(structure)];
-        if self.biomes[usize::from(structure)].is_empty() {
-            return None;
-        }
+        let biomes = self.biomes[usize::from(structure)]?;
         let mut random = CarverRandom::default();
         random.chunk_seed(self.seed, chunk.0, chunk.1);
         let begun = pieces::begin(
@@ -366,9 +357,7 @@ impl Structures {
             self.seed,
             |reference| {
                 let cell = reference.map(|block| block >> 2);
-                self.biomes[usize::from(structure)]
-                    .binary_search(&terrain.biome(cell))
-                    .is_ok()
+                biomes.contains(terrain.biome(cell))
             },
         )?;
         Some(Start {

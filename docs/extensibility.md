@@ -377,7 +377,7 @@ The refusal and reporting policy lives in `packs::policy`. The build bakes a sor
 **Storage.** Baked ids never move.
 
 - One immutable generation holds every table a pack can change. A single atomic pointer leads to it and starts out pointing at rodata. A pack swaps in a leaked generation that still points at rodata for everything it left alone, so every table stays `&'static` and no reader changes shape. Leaked entries are deduplicated by their resolved content: a reload that changes nothing leaks nothing.
-- Tags are read through `TagKey`, a registry and an index, with a generated const per vanilla tag. `ids()` gives the members in vanilla's order, which is what the client receives and what worldgen indexes into; `contains()` searches a sorted copy. No reader caches a slice, so a reload reaches all of them. The build also bakes each tag's unflattened definition, read only when a pack touches that registry: a pack that adds to `#minecraft:logs` changes every tag that refers to it.
+- Tags are read through `TagKey`, a registry and an index, with a generated const per vanilla tag. `ids()` gives the members in vanilla's order, which is what the client receives and what worldgen indexes into; `contains()` searches a sorted copy. No reader caches a slice, so a reload reaches all of them. Two tables are worked out from tags at startup, the bubble column bases in `Rules` and the pathfinding surfaces, and a reload rebuilds them. From stage 3 the build also bakes each tag's unflattened definition, read only when a pack touches that registry: a pack that adds to `#minecraft:logs` changes every tag that refers to it.
 - Tag files stack bottom to top, `replace` clears what lower packs gave, references expand in place and the first occurrence wins. A missing optional reference is skipped. A tag with a missing required reference is dropped and logged, and is absent from the wire; a tag a pack empties is present and empty.
 - Recipes and loot tables: the baked slice, a list of baked entries a pack hid, and the pack's own entries, compiled by the same code the build script uses. Recipe displays a pack adds take ids after the baked ones; an override whose displays change retires its baked ids.
 - Synced registries: pack entries append after the baked ones and overrides keep their id. Each registry's entries go through its own network projection, since a malformed entry would disconnect every client. A filter that hides a baked entry stops startup.
@@ -390,7 +390,7 @@ The refusal and reporting policy lives in `packs::policy`. The build bakes a sor
 
 RAM: a pack costs roughly its compact size, a few hundred bytes per recipe or loot table and two bytes per tag member in each order. The risk is the transient parse, so files are parsed one at a time and the heap is trimmed afterwards.
 
-Built so far: stage 1. The stages:
+Built so far: stages 1 and 2. The stages:
 
 | # | Stage | Proven by |
 | --- | --- | --- |
@@ -512,7 +512,7 @@ ABI v1 implements the plugin portions of steps 2 to 4. The current binary alread
 - **More fire sites.** Placement decides its state inside `block::use_item_on`, where the placement hook will live. Break and interact hooks need to preserve client correction. Damage hooks need a common point before health changes. Item grants will need to go through the existing inventory and drop paths.
 - **The data build reads one namespace.** `build.rs:85` roots at `data/minecraft`, and `:266`, `:409` and `:417` unwrap a `minecraft:` prefix. `patinamc-terrain/build.rs` embeds vanilla's worldgen the same way.
 - **Vanilla families are found by name** (`block/vanilla/mod.rs:143`). Fine for vanilla, but `Rules::vanilla()` (`:117`, called at `game.rs:382`) has to become the first `Mod`.
-- **Tags are static slices.** `Vanilla` holds `&'static [u32]` (`block/vanilla/mod.rs:32`) and `UpdateTags` takes `&'static [RegistryTags]` (`packets/config.rs:154`). Fine for compiled mods, wrong once a data pack changes a tag.
+- **Tags are baked.** Every reader goes through `TagKey` and `UpdateTags` writes from the keys, so nothing holds a tag's members. The members still come from rodata alone until a pack or a mod can change them.
 - **Configuration is all or nothing.** `net.rs:484` sends every synced entry with or without contents depending on one known pack, straight from the statics. Overlays and mod entries need it per entry.
 - **Missing packets.** No custom payload in either direction (`packets/config.rs:66` and `game.rs:781` drop unknown ids) and no resource pack push. Tiers B and C need them.
 - **Wire ids equal server ids everywhere.** Chunk encoding (`world/palette.rs`), block updates, and the inventory's idea of what the client holds (`inventory.rs:35`) all assume it. Tier B needs the `wire()` boundary. Tier A and tier C mods do not.

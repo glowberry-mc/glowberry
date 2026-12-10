@@ -1,16 +1,15 @@
 //! Shape and support of fire, how it burns out and how it lights a portal
 //! frame. Spread is a separate mechanic.
 
-use std::sync::LazyLock;
-
 use patinamc_data::{
-    BlockState, block,
+    BlockState, TagKey, block,
     property::{AGE, Direction, WATERLOGGED},
+    tags,
 };
 use patinamc_protocol::packets::block::BlockPos;
 
 use super::{
-    Behaviour, BlockWorld, block_tag, has,
+    Behaviour, BlockWorld, has,
     plants::{LIVE, face_name, holds, reshape_unsupported},
     portal::light_frame,
     set,
@@ -21,32 +20,29 @@ use crate::block::{NEIGHBOUR_ORDER, NeighbourChange, Support, flags, relative};
 const STARVED_AGE: u8 = 4;
 const LAST_AGE: u8 = 15;
 
-static SOUL_BASE: LazyLock<&[u32]> = LazyLock::new(|| block_tag("minecraft:soul_fire_base_blocks"));
+const SOUL_BASE: TagKey = tags::block::SOUL_FIRE_BASE_BLOCKS;
 /// What fire burns on for ever: netherrack and magma.
-static INFINIBURN: LazyLock<&[u32]> = LazyLock::new(|| block_tag("minecraft:infiniburn_overworld"));
+const INFINIBURN: TagKey = tags::block::INFINIBURN_OVERWORLD;
 
 fn flammable(state: BlockState) -> bool {
     if state.get(WATERLOGGED) == Some(true) {
         return false;
     }
-    static TAGS: LazyLock<[&[u32]; 7]> = LazyLock::new(|| {
-        [
-            "minecraft:logs_that_burn",
-            "minecraft:leaves",
-            "minecraft:small_flowers",
-            "minecraft:wool",
-            "minecraft:wool_carpets",
-            "minecraft:wool_slabs",
-            "minecraft:wool_stairs",
-        ]
-        .map(block_tag)
-    });
+    const TAGS: [TagKey; 7] = [
+        tags::block::LOGS_THAT_BURN,
+        tags::block::LEAVES,
+        tags::block::SMALL_FLOWERS,
+        tags::block::WOOL,
+        tags::block::WOOL_CARPETS,
+        tags::block::WOOL_SLABS,
+        tags::block::WOOL_STAIRS,
+    ];
     let name = state
         .block()
         .name()
         .strip_prefix("minecraft:")
         .unwrap_or("");
-    if TAGS.iter().any(|tag| has(tag, state)) {
+    if TAGS.iter().any(|&tag| has(tag, state)) {
         return true;
     }
     let wooden = !name.starts_with("crimson_")
@@ -139,7 +135,7 @@ fn reshape(level: &BlockWorld<'_>, change: NeighbourChange) -> BlockState {
         return block::AIR;
     }
     let base = level.block(relative(change.pos, Direction::Down));
-    if has(*SOUL_BASE, base) {
+    if has(SOUL_BASE, base) {
         return block::SOUL_FIRE;
     }
     let state = set(block::FIRE, AGE, change.state.get(AGE).unwrap());
@@ -205,7 +201,7 @@ pub(super) static FIRE: Behaviour = Behaviour {
             level.set_block(pos, block::AIR, flags::DEFAULT);
             return;
         }
-        if has(*INFINIBURN, base) {
+        if has(INFINIBURN, base) {
             return;
         }
         let age = state.get(AGE).unwrap_or(0);
@@ -224,7 +220,7 @@ pub(super) static FIRE: Behaviour = Behaviour {
 };
 
 pub(super) static SOUL_FIRE: Behaviour = Behaviour {
-    supported: |level, pos, _| has(*SOUL_BASE, level.block(relative(pos, Direction::Down))),
+    supported: |level, pos, _| has(SOUL_BASE, level.block(relative(pos, Direction::Down))),
     reshape: reshape_unsupported,
     on_write: |level, pos, state, old| {
         let lit = old.block() != state.block() && light_frame(level, pos);

@@ -1,8 +1,9 @@
 //! The enchanting table's three offers are a pure function of its saved seed.
 
 use patinamc_data::{
-    BlockState, ItemId,
+    BlockState, ItemId, TagKey,
     enchantments::{Enchantment as Definition, TABLE_ORDER, compatible, definition},
+    tags,
 };
 use patinamc_protocol::{
     item::{Enchantment, ItemStack},
@@ -72,10 +73,7 @@ impl EnchantRandom for JavaRandom {
 }
 
 pub(super) fn shelves(pos: BlockPos, block_at: impl Fn(BlockPos) -> BlockState) -> u32 {
-    let tagged = |state: BlockState, name| {
-        patinamc_data::tag("minecraft:block", name)
-            .is_some_and(|ids| ids.binary_search(&u32::from(state.block().0)).is_ok())
-    };
+    let tagged = |state: BlockState, tag: TagKey| tag.contains(state.block().0);
     let mut count = 0;
     for y in 0..=1 {
         for z in -2i32..=2 {
@@ -83,11 +81,11 @@ pub(super) fn shelves(pos: BlockPos, block_at: impl Fn(BlockPos) -> BlockState) 
                 if (x.abs() == 2 || z.abs() == 2)
                     && tagged(
                         block_at(BlockPos::new(pos.x + x, pos.y + y, pos.z + z)),
-                        "minecraft:enchantment_power_provider",
+                        tags::block::ENCHANTMENT_POWER_PROVIDER,
                     )
                     && tagged(
                         block_at(BlockPos::new(pos.x + x / 2, pos.y + y, pos.z + z / 2)),
-                        "minecraft:enchantment_power_transmitter",
+                        tags::block::ENCHANTMENT_POWER_TRANSMITTER,
                     )
                 {
                     count += 1;

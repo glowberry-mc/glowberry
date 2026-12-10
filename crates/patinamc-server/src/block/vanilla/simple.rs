@@ -1,17 +1,17 @@
 //! Families whose placement reads only the click and the look.
 
 use patinamc_data::{
-    BlockState, block,
+    BlockState, TagKey, block,
     property::{
     },
+    tags,
 };
 use patinamc_protocol::packets::block::BlockPos;
 
 use super::{Behaviour, has, redstone, set, toggle_open, unless, waterlog};
 use crate::block::behaviour::default_replaceable;
 use crate::block::{
-    BlockWorld, DirectionExt, NeighbourChange, Placing, Rules, Support, relative,
-    shape::face_supports,
+    BlockWorld, DirectionExt, NeighbourChange, Placing, Support, relative, shape::face_supports,
 };
 
 /// Blocks that only fill with water: lanterns' and chains' plainer cousins.
@@ -162,7 +162,7 @@ pub static CARPET: Behaviour = Behaviour {
 };
 
 /// Whether the block below `pos` is in the soil tag `soil`.
-fn on_soil(level: &BlockWorld<'_>, pos: BlockPos, soil: &[u32]) -> bool {
+fn on_soil(level: &BlockWorld<'_>, pos: BlockPos, soil: TagKey) -> bool {
     has(soil, level.block(relative(pos, Direction::Down)))
 }
 
@@ -174,21 +174,21 @@ fn wilt(level: &BlockWorld<'_>, update: NeighbourChange) -> BlockState {
 
 /// Flowers, saplings and grass need soil below.
 pub static VEGETATION: Behaviour = Behaviour {
-    supported: |level, pos, _| on_soil(level, pos, level.rules.vanilla.supports_vegetation),
+    supported: |level, pos, _| on_soil(level, pos, tags::block::SUPPORTS_VEGETATION),
     reshape: wilt,
     ..Behaviour::DEFAULT
 };
 
 /// Azaleas grow on a wider soil list, clay and moss included.
 pub static AZALEA: Behaviour = Behaviour {
-    supported: |level, pos, _| on_soil(level, pos, level.rules.vanilla.supports_azalea),
+    supported: |level, pos, _| on_soil(level, pos, tags::block::SUPPORTS_AZALEA),
     reshape: wilt,
     ..Behaviour::DEFAULT
 };
 
 /// Wither roses also take to netherrack and soul soil.
 pub static WITHER_ROSE: Behaviour = Behaviour {
-    supported: |level, pos, _| on_soil(level, pos, level.rules.vanilla.supports_wither_rose),
+    supported: |level, pos, _| on_soil(level, pos, tags::block::SUPPORTS_WITHER_ROSE),
     reshape: wilt,
     ..Behaviour::DEFAULT
 };
@@ -243,12 +243,11 @@ pub static AMETHYST: Behaviour = Behaviour {
 };
 /// Whether snow can lie on top of `below`: on full tops and full snow, never
 /// on ice, always on honey, mud and soul sand.
-pub(crate) fn snow_rests_on(rules: &Rules, below: BlockState) -> bool {
-    let vanilla = &rules.vanilla;
-    if has(vanilla.cannot_support_snow, below) {
+pub(crate) fn snow_rests_on(below: BlockState) -> bool {
+    if has(tags::block::CANNOT_SUPPORT_SNOW_LAYER, below) {
         return false;
     }
-    has(vanilla.support_override_snow, below)
+    has(tags::block::SUPPORT_OVERRIDE_SNOW_LAYER, below)
         || face_supports(below.data().collision.boxes(), Direction::Up, Support::Full)
         || below.block() == block::SNOW.block() && below.get(LAYERS) == Some(8)
 }
@@ -271,16 +270,14 @@ pub static SNOW_LAYER: Behaviour = Behaviour {
             true => !context.into_clicked || context.face() == Direction::Up,
         }
     },
-    supported: |level, pos, _| {
-        snow_rests_on(level.rules, level.block(relative(pos, Direction::Down)))
-    },
+    supported: |level, pos, _| snow_rests_on(level.block(relative(pos, Direction::Down))),
     reshape: |level, update| {
         let below = level.block(relative(update.pos, Direction::Down));
         let below = match update.direction {
             Direction::Down => update.neighbour,
             _ => below,
         };
-        unless(snow_rests_on(level.rules, below), update.state)
+        unless(snow_rests_on(below), update.state)
     },
     ..Behaviour::DEFAULT
 };
@@ -292,14 +289,14 @@ pub static SNOWY: Behaviour = Behaviour {
         Some(set(
             block.default_state(),
             SNOWY_PROPERTY,
-            has(context.level.rules.vanilla.snow, above),
+            has(tags::block::SNOW, above),
         ))
     },
-    reshape: |level, update| match update.direction {
+    reshape: |_, update| match update.direction {
         Direction::Up => set(
             update.state,
             SNOWY_PROPERTY,
-            has(level.rules.vanilla.snow, update.neighbour),
+            has(tags::block::SNOW, update.neighbour),
         ),
         _ => update.state,
     },

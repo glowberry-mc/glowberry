@@ -3,6 +3,7 @@
 use patinamc_data::{
     BlockState, block,
     property::{THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED},
+    tags,
 };
 use patinamc_protocol::packets::block::BlockPos;
 
@@ -18,8 +19,8 @@ fn down(state: BlockState) -> bool {
     state.get(VERTICAL_DIRECTION) == Some(VerticalDirection::Down)
 }
 
-fn tip(level: &BlockWorld<'_>, state: BlockState) -> bool {
-    has(level.rules.vanilla.speleothems, state)
+fn tip(state: BlockState) -> bool {
+    has(tags::block::SPELEOTHEMS, state)
         && down(state)
         && state.get(THICKNESS) == Some(Thickness::Tip)
 }
@@ -28,7 +29,7 @@ fn find_tip(level: &BlockWorld<'_>, pos: BlockPos, block: BlockState) -> Option<
     for distance in 0..=REACH {
         let at = offset(pos, -distance);
         let state = level.block(at);
-        if tip(level, state) {
+        if tip(state) {
             return Some(at);
         }
         if state.block() != block.block() || !down(state) {
@@ -126,7 +127,7 @@ pub fn drip_above(level: &BlockWorld<'_>, cauldron: BlockPos) -> Option<bool> {
     for distance in 1..=REACH {
         let at = offset(cauldron, distance);
         let state = level.block(at);
-        if tip(level, state) && state.get(WATERLOGGED) == Some(false) {
+        if tip(state) && state.get(WATERLOGGED) == Some(false) {
             for height in 1..=REACH {
                 let above = offset(at, height);
                 let next = level.block(above);
