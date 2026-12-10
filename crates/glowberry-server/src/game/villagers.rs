@@ -243,7 +243,7 @@ impl Game {
         }
     }
 
-    /// New offers after a level up reach the menu at the trader's prices.
+    /// Refills and level ups send the current offers at the customer's prices.
     fn reprice_for(&mut self, index: usize, slot: Slot) {
         let player = &self.players[index];
         let uuid = player.uuid.as_u128();

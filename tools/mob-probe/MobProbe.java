@@ -15,6 +15,7 @@ import java.util.function.Supplier;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundMerchantOffersPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerEntity;
@@ -79,6 +80,9 @@ import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.attribute.EnvironmentAttribute;
 import net.minecraft.world.attribute.EnvironmentAttributeReader;
 import net.minecraft.world.attribute.SpatialAttributeInterpolator;
@@ -296,6 +300,79 @@ public final class MobProbe {
                 restockRow(world, trader, scenario, tick, false);
             }
         }
+
+        restockClock(world, "saved_offers", 13_000, 27_000);
+        time.setGameTime(13_000);
+        trader = restockTrader(world, 4, 0, 13_000, null);
+        restockRow(world, trader, "saved_offers", 13_000, false);
+        dump.printf("max_uses saved_offers %d%n", trader.getOffers().getFirst().getMaxUses());
+        restockCheck(world, trader, "saved_offers", 13_000);
+        restockCheck(world, restockTrader(world, 4, 2, Long.MAX_VALUE, null), "max_last", 13_000);
+        restockCheck(world, restockTrader(world, 4, Integer.MIN_VALUE, 0, null), "min_count", 13_000);
+        for (long last : new long[] {13_000, 0}) {
+            var scenario = last == 0 ? "missing_missed" : "missing_recent";
+            trader = restockTrader(world, 0, 0, last, null, false);
+            restockRow(world, trader, scenario, 12_999, false);
+            restockCheck(world, trader, scenario, 13_000);
+        }
+
+        restockClock(world, "early_work", 100, 27_000);
+        trader = restockTrader(world, 4, 0, 0, near);
+        for (int tick = 100; tick <= 350; ++tick) {
+            time.setGameTime(tick);
+            trader.setPos(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
+            trader.setDeltaMovement(Vec3.ZERO);
+            trader.tick();
+            restockRow(world, trader, "early_work", tick, false);
+        }
+        restockOpenMenu(world, feet, near, "open_refill", 1000, 1000, true);
+        restockOpenMenu(world, feet, near, "open_missed", 13_000, 0, false);
+    }
+
+    static void restockOpenMenu(ServerLevel world, BlockPos feet, BlockPos site,
+                                String scenario, int start, long last, boolean keepEffect) {
+        var server = world.getServer();
+        var time = server.getWorldData().overworldData();
+        var profile = new GameProfile(UUID.randomUUID(), "RestockProbe");
+        var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+        var updates = new ArrayList<String>();
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(profile, false)) {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {
+                if (packet instanceof ClientboundMerchantOffersPacket offers) {
+                    var first = offers.getOffers().getFirst();
+                    updates.add(first.getUses() + "," + first.getDemand() + "," + first.getCostA().getCount());
+                }
+            }
+        };
+        player.setPos(feet.getX() + 0.5, feet.getY(), feet.getZ() - 0.5);
+        player.addEffect(new MobEffectInstance(MobEffects.HERO_OF_THE_VILLAGE, 200));
+        restockClock(world, scenario, start, 27_000);
+        time.setGameTime(start);
+        var trader = restockTrader(world, 4, 0, last, site);
+        trader.setPos(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
+        trader.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        var menu = player.containerMenu;
+        if (updates.size() != 1 || trader.getTradingPlayer() != player) {
+            throw new IllegalStateException("The customer did not open a trade screen");
+        }
+        if (!keepEffect) player.removeEffect(MobEffects.HERO_OF_THE_VILLAGE);
+        restockRow(world, trader, scenario, start - 1, false);
+        for (int tick = start; tick < start + 50; ++tick) {
+            time.setGameTime(tick);
+            trader.setPos(feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5);
+            trader.setDeltaMovement(Vec3.ZERO);
+            trader.tick();
+            if (updates.size() > 1 && trader.getOffers().getFirst().getUses() == 0) {
+                if (player.containerMenu != menu || trader.getTradingPlayer() != player) {
+                    throw new IllegalStateException("The customer lost the original trade screen");
+                }
+                restockRow(world, trader, scenario, tick, false);
+                dump.printf("menu %s %d %s%n", scenario, tick, String.join(" ", updates));
+                return;
+            }
+        }
+        throw new IllegalStateException("The customer did not receive the new stock for " + scenario);
     }
 
     static void restockClock(ServerLevel world, String scenario, int tick, int dayTime) {
@@ -306,6 +383,11 @@ public final class MobProbe {
     }
 
     static Villager restockTrader(ServerLevel world, int uses, int completed, long last, BlockPos site) {
+        return restockTrader(world, uses, completed, last, site, true);
+    }
+
+    static Villager restockTrader(ServerLevel world, int uses, int completed, long last, BlockPos site,
+                                  boolean savedOffers) {
         var trader = EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND);
         var recipes = new ListTag();
         for (int[] offer : new int[][] {{uses, 4, 10, -3}, {3, 8, 20, 2}, {0, 16, 50, 0}}) {
@@ -332,7 +414,7 @@ public final class MobProbe {
         data.putString("profession", "minecraft:farmer");
         data.putInt("level", 2);
         var nbt = new CompoundTag();
-        nbt.put("Offers", offers);
+        if (savedOffers) nbt.put("Offers", offers);
         nbt.put("VillagerData", data);
         nbt.putInt("Xp", 10);
         nbt.putInt("RestocksToday", completed);

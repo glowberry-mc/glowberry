@@ -10,6 +10,7 @@ use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::Mob;
+use crate::rng::Rng;
 
 mod inventory;
 mod trades;
@@ -550,34 +551,34 @@ impl Villager {
         }
     }
 
-    /// Reconciles the offers when the villager works at its job site. Returns
-    /// whether a work session actually refilled its stock.
-    pub fn restock_at_work(&mut self, tick: i64, day: i64) -> bool {
-        let elapsed = tick.saturating_sub(self.last_restock);
+    /// Reconciles the offers at the job site. Returns whether the customer's
+    /// menu needs updated offers, including after a missed work session.
+    pub fn restock_at_work(&mut self, tick: i64, day: i64, rng: &mut Rng) -> bool {
         let previous_day = std::mem::replace(&mut self.last_restock_day, day);
         // Day zero also represents the absence of a previous observation.
-        if elapsed > RESTOCK_WINDOW || (previous_day > 0 && day > previous_day) {
-            let missed = RESTOCK_LIMIT.saturating_sub(self.restocks_today);
+        // Saved timestamps and counts can reach the limits of Java's integers.
+        if tick > self.last_restock.wrapping_add(RESTOCK_WINDOW)
+            || (previous_day > 0 && day > previous_day)
+        {
+            let missed = RESTOCK_LIMIT.wrapping_sub(self.restocks_today);
             self.restocks_today = 0;
             self.last_restock = tick;
             if missed > 0 {
                 // Each missed session treats the offer as completely unused.
-                for offer in self.offers.iter_mut().flatten() {
+                for offer in self.offers(rng) {
                     offer.uses = 0;
                     offer.demand = offer
                         .demand
                         .wrapping_sub(offer.max_uses.wrapping_mul(missed));
                 }
-                return false;
+                return true;
             }
         } else if self.restocks_today >= RESTOCK_LIMIT
-            || (self.restocks_today != 0 && elapsed <= RESTOCK_SPACING)
+            || (self.restocks_today != 0 && tick <= self.last_restock.wrapping_add(RESTOCK_SPACING))
         {
             return false;
         }
-        let Some(offers) = self.offers.as_mut() else {
-            return false;
-        };
+        let offers = self.offers(rng);
         if offers.iter().all(|offer| offer.uses <= 0) {
             return false;
         }
@@ -725,7 +726,7 @@ impl Villager {
                     Tag::list(
                         offers
                             .iter()
-                            .map(|o| Tag::compound(write_offer(o)))
+                            .map(|o| Tag::compound(write_offer(o, None)))
                             .collect::<Vec<_>>(),
                     ),
                 ),
@@ -772,7 +773,7 @@ fn read_gossips(value: &Tag) -> Option<Vec<Gossip>> {
         .collect()
 }
 
-/// Every key vanilla writes for an offer, in a form that reads back the same.
+/// Reads the fields we can save again, accepting defaults written explicitly.
 fn read_offers(value: &Tag) -> Option<Vec<Offer>> {
     let offers = value.as_compound()?;
     if offers.len() != 1 {
@@ -815,12 +816,12 @@ fn read_offers(value: &Tag) -> Option<Vec<Offer>> {
                 xp: int("xp", 1)?,
             };
             // Anything else stays with the villager's unread NBT.
-            (write_offer(&offer) == *entry).then_some(offer)
+            (write_offer(&offer, Some(entry)) == *entry).then_some(offer)
         })
         .collect()
 }
 
-fn write_offer(offer: &Offer) -> Compound {
+fn write_offer(offer: &Offer, source: Option<&Compound>) -> Compound {
     let stack = |stack: &ItemStack| stack.to_nbt(|_| {}).unwrap_or_default();
     let mut nbt = Compound::new().with("buy", stack(&offer.buy));
     if !offer.buy_b.is_empty() {
@@ -832,7 +833,11 @@ fn write_offer(offer: &Offer) -> Compound {
     let fields: [(&str, Tag, bool); 7] = [
         ("uses", Tag::Int(offer.uses), offer.uses != 0),
         ("maxUses", Tag::Int(offer.max_uses), offer.max_uses != 4),
-        ("rewardExp", Tag::Byte(0), !offer.reward_exp),
+        (
+            "rewardExp",
+            Tag::Byte(i8::from(offer.reward_exp)),
+            !offer.reward_exp,
+        ),
         (
             "specialPrice",
             Tag::Int(offer.special_price),
@@ -847,7 +852,7 @@ fn write_offer(offer: &Offer) -> Compound {
         ("xp", Tag::Int(offer.xp), offer.xp != 1),
     ];
     for (key, value, written) in fields {
-        if written {
+        if written || source.is_some_and(|source| source.contains(key)) {
             nbt.insert(key, value);
         }
     }
@@ -933,11 +938,18 @@ mod tests {
         let mut villager = Villager::new();
         assert!(villager.read("RestocksToday", &Tag::Int(completed)));
         assert!(villager.read("LastRestock", &Tag::Long(last)));
-        villager.offers = Some(vec![
+        let recipes = [
             trade_offer(uses, 4, 10, -3),
             trade_offer(3, 8, 20, 2),
             trade_offer(0, 16, 50, 0),
-        ]);
+        ]
+        .iter()
+        .map(|offer| Tag::compound(write_offer(offer, None).with("maxUses", offer.max_uses)))
+        .collect::<Vec<_>>();
+        assert!(villager.read(
+            "Offers",
+            &Tag::compound(Compound::new().with("Recipes", recipes)),
+        ));
         villager
     }
 
@@ -958,33 +970,34 @@ mod tests {
     #[test]
     fn restock_matches_vanilla_daily_limits() {
         // `limits` in tools/mob-probe's `villager-restock` scenario.
+        let mut rng = Rng::seeded(42);
         let mut villager = restock_fixture(4, 0, 0);
-        assert!(villager.restock_at_work(1000, 0));
+        assert!(villager.restock_at_work(1000, 0, &mut rng));
         assert_eq!(
             saved_restock(&villager),
             (1, 1000, vec![(0, 14, -3), (0, 18, 2), (0, 34, 0)])
         );
 
         villager.offers.as_mut().unwrap()[0].uses = 4;
-        assert!(!villager.restock_at_work(3400, 0));
-        assert!(villager.restock_at_work(3401, 0));
+        assert!(!villager.restock_at_work(3400, 0, &mut rng));
+        assert!(villager.restock_at_work(3401, 0, &mut rng));
         assert_eq!(
             saved_restock(&villager),
             (2, 3401, vec![(0, 18, -3), (0, 10, 2), (0, 18, 0)])
         );
 
         villager.offers.as_mut().unwrap()[0].uses = 4;
-        assert!(!villager.restock_at_work(3402, 0));
-        assert!(!villager.restock_at_work(3403, 1));
-        assert!(villager.restock_at_work(3404, 2));
+        assert!(!villager.restock_at_work(3402, 0, &mut rng));
+        assert!(!villager.restock_at_work(3403, 1, &mut rng));
+        assert!(villager.restock_at_work(3404, 2, &mut rng));
         assert_eq!(
             saved_restock(&villager),
             (1, 3404, vec![(0, 22, -3), (0, 2, 2), (0, 2, 0)])
         );
 
-        assert!(!villager.restock_at_work(15_404, 2));
+        assert!(!villager.restock_at_work(15_404, 2, &mut rng));
         assert_eq!(villager.last_restock, 3404);
-        assert!(!villager.restock_at_work(15_405, 2));
+        assert!(villager.restock_at_work(15_405, 2, &mut rng));
         assert_eq!(
             saved_restock(&villager),
             (0, 15_405, vec![(0, 18, -3), (0, -6, 2), (0, -14, 0)])
@@ -993,12 +1006,12 @@ mod tests {
 
     #[test]
     fn restock_matches_vanilla_missed_work_and_clock_changes() {
+        let mut rng = Rng::seeded(42);
         for (completed, expected) in [(0, [2, 4, 18]), (1, [6, 12, 34]), (2, [10, 18, 34])] {
             let mut villager = restock_fixture(2, completed, 500);
-            let filled = villager.restock_at_work(12_501, 2);
-            assert_eq!(filled, completed == 2);
+            assert!(villager.restock_at_work(12_501, 2, &mut rng));
             let (count, last, offers) = saved_restock(&villager);
-            assert_eq!((count, last), (i32::from(filled), 12_501));
+            assert_eq!((count, last), (i32::from(completed == 2), 12_501));
             assert_eq!(
                 offers,
                 vec![
@@ -1010,14 +1023,56 @@ mod tests {
         }
 
         let mut villager = restock_fixture(2, 2, 500);
-        assert!(!villager.restock_at_work(1000, 2));
-        assert!(!villager.restock_at_work(1001, 2));
-        assert!(!villager.restock_at_work(1002, 1));
-        assert!(villager.restock_at_work(1003, 2));
+        assert!(!villager.restock_at_work(1000, 2, &mut rng));
+        assert!(!villager.restock_at_work(1001, 2, &mut rng));
+        assert!(!villager.restock_at_work(1002, 1, &mut rng));
+        assert!(villager.restock_at_work(1003, 2, &mut rng));
         assert_eq!(
             saved_restock(&villager),
             (1, 1003, vec![(0, 10, -3), (0, 18, 2), (0, 34, 0)])
         );
+    }
+
+    #[test]
+    fn restock_loads_explicit_offer_capacity() {
+        let mut rng = Rng::seeded(42);
+        let mut villager = restock_fixture(4, 0, 13_000);
+        let offers = villager.offers.as_ref().unwrap();
+        assert_eq!(offers[0].max_uses, 4);
+        assert!(offers[0].out_of_stock());
+        assert!(villager.restock_at_work(13_000, 1, &mut rng));
+        assert_eq!(saved_restock(&villager).2[0], (0, 14, -3));
+    }
+
+    #[test]
+    fn restock_generates_missing_offers_before_applying_demand() {
+        for (last, missed) in [(13_000, 0), (0, 2)] {
+            let mut rng = Rng::seeded(42);
+            let mut farmer = Villager::new();
+            farmer.set_profession("minecraft:farmer");
+            farmer.level = 2;
+            farmer.last_restock = last;
+            assert_eq!(farmer.restock_at_work(13_000, 1, &mut rng), missed > 0);
+            let (count, last, offers) = saved_restock(&farmer);
+            assert_eq!((count, last, offers.len()), (0, 13_000, 2));
+            for (offer, saved) in farmer.offers.as_ref().unwrap().iter().zip(offers) {
+                // Glowberry and vanilla draw different trades for the same seed.
+                assert_eq!(saved, (0, -missed * offer.max_uses, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn restock_wraps_extreme_saved_counters_like_vanilla() {
+        let mut rng = Rng::seeded(42);
+        for (completed, last) in [(2, i64::MAX), (i32::MIN, 0)] {
+            let mut villager = restock_fixture(4, completed, last);
+            assert!(villager.restock_at_work(13_000, 1, &mut rng));
+            assert_eq!(
+                saved_restock(&villager),
+                (1, 13_000, vec![(0, 14, -3), (0, 18, 2), (0, 34, 0)])
+            );
+        }
     }
 
     #[test]

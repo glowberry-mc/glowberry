@@ -35,6 +35,8 @@ const SCAN_RANGE: i32 = 48;
 const WALK: f32 = 0.5;
 /// How long it keeps walking to a job site it hasn't reached.
 const JOB_SITE_PATIENCE: i64 = 1200;
+const WORK_INTERVAL: i64 = 300;
+const WORK_REACH: f64 = 1.73;
 
 /// The hostile mobs a villager runs from, and from how far.
 const THREATS: [(&str, f64); 11] = [
@@ -130,8 +132,15 @@ impl Game {
         let pos = mob.pos;
         let activity = activity(self.world.day_time(), mob.age < 0);
         if villager.customer.is_some() {
+            let at_work = activity == Activity::Work
+                && villager.memories.job_site.is_some_and(|site| {
+                    site.dimension == here && closer_than(site.pos, pos, WORK_REACH)
+                });
             self.end_courtship(slot);
             self.wake_villager(slot, now);
+            if at_work {
+                self.work_at(slot, now);
+            }
             return Some(hold);
         }
         if let Some(threat) = self.nearest_threat(slot) {
@@ -196,7 +205,7 @@ impl Game {
         match activity {
             Activity::Work => {
                 if let Some(site) = here_place(villager.memories.job_site) {
-                    if closer_than(site, pos, 1.73) {
+                    if closer_than(site, pos, WORK_REACH) {
                         self.work_at(slot, now);
                         return Some(hold);
                     }
@@ -471,7 +480,7 @@ impl Game {
         let Some(villager) = self.entities.mob(slot).villager() else {
             return;
         };
-        if now < villager.brain.next_work || self.rng.below(2) != 0 {
+        if now < villager.brain.next_work.max(WORK_INTERVAL) || self.rng.below(2) != 0 {
             return;
         }
         let villager = self
@@ -479,15 +488,15 @@ impl Game {
             .mob_mut(slot)
             .villager_mut()
             .expect("villager");
-        villager.brain.next_work = now + 300;
+        villager.brain.next_work = now + WORK_INTERVAL;
         villager.memories.last_worked_at_poi = Some(now);
         let profession = villager.profession_name();
-        let restock = villager.restock_at_work(now, day);
+        let offers_updated = villager.restock_at_work(now, day, &mut self.rng);
         let customer = villager.customer;
         if let Some(path) = profession.strip_prefix("minecraft:") {
             self.villager_says(slot, &format!("minecraft:entity.villager.work_{path}"));
         }
-        if restock
+        if offers_updated
             && let Some(customer) = customer
             && let Some(index) = self.players.iter().position(|p| p.entity_id == customer)
         {

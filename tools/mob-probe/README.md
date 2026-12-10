@@ -348,3 +348,17 @@ used up before that tick's check.
 - `work`, `night`, `unclaimed` and `distant` tick the villager's normal AI
   while keeping it in place. Only `work` refills stock. Its exact tick varies
   with the villager's random work start, and appears in the saved fields.
+- `early_work` sets the day clock to work time at game tick 100. A farmer
+  beside its composter can first refill stock at game tick 300.
+- `open_refill` and `open_missed` keep the same player's menu open as the
+  farmer works. Each `menu` row reports the first trade's uses, demand and
+  adjusted price in the opening packet and the update. The refill keeps
+  the player's Hero of the Village discount. The missed-session reset
+  clears the expired discount and refreshes the menu with zero restocks.
+- `missing_recent` and `missing_missed` load farmers without `Offers`.
+  Both generate trades at the restock check. Two missed sessions subtract
+  twice each generated offer's capacity from its demand.
+- `saved_offers` loads an explicit `maxUses:4` and refills the same offer.
+  `max_last` and `min_count` load extreme `LastRestock` and
+  `RestocksToday` values. Both refill once and raise the four-use offer's
+  demand from 10 to 14 at tick 13,000.

@@ -11,9 +11,14 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
 
 use crate::{
-    entity::{ITEMS, Slot, mob::villager::Place},
+    effects::{Effect, EffectId},
+    entity::{
+        ITEMS, Slot,
+        mob::villager::{Offer, Place},
+    },
     game::{
         Game,
+        effects::Living,
         entity_chunks::tests::{TestWorld, join_probe, load, open_game},
     },
     rng::Rng,
@@ -24,6 +29,7 @@ const CHUNK: ChunkPos = ChunkPos { x: 0, z: 0 };
 const FIRST: [f64; 3] = [6.5, -60.0, 6.5];
 const SECOND: [f64; 3] = [8.0, -60.0, 6.5];
 const SPARE: BlockPos = BlockPos::new(9, -60, 9);
+const JOB_SITE: BlockPos = BlockPos::new(7, -60, 6);
 
 fn village() -> (TestWorld, Game) {
     let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-village-{}", Uuid::new_v4())));
@@ -80,32 +86,45 @@ fn move_to(game: &mut Game, slot: Slot, pos: [f64; 3]) {
     game.entities.refile(slot, before);
 }
 
-#[test]
-fn restock_requires_work_at_the_claimed_job_site() {
-    // `work`, `night`, `unclaimed` and `distant` in the villager restock probe.
-    let (_dir, mut game) = village();
-    let slot = summon(&mut game, FIRST, 0);
-    let near = BlockPos::new(7, -60, 6);
-    let far = BlockPos::new(11, -60, 6);
-    for pos in [near, far] {
-        game.world.set_block(pos, block::COMPOSTER);
-    }
-    let mut rng = Rng::seeded(42);
+fn farmer_with_sold_out_offer(game: &mut Game) -> Slot {
+    let slot = summon(game, FIRST, 0);
+    game.world.set_block(JOB_SITE, block::COMPOSTER);
     let villager = game.entities.mob_mut(slot).villager_mut().unwrap();
     villager.set_profession("minecraft:farmer");
+    villager.memories.job_site = Some(place(JOB_SITE));
+    villager.level = 2;
     villager.xp = 10;
-    villager.offers(&mut rng);
-    let offer = &mut villager.offers.as_mut().unwrap()[0];
-    offer.uses = offer.max_uses;
-    offer.special_price = -3;
-    let capacity = offer.max_uses;
+    villager.offers = Some(vec![Offer {
+        buy: ItemStack::new(ItemId::from_name("minecraft:wheat").unwrap(), 20, None),
+        buy_b: ItemStack::EMPTY,
+        sell: ItemStack::new(ItemId::from_name("minecraft:emerald").unwrap(), 1, None),
+        uses: 4,
+        max_uses: 4,
+        reward_exp: true,
+        special_price: -3,
+        demand: 10,
+        price_multiplier: 0.05,
+        xp: 1,
+    }]);
+    slot
+}
 
-    for (day_time, site, filled) in [
-        (39_000, Some(near), false),
-        (27_000, None, false),
-        (27_000, Some(far), false),
-        (27_000, Some(near), true),
+#[test]
+fn restock_requires_work_at_the_claimed_job_site() {
+    // `early_work`, `work`, `night`, `unclaimed` and `distant` in the probe.
+    let (_dir, mut game) = village();
+    let slot = farmer_with_sold_out_offer(&mut game);
+    let far = BlockPos::new(11, -60, 6);
+    game.world.set_block(far, block::COMPOSTER);
+
+    for (tick, day_time, site, filled) in [
+        (299, 27_000, Some(JOB_SITE), false),
+        (300, 39_000, Some(JOB_SITE), false),
+        (300, 27_000, None, false),
+        (300, 27_000, Some(far), false),
+        (300, 27_000, Some(JOB_SITE), true),
     ] {
+        game.world.tick_at(tick);
         game.world.set_day_time(day_time);
         game.entities
             .mob_mut(slot)
@@ -120,8 +139,62 @@ fn restock_requires_work_at_the_claimed_job_site() {
         let villager = game.entities.mob(slot).villager().unwrap();
         let offer = &villager.offers.as_ref().unwrap()[0];
         assert_eq!(villager.restocks_today, i32::from(filled));
-        assert_eq!(offer.uses, if filled { 0 } else { capacity });
+        assert_eq!(offer.uses, if filled { 0 } else { 4 });
         assert_eq!(offer.special_price, -3);
+    }
+}
+
+#[test]
+fn restock_updates_the_open_trade_screen_after_refills_and_missed_work() {
+    for (tick, last, completed, demand, price) in [(1000, 1000, 1, 14, 28), (13_000, 0, 0, 2, 22)] {
+        let (_dir, mut game) = village();
+        let slot = farmer_with_sold_out_offer(&mut game);
+        game.entities
+            .mob_mut(slot)
+            .villager_mut()
+            .unwrap()
+            .last_restock = last;
+        game.world.tick_at(tick);
+        game.world.set_day_time(27_000);
+        join_probe(&mut game, SECOND);
+        let (out, mut received) = unbounded_channel();
+        game.players[0].out = out;
+        let hero = EffectId::named("minecraft:hero_of_the_village").unwrap();
+        assert!(game.add_effect(Living::Player(0), Effect::new(hero, 200, 0, true)));
+        assert!(game.use_villager(0, slot, true));
+        let menu = game.players[0].open_container.as_ref().unwrap();
+        let menu_id = menu.id();
+        let offer = &menu.merchant().unwrap().offers[0];
+        assert!(offer.out_of_stock());
+        assert_eq!(offer.cost_a(), 24);
+        if completed == 0 {
+            assert!(game.clear_effects(Living::Player(0), Some(hero)));
+        }
+        while received.try_recv().is_ok() {}
+
+        for _ in 0..40 {
+            game.villager_goal(slot);
+        }
+
+        assert_eq!(
+            game.entities.mob(slot).villager().unwrap().restocks_today,
+            completed
+        );
+        let menu = game.players[0].open_container.as_ref().unwrap();
+        assert_eq!(menu.id(), menu_id);
+        let offer = &menu.merchant().unwrap().offers[0];
+        assert_eq!(
+            (offer.uses, offer.demand, offer.cost_a()),
+            (0, demand, price)
+        );
+        let mut updates = Vec::new();
+        while let Ok(body) = received.try_recv() {
+            let mut packet = Reader::new(&body);
+            if packet.varint().unwrap() == clientbound::MERCHANT_OFFERS {
+                updates.push(packet.varint().unwrap());
+            }
+        }
+        assert_eq!(updates, [menu_id]);
     }
 }
 
