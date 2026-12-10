@@ -61,7 +61,7 @@ use super::{
     chunk::{Chunk, ChunkPos, Section},
     flat::FlatGenerator,
     io::Request,
-    palette::{Biomes, Blocks},
+    palette::Biomes,
     scheduled::{ChunkTicks, Kind},
     storage,
 };
@@ -963,12 +963,7 @@ pub fn convert(generated: &patinamc_terrain::Chunk, height: Height) -> Chunk {
     chunk.sections = generated
         .sections
         .iter()
-        .map(|s| {
-            Section::new(
-                Blocks::from_states(&s.blocks),
-                Biomes::from_cells(&s.biomes),
-            )
-        })
+        .map(|s| Section::from_terrain(&s.blocks, &s.biomes))
         .collect();
     chunk.prime_heightmaps([true; 4]);
     chunk.dirty = true;

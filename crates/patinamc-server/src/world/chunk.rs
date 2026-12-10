@@ -75,6 +75,17 @@ impl Section {
         section
     }
 
+    pub fn from_terrain(states: &[u16; 4096], biomes: &[u16; 64]) -> Self {
+        let (blocks, non_air, fluids, random_blocks) = Blocks::from_states_counted(states);
+        Self {
+            blocks,
+            biomes: Biomes::from_cells(biomes),
+            non_air,
+            fluids,
+            random_blocks,
+        }
+    }
+
     fn has_random_blocks(&self) -> bool {
         self.random_blocks != 0
     }
@@ -96,6 +107,16 @@ const CLIENT_HEIGHTMAPS: [usize; 3] = [0, 2, 3];
 const HEIGHT_BITS: u32 = (HEIGHT + 1).ilog2() + 1;
 const HEIGHTS_PER_WORD: usize = 64 / HEIGHT_BITS as usize;
 pub const HEIGHTMAP_WORDS: usize = 256usize.div_ceil(HEIGHTS_PER_WORD);
+
+/// Bitmask of [`HEIGHTMAPS`] that `state` counts for.
+#[inline]
+fn heightmap_mask(state: BlockState) -> u8 {
+    let data = state.data();
+    u8::from(data.is_world_surface())
+        | (u8::from(data.is_ocean_floor()) << 1)
+        | (u8::from(data.is_motion_blocking()) << 2)
+        | (u8::from(data.is_motion_blocking_no_leaves()) << 3)
+}
 
 fn heightmap_matches(state: BlockState) -> [bool; 4] {
     let data = state.data();
@@ -413,25 +434,84 @@ impl Chunk {
     }
 
     pub fn prime_heightmaps(&mut self, which: [bool; 4]) {
-        let (min_y, max_y) = (self.min_y(), self.max_y());
-        for x in 0..16 {
-            for z in 0..16 {
-                let mut found = which.map(|wanted| !wanted);
-                for y in (min_y..max_y).rev() {
-                    let matches = heightmap_matches(self.block(x, y, z));
-                    for kind in 0..4 {
-                        if !found[kind] && matches[kind] {
-                            found[kind] = true;
-                            self.heightmaps[kind].set(x, z, (y + 1 - min_y) as u16);
+        self.prime_heightmaps_with(which, heightmap_mask);
+    }
+
+    /// [`Self::prime_heightmaps`] with the per-state predicates supplied, so
+    /// a test can give an air state heightmap flags. Sections that are all
+    /// air are only skipped when none of their states count for a heightmap.
+    fn prime_heightmaps_with(&mut self, which: [bool; 4], mask_of: impl Fn(BlockState) -> u8) {
+        let mut init_found = 0u8;
+        for (kind, &wanted) in which.iter().enumerate() {
+            if !wanted {
+                init_found |= 1 << kind;
+            }
+        }
+        if init_found == 0b1111 {
+            return;
+        }
+        let matters = |section: &Section| {
+            section.non_air > 0 || section.blocks.any_state(|s| mask_of(s) != 0)
+        };
+        // No section to scan still falls through to zeroing each column, so
+        // the unused bits of the saved words stay as they were.
+        let scan_to = self
+            .sections
+            .iter()
+            .rposition(matters)
+            .map_or(0, |top| top + 1);
+        for z in 0..16 {
+            for x in 0..16 {
+                let mut found = init_found;
+                let col_xz = (z << 4) | x;
+                'sections: for section_idx in (0..scan_to).rev() {
+                    let section = &self.sections[section_idx];
+                    if !matters(section) {
+                        continue;
+                    }
+                    let base_y = (section_idx * 16) as u16;
+                    match &section.blocks {
+                        Blocks::Uniform(state) => {
+                            let mask = mask_of(*state) & !found;
+                            if mask != 0 {
+                                let h = base_y + 16;
+                                for (kind, map) in self.heightmaps.iter_mut().enumerate() {
+                                    if mask & (1 << kind) != 0 {
+                                        map.set(x, z, h);
+                                    }
+                                }
+                                found |= mask;
+                                if found == 0b1111 {
+                                    break 'sections;
+                                }
+                            }
+                        }
+                        Blocks::Packed(packed) => {
+                            for ly in (0..16).rev() {
+                                let state = packed.get((ly << 8) | col_xz);
+                                let mask = mask_of(state) & !found;
+                                if mask != 0 {
+                                    let h = base_y + ly as u16 + 1;
+                                    for (kind, map) in self.heightmaps.iter_mut().enumerate() {
+                                        if mask & (1 << kind) != 0 {
+                                            map.set(x, z, h);
+                                        }
+                                    }
+                                    found |= mask;
+                                    if found == 0b1111 {
+                                        break 'sections;
+                                    }
+                                }
+                            }
                         }
                     }
-                    if found.iter().all(|&f| f) {
-                        break;
-                    }
                 }
-                for kind in 0..4 {
-                    if !found[kind] {
-                        self.heightmaps[kind].set(x, z, 0);
+                let missing = !found & 0b1111;
+                if missing != 0 {
+                    for (kind, map) in self.heightmaps.iter_mut().enumerate() {
+                        if missing & (1 << kind) != 0 {
+                            map.set(x, z, 0);
+                        }
                     }
                 }
             }
@@ -535,5 +615,24 @@ mod tests {
         let heights: Vec<_> = chunk.heightmaps.iter().map(|m| m.get(0, 0)).collect();
         assert_eq!(heights, [4, 3, 3, 2]);
         assert_eq!(chunk.sections[0].fluids, 1);
+    }
+
+    #[test]
+    fn air_like_state_that_blocks_motion_counts() {
+        // State 0 stands in for a mod's air-like state with heightmap flags.
+        let mut chunk = Chunk::empty();
+        chunk.prime_heightmaps_with([true; 4], |s| if s == BlockState(0) { 0b0100 } else { 0 });
+        let top = (chunk.sections.len() * 16) as u16;
+        assert_eq!(chunk.heightmaps[2].get(0, 0), top);
+        assert_eq!(chunk.heightmaps[0].get(0, 0), 0);
+    }
+
+    #[test]
+    fn empty_chunk_keeps_unused_heightmap_bits() {
+        let mut chunk = Chunk::empty();
+        chunk.heightmaps[0].0[0] |= 1 << 63;
+        chunk.prime_heightmaps([true; 4]);
+        assert_eq!(chunk.heightmaps[0].0[0] >> 63, 1);
+        assert_eq!(chunk.heightmaps[0].get(0, 0), 0);
     }
 }

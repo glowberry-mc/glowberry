@@ -189,7 +189,7 @@ impl Packed {
         self.words[word] = (self.words[word] & !mask) | (value << shift);
     }
 
-    fn get(&self, index: usize) -> BlockState {
+    pub(super) fn get(&self, index: usize) -> BlockState {
         let raw = self.raw(index);
         if self.is_global() {
             BlockState(raw as u16)
@@ -292,13 +292,74 @@ impl Blocks {
         }
     }
 
-    /// Packs a whole section of state ids, indexed as [`section_index`], at
-    /// the width vanilla would hold them in.
-    pub fn from_states(states: &[u16; ENTRIES]) -> Self {
+    /// Packs a whole section of state ids and counts its non-air, fluid and
+    /// randomly ticking blocks in one pass, avoiding a temporary heap vector
+    /// and a second unpack pass.
+    pub fn from_states_counted(states: &[u16; ENTRIES]) -> (Self, u16, u16, u16) {
         if states[1..].iter().all(|&id| id == states[0]) {
-            return Blocks::Uniform(BlockState(states[0]));
+            let state = BlockState(states[0]);
+            let data = state.data();
+            let non_air = if data.is_air() { 0 } else { ENTRIES as u16 };
+            let fluids = if !data.is_air() && !data.fluid.is_empty() {
+                ENTRIES as u16
+            } else {
+                0
+            };
+                ENTRIES as u16
+            } else {
+                0
+            };
+            return (Blocks::Uniform(state), non_air, fluids, random);
         }
-        let (palette, indices) = compact(states.iter().map(|&id| BlockState(id)));
+        let mut palette: Vec<BlockState> = Vec::with_capacity(16);
+        let mut counts = [0u16; 256];
+        let mut overflow_counts: Vec<u16> = Vec::new();
+        let mut indices = [0u16; ENTRIES];
+        let mut last: Option<(u16, u16)> = None;
+        for (slot, &raw) in indices.iter_mut().zip(states.iter()) {
+            let idx = if let Some((_, cached)) = last.filter(|&(prev, _)| prev == raw) {
+                cached
+            } else {
+                let state = BlockState(raw);
+                let idx = match palette.iter().position(|&p| p == state) {
+                    Some(i) => i,
+                    None => {
+                        palette.push(state);
+                        palette.len() - 1
+                    }
+                } as u16;
+                last = Some((raw, idx));
+                idx
+            };
+            *slot = idx;
+            let i = usize::from(idx);
+            if i < counts.len() {
+                counts[i] += 1;
+            } else {
+                let over = i - counts.len();
+                if overflow_counts.len() <= over {
+                    overflow_counts.resize(over + 1, 0);
+                }
+                overflow_counts[over] += 1;
+            }
+        }
+        let (mut non_air, mut fluids, mut random) = (0u16, 0u16, 0u16);
+        for (i, &state) in palette.iter().enumerate() {
+            let count = if i < counts.len() {
+                counts[i]
+            } else {
+                overflow_counts[i - counts.len()]
+            };
+            let data = state.data();
+                random += count;
+            }
+            if !data.is_air() {
+                non_air += count;
+                if !data.fluid.is_empty() {
+                    fluids += count;
+                }
+            }
+        }
         let bits = bits_for(palette.len());
         let packed = if bits == GLOBAL_BITS {
             Packed {
@@ -310,10 +371,10 @@ impl Blocks {
             Packed {
                 bits,
                 palette,
-                words: pack(indices.into_iter(), bits),
+                words: pack(indices.iter().copied(), bits),
             }
         };
-        Blocks::Packed(Box::new(packed))
+        (Blocks::Packed(Box::new(packed)), non_air, fluids, random)
     }
 
     /// Builds the in-memory form from a disk container. Where the disk width
@@ -356,14 +417,35 @@ impl Blocks {
             Blocks::Packed(packed) => packed,
         };
         let (palette, indices) = if packed.is_global() {
-            compact(packed.indices().map(|i| BlockState(i as u16)))
+            let mut palette: Vec<BlockState> = Vec::new();
+            let mut indices = [0u16; ENTRIES];
+            let mut last: Option<(BlockState, u16)> = None;
+            for (slot, raw) in indices.iter_mut().zip(packed.indices()) {
+                let state = BlockState(raw as u16);
+                let idx = match last {
+                    Some((value, index)) if value == state => index,
+                    _ => {
+                        let index = match palette.iter().position(|&p| p == state) {
+                            Some(i) => i,
+                            None => {
+                                palette.push(state);
+                                palette.len() - 1
+                            }
+                        } as u16;
+                        last = Some((state, index));
+                        index
+                    }
+                };
+                *slot = idx;
+            }
+            (palette, indices)
         } else {
             // Local words already contain indices. Each index needs looking
             // up only on its first appearance in the compacted palette.
             let mut palette = Vec::with_capacity(packed.palette.len());
             let mut remap = [u16::MAX; 256];
-            let mut indices = Vec::with_capacity(ENTRIES);
-            for index in packed.indices() {
+            let mut indices = [0u16; ENTRIES];
+            for (slot, index) in indices.iter_mut().zip(packed.indices()) {
                 let new_index = &mut remap[index];
                 if *new_index == u16::MAX {
                     let state = packed.palette[index];
@@ -376,7 +458,7 @@ impl Blocks {
                         });
                     *new_index = compacted as u16;
                 }
-                indices.push(*new_index);
+                *slot = *new_index;
             }
             (palette, indices)
         };
@@ -386,7 +468,7 @@ impl Blocks {
         } else if bits == packed.bits && palette == packed.palette {
             Some(packed.words.clone())
         } else {
-            Some(pack(indices.into_iter(), bits))
+            Some(pack(indices.iter().copied(), bits))
         };
         DiskContainer { palette, data }
     }
@@ -695,6 +777,20 @@ mod tests {
                 panic!()
             };
             assert_eq!(*back, cells);
+        }
+    }
+
+    #[test]
+    fn counted_packing_handles_highest_state_first() {
+        for rest in [0u16, 1] {
+            let mut states = [rest; ENTRIES];
+            // The registry's last state, the closest a real id gets to the old
+            // `u16::MAX` sentinel (which is no valid state).
+            states[0] = (patinamc_data::BLOCK_STATE_COUNT - 1) as u16;
+            let (blocks, ..) = Blocks::from_states_counted(&states);
+            for (i, &s) in states.iter().enumerate() {
+                assert_eq!(blocks.get(i), BlockState(s));
+            }
         }
     }
 }
