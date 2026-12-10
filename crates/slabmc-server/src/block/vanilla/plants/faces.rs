@@ -101,7 +101,7 @@ static VINE: Behaviour = Behaviour {
             });
         unless(any_faces(state), state)
     },
-    ..LIVE
+    ..Behaviour::DEFAULT
 };
 
 static MULTIFACE: Behaviour = Behaviour {

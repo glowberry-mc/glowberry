@@ -35,7 +35,10 @@ use std::{
     time::Duration,
 };
 
-use slabmc_data::{BlockId, BlockState, FluidId, SyncedRegistry, block, property::Direction};
+use slabmc_data::{
+    BlockId, BlockState, FluidId, SyncedRegistry, block,
+    property::{Direction, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection},
+};
 use slabmc_features::{
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
@@ -127,21 +130,17 @@ impl World {
                 && !supports_seagrass(level.block(relative(pos, Direction::Down)))
             {
                 state = block::WATER;
-            } else if before.block() == block::POINTED_DRIPSTONE.block()
-                && before.get_str("thickness") == Some("tip_merge")
+            } else if before.get(THICKNESS) == Some(Thickness::TipMerge)
+                && let Some(facing) = before.get(VERTICAL_DIRECTION)
             {
                 // Decoration can leave one of the joined tips missing.
-                let up = before.get_str("vertical_direction") == Some("up");
-                let (towards_tip, opposite) = if up {
-                    (Direction::Up, "down")
-                } else {
-                    (Direction::Down, "up")
+                let (towards_tip, opposite) = match facing {
+                    VerticalDirection::Up => (Direction::Up, VerticalDirection::Down),
+                    VerticalDirection::Down => (Direction::Down, VerticalDirection::Up),
                 };
                 let tip = level.block(relative(pos, towards_tip));
-                if tip.block() != before.block()
-                    || tip.get_str("vertical_direction") != Some(opposite)
-                {
-                    state = before.with_str("thickness", "tip").unwrap();
+                if tip.block() != before.block() || tip.get(VERTICAL_DIRECTION) != Some(opposite) {
+                    state = before.with(THICKNESS, Thickness::Tip).unwrap();
                 }
             } else {
                 for direction in NEIGHBOUR_ORDER {
