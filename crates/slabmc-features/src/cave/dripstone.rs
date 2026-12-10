@@ -208,7 +208,8 @@ impl Cluster {
         }
     }
 
-        if !self.open(get(level, pos)) {
+        // The origin may be water even where the columns may not.
+        if !hollow(get(level, pos)) {
             return false;
         }
         let sample = ClusterSample {

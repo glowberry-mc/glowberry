@@ -16,3 +16,4 @@ bedrock,stone*64,air*50,packed_ice*4,stone*20 | 0..9 | 0 5 0 | minecraft:ice_cav
 bedrock,stone*64,air*8,packed_ice*1,air*1,packed_ice*3,stone*20 | 0..9 | 0 5 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
 bedrock,stone*43,deepslate,air*15,packed_ice*4,andesite*3 | 0..19 | 0 -12 0 | minecraft:ice_caves | {"feature":"minecraft:icicle_cluster","placement":[]}
 bedrock,stone*43,deepslate,air*15,packed_ice*4,andesite*3 | 0..39 | 0 -12 0 | minecraft:ice_caves | minecraft:icicle_cluster
+bedrock,stone*60,water*60,air*4,packed_ice*4,stone*20 | 0..39 | 0 0 0 | minecraft:ice_caves | minecraft:icicle_cluster
