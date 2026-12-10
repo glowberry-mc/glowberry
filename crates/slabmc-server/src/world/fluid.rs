@@ -44,8 +44,8 @@ impl Liquid {
             return None;
         }
         match fluid.kind().name() {
-            "minecraft:water" | "minecraft:flowing_water" => Some(Self::Water),
-            "minecraft:lava" | "minecraft:flowing_lava" => Some(Self::Lava),
+            "minecraft:water" => Some(Self::Water),
+            "minecraft:lava" => Some(Self::Lava),
             _ => None,
         }
     }

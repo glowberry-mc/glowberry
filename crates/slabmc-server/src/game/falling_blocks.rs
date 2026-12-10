@@ -109,7 +109,7 @@ impl Game {
 
     fn water_at(&self, pos: BlockPos) -> bool {
         let fluid = self.world.block(pos).data().fluid.kind();
-        fluid == self.rules.vanilla.water || fluid == self.rules.vanilla.flowing_water
+        fluid == self.rules.vanilla.water
     }
 
     fn falling_block_impact(&mut self, slot: Slot) {
@@ -171,7 +171,8 @@ impl Game {
             && previous.data().is_replaceable()
             && (hardened.is_some() || !gravity::falls_through(&self.rules, beneath))
         {
-            if previous.data().fluid.kind() == self.rules.vanilla.water {
+            let fluid = previous.data().fluid;
+            if fluid.is_source() && fluid.kind() == self.rules.vanilla.water {
                 state = state.with(WATERLOGGED, true).unwrap_or(state);
             }
             let carried = entity.block_entity.clone();

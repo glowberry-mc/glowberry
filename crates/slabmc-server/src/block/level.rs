@@ -463,7 +463,7 @@ impl<'a> BlockWorld<'a> {
     /// Whether `pos` holds any water, still or flowing.
     pub fn is_water(&self, pos: BlockPos) -> bool {
         let kind = self.block(pos).data().fluid.kind();
-        kind == self.rules.vanilla.water || kind == self.rules.vanilla.flowing_water
+        kind == self.rules.vanilla.water
     }
 
     /// Writes a block, then lets the neighbours react. Returns whether
@@ -831,7 +831,7 @@ impl<'a> BlockWorld<'a> {
             return block::AIR;
         }
         let kind = fluid.kind();
-        let base = if kind == self.rules.vanilla.water || kind == self.rules.vanilla.flowing_water {
+        let base = if kind == self.rules.vanilla.water {
             block::WATER
         } else {
             block::LAVA

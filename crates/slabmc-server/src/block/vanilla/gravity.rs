@@ -80,10 +80,7 @@ pub static CONCRETE_POWDER: Behaviour = Behaviour {
     },
     on_write: |level, pos, state, old| {
         let fluid = old.data().fluid.kind();
-        if fluid == level.rules.vanilla.water
-            || fluid == level.rules.vanilla.flowing_water
-            || water_touches(level, pos)
-        {
+        if fluid == level.rules.vanilla.water || water_touches(level, pos) {
             level.set_block(
                 pos,
                 hardened(state).expect("concrete block"),

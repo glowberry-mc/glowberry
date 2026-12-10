@@ -425,7 +425,7 @@ impl FluidState {
         Self(kind | (amount << 10) | ((falling as u16) << 14) | ((source as u16) << 15))
     }
 
-    /// The exact fluid type, including the distinction between still and flowing.
+    /// The registered fluid, shared by its source and flowing states.
     pub fn kind(self) -> FluidId {
         FluidId(self.0 & 1023)
     }

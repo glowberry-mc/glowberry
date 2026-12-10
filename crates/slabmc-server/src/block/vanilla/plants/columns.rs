@@ -46,11 +46,7 @@ static CACTUS: Behaviour = Behaviour {
             && above.block() != block::LAVA.block()
             && HORIZONTAL.into_iter().all(|dir| {
                 let side = level.block(relative(pos, dir));
-                !side.data().is_solid()
-                    && !matches!(
-                        side.data().fluid.kind().name(),
-                        "minecraft:lava" | "minecraft:flowing_lava"
-                    )
+                !side.data().is_solid() && side.data().fluid.kind().name() != "minecraft:lava"
             })
     },
     schedule_neighbour_ticks: schedule_unsupported,

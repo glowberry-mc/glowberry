@@ -51,7 +51,6 @@ pub use usable::{BUTTON, LEVER};
 /// Vanilla data the families read, looked up once.
 pub struct Vanilla {
     pub water: FluidId,
-    pub flowing_water: FluidId,
     /// Blocks fences, panes and walls ignore even when sturdy.
     pub connection_exceptions: [BlockId; 5],
     pub fire: [BlockId; 2],
@@ -71,8 +70,6 @@ impl Vanilla {
         let fluid = |name| FluidId::from_name(name).expect("vanilla fluid");
         Self {
             water: fluid("water"),
-            // 26.4: The fluid registry uses one ID for both source and flowing water.
-            flowing_water: fluid("flowing_water"),
             connection_exceptions: [
                 "barrier",
                 "carved_pumpkin",

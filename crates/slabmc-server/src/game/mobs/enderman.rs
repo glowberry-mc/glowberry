@@ -497,7 +497,7 @@ impl Game {
             .data()
             .fluid
             .kind();
-        if below == self.rules.vanilla.water || below == self.rules.vanilla.flowing_water {
+        if below == self.rules.vanilla.water {
             return false;
         }
         let mob = self.entities.mob_mut(slot);

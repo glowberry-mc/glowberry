@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use slabmc_data::{Aabb, BlockId, BlockState, FluidId, TagKey};
+use slabmc_data::{Aabb, BlockId, BlockState, TagKey};
 
 /// A block state as the data writes one: a bare id, or an object with
 /// `id` (or `Name`) and `properties`.
@@ -37,12 +37,7 @@ pub fn block(name: &str) -> BlockId {
 }
 
 pub(crate) fn is_water(state: BlockState) -> bool {
-    // 26.4: The fluid registry uses one ID for both source and flowing water.
-    static WATER: OnceLock<[FluidId; 2]> = OnceLock::new();
-    let water = WATER.get_or_init(|| {
-        ["minecraft:water", "minecraft:flowing_water"].map(|name| FluidId::from_name(name).unwrap())
-    });
-    water.contains(&state.data().fluid.kind())
+    state.data().fluid.kind() == slabmc_data::block::WATER.data().fluid.kind()
 }
 
 pub fn supports_seagrass(state: BlockState) -> bool {

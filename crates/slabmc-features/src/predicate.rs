@@ -18,7 +18,7 @@ use crate::{
 pub enum BlockPredicate {
     True,
     Blocks([i32; 3], Blocks),
-    Fluids([i32; 3], Box<[FluidId]>),
+    Fluids([i32; 3], Box<[FluidId]>, Option<bool>),
     Solid([i32; 3]),
     Replaceable([i32; 3]),
     WouldSurvive([i32; 3], BlockState),
@@ -85,7 +85,13 @@ impl BlockPredicate {
                     Value::Array(names) => names.iter().map(|n| n.as_str().unwrap()).collect(),
                     other => panic!("not a fluid list: {other}"),
                 };
-                Self::Fluids(at, names.iter().map(|name| fluid(name)).collect())
+                let source = json["state"].get("source").map(|s| {
+                    s.as_str()
+                        .expect("source property")
+                        .parse()
+                        .expect("boolean source property")
+                });
+                Self::Fluids(at, names.iter().map(|name| fluid(name)).collect(), source)
             }
             "minecraft:solid" => Self::Solid(at),
             "minecraft:replaceable" => Self::Replaceable(at),
@@ -113,7 +119,11 @@ impl BlockPredicate {
         match self {
             Self::True => true,
             Self::Blocks(d, blocks) => blocks.contains(block(*d)),
-            Self::Fluids(d, fluids) => fluids.contains(&block(*d).data().fluid.kind()),
+            Self::Fluids(d, fluids, source) => {
+                let fluid = block(*d).data().fluid;
+                fluids.contains(&fluid.kind())
+                    && source.is_none_or(|wanted| fluid.is_source() == wanted)
+            }
             Self::Solid(d) => block::is_solid(block(*d)),
             Self::Replaceable(d) => block(*d).data().is_replaceable(),
             Self::WouldSurvive(d, state) => survives(*state, level, at(*d)),
@@ -309,7 +319,8 @@ pub fn mushroom_survives(state: BlockState, below: BlockState, light: u8) -> Opt
         None => true,
         Some(Support::On(ground)) => ground.contains(below),
         Some(Support::LilyPad(ground)) => {
-            (below.data().fluid.kind() == WATER.data().fluid.kind() || ground.contains(below))
+            let fluid = below.data().fluid;
+            ((fluid.is_source() && block::is_water(below)) || ground.contains(below))
                 && level.block(x, y, z).data().fluid.is_empty()
         }
         Some(Support::SugarCane { ground, neighbours }) => {

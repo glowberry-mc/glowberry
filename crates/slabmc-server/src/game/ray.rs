@@ -115,18 +115,8 @@ impl Ray {
                     .block(block::relative(pos, Direction::Up))
                     .data()
                     .fluid
-                    .kind()
-                    .name();
-                let covered = matches!(
-                    (fluid.kind().name(), above),
-                    (
-                        "minecraft:water",
-                        "minecraft:water" | "minecraft:flowing_water"
-                    ) | (
-                        "minecraft:lava",
-                        "minecraft:lava" | "minecraft:flowing_lava"
-                    )
-                );
+                    .kind();
+                let covered = fluid.kind() == above;
                 let mut shape = UNIT_BOX;
                 if !covered {
                     shape.max[1] = f64::from(8.0f32 / 9.0);

@@ -53,7 +53,7 @@ fn marked_water_flows_once_before_saving() {
                     tick.int("x") == Some(flowed.x)
                         && tick.int("y") == Some(flowed.y)
                         && tick.int("z") == Some(flowed.z)
-                        && tick.str("i") == Some("minecraft:flowing_water")
+                        && tick.str("i") == Some("minecraft:water")
                         && tick.int("t") == Some(5)
                 })
         );
@@ -78,10 +78,10 @@ fn generation_refreshes_marked_plants_and_snow() {
             (2, 62, 9, block::SAND, false),
             (2, 63, 9, block::TALL_GRASS, true),
             (2, 64, 9, upper, true),
-            (3, 64, 9, block::PACKED_ICE, false),
+            (3, 64, 9, block::ICE, false),
             (3, 65, 9, block::SNOW, true),
             (4, 64, 9, block::PACKED_ICE, false),
-            (4, 65, 9, block::SNOW, false),
+            (4, 65, 9, block::SNOW, true),
             (5, 62, 9, block::SAND, false),
             (5, 63, 9, block::WILDFLOWERS, true),
             (6, 62, 9, block::GRAVEL, false),

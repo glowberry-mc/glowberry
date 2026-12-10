@@ -382,7 +382,7 @@ static SEA_PICKLE: Behaviour = Behaviour {
 static LILY_PAD: Behaviour = Behaviour {
     supported: |level, pos, _| {
         let base = relative(pos, Direction::Down);
-        (level.is_water(base) || tag!(SUPPORTS_LILY_PAD, level.block(base)))
+        (level.is_water_source(base) || tag!(SUPPORTS_LILY_PAD, level.block(base)))
             && level.block(pos).data().fluid.is_empty()
     },
     reshape: reshape_unsupported,
