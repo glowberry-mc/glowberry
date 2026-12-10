@@ -319,12 +319,13 @@ struct TrunkBase {
         if is_water(here) {
             state = state.with_str("waterlogged", "true").unwrap_or(state);
         }
-        // Leaves join the edge shape only if the distance walk reaches them.
         self.level.set_block(pos[0], pos[1], pos[2], state);
         self.extend(pos);
         self.lowest_leaf = Some(self.lowest_leaf.map_or(pos[1], |y| y.min(pos[1])));
         if self.track_leaves {
             self.leaves.insert(pos);
+        } else {
+            self.shaped.push(pos);
         }
         true
     }
@@ -335,7 +336,8 @@ struct TrunkBase {
         let (low, high) = (self.low, self.high);
         let inside = |p: [i32; 3]| (0..3).all(|i| (low[i]..=high[i]).contains(&p[i]));
         let mut shape = TreeFootprint::new(low, high);
-        for &pos in &self.shaped {
+        // Even a detached leaf refreshes the plants beside it.
+        for pos in self.shaped.iter().copied().chain(self.leaves.iter()) {
             shape.fill(pos);
         }
         let mut layer = std::mem::take(&mut self.sources);
@@ -436,7 +438,7 @@ struct TrunkBase {
         use slabmc_data::block::{
             AIR, BROWN_MUSHROOM, COCOA, FERN, LAVA, MANGROVE_LEAVES, MANGROVE_PROPAGULE,
             MELON_STEM, PALE_HANGING_MOSS, PUMPKIN_STEM, RED_MUSHROOM, SHORT_GRASS,
-            SWEET_BERRY_BUSH, TALL_SEAGRASS, VINE, WATER,
+            SWEET_BERRY_BUSH, VINE, WATER,
         };
         let state = self.get(pos);
         let block = state.block();
@@ -538,18 +540,13 @@ struct TrunkBase {
                 AIR
             }
         } else if let Some(half) = state.get_str("half") {
-            let empty = if block == TALL_SEAGRASS.block() {
-                WATER
-            } else {
-                AIR
-            };
             match (half, from) {
                 ("lower", Direction::Up) => {
                     let above = self.get([pos[0], pos[1] + 1, pos[2]]);
                     if above.block() == block && above.get_str("half") == Some("upper") {
                         state
                     } else {
-                        empty
+                        AIR
                     }
                 }
                 ("upper", Direction::Down) => {
@@ -557,13 +554,13 @@ struct TrunkBase {
                     if below.block() == block && below.get_str("half") == Some("lower") {
                         state
                     } else {
-                        empty
+                        AIR
                     }
                 }
                 ("lower", Direction::Down)
                     if !crate::predicate::survives(state, self.level, pos) =>
                 {
-                    empty
+                    AIR
                 }
                 _ => state,
             }

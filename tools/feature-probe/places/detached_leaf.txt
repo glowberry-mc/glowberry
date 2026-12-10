@@ -1,0 +1,2 @@
+# A disconnected leaf replaces the upper vine and clears the vine beneath it.
+bedrock,stone*124,dirt*3,grass_block / -2..-2 5..5 : bedrock,stone*124,dirt*3,grass_block,air*7,vine[south=true],vine[south=true] | 10 | 0 65 0 | minecraft:mangrove_swamp | {"feature":"minecraft:tall_mangrove","placement":[]}

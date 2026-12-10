@@ -106,7 +106,9 @@ SLABMC_CARVED_WORLD=/tmp/v42/world cargo test --release -p slabmc-server parity
   in `slabmc-features`' `tree.rs`.
 - **Leaf distance.** In 26.4 each leaf takes its nearest distance from the
   new logs and their soil. The walk crosses existing leaves in overlapping
-  canopies when the new path is equally short or shorter.
+  canopies when the new path is equally short or shorter. A placed leaf at
+  distance seven still updates the plants beside it. The detached leaf fixture
+  grows one through a hanging vine and checks that the lower vine disappears.
 - **Leaf litter on slopes.** Ground decoration centres its vertical range
   one block above the lowest trunk or soil write. A poplar that leaves
   existing dirt beneath its trunk draws one block higher than a tree that
