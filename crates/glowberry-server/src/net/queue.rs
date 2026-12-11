@@ -7,15 +7,19 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
+    time::{Duration, Instant},
 };
 
 use bytes::Bytes;
-use tokio::sync::{Notify, OwnedSemaphorePermit};
+use tokio::sync::Notify;
 
-use super::ConnError;
+use super::{ConnError, PendingConnection};
 
 const OUTBOUND_BYTES: usize = 16 * 1024 * 1024;
 const OUTBOUND_PACKETS: usize = 2048;
+const OUTBOUND_GRACE: Duration = Duration::from_secs(5);
+const OUTBOUND_MAX_BYTES: usize = 2 * OUTBOUND_BYTES;
+const OUTBOUND_MAX_PACKETS: usize = 4 * OUTBOUND_PACKETS;
 const INBOUND_BUDGET: usize = 4 * 1024 * 1024;
 const MIN_PACKET_CHARGE: usize = INBOUND_BUDGET / 256;
 
@@ -26,16 +30,34 @@ struct Pending {
     sender_closed: bool,
     receiver_closed: bool,
     overflowed: bool,
+    over_limit_since: Option<Instant>,
 }
 
 impl Pending {
+    fn over_limit(&self) -> bool {
+        self.bytes > OUTBOUND_BYTES || self.packets.len() > OUTBOUND_PACKETS
+    }
+
+    fn failed(&self) -> bool {
+        self.overflowed
+            || self
+                .over_limit_since
+                .is_some_and(|since| since.elapsed() >= OUTBOUND_GRACE)
+    }
+
     fn pop(&mut self) -> Result<Option<Bytes>, ConnError> {
-        if self.overflowed {
+        if self.failed() {
             return Err(ConnError::OutboundFull);
         }
         let body = self.packets.pop_front();
         if let Some(body) = &body {
             self.bytes -= body.len();
+            if self.over_limit_since.is_some() && !self.over_limit() {
+                self.over_limit_since = None;
+            }
+            if self.packets.is_empty() && self.packets.capacity() > OUTBOUND_PACKETS {
+                self.packets = VecDeque::new();
+            }
         }
         Ok(body)
     }
@@ -46,12 +68,13 @@ struct Queue {
     outbound: Mutex<Pending>,
     wake_writer: Notify,
     inbound_cost: AtomicUsize,
+    wake_reader: Notify,
 }
 
 pub(crate) struct Outbound {
     queue: Arc<Queue>,
     /// A join occupies a pending slot until the game accepts it.
-    pub(super) pending: Option<OwnedSemaphorePermit>,
+    pub(super) pending: Option<PendingConnection>,
 }
 
 pub(crate) struct OutboundReceiver(Arc<Queue>);
@@ -74,16 +97,29 @@ impl Outbound {
             if out.receiver_closed || out.overflowed {
                 return;
             }
-            if out.bytes.saturating_add(body.len()) > OUTBOUND_BYTES
-                || out.packets.len() == OUTBOUND_PACKETS
+            if out.failed()
+                || out.bytes.saturating_add(body.len()) > OUTBOUND_MAX_BYTES
+                || out.packets.len() == OUTBOUND_MAX_PACKETS
             {
                 out.overflowed = true;
             } else {
                 out.bytes += body.len();
                 out.packets.push_back(body);
+                if out.over_limit() && out.over_limit_since.is_none() {
+                    out.over_limit_since = Some(Instant::now());
+                }
             }
         }
         self.queue.wake_writer.notify_one();
+    }
+
+    /// Chunk batches and new entity pairings can wait for the writer.
+    pub(crate) fn can_send_bulk(&self) -> bool {
+        let out = self.queue.outbound.lock().unwrap();
+        !out.receiver_closed
+            && !out.overflowed
+            && out.bytes < OUTBOUND_BYTES / 2
+            && out.packets.len() < OUTBOUND_PACKETS / 2
     }
 
     pub(crate) fn release_login(&mut self) {
@@ -125,20 +161,24 @@ impl OutboundReceiver {
         }
     }
 
-    pub(super) fn admit_packet(&self, body_len: usize) -> Result<InboundPermit, ConnError> {
+    pub(super) async fn admit_packet(&self, body_len: usize) -> InboundPermit {
         // Charge for decoded values as well as the event. A large packet can
         // take the entire budget, but cannot queue behind any other packets.
         let cost = (body_len * 32).clamp(MIN_PACKET_CHARGE, INBOUND_BUDGET);
-        self.0
+        while self
+            .0
             .inbound_cost
             .try_update(Relaxed, Relaxed, |used| {
                 (used + cost <= INBOUND_BUDGET).then_some(used + cost)
             })
-            .map_err(|_| ConnError::InboundFull)?;
-        Ok(InboundPermit {
+            .is_err()
+        {
+            self.0.wake_reader.notified().await;
+        }
+        InboundPermit {
             queue: self.0.clone(),
             cost,
-        })
+        }
     }
 }
 
@@ -163,6 +203,7 @@ pub(crate) struct InboundPermit {
 impl Drop for InboundPermit {
     fn drop(&mut self) {
         self.queue.inbound_cost.fetch_sub(self.cost, Relaxed);
+        self.queue.wake_reader.notify_one();
     }
 }
 
@@ -174,22 +215,59 @@ mod tests {
     async fn the_writer_sees_overflow_instead_of_a_silently_dropped_packet() {
         let (send, receive) = play_channel();
         let body = Bytes::from_static(b"update");
-        for _ in 0..OUTBOUND_PACKETS {
+        for _ in 0..OUTBOUND_MAX_PACKETS {
             send.send(body.clone());
         }
         send.send(body);
         assert!(matches!(receive.recv().await, Err(ConnError::OutboundFull)));
     }
 
-    #[test]
-    fn handling_an_event_releases_its_inbound_budget() {
+    #[tokio::test]
+    async fn handling_an_event_wakes_the_reader_waiting_for_budget() {
         let (_, receive) = play_channel();
-        let permit = receive.admit_packet(INBOUND_BUDGET).unwrap();
-        assert!(matches!(
-            receive.admit_packet(1),
-            Err(ConnError::InboundFull)
-        ));
+        let permit = receive.admit_packet(INBOUND_BUDGET).await;
+        let waiting = receive.admit_packet(1);
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("admitted a packet over budget"),
+            () = std::future::ready(()) => {}
+        }
         drop(permit);
-        assert!(receive.admit_packet(1).is_ok());
+        let _ = tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("reader did not wake");
+    }
+
+    #[test]
+    fn outbound_bursts_pause_bulk_and_can_drain() {
+        let (send, receive) = play_channel();
+        let body = Bytes::from_static(b"update");
+        for _ in 0..=OUTBOUND_PACKETS {
+            send.send(body.clone());
+        }
+        assert!(!send.can_send_bulk());
+        while receive.pop().unwrap().is_some() {}
+        assert!(send.can_send_bulk());
+        assert!(
+            send.queue
+                .outbound
+                .lock()
+                .unwrap()
+                .over_limit_since
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_persistent_outbound_backlog_closes_the_connection() {
+        let (send, receive) = play_channel();
+        let body = Bytes::from_static(b"update");
+        for _ in 0..=OUTBOUND_PACKETS {
+            send.send(body.clone());
+        }
+        send.queue.outbound.lock().unwrap().over_limit_since =
+            Some(Instant::now() - OUTBOUND_GRACE);
+        assert!(matches!(receive.pop(), Err(ConnError::OutboundFull)));
     }
 }

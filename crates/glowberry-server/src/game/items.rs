@@ -148,7 +148,7 @@ impl Game {
             for player in &mut self.players {
                 if player.tracking.contains(&id) {
                     has_viewers = true;
-                } else if visible(entities, slot, player) {
+                } else if visible(entities, slot, player) && player.out.can_send_bulk() {
                     has_viewers = true;
                     player.tracking.insert(id);
                     let packets = pairing_packets.get_or_insert_with(|| match slot.pool() {

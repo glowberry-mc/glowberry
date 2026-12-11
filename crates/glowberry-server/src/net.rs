@@ -1,7 +1,7 @@
 //! Connections. Handshake, status, login and configuration run on the
 //! connection's own task, since they need nothing from the world. Once a
-//! player reaches the play phase the socket splits: a reader decodes packets
-//! for the game thread, and a writer drains the queue the game thread fills.
+//! player reaches the play phase the connection task reads packets for the
+//! game thread and concurrently writes the packets it sends back.
 
 mod queue;
 
@@ -65,12 +65,13 @@ const CONFIG_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_PENDING_CONNECTIONS: usize = 64;
+const MAX_PENDING_PER_IP: usize = 4;
 const MAX_TRACKED_IPS: usize = 4096;
 const IP_REFILL: Duration = Duration::from_secs(2);
-const IP_BURST: u32 = 8;
 const PACKET_COST: Duration = Duration::from_micros(6_250);
 const PACKET_BURST: u32 = 256;
-// Vanilla refills one chat and one command per second, with a burst of ten.
+const PLAY_RATE_GRACE: Duration = Duration::from_secs(5);
+// Vanilla refills one chat message per second, with a burst of ten.
 const CHAT_COST: Duration = Duration::from_secs(1);
 const CHAT_BURST: Duration = Duration::from_secs(10);
 const COMPLETION_COST: Duration = Duration::from_millis(50);
@@ -97,8 +98,6 @@ enum ConnError {
     Closed,
     #[error("too many packets")]
     RateLimited,
-    #[error("too many packets waiting for the game thread")]
-    InboundFull,
     #[error("client is not reading packets fast enough")]
     OutboundFull,
     #[error("timed out")]
@@ -120,15 +119,19 @@ fn charge(next: &mut Instant, now: Instant, cost: Duration, burst: Duration) -> 
 struct Throttle {
     ips: HashMap<IpAddr, Instant>,
     next_cleanup: Instant,
+    burst: u32,
 }
 
 impl Throttle {
     fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
+        let ip = ip.to_canonical();
+        if self.burst == 0 || ip.is_loopback() {
+            return true;
+        }
         if now >= self.next_cleanup {
             self.ips.retain(|_, refill| *refill > now);
             self.next_cleanup = now + IP_REFILL;
         }
-        let ip = ip.to_canonical();
         if self.ips.len() == MAX_TRACKED_IPS && !self.ips.contains_key(&ip) {
             return false;
         }
@@ -136,8 +139,33 @@ impl Throttle {
             self.ips.entry(ip).or_insert(now),
             now,
             IP_REFILL,
-            IP_REFILL * IP_BURST,
+            IP_REFILL * self.burst,
         )
+    }
+}
+
+/// Both slots stay occupied through player load.
+pub(super) struct PendingConnection {
+    _global: OwnedSemaphorePermit,
+    _address: OwnedSemaphorePermit,
+}
+
+#[derive(Default)]
+struct PendingAddresses(HashMap<IpAddr, Arc<Semaphore>>);
+
+impl PendingAddresses {
+    fn acquire(&mut self, ip: IpAddr) -> Option<OwnedSemaphorePermit> {
+        let ip = ip.to_canonical();
+        if self.0.len() >= MAX_PENDING_CONNECTIONS && !self.0.contains_key(&ip) {
+            self.0
+                .retain(|_, slots| slots.available_permits() < MAX_PENDING_PER_IP);
+        }
+        self.0
+            .entry(ip)
+            .or_insert_with(|| Arc::new(Semaphore::new(MAX_PENDING_PER_IP)))
+            .clone()
+            .try_acquire_owned()
+            .ok()
     }
 }
 
@@ -163,9 +191,11 @@ pub async fn serve(shared: Arc<Shared>, events: Sender<Event>) -> io::Result<()>
     let next_conn = AtomicU64::new(0);
     let logins = Logins::default();
     let pending = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
+    let mut addresses = PendingAddresses::default();
     let mut throttle = Throttle {
         ips: HashMap::new(),
         next_cleanup: Instant::now(),
+        burst: shared.config.connection_burst,
     };
     loop {
         let (stream, peer) = match listener.accept().await {
@@ -177,16 +207,23 @@ pub async fn serve(shared: Arc<Shared>, events: Sender<Event>) -> io::Result<()>
                 continue;
             }
         };
-        let Ok(permit) = pending.clone().try_acquire_owned() else {
+        let Ok(global) = pending.clone().try_acquire_owned() else {
+            continue;
+        };
+        let Some(address) = addresses.acquire(peer.ip()) else {
             continue;
         };
         if !throttle.allow(peer.ip(), Instant::now()) {
             continue;
         }
         let conn = next_conn.fetch_add(1, Ordering::Relaxed);
+        let pending = PendingConnection {
+            _global: global,
+            _address: address,
+        };
         let (shared, logins, events) = (shared.clone(), logins.clone(), events.clone());
         tokio::spawn(async move {
-            match handle(stream, peer.ip(), conn, shared, logins, events, permit).await {
+            match handle(stream, peer.ip(), conn, shared, logins, events, pending).await {
                 Ok(()) | Err(ConnError::Closed) => debug!(%peer, "disconnected"),
                 Err(error) => debug!(%peer, "disconnected: {error}"),
             }
@@ -287,7 +324,7 @@ async fn handle(
     shared: Arc<Shared>,
     logins: Logins,
     events: Sender<Event>,
-    pending: OwnedSemaphorePermit,
+    pending: PendingConnection,
 ) -> Result<(), ConnError> {
     stream.set_nodelay(true)?;
     let mut conn = Conn::new(stream);
@@ -711,7 +748,7 @@ async fn play(
     id: ConnId,
     profile: Profile,
     events: Sender<Event>,
-    pending: Option<OwnedSemaphorePermit>,
+    pending: Option<PendingConnection>,
 ) -> Result<(), ConnError> {
     let Conn {
         mut stream,
@@ -798,24 +835,36 @@ async fn read_play(
     let mut packets = Instant::now();
     let mut bytes = packets;
     let mut chat = packets;
-    let mut commands = packets;
     let mut completions = packets;
+    let mut overloaded_since = None;
+    let packet_burst = PACKET_COST * PACKET_BURST;
     let byte_burst = Duration::from_nanos(BYTE_COST_NS * MAX_UNCOMPRESSED_LEN as u64);
     loop {
         let frame = read_frame(reader, buf, decoder, MAX_FRAME_LEN).await?;
         let now = Instant::now();
         let body_len = frame.body_len();
-        if !charge(&mut packets, now, PACKET_COST, PACKET_COST * PACKET_BURST)
-            || !charge(
-                &mut bytes,
-                now,
-                Duration::from_nanos(BYTE_COST_NS * body_len as u64),
-                byte_burst,
-            )
-        {
-            return Err(ConnError::RateLimited);
+        let byte_cost = Duration::from_nanos(BYTE_COST_NS * body_len as u64);
+        let packet_debt = packets.saturating_duration_since(now);
+        let byte_debt = bytes.saturating_duration_since(now);
+        if packet_debt <= packet_burst / 2 && byte_debt <= byte_burst / 2 {
+            overloaded_since = None;
         }
+        let wait = (packet_debt + PACKET_COST)
+            .saturating_sub(packet_burst)
+            .max((byte_debt + byte_cost).saturating_sub(byte_burst));
+        if !wait.is_zero() {
+            if now - *overloaded_since.get_or_insert(now) >= PLAY_RATE_GRACE {
+                return Err(ConnError::RateLimited);
+            }
+            // Leave the rest of the burst in the socket while the writer
+            // continues independently.
+            tokio::time::sleep(wait).await;
+        }
+        let now = Instant::now();
+        packets = packets.max(now) + PACKET_COST;
+        bytes = bytes.max(now) + byte_cost;
 
+        let permit = queue.admit_packet(body_len).await;
         let packet = play::Serverbound::decode(&frame.decode()?)?;
         if matches!(
             packet,
@@ -825,7 +874,6 @@ async fn read_play(
         }
         let allowed = match &packet {
             play::Serverbound::Chat(_) => charge(&mut chat, now, CHAT_COST, CHAT_BURST),
-            play::Serverbound::ChatCommand(_) => charge(&mut commands, now, CHAT_COST, CHAT_BURST),
             play::Serverbound::CommandSuggestion { .. } => {
                 charge(&mut completions, now, COMPLETION_COST, COMPLETION_BURST)
             }
@@ -835,7 +883,6 @@ async fn read_play(
             return Err(ConnError::RateLimited);
         }
 
-        let permit = queue.admit_packet(body_len)?;
         if events
             .send(Event::Packet {
                 conn: id,
@@ -1406,11 +1453,17 @@ mod tests {
             conn: Conn::new(stream),
         };
         // Valid but unused packets also count against the connection's rate.
-        for _ in 0..PACKET_BURST * 2 {
+        for _ in 0..PACKET_BURST * 5 {
             client.send(inbound::CHAT_ACK, |out| out.put_varint(1));
         }
         client.flush().await;
-        assert_eq!(client.recv().await.0, outbound::DISCONNECT);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(10), client.recv())
+                .await
+                .expect("sustained flood did not close the connection")
+                .0,
+            outbound::DISCONNECT
+        );
         assert!(matches!(server.await.unwrap(), Err(ConnError::RateLimited)));
         assert!(matches!(events.try_recv().unwrap(), Event::Join(_)));
         assert!(matches!(
@@ -1420,24 +1473,119 @@ mod tests {
         assert!(events.try_recv().is_err());
     }
 
+    #[tokio::test]
+    async fn a_movement_burst_waits_for_packet_and_game_queue_budget() {
+        use glowberry_data::packets::play::serverbound as ids;
+
+        let (mut writer, mut reader) = tokio::io::duplex(4096);
+        let mut body = BytesMut::new();
+        body.put_varint(ids::MOVE_PLAYER_STATUS_ONLY);
+        body.put_u8(0);
+        let mut burst = BytesMut::new();
+        let mut encoder = FrameEncoder::default();
+        for _ in 0..300 {
+            encoder.encode(&body, &mut burst);
+        }
+        writer.write_all(&burst).await.unwrap();
+        let (out, queue) = queue::play_channel();
+        let (send, events) = std::sync::mpsc::channel();
+        let task = tokio::spawn(async move {
+            read_play(
+                &mut reader,
+                &mut BytesMut::new(),
+                &mut FrameDecoder::default(),
+                1,
+                &send,
+                &queue,
+            )
+            .await
+        });
+        let mut queued = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while queued.len() < PACKET_BURST as usize {
+                queued.extend(events.try_iter());
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the burst did not fill the queue");
+        assert_eq!(queued.len(), PACKET_BURST as usize);
+        assert!(!task.is_finished());
+        queued.clear();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut received = PACKET_BURST;
+            while received < 300 {
+                match events.try_recv() {
+                    Ok(Event::Packet { .. }) => received += 1,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    _ => panic!("unexpected event or closed reader"),
+                }
+            }
+        })
+        .await
+        .expect("the rest of the burst did not reach the game");
+        assert!(!task.is_finished());
+        drop(writer);
+        assert!(matches!(task.await.unwrap(), Err(ConnError::Closed)));
+        drop(out);
+    }
+
     #[test]
     fn source_throttle_refills_and_expires() {
+        let now = Instant::now();
+        let burst = 3;
+        let mut throttle = Throttle {
+            ips: HashMap::new(),
+            next_cleanup: now,
+            burst,
+        };
+        let ip = "192.0.2.1".parse().unwrap();
+        for _ in 0..burst {
+            assert!(throttle.allow(ip, now));
+        }
+        assert!(!throttle.allow("::ffff:192.0.2.1".parse().unwrap(), now));
+        assert!(throttle.allow(ip, now + IP_REFILL));
+        assert!(throttle.allow("192.0.2.2".parse().unwrap(), now + IP_REFILL * (burst + 1)));
+        assert!(!throttle.ips.contains_key(&ip));
+    }
+
+    #[test]
+    fn source_throttle_skips_loopback_and_can_be_disabled() {
         let now = Instant::now();
         let mut throttle = Throttle {
             ips: HashMap::new(),
             next_cleanup: now,
+            burst: 1,
         };
-        let ip = "127.0.0.1".parse().unwrap();
-        for _ in 0..IP_BURST {
+        for addr in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            let ip = addr.parse().unwrap();
+            assert!(throttle.allow(ip, now));
             assert!(throttle.allow(ip, now));
         }
-        assert!(!throttle.allow("::ffff:127.0.0.1".parse().unwrap(), now));
-        assert!(throttle.allow(ip, now + IP_REFILL));
-        assert!(throttle.allow(
-            "127.0.0.2".parse().unwrap(),
-            now + IP_REFILL * (IP_BURST + 1)
-        ));
-        assert!(!throttle.ips.contains_key(&ip));
+        throttle.burst = 0;
+        let ip = "192.0.2.1".parse().unwrap();
+        assert!(throttle.allow(ip, now));
+        assert!(throttle.allow(ip, now));
+        assert!(throttle.ips.is_empty());
+    }
+
+    #[test]
+    fn pending_slots_are_shared_by_the_two_forms_of_an_address() {
+        let mut addresses = PendingAddresses::default();
+        let ip = "192.0.2.1".parse().unwrap();
+        let mut permits = (0..MAX_PENDING_PER_IP)
+            .map(|_| addresses.acquire(ip).unwrap())
+            .collect::<Vec<_>>();
+        assert!(
+            addresses
+                .acquire("::ffff:192.0.2.1".parse().unwrap())
+                .is_none()
+        );
+        let _other = addresses.acquire("192.0.2.2".parse().unwrap()).unwrap();
+        drop(permits.pop());
+        assert!(addresses.acquire(ip).is_some());
     }
 
     #[tokio::test]

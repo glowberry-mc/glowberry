@@ -7,7 +7,7 @@ use std::{
     sync::{
         Arc,
         atomic::Ordering,
-        mpsc::{Receiver, RecvTimeoutError},
+        mpsc::{Receiver, RecvTimeoutError, TryRecvError},
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -124,6 +124,10 @@ pub struct Joining {
 
 const TICK: Duration = Duration::from_millis(50);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
+const MAX_EVENTS_BEFORE_TICK: usize = 4096;
+const SPAM_COST: u16 = 20;
+const COMMAND_SPAM_LIMIT: u16 = 200;
+const CREATIVE_DROP_SPAM_LIMIT: u16 = 74 * SPAM_COST;
 
 /// Vanilla stops sending chunks while this many batches are unacknowledged.
 const MAX_BATCHES_IN_FLIGHT: u32 = 10;
@@ -141,12 +145,25 @@ pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
     loop {
         let now = Instant::now();
         if now >= next_tick {
+            // Service the queue even when the previous tick ran long. Bound
+            // this pass so active connections cannot keep the next tick out.
+            for _ in 0..MAX_EVENTS_BEFORE_TICK {
+                match events.try_recv() {
+                    Ok(event) => game.handle(event),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        game.shutdown();
+                        return;
+                    }
+                }
+            }
+            let began_tick = Instant::now();
             game.tick();
             game.record_tick(now.elapsed() + std::mem::take(&mut handling));
             next_tick += TICK;
             // After a stall, carry on from now rather than racing to catch up.
-            if next_tick < now {
-                next_tick = now + TICK;
+            if next_tick < began_tick {
+                next_tick = began_tick + TICK;
             }
             continue;
         }
@@ -255,6 +272,8 @@ struct Player {
     credits_pending: bool,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
+    command_spam: u16,
+    creative_drop_spam: u16,
     inventory: Inventory,
     /// Open container screen (crafting table, chest, barrel), if any.
     open_container: Option<OpenContainer>,
@@ -763,6 +782,8 @@ impl Game {
             credits_pending: false,
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
+            command_spam: 0,
+            creative_drop_spam: 0,
             inventory,
             data,
             sneaking: false,
@@ -1548,6 +1569,20 @@ impl Game {
                     self.leave(conn, None);
                     return;
                 }
+                let operator = self
+                    .shared
+                    .admin
+                    .read()
+                    .expect("admin lists")
+                    .is_operator(player.uuid);
+                if !operator {
+                    player.command_spam += SPAM_COST;
+                    if player.command_spam > COMMAND_SPAM_LIMIT {
+                        let conn = player.conn;
+                        self.leave(conn, Some("too many packets"));
+                        return;
+                    }
+                }
                 commands::execute(self, index, &command);
             }
             play::Serverbound::CommandSuggestion { id, command } => {
@@ -1555,12 +1590,19 @@ impl Game {
             }
             play::Serverbound::PlayerLoaded => self.players[index].spawn_protection = 0,
             play::Serverbound::SetCreativeModeSlot(set) => {
-                if player.game_mode != GameMode::Creative {
+                let dropping = set.slot < 0;
+                if player.game_mode != GameMode::Creative
+                    || (dropping && player.creative_drop_spam >= CREATIVE_DROP_SPAM_LIMIT)
+                {
                     return;
                 }
                 let Player { inventory, out, .. } = player;
                 if !inventory.set_creative(set.slot, set.item, &mut Player::sink(out)) {
                     debug!(slot = set.slot, "ignored creative slot");
+                    return;
+                }
+                if dropping {
+                    player.creative_drop_spam += SPAM_COST;
                 }
                 self.throw_from_inventory(index);
             }
@@ -2045,7 +2087,12 @@ impl Game {
             // keep asking for fresh terrain. Server teleports reset this origin.
             let origin = player.last_tick_position;
             let distance_squared: f64 = (0..3).map(|i| (position[i] - origin[i]).powi(2)).sum();
-            if distance_squared > 30.0_f64.powi(2) {
+            if distance_squared > 30.0_f64.powi(2)
+                && self
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:player_movement_check", true)
+            {
                 let rotation = [player.yaw, player.pitch];
                 self.teleport_player(index, origin, rotation, [false; 5]);
                 return;
@@ -2270,6 +2317,8 @@ impl Game {
         let now = Instant::now();
         let mut timed_out = Vec::new();
         for player in &mut self.players {
+            player.command_spam = player.command_spam.saturating_sub(1);
+            player.creative_drop_spam = player.creative_drop_spam.saturating_sub(1);
             if now - player.keep_alive_sent < KEEP_ALIVE_INTERVAL {
                 continue;
             }
@@ -2358,35 +2407,36 @@ impl Game {
     fn send_chunks(&mut self, index: usize) {
         let player = &mut self.players[index];
         let Player { chunks, out, .. } = player;
-        if chunks.pending.is_empty() || chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT {
+        if chunks.pending.is_empty()
+            || chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT
+            || !out.can_send_bulk()
+        {
             return;
         }
-        let count = (chunks.chunks_per_tick.floor() as usize).max(1);
-        let mut batch = Vec::with_capacity(count);
+        let count = (chunks.chunks_per_tick.floor() as i32).max(1);
+        let mut batch_size = 0;
         let mut i = chunks.pending.len();
-        while i > 0 && batch.len() < count {
+        while i > 0 && batch_size < count && out.can_send_bulk() {
             i -= 1;
-            if self.world.chunk(chunks.pending[i]).is_some() {
-                batch.push(chunks.pending.remove(i));
+            let pos = chunks.pending[i];
+            if let Some(chunk) = self.world.chunk(pos) {
+                if batch_size == 0 {
+                    out.send(encode(&play::ChunkBatchStart));
+                }
+                out.send(encode(&ChunkPacket { pos, chunk }));
+                chunks.pending.remove(i);
+                chunks.sent.insert(pos);
+                batch_size += 1;
             }
         }
         // Ask for the rest too, so the IO thread can work ahead.
         for &pos in &chunks.pending[..i] {
             self.world.chunk(pos);
         }
-        if batch.is_empty() {
-            return;
+        if batch_size != 0 {
+            chunks.batches_in_flight += 1;
+            out.send(encode(&play::ChunkBatchFinished { batch_size }));
         }
-        out.send(encode(&play::ChunkBatchStart));
-        for &pos in &batch {
-            let chunk = self.world.chunk(pos).expect("loaded above");
-            out.send(encode(&ChunkPacket { pos, chunk }));
-            chunks.sent.insert(pos);
-        }
-        chunks.batches_in_flight += 1;
-        out.send(encode(&play::ChunkBatchFinished {
-            batch_size: batch.len() as i32,
-        }));
     }
 }
 
@@ -2458,6 +2508,79 @@ fn is_placement_attempt(item: &ItemStack) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::{OutboundReceiver, play_channel};
+    use entity_chunks::tests::{TestWorld, open_game};
+
+    fn joined_game() -> (TestWorld, Game, OutboundReceiver) {
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("glowberry-play-limits-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        let (out, packets) = play_channel();
+        game.join(
+            Joining {
+                conn: 1,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid: Uuid::new_v4(),
+                name: "alice".into(),
+                properties: Vec::new(),
+                client: ClientInformation::default(),
+                out,
+            },
+            Ok(None),
+        );
+        (dir, game, packets)
+    }
+
+    #[test]
+    fn only_non_operators_are_kicked_for_command_spam() {
+        let (_dir, mut game, _packets) = joined_game();
+        let uuid = game.players[0].uuid;
+        game.shared.admin.write().unwrap().op(uuid, "alice".into());
+        for _ in 0..20 {
+            game.handle_packet(0, play::Serverbound::ChatCommand("list".into()));
+        }
+        assert_eq!(game.players.len(), 1);
+
+        game.shared.admin.write().unwrap().deop(uuid);
+        for _ in 0..10 {
+            game.handle_packet(0, play::Serverbound::ChatCommand("list".into()));
+        }
+        assert_eq!(game.players.len(), 1);
+        game.handle_packet(0, play::Serverbound::ChatCommand("list".into()));
+        assert!(game.players.is_empty());
+    }
+
+    #[test]
+    fn creative_inventory_drop_allowance_refills_each_tick() {
+        let (_dir, mut game, _packets) = joined_game();
+        game.set_game_mode(0, GameMode::Creative);
+        let drop_stack = |game: &mut Game| {
+            let item = ItemStack::new(glowberry_data::ItemId::from_name("stone").unwrap(), 1, None);
+            game.handle_packet(
+                0,
+                play::Serverbound::SetCreativeModeSlot(
+                    glowberry_protocol::packets::inventory::SetCreativeModeSlot { slot: -1, item },
+                ),
+            );
+        };
+        for _ in 0..75 {
+            drop_stack(&mut game);
+        }
+        assert_eq!(game.entities.len(), 74);
+
+        game.ticks = 1;
+        game.finish_dimension_tick();
+        drop_stack(&mut game);
+        for _ in 0..19 {
+            game.finish_dimension_tick();
+            drop_stack(&mut game);
+        }
+        assert_eq!(game.entities.len(), 75);
+        game.finish_dimension_tick();
+        drop_stack(&mut game);
+        assert_eq!(game.entities.len(), 76);
+    }
 
     #[test]
     fn view_matches_vanilla_shape() {

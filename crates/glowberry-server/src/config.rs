@@ -24,6 +24,8 @@ pub struct Config {
     pub motd: String,
     pub contact: Option<String>,
     pub max_players: usize,
+    /// New connections per source address before throttling. Zero disables it.
+    pub connection_burst: u32,
     /// Chunks around each player that are sent to the client.
     pub view_distance: u8,
     /// Chunks around each player that tick.
@@ -202,6 +204,8 @@ impl Config {
         let view_distance = distance_in_chunks(key, &distance)?;
         let (key, online) = get("online-mode", "true", "GLOWBERRY_ONLINE_MODE");
         let online_mode = boolean(key, &online)?;
+        let (key, burst) = get("connection-burst", "8", "GLOWBERRY_CONNECTION_BURST");
+        let connection_burst = parse(key, &burst)?;
         let (key, level_type) = get("level-type", "minecraft:normal", "GLOWBERRY_LEVEL_TYPE");
         let level_type = LevelType::parse(key, &level_type)?;
         let (_, seed) = get("level-seed", "", "GLOWBERRY_SEED");
@@ -235,6 +239,7 @@ impl Config {
             max_players: parse::<i32>("max-players", &file.take("max-players", "20"))?
                 .try_into()
                 .map_err(|_| "max-players must be at least 0")?,
+            connection_burst,
             view_distance,
             simulation_distance: distance_in_chunks(
                 "simulation-distance",
@@ -627,6 +632,7 @@ mod tests {
             "level-seed=42\n",
             "simulation-distance=7\n",
             "network-compression-threshold=-1\n",
+            "connection-burst=40\n",
         );
         fs::write(&path, original).unwrap();
         let config = Config::load_at(&path, true, |key| {
@@ -637,6 +643,7 @@ mod tests {
                 "GLOWBERRY_ONLINE_MODE" => Some("false"),
                 "GLOWBERRY_SEED" => Some(""),
                 "GLOWBERRY_WHITELIST" => Some("false"),
+                "GLOWBERRY_CONNECTION_BURST" => Some("0"),
                 _ => None,
             }
             .map(OsString::from)
@@ -651,10 +658,12 @@ mod tests {
         assert_eq!(config.level_type, LevelType::Flat);
         assert_eq!(config.simulation_distance, 7);
         assert_eq!(config.compression_threshold, None);
+        assert_eq!(config.connection_burst, 0);
 
         let saved = Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(saved.bind, "127.0.0.1:25570".parse().unwrap());
         assert_eq!(saved.seed, Some(42));
+        assert_eq!(saved.connection_burst, 40);
         assert!(saved.online_mode);
         assert!(saved.whitelist_enabled);
         assert!(fs::read_to_string(&path).unwrap().starts_with(original));

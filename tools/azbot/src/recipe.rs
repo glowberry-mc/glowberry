@@ -278,7 +278,8 @@ async fn dump_book(bot: &Client, book: &Book, args: &str) -> eyre::Result<()> {
     bot.wait_ticks(10).await;
     for (i, id) in ids.iter().enumerate() {
         bot.write_command_packet(&format!("recipe give @s {id}"));
-        if i % 20 == 19 {
+        // Leave room in the play packet budget for movement and batch replies.
+        if i % 5 == 4 {
             bot.wait_ticks(1).await;
         }
     }

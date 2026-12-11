@@ -36,12 +36,13 @@ On first start Glowberry writes `server.properties` in its working directory wit
 | `max-players` | `20` | |
 | `spawn-protection` | `16` blocks around Overworld spawn with operators present. `0` disables it | |
 | `network-compression-threshold` | `256` bytes. A negative value disables compression | |
+| `connection-burst` | `8` connections per address before throttling. `0` disables the throttle | `GLOWBERRY_CONNECTION_BURST` |
 
 Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/difficulty` and `/whitelist on` or `off` are saved to the file. If a write fails, the server logs a warning and uses the settings for the current session. Environment overrides apply on each start and are kept out of the file.
 
 Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a number or text, which is hashed. Existing worlds keep their generation settings. Players who have already joined keep their game mode. Use `/gamemode` to change it.
 
-Glowberry-specific settings are environment-only.
+These settings use environment variables.
 
 - `GLOWBERRY_EXPERIMENTAL_END=true` enables travel to the End for testing. It is off by default until terrain generation lands.
 - `GLOWBERRY_WORLDGEN_THREADS` sets the number of terrain workers, a quarter of the cores (one to four) by default.
