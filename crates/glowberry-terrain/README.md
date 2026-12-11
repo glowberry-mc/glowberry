@@ -41,9 +41,9 @@ rules and noise settings are baked at run time into the terrain image
    material rule tree (`material.rs`), then the frozen ocean iceberg
    (`pillars.rs`). Icebergs melt a little in warm spots (`temperature.rs`).
 
-Every step rounds where vanilla's does: noise is double precision up to the
-fractional position and single precision after it, and density functions
-are single precision throughout.
+Perlin and blended noise use double precision up to the fractional position
+and single precision after it. Simplex rounds after adding the triangle's
+three corners. Density functions are single precision throughout.
 
 ## Memory and speed
 
@@ -101,7 +101,7 @@ differ:
 - The surface depth takes its jitter from the legacy positional random.
 
 `tools/worldgen-harness/run.sh <dir> nether all` writes the same files as
-the overworld under `<dir>/nether/`: 65 chunks over four seeds, 414 density
+the overworld under `<dir>/nether/`: 66 chunks over four seeds, 414 density
 points and the noises. The `nether::tests` read them and every value
 matches.
 
@@ -126,17 +126,30 @@ Some of what came out:
   gives the smallest total extent, buckets ordered by distance from zero.
   Found by dumping vanilla's tree and checking candidate rules until a build
   from the parameter list alone came out identical.
-- Pillars and icebergs: the probe runs vanilla's column step on columns
-  described layer by layer, and the reach, height and fill rules were fitted
-  until 600 badlands and 4,400 iceberg columns matched.
-- Biome temperature: the three fixed-seed noises and how they combine were
-  fitted against 6,000 snow and melt answers.
+- Pillars and icebergs: varying one noise input at a time isolated the
+  height and roof limits. Columns with air, stone and water at chosen
+  heights showed which blocks could change. Tracing the position random
+  draws pinned down the order of snow, ice and gaps.
+- Simplex: the constructor's random draws matched the existing gradient
+  shuffle. Samples at and around triangle corners pinned down the gradient
+  lookup, the falloff and the output scale. Successive samplers also check
+  how far each construction advances the random stream.
+- Biome temperature: sampler fingerprints identified the three seeds and
+  the order in which the ocean's three octaves are drawn. Controlled noise
+  inputs showed the thresholds for warm patches. Samples at several sea
+  levels give the altitude adjustment and its rounding.
+- The fluid picker: the harness reads the picker from vanilla's generator.
+  Sweeping the height at several sea levels shows where it switches between
+  its two fluid statuses, including when the sea level is lower than the
+  lava level.
 
 ## Parity tests
 
 ```sh
 tools/worldgen-harness/run.sh /tmp/worldgen-ref          # everything, a few minutes
-tools/worldgen-harness/run.sh /tmp/worldgen-wide wide    # far chunks, extreme seeds
+tools/worldgen-harness/run.sh /tmp/worldgen-ref nether all
+GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
+tools/worldgen-harness/run.sh /tmp/worldgen-ref wide      # replace the overworld chunk index
 GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
 ```
 
@@ -149,9 +162,12 @@ pass. `GLOWBERRY_REF_ONLY=<text>` limits the chunk tests to lines of
 |---|---|---|
 | `random.txt` | Xoroshiro and legacy random sequences, positional forks | `random_matches_vanilla` |
 | `noise.txt` | every overworld noise at chosen points, as raw bits | `noise_matches_vanilla` |
+| `simplex.txt` | raw samples from three successive simplex samplers on each seed | `simplex_matches_vanilla` |
 | `density.txt` | the router's functions at single blocks | `points_match_vanilla` |
 | `volumes.txt`, `volume_*.bin` | the router's functions over whole chunks | `volumes_match_vanilla` |
-| `temperature.txt` | snow and iceberg melt answers at scattered blocks | `temperature_matches_vanilla` |
+| `temperature.txt` | raw temperatures and snow and iceberg melt answers at several sea levels | `temperature_matches_vanilla` |
+| `columns.txt` | isolated badlands and iceberg changes on columns with chosen ground and water levels | `surface_extensions_match_vanilla` |
+| `fluids.txt` | vanilla's global fluid level and kind around the lava cutoff | `fluid_picker_matches_vanilla` |
 | `carving.txt` | per chunk: the aquifer at density zero, columns dug down, then the top material near the surface | `carving_matches_vanilla` |
 | `chunks.txt`, `chunk_*.bin`, `biomes.txt` | per chunk: quart biomes, blocks after the fill, surface heights, blocks after the surface | `biomes_match_vanilla`, `fill_matches_vanilla`, `surface_matches_vanilla` |
 

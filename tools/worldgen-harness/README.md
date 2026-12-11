@@ -6,17 +6,21 @@ and the server's generation test:
 
 ```sh
 tools/worldgen-harness/run.sh /tmp/worldgen-ref          # everything, a few minutes
-tools/worldgen-harness/run.sh /tmp/worldgen-wide wide    # far chunks on extreme seeds
-tools/worldgen-harness/run.sh /tmp/worldgen-ref chunk 0 5 7
+tools/worldgen-harness/run.sh /tmp/worldgen-ref nether all
+GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
+tools/worldgen-harness/run.sh /tmp/worldgen-ref wide      # replace the overworld chunk index
 GLOWBERRY_WORLDGEN_REF=/tmp/worldgen-ref cargo test --release -p glowberry-terrain
 ```
 
 Put `nether` before the mode (`run.sh /tmp/worldgen-ref nether all`) for the
 Nether's noise settings and biomes; its files go under `nether/`.
+Use `run.sh /tmp/worldgen-one chunk 0 5 7` to dump a single chosen chunk.
 
-`run.sh` also takes `random`, `noise`, `temperature`, `density`, `volumes`,
-`chunks` and `carving` to write one set of files. The terrain crate's README describes
-each file.
+`run.sh` also takes `random`, `noise`, `simplex`, `temperature`, `fluids`,
+`columns`, `density`, `volumes`, `chunks` and `carving` to write one set of files.
+The terrain crate's README describes each file. `fluids` samples the picker
+held by vanilla's overworld generator at several sea levels. The fill and
+carving dumps also obtain their picker from the generator.
 
 `Probe.java` answers one question per line on standard input, for working
 out behaviour: a noise or density function at a point, the biome search's

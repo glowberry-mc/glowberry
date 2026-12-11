@@ -654,7 +654,6 @@ impl Generator {
                         self.random,
                         &mut column,
                         [x, z],
-                        height,
                         info.min_surface,
                         self.sea_level,
                         melts,
@@ -1058,6 +1057,96 @@ mod tests {
 
     use super::*;
     use crate::test_util::ReferenceChunk;
+
+    #[test]
+    fn surface_extensions_match_vanilla() {
+        const COLUMN_SIZE: usize = HEIGHT as usize;
+        struct SampleColumn([State; COLUMN_SIZE]);
+
+        impl ColumnBlocks for SampleColumn {
+            fn get(&self, y: i32) -> State {
+                self.0.get((y - MIN_Y) as usize).copied().unwrap_or(0)
+            }
+
+            fn set(&mut self, y: i32, state: State) {
+                self.0[(y - MIN_Y) as usize] = state;
+            }
+        }
+
+        let Some(text) = crate::test_util::reference("columns.txt") else {
+            return;
+        };
+        let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+        let mut generators = HashMap::new();
+        for line in text.lines() {
+            let (input, expected) = line.split_once(" :").unwrap();
+            let mut fields = input.split_whitespace();
+            let shape = fields.next().unwrap();
+            let seed = fields.next().unwrap().parse().unwrap();
+            let [x, z, floor, top] =
+                std::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
+            let generator = generators
+                .entry(seed)
+                .or_insert_with(|| Generator::new(seed));
+            let blocks = &generator.blocks.pillars;
+            let original = std::array::from_fn(|i| {
+                let y = MIN_Y + i as i32;
+                if y < floor {
+                    blocks.stone
+                } else if y < top {
+                    blocks.water
+                } else {
+                    0
+                }
+            });
+            let mut column = SampleColumn(original);
+            let noises = &generator.graph.noises;
+            if shape == "badlands" {
+                let height = generator
+                    .pillars
+                    .badlands(noises, blocks, &mut column, x, z, top);
+                assert_eq!(height, expected.trim().parse::<i32>().unwrap(), "{line}");
+                let mut expected = original;
+                expected[(top - MIN_Y) as usize..(height - MIN_Y) as usize].fill(blocks.stone);
+                assert_eq!(column.0, expected, "{line}");
+            } else {
+                assert_eq!(shape, "iceberg");
+                let lowest = fields.next().unwrap().parse().unwrap();
+                let biome = biomes.id_of(fields.next().unwrap()).unwrap() as u16;
+                let sea = generator.sea_level;
+                let melts = Temperature::melts(generator.temperature_of(biome, [x, sea, z]));
+                generator.pillars.iceberg(
+                    noises,
+                    blocks,
+                    generator.random,
+                    &mut column,
+                    [x, z],
+                    lowest,
+                    sea,
+                    melts,
+                );
+                let mut expected_column = original;
+                for write in expected.split_whitespace() {
+                    let (y, name) = write.split_once('=').unwrap();
+                    let id = glowberry_data::BlockId::from_name(name)
+                        .unwrap()
+                        .default_state()
+                        .id();
+                    expected_column[(y.parse::<i32>().unwrap() - MIN_Y) as usize] = id;
+                }
+                let first_difference = column
+                    .0
+                    .iter()
+                    .zip(expected_column)
+                    .position(|(&a, b)| a != b);
+                assert!(
+                    first_difference.is_none(),
+                    "{line}, first difference at y={}",
+                    MIN_Y + first_difference.unwrap_or_default() as i32
+                );
+            }
+        }
+    }
 
     #[test]
     fn marked_badlands_water_flows_in_column_order() {

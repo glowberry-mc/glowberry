@@ -62,6 +62,15 @@ struct Fluid {
 }
 
 impl Fluid {
+    fn outside_aquifers(sea_level: i32, y: i32) -> Self {
+        // Lower sea levels move the boundary down, without changing the lava's level.
+        let lava = y < sea_level.min(LAVA_LEVEL);
+        Self {
+            level: if lava { LAVA_LEVEL } else { sea_level },
+            lava,
+        }
+    }
+
     fn at(self, y: i32) -> Substance {
         match (y < self.level, self.lava) {
             (false, _) => Substance::Air,
@@ -136,7 +145,6 @@ pub struct AquiferFunctions {
         }
     }
 
-
     fn sample(&self, id: NodeId, p: [i32; 3]) -> f32 {
         self.graph.sample_with(id, p, Mode::Point, self.memo)
     }
@@ -191,6 +199,7 @@ pub struct AquiferFunctions {
         if density > 0.0 {
             Some(Substance::Solid)
         } else if y < LAVA_LEVEL.min(self.sea_level) {
+            Some(Substance::Lava)
         } else {
             None
         }
@@ -337,6 +346,7 @@ pub struct AquiferFunctions {
 
     /// The fluid of the centre at `c`.
     fn centre_fluid(&mut self, [x, y, z]: [i32; 3]) -> Fluid {
+        let global = Fluid::outside_aquifers(self.sea_level, y);
         let mut lowest = i32::MAX;
         let mut own = 0;
         for (i, [dx, dz]) in SURFACE_CHUNKS.into_iter().enumerate() {
@@ -450,4 +460,34 @@ fn similarity(nearer: i32, further: i32) -> f64 {
 
 fn lerp(t: f64, a: f64, b: f64) -> f64 {
     a + t * (b - a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fluid_picker_matches_vanilla() {
+        let Some(text) = crate::test_util::reference("fluids.txt") else {
+            return;
+        };
+        for line in text.lines() {
+            let (input, expected) = line.split_once(" : ").unwrap();
+            let mut fields = input.split_whitespace();
+            let sea = fields.next().unwrap().parse().unwrap();
+            let y = fields.nth(1).unwrap().parse().unwrap();
+            let (level, kind) = expected.split_once(' ').unwrap();
+            let fluid = Fluid::outside_aquifers(sea, y);
+            assert_eq!(fluid.level, level.parse::<i32>().unwrap(), "{line}");
+            assert_eq!(
+                if fluid.lava {
+                    "minecraft:lava"
+                } else {
+                    "minecraft:water"
+                },
+                kind,
+                "{line}"
+            );
+        }
+    }
 }

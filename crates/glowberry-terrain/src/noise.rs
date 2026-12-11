@@ -1,9 +1,9 @@
 //! Gradient noise and the octave stacks built from it.
 //!
 //! Everything here was matched against vanilla's output for chosen inputs
-//! (see the crate README). The lattice and offsets are kept in double
-//! precision; the fractional position and everything after it are single
-//! precision, so each step rounds to `f32` exactly where vanilla's does.
+//! (see the crate README). Perlin and blended noise use double precision
+//! through the coordinate split, then single precision. Simplex keeps its
+//! corner contributions in double precision until the final sum.
 
 use crate::random::{Legacy, Rng, Xoroshiro};
 
@@ -162,6 +162,49 @@ impl Gradient {
     }
 }
 
+/// Two-dimensional gradient noise over equilateral triangles.
+#[derive(Clone, Debug)]
+pub struct Simplex {
+    lattice: [u8; 256],
+}
+
+impl Simplex {
+    pub fn new(random: &mut impl Rng) -> Self {
+        // These samplers ignore their offsets, but still draw them before the shuffle.
+        let Gradient { lattice, .. } = Gradient::new(random);
+        Self { lattice }
+    }
+
+    pub fn sample(&self, x: f64, y: f64) -> f32 {
+        const ROOT_THREE: f64 = 1.732_050_807_568_877_2;
+        const TO_GRID: f64 = (ROOT_THREE - 1.0) / 2.0;
+        const FROM_GRID: f64 = (3.0 - ROOT_THREE) / 6.0;
+
+        let skew = (x + y) * TO_GRID;
+        let i = floor(x + skew) as i32;
+        let j = floor(y + skew) as i32;
+        let unskew = (f64::from(i) + f64::from(j)) * FROM_GRID;
+        let dx = x - (f64::from(i) - unskew);
+        let dy = y - (f64::from(j) - unskew);
+        let middle = if dx > dy { (1, 0) } else { (0, 1) };
+
+        let [first, middle, last] = [(0, 0), middle, (1, 1)].map(|(u, v)| {
+            let unskew = f64::from(u + v) * FROM_GRID;
+            let x = dx - f64::from(u) + unskew;
+            let y = dy - f64::from(v) + unskew;
+            let weight = 0.5 - x * x - y * y;
+            if weight < 0.0 {
+                return 0.0;
+            }
+            let row = i32::from(self.lattice[((j + v) & 255) as usize]);
+            let hash = self.lattice[((i + u + row) & 255) as usize];
+            let [gx, gy, _] = GRADIENTS[usize::from(hash % 12)];
+            let square = weight * weight;
+            square * square * (f64::from(gx) * x + f64::from(gy) * y)
+        });
+        (70.0 * (first + middle + last)) as f32
+    }
+}
 
 /// Keeps a coordinate within 2^25 of the origin, where doubles still have
 /// fractional precision to spare. Vanilla does the same before sampling each
@@ -401,6 +444,31 @@ pub(crate) mod tests {
     use super::*;
     use crate::random::Xoroshiro;
     use crate::test_util::reference;
+
+    #[test]
+    fn simplex_matches_vanilla() {
+        let Some(text) = reference("simplex.txt") else {
+            return;
+        };
+        let mut stacks = std::collections::HashMap::new();
+        for line in text.lines() {
+            let (input, expected) = line.split_once(" : ").unwrap();
+            let mut fields = input.split_whitespace();
+            let seed = fields.next().unwrap().parse().unwrap();
+            let layer: usize = fields.next().unwrap().parse().unwrap();
+            let x = fields.next().unwrap().parse().unwrap();
+            let z = fields.next().unwrap().parse().unwrap();
+            let layers: &[_; 3] = stacks.entry(seed).or_insert_with(|| {
+                let mut random = Legacy::new(seed);
+                std::array::from_fn(|_| Simplex::new(&mut random))
+            });
+            assert_eq!(
+                layers[layer].sample(x, z).to_bits(),
+                u32::from_str_radix(expected, 16).unwrap(),
+                "{line}"
+            );
+        }
+    }
 
     pub fn data_dir() -> std::path::PathBuf {
         std::env::var_os("GLOWBERRY_DATA_DIR").map_or_else(

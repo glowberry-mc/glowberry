@@ -58,6 +58,7 @@ import net.minecraft.world.level.levelgen.RandomSupport;
 import net.minecraft.world.level.levelgen.ChunkTerrainBuilder;
 import net.minecraft.world.level.levelgen.material.MaterialRuleContext;
 import net.minecraft.world.level.chunk.CarvingMask;
+import net.minecraft.world.level.chunk.BlockColumn;
 import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.blending.Blender;
@@ -68,6 +69,8 @@ import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 import net.minecraft.world.level.levelgen.densityfunction.ScopedDensityBuffer;
 import net.minecraft.world.level.levelgen.synth.Noise;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
+import net.minecraft.world.level.levelgen.synth.SimplexNoise;
+import net.minecraft.world.level.levelgen.NoiseColumn;
 
 /**
  * Dumps reference values from Mojang's own classes for glowberry-terrain's parity tests.
@@ -148,7 +151,10 @@ public final class Harness {
             }
             random(out);
             noise(out);
+            simplex(out);
             temperature(out);
+            fluids(out, biomeSource);
+            columns(out);
             density(out);
             volumes(out);
             chunks(out, pickChunks());
@@ -156,7 +162,10 @@ public final class Harness {
          }
          case "random" -> random(out);
          case "noise" -> noise(out);
+         case "simplex" -> simplex(out);
          case "temperature" -> temperature(out);
+         case "fluids" -> fluids(out, biomeSource);
+         case "columns" -> columns(out);
          case "density" -> density(out);
          case "volumes" -> volumes(out);
          case "chunks" -> chunks(out, pickChunks());
@@ -293,9 +302,30 @@ public final class Harness {
       {3.0e7, 64.0, -3.0e7}, {2.0e7, -64.0, 2.5e7}, {-17.0, 0.0, 33.0}, {0.001, 1000.0, -0.001}, {4.0e7, 5.0, 4.5e7}, {12.0, 0.0, 7.0}
    };
 
-   /** Whether biomes are cold enough to snow, and whether icebergs melt, at scattered blocks. */
-   static void temperature(final Path out) throws IOException {
+   static void simplex(final Path out) throws IOException {
+      java.util.Random points = new java.util.Random(114);
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("simplex.txt")))) {
+         for (long seed : SEEDS) {
+            var random = new LegacyRandomSource(seed);
+            for (int layer = 0; layer < 3; layer++) {
+               var noise = new SimplexNoise(random, true);
+               for (double[] p : NOISE_POINTS)
+                  w.println(seed + " " + layer + " " + p[0] + " " + p[2] + " : " + hex(noise.get(p[0], p[2])));
+               for (int i = 0; i < 128; i++) {
+                  double scale = i % 2 == 0 ? 2.0 : 6.0e7;
+                  double x = (points.nextDouble() - 0.5) * scale, z = (points.nextDouble() - 0.5) * scale;
+                  w.println(seed + " " + layer + " " + x + " " + z + " : " + hex(noise.get(x, z)));
+               }
+            }
+         }
+      }
+   }
+
+   /** Temperature and its snow and iceberg decisions at scattered blocks. */
+   static void temperature(final Path out) throws Exception {
       HolderLookup.RegistryLookup<Biome> biomes = registries.lookupOrThrow(Registries.BIOME);
+      var temperature = Biome.class.getDeclaredMethod("getHeightAdjustedTemperature", BlockPos.class, int.class);
+      temperature.setAccessible(true);
       String[] names = {"frozen_ocean", "deep_frozen_ocean", "plains", "taiga", "snowy_taiga", "windswept_hills", "jagged_peaks", "stony_shore", "desert"};
       int[] heights = {-30, 63, 80, 81, 100, 130, 160, 200, 250, 319};
       java.util.Random random = new java.util.Random(7);
@@ -305,7 +335,10 @@ public final class Harness {
             Biome biome = biomes.getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.withDefaultNamespace(name))).value();
             int x = random.nextInt(20001) - 10000, z = random.nextInt(20001) - 10000, y = heights[random.nextInt(heights.length)];
             BlockPos pos = new BlockPos(x, y, z);
-            w.println("minecraft:" + name + " " + x + " " + y + " " + z + " : " + biome.coldEnoughToSnow(pos, 63) + " " + biome.shouldMeltFrozenOceanIcebergSlightly(pos, 63));
+            int sea = switch (i % 3) { case 0 -> 25; case 1 -> 63; default -> 101; };
+            float exact = (float)temperature.invoke(biome, pos, sea);
+            w.println("minecraft:" + name + " " + x + " " + y + " " + z + " " + sea + " : " +
+               hex(exact) + " " + biome.coldEnoughToSnow(pos, sea) + " " + biome.shouldMeltFrozenOceanIcebergSlightly(pos, sea));
          }
       }
    }
@@ -628,11 +661,70 @@ public final class Harness {
       return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b.getBlock()).toString();
    }
 
+   /** Isolate the two surface extensions on columns with chosen rock and water heights. */
+   static void columns(final Path out) throws IOException {
+      var biomes = registries.lookupOrThrow(Registries.BIOME);
+      java.util.Random points = new java.util.Random(842);
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("columns.txt")))) {
+         for (long seed : SEEDS) {
+            var extensions = randomState(seed).materialSystem().surfaceExtensions();
+            for (int i = 0; i < 256; i++) {
+               int x = points.nextInt(60_000_001) - 30_000_000, z = points.nextInt(60_000_001) - 30_000_000;
+               int floor = points.nextInt(160) - 64;
+               int top = i % 4 == 0 ? floor : Math.max(floor, settings.value().seaLevel());
+               int lowest = points.nextInt(144) - 64;
+               String biomeName = i % 2 == 0 ? "minecraft:frozen_ocean" : "minecraft:deep_frozen_ocean";
+               var biome = biomes.getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biomeName))).value();
+
+               var ground = new NoiseColumn(noiseMinY, noiseHeight);
+               for (int y = noiseMinY; y < floor; y++) ground.setSolid(y);
+               for (int y = floor; y < top; y++) ground.setFluid(y, Blocks.WATER.defaultBlockState());
+               extensions.extendErodedBadlands(ground, x, z);
+               w.println("badlands " + seed + " " + x + " " + z + " " + floor + " " + top + " : " + (ground.topBlockY() + 1));
+
+               var writes = new java.util.TreeMap<Integer, BlockState>();
+               BlockColumn column = new BlockColumn() {
+                  public BlockState getBlock(int y) {
+                     return writes.getOrDefault(y, (y < floor ? Blocks.STONE : y < top ? Blocks.WATER : Blocks.AIR).defaultBlockState());
+                  }
+
+                  public void setBlock(int y, BlockState block) {
+                     writes.put(y, block);
+                  }
+               };
+               extensions.extendFrozenOcean(lowest, biome, column, x, z, top);
+               w.print("iceberg " + seed + " " + x + " " + z + " " + floor + " " + top + " " + lowest + " " + biomeName + " :");
+               writes.forEach((y, block) -> w.print(" " + y + "=" + name(block)));
+               w.println();
+            }
+         }
+      }
+   }
+
+   /** Read the picker at both sides of the lava cutoff with several sea levels. */
+   static void fluids(final Path out, MultiNoiseBiomeSource biomeSource) throws Exception {
+      var config = settings.value();
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("fluids.txt")))) {
+         for (int sea : new int[]{config.seaLevel(), -203, -55, -54, -53}) {
+            var custom = new NoiseGeneratorSettings(config.noiseSettings(), config.defaultFluid(), config.noiseRouter(),
+               config.materialRule(), config.spawnTarget(), sea, config.disableMobGeneration(), config.aquifers(),
+               config.useLegacyRandomSource(), config.debugFunctions());
+            var picker = fluidPicker(sea == config.seaLevel() ? generator : new NoiseBasedChunkGenerator(biomeSource, Holder.direct(custom)));
+            for (int y = -210; y <= 80; y++) {
+               for (int x : new int[]{0, 25_000_000}) {
+                  var fluid = picker.computeFluid(x, y, -x);
+                  w.println(sea + " " + x + " " + y + " " + -x + " : " + fluid.fluidLevel() + " " + name(fluid.fluidType()));
+               }
+            }
+         }
+      }
+   }
+
    static NoiseChunk noiseChunk(RandomState state, ProtoChunk chunk) throws Exception {
       var volume = new DensityVolume(16, noiseHeight, 16, chunk.getPos().getMinBlockX(), noiseMinY, chunk.getPos().getMinBlockZ());
       var config = settings.value();
       return new NoiseChunk(state, volume, ContextMap.EMPTY, config.noiseRouter().finalDensity(),
-         config.aquifers().orElse(null), fluidPicker());
+         config.aquifers().orElse(null), fluidPicker(generator));
    }
 
    static void fill(RandomState state, ProtoChunk chunk, NoiseChunk noise) {
@@ -643,7 +735,7 @@ public final class Harness {
    }
 
    /** The fluid picker vanilla's own generator built for these settings, read from it reflectively. */
-   static Aquifer.FluidPicker fluidPicker() throws Exception {
+   static Aquifer.FluidPicker fluidPicker(NoiseBasedChunkGenerator generator) throws Exception {
       java.lang.reflect.Field field = NoiseBasedChunkGenerator.class.getDeclaredField("globalFluidPicker");
       field.setAccessible(true);
       @SuppressWarnings("unchecked")
