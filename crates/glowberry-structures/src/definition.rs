@@ -1,27 +1,48 @@
-//! Vanilla's structures and structure sets, as the build script bakes them
-//! from the data generator's output.
+//! Views of the baked structure registry and structure sets.
 
+use glowberry_bake::{Image, Pod, Str, View, Zeroable};
 use glowberry_data::TagKey;
 
+use crate::bake::{self, DefinitionRecord, PortalRecord};
+
+/// The structure registry in decoration order within each step.
+pub fn structures() -> impl ExactSizeIterator<Item = Definition> {
+    bake::structures()
+}
+
 /// One entry of the structure registry.
-#[derive(Debug)]
-pub struct Definition {
-    pub id: &'static str,
+#[derive(Clone, Copy)]
+pub struct Definition(pub(crate) View<DefinitionRecord>);
+
+impl Definition {
+    pub fn id(self) -> &'static str {
+        self.0.str(self.0.id)
+    }
+
     /// The decoration step its pieces are placed in.
-    pub step: usize,
-    pub biomes: Biomes,
-    pub kind: Kind,
+    pub fn step(self) -> usize {
+        usize::from(self.0.step)
+    }
 }
 
 /// The biomes a structure may start in.
 #[derive(Debug)]
 pub enum Biomes {
     Tag(TagKey),
-    List(&'static [&'static str]),
+    List(BiomeList),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BiomeList(pub(crate) &'static Image, pub(crate) &'static [Str]);
+
+impl BiomeList {
+    pub fn names(self) -> impl ExactSizeIterator<Item = &'static str> {
+        self.1.iter().map(move |&name| self.0.str(name))
+    }
 }
 
 /// What a structure is, with its settings. `Unsupported` kinds never start.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Kind {
     Igloo,
     SwampHut,
@@ -40,7 +61,7 @@ pub enum Kind {
     },
     RuinedPortal {
         /// The ways it may stand, one of which a start draws by weight.
-        setups: &'static [PortalSetup],
+        setups: PortalSetups,
     },
     Jigsaw(crate::pieces::jigsaw::Settings),
     Stronghold,
@@ -59,9 +80,12 @@ pub enum Kind {
     Unsupported,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct PortalSetups(pub(crate) &'static [PortalRecord]);
+
 /// One way a ruined portal may stand and look.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PortalSetup {
+pub(crate) struct PortalSetup {
     pub ground: PortalGround,
     pub weight: f32,
     /// The chance its template's air is carved out of the ground.
@@ -150,8 +174,16 @@ pub struct Set {
     /// `None` for placements not worked out yet.
     pub spread: Option<Spread>,
     pub rings: Option<RingSpread>,
-    /// Indices into [`STRUCTURES`] with their weights.
-    pub structures: &'static [(u16, i32)],
+    /// Indices into the structure registry with their weights.
+    pub(crate) structures: &'static [SetMember],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct SetMember {
+    pub weight: i32,
+    pub structure: u16,
+    pub padding: u16,
 }
 
 /// Starts distributed around the origin in concentric bands.
@@ -180,7 +212,8 @@ pub struct Spread {
 }
 
 /// How a spread's frequency is rolled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::CheckedBitPattern)]
 pub enum Reduction {
     /// Unchecked against vanilla, so only baked where the frequency is one.
     Default,
@@ -191,5 +224,3 @@ pub enum Reduction {
     /// A draw from the same seed a carver uses in that chunk.
     ChunkSeed,
 }
-
-include!(concat!(env!("OUT_DIR"), "/sets.rs"));

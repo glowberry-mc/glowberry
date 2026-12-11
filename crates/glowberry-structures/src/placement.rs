@@ -25,7 +25,8 @@ use glowberry_features::{decoration::Heightmap, random::CarverRandom};
 use glowberry_terrain::{Estimate, StructureDensity};
 
 use crate::{
-    definition::{Biomes, Kind, Reduction, SETS, STRUCTURES, Set, Spread},
+    bake,
+    definition::{Biomes, Kind, Reduction, Set, Spread},
     pieces,
     rings::Rings,
     start::{Bounds, Start},
@@ -75,10 +76,10 @@ struct Cache {
 /// One dimension's structures for one world seed.
 pub struct Structures {
     seed: i64,
-    /// For each of [`STRUCTURES`], the tag of the biomes it may start in:
+    /// For each structure, the tag of the biomes it may start in:
     /// none for a structure of another dimension.
     biomes: Box<[Option<TagKey>]>,
-    /// Indices into [`SETS`] of the sets with something this crate builds.
+    /// Registry indices of the sets with something this crate builds.
     sets: Vec<u16>,
     rings: Vec<(u16, Rings)>,
     has_adapted: bool,
@@ -116,37 +117,38 @@ impl Structures {
         // A structure belongs to the dimension its biomes are in. One of
         // another dimension could never pass its biome check here, so it
         // is left with no biomes and never worked out.
-        let biomes: Box<[Option<TagKey>]> = STRUCTURES
-            .iter()
-            .map(|structure| match (&structure.kind, &structure.biomes) {
+        let biomes: Box<[Option<TagKey>]> = bake::structures()
+            .map(|structure| match (structure.kind(), structure.biomes()) {
                 (Kind::Unsupported, _) => None,
-                (_, &Biomes::Tag(tag)) => {
+                (_, Biomes::Tag(tag)) => {
                     let biomes = tag.ids();
                     let of_nether = biomes.iter().any(|&biome| nether_biomes.contains(biome));
                     (!biomes.is_empty() && of_nether == nether).then_some(tag)
                 }
-                (_, Biomes::List(_)) => panic!("{} lists its biomes", structure.id),
+                (_, Biomes::List(_)) => panic!("{} lists its biomes", structure.id()),
             })
             .collect();
         let enabled = |set: &Set| {
-            set.structures.iter().any(|&(structure, _)| {
-                let kind = &STRUCTURES[usize::from(structure)].kind;
+            set.structures.iter().any(|member| {
+                let structure = member.structure;
+                let kind = bake::structure(usize::from(structure)).kind();
                 biomes[usize::from(structure)].is_some() && (unbuilt || kind.is_placed())
             })
         };
-        let sets = (0..SETS.len())
-            .filter(|&index| SETS[index].spread.is_some() && enabled(&SETS[index]))
-            .map(|index| index as u16)
+        let sets = bake::sets()
+            .enumerate()
+            .filter(|(_, set)| set.spread.is_some() && enabled(set))
+            .map(|(index, _)| index as u16)
             .collect::<Vec<_>>();
-        let rings = SETS
-            .iter()
+        let rings = bake::sets()
             .enumerate()
             .filter(|(_, set)| set.rings.is_some() && enabled(set))
             .map(|(index, set)| (index as u16, Rings::new(seed, set.rings.unwrap())))
             .collect();
-        let has_adapted = SETS.iter().filter(|set| enabled(set)).any(|set| {
-            set.structures.iter().any(|&(structure, _)| {
-                let kind = STRUCTURES[usize::from(structure)].kind;
+        let has_adapted = bake::sets().filter(|set| enabled(set)).any(|set| {
+            set.structures.iter().any(|member| {
+                let structure = member.structure;
+                let kind = bake::structure(usize::from(structure)).kind();
                 kind.is_placed()
                     && kind.adjusts_terrain()
                     && biomes[usize::from(structure)].is_some()
@@ -167,10 +169,10 @@ impl Structures {
     /// check of a few structures doesn't work out the rest.
     pub fn keeping(mut self, keep: impl Fn(&str) -> bool) -> Self {
         let wanted = |set: u16| {
-            SETS[usize::from(set)]
+            bake::set(usize::from(set))
                 .structures
                 .iter()
-                .any(|&(structure, _)| keep(STRUCTURES[usize::from(structure)].id))
+                .any(|member| keep(bake::structure(usize::from(member.structure)).id()))
         };
         self.sets.retain(|&set| wanted(set));
         self.rings.retain(|(set, _)| wanted(*set));
@@ -242,18 +244,17 @@ impl Structures {
     }
 
     fn candidate_near(&self, set: u16, (x, z): (i32, i32), distance: i32) -> bool {
-        let spread = SETS[usize::from(set)]
+        let spread = bake::set(usize::from(set))
             .spread
-            .as_ref()
             .expect("baked exclusion grid");
         let start = |coord: i32| (coord - distance).div_euclid(spread.spacing);
         let end = |coord: i32| (coord + distance).div_euclid(spread.spacing);
         for cz in start(z)..=end(z) {
             for cx in start(x)..=end(x) {
-                let chunk = self.candidate(spread, (cx * spread.spacing, cz * spread.spacing));
+                let chunk = self.candidate(&spread, (cx * spread.spacing, cz * spread.spacing));
                 if (chunk.0 - x).abs() <= distance
                     && (chunk.1 - z).abs() <= distance
-                    && self.is_candidate(spread, chunk)
+                    && self.is_candidate(&spread, chunk)
                 {
                     return true;
                 }
@@ -269,7 +270,7 @@ impl Structures {
         set_index: u16,
         chunk: (i32, i32),
     ) -> Option<Arc<Start>> {
-        let set = &SETS[usize::from(set_index)];
+        let set = bake::set(usize::from(set_index));
         let spread = set.spread.as_ref()?;
         if !self.is_candidate(spread, chunk) {
             return None;
@@ -283,7 +284,7 @@ impl Structures {
         set_index: u16,
         chunk: (i32, i32),
     ) -> Option<Arc<Start>> {
-        let set = &SETS[usize::from(set_index)];
+        let set = bake::set(usize::from(set_index));
         let key = (set_index, chunk.0, chunk.1);
         if let Some(known) = self
             .cache
@@ -297,9 +298,12 @@ impl Structures {
         // An unbuilt structure still takes its square, as it does in
         // vanilla: no other member of the set starts in its place.
         let start = self
-            .choose(terrain, set, chunk)
+            .choose(terrain, &set, chunk)
             .filter(|start| {
-                self.unbuilt || STRUCTURES[usize::from(start.structure)].kind.is_placed()
+                self.unbuilt
+                    || bake::structure(usize::from(start.structure))
+                        .kind()
+                        .is_placed()
             })
             .map(Arc::new);
         let mut cache = self.cache.lock().expect("no panics hold it");
@@ -319,23 +323,23 @@ impl Structures {
     /// Tries a set's structures until one starts: the only one, or by
     /// weighted draws without replacement.
     fn choose(&self, terrain: &impl Terrain, set: &Set, chunk: (i32, i32)) -> Option<Start> {
-        if let [(structure, _)] = set.structures {
-            return self.begin(terrain, *structure, chunk);
+        if let [member] = set.structures {
+            return self.begin(terrain, member.structure, chunk);
         }
         let mut random = CarverRandom::default();
         random.chunk_seed(self.seed, chunk.0, chunk.1);
-        let mut left: Vec<(u16, i32)> = set.structures.to_vec();
+        let mut left = set.structures.to_vec();
         while !left.is_empty() {
-            let total: i32 = left.iter().map(|&(_, weight)| weight).sum();
+            let total: i32 = left.iter().map(|member| member.weight).sum();
             let mut roll = random.below(total);
             let index = left
                 .iter()
-                .position(|&(_, weight)| {
-                    roll -= weight;
+                .position(|member| {
+                    roll -= member.weight;
                     roll < 0
                 })
                 .expect("the roll is below the total");
-            let (structure, _) = left.remove(index);
+            let structure = left.remove(index).structure;
             if let Some(start) = self.begin(terrain, structure, chunk) {
                 return Some(start);
             }
@@ -345,12 +349,12 @@ impl Structures {
 
     /// Starts one structure in `chunk` if its biome and ground allow.
     fn begin(&self, terrain: &impl Terrain, structure: u16, chunk: (i32, i32)) -> Option<Start> {
-        let definition = &STRUCTURES[usize::from(structure)];
+        let definition = bake::structure(usize::from(structure));
         let biomes = self.biomes[usize::from(structure)]?;
         let mut random = CarverRandom::default();
         random.chunk_seed(self.seed, chunk.0, chunk.1);
         let begun = pieces::begin(
-            &definition.kind,
+            &definition.kind(),
             terrain,
             &mut random,
             chunk,
@@ -371,7 +375,7 @@ impl Structures {
     pub fn nearest_stronghold(&self, terrain: &impl Terrain, from: [i32; 2]) -> Option<[i32; 2]> {
         self.rings
             .iter()
-            .find(|(set, _)| SETS[usize::from(*set)].id == "minecraft:strongholds")?
+            .find(|(set, _)| bake::set(usize::from(*set)).id == "minecraft:strongholds")?
             .1
             .nearest(from, |pos, last| terrain.biome_with_previous(pos, last))
     }
@@ -410,17 +414,18 @@ impl Structures {
         let column = Bounds::of_chunk(chunk);
         let mut starts = Vec::new();
         for &set_index in &self.sets {
-            let set = &SETS[usize::from(set_index)];
+            let set = bake::set(usize::from(set_index));
             if adapted
-                && !set
-                    .structures
-                    .iter()
-                    .any(|&(id, _)| STRUCTURES[usize::from(id)].kind.adjusts_terrain())
+                && !set.structures.iter().any(|member| {
+                    bake::structure(usize::from(member.structure))
+                        .kind()
+                        .adjusts_terrain()
+                })
             {
                 continue;
             }
             let spread = set.spread.as_ref().expect("kept sets have one");
-            let reach = if reaches_out(set) { REACH } else { 0 };
+            let reach = if reaches_out(&set) { REACH } else { 0 };
             // One possible start for each grid square in reach.
             let squares = |from: i32| {
                 (from - reach).div_euclid(spread.spacing)
@@ -474,9 +479,12 @@ impl Structures {
 
 /// Whether any structure of a set can leave the chunk it starts in.
 fn reaches_out(set: &Set) -> bool {
-    set.structures
-        .iter()
-        .any(|&(structure, _)| STRUCTURES[usize::from(structure)].kind != Kind::BuriedTreasure)
+    set.structures.iter().any(|member| {
+        !matches!(
+            bake::structure(usize::from(member.structure)).kind(),
+            Kind::BuriedTreasure
+        )
+    })
 }
 
 #[cfg(test)]
@@ -502,17 +510,15 @@ fn spread_candidates_match_vanilla() {
         if active.seed != seed {
             *active = Structures::overworld(seed);
         }
-        let spread = SETS
-            .iter()
+        let spread = bake::sets()
             .find(|set| set.id == *name)
             .unwrap()
             .spread
-            .as_ref()
             .unwrap();
         let chunk = (x.parse().unwrap(), z.parse().unwrap());
-        assert_eq!(active.candidate(spread, chunk), chunk, "{name} {seed}");
+        assert_eq!(active.candidate(&spread, chunk), chunk, "{name} {seed}");
         assert_eq!(
-            active.is_candidate(spread, chunk),
+            active.is_candidate(&spread, chunk),
             passes.parse::<bool>().unwrap(),
             "{name} {seed} {chunk:?}"
         );

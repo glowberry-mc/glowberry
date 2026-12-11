@@ -11,8 +11,8 @@ use glowberry_features::random::FeatureRandom;
 use glowberry_nbt::{Compound, Tag};
 
 use crate::{
-    World,
-    definition::{Kind, PortalGround, STRUCTURES},
+    World, bake,
+    definition::{Kind, PortalGround},
     pieces::{
         self,
         fortress::FortPiece,
@@ -451,7 +451,7 @@ impl Piece {
 /// A structure that begins in one chunk, with all its pieces.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Start {
-    /// An index into [`STRUCTURES`].
+    /// An index into the structure registry.
     pub structure: u16,
     pub chunk: (i32, i32),
     pub pieces: Vec<Piece>,
@@ -459,12 +459,12 @@ pub struct Start {
 
 impl Start {
     pub fn id(&self) -> &'static str {
-        STRUCTURES[usize::from(self.structure)].id
+        bake::structure(usize::from(self.structure)).id()
     }
 
     /// The decoration step its pieces are placed in.
     pub fn step(&self) -> usize {
-        STRUCTURES[usize::from(self.structure)].step
+        bake::structure(usize::from(self.structure)).step()
     }
 
     /// The flags its pieces have still to change, each with the value it
@@ -496,9 +496,10 @@ impl Start {
     /// Where the structure comes among those of its step, which seeds its
     /// placement in a chunk.
     pub fn order(&self) -> usize {
-        STRUCTURES[..usize::from(self.structure)]
-            .iter()
-            .filter(|other| other.step == self.step())
+        let step = self.step();
+        bake::structures()
+            .take(usize::from(self.structure))
+            .filter(|other| other.step() == step)
             .count()
     }
 
@@ -510,8 +511,8 @@ impl Start {
             .map(|piece| piece.bounds)
             .reduce(Bounds::joined)
             .expect("a start has pieces");
-        if STRUCTURES[usize::from(self.structure)]
-            .kind
+        if bake::structure(usize::from(self.structure))
+            .kind()
             .adjusts_terrain()
         {
             bounds.expanded(12)
@@ -525,7 +526,7 @@ impl Start {
         chunk: Bounds,
         density: &mut glowberry_terrain::StructureDensity,
     ) {
-        match STRUCTURES[usize::from(self.structure)].kind {
+        match bake::structure(usize::from(self.structure)).kind() {
             Kind::Jigsaw(settings) => {
                 let Some(adjustment) = settings.adjustment else {
                     return;
@@ -537,7 +538,7 @@ impl Start {
                 }
             }
             kind @ (Kind::Stronghold | Kind::NetherFossil { .. }) => {
-                let adjustment = if kind == Kind::Stronghold {
+                let adjustment = if matches!(kind, Kind::Stronghold) {
                     glowberry_terrain::Adjustment::Bury
                 } else {
                     glowberry_terrain::Adjustment::Thin
@@ -562,7 +563,10 @@ impl Start {
                 pieces::place(piece, world, random, clip, base);
             }
         }
-        if matches!(STRUCTURES[usize::from(self.structure)].kind, Kind::Mansion) {
+        if matches!(
+            bake::structure(usize::from(self.structure)).kind(),
+            Kind::Mansion
+        ) {
             pieces::mansion_foundation(world, clip, self.bounds(), &self.pieces);
         }
     }
@@ -588,7 +592,7 @@ impl Start {
         if tag.str("id").is_some_and(|saved| saved != id) {
             return None;
         }
-        let structure = STRUCTURES.iter().position(|entry| entry.id == id)?;
+        let structure = bake::find_structure(id)?;
         let pieces: Option<Vec<Piece>> = tag
             .list("Children")?
             .iter()

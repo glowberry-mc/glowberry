@@ -1,15 +1,30 @@
-//! The structure template index and the deferred records it names.
+//! Structure definitions and the template index with its deferred sections.
+
+mod definitions;
+#[cfg(test)]
+mod legacy;
+mod pools;
+mod processors;
 
 use std::sync::OnceLock;
 
 use glowberry_bake::{
     Content, Error, Pod, Section, Source, Span, Spec, Str, View, Writer, Zeroable,
 };
-use glowberry_data::{BlockState, block};
+use glowberry_data::{BlockState, TagKey, block};
 use glowberry_features::{block::Direction, template_source};
 use glowberry_nbt::{Compound, Tag, to_disk_bytes};
 
-use crate::pieces::jigsaw::Connector;
+use serde_json::Value;
+
+use crate::{
+    definition::{Definition, Set},
+    pieces::jigsaw::{Connector, Element, Pool, Processor},
+};
+
+pub(crate) use definitions::DefinitionRecord;
+pub(crate) use definitions::PortalRecord;
+pub(crate) use pools::Aliases;
 
 pub const IMAGE: Spec = Spec {
     name: "structures",
@@ -36,7 +51,102 @@ const FOLDERS: [(&str, bool); 13] = [
     ("woodland_mansion", false),
 ];
 
-static CONTENT: Content<Span<Entry>> = Content::new(IMAGE);
+static CONTENT: Content<Root> = Content::new(IMAGE);
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Root {
+    templates: Span<Entry>,
+    definitions: Span<DefinitionRecord>,
+    sets: Span<definitions::SetRecord>,
+    jigsaw: Section<pools::Baked>,
+}
+
+pub(crate) fn structure(index: usize) -> Definition {
+    let root = CONTENT.get();
+    Definition(root.image().view(&root.slice(root.definitions)[index]))
+}
+
+pub(crate) fn structures() -> impl ExactSizeIterator<Item = Definition> {
+    let root = CONTENT.get();
+    root.slice(root.definitions)
+        .iter()
+        .map(move |entry| Definition(root.image().view(entry)))
+}
+
+pub(crate) fn find_structure(name: &str) -> Option<usize> {
+    let root = CONTENT.get();
+    root.slice(root.definitions)
+        .binary_search_by(|entry| root.str(entry.id).cmp(name))
+        .ok()
+}
+
+pub(crate) fn set(index: usize) -> Set {
+    let root = CONTENT.get();
+    definitions::decode_set(root.image().view(&root.slice(root.sets)[index]))
+}
+
+pub(crate) fn sets() -> impl ExactSizeIterator<Item = Set> {
+    let root = CONTENT.get();
+    root.slice(root.sets)
+        .iter()
+        .map(move |entry| definitions::decode_set(root.image().view(entry)))
+}
+
+fn jigsaw() -> View<pools::Baked> {
+    static JIGSAW: OnceLock<View<pools::Baked>> = OnceLock::new();
+    *JIGSAW.get_or_init(|| {
+        let root = CONTENT.get();
+        root.image().section(root.jigsaw)
+    })
+}
+
+pub(crate) fn pool(name: &str) -> Option<Pool> {
+    let root = jigsaw();
+    let pools = root.slice(root.pools);
+    let index = pools
+        .binary_search_by(|entry| root.str(entry.id).cmp(name))
+        .ok()?;
+    Some(pools::decode_pool(root.image().view(&pools[index])))
+}
+
+pub(crate) fn element(index: u16) -> Element {
+    let root = jigsaw();
+    pools::decode_element(
+        root.image()
+            .view(&root.slice(root.elements)[usize::from(index)]),
+    )
+}
+
+pub(crate) fn elements() -> impl ExactSizeIterator<Item = Element> {
+    let root = jigsaw();
+    root.slice(root.elements)
+        .iter()
+        .map(move |entry| pools::decode_element(root.image().view(entry)))
+}
+
+pub(crate) fn find_element(key: (&str, &str, &str, &str)) -> Option<usize> {
+    let root = jigsaw();
+    root.slice(root.elements)
+        .binary_search_by(|entry| {
+            pools::decode_element(root.image().view(entry))
+                .key()
+                .cmp(&key)
+        })
+        .ok()
+}
+
+pub(crate) fn processors(name: &str) -> Vec<Processor> {
+    if name.is_empty() {
+        return Vec::new();
+    }
+    let root = jigsaw();
+    let lists = root.slice(root.processors);
+    let index = lists
+        .binary_search_by(|entry| root.str(entry.id).cmp(name))
+        .expect("a baked processor list");
+    processors::decode(root.image().view(&lists[index]))
+}
 
 #[derive(Default)]
 struct Loaded {
@@ -106,12 +216,14 @@ struct Socket {
 
 fn entry(index: usize) -> View<Entry> {
     let content = CONTENT.get();
-    content.image().view(&content.slice(*content)[index])
+    content
+        .image()
+        .view(&content.slice(content.templates)[index])
 }
 
 fn loaded(index: usize) -> &'static Loaded {
     &LOADED.get_or_init(|| {
-        let count = CONTENT.get().len();
+        let count = CONTENT.get().templates.len();
         (0..count).map(|_| Loaded::default()).collect()
     })[index]
 }
@@ -119,7 +231,7 @@ fn loaded(index: usize) -> &'static Loaded {
 pub(crate) fn find(id: &str) -> Option<usize> {
     let content = CONTENT.get();
     content
-        .slice(*content)
+        .slice(content.templates)
         .binary_search_by(|entry| content.str(entry.name).cmp(id))
         .ok()
 }
@@ -172,6 +284,7 @@ const DIRECTIONS: [Direction; 6] = [
     Direction::East,
 ];
 
+#[cold]
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let mut entries = Vec::new();
     for (resource, omit_air) in template_source::resources(source, FOLDERS)? {
@@ -186,6 +299,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
             connectors,
         ));
     }
+    let jigsaw = pools::bake(source, out)?;
     out.begin_index();
     let entries: Vec<_> = entries
         .into_iter()
@@ -198,7 +312,13 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         })
         .collect();
     let entries = out.slice(&entries);
-    out.root(&entries);
+    let (definitions, sets) = definitions::bake(source, out)?;
+    out.root(&Root {
+        templates: entries,
+        definitions,
+        sets,
+        jigsaw,
+    });
     Ok(())
 }
 
@@ -341,7 +461,7 @@ mod tests {
         assert_eq!(connectors(fountain).count(), 10);
 
         let content = CONTENT.get();
-        for (index, entry) in content.slice(*content).iter().enumerate() {
+        for (index, entry) in content.slice(content.templates).iter().enumerate() {
             let id = content.str(entry.name);
             assert_eq!(find(id), Some(index), "{id}");
 
@@ -374,4 +494,38 @@ mod tests {
             );
         }
     }
+}
+
+fn text<'a>(json: &'a Value, key: &str) -> &'a str {
+    json[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing string {key} in {json}"))
+}
+
+fn int(json: &Value, key: &str) -> i32 {
+    json[key]
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or_else(|| panic!("missing integer {key} in {json}"))
+}
+
+fn number(json: &Value, key: &str) -> f32 {
+    json[key]
+        .as_f64()
+        .unwrap_or_else(|| panic!("missing number {key} in {json}")) as f32
+}
+
+fn flag(json: &Value, key: &str, mask: u8) -> u8 {
+    if json[key]
+        .as_bool()
+        .unwrap_or_else(|| panic!("missing boolean {key} in {json}"))
+    {
+        mask
+    } else {
+        0
+    }
+}
+
+fn tag(registry: &str, name: &str) -> TagKey {
+    TagKey::lookup(registry, name).unwrap_or_else(|| panic!("unknown {registry} tag {name}"))
 }

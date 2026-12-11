@@ -20,7 +20,7 @@ use glowberry_terrain::{
 
 use super::Begun;
 use crate::{
-    World,
+    World, bake,
     placement::Terrain,
     start::{Bounds, Piece, PieceKind},
     template::{self, Laying, Template, TemplateId},
@@ -34,7 +34,7 @@ const LEGACY: &str = "minecraft:legacy_single_pool_element";
 const RIGID: &str = "rigid";
 const MATCH_TERRAIN: &str = "terrain_matching";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Settings {
     pub pool: &'static str,
     pub depth: u8,
@@ -45,42 +45,35 @@ pub struct Settings {
     pub anchor: Option<&'static str>,
     pub padding: i32,
     pub keep_water: bool,
-    pub aliases: &'static [&'static [AliasChoice]],
+    pub(crate) aliases: bake::Aliases,
     /// How the terrain is shaped round its pieces, if it is.
     pub adjustment: Option<Adjustment>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AliasChoice {
-    pub maps: &'static [(&'static str, &'static str)],
-    pub weight: i32,
 }
 
 /// Each group chooses one set of pool substitutions. This uses the world
 /// seed and the sampled start position without advancing the layout random.
 fn select_aliases(
-    groups: &[&[AliasChoice]],
+    aliases: bake::Aliases,
     seed: i64,
     [x, y, z]: [i32; 3],
 ) -> Vec<(&'static str, &'static str)> {
-    if groups.is_empty() {
+    let groups = aliases.groups();
+    if groups.len() == 0 {
         return Vec::new();
     }
     let mut random = Legacy::new(seed).draw_position_seeder().at(x, y, z);
     groups
-        .iter()
-        .flat_map(|choices| {
-            let mut roll = random.next_int_below(choices.iter().map(|choice| choice.weight).sum());
-            choices
-                .iter()
+        .flat_map(|group| {
+            let mut roll =
+                random.next_int_below(group.choices().map(|choice| choice.weight()).sum());
+            group
+                .choices()
                 .find(|choice| {
-                    roll -= choice.weight;
+                    roll -= choice.weight();
                     roll < 0
                 })
                 .expect("a weighted pool alias")
-                .maps
-                .iter()
-                .copied()
+                .maps()
         })
         .collect()
 }
@@ -112,15 +105,14 @@ const FEATURE_CONNECTOR: Connector = Connector {
     placement: 0,
 };
 
-struct Pool {
-    fallback: &'static str,
-    entries: &'static [(u16, u16)],
+pub(crate) struct Pool {
+    pub(crate) fallback: &'static str,
+    pub(crate) entries: &'static [[u16; 2]],
 }
 
 impl Pool {
-    fn find(name: &str) -> Option<&'static Self> {
-        let index = POOLS.binary_search_by_key(&name, |&(id, _)| id).ok()?;
-        Some(&POOLS[index].1)
+    fn find(name: &str) -> Option<Self> {
+        bake::pool(name)
     }
 
     fn append_shuffled(&self, output: &mut Vec<u16>, random: &mut CarverRandom) {
@@ -128,7 +120,7 @@ impl Pool {
         output.extend(
             self.entries
                 .iter()
-                .flat_map(|&(index, weight)| std::iter::repeat_n(index, usize::from(weight))),
+                .flat_map(|&[index, weight]| std::iter::repeat_n(index, usize::from(weight))),
         );
         shuffle(&mut output[from..], random);
     }
@@ -136,7 +128,7 @@ impl Pool {
     fn greatest_height(&self) -> i32 {
         self.entries
             .iter()
-            .map(|&(index, _)| &ELEMENTS[usize::from(index)])
+            .map(|&[index, _]| bake::element(index))
             .filter(|element| !matches!(element.kind, EMPTY | FEATURE))
             .map(|element| element.bounds([0; 3], Rotation::None).size()[1])
             .max()
@@ -147,22 +139,22 @@ impl Pool {
         let total: i32 = self
             .entries
             .iter()
-            .map(|&(_, weight)| i32::from(weight))
+            .map(|&[_, weight]| i32::from(weight))
             .sum();
         let mut roll = random.below(total);
-        self.entries.iter().find_map(|&(index, weight)| {
+        self.entries.iter().find_map(|&[index, weight]| {
             roll -= i32::from(weight);
             (roll < 0).then_some(index)
         })
     }
 }
 
-struct Element {
-    asset: &'static str,
-    processors: &'static str,
-    projection: &'static str,
-    kind: &'static str,
-    children: &'static [u16],
+pub(crate) struct Element {
+    pub(crate) asset: &'static str,
+    pub(crate) processors: &'static str,
+    pub(crate) projection: &'static str,
+    pub(crate) kind: &'static str,
+    pub(crate) children: &'static [u16],
 }
 
 impl Element {
@@ -182,7 +174,7 @@ impl Element {
             return self
                 .children
                 .iter()
-                .map(|&child| ELEMENTS[usize::from(child)].bounds(pos, turn))
+                .map(|&child| bake::element(child).bounds(pos, turn))
                 .reduce(Bounds::joined)
                 .expect("a list has children");
         }
@@ -195,7 +187,7 @@ impl Element {
     fn append_connectors(&self, output: &mut Vec<Connector>) {
         match self.kind {
             FEATURE => output.push(FEATURE_CONNECTOR),
-            LIST => ELEMENTS[usize::from(self.children[0])].append_connectors(output),
+            LIST => bake::element(self.children[0]).append_connectors(output),
             _ => output.extend(self.template().into_iter().flat_map(TemplateId::connectors)),
         }
     }
@@ -245,7 +237,7 @@ impl Element {
                 Tag::list(
                     self.children
                         .iter()
-                        .map(|&child| Tag::compound(ELEMENTS[usize::from(child)].nbt()))
+                        .map(|&child| Tag::compound(bake::element(child).nbt()))
                         .collect::<Vec<_>>(),
                 ),
             ),
@@ -269,7 +261,7 @@ impl Element {
                 .compound_list("elements")?
                 .map(Self::from_nbt)
                 .collect::<Option<Vec<_>>>()?;
-            ELEMENTS.iter().position(|element| {
+            bake::elements().position(|element| {
                 element.kind == LIST
                     && element.projection == projection
                     && element.children == children
@@ -286,19 +278,18 @@ impl Element {
                 projection,
                 kind,
             );
-            ELEMENTS.binary_search_by_key(&key, Self::key).ok()?
+            bake::find_element(key)?
         };
         u16::try_from(index).ok()
     }
 
-    fn key(&self) -> (&str, &str, &str, &str) {
+    pub(crate) fn key(&self) -> (&str, &str, &str, &str) {
         (self.asset, self.processors, self.projection, self.kind)
     }
 }
 
-include!(concat!(env!("OUT_DIR"), "/jigsaw.rs"));
-
-enum Pattern {
+#[derive(Debug)]
+pub(crate) enum Pattern {
     Any,
     Block(BlockState),
     State(BlockState),
@@ -328,16 +319,18 @@ fn in_tag(state: BlockState, tag: TagKey) -> bool {
 /// structure's first piece, from none there to `most` at `far` blocks
 /// and beyond. A treasure bastion's top walls placed by the probe lose
 /// just the blocks this picks.
-struct Fade {
-    far: i32,
-    most: f32,
+#[derive(Debug)]
+pub(crate) struct Fade {
+    pub(crate) far: i32,
+    pub(crate) most: f32,
 }
 
-struct Rule {
-    input: Pattern,
-    location: Pattern,
-    fade: Option<Fade>,
-    output: BlockState,
+#[derive(Debug)]
+pub(crate) struct Rule {
+    pub(crate) input: Pattern,
+    pub(crate) location: Pattern,
+    pub(crate) fade: Option<Fade>,
+    pub(crate) output: BlockState,
 }
 
 impl Rule {
@@ -358,8 +351,9 @@ impl Rule {
     }
 }
 
-enum Processor {
-    Rules(&'static [Rule]),
+#[derive(Debug)]
+pub(crate) enum Processor {
+    Rules(Vec<Rule>),
     Loss {
         integrity: f32,
         filter: Option<TagKey>,
@@ -507,7 +501,7 @@ pub(super) fn place(
     clip: &Bounds,
     base: i32,
 ) {
-    let element = &ELEMENTS[usize::from(piece.element)];
+    let element = &bake::element(piece.element);
     place_element(element, piece, world, random, clip, base);
 }
 
@@ -521,14 +515,7 @@ fn place_element(
 ) {
     if element.kind == LIST {
         for &child in element.children {
-            place_element(
-                &ELEMENTS[usize::from(child)],
-                piece,
-                world,
-                random,
-                clip,
-                base,
-            );
+            place_element(&bake::element(child), piece, world, random, clip, base);
         }
         return;
     }
@@ -536,8 +523,7 @@ fn place_element(
         static FEATURES: OnceLock<Vec<(&str, Placed)>> = OnceLock::new();
         let features = FEATURES.get_or_init(|| {
             Placed::for_structures(
-                ELEMENTS
-                    .iter()
+                bake::elements()
                     .filter(|element| element.kind == FEATURE)
                     .map(|element| element.asset),
             )
@@ -561,10 +547,8 @@ fn place_element(
         known_shape: true,
         keep_water: piece.keep_water,
     };
-    let processors = PROCESSORS
-        .binary_search_by_key(&element.processors, |&(id, _)| id)
-        .map_or(&[][..], |index| PROCESSORS[index].1);
-    let capped = capped_blocks(&template, &laying, world, processors, base);
+    let processors = bake::processors(element.processors);
+    let capped = capped_blocks(&template, &laying, world, &processors, base);
     template.place_processed(
         world,
         random,
@@ -575,7 +559,7 @@ fn place_element(
                 Some(block) => block.state,
                 None => {
                     let legacy = element.kind == LEGACY;
-                    processed_state(world, pos, base, state, nbt, processors, legacy)?
+                    processed_state(world, pos, base, state, nbt, &processors, legacy)?
                 }
             };
             let [x, y, z] = pos;
@@ -649,7 +633,7 @@ impl JigsawPiece {
         if !bounds.expanded(12).touches(&chunk) {
             return;
         }
-        if ELEMENTS[usize::from(self.element)].projection == RIGID {
+        if bake::element(self.element).projection == RIGID {
             density.add_piece(
                 bounds.min,
                 bounds.max,
@@ -677,7 +661,7 @@ impl JigsawPiece {
             .with("PosZ", self.origin[2])
             .with("rotation", self.rotation.name())
             .with("ground_level_delta", self.ground)
-            .with("pool_element", ELEMENTS[usize::from(self.element)].nbt())
+            .with("pool_element", bake::element(self.element).nbt())
             .with(
                 "junctions",
                 Tag::list(
@@ -763,8 +747,8 @@ struct Part {
 }
 
 impl Part {
-    fn element(&self) -> &'static Element {
-        &ELEMENTS[usize::from(self.layout.element)]
+    fn element(&self) -> Element {
+        bake::element(self.layout.element)
     }
 }
 
@@ -845,7 +829,7 @@ impl Layout {
         space: usize,
     ) -> Option<(Part, Junction)> {
         for &element in choices {
-            let candidate = &ELEMENTS[usize::from(element)];
+            let candidate = &bake::element(element);
             if candidate.kind == EMPTY {
                 break;
             }
@@ -988,7 +972,7 @@ pub(super) fn begin(
     let aliases = select_aliases(settings.aliases, seed, [x, height, z]);
     let rotation = Rotation::ALL[random.below(4) as usize];
     let element = Pool::find(settings.pool)?.first(random)?;
-    let first = &ELEMENTS[usize::from(element)];
+    let first = &bake::element(element);
     let mut parents = Vec::new();
     let offset = if let Some(name) = settings.anchor {
         first

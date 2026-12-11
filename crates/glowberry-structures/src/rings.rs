@@ -172,7 +172,7 @@ fn nearest_ranks_chunk_centres_but_returns_the_corner() {
 #[cfg(test)]
 #[test]
 fn rings_match_vanilla() {
-    use crate::definition::SETS;
+    use crate::bake;
     use glowberry_terrain::Generator;
 
     let Some(directory) = std::env::var_os("GLOWBERRY_STRUCTURE_PROBE") else {
@@ -194,8 +194,7 @@ fn rings_match_vanilla() {
     let mut count = 0;
     let mut mismatches = Vec::new();
     for ((seed, name), expected) in groups {
-        let config = SETS
-            .iter()
+        let config = bake::sets()
             .find(|set| set.id == name)
             .unwrap()
             .rings

@@ -198,7 +198,7 @@ pub fn aliases(json: &Value) -> String {
     let mut code = String::from("&[");
     for binding in json.as_array().into_iter().flatten() {
         let choice = |maps: &str, weight: &Value| {
-            format!("crate::pieces::jigsaw::AliasChoice {{ maps: &[{maps}], weight: {weight} }},")
+            format!("AliasChoice {{ maps: &[{maps}], weight: {weight} }},")
         };
         code.push_str("&[");
         match binding["type"].as_str().unwrap() {

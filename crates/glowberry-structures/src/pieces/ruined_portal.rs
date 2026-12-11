@@ -61,7 +61,7 @@ use glowberry_terrain::{
 use super::Begun;
 use crate::{
     World,
-    definition::{PortalGround, PortalSetup},
+    definition::{PortalGround, PortalSetup, PortalSetups},
     placement::Terrain,
     start::{Bounds, Piece, PieceKind, Placed, PortalLook},
     template::{Laying, known},
@@ -86,11 +86,11 @@ const GIANTS: i32 = 3;
 const PORTALS: i32 = 10;
 
 /// A ruined portal's one piece from its start's draws.
-pub fn begin(
+pub(super) fn begin(
     terrain: &impl Terrain,
     random: &mut CarverRandom,
     corner: [i32; 3],
-    setups: &[PortalSetup],
+    setups: PortalSetups,
 ) -> Begun {
     let setup = choose(random, setups);
     let name = if random.next_f32() < GIANT {
@@ -206,17 +206,17 @@ pub fn begin(
 
 /// One of a structure's ways to stand, by weight. A structure with one way
 /// draws nothing.
-fn choose<'a>(random: &mut CarverRandom, setups: &'a [PortalSetup]) -> &'a PortalSetup {
-    let [.., last] = setups else {
-        panic!("a ruined portal has a way to stand");
-    };
-    if setups.len() == 1 {
+fn choose(random: &mut CarverRandom, setups: PortalSetups) -> PortalSetup {
+    let mut choices = setups.iter();
+    let last = choices
+        .next_back()
+        .expect("a ruined portal has a way to stand");
+    if choices.len() == 0 {
         return last;
     }
     let total: f32 = setups.iter().map(|setup| setup.weight).sum();
     let mut roll = random.next_f32() * total;
-    setups
-        .iter()
+    choices
         .find(|setup| {
             roll -= setup.weight;
             roll < 0.0

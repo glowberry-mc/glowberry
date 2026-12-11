@@ -29,7 +29,7 @@ use glowberry_features::{
 use glowberry_nbt::{Compound, Limits, Tag, read_disk_compound_slice};
 use glowberry_structures::{
     Bounds, LevelRandoms, Start, Terrain, World,
-    definition::{Kind, STRUCTURES},
+    definition::{Kind, structures},
     pieces, spawn,
 };
 use glowberry_terrain::{Estimate, random::Xoroshiro};
@@ -374,7 +374,7 @@ fn entity_summary(nbt: &Compound, kind: Kind) -> String {
         "minecraft:elder_guardian" | "minecraft:vindicator" | "minecraft:evoker" => {
             format!("{:?} {}", nbt.float("Health"), mob_summary(nbt, true))
         }
-        "minecraft:allay" if kind == Kind::Mansion => {
+        "minecraft:allay" if matches!(kind, Kind::Mansion) => {
             format!("{:?} {}", nbt.float("Health"), mob_summary(nbt, true))
         }
         _ => String::new(),
@@ -475,15 +475,15 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     let fields: Vec<&str> = parts.next().unwrap().split(' ').collect();
     let (terrain, biome) = (parts.next().unwrap(), parts.next().unwrap());
     let seed: i64 = fields[1].parse().unwrap();
-    let structure = STRUCTURES
-        .iter()
-        .position(|entry| entry.id == fields[0])
+    let (index, definition) = structures()
+        .enumerate()
+        .find(|(_, entry)| entry.id() == fields[0])
         .unwrap();
-    let step = STRUCTURES[structure].step;
-    let kind = STRUCTURES[structure].kind;
-    let index = STRUCTURES[..structure]
-        .iter()
-        .filter(|entry| entry.step == step)
+    let step = definition.step();
+    let kind = definition.kind();
+    let index = structures()
+        .take(index)
+        .filter(|entry| entry.step() == step)
         .count();
 
     let mut lines = lines.peekable();
@@ -495,10 +495,7 @@ fn replay(name: &str, text: &str) -> Vec<String> {
     world.peaceful = parts.next() == Some("peaceful");
     world.brightness = parts.next().map_or(0, |value| value.parse().unwrap());
     // The probe's flat generator supplies the depth of built underground structures.
-    world.flat_depth = matches!(
-        STRUCTURES[structure].kind,
-        Kind::Stronghold | Kind::Mineshaft { .. }
-    );
+    world.flat_depth = matches!(kind, Kind::Stronghold | Kind::Mineshaft { .. });
     let level_randoms = LevelRandoms::new(seed);
     let mut start: Option<Start> = None;
     let mut wrong = Vec::new();
@@ -514,8 +511,8 @@ fn replay(name: &str, text: &str) -> Vec<String> {
         match fields[0] {
             "nbt" if start.is_none() && fields.len() == 2 => {
                 let tag = unhex(fields[1]);
-                let vanilla = Start::from_nbt(STRUCTURES[structure].id, &tag)
-                    .expect("a start this crate builds");
+                let vanilla =
+                    Start::from_nbt(definition.id(), &tag).expect("a start this crate builds");
                 if matches!(
                     kind,
                     Kind::Jigsaw(_)

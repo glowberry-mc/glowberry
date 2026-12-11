@@ -13,7 +13,7 @@ use glowberry_features::decoration::Heightmap;
 use glowberry_nbt::{Compound, Limits, read_disk_compound_slice};
 use glowberry_structures::{
     Start, Structures, Terrain,
-    definition::{Kind, STRUCTURES},
+    definition::{Kind, structures as definitions},
 };
 use glowberry_terrain::{Estimate, Generator};
 
@@ -177,25 +177,28 @@ fn starts_match_vanilla() {
             let structures = Structures::with_unbuilt(seed).keeping(wanted);
             found(&structures, &Estimated(&generator), corners)
         };
-        for definition in STRUCTURES {
-            if definition.kind == Kind::Unsupported || !wanted(definition.id) {
+        for definition in definitions() {
+            if matches!(definition.kind(), Kind::Unsupported) || !wanted(definition.id()) {
                 continue;
             }
             let (mut missing, mut extra, mut differ) = (Vec::new(), Vec::new(), Vec::new());
             let mut matched = 0;
-            for (key, tag) in vanilla.iter().filter(|(key, _)| key.0 == definition.id) {
+            for (key, tag) in vanilla.iter().filter(|(key, _)| key.0 == definition.id()) {
                 match ours.get(key) {
                     None if tied(tag) => eprintln!("{stem} {key:?}: a tie between biomes"),
                     None => missing.push((key.1, key.2)),
                     Some(start) if start.nbt() != *tag => differ.push((key.1, key.2)),
                     Some(start) => {
                         // What was written must read back the same.
-                        assert_eq!(Start::from_nbt(definition.id, tag).as_ref(), Some(&**start));
+                        assert_eq!(
+                            Start::from_nbt(definition.id(), tag).as_ref(),
+                            Some(&**start)
+                        );
                         matched += 1;
                     }
                 }
             }
-            for (key, start) in ours.iter().filter(|(key, _)| key.0 == definition.id) {
+            for (key, start) in ours.iter().filter(|(key, _)| key.0 == definition.id()) {
                 if vanilla.contains_key(key) {
                     continue;
                 }
@@ -209,7 +212,7 @@ fn starts_match_vanilla() {
             if !(missing.is_empty() && extra.is_empty() && differ.is_empty()) {
                 report.push(format!(
                     "{stem} {}: {matched} match, {} missing {:?}, {} extra {:?}, {} differ {:?}",
-                    definition.id,
+                    definition.id(),
                     missing.len(),
                     &missing[..missing.len().min(8)],
                     extra.len(),
@@ -218,7 +221,7 @@ fn starts_match_vanilla() {
                     &differ[..differ.len().min(8)],
                 ));
                 for &(x, z) in differ.iter().take(shown) {
-                    let key = (definition.id.to_owned(), x, z);
+                    let key = (definition.id().to_owned(), x, z);
                     let (ours, theirs) = (ours[&key].nbt(), &vanilla[&key]);
                     let pieces = |tag: &Compound| tag.list("Children").map_or(0, <[_]>::len);
                     report.push(format!(

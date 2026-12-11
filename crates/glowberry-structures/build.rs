@@ -30,7 +30,10 @@ const STEPS: [&str; 11] = [
 fn main() {
     glowberry_bake::build::Fingerprint::new()
         .watch("src/bake.rs")
+        .watch("src/bake/")
+        .watch("src/definition.rs")
         .emit();
+    println!("cargo:rerun-if-changed=jigsaw_data.rs");
     let data_dir = env::var_os("GLOWBERRY_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"));
@@ -238,7 +241,7 @@ fn kind(id: &str, json: &Value) -> String {
             let keep_water = json["liquid_settings"] != "ignore_waterlogging";
             let aliases = jigsaw_data::aliases(&json["pool_aliases"]);
             format!(
-                "Kind::Jigsaw(crate::pieces::jigsaw::Settings {{ pool: {}, depth: {}, distance: {}, heights: {heights:?}, reserve: {}, project: {project}, anchor: {anchor}, padding: {padding}, keep_water: {keep_water}, aliases: {aliases}, adjustment: {adjustment} }})",
+                "Kind::Jigsaw(Settings {{ pool: {}, depth: {}, distance: {}, heights: {heights:?}, reserve: {}, project: {project}, anchor: {anchor}, padding: {padding}, keep_water: {keep_water}, aliases: {aliases}, adjustment: {adjustment} }})",
                 json["start_pool"],
                 json["size"],
                 json["max_distance_from_center"],
