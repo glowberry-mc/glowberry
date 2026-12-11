@@ -1,6 +1,6 @@
 # Ground navigation probe
 
-This runs the vanilla 26.3 game test server without opening a network listener.
+This runs the vanilla game test server without opening a network listener.
 It prints each path and whether it reached its destination, followed by the
 path types inside, above and beside common hazards and partial blocks. The
 layouts cover a wall, open and closed doors, a one-block step and three- and

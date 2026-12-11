@@ -24,6 +24,7 @@ pub static TRIPWIRE: Behaviour = Behaviour {
         }
     },
     // A wire that goes trips the line, as if something had walked into it.
+    after_replacement: |level, pos, state, moved| {
         if !moved {
             tell_hooks(level, pos, state.with(POWERED, true).unwrap_or(state));
         }
@@ -47,6 +48,7 @@ pub static TRIPWIRE: Behaviour = Behaviour {
 pub static HOOK: Behaviour = Behaviour {
     after_place: |level, pos, state| line_changed(level, pos, state, None, false),
     scheduled_tick: |level, pos, state| line_changed(level, pos, state, None, false),
+    after_replacement: |level, pos, state, moved| {
         if moved {
             return;
         }

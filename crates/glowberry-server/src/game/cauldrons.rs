@@ -63,6 +63,7 @@ impl Game {
                     let Some(effect) = self
                         .rules
                         .behaviour(state)
+                        .interior_effect
                         .and_then(|effect| effect(state))
                     else {
                         continue;

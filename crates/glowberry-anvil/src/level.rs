@@ -1,6 +1,6 @@
 //! `level.dat`: a gzipped compound whose `Data` holds the world's settings.
 //!
-//! 26.3 keeps little here: spawn, game time, version and brand history. Game
+//! Vanilla keeps little here: spawn, game time, version and brand history. Game
 //! rules, clocks and world generation settings moved to `data/minecraft/`.
 //! Unknown keys are kept, so a save only changes what Glowberry sets.
 
@@ -25,7 +25,7 @@ pub struct LevelData {
     pub data: Compound,
 }
 
-/// World difficulty, stored as a lowercase name in 26.3's `difficulty_settings`.
+/// World difficulty, stored as a lowercase name in vanilla's `difficulty_settings`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Difficulty {
@@ -187,7 +187,7 @@ impl LevelData {
         self.data.long("Time").unwrap_or(0)
     }
 
-    /// World difficulty from 26.3's `difficulty_settings`, defaulting to easy.
+    /// World difficulty from vanilla's `difficulty_settings`, defaulting to easy.
     pub fn difficulty(&self) -> Difficulty {
         self.data
             .compound("difficulty_settings")

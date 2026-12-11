@@ -1,3 +1,6 @@
+//! Bakes the displays for learnable recipes in the 26.4 wire format so the
+//! server can copy them into packets. Each display's index in recipe order
+//! is the id that clients send in `place_recipe` and `recipe_book_seen_recipe`.
 //!
 //! Shared with the build script, which still writes `BOOK_RECIPES` and the
 //! unlock tables from the same recipes, so it uses only `std` and
@@ -204,6 +207,7 @@ pub struct Recipe {
     /// One per grid cell for shaped recipes (`None` for a gap), else the
     /// placement ingredients in order.
     pub pattern: Vec<Option<Value>>,
+    /// Each display's encoded bytes.
     pub displays: Vec<Vec<u8>>,
 }
 
@@ -498,10 +502,13 @@ pub fn learnable_recipes(ids: &Ids<'_>, names: &[String]) -> Vec<Recipe> {
 pub struct DisplaySpans {
     /// Index of its recipe.
     pub recipe: u16,
+    /// Byte range of the full recipe book entry.
     pub entry: (u32, u32),
+    /// Byte range of the display sent by `place_ghost_recipe`.
     pub display: (u32, u32),
 }
 
+/// Writes recipe book entries with display ids starting at 0 in recipe order.
 pub fn encode(ids: &Ids<'_>, recipes: &[Recipe]) -> (Vec<u8>, Vec<DisplaySpans>) {
     let mut blob = Vec::new();
     let mut spans = Vec::new();

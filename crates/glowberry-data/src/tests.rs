@@ -69,6 +69,7 @@ fn light_and_heightmap_predicates_match_vanilla() {
     assert!(glass.passes_skylight_below());
     let stone = block::STONE.data();
     assert_eq!(stone.light_block, 15);
+    assert!(stone.has_occlusion() && !stone.passes_skylight_below());
 
     let air = block::CAVE_AIR.data();
     assert!(air.is_air() && !air.is_world_surface());

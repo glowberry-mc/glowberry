@@ -135,6 +135,7 @@ impl Game {
                 );
             }
             for (pos, stack) in scratch.drops.drain(..) {
+                self.spawn_block_drop(pos, stack);
             }
         }
         if blast.fire {
@@ -356,10 +357,12 @@ impl Game {
                         storage.store_rolled_loot(rolled);
                     }
                     for stack in storage.into_items() {
+                        self.spawn_block_drop(pos, stack);
                     }
                 }
                 Some(BlockEntityData::Furnace(furnace)) => {
                     for stack in furnace.items {
+                        self.spawn_block_drop(pos, stack);
                     }
                 }
                 _ => {}
@@ -381,6 +384,7 @@ impl Game {
             }
             let below = self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
             let data = below.data();
+            if data.has_occlusion() && crate::block::is_full_block(data.occlusion.boxes()) {
                 let state = if tags::block::SOUL_FIRE_BASE_BLOCKS.contains(below.block().0) {
                     soul_fire
                 } else {

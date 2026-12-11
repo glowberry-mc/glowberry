@@ -1,8 +1,8 @@
 # Redstone probe
 
-This tests redstone against vanilla 26.3 as a black box. Glowberry's redstone,
-piston, neighbour update and tick scheduling code was written without reading
-the decompiled server: only against what this probe records.
+This records redstone behaviour from vanilla as a black box. Glowberry
+compares redstone, piston, neighbour updates and tick scheduling against
+these traces.
 
 The Java driver starts vanilla's game-test overworld with 25 forced chunks,
 turns random ticks off, builds each circuit in `layouts.txt` and steps the

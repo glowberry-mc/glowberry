@@ -1,6 +1,6 @@
 # Fluid probe
 
-This tests water and lava against vanilla 26.3 as a black box. The Java
+This tests water and lava against vanilla as a black box. The Java
 driver starts vanilla's game-test overworld with a forced chunk, disables
 random ticks, places the blocks in `layouts.txt` and advances the world one
 game tick at a time. It samples block state IDs after each tick, including

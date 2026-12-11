@@ -14,6 +14,7 @@ use super::{Actor, Behaviour, BlockWorld, MOUNTED_BASE, Rules, flags, redstone, 
 /// Levers flip on each click.
 pub static LEVER: Behaviour = Behaviour {
     interact: pull_lever,
+    after_replacement: redstone::switch_removed,
     power: |_, _, state, _| redstone::switch_power(state),
     strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
     ..MOUNTED_BASE
@@ -23,6 +24,7 @@ pub static LEVER: Behaviour = Behaviour {
 pub static BUTTON: Behaviour = Behaviour {
     interact: press_button,
     scheduled_tick: release_button,
+    after_replacement: redstone::switch_removed,
     power: |_, _, state, _| redstone::switch_power(state),
     strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
     ..MOUNTED_BASE

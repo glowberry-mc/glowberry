@@ -1,6 +1,6 @@
 # Mob movement probe
 
-The probe ticks vanilla's 26.3 mobs on a flat, offline game-test world at
+The probe ticks vanilla mobs on a flat, offline game-test world at
 Normal difficulty. It records an adult and baby zombie chasing a stationary
 player from 20 blocks away, a bow skeleton walking into range, a cow following
 wheat from eight blocks away, and a cow wandering. The adult chase also runs on

@@ -270,6 +270,7 @@ fn can_receive(state: BlockState, liquid: Liquid) -> bool {
     if state.data().is_air() {
         return true;
     }
+    !state.data().stops_movement()
         && !matches!(
             state.block().name(),
             "minecraft:ladder"

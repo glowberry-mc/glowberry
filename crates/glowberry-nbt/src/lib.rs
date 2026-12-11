@@ -1,4 +1,4 @@
-//! Named Binary Tag (NBT) reader and writer for Minecraft Java Edition 26.3.
+//! Named Binary Tag (NBT) reader and writer for Minecraft Java Edition.
 //!
 //! Supports both root encodings:
 //! - **Disk** (`read_disk`, `read_disk_optional`, `read_disk_compound`,

@@ -3,8 +3,8 @@
 Black-box probes of vanilla's carvers and features for `glowberry-features`.
 It is our own Java: it calls Mojang's classes from the server jar and prints
 what they return, with a recording random source where draws matter. Glowberry's tests use these dumps to check carver, feature and seeding behaviour.
-The implementation also uses the data generator's JSON. The licence audit
-identified parts of the carver and feature code that need further review.
+The implementation also uses the data generator's JSON. The carver, ore,
+geode and sculk code flagged by the licence audit has been rewritten.
 
 ```sh
 tools/feature-probe/run.sh <command> [arguments...] > out.txt
@@ -86,7 +86,7 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
 
 ## What the probes showed
 
-- **Stages.** 26.3 runs noise, surface and carvers together as `terrain`,
+- **Stages.** Vanilla runs noise, surface and carvers together as `terrain`,
   which needs only its neighbours' biomes and writes only itself. `features`
   needs the eight neighbours at `terrain` and writes into them. `light` needs
   its neighbours at `initialize_light`, so a full chunk's neighbours are all
@@ -229,7 +229,8 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   the single precision angle by its sine and cosine in double precision, a
   ball sits its fraction of the way along in single precision, and it
   swells by the quantised sine plus one, added in single precision.
-- **Fossils.** One draw turns the fossil, one picks it. Its box is
+- **Fossils.** The reference data is the `place` traces, feature JSON and
+  template files. One draw turns the fossil, one picks it. Its box is
   centred on the origin and sits 15 to 24 blocks under the lowest
   `OCEAN_FLOOR_WG` height of its footprint, no lower than ten above the
   world's floor. It is given up when more of the box's eight corners are air,
@@ -252,7 +253,7 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   - Tidying removes blocks with air beneath, with the block above, and then
     blocks with ice on at most one side. It treats a snow layer like the
     iceberg for the first rule only.
-- **Ice spikes.** `minecraft:spike` is data-driven in 26.3: a block, what it
+- **Ice spikes.** `minecraft:spike` is data-driven: a block, what it
   may stand on and what it may replace. Written from `place` traces; the first
   version replayed all 1,373 `places/spike.txt` experiments.
   - It comes down through air to the ground first, no lower than two above

@@ -233,7 +233,7 @@ impl Clientbound for TakeItemEntity {
     }
 }
 
-/// Animation actions for [`Animate`] in 26.3.
+/// Animation actions for [`Animate`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum EntityAnimation {

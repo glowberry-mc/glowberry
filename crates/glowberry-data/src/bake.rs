@@ -36,7 +36,9 @@ pub struct BookDisplay {
     /// Index in `BOOK_RECIPES`.
     pub recipe: u16,
     _padding: u16,
+    /// The full recipe book entry.
     pub(crate) entry: Span<u8>,
+    /// The display bytes sent by `place_ghost_recipe`.
     pub(crate) display: Span<u8>,
 }
 

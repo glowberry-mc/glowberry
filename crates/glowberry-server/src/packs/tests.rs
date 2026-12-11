@@ -96,7 +96,7 @@ fn a_stock_world_has_no_packs_and_keeps_its_level_dat() {
     assert_eq!(packs.0.capacity(), 0);
 }
 
-/// Paths as 26.3 lays a data pack out, against the generator's own list of
+/// Vanilla's data pack paths, against the generator's own list of
 /// what a pack may hold.
 #[test]
 fn files_are_sorted_into_vanilla_kinds() {

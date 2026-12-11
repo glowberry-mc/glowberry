@@ -36,6 +36,7 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
 
 /**
  * Answers one question about vanilla's worldgen per input line, treating Mojang's classes as a
+ * black box. Used to check Glowberry's terrain generator. Numbers print as decimal
  * and as raw float (or double) bits in hex.
  *
  * <pre>

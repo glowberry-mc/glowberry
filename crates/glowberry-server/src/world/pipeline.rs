@@ -1,6 +1,6 @@
 //! Generating chunks in stages, on the chunk IO thread.
 //!
-//! Vanilla 26.3 generates a chunk's terrain (noise, surface and carvers) on
+//! Vanilla generates a chunk's terrain (noise, surface and carvers) on
 //! its own, but its features write into the eight neighbours, so a chunk can
 //! only be decorated once its neighbours have terrain, and is only finished
 //! once its neighbours are decorated too: after that nothing writes into it

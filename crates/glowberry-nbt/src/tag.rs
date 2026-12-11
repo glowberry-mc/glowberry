@@ -70,7 +70,7 @@ pub enum Tag {
     Double(f64),
     ByteArray(Box<[i8]>),
     String(Box<str>),
-    /// Heterogeneous lists are supported on read and write using vanilla 26.3's
+    /// Heterogeneous lists are supported on read and write using vanilla's
     /// single-entry `""` compound wrapper convention.
     List(Box<[Tag]>),
     Compound(Box<Compound>),

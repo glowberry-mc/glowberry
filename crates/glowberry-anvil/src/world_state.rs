@@ -1,5 +1,5 @@
 //! `data/minecraft/world_clocks.dat` and `data/minecraft/weather.dat`:
-//! vanilla 26.3's persisted day/night clock and weather state.
+//! vanilla's persisted day/night clock and weather state.
 
 use std::{
     fs::{self, File},

@@ -358,6 +358,7 @@ pub fn eyes_in_wall(terrain: &dyn Terrain, eye: [f64; 3], width: f32) -> bool {
         for z in lo[2]..=hi[2] {
             for x in lo[0]..=hi[0] {
                 let state = terrain.block(BlockPos::new(x, y, z));
+                if !state.can_suffocate() {
                     continue;
                 }
                 let origin = [x, y, z].map(f64::from);

@@ -689,7 +689,7 @@ mod tests {
 
     #[test]
     fn global_width_matches_vanilla() {
-        // 35,723 states in 26.3 need 16 bits.
+        // The global palette needs 16 bits for the current block state registry.
         assert_eq!(GLOBAL_BITS, 16);
     }
 

@@ -1,4 +1,4 @@
-//! Compact per-chunk block entity storage and vanilla 26.3 NBT conversion.
+//! Compact per-chunk block entity storage and vanilla 26.4 NBT conversion.
 //!
 //! Each chunk holds a `Vec<BlockEntity>` sorted by packed chunk-local position
 //! (`LocalPos`), costing zero heap in chunks without block entities. A chest,

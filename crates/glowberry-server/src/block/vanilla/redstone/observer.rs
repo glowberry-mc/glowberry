@@ -41,6 +41,7 @@ pub static OBSERVER: Behaviour = Behaviour {
             notify_behind(level, pos, off);
         }
     },
+    after_replacement: |level, pos, state, _| {
         if state.get(POWERED) == Some(true) && level.has_tick(pos, state.block()) {
             notify_behind(level, pos, state);
         }

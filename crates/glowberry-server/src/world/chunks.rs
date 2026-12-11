@@ -33,6 +33,7 @@ use super::{
 
 /// Chunks are boxed: a chunk is 1,680 B inline, and a hash table keeps up
 /// to half its slots empty and holds two tables while it grows.
+type LoadedChunkTable = HashMap<ChunkPos, Box<Chunk>, BuildHasherDefault<ChunkHasher>>;
 
 /// How many chunk copies a save leaves waiting for the IO thread at its own
 /// pace, about 350 KB. Each tick tops them up to this, so it also caps what
@@ -41,6 +42,7 @@ use super::{
 pub(super) const SAVE_BACKLOG: usize = 8;
 
 pub(super) struct Chunks {
+    map: LoadedChunkTable,
     /// On disk but unreadable. Shown as empty and never saved, so the stored
     /// copy survives for repair.
     failed: HashSet<ChunkPos>,
@@ -78,6 +80,7 @@ impl Progress {
 impl Chunks {
     pub fn new(saves: Saves) -> Self {
         Self {
+            map: LoadedChunkTable::default(),
             failed: HashSet::new(),
             saves,
             waiting: Vec::new(),

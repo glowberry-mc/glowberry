@@ -37,6 +37,7 @@ fn build_table() -> OcclusionTable {
     let mut max_shape = 0usize;
     for id in 0..BLOCK_STATE_COUNT {
         let data = BlockState(id as u16).data();
+        if data.has_occlusion() && data.uses_light_face_shape() {
             max_shape = max_shape.max(usize::from(data.occlusion.0) + 1);
         }
     }
@@ -47,6 +48,7 @@ fn build_table() -> OcclusionTable {
 
     for id in 0..BLOCK_STATE_COUNT {
         let data = BlockState(id as u16).data();
+        if !data.has_occlusion() || !data.uses_light_face_shape() {
             continue;
         }
         let shape_idx = usize::from(data.occlusion.0);

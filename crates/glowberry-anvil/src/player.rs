@@ -21,7 +21,7 @@ pub struct PlayerData {
     pub data: Compound,
 }
 
-/// Vanilla 26.3's `respawn` compound on a player file.
+/// Vanilla's `respawn` compound on a player file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RespawnPoint {
     pub pos: [i32; 3],
@@ -114,7 +114,7 @@ const BOOK_FLAGS: [[&str; 2]; 4] = [
     ["isSmokerGuiOpen", "isSmokerFilteringCraftable"],
 ];
 
-/// The folder vanilla 26.3 keeps player files in.
+/// The folder vanilla keeps player files in.
 pub fn folder(world: &Path) -> PathBuf {
     world.join("players/data")
 }
@@ -244,7 +244,7 @@ impl PlayerData {
         })
     }
 
-    /// Writes vanilla 26.3's `respawn` compound onto the player file.
+    /// Writes vanilla's `respawn` compound onto the player file.
     pub fn set_respawn(&mut self, respawn: Option<&RespawnPoint>) {
         match respawn {
             Some(point) => {

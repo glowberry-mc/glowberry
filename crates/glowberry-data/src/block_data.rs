@@ -62,6 +62,7 @@ impl BlockState {
     }
 
     /// Whether this state can suffocate an entity inside its collision shape.
+    pub fn can_suffocate(self) -> bool {
         let id = usize::from(self.0);
         SUFFOCATING[id / 64] & (1 << (id % 64)) != 0
     }
@@ -155,6 +156,7 @@ impl ItemId {
         FIREPROOF_ITEMS.binary_search(&self.0).is_ok()
     }
 
+    /// The block this item places. Other blocks may map back to the same item.
     pub fn placed_block(self) -> Option<BlockId> {
         let block = self.data().block;
         (block != u16::MAX).then_some(BlockId(block))
@@ -252,12 +254,15 @@ macro_rules! state_flags {
 
 state_flags! {
     AIR = 0 => is_air;
+    OCCLUDES = 1 => has_occlusion;
+    BLOCKS_MOTION = 2 => stops_movement;
     LEAVES = 3 => is_leaves;
     REPLACEABLE = 4 => is_replaceable;
     RANDOM_TICKS = 5 => takes_random_ticks;
     CORRECT_TOOL = 6 => needs_harvest_tool;
     SKYLIGHT_DOWN = 7 => passes_skylight_below;
     DYNAMIC_SHAPE = 8 => collision_depends_on_context;
+    LIGHT_OCCLUSION_SHAPE = 9 => uses_light_face_shape;
     OCEAN_FLOOR = 10 => is_ocean_floor;
     MOTION_BLOCKING = 11 => is_motion_blocking;
     MOTION_BLOCKING_NO_LEAVES = 12 => is_motion_blocking_no_leaves;

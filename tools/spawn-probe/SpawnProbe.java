@@ -21,8 +21,8 @@ import net.minecraft.world.level.levelgen.densityfunction.DensityVolume;
 import net.minecraft.world.level.levelgen.densityfunction.SamplerContext;
 
 /**
- * spawn in Glowberry's server: what it returns for a seed, which points it
- * samples, and how it scores a point under a climate we choose. Only inputs
+ * Records vanilla's world spawn search for Glowberry. It reports the result
+ * for a seed, the points sampled and the scores under a synthetic climate.
  */
 public final class SpawnProbe {
    /** A synthetic climate: the value of each density function at a point. */

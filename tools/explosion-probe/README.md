@@ -1,6 +1,6 @@
 # Explosion probe
 
-This runs Minecraft 26.3's server explosion and packet codecs as a black
+This runs Minecraft's server explosion and packet codecs as a black
 box. It prints the count and coordinate hash of blocks removed by four
 seeded blasts, pig damage and knockback with and without cover, the fate
 of dry and waterlogged slabs, and the bytes for an explosion packet and

@@ -140,8 +140,9 @@ checking them against vanilla.
   floor's outline. Cobblestone carries the ground floor down to solid
   terrain.
 
-## Clean room
+## Reference data
 
+The structure generator uses these sources.
 
 - the data generator's JSON (`worldgen/structure`, `worldgen/structure_set`,
   biome tags) and the template NBT files, which are data;
@@ -157,9 +158,6 @@ checking them against vanilla.
 - real vanilla worlds, through `cargo xtask worlddiff --structures`, which
   compares the saved starts, references and everything inside each shared
   structure's boxes.
-
-Each rule in the code says which of those showed it. Names are our own, apart
-from registry ids and NBT keys.
 
 ## Checking against vanilla
 

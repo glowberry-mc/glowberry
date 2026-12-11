@@ -166,7 +166,7 @@ pub const fn packed_len(entries: usize, bits: u8) -> usize {
     entries.div_ceil(64 / bits as usize)
 }
 
-/// A block state palette entry. 26.3 writes a default state as its bare
+/// A block state palette entry. Vanilla writes a default state as its bare
 /// block id and any other state as `{id, properties}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockStateEntry {

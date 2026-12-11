@@ -451,6 +451,7 @@ fn is_pane(state: BlockState) -> bool {
 /// Whether a block is a whole opaque cube, which a chest won't face.
 fn walls_in(state: BlockState) -> bool {
     let data = state.data();
+    data.has_occlusion()
         && matches!(data.occlusion.boxes(), [cube] if cube.min == [0.0; 3] && cube.max == [1.0; 3])
 }
 

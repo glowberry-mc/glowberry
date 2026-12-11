@@ -1,6 +1,6 @@
 # Enchantment probe
 
-The probe starts Mojang's 26.3 game test server in an isolated working
+The probe starts Mojang's game test server in an isolated working
 directory. It opens the real enchanting and anvil menus and runs the
 vanilla enchantment and armour calculations. It does not start a listener.
 

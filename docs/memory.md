@@ -1,6 +1,6 @@
 # Memory layout
 
-Glowberry's first goal is low RAM. This document says where a vanilla 26.3 server spends memory, what Glowberry stores instead, which ideas are worth their complexity, and how to measure the result.
+Glowberry's first goal is low RAM. This document estimates where a vanilla server spends memory, describes what Glowberry stores and explains how to measure the result.
 
 Every byte figure for vanilla is an estimate derived from reading the decompiled 26.3 source and assuming a 64-bit JVM with compressed pointers (12 byte object headers, 16 byte array headers). Nothing here has been measured yet. Section 4 is the plan for replacing the estimates with numbers.
 
@@ -42,12 +42,13 @@ Total: about **55 KB per full chunk** before block entities.
 
 Players hold a loading ticket at entity-ticking level on every chunk within VD. Ticket levels fall off by one per chunk, so chunks stay fully loaded out to VD + 2: 25 x 25 = **625 full chunks per isolated player** at VD 10, against the 441 the client can see. Beyond that, lighter chunk holders exist for roughly ten more rings (the generation pyramid's dependency radius); they only hold data while terrain is generating.
 
-Other ticket types: forced chunks, portal (300 ticks), ender pearl (40 ticks), dragon fight, player spawn search, and a one-tick "unknown" ticket for any chunk game logic touches. Spawn chunks no longer exist in 26.3; an empty server keeps only forced chunks.
+Other ticket types: forced chunks, portal (300 ticks), ender pearl (40 ticks), dragon fight, player spawn search, and a one-tick "unknown" ticket for any chunk game logic touches. An empty server keeps only forced chunks.
 
 With some overlap between 5 players, assume **2,200 full chunks, about 120 MB live**.
 
 ### Per entity and per player
 
+Vanilla allocates separate objects for position vectors, bounding boxes and synchronised data, which duplicates some state for the client. Mobs also keep attributes, goals, navigation and brains. An item entity is estimated at 1 KB, a simple mob at 6 to 10 KB and a villager at 20 KB or more. A mix of 2,500 loaded entities is about 15 MB.
 
 A player adds inventory, advancement progress (a map over roughly 1,500 advancements), statistics, recipe book sets, a zlib deflater and inflater per connection, and an unbounded outgoing queue. Chunk tracking is cheap (a centre and a radius), but entity tracking keeps a hash set of watchers per entity. Chunk packets are serialised afresh for every player they are sent to; vanilla does not cache them.
 

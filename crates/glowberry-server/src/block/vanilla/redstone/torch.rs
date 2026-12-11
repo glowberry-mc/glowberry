@@ -25,6 +25,7 @@ pub static REDSTONE_TORCH: Behaviour = Behaviour {
     neighbour_changed,
     scheduled_tick: tick,
     on_write: |level, pos, state, _| notify_around(level, pos, state),
+    after_replacement: |level, pos, state, moved| {
         if !moved {
             notify_around(level, pos, state);
         }

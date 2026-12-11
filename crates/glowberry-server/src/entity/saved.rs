@@ -1,4 +1,4 @@
-//! Vanilla 26.3's entity NBT. Unknown entity types, including their passenger
+//! Vanilla 26.4 entity NBT. Unknown entity types, including their passenger
 //! trees, stay encoded between the IO thread's read and write.
 
 use std::sync::Arc;

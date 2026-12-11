@@ -24,6 +24,7 @@ pub static CAULDRON: Behaviour = Behaviour {
     interact_item,
     precipitation: Some(precipitation),
     scheduled_tick: receive_drip,
+    interior_effect: Some(interior_effect),
     ..Behaviour::DEFAULT
 };
 
@@ -61,6 +62,7 @@ impl Contents {
     }
 }
 
+fn interior_effect(state: BlockState) -> Option<InsideEffect> {
     let (height, action) = match Contents::of(state)? {
         Contents::Empty => return None,
         Contents::Lava => (15.0 / 16.0, InsideAction::Lava),

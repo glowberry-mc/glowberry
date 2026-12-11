@@ -37,7 +37,7 @@ import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSeriali
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 /**
- * Asks vanilla where structures start and what they are made of, through
+ * Records where vanilla structures start and what they are made of. See the README.
  */
 public final class StructureProbe {
    static RegistryAccess access;

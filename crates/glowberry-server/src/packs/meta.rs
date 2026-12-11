@@ -1,4 +1,4 @@
-//! `pack.mcmeta`, read the way 26.3 reads a data pack's.
+//! Reads vanilla data pack metadata from `pack.mcmeta`.
 
 use glowberry_data::{DATA_PACK_VERSION, packs::experiment_packs};
 use regex_syntax::ast::{ErrorKind, parse::Parser};
@@ -400,7 +400,7 @@ impl Fields {
         min.into_iter().chain(legacy).min()
     }
 
-    /// The range of formats declared, by 26.3's rules. `main_field` says
+    /// The declared format range under vanilla's rules. `main_field` says
     /// whether this is a pack, which has a `pack_format`, and `needs_legacy`
     /// whether the old field is required whatever the range.
     fn range(

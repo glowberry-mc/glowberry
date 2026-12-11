@@ -35,7 +35,8 @@ import net.minecraft.world.level.levelgen.carver.WorldCarver;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 
 /**
- * Asks vanilla's decoration questions through inputs and outputs only, for the
+ * Records vanilla carver and feature behaviour for Glowberry's tests.
+ * See the README for what each command showed.
  */
 public final class FeatureProbe {
    static HolderLookup.Provider registries;

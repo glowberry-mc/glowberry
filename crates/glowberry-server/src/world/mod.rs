@@ -1,6 +1,6 @@
 //! World state, owned by the game thread.
 //!
-//! Chunks live in vanilla's 26.3 layout under the world folder:
+//! Chunks live in vanilla's layout under the world folder:
 //! `level.dat`, then `dimensions/minecraft/overworld/region/r.<x>.<z>.mca`.
 //! Loading and saving happen on the chunk IO thread (`io.rs`); the game
 //! thread asks for chunks, installs them once they arrive and hands over

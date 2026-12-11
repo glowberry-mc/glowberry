@@ -169,6 +169,7 @@ pub fn is_solid(state: BlockState) -> bool {
     use glowberry_data::block::{BAMBOO_SAPLING, COBWEB};
     static SIGNS: OnceLock<[Blocks; 2]> = OnceLock::new();
     let block = state.block();
+    state.data().stops_movement()
         || block == COBWEB.block()
         || block == BAMBOO_SAPLING.block()
         || SIGNS
@@ -184,6 +185,7 @@ pub fn is_solid(state: BlockState) -> bool {
 
 pub(crate) fn is_full_occluder(state: BlockState) -> bool {
     let data = state.data();
+    data.has_occlusion()
         && matches!(data.occlusion.boxes(), [bounds] if bounds.min == [0.0; 3] && bounds.max == [1.0; 3])
 }
 

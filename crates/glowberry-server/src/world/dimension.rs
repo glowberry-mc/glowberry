@@ -48,7 +48,7 @@ impl Dimension {
         self != Self::End || EXPERIMENTAL_END.load(Ordering::Relaxed)
     }
 
-    /// Where vanilla 26.3 keeps the dimension's regions under the world folder.
+    /// Where vanilla keeps the dimension's regions under the world folder.
     pub fn folder(self, world: &Path) -> PathBuf {
         let (_, name) = self.id().split_once(':').unwrap();
         world.join("dimensions/minecraft").join(name)

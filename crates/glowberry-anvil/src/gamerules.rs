@@ -1,4 +1,4 @@
-//! `data/minecraft/game_rules.dat`: vanilla 26.3's persisted game rules.
+//! `data/minecraft/game_rules.dat`: vanilla's persisted game rules.
 //!
 //! Each rule is stored under its namespaced id (`minecraft:advance_time`, etc.)
 //! as a byte (boolean) or int tag inside `data`. Unknown keys are kept on save.
@@ -82,7 +82,7 @@ macro_rules! int_rule {
     };
 }
 
-/// Every game rule in vanilla 26.3, with its default value and bounds.
+/// Every game rule in vanilla 26.4, with its default value and bounds.
 pub const VANILLA_RULES: &[RuleDef] = &[
     bool_rule!("advance_time", true),
     bool_rule!("advance_weather", true),

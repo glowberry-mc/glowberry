@@ -1,5 +1,5 @@
 //! A villager's own state: its data, trades, gossip and the places it
-//! remembers, read from and written to vanilla 26.3's entity NBT.
+//! remembers, read from and written to vanilla's entity NBT.
 //!
 //! Every field vanilla saves for a villager is modelled here or kept as it
 //! came, so a villager that has only been loaded and saved again matches

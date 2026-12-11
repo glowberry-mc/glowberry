@@ -435,10 +435,12 @@ impl Game {
                     storage.store_rolled_loot(items);
                 }
                 for stack in storage.take_all() {
+                    self.spawn_block_drop(pos, stack);
                 }
             }
             BlockEntityData::Furnace(mut furnace) => {
                 for stack in std::mem::take(&mut furnace.items) {
+                    self.spawn_block_drop(pos, stack);
                 }
                 for points in furnace.take_experience(&mut self.rng) {
                     self.spawn_experience(block_centre(pos), points);
@@ -500,6 +502,7 @@ impl Game {
                 && storage.items.iter().any(|item| !item.is_empty())
                 && let Some(item) = glowberry_data::ItemId::from_name(state.block().name())
             {
+                self.spawn_block_drop(pos, storage.pack_shulker(ItemStack::new(item, 1, None)));
             }
             return true;
         }
@@ -527,6 +530,7 @@ impl Game {
                     Some(storage) => storage.pack_shulker(stack),
                     None => stack,
                 };
+                self.spawn_block_drop(pos, stack);
             }
             if self
                 .world
@@ -653,6 +657,7 @@ impl Game {
                         &mut self.rng,
                     );
                     for stack in drops {
+                        self.spawn_block_drop(pos, stack);
                     }
                 }
                 block::Effect::FallingBlock {
@@ -1250,6 +1255,7 @@ impl Game {
     }
 
     /// Spawns a block's drop at a random spot inside the block.
+    pub(super) fn spawn_block_drop(&mut self, pos: BlockPos, stack: ItemStack) {
         if stack.is_empty() {
             return;
         }

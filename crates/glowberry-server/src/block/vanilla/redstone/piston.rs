@@ -61,6 +61,7 @@ pub static PISTON_HEAD: Behaviour = Behaviour {
             level.notify(relative(pos, facing(state).opposite()), level.source());
         }
     },
+    after_replacement: |level, pos, state, _| {
         let base = relative(pos, facing(state).opposite());
         if is_base_of(state, level.block(base)) {
             level.break_unsupported(base);

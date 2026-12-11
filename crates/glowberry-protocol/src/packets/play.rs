@@ -425,7 +425,7 @@ impl Clientbound for GameEvent {
     }
 }
 
-/// Vanilla 26.3's `set_time`: game time plus per-clock network state.
+/// Vanilla's `set_time`: game time plus per-clock network state.
 pub struct SetTime<'a> {
     pub game_time: i64,
     /// `(world_clock_id, total_ticks, partial_tick, rate)`.
@@ -446,7 +446,7 @@ impl Clientbound for SetTime<'_> {
     }
 }
 
-/// Vanilla 26.3's `set_default_spawn_position`: `GlobalPos` + yaw and pitch.
+/// Vanilla's `set_default_spawn_position`: `GlobalPos` + yaw and pitch.
 pub struct SetDefaultSpawnPosition<'a> {
     pub dimension: &'a str,
     pub pos: BlockPos,
@@ -934,7 +934,7 @@ impl Clientbound for StopSound<'_> {
     }
 }
 
-/// Vanilla 26.3's `level_particles` packet for simple (unparameterised) particles.
+/// Vanilla's `level_particles` packet for simple (unparameterised) particles.
 pub struct LevelParticles {
     pub particle_id: i32,
     pub override_limiter: bool,
@@ -1096,7 +1096,7 @@ pub const PLAYER_SCORE: u8 = 18;
 pub const PLAYER_SHOULDER_PARROT_LEFT: u8 = 19;
 pub const PLAYER_SHOULDER_PARROT_RIGHT: u8 = 20;
 
-/// A value for one entity data slot. Each variant carries vanilla 26.3's serialiser id.
+/// A value for one entity data slot. Each variant carries vanilla's serialiser id.
 #[derive(Clone, Copy, Debug)]
 pub enum EntityData<'a> {
     Byte(u8),

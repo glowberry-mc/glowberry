@@ -1,5 +1,5 @@
-//! Vanilla 26.3 structures: where they start, the pieces they are made of
-//! `tools/structure-probe`; the README records the method.
+//! Vanilla 26.4 structure starts, pieces and block placement. Checked against
+//! `tools/structure-probe` and vanilla worlds.
 
 pub mod definition;
 pub mod pieces;

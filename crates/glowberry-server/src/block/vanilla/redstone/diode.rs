@@ -83,6 +83,7 @@ pub static REPEATER: Behaviour = Behaviour {
         }
     },
     on_write: |level, pos, state, _| notify_front(level, pos, state),
+    after_replacement: |level, pos, state, moved| {
         if !moved {
             notify_front(level, pos, state);
         }
@@ -119,6 +120,7 @@ pub static COMPARATOR: Behaviour = Behaviour {
         }
         notify_front(level, pos, state);
     },
+    after_replacement: |level, pos, state, moved| {
         if !moved {
             notify_front(level, pos, state);
         }

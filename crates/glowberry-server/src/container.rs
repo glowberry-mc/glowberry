@@ -714,6 +714,7 @@ pub fn resolve_chest_pair(
 /// slabs, stairs, leaves and other chests do not.
 pub fn is_chest_blocked_by(above: BlockState) -> bool {
     let data = above.data();
+    data.has_occlusion()
         && !data.is_leaves()
         && data.collision.boxes()
             == [Aabb {

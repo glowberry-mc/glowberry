@@ -57,9 +57,11 @@ pub struct Behaviour {
     /// Rain or snow has reached the top block of a sampled column.
     pub precipitation: Option<Precipitate>,
     /// An effect entities get from touching a block's interior.
+    pub interior_effect: Option<fn(BlockState) -> Option<InsideEffect>>,
     /// Another block took this one's place, given the state that went and
     /// whether a piston moved it. Only writes that notify neighbours, or a
     /// piston's, get here.
+    pub after_replacement: fn(&mut BlockWorld<'_>, BlockPos, BlockState, bool),
     /// Lets blocks that connect diagonally reshape, as redstone wire does up
     /// and down steps. Takes the write's flags and remaining ripple budget.
     pub reshape_diagonals: fn(&mut BlockWorld<'_>, BlockPos, BlockState, u32, u32),
@@ -152,6 +154,7 @@ impl Behaviour {
         neighbour_changed: |_, _, _| {},
         schedule_neighbour_ticks: |_, _| {},
         scheduled_tick: |_, _, _| {},
+        after_replacement: |_, _, _, _| {},
         reshape_diagonals: |_, _, _, _, _| {},
         power: |_, _, _, _| 0,
         strong_power: |_, _, _, _| 0,
@@ -159,6 +162,7 @@ impl Behaviour {
         block_event: |_, _, _, _, _| false,
         random_tick: |_, _, _, _| {},
         precipitation: None,
+        interior_effect: None,
     };
 }
 

@@ -501,6 +501,7 @@ impl<'a> BlockWorld<'a> {
         }
         let moved = flags & flags::MOVED != 0;
         if old.block() != state.block() && (flags & flags::NOTIFY != 0 || moved) {
+            (self.behaviour(old).after_replacement)(self, pos, old, moved);
         }
         if flags & flags::NO_ON_WRITE == 0 {
             (self.behaviour(state).on_write)(self, pos, state, old);

@@ -16,6 +16,7 @@ pub static PLATE: Behaviour = Behaviour {
             check(level, pos, state);
         }
     },
+    after_replacement: |level, pos, state, moved| {
         if !moved && signal(state) > 0 {
             notify(level, pos, state);
         }

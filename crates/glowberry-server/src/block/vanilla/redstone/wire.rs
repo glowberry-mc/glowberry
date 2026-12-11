@@ -42,6 +42,7 @@ pub static WIRE: Behaviour = Behaviour {
         }
         notify_neighbouring_wires(level, pos);
     },
+    after_replacement: |level, pos, state, moved| {
         if moved {
             return;
         }

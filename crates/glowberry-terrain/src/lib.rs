@@ -1,3 +1,4 @@
+//! Vanilla 26.4 overworld and Nether terrain, checked with the worldgen harness.
 
 mod aquifer;
 mod bake;

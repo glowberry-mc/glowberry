@@ -62,6 +62,7 @@ impl Game {
                         let effects = std::mem::take(&mut level.effects);
                         self.apply_effects(effects);
                     }
+                    self.spawn_block_drop(pos, change.remainder);
                     self.notify_container_changes();
                 }
                 Some(InventoryTick::Hopper(hopper)) => self.tick_hopper(pos, hopper),

@@ -63,10 +63,12 @@ impl BookDisplay {
             .get(usize::try_from(id).ok()?)
     }
 
+    /// The encoded recipe book entry. `recipe_book_add` appends a flags byte.
     pub fn entry(&self) -> &'static [u8] {
         crate::bake::content().slice(self.entry)
     }
 
+    /// The encoded display sent by `place_ghost_recipe`.
     pub fn display(&self) -> &'static [u8] {
         crate::bake::content().slice(self.display)
     }
@@ -151,6 +153,9 @@ mod tests {
         u32::from(ItemId::from_name(name).unwrap().0)
     }
 
+    /// The oak planks book entry starts with a shapeless display. It sends
+    /// the oak logs tag as a holder set, four planks and a crafting table,
+    /// then the group, building blocks category and the tag as a requirement.
     #[test]
     fn entries_follow_the_vanilla_wire_format() {
         let recipe = &BOOK_RECIPES[usize::from(book_recipe("minecraft:oak_planks").unwrap())];
