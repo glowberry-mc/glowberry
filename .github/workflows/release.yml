@@ -9,6 +9,8 @@ permissions:
   contents: read
 
 jobs:
+  # Build on the runner until the remaining vanilla content (loot, crafting
+  # recipes and structure pools) is baked at run time.
   linux-x86_64:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
     env:
@@ -33,15 +35,3 @@ jobs:
 
       - name: Build the plugin compiler
         run: cargo build --locked --release --manifest-path tools/glowberry-plugc/Cargo.toml --target-dir target --target x86_64-unknown-linux-gnu
-
-      - name: Package the binaries and checksum
-        run: |
-          mkdir -p dist
-          staging=$(mktemp -d)
-          trap 'rm -rf "$staging"' EXIT
-          install -m 755 target/x86_64-unknown-linux-gnu/release/{glowberry,glowberry-plugc} "$staging/"
-          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-            -czf dist/glowberry-linux-x86_64.tar.gz -C "$staging" glowberry glowberry-plugc
-          cd dist
-          sha256sum glowberry-linux-x86_64.tar.gz > glowberry-linux-x86_64.tar.gz.sha256
-

@@ -70,6 +70,7 @@ jobs:
 
   build:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    outputs:
     steps:
       - uses: actions/checkout@v4
 
@@ -88,6 +89,8 @@ jobs:
       - name: Generate vanilla data
         run: cargo xtask datagen
 
+      # Seed the cache before the matrix starts, using the jar datagen verified.
+      # Forks can restore base-branch caches, so keep generated data and baked images out.
       - name: Build Glowberry
         run: cargo build --locked --release -p glowberry-server
 
@@ -98,8 +101,6 @@ jobs:
         working-directory: tools/azbot
         run: cargo build --locked --release
 
-      # The server bakes its content images from the generated data at
-      # startup, so the e2e jobs need it beside the binaries.
   e2e:
     name: e2e (${{ matrix.mode }})
     needs: build
@@ -145,15 +146,22 @@ jobs:
       - name: Run the bot
         env:
           BOT_MODE: ${{ matrix.mode }}
+          GLOWBERRY_CACHE: ${{ github.workspace }}/cache
+          GLOWBERRY_EULA: 'true'
         run: |
           mkdir -p e2e-bin
           tar -xzf e2e-binaries.tar.gz -C e2e-bin
-          GLOWBERRY_DATA_DIR="$PWD/e2e-bin/data/generated" \
-            tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
+          tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
 
+  cleanup:
+    name: Delete test binaries
+    needs: [build, e2e]
+    if: ${{ always() }}
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    steps:
   gate:
     name: CI passed
-    needs: [check, build, e2e, docs]
+    needs: [check, build, e2e, cleanup, docs]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     steps:
@@ -162,11 +170,13 @@ jobs:
           CHECK_RESULT: ${{ needs.check.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
+          CLEANUP_RESULT: ${{ needs.cleanup.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
         run: |
           test "$CHECK_RESULT" = success
           test "$BUILD_RESULT" = success
           test "$E2E_RESULT" = success
+          test "$CLEANUP_RESULT" = success
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
             test "$DOCS_RESULT" = success
           fi

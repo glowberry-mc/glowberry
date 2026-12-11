@@ -10,8 +10,10 @@ mode=$1
 server=$(realpath "$2")
 bot=$(realpath "$3")
 end_runner=$(dirname "$(realpath "$0")")/run-end.sh
-if [[ -z ${GLOWBERRY_DATA_DIR:-} && -z ${GLOWBERRY_SERVER_JAR:-} ]]; then
-    export GLOWBERRY_DATA_DIR="$(realpath "$(dirname "$end_runner")/../../data/generated")"
+generated=$(dirname "$end_runner")/../../data/generated
+if [[ -z ${GLOWBERRY_DATA_DIR:-} && -z ${GLOWBERRY_SERVER_JAR:-} && -d $generated ]]; then
+    GLOWBERRY_DATA_DIR=$(realpath "$generated")
+    export GLOWBERRY_DATA_DIR
 fi
 
 level=flat
