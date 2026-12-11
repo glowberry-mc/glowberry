@@ -6,28 +6,27 @@
 //! traces: every block is processed in the file's order, then the survivors
 //! are set, then the fluid beside them is woken.
 
-use glowberry_bake::View;
 use glowberry_data::{BlockId, BlockState, block::SULFUR_SPIKE};
 use serde_json::Value;
 
 use crate::{
-    bake::{self, TemplateBlock, TemplateRecord},
+    bake::{self, TemplateBlock},
     block::{self, Blocks, Direction},
     decoration::FeatureWorld,
     random::FeatureRandom,
 };
 
-/// A template's blocks in the order its file lists them.
+/// An entry in the features image, with blocks in their original file order.
 #[derive(Clone, Copy, Debug)]
-pub struct Template(View<TemplateRecord>);
+pub struct Template(usize);
 
 impl Template {
     pub fn size(self) -> [u8; 3] {
-        self.0.size
+        bake::template_size(self.0)
     }
 
     fn blocks(self) -> &'static [TemplateBlock] {
-        TemplateRecord::blocks(self.0)
+        bake::template_blocks(self.0)
     }
 }
 
@@ -67,18 +66,20 @@ impl TemplateFeature {
         let template = self.choices[self.choices.partition_point(|&(_, end)| end <= pick)].0;
         let rotation = Rotation::ALL[random.below(4) as usize];
         // Rotate about the middle of the footprint, keeping its bottom at y.
-        let [width, _, depth] = template.size().map(i32::from);
-        let [cx, cz] = rotation.turn(template.size(), [width / 2, depth / 2]);
+        let size = template.size();
+        let [width, _, depth] = size.map(i32::from);
+        let [cx, cz] = rotation.turn(size, [width / 2, depth / 2]);
         let position = |[dx, dy, dz]: [u8; 3]| {
-            let [rx, rz] = rotation.turn(template.size(), [i32::from(dx), i32::from(dz)]);
+            let [rx, rz] = rotation.turn(size, [i32::from(dx), i32::from(dz)]);
             [x + rx - cx, y + i32::from(dy), z + rz - cz]
         };
         random.below(1);
+        let blocks = template.blocks();
         for &TemplateBlock {
             position: local,
             state,
             ..
-        } in template.blocks()
+        } in blocks
         {
             let [x, y, z] = position(local);
             if level.bounds().contains(y) {
@@ -96,7 +97,7 @@ impl TemplateFeature {
             position: local,
             state: placed,
             ..
-        } in template.blocks()
+        } in blocks
         {
             let [x, y, z] = position(local);
             let state = level.block(x, y, z);
@@ -285,6 +286,7 @@ impl Template {
         // A template can hold several palettes to pick from. These hold
         // one each, and picking it still draws.
         random.below(1);
+        let size = self.size();
         let blocks = self.blocks();
         let mut kept = Vec::with_capacity(blocks.len());
         for &TemplateBlock {
@@ -294,7 +296,7 @@ impl Template {
         } in blocks
         {
             let [x, y, z] = at.map(i32::from);
-            let [x, z] = rotation.turn(self.size(), [x, z]);
+            let [x, z] = rotation.turn(size, [x, z]);
             let pos = [corner[0] + x, corner[1] + y, corner[2] + z];
             let state = processors.iter().try_fold(state, |state, processor| {
                 processor.apply(state, level, random, pos)
@@ -323,5 +325,21 @@ impl Template {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Template;
+
+    #[test]
+    fn reads_fossil_and_spring_blocks_from_the_features_image() {
+        let fossil = Template::get("minecraft:fossil/skull_1");
+        assert_eq!(fossil.size(), [6, 5, 7]);
+        assert_eq!(fossil.blocks().len(), 86);
+
+        let spring = Template::get("minecraft:spring/sulfur_spring_small_1");
+        assert_eq!(spring.size(), [8, 11, 9]);
+        assert_eq!(spring.blocks().len(), 583);
     }
 }

@@ -33,7 +33,7 @@ use std::{
     marker::PhantomData,
     mem::offset_of,
     ops::{Deref, Range},
-    sync::Mutex,
+    sync::{Mutex, PoisonError},
 };
 
 use bytemuck::{Pod, Zeroable};
@@ -502,10 +502,12 @@ impl Image {
         if let Some(resident) = resident {
             bytes.copy_from_slice(resident);
         } else if let Some(file) = &self.deferred {
-            let mut file = file.lock().unwrap();
-            file.seek(SeekFrom::Start(u64::from(span.offset)))
-                .and_then(|_| file.read_exact(bytes))
-                .expect("reading a deferred content section");
+            let read = {
+                let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
+                file.seek(SeekFrom::Start(u64::from(span.offset)))
+                    .and_then(|_| file.read_exact(bytes))
+            };
+            read.expect("reading a deferred content section");
         }
         assert_eq!(
             xxhash_rust::xxh3::xxh3_64(bytes),
@@ -667,15 +669,20 @@ mod tests {
         let file = File::open(&path).unwrap();
         let image = Checked::read(&file, &[7; 16]).ok().unwrap().keep();
         assert_eq!(image.bytes.len(), size_of::<[SectionRaw; 2]>());
-        let first = image.section(first);
-        assert_eq!(first.slice(*first), [3; 4096]);
-
         let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         writer
             .seek(SeekFrom::Start(u64::from(second.0.bytes.raw().offset)))
             .unwrap();
         std::io::Write::write_all(&mut writer, b"X").unwrap();
         assert!(std::panic::catch_unwind(|| image.section(second)).is_err());
+
+        writer
+            .set_len(u64::from(second.0.bytes.raw().offset))
+            .unwrap();
+        assert!(std::panic::catch_unwind(|| image.section(second)).is_err());
+        let first = image.section(first);
+        assert_eq!(first.slice(*first), [3; 4096]);
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

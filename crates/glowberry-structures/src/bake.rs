@@ -329,3 +329,49 @@ fn socket_section(
         out.slice(&sockets)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looks_up_and_reads_baked_templates() {
+        let fountain = find("minecraft:village/plains/town_centers/plains_fountain_01").unwrap();
+        assert_eq!(size(fountain), [9, 4, 9]);
+        assert_eq!(connectors(fountain).count(), 10);
+
+        let content = CONTENT.get();
+        for (index, entry) in content.slice(*content).iter().enumerate() {
+            let id = content.str(entry.name);
+            assert_eq!(find(id), Some(index), "{id}");
+
+            let payload = payload(index);
+            let palettes = payload.slice(payload.palettes);
+            let first_palette = payload.slice(palettes[0]);
+            let blocks = payload.slice(payload.blocks);
+            for &palette in palettes {
+                let states = payload.slice(palette);
+                assert_eq!(states.len(), first_palette.len(), "{id}");
+            }
+            for data in payload.slice(payload.data) {
+                assert!((data.index as usize) < blocks.len(), "{id}");
+                assert!(!payload.slice(data.nbt).is_empty(), "{id}");
+            }
+            for entity in payload.slice(payload.entities) {
+                assert!(!payload.slice(entity.nbt).is_empty(), "{id}");
+            }
+            let positions = blocks
+                .iter()
+                .filter(|record| {
+                    first_palette[usize::from(record.state)].block() == block::JIGSAW.block()
+                })
+                .map(|record| record.position.map(i32::from));
+            assert!(
+                connectors(index)
+                    .map(|socket| socket.position)
+                    .eq(positions),
+                "{id}"
+            );
+        }
+    }
+}

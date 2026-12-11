@@ -9,9 +9,11 @@
 //! Record layouts live here, because this file is what the image's
 //! fingerprint covers.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::OnceLock};
 
-use glowberry_bake::{Content, Error, Pod, Source, Span, Spec, Str, View, Writer, Zeroable};
+use glowberry_bake::{
+    Content, Error, Pod, Section, Source, Span, Spec, Str, View, Writer, Zeroable,
+};
 use glowberry_data::BlockState;
 use glowberry_terrain::climate;
 use serde_json::{Map, Value};
@@ -26,12 +28,12 @@ pub struct FeaturesRoot {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub(crate) struct TemplateRecord {
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TemplateRecord {
+    blocks: Section<Span<TemplateBlock>>,
     name: Str,
-    blocks: Span<TemplateBlock>,
-    pub size: [u8; 3],
-    padding: u8,
+    size: [u8; 3],
+    padding: [u8; 5],
 }
 
 #[repr(C)]
@@ -42,19 +44,40 @@ pub(crate) struct TemplateBlock {
     pub state: BlockState,
 }
 
-pub(crate) fn template(id: &str) -> Option<View<TemplateRecord>> {
+type LoadedBlocks = OnceLock<&'static [TemplateBlock]>;
+
+static TEMPLATE_BLOCKS: OnceLock<Box<[LoadedBlocks]>> = OnceLock::new();
+
+pub(crate) fn template(id: &str) -> Option<usize> {
     let content = CONTENT.get();
-    let records = content.slice(content.templates);
-    let index = records
+    content
+        .slice(content.templates)
         .binary_search_by(|entry| content.str(entry.name).cmp(id))
-        .ok()?;
-    Some(content.image().view(&records[index]))
+        .ok()
 }
 
-impl TemplateRecord {
-    pub(crate) fn blocks(image: View<Self>) -> &'static [TemplateBlock] {
-        image.slice(image.blocks)
-    }
+fn template_entry(index: usize) -> View<TemplateRecord> {
+    let content = CONTENT.get();
+    content
+        .image()
+        .view(&content.slice(content.templates)[index])
+}
+
+pub(crate) fn template_size(index: usize) -> [u8; 3] {
+    template_entry(index).size
+}
+
+pub(crate) fn template_blocks(index: usize) -> &'static [TemplateBlock] {
+    let loaded = TEMPLATE_BLOCKS.get_or_init(|| {
+        (0..CONTENT.get().templates.len())
+            .map(|_| LoadedBlocks::new())
+            .collect()
+    });
+    loaded[index].get_or_init(|| {
+        let entry = template_entry(index);
+        let section = entry.image().section(entry.blocks);
+        section.slice(*section)
+    })
 }
 
 fn bake_templates(source: &dyn Source, out: &mut Writer) -> Result<Span<TemplateRecord>, Error> {
@@ -78,13 +101,19 @@ fn bake_templates(source: &dyn Source, out: &mut Writer) -> Result<Span<Template
                 }
             })
             .collect();
-        records.push(TemplateRecord {
-            name: out.str(&resource.id),
-            blocks: out.slice(&blocks),
-            size: templates::position(&root, "size"),
-            padding: 0,
-        });
+        let blocks = out.section(|out| out.slice(&blocks));
+        records.push((resource.id, templates::position(&root, "size"), blocks));
     }
+    out.begin_index();
+    let records: Vec<_> = records
+        .into_iter()
+        .map(|(name, size, blocks)| TemplateRecord {
+            blocks,
+            name: out.str(&name),
+            size,
+            padding: [0; 5],
+        })
+        .collect();
     Ok(out.slice(&records))
 }
 
@@ -151,8 +180,8 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         let order = names.iter().map(|&name| Value::from(name)).collect();
         root.insert(format!("{dimension}_biomes"), Value::Array(order));
     }
-    let worldgen = out.str(&Value::Object(root).to_string());
     let templates = bake_templates(source, out)?;
+    let worldgen = out.str(&Value::Object(root).to_string());
     out.root(&FeaturesRoot {
         worldgen,
         templates,
