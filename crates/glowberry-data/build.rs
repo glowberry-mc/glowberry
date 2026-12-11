@@ -26,8 +26,6 @@ mod properties;
 mod resource_hash;
 #[path = "build/spawns.rs"]
 mod spawns;
-#[path = "build/villagers.rs"]
-mod villagers;
 
 fn main() {
     let data_dir = env::var_os("GLOWBERRY_DATA_DIR")
@@ -86,10 +84,8 @@ fn main() {
     gen_dimension_types(&mut out, &data_root);
     spawns::generate(
         &mut out,
-        &data_root,
         &data_dir.join("glowberry/entity_categories.json"),
-        &ids,
-        &synced,
+        &ids["minecraft:entity_type"],
     );
     let tags_root = data_root.join("tags");
     println!(
@@ -108,10 +104,8 @@ fn main() {
     );
     enchantments::generate(
         &out_dir,
-        &data_root,
         &data_dir.join("reports/minecraft/components/item"),
         &static_registries,
-        &ids["minecraft:enchantment"],
     );
     food::generate(
         &out_dir,
@@ -119,12 +113,6 @@ fn main() {
         &static_registries,
     );
     properties::generate(&out_dir, &blocks, &static_registries);
-    villagers::generate(
-        &out_dir,
-        &data_root,
-        &static_registries,
-        &ids["minecraft:enchantment"],
-    );
     cooking_components::generate(
         &out_dir,
         &data_dir.join("reports/minecraft/components/item"),

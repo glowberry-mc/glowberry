@@ -9,8 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  # Build on the runner until the remaining vanilla content (loot, crafting
-  # recipes and structure pools) is baked at run time.
+  # Generate the vanilla reports used by the built-in tables before compiling.
   linux-x86_64:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
     env:

@@ -43,8 +43,8 @@ vanilla's own `level.dat` spawn for new worlds of chosen seeds, compared with
 the terrain around them. `spawns_match_vanilla` in `world/spawn.rs` keeps
 those seeds.
 
-Glowberry reads the climate targets from the data generator's overworld
-noise settings at build time. Run the spawn tests with
+Glowberry bakes the climate targets from the overworld noise settings
+and reads them when it first searches for a world spawn. Run the spawn tests with
 `GLOWBERRY_SPAWN_SCAN=/tmp/spawn-surface/spawn-chunks.txt` to also compare the
 full chunk search order against either recorded scan. Set
 `GLOWBERRY_SPAWN_NOISE_SCAN=/tmp/spawn-flooded/spawn.txt` to replay the

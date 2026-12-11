@@ -166,18 +166,3 @@ pub fn repair_materials(item: ItemId) -> Set {
 }
 
 include!(concat!(env!("OUT_DIR"), "/enchantments.rs"));
-
-#[cfg(test)]
-#[test]
-fn baked_enchantments_match_compiled() {
-    assert_eq!(table_order(), TABLE_ORDER);
-    assert_eq!(definitions().entries.len(), DEFINITIONS.len());
-    for (i, old) in DEFINITIONS.iter().enumerate() {
-        assert_eq!(
-            format!("{:?}", definition(i as i32).unwrap()),
-            format!("{old:?}"),
-            "{}",
-            old.name
-        );
-    }
-}

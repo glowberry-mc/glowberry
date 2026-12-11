@@ -6,11 +6,8 @@ use crate::{
     bake::gameplay::villagers::{schedule_data, trade_data},
 };
 
-include!(concat!(env!("OUT_DIR"), "/villagers.rs"));
-
 /// The offers a profession adds at one level: `amount` of `trades`, each
 /// picked at most once.
-#[derive(Debug)]
 pub struct TradeSet {
     pub amount: u8,
     pub trades: &'static [&'static Trade],
@@ -164,19 +161,4 @@ mod tests {
         assert_eq!(activity(24_000 + 12_000, false), Activity::Rest);
         assert_eq!(activity(4000, true), Activity::Play);
     }
-}
-
-#[cfg(test)]
-#[test]
-fn baked_villagers_match_compiled() {
-    let baked = trade_data();
-    assert_eq!(baked.len(), TRADE_SETS.len());
-    for ((name, baked), (old_name, old)) in baked.iter().zip(TRADE_SETS) {
-        assert_eq!(name, old_name);
-        assert_eq!(format!("{baked:?}"), format!("{old:?}"), "{name}");
-    }
-    let schedule = schedule_data();
-    assert_eq!(schedule.adult, SCHEDULE);
-    assert_eq!(schedule.baby, BABY_SCHEDULE);
-    assert_eq!(schedule.period, SCHEDULE_PERIOD);
 }
