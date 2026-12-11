@@ -13,8 +13,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Prose, docs and the docs site can't change the server or the bots, so a
+  # change that only touches those skips the Rust and bot jobs. Anything
+  # else, or a file list that can't be read, runs everything.
+  changes:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: List the changed files
+        id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename') || files=
+          else
+            files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename') || files=
+          fi
+          if [[ -z $files ]] || grep -qvE '(\.md$|^docs/|^site/|^LICENSE$)' <<<"$files"; then
+            code=true
+          else
+            code=false
+          fi
+          printf 'Changed files:\n%s\ncode=%s\n' "$files" "$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   # Set the repository's CI_RUNNER variable to ubuntu-latest to use GitHub-hosted runners.
   check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +104,8 @@ jobs:
   # Pushes to main only run the checks: the pull request already ran the rest
   # on the same code, and main's cache keeps the Cargo downloads warm for PRs.
   build:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     outputs:
     steps:
@@ -219,21 +253,28 @@ jobs:
 
   gate:
     name: CI passed
-    needs: [check, build, e2e, docs]
+    needs: [changes, check, build, e2e, docs]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     steps:
       - name: Require all checks and bot modes to pass
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
           CHECK_RESULT: ${{ needs.check.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
         run: |
-          test "$CHECK_RESULT" = success
+          test "$CHANGES_RESULT" = success
+          if [[ $CODE == true ]]; then
+            test "$CHECK_RESULT" = success
+            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+              test "$BUILD_RESULT" = success
+              test "$E2E_RESULT" = success
+            fi
+          fi
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-            test "$BUILD_RESULT" = success
-            test "$E2E_RESULT" = success
             test "$DOCS_RESULT" = success
           fi
 
