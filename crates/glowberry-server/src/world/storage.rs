@@ -1075,6 +1075,9 @@ mod tests {
     /// Blocks Glowberry loads from a world saved by vanilla 26.4 match what
     /// vanilla's own codec decodes at the same positions.
     ///
+    /// Vanilla worlds can't be committed, so this needs `GLOWBERRY_VANILLA_WORLD`
+    /// and `GLOWBERRY_VANILLA_SAMPLES`, lines of `x y z state` written by a
+    /// probe that reads the saved palette with vanilla and prints each state as a block id and properties.
     #[test]
     fn blocks_match_vanilla_samples() {
         let (Some(world), Some(samples)) = (

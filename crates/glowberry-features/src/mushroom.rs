@@ -14,6 +14,7 @@ use glowberry_data::BlockState;
 use serde_json::Value;
 
 use crate::{
+    block::Blocks, decoration::FeatureWorld, feature::Registries, predicate::BlockPredicate,
     provider::StateProvider, random::FeatureRandom, tree::air_or_leaves as free,
 };
 
@@ -50,6 +51,7 @@ impl HugeMushroom {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {

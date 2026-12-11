@@ -1,5 +1,6 @@
 use crate::Error;
 
+/// Depth and byte-accounting limits matching vanilla 26.3.
 ///
 /// Vanilla charges each tag an approximation of its JVM heap footprint while
 /// decoding, and caps container nesting (`Compound` and `List`) at 512.
@@ -10,8 +11,11 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// Vanilla's maximum container nesting depth.
     pub const DEFAULT_MAX_DEPTH: usize = 512;
+    /// Vanilla's default untrusted network quota of 2 MiB.
     pub const NETWORK_QUOTA: u64 = 2 * 1024 * 1024;
+    /// Vanilla's decompressed NBT quota of 100 MiB for compressed `level.dat` reads.
     pub const LEVEL_DATA_QUOTA: u64 = 100 * 1024 * 1024;
 
     pub const fn new(max_bytes: u64, max_depth: usize) -> Self {
@@ -21,14 +25,18 @@ impl Limits {
         }
     }
 
+    /// Vanilla's untrusted network quota of 2 MiB and maximum depth of 512.
     pub const fn network() -> Self {
         Self::new(Self::NETWORK_QUOTA, Self::DEFAULT_MAX_DEPTH)
     }
 
+    /// Vanilla allows 100 MiB of decoded NBT and a depth of 512 for compressed `level.dat` reads.
     pub const fn level_data() -> Self {
         Self::new(Self::LEVEL_DATA_QUOTA, Self::DEFAULT_MAX_DEPTH)
     }
 
+    /// Vanilla caps depth at 512 for Anvil region chunks, player data, saved data
+    /// and uncompressed disk files. These reads have no byte cap.
     pub const fn unlimited() -> Self {
         Self::new(u64::MAX, Self::DEFAULT_MAX_DEPTH)
     }
@@ -40,6 +48,7 @@ impl Default for Limits {
     }
 }
 
+/// Vanilla's per-tag byte charges in 26.3.
 pub(crate) mod cost {
     pub const BYTE: u64 = 9;
     pub const SHORT: u64 = 10;

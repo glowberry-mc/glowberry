@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::{
     block::Direction,
+    decoration::{FeatureWorld, Heightmap},
     feature::InBiome,
     noise,
     predicate::BlockPredicate,
@@ -146,6 +147,7 @@ impl Modifier {
 
     /// Calls `next` with each position this modifier makes of `pos`.
     /// `in_biome` says whether a position's biome lists the placed feature.
+    pub fn apply<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -333,6 +335,7 @@ impl Modifier {
 /// The y of open space resting on the `layer`th floor at or below `top`,
 /// counting floors from the top. Air, water and lava are open, and bedrock
 /// is no floor.
+fn floor(level: &impl FeatureWorld, [x, top, z]: [i32; 3], layer: i32) -> Option<i32> {
     let open = |state: BlockState| {
         state.data().is_air() || state.block() == WATER.block() || state.block() == LAVA.block()
     };
@@ -353,6 +356,7 @@ impl Modifier {
 
 /// Runs `chain` from `origin`, calling `place` at every position that
 /// comes out of it.
+pub fn run<L: FeatureWorld>(
     chain: &[Modifier],
     level: &mut L,
     random: &mut FeatureRandom,

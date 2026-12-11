@@ -70,7 +70,121 @@ fn support_matches_vanilla() {
     assert!(wrong.is_empty(), "{} blocks differ", wrong.len());
 }
 
+/// Representative block ids and the ancestor depth of each family in the
+/// vanilla probe. More specific behaviour comes first. `None` marks blocks
+/// with specialised rules that should fall outside these shared families.
+const FAMILY_EXAMPLES: &[(&str, usize, Option<&Behaviour>)] = &[
+    ("bubble_column", 0, Some(&BUBBLE_COLUMN)),
+    ("nether_portal", 0, Some(&PORTAL)),
+    ("acacia_stairs", 0, Some(&STAIRS)),
+    ("acacia_slab", 0, Some(&SLAB)),
+    ("acacia_fence_gate", 0, Some(&FENCE_GATE)),
+    ("acacia_fence", 0, Some(&FENCE)),
+    ("iron_bars", 0, Some(&PANE)),
+    ("cobblestone_wall", 0, Some(&WALL)),
+    ("acacia_trapdoor", 0, Some(&TRAPDOOR)),
+    ("acacia_door", 0, Some(&DOOR)),
+    ("wall_torch", 0, Some(&WALL_TORCH)),
+    (
+        "redstone_wall_torch",
+        0,
+        Some(&redstone::REDSTONE_WALL_TORCH),
+    ),
+    ("redstone_torch", 0, Some(&redstone::REDSTONE_TORCH)),
+    ("torch", 1, Some(&TORCH)),
+    ("acacia_wall_sign", 0, Some(&WALL_SIGN)),
+    ("acacia_sign", 0, Some(&STANDING_SIGN)),
+    ("acacia_wall_hanging_sign", 0, Some(&WALL_HANGING_SIGN)),
+    ("acacia_hanging_sign", 0, Some(&CEILING_HANGING_SIGN)),
+    ("black_wall_banner", 0, Some(&WALL_BANNER)),
+    ("black_banner", 0, Some(&BANNER)),
+    ("creeper_wall_head", 0, Some(&WALL_SKULL)),
+    ("creeper_head", 0, Some(&SKULL)),
+    ("grindstone", 0, Some(&GRINDSTONE)),
+    ("lever", 0, Some(&LEVER)),
+    ("stone_button", 0, Some(&BUTTON)),
+    ("ladder", 0, Some(&LADDER)),
+    ("lantern", 0, Some(&LANTERN)),
+    ("moss_carpet", 0, Some(&CARPET)),
+    ("snow", 0, Some(&SNOW_LAYER)),
+    ("podzol", 0, Some(&SNOWY)),
+    ("anvil", 0, Some(&ANVIL)),
+    ("campfire", 0, Some(&CAMPFIRE)),
+    ("hopper", 0, Some(&HOPPER)),
+    ("repeater", 0, Some(&redstone::REPEATER)),
+    ("comparator", 0, Some(&redstone::COMPARATOR)),
+    ("rail", 1, Some(&RAIL)),
+    ("trapped_chest", 0, Some(&redstone::TRAPPED_CHEST)),
+    ("chest", 0, Some(&CHEST)),
+    ("bell", 0, Some(&BELL)),
+    ("white_bed", 1, Some(&BED)),
+    ("tall_seagrass", 0, None),
+    ("pitcher_crop", 0, None),
+    ("small_dripleaf", 0, None),
+    ("large_fern", 0, Some(&DOUBLE_PLANT)),
+    ("dead_brain_coral_wall_fan", 0, Some(&CORAL_WALL_FAN)),
+    ("brain_coral", 1, Some(&CORAL)),
+    ("wither_rose", 0, Some(&WITHER_ROSE)),
+    ("azalea", 0, Some(&AZALEA)),
+    ("black_candle", 0, Some(&CANDLE)),
+    ("amethyst_cluster", 0, Some(&AMETHYST)),
+    ("mangrove_propagule", 0, None),
+    ("allium", 0, Some(&VEGETATION)),
+    ("pink_petals", 0, Some(&FLOWER_BED)),
+    ("firefly_bush", 0, Some(&VEGETATION)),
+    ("sweet_berry_bush", 0, Some(&VEGETATION)),
+    ("acacia_sapling", 0, Some(&VEGETATION)),
+    ("fern", 0, Some(&VEGETATION)),
+    ("bush", 0, Some(&VEGETATION)),
+    ("oak_log", 0, Some(&PILLAR)),
+    ("infested_deepslate", 0, Some(&PILLAR)),
+    ("observer", 0, Some(&redstone::OBSERVER)),
+    ("black_shulker_box", 0, Some(&CLICKED_FACE)),
+    ("end_rod", 0, Some(&CLICKED_FACE)),
+    ("lightning_rod", 1, Some(&CLICKED_FACE)),
+];
 
+/// Check both directions: each block belongs to the expected family, and
+/// each shared family claims only blocks with that behaviour in vanilla.
+#[test]
+#[ignore = "needs a vanilla dump"]
+fn families_match_vanilla() {
+    let rules = Rules::vanilla();
+    let blocks = StaticRegistry::get("minecraft:block").unwrap();
+    let reference = dump("block_families.txt");
+    let mut ancestry = HashMap::new();
+    for line in reference.lines() {
+        let mut fields = line.split_whitespace();
+        let name = fields.next().expect("block id");
+        let ids: Vec<_> = fields.collect();
+        assert!(
+            ancestry.insert(name, ids).is_none(),
+            "duplicate block {name}"
+        );
+    }
+    assert_eq!(ancestry.len(), blocks.entries.len());
+
+    let families: Vec<_> = FAMILY_EXAMPLES
+        .iter()
+        .map(|&(example, depth, family)| (ancestry[example][depth], family))
+        .collect();
+    let mut wrong = Vec::new();
+    for (id, name) in blocks.entries.iter().enumerate() {
+        let name = name.strip_prefix("minecraft:").unwrap();
+        let expected = families
+            .iter()
+            .find(|(kind, _)| ancestry[name].contains(kind))
+            .and_then(|&(_, family)| family);
+        let ours = rules.behaviour(BlockId(id as u16).default_state());
+        let claimed = families
+            .iter()
+            .any(|&(_, family)| family.is_some_and(|f| std::ptr::eq(f, ours)));
+        if expected.map_or(claimed, |family| !std::ptr::eq(family, ours)) {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "blocks in the wrong family: {wrong:?}");
+}
 
 #[test]
 fn looking_order_matches_vanilla() {

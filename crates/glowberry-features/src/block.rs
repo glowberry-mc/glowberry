@@ -41,7 +41,7 @@ pub(crate) fn is_water(state: BlockState) -> bool {
 }
 
 pub fn supports_seagrass(state: BlockState) -> bool {
-    state.block() != glowberry_data::block::MAGMA_BLOCK.block()
+    state.block() != glowberry_data::block::MAGMA_BLOCK.block() && supports_on(state, Direction::Up)
 }
 
 /// A set of blocks: a tag, or a list in the data. A tag is held by its key,
@@ -190,6 +190,7 @@ pub(crate) fn is_full_occluder(state: BlockState) -> bool {
 /// Whether `state` fully supports face `direction`, so something can hang
 /// from or stand on it. That is its collision shape covering the face,
 /// apart from the few blocks whose support shape differs.
+pub fn supports_on(state: BlockState, direction: Direction) -> bool {
     use glowberry_data::block::{CHORUS_FLOWER, HONEY_BLOCK, MUD, SNOW, SOUL_SAND};
     static LEAVES: OnceLock<Blocks> = OnceLock::new();
     let block = state.block();
@@ -244,6 +245,7 @@ pub fn fence_side(
             .iter()
             .any(|state| state.block() == neighbour.block())
             && !shulkers.contains(neighbour)
+            && supports_on(neighbour, side.opposite())
     };
     state.with_str(side.name(), if joined { "true" } else { "false" })
 }
@@ -311,6 +313,7 @@ mod tests {
             let ours = Direction::ALL
                 .iter()
                 .enumerate()
+                .filter(|(_, d)| supports_on(state, **d))
                 .fold(0, |bits, (i, _)| bits | 1 << i);
             if is_solid(state) != solid || ours != faces {
                 wrong.push(format!(

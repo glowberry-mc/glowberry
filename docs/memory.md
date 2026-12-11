@@ -34,7 +34,7 @@ A chunk holds 24 section objects. Each section has a block state container and a
 | Scheduled ticks | Two containers per chunk (blocks, fluids), each a priority queue and a hash set, allocated even when empty. About 90 B per tick | 0.5 KB empty |
 | Block entities | Hash map keyed by position objects. A ticking one gets two wrapper objects and a slot in a level-wide list. Inventories hold one object per item stack plus its component map | 0.3 to 3 KB each |
 | POI | Per-section record objects in a level-wide map of optionals | About 70 B per record |
-| Holder, futures, map entries, structure starts and references | | 2 to 4 KB |
+| Chunk holders, futures, map entries, structure starts and references | | 2 to 4 KB |
 
 Total: about **55 KB per full chunk** before block entities.
 
@@ -267,6 +267,7 @@ entity chunks with a dormant mob that counts towards a cap allocate a
 seven-counter array. Placement checks allocate no scratch storage, and each
 successful spawn joins the existing entity pool and section index.
 
+On the shared test machine, the three-run `cargo xtask ram --glowberry-only --bots 1 --runs 3`
 workload loaded 385 flat chunks before and after adding natural spawning.
 The main baseline (`8426e06`) measured 17.5 MiB RSS, 17.5 MiB settled and
 17.7 MiB peak. With spawning it measured 17.1 MiB RSS, 17.1 MiB settled and
@@ -278,6 +279,7 @@ append it to the destination without replacing entities already saved there.
 A chunk that has lost its last entity drops its region entry once saved,
 unless it has extra chunk NBT to retain.
 
+The 1,000-pig benchmark on the shared test machine measures three interleaved release runs
 per build, with a preloaded flat world and no clients. The before column
 reruns `58ed78c` alongside the registry build. Heap includes pool capacity,
 the network id index and section lists. Tick timings include entity
@@ -336,6 +338,7 @@ The zombie benchmark uses 1,000 mobs on a preloaded flat world at night.
 A synthetic player stays in creative during the two idle phases, then
 becomes a survival target and moves across the horde every 50 ticks. The
 player receives no chunks. Heap includes the pools, entity indexes and
+pathfinding data. These are medians of three release runs on the shared test machine.
 
 | Phase | Heap (B/zombie) | Mean tick (ms) | p99 (ms) |
 | --- | ---: | ---: | ---: |
@@ -367,6 +370,7 @@ the timed interval. There are no clients or targets in these fixtures.
 | Open ground | 0.872 | 1.744 |
 | Stone | 0.182 | 0.292 |
 
+These are the medians of three runs on the shared test machine, timed on the game thread's CPU
 clock to avoid counting time spent waiting for a core. After the open
 ground power 6 blasts, the ray set held capacity for 1,792 positions and
 the shuffled positions held capacity for about 3,400 entries in the
@@ -383,6 +387,7 @@ on the busy host, so the mean tick regression needs a quieter comparison.
 Run the wall-clock benchmark with
 `CARGO_BUILD_JOBS=2 cargo test --release -p glowberry-server explosion_benchmark -- --ignored --nocapture`.
 
+The arrow and skeleton figures are medians of three release runs on the shared test machine.
 The timed thread used the Linux thread CPU clock because competing jobs
 made wall times vary considerably. The harness normally reports wall time.
 Heap includes pool capacity, entity indexes and navigation state. The
@@ -478,7 +483,9 @@ Unloading happens at the end of the tick in which the last reason to stay loaded
 
 A save still shows one tick. Every mutable access to a loaded chunk goes through `Chunks::get_mut` (`world/chunks.rs`), which copies a marked chunk before handing it out. Each chunk therefore reaches the disk as it stood when the save began, which is when the players, the entities and the level's files were taken, and a block that moves between two chunks during the save is saved in exactly one of them. A chunk that unloads before its turn hasn't changed since the save began, so it goes to the IO thread as the save's copy of it, with its pending ticks counted from the save's time. Vanilla has copied the chunk by then and writes nothing when an unchanged chunk unloads, which leaves the same file.
 
+Copies are counted from the moment they are made until they are written, in the request channel as well as in the write queue, by number and by the heap they hold. The pace keeps eight waiting, and it only ever holds copies back: with eight or more waiting it makes none. Early copies come on top, as many as there are chunks that change, and the game thread never waits for the disk to make one. An earlier version made it wait once 64 copies were queued, each for a synced write, and the busy world below lost a tick of 0.4 s to that on one test machine and of 1.2 s on another, which is worse for players than the memory the wait saved. So nothing but the pace bounds the copies of an autosave or a plain `save-all`. A world that changed every marked chunk in the ticks after a save began would hold a second copy of itself for as long as the writes take, which is what every save did before. Past 8 MiB of waiting copies the IO thread writes the next copy before it looks at another request: while chunks generate, their results would otherwise keep it from the copies for seconds. When the last chunk has been handed over, the log gives the most heap the save's copies held at once (`most_waiting_kib`). Building each chunk's NBT churns through small allocations, so the IO thread trims the heap two seconds after a run of 64 or more chunk writes ends; without that an autosave left 4 to 9 MiB resident.
 
+An early copy is one the pace can't spread out, so nothing takes a marked chunk to change unless it changes it. Furnaces at rest and spawners with no player near are read, and so is the chunk of a block that asks for a tick it already has waiting. The light engine reads a marked chunk and takes it only for a level that changes, and what it keeps beside the levels (its work area, which layers are stored, which sections to send) is never saved and never copies. The busy world is three players holding 1,155 fresh chunks with 152 furnaces (8 burning), 16 piston clocks carrying glowstone, and falling water and lava, with one player moving two chunks as the save begins. A save of it made 200, 196 and 216 early copies when furnaces and light took every chunk they looked at, and 119 to 123 since, each for a change. Those copies held 4.4 MiB at most while they waited, a little over half the 8 MiB above. The second test machine ran each setup three or four times and ran twice without a save:
 
 | the save's minute | worst tick | RSS before | highest RSS |
 | --- | --- | --- | --- |
@@ -489,6 +496,7 @@ A save still shows one tick. Every mutable access to a loaded chunk goes through
 
 The 1 to 2 MiB over the waiting version is the early copies it made the game wait for.
 
+A chunk loaded from disk starts clean (a full chunk served back from the IO thread's pending write queue stays marked changed in case that queued write fails). Checking a shared light face records the face in memory only without marking an otherwise unchanged chunk unsaved, no-op block writes and absent block-entity lookups or removals skip dirtying, and already-due pending ticks on a view border do not dirty their chunk while waiting on an unloaded neighbour. On the second test machine, across three interleaved runs on a settled normal seed 42 world with five creative bots holding 1,356 loaded chunks (random ticks, spawning and weather off):
 
 | idle loaded world (1,356 chunks) | chunks written | save / stop time (median) | peak RSS during save (median) |
 | --- | ---: | ---: | ---: |
@@ -582,6 +590,7 @@ Carvers and features raised that run from 22.9 to 32.7 MiB, settled from 19.9 to
 
 The table shows medians of three fresh-world runs of
 `cargo xtask ram --glowberry-only --runs 3 --bots 1 --level normal --seed 42`
+on the shared test machine. Each run settled at 385 loaded chunks. The separate timing runs used
 the same workload with one worldgen worker. Generation time is the mean
 terrain job time plus the mean decoration job time within each trial. Tick
 times cover ticks with the bot connected.
@@ -630,6 +639,7 @@ dependency rings. Linux accounts for CPU time across the server's threads,
 including lighting, original mobs, and region writes. Wall-clock throughput
 includes startup and the final save.
 
+Medians on a shared i7-6700K Linux machine, compared with `1f31475`.
 
 | Seed | Workers | CPU ms/chunk before | CPU ms/chunk after | Chunks/s before | Chunks/s after |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -652,7 +662,7 @@ reduction is about 7.3 KiB of temporary heap per job.
 The aquifer reuses one slab lookup while filling a column. Palette writes
 use a 512-byte stack table to remap existing indices.
 
-On seed 42, `cargo xtask ram --patinamc-only --level normal --seed 42`
+On seed 42, `cargo xtask ram --glowberry-only --level normal --seed 42`
 measured 11.9 MiB settled and 15.5 MiB peak at idle. With one bot and
 385 loaded chunks, settled RSS went from 32.6 to 32.7 MiB and peak RSS
 from 34.2 to 34.3 MiB.

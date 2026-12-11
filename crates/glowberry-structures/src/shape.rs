@@ -21,6 +21,7 @@
 use std::sync::OnceLock;
 
 use glowberry_data::{BlockId, BlockState, block};
+use glowberry_features::block::{Blocks, Direction, fence_side, supports_on};
 
 use glowberry_terrain::random::Rng;
 
@@ -160,6 +161,7 @@ pub fn updated(
     let kelp = [block::KELP, block::KELP_PLANT].map(BlockState::block);
     if block == block::LADDER.block() {
         let facing = Direction::parse(state.get_str("facing").expect("a ladder faces out"));
+        if side == facing.opposite() && !supports_on(neighbour, facing) {
             return block::AIR;
         }
     } else if block == block::WHEAT.block() {
@@ -209,7 +211,7 @@ pub fn updated(
         // level's own random draws.
         let under = world.block(x, y - 1, z);
         let rooted = kelp.contains(&under.block())
-            || (under.block() != block::MAGMA_BLOCK.block()
+            || (under.block() != block::MAGMA_BLOCK.block() && supports_on(under, Direction::Up));
         if !rooted {
             world.schedule_block_tick(x, y, z, block);
         }
@@ -288,6 +290,7 @@ pub fn updated(
                 block::AIR
             };
         }
+        if lower && side == Direction::Down && !supports_on(neighbour, Direction::Up) {
             return block::AIR;
         }
     }
@@ -435,6 +438,7 @@ fn holds(other: BlockState, face: Direction) -> bool {
     ]
     .iter()
     .any(|refused| refused.block() == other.block());
+    !never && supports_on(other, face)
 }
 
 /// Iron bars and glass panes, which join each other, walls and whole

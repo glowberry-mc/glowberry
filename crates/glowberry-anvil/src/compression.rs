@@ -7,6 +7,7 @@ use flate2::{
 
 use crate::{Error, Result, lz4};
 
+/// Anvil compression identifiers for region chunk NBT.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Compression {
     /// Read but never written by vanilla.

@@ -4,6 +4,9 @@
 use glowberry_data::{
     BlockState, Property,
     property::{
+        BlockHalf, CHEST_TYPE, ChestHalf, Direction, FACING, FENCE_EAST, FENCE_NORTH, FENCE_SOUTH,
+        FENCE_WEST, HALF, IN_WALL, OPEN, SHAPE, StairCorner, UP, WALL_EAST, WALL_NORTH, WALL_SOUTH,
+        WALL_WEST, WallHeight,
     },
     tags,
 };
@@ -33,6 +36,7 @@ fn open_side(direction: Direction) -> Property<bool> {
     [FENCE_NORTH, FENCE_EAST, FENCE_SOUTH, FENCE_WEST][side_index(direction).unwrap_or(3)]
 }
 
+fn wall_side(direction: Direction) -> Property<WallHeight> {
     [WALL_NORTH, WALL_EAST, WALL_SOUTH, WALL_WEST][side_index(direction).unwrap_or(3)]
 }
 
@@ -150,6 +154,10 @@ fn shape_wall(
 ) -> BlockState {
     let underside = bottom_face(above.data().collision.boxes());
     let covered = |test: [f64; 4]| covers(&underside, &[test]);
+    let heights: [WallHeight; 4] = std::array::from_fn(|i| match joined[i] {
+        false => WallHeight::None,
+        true if covered(tall_test(SIDES[i])) => WallHeight::Tall,
+        true => WallHeight::Low,
     });
     let post = wall_post(level, above, heights, || covered(POST_TEST));
     let wall = SIDES
@@ -168,8 +176,10 @@ const EXPOSED_POSTS: u16 = !(1 << 0b0101 | 1 << 0b1010 | 1 << 0b1111);
 fn wall_post(
     level: &BlockWorld<'_>,
     above: BlockState,
+    heights: [WallHeight; 4],
     centre_covered: impl FnOnce() -> bool,
 ) -> bool {
+    let mask = |includes: fn(WallHeight) -> bool| {
         heights
             .into_iter()
             .enumerate()
@@ -177,6 +187,8 @@ fn wall_post(
                 bits | (u8::from(includes(side)) << i)
             })
     };
+    let joined = mask(|side| side != WallHeight::None);
+    let tall = mask(|side| side == WallHeight::Tall);
 
     let exposed_post = EXPOSED_POSTS & (1 << joined) != 0;
     let stacked_post = level.rules.is(above, &WALL) && above.get(UP) == Some(true);
@@ -191,6 +203,7 @@ fn wall_post(
 fn wall_joined(wall: BlockState) -> [bool; 4] {
     SIDES.map(|side| {
         wall.get(wall_side(side))
+            .is_some_and(|height| height != WallHeight::None)
     })
 }
 
@@ -280,7 +293,9 @@ pub static FENCE_GATE: Behaviour = Behaviour {
 /// sideways, makes an outer corner; one in front makes an inner corner.
 /// Neither does if the stair on the open side carries the line on, and the
 /// one behind wins if both could.
+fn stair_corner(level: &BlockWorld<'_>, stair: BlockState, pos: BlockPos) -> StairCorner {
     let (Some(facing), Some(half)) = (stair.get(FACING), stair.get(HALF)) else {
+        return StairCorner::Straight;
     };
     // The facing of a stair at `at` with the same half, if there is one.
     let stair_at = |at: BlockPos| {
@@ -302,8 +317,13 @@ pub static FENCE_GATE: Behaviour = Behaviour {
             continue;
         }
         return match (outer, turned == left) {
+            (true, true) => StairCorner::OuterLeft,
+            (true, false) => StairCorner::OuterRight,
+            (false, true) => StairCorner::InnerLeft,
+            (false, false) => StairCorner::InnerRight,
         };
     }
+    StairCorner::Straight
 }
 
 /// Stairs face away from the player, go upside down when placed high, and
@@ -311,7 +331,9 @@ pub static FENCE_GATE: Behaviour = Behaviour {
 pub static STAIRS: Behaviour = Behaviour {
     placement: |context, block| {
         let half = if upper_half(context) {
+            BlockHalf::Top
         } else {
+            BlockHalf::Bottom
         };
         let stair = set(block.default_state(), FACING, context.look_horizontal());
         let stair = waterlog(context, set(stair, HALF, half));
@@ -346,6 +368,9 @@ fn chests_pair(chest: BlockState, other: BlockState) -> bool {
 fn other_half(chest: BlockState) -> Option<Direction> {
     let facing = chest.get(FACING)?;
     match chest.get(CHEST_TYPE)? {
+        ChestHalf::Single => None,
+        ChestHalf::Left => Some(facing.clockwise()),
+        ChestHalf::Right => Some(facing.counter_clockwise()),
     }
 }
 
@@ -359,12 +384,14 @@ pub static CHEST: Behaviour = Behaviour {
         // The facing of an unpaired chest on `side`, if it would pair.
         let lone = |side: Direction| {
             let other = context.block(relative(pos, side));
+            let single = other.get(CHEST_TYPE) == Some(ChestHalf::Single);
             (single && chests_pair(chest, other))
                 .then(|| other.get(FACING))
                 .flatten()
         };
         let face = context.face();
         let mut facing = context.look_horizontal().opposite();
+        let mut kind = ChestHalf::Single;
         if context.sneaking() {
             let towards = face.opposite();
             if let Some(clicked) =
@@ -372,10 +399,14 @@ pub static CHEST: Behaviour = Behaviour {
             {
                 facing = clicked;
                 kind = match clicked.counter_clockwise() == towards {
+                    true => ChestHalf::Right,
+                    false => ChestHalf::Left,
                 };
             }
         } else if lone(facing.clockwise()) == Some(facing) {
+            kind = ChestHalf::Left;
         } else if lone(facing.counter_clockwise()) == Some(facing) {
+            kind = ChestHalf::Right;
         }
         let chest = set(set(chest, FACING, facing), CHEST_TYPE, kind);
         Some(waterlog(context, chest))
@@ -386,13 +417,17 @@ pub static CHEST: Behaviour = Behaviour {
         if change.direction.is_horizontal() && chests_pair(state, neighbour) {
             // A lone chest takes the other half of a pair reaching for it.
             let reaching = other_half(neighbour) == Some(change.direction.opposite());
+            let lone = state.get(CHEST_TYPE) == Some(ChestHalf::Single);
             let kind = match neighbour.get(CHEST_TYPE) {
+                Some(ChestHalf::Left) => ChestHalf::Right,
+                _ => ChestHalf::Left,
             };
             if lone && reaching && state.get(FACING) == neighbour.get(FACING) {
                 return set(state, CHEST_TYPE, kind);
             }
             state
         } else if other_half(state) == Some(change.direction) {
+            set(state, CHEST_TYPE, ChestHalf::Single)
         } else {
             state
         }

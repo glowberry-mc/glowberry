@@ -108,6 +108,8 @@ fn repair_item(grid: &[ItemStack]) -> ItemStack {
     }
 }
 
+/// Returns the container item left behind when `item` is consumed in crafting
+/// (for example, an empty bucket from a milk bucket).
 pub fn crafting_remainder(item: ItemId) -> Option<ItemId> {
     let name = match item.name() {
         "minecraft:water_bucket" | "minecraft:lava_bucket" | "minecraft:milk_bucket" => {

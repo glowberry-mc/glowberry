@@ -2,6 +2,8 @@ use glowberry_data::{BlockState, block::WATER};
 use serde_json::Value;
 
 use crate::{
+    block::{Blocks, Direction, supports_on},
+    decoration::FeatureWorld,
     random::FeatureRandom,
 };
 
@@ -58,6 +60,12 @@ impl Multiface {
         (directions, len)
     }
 
+    pub fn place(
+        &self,
+        level: &mut impl FeatureWorld,
+        random: &mut FeatureRandom,
+        pos: [i32; 3],
+    ) -> bool {
         if !open(get(level, pos)) {
             return false;
         }
@@ -84,6 +92,7 @@ impl Multiface {
 
     fn attach(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         pos: [i32; 3],
         faces: &[Direction],
@@ -103,6 +112,7 @@ impl Multiface {
         false
     }
 
+    fn put_face(&self, level: &mut impl FeatureWorld, pos: [i32; 3], face: Direction) -> bool {
         let existing = get(level, pos);
         let state = if existing.block() == self.state.block() {
             existing
@@ -119,6 +129,7 @@ impl Multiface {
             return false;
         };
         if state.get_str(face.name()) != Some("false")
+            || !supports_on(get(level, add(pos, face.offset())), face.opposite())
         {
             return false;
         }
@@ -130,6 +141,7 @@ impl Multiface {
 
     fn spread_from(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         pos: [i32; 3],
         face: Direction,

@@ -1396,6 +1396,7 @@ mod tests {
 
     #[test]
     fn vec3_matches_vanilla_coordinate_reader() {
+        // Local coordinate examples captured from vanilla 26.3.
         let origin = [10.0, 20.0, 30.0];
         for (input, auto_center, position, relative) in [
             ("1 -60 ~", true, [1.5, -60.0, 30.0], [false, false, true]),

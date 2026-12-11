@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::{
     block::{self, Blocks, Direction},
+    decoration::{FeatureWorld, Heightmap},
     random::FeatureRandom,
     trig,
 };
@@ -146,6 +147,7 @@ impl Ore {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {
@@ -206,6 +208,7 @@ impl Ore {
     /// so none are left out.
     fn fill(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [from, to]: [[f64; 3]; 2],
         low: [i32; 3],
@@ -283,6 +286,7 @@ impl Ore {
     /// the origin than the one before, up to seven.
     fn scatter(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -305,6 +309,12 @@ impl Ore {
 
     /// Whether a block that a target accepts goes in: one that touches air
     /// may be left out, by chance.
+    fn keeps(
+        &self,
+        level: &impl FeatureWorld,
+        random: &mut FeatureRandom,
+        [x, y, z]: [i32; 3],
+    ) -> bool {
         let exempt = if self.discard_on_air <= 0.0 {
             true
         } else if self.discard_on_air >= 1.0 {

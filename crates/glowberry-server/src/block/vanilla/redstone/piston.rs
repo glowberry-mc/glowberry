@@ -7,6 +7,8 @@
 //! pulse does to a sticky piston all come from its traces.
 
 use glowberry_data::{
+    BlockState, PistonResponse, block,
+    property::{Direction, EXTENDED, FACING, PISTON_TYPE, PistonKind, WATERLOGGED},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
@@ -83,13 +85,17 @@ fn is_moving(state: BlockState) -> bool {
     state.block() == block::MOVING_PISTON.block()
 }
 
+fn piston_type(sticky: bool) -> PistonKind {
     if sticky {
+        PistonKind::Sticky
     } else {
+        PistonKind::Normal
     }
 }
 
 /// Whether `base` is the extended piston this head belongs to.
 fn is_base_of(head: BlockState, base: BlockState) -> bool {
+    let sticky = head.get(PISTON_TYPE) == Some(PistonKind::Sticky);
     is_piston(base)
         && is_sticky_piston(base) == sticky
         && base.get(EXTENDED) == Some(true)
@@ -234,6 +240,8 @@ fn block_event(
         } else if kind == RETRACT
             && !pulled.data().is_air()
             && pushable(level, pulled, ahead, facing.opposite(), false, facing)
+            && (pulled.block().data().piston_response() == PistonResponse::Normal
+                || is_piston(pulled))
         {
             shift(level, pos, facing, false);
             pulls = true;
@@ -302,6 +310,11 @@ fn pushable(
         if id.data().destroy_speed == -1.0 {
             return false;
         }
+        match id.data().piston_response() {
+            PistonResponse::Block => return false,
+            PistonResponse::Destroy => return may_break,
+            PistonResponse::PushOnly => return motion == along,
+            PistonResponse::Normal | PistonResponse::IgnoreEntity => {}
         }
     }
     id.data().block_entity_type().is_none()
@@ -343,6 +356,7 @@ impl Structure {
         let state = level.block(start);
         if !pushable(level, state, start, motion, false, facing) {
             // What the head would hit may give way instead.
+            if extending && state.block().data().piston_response() == PistonResponse::Destroy {
                 self.destroy.push(start);
                 return true;
             }
@@ -428,6 +442,7 @@ impl Structure {
             if !pushable(level, state, ahead, motion, true, motion) || ahead == self.piston {
                 return false;
             }
+            if state.block().data().piston_response() == PistonResponse::Destroy {
                 self.destroy.push(ahead);
                 return true;
             }

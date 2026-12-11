@@ -67,6 +67,7 @@ pub fn read_disk_slice_with_accounter(
     read_disk_optional_slice_with_accounter(input, accounter)?.ok_or(Error::UnexpectedEndTag)
 }
 
+/// Reads an optional named disk root tag. A standalone `TAG_End` yields `Ok(None)`.
 pub fn read_disk_optional(
     reader: impl Read,
     limits: Limits,
@@ -103,6 +104,8 @@ pub fn read_disk_optional_slice_with_accounter(
     read_disk_inner(&mut cursor, accounter)
 }
 
+/// Reads a disk root compound, skipping the ignored root name bytes without
+/// decoding or allocating them.
 pub fn read_disk_compound(reader: impl Read, limits: Limits) -> Result<Compound, Error> {
     let mut accounter = Accounter::new(limits);
     read_disk_compound_with_accounter(reader, &mut accounter)
@@ -150,6 +153,7 @@ pub fn read_network_with_accounter(
     read_network_optional_with_accounter(reader, accounter)?.ok_or(Error::UnexpectedEndTag)
 }
 
+/// Reads an optional nameless network root tag. A zero type byte yields `Ok(None)`.
 pub fn read_network_optional(reader: impl Read, limits: Limits) -> Result<Option<Tag>, Error> {
     let mut accounter = Accounter::new(limits);
     read_network_optional_with_accounter(reader, &mut accounter)
@@ -233,16 +237,19 @@ pub fn read_zlib_file(path: impl AsRef<Path>, limits: Limits) -> Result<(String,
 
 /// Writes a named disk root tag (`type`, `name`, `payload`) to `writer`.
 ///
+/// Strings exceeding 65,535 modified UTF-8 bytes are written as empty strings.
 pub fn write_disk(writer: impl Write, name: &str, tag: &Tag) -> Result<(), Error> {
     let mut out = WriteOutput(writer);
     write_disk_inner(&mut out, name, tag, WriteMode::DiskFallback)
 }
 
+/// Writes a named disk root tag into a [`BufMut`], with the same string fallback as [`write_disk`].
 pub fn write_disk_buf(out: &mut impl BufMut, name: &str, tag: &Tag) -> Result<(), Error> {
     let mut sink = BufMutOutput(out);
     write_disk_inner(&mut sink, name, tag, WriteMode::DiskFallback)
 }
 
+/// Encodes a named disk root tag into a `Vec<u8>`, with the same string fallback as [`write_disk`].
 pub fn to_disk_bytes(name: &str, tag: &Tag) -> Result<Vec<u8>, Error> {
     let mut buf = Vec::new();
     write_disk_buf(&mut buf, name, tag)?;
@@ -511,6 +518,7 @@ fn read_disk_inner(
         return Ok(None);
     }
     let kind = TagKind::from_id(type_id).ok_or(Error::UnknownTagType(type_id))?;
+    // Return the root name without counting it towards the quota.
     let name_len = usize::from(input.read_u16()?);
     let (name, _) = input.read_mutf8(name_len)?;
     let tag = read_payload(input, kind, accounter)?;
@@ -529,6 +537,7 @@ fn read_disk_compound_inner(
     if kind != TagKind::Compound {
         return Err(Error::RootNotCompound(kind));
     }
+    // Skip the ignored root name bytes without decoding or allocating.
     let name_len = usize::from(input.read_u16()?);
     input.skip_bytes(name_len)?;
     let tag = read_payload(input, TagKind::Compound, accounter)?;
@@ -609,11 +618,13 @@ fn read_payload_iterative(
                 }
                 TagKind::Float => {
                     accounter.account_bytes(cost::FLOAT)?;
+                    // Vanilla normalises -0.0 to +0.0.
                     let v = input.read_f32()?;
                     completed = Some(Tag::Float(if v == 0.0 { 0.0 } else { v }));
                 }
                 TagKind::Double => {
                     accounter.account_bytes(cost::DOUBLE)?;
+                    // Vanilla normalises -0.0 to +0.0.
                     let v = input.read_f64()?;
                     completed = Some(Tag::Double(if v == 0.0 { 0.0 } else { v }));
                 }
@@ -985,7 +996,9 @@ trait Output {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WriteMode {
+    /// Strict network mode rejects oversized strings and collections.
     Strict,
+    /// Vanilla disk mode writes strings over 65,535 MUTF-8 bytes as empty strings.
     DiskFallback,
     /// Infallible network mode (`Tag::write_network`): oversized strings fall
     /// back to `""` and collections over `i32::MAX` are clamped so encoding
@@ -1138,6 +1151,8 @@ fn write_payload(out: &mut impl Output, root: &Tag, mode: WriteMode) -> Result<(
                         Tag::Compound(compound) if !compound.is_list_wrapper() => {
                             stack.push(WriteFrame::Compound(compound.entries().iter()));
                         }
+                        // Wrap non-compounds and `{ "": ... }` compounds under
+                        // `""` so vanilla unwraps them to the original values.
                         other => {
                             out.write_u8(other.type_id())?;
                             out.write_u16(0)?;

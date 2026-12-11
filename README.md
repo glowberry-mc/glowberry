@@ -102,7 +102,7 @@ A pack that changes world generation or adds a dimension stops the world from op
 
 ## Why the data step
 
-Glowberry's own code is MIT. Vanilla's block states, registries and tags belong to Mojang, so they are never committed. `cargo xtask datagen` runs Mojang's data generator on your machine, copies the fossil and structure templates out of the jar, and the build turns both into Rust.
+Glowberry's own code is MIT. `cargo xtask datagen` runs Mojang's data generator on your machine and extracts the structure templates Glowberry uses. The build uses that local data for its static tables. Glowberry also bakes content such as registry payloads, recipe displays and world generation definitions into a local cache.
 
 ## Why Glowberry exists
 
@@ -110,6 +110,7 @@ My homelab is a tower cobbled (haha) together from second-hand machines I bought
 
 I started Glowberry to find out how small a Minecraft server can get when you build it around memory. My priorities, in order: low RAM, then speed, then vanilla behaviour, without giving that last one up. On a flat world, Glowberry sits at about 6 MiB idle and 12 MiB with one player, compared to vanilla's 651 MiB and 880 MiB. It accepts players in under a tenth of a second, whereas vanilla takes about 10 seconds. In our tests it also filled a new player's view about five times faster than vanilla, though to be fair vanilla does more work per chunk today.
 
+Glowberry reads and writes vanilla 26.4 world and player files. It aims to match what players observe in vanilla. For example, the lighting tests compare light levels, and the world comparison reports block differences after terrain generation and decoration.
 
 ## Other servers
 
@@ -136,6 +137,7 @@ This will go out of date. If I've got your project wrong, or it has moved on, op
 
 A Minecraft server is a huge project for one person. You have the network protocol, world storage, lighting, terrain generation, survival, commands, and all the odd edge cases vanilla has built up over the years. I've been writing software for over a decade, starting with Python Discord bots as a teenager back in 2015, and even so I couldn't build all of this by hand on my own. Coding agents write most of the code here under my direction.
 
+I use pull requests, review agents and CI to check changes. The tests compare wire bytes, block states, light values and generated chunks against vanilla. The probes run Mojang's server locally as a black box and record what it does. A licence audit flagged some lighting and world generation code for further review. The project rules prohibit copying or translating Mojang's code. I also test in the vanilla client alongside the Azalea bot.
 
 If you spot anything that looks copied from vanilla or another project, please open an issue.
 

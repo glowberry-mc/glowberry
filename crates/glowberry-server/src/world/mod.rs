@@ -1738,6 +1738,7 @@ fn lock(dir: &Path) -> Result<File, String> {
 /// Creates a world in `dir`: its generator settings first, so a world with a
 /// `level.dat` always has them, then `level.dat` with the spawn.
 fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), String> {
+    // Vanilla chooses a seed across the full signed 64-bit range.
     let seed = config
         .seed
         .unwrap_or_else(|| getrandom::u64().expect("the OS has no random numbers") as i64);

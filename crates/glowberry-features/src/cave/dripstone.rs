@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::{
     block::{Blocks, Direction, is_water, state},
+    decoration::{FeatureWorld, Heightmap},
     random::FeatureRandom,
     value::{FloatProvider, IntProvider},
 };
@@ -29,6 +30,7 @@ impl Stone {
         }
     }
 
+    fn base_at(&self, level: &mut impl FeatureWorld, pos: [i32; 3]) -> bool {
         if self.replaceable.contains(get(level, pos)) {
             set(level, pos, self.base);
             return true;
@@ -36,12 +38,14 @@ impl Stone {
         false
     }
 
+    fn can_anchor(&self, level: &impl FeatureWorld, pos: [i32; 3]) -> bool {
         let anchor = get(level, pos);
         anchor.block() == self.base.block() || self.replaceable.contains(anchor)
     }
 
     fn spike(
         &self,
+        level: &mut impl FeatureWorld,
         anchor: [i32; 3],
         direction: Direction,
         length: i32,
@@ -107,6 +111,12 @@ impl Point {
         }
     }
 
+    pub fn place(
+        &self,
+        level: &mut impl FeatureWorld,
+        random: &mut FeatureRandom,
+        pos: [i32; 3],
+    ) -> bool {
         let below = add(pos, Direction::Down.offset());
         let above = add(pos, Direction::Up.offset());
         let direction = match (
@@ -208,6 +218,12 @@ impl Cluster {
         }
     }
 
+    pub fn place(
+        &self,
+        level: &mut impl FeatureWorld,
+        random: &mut FeatureRandom,
+        pos: [i32; 3],
+    ) -> bool {
         // The origin may be water even where the columns may not.
         if !hollow(get(level, pos)) {
             return false;
@@ -234,6 +250,7 @@ impl Cluster {
 
     fn column(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         pos: [i32; 3],
         ClusterSample {
@@ -325,6 +342,12 @@ impl Cluster {
 
     /// The first block in `direction` that isn't open, unless that is water
     /// a cluster can't grow in.
+    fn anchor(
+        &self,
+        level: &impl FeatureWorld,
+        pos: [i32; 3],
+        direction: Direction,
+    ) -> Option<[i32; 3]> {
         let at = scan_until(level, pos, direction, self.reach, |state| self.open(state))?;
         (!hollow(get(level, at))).then_some(at)
     }
@@ -347,6 +370,7 @@ impl Cluster {
 
     fn layer(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         mut pos: [i32; 3],
         direction: Direction,
@@ -359,6 +383,7 @@ impl Cluster {
         }
     }
 
+    fn can_pool(&self, level: &impl FeatureWorld, pos: [i32; 3]) -> bool {
         let floor = get(level, pos).block();
         let fill = |at| {
             let state = get(level, at);
@@ -380,11 +405,18 @@ fn hollow(block: BlockState) -> bool {
     block.data().is_air() || block.block() == WATER.block()
 }
 
+fn scan(
+    level: &impl FeatureWorld,
+    pos: [i32; 3],
+    direction: Direction,
+    reach: i32,
+) -> Option<[i32; 3]> {
     scan_until(level, pos, direction, reach, hollow)
 }
 
 /// The first position within `reach` that isn't `open`.
 fn scan_until(
+    level: &impl FeatureWorld,
     mut pos: [i32; 3],
     direction: Direction,
     reach: i32,
@@ -432,6 +464,12 @@ impl Large {
         }
     }
 
+    pub fn place(
+        &self,
+        level: &mut impl FeatureWorld,
+        random: &mut FeatureRandom,
+        pos: [i32; 3],
+    ) -> bool {
         if !hollow(get(level, pos)) {
             return false;
         }
@@ -535,6 +573,7 @@ impl Formation {
         (curve * f64::from(self.scale) / RADIAL_SCALE * radius) as i32
     }
 
+    fn anchor_in(mut self, level: &impl FeatureWorld, wind: Wind) -> Option<Self> {
         while self.radius >= 1 {
             let reach = self.height(0.0).min(10);
             for distance in 0..reach {
@@ -572,6 +611,13 @@ impl Formation {
         None
     }
 
+    fn place(
+        self,
+        level: &mut impl FeatureWorld,
+        random: &mut FeatureRandom,
+        wind: Wind,
+        config: &Large,
+    ) {
         let radius = self.radius;
         // Distances repeat across each disk. Cache the profile by squared
         // distance for the vanilla radii, avoiding power and log per column.

@@ -1,6 +1,7 @@
 use super::{Growth, decorators::offset, replaceable};
 use crate::{
     block::{Blocks, Direction, is_water},
+    decoration::FeatureWorld,
     feature::Registries,
     provider::StateProvider,
     random::FeatureRandom,
@@ -53,6 +54,7 @@ impl MangroveRoots {
 
     pub(super) fn place(
         &self,
+        growth: &mut Growth<'_, impl FeatureWorld>,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
         base: [i32; 3],
@@ -114,6 +116,7 @@ impl MangroveRoots {
     )]
     fn trace(
         &self,
+        growth: &Growth<'_, impl FeatureWorld>,
         random: &mut FeatureRandom,
         base: [i32; 3],
         pos: [i32; 3],

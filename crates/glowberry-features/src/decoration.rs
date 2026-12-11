@@ -68,6 +68,7 @@ impl Heightmap {
 
 /// The chunks a decoration may read and write: the chunk being decorated
 /// and its eight neighbours. Coordinates are world coordinates.
+pub trait FeatureWorld {
     /// The block at a position, or air outside the region and the world.
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState;
     /// Sets a block, doing nothing outside the region and the world.
@@ -111,6 +112,7 @@ impl Heightmap {
 
 struct Seeded<'a, L>(&'a mut L, i64);
 
+impl<L: FeatureWorld> FeatureWorld for Seeded<'_, L> {
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         self.0.block(x, y, z)
     }
@@ -268,12 +270,14 @@ impl Features {
     }
 
     /// Decorates the chunk at `chunk`, writing into it and its neighbours.
+    pub fn decorate(&self, chunk: (i32, i32), level: &mut impl FeatureWorld) {
         self.decorate_with(chunk, level, |_, _, _| {});
     }
 
     /// As [`Self::decorate`], calling `before` as each step begins with the
     /// step, the level and the chunk's decoration seed. Vanilla places a
     /// step's structures there, ahead of its features.
+    pub fn decorate_with<L: FeatureWorld>(
         &self,
         chunk: (i32, i32),
         level: &mut L,
@@ -294,6 +298,7 @@ impl Features {
                 }
                 random.feature_seed(decoration, index, step);
                 let in_biome = |level: &_, [x, y, z]: [i32; 3]| {
+                    self.lists(FeatureWorld::biome(level, x, y, z), feature)
                 };
                 self.placed[feature].place(&mut level, &mut random, origin, &in_biome);
             }

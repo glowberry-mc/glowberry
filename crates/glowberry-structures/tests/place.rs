@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use glowberry_data::{BlockId, BlockState, FluidId, SyncedRegistry, block};
 use glowberry_features::{
     block_entity::{default_data, with_metadata},
+    decoration::{FeatureWorld, Heightmap},
     random::{CarverRandom, FeatureRandom},
 };
 use glowberry_nbt::{Compound, Limits, Tag, read_disk_compound_slice};
@@ -152,6 +153,7 @@ impl Layered {
     }
 }
 
+impl FeatureWorld for Layered {
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         self.changed
             .get(&[x, y, z])
@@ -290,6 +292,7 @@ impl World for Layered {
 
 impl Terrain for Layered {
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
+        FeatureWorld::height(self, heightmap, x, z)
     }
 
     fn biome(&self, _: [i32; 3]) -> u16 {
@@ -300,6 +303,7 @@ impl Terrain for Layered {
         if self.flat_depth {
             -63
         } else {
+            FeatureWorld::sea_level(self)
         }
     }
 
@@ -333,6 +337,7 @@ impl Terrain for Layered {
     }
 
     fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
+        FeatureWorld::is_cold(self, biome, pos)
     }
 }
 

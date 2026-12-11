@@ -2,12 +2,14 @@ import com.mojang.authlib.GameProfile;
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
@@ -33,6 +35,9 @@ public final class BlockProbe {
         Path out = Path.of(args[0]);
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        try (var writer = new PrintWriter(Files.newBufferedWriter(out.resolve("block_families.txt")))) {
+            families(writer);
+        }
         try (var storage = LevelStorageSource.createDefault(Path.of(args[1])).createAccess("blocks")) {
             try (var server = GameTestServer.create(Thread.currentThread(), storage,
                     ServerPacksSource.createVanillaTrustedRepository(), Optional.empty(), false, 1)) {
@@ -49,6 +54,20 @@ public final class BlockProbe {
         } finally {
             Util.shutdownExecutors();
         }
+    }
+
+    // Ordinals are local to this dump. A row starts with the block id, then
+    // lists its behaviour groups from most to least specific.
+    static void families(PrintWriter out) {
+        var families = new HashMap<Class<?>, Integer>();
+        BuiltInRegistries.BLOCK.forEach(block -> {
+            out.print(BuiltInRegistries.BLOCK.getKey(block).getPath());
+            for (Class<?> kind = block.getClass(); kind != Block.class; kind = kind.getSuperclass()) {
+                int ordinal = families.computeIfAbsent(kind, key -> families.size());
+                out.print(" " + ordinal);
+            }
+            out.println();
+        });
     }
 
     static void walls(ServerLevel level, PrintWriter out) {

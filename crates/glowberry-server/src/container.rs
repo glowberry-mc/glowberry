@@ -7,6 +7,7 @@ use std::ops::Range;
 use bytes::Bytes;
 use glowberry_data::{
     Aabb, BlockState, StaticRegistry,
+    property::{CHEST_TYPE, ChestHalf, Direction, FACING},
     recipe_book::{BookMenu, BookRecipe},
 };
 use glowberry_protocol::{
@@ -108,6 +109,8 @@ pub enum ContainerKind {
     },
     Storage {
         kind: StorageKind,
+        /// The sole block for a single chest or barrel, or the `RIGHT` half
+        /// (slots 0..27) of a double chest.
         primary: BlockPos,
         /// The `LEFT` half (slots 27..54) of a double chest, if paired.
         secondary: Option<BlockPos>,
@@ -632,6 +635,8 @@ impl OpenContainer {
                     let second = block_at(*sec);
                     second.block().name() == kind.id()
                         && within_reach(player_pos, *sec)
+                        && first.get(CHEST_TYPE) == Some(ChestHalf::Right)
+                        && second.get(CHEST_TYPE) == Some(ChestHalf::Left)
                         && first.get(FACING) == second.get(FACING)
                 } else {
                     true
@@ -666,6 +671,9 @@ fn menu_type_id(name: &str) -> i32 {
         .unwrap_or_else(|| panic!("vanilla has {name} menu")) as i32
 }
 
+/// Resolves a chest or trapped chest at `pos` into `(primary, secondary)` where
+/// `primary` is always the `RIGHT` half (slots 0..27) and `secondary` is the
+/// `LEFT` half (slots 27..54), in vanilla slot order.
 pub fn resolve_chest_pair(
     pos: BlockPos,
     block_at: impl Fn(BlockPos) -> BlockState,
@@ -674,19 +682,24 @@ pub fn resolve_chest_pair(
     let Some(facing) = state.get(FACING) else {
         return (pos, None);
     };
+    let check_partner = |partner_pos: BlockPos, expected_type: ChestHalf| -> bool {
         let other = block_at(partner_pos);
         other.block() == state.block()
             && other.get(FACING) == Some(facing)
             && other.get(CHEST_TYPE) == Some(expected_type)
     };
     match state.get(CHEST_TYPE) {
+        Some(ChestHalf::Right) => {
             let left_pos = relative(pos, facing.counter_clockwise());
+            if check_partner(left_pos, ChestHalf::Left) {
                 (pos, Some(left_pos))
             } else {
                 (pos, None)
             }
         }
+        Some(ChestHalf::Left) => {
             let right_pos = relative(pos, facing.clockwise());
+            if check_partner(right_pos, ChestHalf::Right) {
                 (right_pos, Some(pos))
             } else {
                 (pos, None)
@@ -1294,11 +1307,13 @@ mod tests {
             .default_state()
             .with(FACING, Direction::South)
             .unwrap()
+            .with(CHEST_TYPE, ChestHalf::Right)
             .unwrap();
         let left_state = chest_id
             .default_state()
             .with(FACING, Direction::South)
             .unwrap()
+            .with(CHEST_TYPE, ChestHalf::Left)
             .unwrap();
         let world_block = |p: BlockPos| {
             if p == right {

@@ -11,6 +11,7 @@ pub mod start;
 pub mod template;
 pub mod transform;
 
+use glowberry_features::decoration::FeatureWorld;
 use glowberry_nbt::Compound;
 
 pub use placement::{Structures, Terrain};
@@ -18,6 +19,7 @@ pub use shape::wall_under_foliage;
 pub use start::{Bounds, Piece, PieceKind, Start};
 
 /// What placing a structure needs of the world beyond what features do.
+pub trait World: FeatureWorld {
     /// Adds an entity from its save data, which holds its `id` and `Pos`.
     /// The world gives it an identity of its own.
     fn add_entity(&mut self, data: Compound);

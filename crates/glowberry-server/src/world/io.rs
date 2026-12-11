@@ -2,6 +2,9 @@
 //! compresses and writes them, so the game thread only installs finished
 //! chunks and hands over copies to save.
 //!
+//! Reads take priority over queued writes, as in vanilla. A
+//! read for a chunk whose write hasn't landed yet is served from the queue,
+//! and a second save of the same chunk replaces the queued one in place.
 //!
 //! A chunk that isn't on disk, or is only partly generated, is generated:
 //! flat chunks on the spot, vanilla's terrain in stages by the pipeline

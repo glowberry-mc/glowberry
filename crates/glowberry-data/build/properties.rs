@@ -184,6 +184,38 @@ pub fn generate(out_dir: &Path, report: &Value, registries: &Value) {
     fs::write(out_dir.join("properties.rs"), out).unwrap();
 }
 
+/// Vanilla reuses some serialised names for unrelated value types.
+fn property_kind(name: &str, values: &[&str]) -> (String, String) {
+    let has = |value| values.contains(&value);
+    let (prefix, ty) = match name {
+        "east" | "north" | "south" | "west" if has("up") => ("", "WireLink"),
+        "east" | "north" | "south" | "west" if has("low") => ("WALL_", "WallHeight"),
+        "east" | "north" | "south" | "west" => ("FENCE_", "bool"),
+        "half" if has("upper") => ("DOUBLE_BLOCK_", "TallHalf"),
+        "half" => ("", "BlockHalf"),
+        "instrument" => ("", "NoteSound"),
+        "orientation" => ("", "FaceAlignment"),
+        "creaking_heart_state" => ("", "HeartActivity"),
+        "potent_sulfur_state" => ("", "SulfurVentPhase"),
+        "sculk_sensor_phase" => ("", "SculkListeningPhase"),
+        "tilt" => ("", "DripleafTilt"),
+        "trial_spawner_state" => ("", "TrialPhase"),
+        "vault_state" => ("", "VaultPhase"),
+        "facing" => ("", "Direction"),
+        "shape" if has("straight") => ("", "StairCorner"),
+        "shape" => ("RAIL_", "TrackShape"),
+        "mode" if has("save") => ("STRUCTURE_", "StructureAction"),
+        "mode" if has("compare") => ("COMPARATOR_", "Comparison"),
+        "mode" => ("TEST_BLOCK_", "TestBlockAction"),
+        "type" if has("single") => ("CHEST_", "ChestHalf"),
+        "type" if has("sticky") => ("PISTON_", "PistonKind"),
+        "type" => ("SLAB_", "SlabLayer"),
+        _ if has("true") && has("false") && values.len() == 2 => ("", "bool"),
+        _ if values.iter().all(|v| v.parse::<u8>().is_ok()) => ("", "u8"),
+        _ => return (const_name(name), pascal_case(name)),
+    };
+    (format!("{prefix}{}", const_name(name)), ty.to_owned())
+}
 
 fn pascal_case(value: &str) -> String {
     value

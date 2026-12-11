@@ -1,5 +1,6 @@
 [package]
 name = "glowberry-structures"
+description = "Structure starts and placement for Minecraft 26.4."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

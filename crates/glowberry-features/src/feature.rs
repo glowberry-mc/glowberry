@@ -7,6 +7,7 @@ use serde_json::Value;
 use crate::{
     cave::Cave,
     crevasse::Crevasse,
+    decoration::FeatureWorld,
     fossil::Fossil,
     iceberg::Iceberg,
     mushroom::HugeMushroom,
@@ -84,6 +85,7 @@ impl Placed {
 
     /// Runs the placement from `origin` and the feature wherever it lands.
     /// Whether the feature placed anything.
+    pub fn place<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -270,6 +272,7 @@ impl Feature {
         }
     }
 
+    pub fn place<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -342,6 +345,7 @@ impl Feature {
 /// get their top half too, when there is room for it.
 fn simple_block(
     provider: &StateProvider,
+    level: &mut impl FeatureWorld,
     random: &mut FeatureRandom,
     [x, y, z]: [i32; 3],
 ) -> bool {

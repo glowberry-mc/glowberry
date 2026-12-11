@@ -15,6 +15,7 @@ fn collision_and_occlusion_match_vanilla() {
     assert_eq!(stone.collision, stone.occlusion);
 
     let slab = block::OAK_SLAB
+        .with(SLAB_TYPE, SlabLayer::Bottom)
         .unwrap()
         .data();
     let half_cube = Aabb {
@@ -26,6 +27,7 @@ fn collision_and_occlusion_match_vanilla() {
 
     let air = block::AIR.data();
     assert!(air.collision.boxes().is_empty() && air.occlusion.boxes().is_empty());
+    assert!(!stone.collision_depends_on_context());
     for state in [
         block::DANDELION,
         block::BAMBOO,
@@ -34,6 +36,7 @@ fn collision_and_occlusion_match_vanilla() {
         block::WATER,
         block::MOVING_PISTON,
     ] {
+        assert!(state.data().collision_depends_on_context(), "{state:?}");
     }
 }
 
@@ -63,6 +66,7 @@ fn light_and_heightmap_predicates_match_vanilla() {
     assert_eq!(block::GLOWSTONE.data().light_emission, 15);
     let glass = block::GLASS.data();
     assert_eq!(glass.light_block, 0);
+    assert!(glass.passes_skylight_below());
     let stone = block::STONE.data();
     assert_eq!(stone.light_block, 15);
 
@@ -109,8 +113,9 @@ fn water_levels_and_waterlogging_match_vanilla() {
 
 #[test]
 fn every_oak_stair_state_round_trips() {
+    use BlockHalf::{Bottom, Top};
     use Direction::{East, North, South, West};
-    use Half::{Bottom, Top};
+    use StairCorner::{InnerLeft, InnerRight, OuterLeft, OuterRight, Straight};
 
     let info = block::OAK_STAIRS.block().info();
     let mut offset = 0;
@@ -148,6 +153,7 @@ fn every_oak_stair_state_round_trips() {
 
 #[test]
 fn every_redstone_wire_state_round_trips() {
+    use WireLink::{None as Disconnected, Side, Up};
 
     let info = block::REDSTONE_WIRE.block().info();
     let sides = [Up, Side, Disconnected];
@@ -194,11 +200,12 @@ fn parses_state_strings_using_the_default_for_omitted_properties() {
         .parse()
         .unwrap();
     assert_eq!(state.get_str("shape"), Some("inner_left"));
-    assert_eq!(state.get(HALF), Some(Half::Bottom));
+    assert_eq!(state.get(HALF), Some(BlockHalf::Bottom));
     assert_eq!(state.get(FACING), Some(Direction::South));
     assert_eq!(state.get(WATERLOGGED), Some(true));
     assert_eq!(
         state.with_str("shape", "outer_left"),
+        state.with(SHAPE, StairCorner::OuterLeft)
     );
     assert_eq!("minecraft:stone".parse(), Ok(block::STONE));
     assert_eq!(
@@ -225,6 +232,7 @@ fn block_and_item_facts_match_vanilla() {
     let stone = block::STONE.block().data();
     assert_eq!(stone.destroy_speed, 1.5);
     assert_eq!(stone.explosion_resistance, 6.0);
+    assert!(block::STONE.data().needs_harvest_tool());
     assert_eq!(stone.block_entity_type(), None);
     assert_eq!(
         block::CHEST
@@ -236,6 +244,7 @@ fn block_and_item_facts_match_vanilla() {
         "minecraft:chest"
     );
     assert!(block::WATER.data().is_replaceable());
+    assert!(block::WHEAT.data().takes_random_ticks());
 }
 
 #[test]
@@ -303,6 +312,7 @@ fn block_sounds_and_hardness_match_vanilla() {
     let obsidian = block::OBSIDIAN.block().data();
     assert_eq!(obsidian.destroy_speed, 50.0);
     assert_eq!(obsidian.explosion_resistance, 1200.0);
+    assert!(block::OBSIDIAN.block().needs_harvest_tool());
     assert_eq!(obsidian.sound_group(), stone_sound);
 
     let planks_sound = block::OAK_PLANKS.block().data().sound_group();
@@ -358,14 +368,20 @@ fn tool_components_match_vanilla() {
     assert_eq!(diamond_pick.mining_speed(stone), 8.0);
     assert_eq!(diamond_pick.mining_speed(obsidian), 8.0);
     assert_eq!(diamond_pick.mining_speed(oak_log), 1.0);
+    assert!(diamond_pick.can_harvest(stone));
+    assert!(diamond_pick.can_harvest(obsidian));
+    assert!(!diamond_pick.can_harvest(oak_log));
 
     // Iron pickaxe mines obsidian at pickaxe speed, but cannot harvest it.
     let iron_pick = tool("iron_pickaxe");
     assert_eq!(iron_pick.mining_speed(obsidian), 6.0);
+    assert!(!iron_pick.can_harvest(obsidian));
+    assert!(iron_pick.can_harvest(stone));
 
     let sword = tool("diamond_sword");
     assert_eq!(sword.damage_per_block, 2);
     assert_eq!(sword.mining_speed(cobweb), 15.0);
+    assert!(sword.can_harvest(cobweb));
     assert!(sword.mining_speed(block::BAMBOO.block()) > 1e30);
 
     assert!(ItemId::from_name("stone").unwrap().tool().is_none());

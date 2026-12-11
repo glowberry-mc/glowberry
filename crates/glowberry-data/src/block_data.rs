@@ -95,8 +95,8 @@ impl BlockId {
 
     /// True if breaking this block without an appropriate tool yields no drops
     /// and mines at the slower penalty rate.
-        self.default_state()
-            .data()
+    pub fn needs_harvest_tool(self) -> bool {
+        self.default_state().data().needs_harvest_tool()
     }
 }
 
@@ -177,6 +177,7 @@ pub struct BlockStateData {
 /// What a piston does to a block in its way, in vanilla's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
+pub enum PistonResponse {
     /// Pushed, and pulled by a sticky piston.
     Normal,
     /// Pushed, but never pulled.
@@ -212,6 +213,7 @@ impl Instrument {
 
 impl BlockData {
     /// Whether the block can power its neighbours of its own accord.
+    pub fn emits_redstone(&self) -> bool {
         self.redstone & 1 != 0
     }
 
@@ -220,7 +222,13 @@ impl BlockData {
         self.redstone & 2 != 0
     }
 
+    pub fn piston_response(&self) -> PistonResponse {
         match self.redstone >> 2 {
+            0 => PistonResponse::Normal,
+            1 => PistonResponse::PushOnly,
+            2 => PistonResponse::Destroy,
+            3 => PistonResponse::Block,
+            _ => PistonResponse::IgnoreEntity,
         }
     }
 
@@ -246,11 +254,16 @@ state_flags! {
     AIR = 0 => is_air;
     LEAVES = 3 => is_leaves;
     REPLACEABLE = 4 => is_replaceable;
+    RANDOM_TICKS = 5 => takes_random_ticks;
+    CORRECT_TOOL = 6 => needs_harvest_tool;
+    SKYLIGHT_DOWN = 7 => passes_skylight_below;
+    DYNAMIC_SHAPE = 8 => collision_depends_on_context;
     OCEAN_FLOOR = 10 => is_ocean_floor;
     MOTION_BLOCKING = 11 => is_motion_blocking;
     MOTION_BLOCKING_NO_LEAVES = 12 => is_motion_blocking_no_leaves;
     LAND_PASSABLE = 13 => is_land_passable;
     SOLID = 14 => is_solid;
+    REDSTONE_CONDUCTOR = 15 => conducts_redstone;
 }
 
 impl BlockStateData {
@@ -390,6 +403,7 @@ impl ToolData {
 
     /// Whether this tool harvests drops from `block`: the first matching rule
     /// that specifies `correct_for_drops` wins, defaulting to false.
+    pub fn can_harvest(&self, block: BlockId) -> bool {
         for rule in self.rules {
             if let Some(correct) = rule.correct_for_drops
                 && rule.blocks.contains(block)
@@ -476,6 +490,7 @@ pub struct Aabb {
 impl ShapeId {
     /// Block-local boxes in vanilla's empty collision context at the origin.
     ///
+    /// Check `BlockStateData::collision_depends_on_context` before using this for collision.
     pub fn boxes(self) -> &'static [Aabb] {
         let index = usize::from(self.0);
         &SHAPE_BOXES[SHAPE_OFFSETS[index] as usize..SHAPE_OFFSETS[index + 1] as usize]

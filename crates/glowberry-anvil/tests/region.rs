@@ -1,3 +1,4 @@
+//! Checks vanilla's region file layout and sector allocation.
 
 use std::{fs, path::PathBuf};
 

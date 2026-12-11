@@ -504,6 +504,8 @@ impl Game {
             return true;
         }
         let tool_data = tool.item().tool();
+        let correct = !state.data().needs_harvest_tool()
+            || tool_data.is_some_and(|t| t.can_harvest(state.block()));
         self.wear_tool(index, state);
         if removed && correct {
             self.players[index].add_exhaustion(0.005);
@@ -1247,6 +1249,7 @@ impl Game {
         }
     }
 
+    /// Spawns a block's drop at a random spot inside the block.
         if stack.is_empty() {
             return;
         }

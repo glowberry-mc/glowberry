@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use super::mark_above;
 use crate::{
+    block, decoration::FeatureWorld, feature::Registries, predicate::BlockPredicate,
     provider::StateProvider, random::FeatureRandom,
 };
 
@@ -33,6 +34,7 @@ impl Lake {
 
     pub(super) fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -92,6 +94,7 @@ impl Lake {
     }
 }
 
+fn get(level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> BlockState {
     level.block(x, y, z)
 }
 

@@ -83,12 +83,14 @@ fn target_power(level: &BlockWorld<'_>, pos: BlockPos) -> u8 {
         }
     }
     let [_, above, sides @ ..] = around;
+    let covered = above.data().conducts_redstone();
     let mut from_wires = 0;
     for (state, side) in sides.into_iter().zip(&POWER_ORDER[2..]) {
         let at = relative(pos, *side);
         from_wires = from_wires.max(wire_power(state));
         // Wire climbs a step unless something solid sits on this wire, and
         // drops down one unless the block beside is in the way.
+        if state.data().conducts_redstone() {
             if !covered {
                 from_wires = from_wires.max(wire_power(level.block(relative(at, Direction::Up))));
             }
@@ -135,6 +137,7 @@ fn notify_neighbouring_wires(level: &mut BlockWorld<'_>, pos: BlockPos) {
     }
     for side in SIDES {
         let at = relative(pos, side);
+        let vertical = if level.block(at).data().conducts_redstone() {
             Direction::Up
         } else {
             Direction::Down

@@ -248,6 +248,7 @@ fn switch(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
         .into_iter()
         .filter(|&face| nearby_rail(level, relative(pos, face)).is_some())
         .count();
+    if rails == 3 && level.source().data().emits_redstone() {
         let powered = level.is_powered(pos);
         let candidates = HORIZONTAL.map(|face| {
             nearby_rail(level, relative(pos, face))

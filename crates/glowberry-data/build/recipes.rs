@@ -139,6 +139,7 @@ fn emit_shaped(out: &mut String, id: &str, doc: &Value, items: &HashMap<String, 
         .map(|row| row.as_str().unwrap().chars().collect())
         .collect();
 
+    // Trim empty outer rows and columns so the pattern can match anywhere in the grid.
     let (mut min_r, mut max_r) = (usize::MAX, 0usize);
     let (mut min_c, mut max_c) = (usize::MAX, 0usize);
     for (r, row) in rows.iter().enumerate() {

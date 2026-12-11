@@ -34,6 +34,8 @@ use glowberry_data::BlockState;
 use serde_json::Value;
 
 use crate::{
+    block, decoration::FeatureWorld, predicate::BlockPredicate, random::FeatureRandom,
+    value::IntProvider,
 };
 
 /// The four sides a column checks, north, east, south, west.
@@ -90,6 +92,7 @@ impl Crevasse {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -155,11 +158,27 @@ impl Crevasse {
 
     /// The highest carvable block with air above, within half `range` of
     /// `near`.
+    fn floor(
+        &self,
+        level: &impl FeatureWorld,
+        x: i32,
+        z: i32,
+        near: i32,
+        range: i32,
+    ) -> Option<i32> {
         (near - range / 2..=near + range / 2).rev().find(|&y| {
             level.block(x, y + 1, z).data().is_air() && self.carvable.test(level, [x, y, z])
         })
     }
 
+    fn column(
+        &self,
+        level: &impl FeatureWorld,
+        x: i32,
+        z: i32,
+        near: i32,
+        cut: i32,
+    ) -> Option<Column> {
         let floor = self.floor(level, x, z, near, self.column_range)?;
         let mut bottom = floor;
         while bottom > floor - cut + 1 && self.carvable.test(level, [x, bottom - 1, z]) {
@@ -175,6 +194,7 @@ impl Crevasse {
     }
 
     /// Cuts `column`, sealing its sides as it goes.
+    fn write(&self, level: &mut impl FeatureWorld, column: &Column, water: i32) {
         let Column {
             x,
             z,
@@ -215,6 +235,13 @@ impl Crevasse {
 
     /// Puts `block` at `pos` unless what is there is a barrier or the same
     /// block as `cut`, which the next position is about to become.
+    fn seal(
+        &self,
+        level: &mut impl FeatureWorld,
+        pos: [i32; 3],
+        cut: BlockState,
+        block: BlockState,
+    ) {
         let [x, y, z] = pos;
         if !self.barrier.test(level, pos) && level.block(x, y, z).block() != cut.block() {
             level.set_block(x, y, z, block);

@@ -1,5 +1,6 @@
 use super::{Attachment, Growth, HORIZONTAL, Tree, layer, replaceable};
 use crate::block::Blocks;
+use crate::{decoration::FeatureWorld, random::FeatureRandom, trig, value::IntProvider};
 use glowberry_data::BlockState;
 use serde_json::Value;
 
@@ -75,6 +76,7 @@ impl ExtraTrunk {
 
     pub(super) fn place(
         &self,
+        growth: &mut Growth<'_, impl FeatureWorld>,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
         height: i32,
@@ -397,6 +399,7 @@ impl ExtraFoliage {
     )]
     pub(super) fn place(
         &self,
+        growth: &mut Growth<'_, impl FeatureWorld>,
         random: &mut FeatureRandom,
         tree: &Tree,
         at: &Attachment,
@@ -567,6 +570,7 @@ impl ExtraFoliage {
 }
 
 fn hanging_leaves(
+    growth: &mut Growth<'_, impl FeatureWorld>,
     random: &mut FeatureRandom,
     tree: &Tree,
     at: &Attachment,

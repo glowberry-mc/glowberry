@@ -15,6 +15,13 @@
 //!
 //! ## Lone surrogates
 //!
+//! Java strings are arbitrary UTF-16 and `DataInputStream.readUTF` accepts
+//! unpaired surrogates, which a Rust `String` cannot represent. Decoding
+//! replaces any lone surrogate with U+FFFD while still counting its UTF-16 code
+//! unit for byte accounting. This is the one case where a decode/encode round
+//! trip is not byte-exact against Java. Overlong encodings, malformed
+//! continuation bytes and 4 byte UTF-8 follow `DataInputStream.readUTF`
+//! directly.
 
 use crate::Error;
 
@@ -75,6 +82,8 @@ pub fn encode_into(text: &str, out: &mut Vec<u8>) -> Result<u16, Error> {
 
 /// Decodes modified UTF-8 bytes into a `String` and returns `(string, utf16_len)`.
 ///
+/// `utf16_len` is the number of Java `char` (UTF-16) code units, which matches
+/// `String.length()` for vanilla's NBT byte accounting.
 pub fn decode(bytes: &[u8]) -> Result<(String, usize), Error> {
     // Fast path: pure ASCII is identical in UTF-8, MUTF-8 and UTF-16 length.
     if bytes.is_ascii() {

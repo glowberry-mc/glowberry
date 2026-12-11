@@ -2,6 +2,8 @@ use glowberry_data::block::{LAVA, WATER};
 use serde_json::Value;
 
 use crate::{
+    block::{Blocks, Direction, is_water, supports_on},
+    decoration::{FeatureWorld, Heightmap},
     feature::{InBiome, Placed, Registries},
     predicate::{BlockPredicate, survives},
     provider::StateProvider,
@@ -47,6 +49,7 @@ impl Patch {
         }
     }
 
+    pub fn place<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -93,6 +96,7 @@ impl Patch {
                 }
                 let ground = add(air, into_ground);
                 if !get(level, air).data().is_air()
+                    || !supports_on(get(level, ground), self.surface.opposite())
                 {
                     continue;
                 }
@@ -143,6 +147,7 @@ impl Patch {
 
     fn replace_column(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         mut pos: [i32; 3],
         depth: i32,
@@ -167,6 +172,7 @@ impl Patch {
     }
 }
 
+fn enclosed(level: &impl FeatureWorld, pos: [i32; 3]) -> bool {
     [
         Direction::North,
         Direction::East,
@@ -175,6 +181,7 @@ impl Patch {
         Direction::Down,
     ]
     .into_iter()
+    .all(|side| supports_on(get(level, add(pos, side.offset())), side.opposite()))
 }
 
 #[derive(Debug)]
@@ -217,6 +224,7 @@ impl Roots {
         }
     }
 
+    pub fn place<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -273,6 +281,7 @@ impl Roots {
                 if get(level, at).data().is_air()
                     && let Some(state) = self.hanging.pick(level, random, at)
                     && survives(state, level, at)
+                    && supports_on(get(level, add(at, [0, 1, 0])), Direction::Down)
                 {
                     set(level, at, state);
                 }
@@ -282,6 +291,7 @@ impl Roots {
         true
     }
 
+    fn level_enough(&self, level: &impl FeatureWorld, pos: [i32; 3]) -> bool {
         Direction::HORIZONTAL.into_iter().all(|direction| {
             let [x, y, z] = add(
                 pos,

@@ -3,6 +3,8 @@
 use glowberry_data::{
     BlockState, TagKey, block,
     property::{
+        AXIS, BlockHalf, CANDLES, Direction, ENABLED, FACING, HALF, LAYERS, LIT, SIGNAL_FIRE,
+        SLAB_TYPE, SNOWY as SNOWY_PROPERTY, SlabLayer, WATERLOGGED,
     },
     tags,
 };
@@ -42,10 +44,13 @@ pub static SLAB: Behaviour = Behaviour {
     placement: |context, block| {
         let existing = context.block(context.pos());
         if existing.block() == block {
+            let double = set(existing, SLAB_TYPE, SlabLayer::Double);
             return Some(set(double, WATERLOGGED, false));
         }
         let half = if upper_half(context) {
+            SlabLayer::Top
         } else {
+            SlabLayer::Bottom
         };
         Some(waterlog(
             context,
@@ -54,6 +59,7 @@ pub static SLAB: Behaviour = Behaviour {
     },
     replaceable: |context, state| {
         let kind = state.get(SLAB_TYPE);
+        if kind == Some(SlabLayer::Double) || context.item.item() != state.block().as_item() {
             return false;
         }
         if !context.into_clicked {
@@ -62,6 +68,7 @@ pub static SLAB: Behaviour = Behaviour {
         // Clicking the open half of a slab fills it in.
         let above = context.click_height() > 0.5;
         let face = context.face();
+        if kind == Some(SlabLayer::Bottom) {
             face == Direction::Up || above && face.is_horizontal()
         } else {
             face == Direction::Down || !above && face.is_horizontal()
@@ -80,12 +87,16 @@ pub static TRAPDOOR: Behaviour = Behaviour {
         let state = block.default_state();
         let state = if !context.into_clicked && face.is_horizontal() {
             let half = if context.click_height() > 0.5 {
+                BlockHalf::Top
             } else {
+                BlockHalf::Bottom
             };
             set(set(state, FACING, face), HALF, half)
         } else {
             let half = if face == Direction::Up {
+                BlockHalf::Bottom
             } else {
+                BlockHalf::Top
             };
             let facing = context.look_horizontal().opposite();
             set(set(state, FACING, facing), HALF, half)

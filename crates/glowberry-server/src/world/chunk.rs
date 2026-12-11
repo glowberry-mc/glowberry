@@ -63,6 +63,7 @@ impl Section {
         };
         section.blocks.count(|state, count| {
             let data = state.data();
+            if data.takes_random_ticks() {
                 section.random_blocks += count;
             }
             if !data.is_air() {
@@ -123,6 +124,7 @@ fn heightmap_mask(state: BlockState) -> u8 {
         | (u8::from(data.is_motion_blocking_no_leaves()) << 3)
 }
 
+/// Whether the state contributes to each of [`HEIGHTMAPS`].
 fn heightmap_matches(state: BlockState) -> [bool; 4] {
     let data = state.data();
     [
@@ -380,6 +382,8 @@ impl Chunk {
         section.non_air = section.non_air + new_solid - old_solid;
         section.fluids = section.fluids + new_fluid - old_fluid;
         section.random_blocks = section.random_blocks
+            + u16::from(state.data().takes_random_ticks())
+            - u16::from(old.data().takes_random_ticks());
         if old != state {
             self.dirty = true;
             self.update_heightmaps(x, y, z, state);
@@ -529,6 +533,7 @@ impl Chunk {
         removed
     }
 
+    /// Rebuilds the selected heightmaps from the blocks.
     pub fn prime_heightmaps(&mut self, which: [bool; 4]) {
         self.prime_heightmaps_with(which, heightmap_mask);
     }

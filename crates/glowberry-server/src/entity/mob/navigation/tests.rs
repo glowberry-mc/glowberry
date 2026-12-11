@@ -557,6 +557,7 @@ fn path_recompute_matches_vanilla_probe() {
             true,
         ),
     ] {
+        // Reset the arena with raw writes so it queues no updates.
         for x in -2..=44 {
             for z in 0..=16 {
                 for dy in -5..=2 {
@@ -598,6 +599,7 @@ fn path_recompute_matches_vanilla_probe() {
         let mut mob = pig();
         let mut finder = SearchScratch::default();
         let mut rng = Rng::seeded(42);
+        // Like the probe, issue a single route with reach 1 and no goal to renew it.
         mob.path = finder.find(
             &world,
             &mob,
@@ -851,6 +853,11 @@ fn path_recompute_matches_vanilla_probe() {
                     mob.pos[0],
                     vanilla.pos[0]
                 );
+                // Glowberry observes the
+                // settled wall/closed door at tick 25 (from x=5.54, where the
+                // heap breaks south to z=8.82) rather than vanilla's mid-batch
+                // hook on block 1 of the edit (which routes straight until
+                // tick 45 at x=8.42, where the heap breaks north to z=8.18).
                 if matches!(scenario, "wall_late" | "door_closed") {
                     assert!(
                         (mob.pos[2] - want_pos[2]).abs() <= 0.02,

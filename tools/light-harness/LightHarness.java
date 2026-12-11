@@ -1,5 +1,6 @@
 /*
  * Vanilla 26.3 light engine reference harness.
+ * Boots Mojang's registries, builds small in-memory worlds of unfinished chunks,
  * runs vanilla's chunk lighting stages, and dumps exact light values and
  * face occlusion results for parity testing against glowberry-light.
  */
@@ -108,6 +109,7 @@ public final class LightHarness {
     }
 
     /**
+     * Small in-memory world that supplies unfinished chunks to the lighting engine.
      */
     static final class MiniWorld implements LightChunkGetter, BlockGetter {
         final int minY;

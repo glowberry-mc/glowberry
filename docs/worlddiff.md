@@ -355,6 +355,7 @@ The fluid tests cover solidification across two loaded chunks during
 post-processing. Generation at a live advancing chunk boundary still
 needs comparison against vanilla.
 
+Three paired 11 by 11 chunk runs of the ticket pipeline on the shared test machine used two
 workers and the default structure settings. The benchmark alternated
 `860fc3d` and the current build. The figures are medians, and other jobs
 shared the machine.
@@ -523,6 +524,7 @@ differences.
 The ticket-based benchmark alternated `eb42c42` and the completed fixes
 on fresh 11 by 11 chunk worlds with the default structure settings.
 Each row shows the median CPU time and peak RSS across paired runs.
+The pinned run used two different physical cores on the shared test machine.
 
 | Seed | Workers | Pairs | CPU ms per chunk before | CPU ms per chunk after | Peak RSS before (MiB) | Peak RSS after (MiB) |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |

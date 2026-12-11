@@ -4,6 +4,7 @@
 use glowberry_data::{
     BlockState, block,
     property::{
+        DOUBLE_BLOCK_HALF, Direction, FACING, HINGE, Hinge, OCCUPIED, PART, Part, TallHalf,
         WATERLOGGED,
     },
 };
@@ -16,8 +17,8 @@ use crate::block::{
     Actor, BlockWorld, DirectionExt, Placing, Support, level::flags, relative, shape::is_full_block,
 };
 
-    state
-        .get(DOUBLE_BLOCK_HALF)
+fn half(state: BlockState) -> TallHalf {
+    state.get(DOUBLE_BLOCK_HALF).unwrap_or(TallHalf::Lower)
 }
 
 /// Room for an upper half: below the build limit, with a replaceable block above.
@@ -61,10 +62,12 @@ fn break_lower_without_drops(
     actor: &Actor<'_>,
     no_drops: bool,
 ) {
+    if no_drops && half(clicked) == TallHalf::Upper {
         remove_companion(
             level,
             relative(pos, Direction::Down),
             clicked,
+            |part| half(part) == TallHalf::Lower,
             actor,
         );
     }
@@ -72,11 +75,13 @@ fn break_lower_without_drops(
 
 /// Whether the held item gets drops from `state`, as survival digging checks.
 fn harvests(actor: &Actor<'_>, state: BlockState) -> bool {
+    !state.data().needs_harvest_tool()
         || (!actor.main_hand.is_empty()
             && actor
                 .main_hand
                 .item()
                 .tool()
+                .is_some_and(|tool| tool.can_harvest(state.block())))
 }
 
 /// Which side a new door hangs on: the side with more wall, else away from
@@ -95,6 +100,7 @@ fn hinge(context: &Placing<'_, '_>) -> Hinge {
     };
     let lower_door_on = |side| {
         let state = level.block(relative(pos, side));
+        level.rules.is(state, &DOOR) && half(state) == TallHalf::Lower
     };
     let walls = walls_on(right).cmp(&walls_on(left));
     let doors = (lower_door_on(left), lower_door_on(right));
@@ -129,6 +135,7 @@ pub static DOOR: Behaviour = Behaviour {
         let state = set(
             set(state, HINGE, hinge(context)),
             DOUBLE_BLOCK_HALF,
+            TallHalf::Lower,
         );
         let powered = redstone::door_powered(context.level, context.pos(), state);
         Some(redstone::placed(state, powered))
@@ -136,13 +143,14 @@ pub static DOOR: Behaviour = Behaviour {
     supported: |level, pos, state| {
         let below = level.block(relative(pos, Direction::Down));
         match half(state) {
-                level
-                    .rules
-                    .face_supports(below, Direction::Up, Support::Full)
-            }
+            TallHalf::Lower => level
+                .rules
+                .face_supports(below, Direction::Up, Support::Full),
+            TallHalf::Upper => below.block() == state.block(),
         }
     },
     reshape: |level, update| {
+        let lower = half(update.state) == TallHalf::Lower;
         let towards_other_half = update.direction
             == if lower {
                 Direction::Up
@@ -162,6 +170,7 @@ pub static DOOR: Behaviour = Behaviour {
         unless(survives, update.state)
     },
     after_place: |level, pos, state| {
+        let upper = set(state, DOUBLE_BLOCK_HALF, TallHalf::Upper);
         level.set_block(relative(pos, Direction::Up), upper, flags::DEFAULT);
     },
     // No vanilla door needs a tool, but one that does drops nothing from
@@ -177,11 +186,15 @@ pub static DOOR: Behaviour = Behaviour {
 pub static DOUBLE_PLANT: Behaviour = Behaviour {
     placement: |context, block| room_above(context).then(|| block.default_state()),
     supported: |level, pos, state| match half(state) {
+        TallHalf::Lower => (VEGETATION.supported)(level, pos, state),
+        TallHalf::Upper => {
             let below = level.block(relative(pos, Direction::Down));
+            below.block() == state.block() && half(below) == TallHalf::Lower
         }
     },
     reshape: |level, update| {
         let state = update.state;
+        let lower = half(state) == TallHalf::Lower;
         let towards_other_half = update.direction
             == if lower {
                 Direction::Up
@@ -201,6 +214,7 @@ pub static DOUBLE_PLANT: Behaviour = Behaviour {
         let upper = set(
             state.block().default_state(),
             DOUBLE_BLOCK_HALF,
+            TallHalf::Upper,
         );
         // Any water counts here, flowing or not.
         let upper = set(upper, WATERLOGGED, level.is_water(above));

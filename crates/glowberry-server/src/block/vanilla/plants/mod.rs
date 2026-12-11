@@ -3,7 +3,8 @@
 use glowberry_data::{
     BlockId, BlockState, FluidId, Property, block,
     property::{
-        PICKLES, SEGMENT_AMOUNT, WATERLOGGED,
+        AGE, BOTTOM, DOUBLE_BLOCK_HALF, Direction, FACING, FLOWER_AMOUNT, HANGING, PICKLES,
+        SEGMENT_AMOUNT, TallHalf, WATERLOGGED,
     },
     tags,
 };
@@ -139,6 +140,7 @@ static ATTACHED_STEM: Behaviour = Behaviour {
 };
 
 fn upper(state: BlockState) -> bool {
+    state.get(DOUBLE_BLOCK_HALF) == Some(TallHalf::Upper)
 }
 
 fn lower_half(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
@@ -184,6 +186,7 @@ static PITCHER_CROP: Behaviour = Behaviour {
 
 static MUSHROOM: Behaviour = Behaviour {
     supported: |level, pos, _| {
+        glowberry_features::block::supports_on(
             below(level, pos),
             glowberry_features::block::Direction::Up,
         )
@@ -423,6 +426,7 @@ static SMALL_DRIPLEAF: Behaviour = Behaviour {
     reshape: reshape_two_halves,
     after_place: |level, pos, state| {
         let above = relative(pos, Direction::Up);
+        let top = set(state, DOUBLE_BLOCK_HALF, TallHalf::Upper);
         level.set_block(
             above,
             set(top, WATERLOGGED, level.is_water(above)),

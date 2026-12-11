@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::{
     block::{Blocks, Direction},
+    decoration::FeatureWorld,
     feature::{InBiome, Registries},
     predicate::BlockPredicate,
     provider::StateProvider,
@@ -56,6 +57,7 @@ impl Cave {
         }
     }
 
+    pub fn place<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -102,6 +104,12 @@ impl Column {
         }
     }
 
+    fn place(
+        &self,
+        level: &mut impl FeatureWorld,
+        random: &mut FeatureRandom,
+        origin: [i32; 3],
+    ) -> bool {
         let mut inline = [0; 8];
         let mut overflow;
         let heights = if self.layers.len() <= inline.len() {
@@ -155,6 +163,11 @@ impl Column {
     }
 }
 
+pub fn small_dripleaf_survives(
+    state: BlockState,
+    level: &impl FeatureWorld,
+    pos: [i32; 3],
+) -> bool {
     static DRY: OnceLock<Blocks> = OnceLock::new();
     static WET: OnceLock<Blocks> = OnceLock::new();
     let below = get(level, add(pos, [0, -1, 0]));
@@ -169,6 +182,11 @@ impl Column {
                 .contains(below)
 }
 
+pub fn place_small_dripleaf(
+    level: &mut impl FeatureWorld,
+    pos: [i32; 3],
+    state: BlockState,
+) -> bool {
     let top = add(pos, [0, 1, 0]);
     let above = get(level, top);
     if !(above.data().is_replaceable() && above.data().fluid.is_empty() || above == WATER) {
@@ -193,12 +211,15 @@ fn add([x, y, z]: [i32; 3], [dx, dy, dz]: [i32; 3]) -> [i32; 3] {
     [x + dx, y + dy, z + dz]
 }
 
+fn get(level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> BlockState {
     level.block(x, y, z)
 }
 
+fn set(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3], state: BlockState) {
     level.set_block(x, y, z, state);
 }
 
+fn in_world(level: &impl FeatureWorld, y: i32) -> bool {
     level.bounds().contains(y)
 }
 

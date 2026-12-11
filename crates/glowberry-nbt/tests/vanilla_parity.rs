@@ -17,6 +17,8 @@ fn tag_layout_is_compact() {
     assert_eq!(size_of::<Option<Tag>>(), 24);
 }
 
+/// Checks our encoder, decoder and byte accounter against exact bytes and
+/// byte usage recorded from Minecraft 26.3.
 fn assert_matches_java(tag: &Tag, expected_disk: &[u8], expected_net: &[u8], expected_usage: u64) {
     assert_eq!(to_disk_bytes("", tag).unwrap(), expected_disk);
     assert_eq!(to_network_bytes(tag).unwrap(), expected_net);
@@ -35,6 +37,7 @@ fn assert_matches_java(tag: &Tag, expected_disk: &[u8], expected_net: &[u8], exp
 
 #[test]
 fn byte_exact_against_java_26_3_nbt_io() {
+    // Disk and network vectors with byte usage measured in vanilla 26.3.
     assert_matches_java(
         &Tag::compound(Compound::new().with("b", -42_i8)),
         &[0x0A, 0x00, 0x00, 0x01, 0x00, 0x01, 0x62, 0xD6, 0x00],
@@ -224,6 +227,7 @@ fn byte_exact_against_java_26_3_nbt_io() {
 
 #[test]
 fn multi_key_java_compound_parses_and_accounts_identically() {
+    // Vanilla writes compound keys in hash map order.
     let java_disk: &[u8] = &[
         0x0A, 0x00, 0x00, 0x0C, 0x00, 0x05, 0x6C, 0x6F, 0x6E, 0x67, 0x73, 0x00, 0x00, 0x00, 0x02,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x64, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
@@ -350,6 +354,8 @@ fn mutf8_edge_cases_and_boundaries() {
         Err(Error::StringTooLong(65_536))
     ));
 
+    // Lone surrogates decode lossily to U+FFFD while preserving Java's UTF-16
+    // code unit count used for the byte quota.
     assert_eq!(
         mutf8::decode(&[0xED, 0xA0, 0x80]).unwrap(), // lone high surrogate U+D800
         ("\u{FFFD}".to_owned(), 1)
@@ -391,6 +397,8 @@ fn mutf8_edge_cases_and_boundaries() {
         assert!(matches!(mutf8::decode(bad), Err(Error::InvalidMutf8)));
     }
 
+    // Lone surrogates also load cleanly through disk and network NBT readers
+    // with the exact byte usage seen in vanilla (36 + 2 * utf16_len).
     let lone_surrogate_net: &[u8] = &[0x08, 0x00, 0x04, 0xED, 0xA0, 0x80, b'x'];
     let mut acc = Accounter::new(Limits::network());
     let decoded = read_network_with_accounter(lone_surrogate_net, &mut acc).unwrap();
@@ -768,6 +776,8 @@ fn infallible_network_write_never_panics_on_oversized_strings() {
 
 #[test]
 fn disk_string_fallback_and_atomic_file_writers() {
+    // Exact disk bytes captured from vanilla 26.3
+    // for a compound with an oversized key ("a" * 65536 -> 7i) and value ("v" -> "a" * 65536).
     let over = "a".repeat(65_536);
     let big = Tag::compound(
         Compound::new()
@@ -885,6 +895,8 @@ fn large_compound_equality_is_order_independent_and_handles_deep_trees() {
 
 #[test]
 fn disk_root_name_skipping_and_standalone_end_root() {
+    // Malformed MUTF-8 bytes [FF, FE, F0] in the ignored root name:
+    // Vanilla 26.3 skips them and parses `{x: 5b}`.
     let bad_root: &[u8] = &[
         10, 0, 3, 0xFF, 0xFE, 0xF0, // TAG_Compound + 3 invalid root name bytes
         1, 0, 1, b'x', 5, // TAG_Byte "x" = 5
@@ -902,6 +914,7 @@ fn disk_root_name_skipping_and_standalone_end_root() {
     );
     assert!(slice.is_empty());
 
+    // A standalone TAG_End is absent for an optional read. Required reads reject it.
     assert_eq!(
         read_disk_optional(&[0_u8][..], Limits::unlimited()).unwrap(),
         None
@@ -924,6 +937,7 @@ fn disk_root_name_skipping_and_standalone_end_root() {
 
 #[test]
 fn numeric_accessors_match_vanilla_26_3_coercions() {
+    // Expected numeric conversions captured directly from vanilla 26.3.
     type Case = (Tag, i8, i16, i32, i64, f32, f64, bool);
     let cases: Vec<Case> = vec![
         (Tag::Byte(-1), -1, -1, -1, -1, -1.0, -1.0, true),
@@ -950,6 +964,8 @@ fn numeric_accessors_match_vanilla_26_3_coercions() {
             4_295_033_088.0,
             false,
         ),
+        // Floats truncate toward zero (-1.5 -> -1, -0.5 -> 0),
+        // while int/short/byte floor (-1.5 -> -2, -0.5 -> -1).
         (Tag::Float(-1.5), -2, -2, -2, -1, -1.5, -1.5, true),
         (Tag::Float(0.5), 0, 0, 0, 0, 0.5, 0.5, false),
         (Tag::Float(-0.5), -1, -1, -1, 0, -0.5, -0.5, true),
@@ -963,6 +979,7 @@ fn numeric_accessors_match_vanilla_26_3_coercions() {
             f64::from(1e20_f32),
             true,
         ),
+        // Doubles round down (-1.5 -> -2).
         (Tag::Double(-1.5), -2, -2, -2, -2, -1.5, -1.5, true),
         (
             Tag::Double(1e30),
@@ -1037,6 +1054,7 @@ fn numeric_accessors_match_vanilla_26_3_coercions() {
 
 #[test]
 fn float_and_double_parity_with_vanilla_26_3() {
+    // Loading -0.0 normalises to +0.0.
     let neg_zero_f: &[u8] = &[0x05, 0x80, 0x00, 0x00, 0x00];
     let loaded_f = read_network(neg_zero_f, Limits::network()).unwrap();
     assert_eq!(loaded_f.as_float().unwrap().to_bits(), 0x0000_0000);

@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::{
     block::{self, Blocks, Direction},
+    decoration::FeatureWorld,
     predicate::BlockPredicate,
     random::FeatureRandom,
     value::IntProvider,
@@ -98,6 +99,7 @@ impl StateProvider {
     /// nothing for it.
     pub fn pick(
         &self,
+        level: &impl FeatureWorld,
         random: &mut FeatureRandom,
         pos: [i32; 3],
     ) -> Option<BlockState> {

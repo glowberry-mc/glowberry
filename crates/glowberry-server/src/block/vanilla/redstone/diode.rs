@@ -6,6 +6,7 @@
 
 use glowberry_data::{
     BlockState, block,
+    property::{COMPARATOR_MODE, Comparison, DELAY, Direction, FACING, LOCKED, POWER, POWERED},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
@@ -222,6 +223,7 @@ fn comparator_input(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) ->
     let source = level.block(behind);
     if source.block().data().has_analog_output() {
         power = (level.behaviour(source).comparator_output)(level, behind, source);
+    } else if power < 15 && source.data().conducts_redstone() {
         let beyond = relative(behind, back);
         let far = level.block(beyond);
         if far.block().data().has_analog_output() {
@@ -232,6 +234,7 @@ fn comparator_input(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) ->
 }
 
 fn subtracts(state: BlockState) -> bool {
+    state.get(COMPARATOR_MODE) == Some(Comparison::Subtract)
 }
 
 fn comparator_output(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> u8 {

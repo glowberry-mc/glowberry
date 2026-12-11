@@ -40,8 +40,10 @@ use glowberry_data::{
     property::{Direction, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection},
 };
 use glowberry_features::{
+    block::{supports_on, supports_seagrass},
     block_entity::{default_data, with_metadata},
     carving::{Carvable, Carvers},
+    decoration::{FeatureWorld, Features, Heightmap},
     random::FeatureRandom,
     value::{Bounds as Heights, OVERWORLD},
 };
@@ -229,6 +231,7 @@ impl World {
             }
             let [dx, dy, dz] = face.offset();
             let neighbour = self.block(BlockPos::new(pos.x + dx, pos.y + dy, pos.z + dz));
+            if supports_on(neighbour, face.opposite()) {
                 supported = true;
             } else {
                 refreshed = refreshed
@@ -1213,6 +1216,7 @@ impl glowberry_structures::World for Region<'_> {
     }
 }
 
+impl FeatureWorld for Region<'_> {
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         if !self.bounds.contains(y) {
             return BlockState::AIR;

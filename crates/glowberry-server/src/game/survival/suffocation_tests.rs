@@ -3,6 +3,7 @@ use std::fmt::Write;
 use glowberry_data::{
     block,
     packets::play::clientbound,
+    property::{SLAB_TYPE, SlabLayer},
 };
 use glowberry_nbt::Compound;
 use glowberry_protocol::codec::Reader;
@@ -37,6 +38,10 @@ fn suffocation_matches_vanilla_trace() {
             "farmland" | "above_farmland" => block::FARMLAND,
             "leaves" => block::OAK_LEAVES,
             "slab_bottom" => block::STONE_SLAB,
+            "slab_top" => block::STONE_SLAB.with(SLAB_TYPE, SlabLayer::Top).unwrap(),
+            "slab_double" => block::STONE_SLAB
+                .with(SLAB_TYPE, SlabLayer::Double)
+                .unwrap(),
             "falling_sand" | "falling_gravel" => block::AIR,
             "stone" | "head_only" | "edge" | "sliver" | "touch" | "outside" | "corner"
             | "eye_below" | "eye_on_face" | "eye_above" | "creative" | "spectator" | "pig" => {

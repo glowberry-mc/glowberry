@@ -72,6 +72,7 @@ Block events are for direct player actions. The existing neighbour and fluid upd
 
 ### Runtime
 
+Measured on a shared x86-64 Linux machine in a standalone process: Wasmtime 51.0.1, wasmi 2.0.5, Luau through mlua 0.12.3. The plugin counts block breaks per player in a hash map, calls back into the host once per event and formats a message every thousandth; the WASM build is a 20 KB Rust guest with `std`. RSS is from `smaps_rollup`, and "private" is its anonymous part.
 
 | Runtime | Binary | RSS, runtime and first plugin | Of which private | Per further instance | Per event |
 | --- | --- | --- | --- | --- | --- |
@@ -268,6 +269,7 @@ or install a prebuilt bundle for this mod set.
 
 Glowberry does not install Rust itself. Admins who want no toolchain have plugins and data packs, which need no build.
 
+**Cost.** Measured on a shared i7-6700K Linux machine using eight threads and Rust 1.100. The measurements used the server without mods, before content moved to the cache. The server will grow, so read these as the floor.
 
 | | Time | Notes |
 | --- | --- | --- |

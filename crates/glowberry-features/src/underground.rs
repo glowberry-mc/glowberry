@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::{
     block::{self, Blocks, Direction},
+    decoration::FeatureWorld,
     feature::Registries,
     provider::StateProvider,
     random::{CarverRandom, FeatureRandom},
@@ -60,6 +61,7 @@ pub struct MonsterRoom;
 impl MonsterRoom {
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [ox, oy, oz]: [i32; 3],
     ) -> bool {
@@ -228,6 +230,7 @@ impl SculkVein {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -267,6 +270,7 @@ impl SculkVein {
 
     fn grow_at(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         pos: [i32; 3],
         dirs: &[Direction],
@@ -284,6 +288,7 @@ impl SculkVein {
             let Some(vein) = sculk_vein_with_face(cur, dir) else {
                 return false;
             };
+            if !block::supports_on(support, dir.opposite()) {
                 return false;
             }
             level.set_block(pos[0], pos[1], pos[2], vein);
@@ -327,10 +332,13 @@ fn sculk_vein_with_face(existing: BlockState, face: Direction) -> Option<BlockSt
     }
 }
 
+fn can_attach_vein(level: &impl FeatureWorld, pos: [i32; 3], face: Direction) -> bool {
     let support_pos = add(pos, face.offset());
     let support = level.block(support_pos[0], support_pos[1], support_pos[2]);
+    block::supports_on(support, face.opposite())
 }
 
+fn try_place_vein_face(level: &mut impl FeatureWorld, pos: [i32; 3], face: Direction) -> bool {
     let cur = level.block(pos[0], pos[1], pos[2]);
     if !can_host_vein(cur) || !can_attach_vein(level, pos, face) {
         return false;
@@ -346,6 +354,7 @@ fn sculk_vein_with_face(existing: BlockState, face: Direction) -> Option<BlockSt
 /// Spreads one face of a sculk vein to an adjacent face: same block, same
 /// plane, or wrapped around a corner.
 fn spread_sculk_vein_once(
+    level: &mut impl FeatureWorld,
     random: &mut FeatureRandom,
     pos: [i32; 3],
     attached: Direction,
@@ -401,6 +410,7 @@ impl SculkPatch {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -479,6 +489,7 @@ fn growth_inhibitors() -> &'static Blocks {
     TAG.get_or_init(|| Blocks::tag("minecraft:sculk_growth_inhibitors"))
 }
 
+fn patch_can_start(level: &impl FeatureWorld, origin: [i32; 3]) -> bool {
     let here = level.block(origin[0], origin[1], origin[2]);
     if here.block() == SCULK.block() || here.block() == SCULK_VEIN.block() {
         return true;
@@ -531,6 +542,7 @@ fn axis_direction(axis: usize, sign: i32) -> Direction {
 /// Whether a tendril can step from `from` to `to` without squeezing through two
 /// closed faces. Orthogonal steps are always clear; diagonal steps are blocked
 /// when both intervening cells have a sturdy face facing `from`.
+pub(super) fn step_is_clear(level: &impl FeatureWorld, from: [i32; 3], to: [i32; 3]) -> bool {
     let delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let mut dirs = [Direction::Down; 2];
     let mut count = 0;
@@ -548,6 +560,7 @@ fn axis_direction(axis: usize, sign: i32) -> Direction {
     }
     let blocked = |dir: Direction| {
         let mid = add(from, dir.offset());
+        block::supports_on(level.block(mid[0], mid[1], mid[2]), dir.opposite())
     };
     !(blocked(dirs[0]) && blocked(dirs[1]))
 }
@@ -559,6 +572,7 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
             && (state.data().fluid.is_empty() || state.data().fluid == WATER.data().fluid))
 }
 
+fn attach_non_sculk_vein(level: &mut impl FeatureWorld, pos: [i32; 3], face: Direction) -> bool {
     let cur = level.block(pos[0], pos[1], pos[2]);
     if !can_occupy_for_vein(cur) {
         return false;
@@ -569,6 +583,7 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
         return false;
     }
     let support_face = face.opposite();
+    if !block::supports_on(support, support_face)
         && !block::covers_face(support.data().collision.boxes(), support_face)
     {
         return false;
@@ -584,6 +599,12 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
 /// Spreads one attached vein face outward in each perpendicular direction,
 /// trying at most one placement per direction: same cell, same plane, or
 /// wrapped around an open corner.
+fn expand_vein_face(
+    level: &mut impl FeatureWorld,
+    pos: [i32; 3],
+    face: Direction,
+    source_faces: u8,
+) {
     for dir in Direction::ALL {
         if dir == face || dir == face.opposite() || source_faces & face_bit(dir) != 0 {
             continue;
@@ -598,17 +619,20 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
         // Wrap around the adjacent cell whenever its face towards `pos` is not
         // sturdy, so non-solid blocks such as dripleaf or water do not block
         // corner attachment.
+        if !block::supports_on(level.block(along[0], along[1], along[2]), dir.opposite()) {
             let corner = add(along, face.offset());
             attach_non_sculk_vein(level, corner, dir.opposite());
         }
     }
 }
 
+fn expand_around_sculk(level: &mut impl FeatureWorld, pos: [i32; 3]) {
     for face in Direction::ALL {
         expand_vein_face(level, pos, face, 0);
     }
 }
 
+fn expand_vein_all(level: &mut impl FeatureWorld, pos: [i32; 3], state: BlockState) {
     let source_faces = vein_mask(state);
     for face in Direction::ALL {
         if source_faces & face_bit(face) != 0 {
@@ -617,6 +641,7 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
     }
 }
 
+fn seed_initial_vein(level: &mut impl FeatureWorld, pos: [i32; 3]) {
     const SEED_ORDER: [Direction; 6] = [
         Direction::North,
         Direction::South,
@@ -630,6 +655,7 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
     }
 }
 
+fn restore_vein_faces(level: &mut impl FeatureWorld, pos: [i32; 3], mask: u8) {
     let mut state = level.block(pos[0], pos[1], pos[2]);
     if !can_occupy_for_vein(state) {
         return;
@@ -640,6 +666,7 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
             continue;
         }
         let nb = add(pos, dir.offset());
+        if !block::supports_on(level.block(nb[0], nb[1], nb[2]), dir.opposite()) {
             continue;
         }
         if let Some(next) = sculk_vein_with_face(state, dir) {
@@ -652,6 +679,7 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
     }
 }
 
+fn scrub_vein_on_sculk(level: &mut impl FeatureWorld, pos: [i32; 3], cur: BlockState) {
     if cur.block() != SCULK_VEIN.block() {
         return;
     }
@@ -682,6 +710,7 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
     }
 }
 
+fn vein_touches_replaceable(level: &impl FeatureWorld, pos: [i32; 3], state: BlockState) -> bool {
     let replaceable = replaceable_live_sculk();
     for dir in Direction::ALL {
         if state.get_str(dir.name()) != Some("true") {
@@ -702,6 +731,7 @@ fn horiz_dist_sq(a: [i32; 3], b: [i32; 3]) -> i32 {
 }
 
 fn pick_next_step(
+    level: &impl FeatureWorld,
     pos: [i32; 3],
     origin: [i32; 3],
     random: &mut FeatureRandom,
@@ -729,6 +759,7 @@ fn pick_next_step(
 }
 
 pub(super) fn try_place_growth(
+    level: &mut impl FeatureWorld,
     random: &mut FeatureRandom,
     sculk_pos: [i32; 3],
     origin: [i32; 3],
@@ -801,6 +832,7 @@ pub(super) fn try_place_growth(
 }
 
 fn discharge_vein(
+    level: &mut impl FeatureWorld,
     random: &mut FeatureRandom,
     pos: [i32; 3],
     vein_state: BlockState,
@@ -838,6 +870,7 @@ fn discharge_vein(
 }
 
 fn advance_tendrils(
+    level: &mut impl FeatureWorld,
     random: &mut FeatureRandom,
     origin: [i32; 3],
     tendrils: &mut Vec<Tendril>,
@@ -1019,6 +1052,7 @@ impl Geode {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -1159,6 +1193,12 @@ impl Geode {
         true
     }
 
+    fn write_replaceable(
+        &self,
+        level: &mut impl FeatureWorld,
+        [x, y, z]: [i32; 3],
+        state: BlockState,
+    ) {
         if !self.cannot_replace.contains(level.block(x, y, z)) {
             level.set_block(x, y, z, state);
         }

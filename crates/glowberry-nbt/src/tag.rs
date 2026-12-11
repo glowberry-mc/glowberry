@@ -126,6 +126,11 @@ impl Tag {
 
     /// Writes this tag as a nameless network root into `out`.
     ///
+    /// Never panics: strings exceeding 65,535 modified UTF-8 bytes fall back to
+    /// an empty string, and
+    /// collections exceeding `i32::MAX` elements are clamped. Use
+    /// [`Self::try_write_network`] or [`crate::write_network`] for strict
+    /// fallible encoding.
     pub fn write_network(&self, out: &mut impl BufMut) {
         write_network_buf_infallible(out, self);
     }
@@ -137,6 +142,7 @@ impl Tag {
         write_network_buf(out, self)
     }
 
+    /// Floors floating-point tags before keeping the low eight bits.
     pub fn as_byte(&self) -> Option<i8> {
         match self {
             Self::Byte(v) => Some(*v),
@@ -149,10 +155,12 @@ impl Tag {
         }
     }
 
+    /// Coerces any numeric tag to a boolean by testing whether its byte value is non-zero.
     pub fn as_bool(&self) -> Option<bool> {
         self.as_byte().map(|v| v != 0)
     }
 
+    /// Floors floating-point tags before keeping the low sixteen bits.
     pub fn as_short(&self) -> Option<i16> {
         match self {
             Self::Byte(v) => Some(i16::from(*v)),
@@ -165,6 +173,7 @@ impl Tag {
         }
     }
 
+    /// Coerces any numeric tag to `i32`, rounding floating-point values down.
     pub fn as_int(&self) -> Option<i32> {
         match self {
             Self::Byte(v) => Some(i32::from(*v)),
@@ -177,6 +186,7 @@ impl Tag {
         }
     }
 
+    /// Coerces any numeric tag to `i64`. Floats truncate and doubles round down.
     pub fn as_long(&self) -> Option<i64> {
         match self {
             Self::Byte(v) => Some(i64::from(*v)),
@@ -189,6 +199,7 @@ impl Tag {
         }
     }
 
+    /// Coerces any numeric tag to `f32`.
     pub fn as_float(&self) -> Option<f32> {
         match self {
             Self::Byte(v) => Some(f32::from(*v)),
@@ -201,6 +212,7 @@ impl Tag {
         }
     }
 
+    /// Coerces any numeric tag to `f64`.
     pub fn as_double(&self) -> Option<f64> {
         match self {
             Self::Byte(v) => Some(f64::from(*v)),
@@ -428,6 +440,10 @@ impl From<Vec<i64>> for Tag {
 
 /// An NBT compound tag: unique string keys mapped to [`Tag`] values.
 ///
+/// Backed by an insertion-ordered `Vec<(Box<str>, Tag)>` rather than a hash
+/// map because most Minecraft compounds are small (chunk sections, block state
+/// palettes, item stacks, text components). Keys are kept unique on insertion
+/// and equality compares entries without regard to key order.
 #[derive(Clone, Debug, Default)]
 pub struct Compound {
     entries: Vec<(Box<str>, Tag)>,

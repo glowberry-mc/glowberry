@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::{
     block::{self, Blocks, Direction},
+    decoration::{FeatureWorld, Heightmap},
     feature::Registries,
     predicate::BlockPredicate,
     provider::StateProvider,
@@ -99,6 +100,7 @@ impl Surface {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {
@@ -208,6 +210,7 @@ impl Surface {
     }
 }
 
+fn mark_above(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3]) {
     for above in y + 1..=y + 2 {
         if level.block(x, above, z).data().is_air() {
             break;
@@ -216,6 +219,7 @@ impl Surface {
     }
 }
 
+fn freeze(level: &mut impl FeatureWorld, x: i32, z: i32) -> bool {
     const WIDTH: i32 = 16;
     for x in x..x + WIDTH {
         for z in z..z + WIDTH {
@@ -257,17 +261,21 @@ fn supports_snow(state: BlockState) -> bool {
             || LEAVES
                 .get_or_init(|| Blocks::tag("minecraft:leaves"))
                 .contains(state)
+            || block::supports_on(state, Direction::Up))
 }
 
+fn neighbour(level: &impl FeatureWorld, [x, y, z]: [i32; 3], face: Direction) -> BlockState {
     let [dx, dy, dz] = face.offset();
     level.block(x + dx, y + dy, z + dz)
 }
 
+fn vines(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
     if !level.block(x, y, z).data().is_air() {
         return false;
     }
     for direction in Direction::ALL.into_iter().skip(1) {
         let support = neighbour(level, [x, y, z], direction);
+        if block::supports_on(support, direction.opposite())
             || block::covers_face(support.data().collision.boxes(), direction.opposite())
         {
             let state = VINE.with_str(direction.name(), "true").unwrap();
@@ -278,6 +286,11 @@ fn supports_snow(state: BlockState) -> bool {
     false
 }
 
+fn blue_ice(
+    level: &mut impl FeatureWorld,
+    random: &mut FeatureRandom,
+    [x, y, z]: [i32; 3],
+) -> bool {
     if y > level.sea_level() - 1
         || !(level.block(x, y, z).block() == WATER.block()
             || level.block(x, y - 1, z).block() == WATER.block())
@@ -311,6 +324,7 @@ fn supports_snow(state: BlockState) -> bool {
 }
 
 fn rock(
+    level: &mut impl FeatureWorld,
     random: &mut FeatureRandom,
     [mut x, mut y, mut z]: [i32; 3],
     state: BlockState,
@@ -345,6 +359,7 @@ fn rock(
 }
 
 fn pile(
+    level: &mut impl FeatureWorld,
     random: &mut FeatureRandom,
     [x, y, z]: [i32; 3],
     provider: &StateProvider,
@@ -370,6 +385,7 @@ fn pile(
                 let supported = if support.block() == DIRT_PATH.block() {
                     random.next_bool()
                 } else {
+                    block::supports_on(support, Direction::Up)
                 };
                 if supported && let Some(state) = provider.pick(level, random, [x, yy, z]) {
                     level.set_block(x, yy, z, state);
@@ -381,6 +397,7 @@ fn pile(
 }
 
 fn bamboo(
+    level: &mut impl FeatureWorld,
     random: &mut FeatureRandom,
     [x, y, z]: [i32; 3],
     probability: f32,

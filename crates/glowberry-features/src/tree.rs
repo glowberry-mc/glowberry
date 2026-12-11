@@ -28,6 +28,7 @@ use serde_json::Value;
 
 use crate::{
     block::{Blocks, Direction, is_water},
+    decoration::{FeatureWorld, Heightmap},
     feature::Registries,
     provider::StateProvider,
     random::FeatureRandom,
@@ -74,6 +75,7 @@ impl Tree {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -136,6 +138,7 @@ impl Tree {
 
     /// How many layers above `origin` are free for a trunk of `height`,
     /// or `height` if they all are.
+    fn free_height(&self, level: &impl FeatureWorld, [x, y, z]: [i32; 3], height: i32) -> i32 {
         for dy in 0..=height + 1 {
             let r = self.size.radius(height, dy);
             for dx in -r..=r {
@@ -202,6 +205,7 @@ struct TrunkBase {
     z: [i32; 2],
 }
 
+impl<'a, L: FeatureWorld> Growth<'a, L> {
     fn new(level: &'a mut L, origin: [i32; 3]) -> Self {
         Self {
             level,
@@ -494,6 +498,7 @@ struct TrunkBase {
                 let above = self.get([pos[0], pos[1] + 1, pos[2]]);
                 let ok = above.block() == PALE_HANGING_MOSS.block()
                     || air_or_leaves(above) && !above.data().is_air()
+                    || crate::block::supports_on(above, Direction::Down);
                 if ok { state } else { AIR }
             } else if from == Direction::Down {
                 let below = self.get([pos[0], pos[1] - 1, pos[2]]);
@@ -591,10 +596,12 @@ fn is_crop(state: BlockState) -> bool {
 }
 
 fn vine_supports(state: BlockState, face: Direction) -> bool {
+    crate::block::supports_on(state, face)
         || crate::block::covers_face(state.data().collision.boxes(), face)
 }
 
 fn update_vine(
+    level: &impl FeatureWorld,
     [x, y, z]: [i32; 3],
     state: BlockState,
     from: Direction,
@@ -908,6 +915,7 @@ impl Trunk {
             || matches!(self, Self::Extra { shape, .. } if shape.can_grow_through(state))
     }
 
+    fn place<L: FeatureWorld>(
         &self,
         growth: &mut Growth<'_, L>,
         random: &mut FeatureRandom,
@@ -987,6 +995,7 @@ impl Trunk {
 /// the further out the cluster is. Clusters whose branch would leave below
 /// a fifth of the way up are dropped. A cluster on the trunk whose leaves
 /// reach the top of the crown always comes first.
+fn fancy<L: FeatureWorld>(
     growth: &mut Growth<'_, L>,
     random: &mut FeatureRandom,
     [x, y, z]: [i32; 3],
@@ -1187,6 +1196,7 @@ impl Foliage {
         }
     }
 
+    fn place<L: FeatureWorld>(
         &self,
         growth: &mut Growth<'_, L>,
         random: &mut FeatureRandom,
@@ -1290,6 +1300,7 @@ impl Foliage {
 /// trunk, leaving out the positions `skip` picks. `skip` gets the offset
 /// along x and z, and the distance out from the trunk, which for two by two
 /// trunks counts from the nearer side.
+fn layer<L: FeatureWorld>(
     growth: &mut Growth<'_, L>,
     random: &mut FeatureRandom,
     tree: &Tree,
@@ -1453,6 +1464,7 @@ impl Decorator {
         }
     }
 
+    fn place<L: FeatureWorld>(
         &self,
         growth: &mut Growth<'_, L>,
         random: &mut FeatureRandom,
@@ -1653,6 +1665,7 @@ impl Fallen {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -1674,7 +1687,9 @@ impl Fallen {
         let along = |i: i32, y: i32| [x + dx * (gap + i), y, z + dz * (gap + i)];
         let level = growth.level;
         // Free, with ground under it.
+        fn fits(level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
             replaceable(level.block(x, y, z))
+                && crate::block::supports_on(level.block(x, y - 1, z), Direction::Up)
         }
         let mut y = y + 1;
         for _ in 0..6 {
@@ -1691,7 +1706,7 @@ impl Fallen {
             if !replaceable(level.block(pos[0], pos[1], pos[2])) {
                 return true;
             }
-            {
+            if crate::block::supports_on(level.block(pos[0], pos[1] - 1, pos[2]), Direction::Up) {
                 unsupported = 0;
             } else {
                 unsupported += 1;

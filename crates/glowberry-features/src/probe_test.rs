@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::{
     block_entity::{default_data, with_metadata},
     data,
+    decoration::{FeatureWorld, Heightmap},
     feature::{Feature, Placed, Registries},
     provider::StateProvider,
     random::FeatureRandom,
@@ -92,6 +93,7 @@ impl Layered {
     }
 }
 
+impl FeatureWorld for Layered {
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         self.changed
             .get(&[x, y, z])

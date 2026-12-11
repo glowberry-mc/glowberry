@@ -8,6 +8,7 @@ use glowberry_data::block::{LAVA, WATER};
 use serde_json::Value;
 
 use crate::{
+    decoration::{FeatureWorld, Heightmap},
     feature::Registries,
     random::FeatureRandom,
     template::{Processor, Rotation, Template},
@@ -56,6 +57,7 @@ impl Fossil {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {

@@ -2,6 +2,7 @@
 
 use glowberry_data::{BlockState, block, tags};
 use glowberry_features::{
+    block::{Direction, supports_on},
     decoration::Heightmap,
     random::FeatureRandom,
 };
@@ -86,6 +87,7 @@ impl<W: World> Tunnel<'_, W> {
 
     fn floor(&mut self, [x, y, z]: [i32; 3]) {
         let spot = [x, y, z];
+        if self.underground(spot) && !supports_on(self.get(spot), Direction::Up) {
             // The floor crosses chains and fences from earlier passages.
             self.frame.set(spot, self.wood.plank);
         }
@@ -316,6 +318,7 @@ fn corridor(
     if rails {
         for z in 0..=end {
             let below = tunnel.get([1, -1, z]);
+            if !below.data().is_air() && supports_on(below, Direction::Up) {
                 let spot = [1, 0, z];
                 let chance = if tunnel.underground(spot) { 0.7 } else { 0.9 };
                 if random.next_f32() <= chance {
@@ -339,6 +342,7 @@ fn anchor_platform(tunnel: &mut Tunnel<'_, impl World>, [x, y, z]: [i32; 3]) {
         // The footing can sit one block below twenty logs.
         if down && distance <= 21 && world_y - distance > -64 {
             let below = tunnel.get([x, y - distance, z]);
+            if supports_on(below, Direction::Up) {
                 for at in y - distance + 1..y {
                     tunnel.frame.set([x, at, z], tunnel.wood.log);
                 }
@@ -350,7 +354,7 @@ fn anchor_platform(tunnel: &mut Tunnel<'_, impl World>, [x, y, z]: [i32; 3]) {
         }
         if up && world_y + distance < 320 {
             let above = tunnel.get([x, y + distance, z]);
-            {
+            if above.block() == tunnel.wood.fence.block() || supports_on(above, Direction::Down) {
                 // The hanging anchor has no horizontal fence connections.
                 tunnel.frame.set_unturned([x, y + 1, z], tunnel.wood.fence);
                 for at in y + 2..y + distance {
@@ -412,6 +416,7 @@ fn web(
     ] {
         let [dx, dy, dz] = side.offset();
         let block = tunnel.get([x + dx, y + dy, z + dz]);
+        if supports_on(block, side.opposite()) {
             attached += 1;
             if attached == 2 {
                 tunnel.set(spot, block::COBWEB);

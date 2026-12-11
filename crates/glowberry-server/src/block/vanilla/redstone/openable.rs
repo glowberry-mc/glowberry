@@ -3,8 +3,7 @@
 
 use glowberry_data::{
     BlockState, FluidId,
-    property::{
-    },
+    property::{DOUBLE_BLOCK_HALF, Direction, ENABLED, OPEN, POWERED, TallHalf, WATERLOGGED},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
@@ -41,6 +40,7 @@ pub fn swing_sound(state: BlockState, kind: &str, open: bool) -> String {
 /// A door answers to power at either half.
 pub fn door_powered(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
     let other = match state.get(DOUBLE_BLOCK_HALF) {
+        Some(TallHalf::Upper) => Direction::Down,
         _ => Direction::Up,
     };
     level.is_powered(pos) || level.is_powered(relative(pos, other))

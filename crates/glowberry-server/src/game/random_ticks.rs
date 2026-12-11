@@ -58,6 +58,7 @@ impl Game {
                     16 * pos.z + (offset >> 4 & 15),
                 );
                 let state = self.world.block(at);
+                if state.data().takes_random_ticks() {
                     let mut level =
                         BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
                     (self.rules.behaviour(state).random_tick)(&mut level, at, state, &mut self.rng);

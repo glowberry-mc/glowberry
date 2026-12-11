@@ -4,6 +4,7 @@ use glowberry_data::{
     BlockState, TagKey, block,
     property::{
         ATTACHED, AXIS, Axis, BOTTOM, DISTANCE, Direction, EXTENDED, FACING, PERSISTENT,
+        PISTON_TYPE, POTENT_SULFUR_STATE, PistonKind, SulfurVentPhase, THICKNESS, Thickness,
         VERTICAL_DIRECTION, VerticalDirection, WATERLOGGED,
     },
     tags,
@@ -120,10 +121,12 @@ fn wire_connects(side: BlockState, direction: Direction) -> bool {
     } else if side.block() == block::OBSERVER.block() {
         side.get(FACING) == Some(direction)
     } else {
+        side.block().data().emits_redstone()
     }
 }
 
 fn full_conductor(state: BlockState) -> bool {
+    state.data().conducts_redstone()
 }
 
 /// The name of a wire's side property.
@@ -670,7 +673,7 @@ fn portal_supported(level: &BlockWorld<'_>, pos: BlockPos, axis: Direction) -> b
     false
 }
 
-static PORTAL: Behaviour = Behaviour {
+pub(in crate::block) static PORTAL: Behaviour = Behaviour {
     reshape: |level, change| {
         let axis = if change.state.get(AXIS) == Some(Axis::X) {
             Direction::East
@@ -692,6 +695,7 @@ static PISTON_HEAD: Behaviour = Behaviour {
     supported: |level, pos, state| {
         let face = state.get(FACING).unwrap();
         let base = level.block(relative(pos, face.opposite()));
+        let expected = if state.get(PISTON_TYPE) == Some(PistonKind::Sticky) {
             block::STICKY_PISTON
         } else {
             block::PISTON
@@ -707,11 +711,17 @@ static PISTON_HEAD: Behaviour = Behaviour {
 fn geyser_shape(level: &BlockWorld<'_>, pos: BlockPos, state: BlockState) -> BlockState {
     let base = level.block(relative(pos, Direction::Down));
     let shape = if !level.is_water_source(relative(pos, Direction::Up)) {
+        SulfurVentPhase::Dry
     } else if base == block::LAVA {
+        SulfurVentPhase::Continuous
     } else if base == block::MAGMA_BLOCK {
+        if state.get(POTENT_SULFUR_STATE) == Some(SulfurVentPhase::Erupting) {
+            SulfurVentPhase::Erupting
         } else {
+            SulfurVentPhase::Dormant
         }
     } else {
+        SulfurVentPhase::Wet
     };
     set(state, POTENT_SULFUR_STATE, shape)
 }

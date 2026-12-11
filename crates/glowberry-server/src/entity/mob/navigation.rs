@@ -430,6 +430,12 @@ impl Mob {
     /// any pending edit-triggered replan once vanilla's 20-tick level-time
     /// cooldown has elapsed.
     ///
+    /// The replan timestamp (`nav_replan_at`, starting at 0 like vanilla) and
+    /// queued destination live on the mob rather than `Path`, so a delayed
+    /// replan survives a partial route finishing and failed attempts still
+    /// stamp the cooldown. The ring records each edit's tick. Multiple relevant
+    /// edits in one tick trigger an immediate replan and queue another for
+    /// when the cooldown ends.
     fn advance_path(
         &mut self,
         terrain: &dyn Terrain,
@@ -734,6 +740,8 @@ impl Mob {
 }
 
 impl Path {
+    /// Carries the stuck-detection timer and checkpoint across an edit-triggered
+    /// replan, matching vanilla's stuck check.
     fn carry_progress(&mut self, old: &Path) {
         let (Some(&old_start), Some(&new_start)) = (old.nodes.first(), self.nodes.first()) else {
             return;

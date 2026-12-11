@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::{
     block::{Blocks, Direction},
+    decoration::FeatureWorld,
     feature::{InBiome, Placed, Registries},
     predicate::BlockPredicate,
     provider::StateProvider,
@@ -85,6 +86,7 @@ impl HugeFungus {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -109,6 +111,7 @@ impl HugeFungus {
 
     fn grow_stem(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
         height: i32,
@@ -132,6 +135,7 @@ impl HugeFungus {
 
     fn grow_hat(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
         height: i32,
@@ -177,6 +181,7 @@ impl HugeFungus {
 
     fn hat_block(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
         odds: &HatOdds,
@@ -196,6 +201,7 @@ impl HugeFungus {
     /// A block of the skirt: it continues one under it, or starts by chance.
     fn drip(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
         crimson: bool,
@@ -212,6 +218,8 @@ impl HugeFungus {
 }
 
 /// Weeping vines hanging from `top` down through air, ending in a tip.
+fn weeping_vines(level: &mut impl FeatureWorld, random: &mut FeatureRandom, [x, top, z]: [i32; 3]) {
+    let is_air = |level: &dyn FeatureWorld, y: i32| level.block(x, y, z).data().is_air();
     if !is_air(level, top) {
         return;
     }
@@ -278,6 +286,7 @@ impl ReplaceBlob {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {
@@ -339,6 +348,7 @@ impl Delta {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {
@@ -375,6 +385,7 @@ impl Delta {
 
     /// Whether a block may turn into the pool: walled in on every side and
     /// underneath, with air over it.
+    fn is_open(&self, level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
         let state = level.block(x, y, z);
         if state.block() == self.contents.block() || self.kept.contains(state) {
             return false;
@@ -426,6 +437,7 @@ impl Columns {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {
@@ -449,6 +461,7 @@ impl Columns {
 
     /// One column: every block within `reach` of its middle on both axes
     /// gets a stack as tall as `top` less half its distance from the middle.
+    fn column(&self, level: &mut impl FeatureWorld, [x, y, z]: [i32; 3], top: i32, reach: i32) {
         for dz in -reach..=reach {
             for dx in -reach..=reach {
                 let [x, z] = [x + dx, z + dz];
@@ -471,6 +484,7 @@ impl Columns {
     /// position, or the first air within `steps` blocks of a buried one.
     /// The middle of a column has no steps to take, so it gets no stack of
     /// its own.
+    fn footing(&self, level: &impl FeatureWorld, [x, y, z]: [i32; 3], steps: i32) -> Option<i32> {
         if self.replaceable.test(level, [x, y, z]) {
             return (0..steps)
                 .map(|down| y - down)
@@ -489,6 +503,7 @@ impl Columns {
     }
 
     /// Whether a column block can go here with something sound under it.
+    fn stands(&self, level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
         let under = level.block(x, y - 1, z);
         self.replaceable.test(level, [x, y, z])
             && !under.data().is_air()
@@ -524,6 +539,7 @@ impl Pillar {
         }
     }
 
+    pub fn place<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -578,6 +594,7 @@ impl PatchySquare {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {

@@ -515,6 +515,7 @@ impl Blocks {
             } else {
                 0
             };
+            let random = if data.takes_random_ticks() {
                 ENTRIES as u16
             } else {
                 0
@@ -561,6 +562,7 @@ impl Blocks {
                 overflow_counts[i - counts.len()]
             };
             let data = state.data();
+            if data.takes_random_ticks() {
                 random += count;
             }
             if !data.is_air() {

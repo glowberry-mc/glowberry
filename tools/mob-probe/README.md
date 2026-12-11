@@ -321,6 +321,7 @@ collision shape and surface class, distant solid edits, and fire, water, lava
 and cactus placed on the route. Vanilla only notifies navigating mobs when a
 block's collision shape changes and the block sits within the remaining node
 count of the midpoint between the mob and the path's end, subject to a 20-tick
+level-time recomputation cooldown. Without a synchronous block-change hook,
 Glowberry replays each change ring entry's timestamp on the mob's tick: when
 more than one relevant edit lands in the same tick, it replans against the
 settled state and queues the delayed replan for once the 20-tick cooldown has

@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::{
     block::{Direction, is_full_occluder},
+    decoration::FeatureWorld,
     feature::{InBiome, Placed, Registries},
     predicate::BlockPredicate,
     provider::StateProvider,
@@ -79,6 +80,7 @@ impl BlockColumn {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         origin: [i32; 3],
     ) -> bool {
@@ -159,6 +161,7 @@ impl CoralTree {
         }
     }
 
+    pub fn place<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -210,6 +213,7 @@ impl CoralClaw {
         }
     }
 
+    pub fn place<L: FeatureWorld>(
         &self,
         level: &mut L,
         random: &mut FeatureRandom,
@@ -284,6 +288,7 @@ impl UnderwaterMagma {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [ox, oy, oz]: [i32; 3],
     ) -> bool {
@@ -309,6 +314,7 @@ impl UnderwaterMagma {
         placed
     }
 
+    fn find_floor(&self, level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> Option<i32> {
         if level.block(x, y, z).block() != WATER.block() {
             return None;
         }
@@ -323,6 +329,7 @@ impl UnderwaterMagma {
 }
 
 /// The magma needs a full, occluding block underneath and on every side.
+fn valid_magma_pos(level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
     let state = level.block(x, y, z);
     if state.block() == WATER.block() || state.data().is_air() {
         return false;

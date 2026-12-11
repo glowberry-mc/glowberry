@@ -62,12 +62,14 @@ fn marked_water_flows_once_before_saving() {
 
 #[test]
 fn generation_refreshes_marked_plants_and_snow() {
+    use glowberry_data::property::{DOUBLE_BLOCK_HALF, TallHalf};
 
     scratch_world("generation-shapes", |world| {
         let at = super::ChunkPos { x: 32, z: -48 };
         let chunk = world.chunks.or_empty(at);
         chunk.freeze_worldgen_heightmaps();
         let upper = block::TALL_GRASS
+            .with(DOUBLE_BLOCK_HALF, TallHalf::Upper)
             .unwrap();
         // The dandelion is the one left by a sand disk in seed 12345.
         for (x, y, z, state, refresh) in [

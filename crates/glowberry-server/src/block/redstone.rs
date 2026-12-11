@@ -141,6 +141,7 @@ impl BlockWorld<'_> {
         wires: Wires,
     ) -> u8 {
         let own = self.emitted(pos, state, towards, wires);
+        if own < 15 && state.data().conducts_redstone() {
             own.max(self.strong_power_into(pos, wires))
         } else {
             own
@@ -238,6 +239,7 @@ pub fn notify_comparators(level: &mut BlockWorld<'_>, pos: BlockPos) {
         let state = level.block(at);
         if state.block() == block::COMPARATOR.block() {
             level.notify(at, source);
+        } else if state.data().conducts_redstone() {
             let beyond = relative(at, side);
             if level.block(beyond).block() == block::COMPARATOR.block() {
                 level.notify(beyond, source);
@@ -268,6 +270,7 @@ pub fn side_input(
         15
     } else if state.block() == block::REDSTONE_WIRE.block() {
         state.get(glowberry_data::property::POWER).unwrap_or(0)
+    } else if state.block().data().emits_redstone() {
         level.strong_power_from(pos, towards)
     } else {
         0

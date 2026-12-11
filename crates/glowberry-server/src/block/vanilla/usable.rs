@@ -5,6 +5,7 @@
 
 use glowberry_data::{
     BlockId, BlockState,
+    property::{COMPARATOR_MODE, Comparison, DELAY, HAS_BOOK, HAS_RECORD, INVERTED, POWERED},
 };
 use glowberry_protocol::packets::block::BlockPos;
 
@@ -133,6 +134,8 @@ fn toggle_comparator(
         return false;
     };
     let (next, pitch) = match mode {
+        Comparison::Compare => (Comparison::Subtract, 0.55),
+        Comparison::Subtract => (Comparison::Compare, 0.5),
     };
     let toggled = set(state, COMPARATOR_MODE, next);
     level.play_sound(None, pos, "minecraft:block.comparator.click", 0.3, pitch);

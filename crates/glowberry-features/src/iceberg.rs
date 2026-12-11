@@ -15,6 +15,7 @@ use glowberry_data::{
 };
 use serde_json::Value;
 
+use crate::{block, decoration::FeatureWorld, random::FeatureRandom};
 
 /// How far a round iceberg's footprint is searched from its middle, and the
 /// most an oval one's half length can be.
@@ -37,6 +38,7 @@ impl Iceberg {
     /// Always at sea level, whatever height it is asked for.
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, _, z]: [i32; 3],
     ) -> bool {
@@ -134,6 +136,7 @@ struct Build<'a, L> {
     plan: Plan,
 }
 
+impl<L: FeatureWorld> Build<'_, L> {
     fn run(&mut self) {
         let Plan {
             oval,

@@ -87,6 +87,8 @@ pub fn destroy_progress_with_attributes(
         speed /= 5.0;
     }
 
+    let can_harvest =
+        !block.needs_harvest_tool() || tool_data.is_some_and(|t| t.can_harvest(block));
     let divisor = if can_harvest { 30.0 } else { 100.0 };
     speed / hardness / divisor
 }

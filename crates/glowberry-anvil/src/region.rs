@@ -248,6 +248,7 @@ impl RegionFile {
         }
     }
 
+    /// Finds the first free run of sectors from the start of the file.
     fn allocate(&mut self, count: usize) -> usize {
         let mut start = 0;
         loop {

@@ -8,6 +8,7 @@
 use glowberry_data::BlockState;
 use serde_json::Value;
 
+use crate::{block, decoration::FeatureWorld, predicate::BlockPredicate, random::FeatureRandom};
 
 /// One spike in this many, of those wide enough, is lifted into a tall one.
 const TALL_ODDS: i32 = 60;
@@ -36,6 +37,7 @@ impl Spike {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, mut y, z]: [i32; 3],
     ) -> bool {
@@ -102,6 +104,7 @@ impl Spike {
 
     /// Places the spike's block in air or in a block it may replace. The
     /// pillar goes on through the spike's own block too.
+    fn put(&self, level: &mut impl FeatureWorld, [x, y, z]: [i32; 3], through_own: bool) -> bool {
         let old = level.block(x, y, z);
         let free = old.data().is_air()
             || self.replaces.test(level, [x, y, z])

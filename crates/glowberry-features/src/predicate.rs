@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::{
     block::{self, Blocks, Direction},
+    decoration::{FeatureWorld, Heightmap},
     value::Anchor,
 };
 
@@ -49,6 +50,7 @@ impl Edge {
         }
     }
 
+    fn resolve(self, level: &impl FeatureWorld) -> i32 {
         match self {
             Self::Anchor(anchor) => anchor.resolve(level.generation()),
             Self::SeaLevel(dy) => level.sea_level() + dy,
@@ -115,6 +117,7 @@ impl BlockPredicate {
         }
     }
 
+    pub fn test(&self, level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
         let at = |[dx, dy, dz]: [i32; 3]| [x + dx, y + dy, z + dz];
         let block = |d: [i32; 3]| {
             let [x, y, z] = at(d);
@@ -131,6 +134,7 @@ impl BlockPredicate {
             Self::Solid(d) => block::is_solid(block(*d)),
             Self::Replaceable(d) => block(*d).data().is_replaceable(),
             Self::WouldSurvive(d, state) => survives(*state, level, at(*d)),
+            Self::Sturdy(d, direction) => block::supports_on(block(*d), *direction),
             Self::BelowHeightmap(d, heightmap) => {
                 let [x, y, z] = at(*d);
                 y < level.height(*heightmap, x, z)
@@ -304,6 +308,7 @@ fn support(state: BlockState) -> Option<&'static Support> {
 }
 
 /// Whether `state` would stay put at `pos`.
+pub fn survives(state: BlockState, level: &impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
     if state.block() == glowberry_data::block::SMALL_DRIPLEAF.block() {
         return crate::cave::small_dripleaf_survives(state, level, [x, y, z]);
     }
@@ -333,11 +338,14 @@ fn support(state: BlockState) -> Option<&'static Support> {
                     !block::is_solid(neighbour) && !neighbour.data().fluid.is_lava()
                 })
         }
+        Some(Support::SturdyTop) => block::supports_on(below, Direction::Up),
         Some(Support::WallCoral) => {
             let facing = Direction::parse(state.get_str("facing").unwrap_or("north"));
             let [dx, dy, dz] = facing.opposite().offset();
+            block::supports_on(level.block(x + dx, y + dy, z + dz), facing)
         }
         Some(Support::SeaPickle) => {
+            block::supports_on(below, Direction::Up)
                 || below
                     .data()
                     .collision
@@ -353,6 +361,7 @@ fn support(state: BlockState) -> Option<&'static Support> {
             }
         },
         Some(Support::SporeBlossom) => {
+            block::supports_on(level.block(x, y + 1, z), Direction::Down)
                 && !block::is_water(level.block(x, y, z))
         }
         Some(Support::UpperHalf) => {

@@ -626,6 +626,9 @@ pub fn save_into_extra(
     extra.insert("block_entities", Tag::list(list));
 }
 
+/// Encodes the block entity list in `level_chunk_with_light`.
+/// Chests, trapped chests and barrels have an empty update tag (`0x00` TAG_End),
+/// as sent in vanilla's chunk packet.
 pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut BytesMut) {
     let mut entries = Vec::new();
     for be in block_entities {
@@ -685,6 +688,7 @@ pub fn write_chunk_block_entities(block_entities: &[BlockEntity], out: &mut Byte
             moving.write_nbt(&mut update);
             Tag::compound(update).write_network(out);
         } else {
+            // An absent update tag encodes as TAG_End (0).
             out.put_u8(0);
         }
     }

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::{
     block::{self, Blocks, Direction},
+    decoration::FeatureWorld,
     random::FeatureRandom,
 };
 
@@ -53,6 +54,7 @@ impl TemplateFeature {
 
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> bool {
@@ -97,6 +99,7 @@ impl TemplateFeature {
     }
 }
 
+fn update_spike(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3], state: BlockState) {
     let facing = state.get_str("vertical_direction").unwrap();
     let dy = if facing == "up" { 1 } else { -1 };
     let ahead = level.block(x, y + dy, z);
@@ -227,6 +230,7 @@ impl Processor {
     fn apply(
         &self,
         state: BlockState,
+        level: &impl FeatureWorld,
         random: &mut FeatureRandom,
         [x, y, z]: [i32; 3],
     ) -> Option<BlockState> {
@@ -261,6 +265,7 @@ impl Template {
     /// `corner`, keeping the blocks `processors` let through.
     pub fn place(
         &self,
+        level: &mut impl FeatureWorld,
         random: &mut FeatureRandom,
         rotation: Rotation,
         corner: [i32; 3],

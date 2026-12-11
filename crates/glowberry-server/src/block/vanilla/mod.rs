@@ -2,7 +2,7 @@
 //!
 //! Vanilla decides behaviour by Java class. Glowberry has no classes to look at,
 //! so [`family`] recognises each family by name and properties, and a test
-//! checks the result against vanilla's own classes.
+//! checks the result against the vanilla block probe.
 
 mod attached;
 mod attachments;
@@ -40,6 +40,8 @@ use super::{
 
 pub use super::bubble::{BUBBLE_COLUMN, COLUMN_WATER};
 pub use attached::*;
+#[cfg(test)]
+pub(super) use attachments::PORTAL;
 pub use connecting::*;
 #[cfg(test)]
 pub(super) use plants::FLOWER_BED;

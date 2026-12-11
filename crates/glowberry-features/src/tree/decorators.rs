@@ -1,5 +1,7 @@
 use super::{Growth, NEIGHBOURS, java_shuffle, vine};
 use crate::{
+    block::{Blocks, Direction, is_water, supports_on},
+    decoration::FeatureWorld,
     feature::{Placed, Registries},
     provider::StateProvider,
     random::FeatureRandom,
@@ -78,6 +80,7 @@ impl ExtraDecorator {
 
     pub(super) fn place(
         &self,
+        growth: &mut Growth<'_, impl FeatureWorld>,
         random: &mut FeatureRandom,
         _origin: [i32; 3],
     ) {
@@ -305,6 +308,7 @@ impl ExtraDecorator {
 
 /// Whether a shelf mushroom may go here: it can replace ground cover, but
 /// refuses water in its own block or beside it.
+fn shelf_has_room(growth: &Growth<'_, impl FeatureWorld>, at: [i32; 3]) -> bool {
     let state = growth.get(at);
     state.data().is_replaceable()
         && !is_water(state)
@@ -313,11 +317,13 @@ impl ExtraDecorator {
             .any(|face| is_water(growth.get(offset(at, face, 1))))
 }
 
+fn is_shelf(growth: &Growth<'_, impl FeatureWorld>, at: [i32; 3]) -> bool {
     growth.get(at).block() == SHELF_MUSHROOM.block()
 }
 
 /// Puts a shelf mushroom of either age on the `side` of its log.
 fn place_shelf(
+    growth: &mut Growth<'_, impl FeatureWorld>,
     random: &mut FeatureRandom,
     at: [i32; 3],
     side: Direction,
@@ -334,6 +340,7 @@ fn place_shelf(
 }
 
 fn podzol_circle(
+    growth: &mut Growth<'_, impl FeatureWorld>,
     random: &mut FeatureRandom,
     provider: &StateProvider,
     [x, y, z]: [i32; 3],
@@ -372,6 +379,11 @@ pub(super) fn offset(pos: [i32; 3], direction: Direction, distance: i32) -> [i32
     ]
 }
 
+fn pale_moss(
+    growth: &mut Growth<'_, impl FeatureWorld>,
+    random: &mut FeatureRandom,
+    mut pos: [i32; 3],
+) {
     if !growth.get(pos).data().is_air() {
         return;
     }
@@ -424,6 +436,12 @@ impl PaleGround {
         }
     }
 
+    fn place(
+        &self,
+        level: &mut impl FeatureWorld,
+        random: &mut FeatureRandom,
+        [x, y, z]: [i32; 3],
+    ) {
         let rx = self.radius.sample(random) + 1;
         let rz = self.radius.sample(random) + 1;
         let mut columns = super::JavaSet::default();
@@ -449,6 +467,7 @@ impl PaleGround {
                 }
                 let ground = level.block(x, surface - 1, z);
                 if !level.block(x, surface, z).data().is_air()
+                    || !supports_on(ground, Direction::Up)
                     || (ground.block() != self.ground.block() && !self.replaceable.contains(ground))
                 {
                     continue;
@@ -472,6 +491,7 @@ impl PaleGround {
     }
 }
 
+fn shape_pale_carpet(level: &mut impl FeatureWorld, at: [i32; 3]) {
     let [x, y, z] = at;
     let mut base = PALE_MOSS_CARPET;
     let mut top = PALE_MOSS_CARPET.with_str("bottom", "false").unwrap();
@@ -480,8 +500,10 @@ impl PaleGround {
     for side in Direction::HORIZONTAL {
         let [sx, sy, sz] = offset(at, side, 1);
         let faces = side.opposite();
+        if !supports_on(level.block(sx, sy, sz), faces) {
             continue;
         }
+        let reaches_up = room_above && supports_on(level.block(sx, sy + 1, sz), faces);
         if reaches_up {
             top = top.with_str(side.name(), "low").unwrap();
             tall = true;

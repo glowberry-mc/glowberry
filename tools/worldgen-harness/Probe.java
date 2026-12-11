@@ -39,11 +39,14 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * and as raw float (or double) bits in hex.
  *
  * <pre>
+ * state SEED                      pick the seed for the following lines
  * noise ID X Y Z                  a registered noise at a point (doubles)
  * noise2 ID X Z                   its two dimensional form
+ * nn JSON LO HI X Y Z             sample blended octave noise from JSON and two random state words
  * nn2 JSON LO HI X Z
  * nnlegacy JSON SEED X Y Z        the same from a legacy random
  * nnnether JSON SEED X Y Z        the same made the way the Nether's climate noises are
+ * nnvol JSON LO HI XZS YS AMP MINX MINY MINZ SX SY SZ STX STY STZ   add a grid of noise onto zeros
  * df JSON X Y Z                   a density function at a block, uncached
  * dfc JSON X Y Z                  the same through a caching context
  * dfv JSON MINX MINY MINZ SX SY SZ STX STY STZ   a volume through a fresh caching context
@@ -61,6 +64,7 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
  * aqfield CX CZ NAME              one of its fields, arrays printed in full
  * aqrand CX CZ X Y Z              the first long of its positional random at a block
  * ms NAME ARGS...                 calls one of the material system's own methods with int arguments
+ * rf NAME X Y Z                   the first 64-bit draw from a named random stream at a block
  * column NAME X Z TOP LAYERS ARGS...  runs one of the material system's column extensions ("eroded"
  *                                 or "frozen") with TOP as its height argument on a column described
  *                                 by LAYERS, "BLOCK@Y" from the bottom up separated by commas (each

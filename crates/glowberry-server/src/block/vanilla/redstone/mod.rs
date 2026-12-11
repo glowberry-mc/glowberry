@@ -16,6 +16,13 @@ mod torch;
 mod tripwire;
 mod wire;
 
+#[cfg(test)]
+pub(in crate::block) use self::{
+    analog::TRAPPED_CHEST,
+    diode::{COMPARATOR, REPEATER},
+    observer::OBSERVER,
+    torch::{REDSTONE_TORCH, REDSTONE_WALL_TORCH},
+};
 pub use analog::read as read_analog;
 pub use daylight::{is_detector as is_daylight_detector, measure as measure_daylight};
 pub(in crate::block) use diode::refresh_output;

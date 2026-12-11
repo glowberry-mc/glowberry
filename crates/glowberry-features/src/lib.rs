@@ -1,6 +1,10 @@
 //! Carvers and features: what vanilla adds to the overworld and the Nether
 //! after terrain.
 //!
+//! Parity tests use vanilla's data and observations from `tools/feature-probe`.
+//! Kinds of feature, placer, decorator or provider still to be implemented
+//! parse as `Unsupported` and place nothing. Every feature has its own seed,
+//! so the others still draw as vanilla's do.
 
 mod bake;
 pub mod block;
