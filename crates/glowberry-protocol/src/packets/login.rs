@@ -32,17 +32,15 @@ impl Serverbound {
                     return Err(DecodeError::Invalid("invalid X25519 key length"));
                 }
                 Self::Key {
-                    public_key: r.bytes(X25519_DER_LEN)?.try_into().unwrap(),
-                    integrity: r.bytes(32)?.try_into().unwrap(),
+                    public_key: r.array()?,
+                    integrity: r.array()?,
                 }
             }
             serverbound::OPTIONS_APPLIED => Self::OptionsApplied,
             serverbound::LOGIN_ACKNOWLEDGED => Self::LoginAcknowledged,
             other => return Ok(Self::Other(other)),
         };
-        if r.remaining() != 0 {
-            return Err(DecodeError::Invalid("extra data in login packet"));
-        }
+        r.finish()?;
         Ok(packet)
     }
 }

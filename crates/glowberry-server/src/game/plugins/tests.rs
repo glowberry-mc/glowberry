@@ -4,10 +4,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::net::{OutboundReceiver, play_channel};
 use bytes::Bytes;
 use glowberry_data::packets::play::clientbound;
 use glowberry_protocol::{Reader, packets::play};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
 
 use super::{cache::install_test_module, *};
@@ -68,12 +68,12 @@ fn load(dir: &Path) -> Game {
     game
 }
 
-fn join(game: &mut Game, name: &str, op: bool) -> UnboundedReceiver<Bytes> {
+fn join(game: &mut Game, name: &str, op: bool) -> OutboundReceiver {
     let uuid = Uuid::new_v4();
     if op {
         game.shared.admin.write().unwrap().op(uuid, name.to_owned());
     }
-    let (out, mut messages) = unbounded_channel();
+    let (out, mut messages) = play_channel();
     game.join(
         Joining {
             conn: game.players.len() as u64,
@@ -90,7 +90,7 @@ fn join(game: &mut Game, name: &str, op: bool) -> UnboundedReceiver<Bytes> {
     messages
 }
 
-fn drain(messages: &mut UnboundedReceiver<Bytes>) -> Vec<(i32, Bytes)> {
+fn drain(messages: &mut OutboundReceiver) -> Vec<(i32, Bytes)> {
     let mut packets = Vec::new();
     while let Ok(bytes) = messages.try_recv() {
         let id = Reader::new(&bytes).varint().unwrap();

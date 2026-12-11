@@ -1,4 +1,4 @@
-use bytes::Bytes;
+use crate::net::{OutboundReceiver, play_channel};
 use glowberry_data::{
     BlockState, ItemId, SoundEventId, block,
     property::{Direction, LEVEL, THICKNESS, Thickness, VERTICAL_DIRECTION, VerticalDirection},
@@ -8,7 +8,6 @@ use glowberry_protocol::{
     Clientbound, Reader,
     packets::block::{BlockHit, Hand, Sound},
 };
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
 
 use super::*;
@@ -223,8 +222,8 @@ fn powder_snow_collects_snow_and_leaves_water_after_extinguishing() {
     );
 }
 
-fn join(game: &mut Game) -> UnboundedReceiver<Bytes> {
-    let (out, mut packets) = unbounded_channel();
+fn join(game: &mut Game) -> OutboundReceiver {
+    let (out, mut packets) = play_channel();
     game.join(
         super::super::Joining {
             conn: 1,
@@ -547,7 +546,7 @@ fn cauldron_fire_resistance_is_only_checked_when_touched_by_lava() {
     );
 }
 
-fn burn_packets(packets: &mut UnboundedReceiver<Bytes>) -> usize {
+fn burn_packets(packets: &mut OutboundReceiver) -> usize {
     let burn = i32::from(
         SoundEventId::from_name("minecraft:entity.generic.burn")
             .unwrap()

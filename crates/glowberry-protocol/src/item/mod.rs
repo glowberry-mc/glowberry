@@ -333,8 +333,8 @@ impl ComponentPatch {
             return Err(DecodeError::UnexpectedEnd);
         }
 
-        let mut added = Vec::with_capacity(adds);
-        let mut removed = Vec::with_capacity(removes);
+        let mut added = Vec::new();
+        let mut removed = Vec::new();
         for _ in 0..adds {
             let kind = ComponentType::read(r)?;
             let value = if codec == StackCodec::Untrusted {

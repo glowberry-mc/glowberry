@@ -12,11 +12,13 @@ pub enum Serverbound {
 impl Serverbound {
     pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
         let (id, mut r) = split_id(body)?;
-        match id {
-            serverbound::STATUS_REQUEST => Ok(Self::StatusRequest),
-            serverbound::PING_REQUEST => Ok(Self::PingRequest(r.i64()?)),
-            _ => Err(DecodeError::Invalid("unknown status packet")),
-        }
+        let packet = match id {
+            serverbound::STATUS_REQUEST => Self::StatusRequest,
+            serverbound::PING_REQUEST => Self::PingRequest(r.i64()?),
+            _ => return Err(DecodeError::Invalid("unknown status packet")),
+        };
+        r.finish()?;
+        Ok(packet)
     }
 }
 

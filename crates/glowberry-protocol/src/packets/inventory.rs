@@ -262,7 +262,9 @@ impl ContainerClose {
         if id != serverbound::CONTAINER_CLOSE {
             return Err(DecodeError::Invalid("not a container_close packet"));
         }
-        Self::read(&mut r)
+        let packet = Self::read(&mut r)?;
+        r.finish()?;
+        Ok(packet)
     }
 }
 

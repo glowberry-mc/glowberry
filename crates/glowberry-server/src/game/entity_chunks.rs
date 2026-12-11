@@ -315,7 +315,7 @@ pub(super) mod tests {
         );
         let mut game = open_game_with_mobs(&dir.0, registry());
         load(&mut game, ORIGIN);
-        let (out, _packets) = tokio::sync::mpsc::unbounded_channel();
+        let (out, _packets) = crate::net::play_channel();
         let uuid = Uuid::new_v4();
         assert!(
             game.shared
@@ -396,7 +396,7 @@ pub(super) mod tests {
         for &pos in &positions {
             load(&mut game, pos);
         }
-        let (out, _packets) = tokio::sync::mpsc::unbounded_channel();
+        let (out, _packets) = crate::net::play_channel();
         let uuid = Uuid::new_v4();
         assert!(game.shared.admin.write().unwrap().op(uuid, "Saver".into()));
         game.join(
@@ -530,7 +530,7 @@ pub(super) mod tests {
     }
 
     pub(in crate::game) fn join_probe(game: &mut Game, pos: [f64; 3]) {
-        let (out, _) = tokio::sync::mpsc::unbounded_channel();
+        let (out, _) = crate::net::play_channel();
         game.join(
             super::super::Joining {
                 conn: game.players.len() as u64 + 1,

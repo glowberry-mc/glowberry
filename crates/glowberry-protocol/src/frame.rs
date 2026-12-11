@@ -6,12 +6,12 @@
 //! encryption sits outside framing: the reader decrypts bytes as they arrive,
 //! and the writer encrypts each frame after compressing it.
 
-use std::io::{Read, Write};
+use std::io::Write;
 
 use aes::Aes128;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use cfb8::cipher::KeyIvInit;
-use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use flate2::{Compression, Decompress, FlushDecompress, Status, write::ZlibEncoder};
 
 use crate::codec::{DecodeError, Reader, WriteExt, varint_len};
 
@@ -28,6 +28,10 @@ pub enum FrameError {
     Decode(#[from] DecodeError),
     #[error("frame of {0} bytes is too large")]
     TooLarge(usize),
+    #[error("frame length uses more than three bytes")]
+    LengthPrefix,
+    #[error("empty packet frame")]
+    Empty,
     #[error("compressed packet is malformed")]
     BadCompression,
 }
@@ -68,46 +72,115 @@ impl FrameDecoder {
 
     /// Takes the next complete packet body off the front of `buf`, if there is one.
     pub fn decode(&self, buf: &mut BytesMut) -> Result<Option<Bytes>, FrameError> {
-        let mut reader = Reader::new(buf);
-        let len = match reader.varint() {
-            Ok(len) => len as usize,
-            // Not enough bytes for the length yet.
-            Err(DecodeError::UnexpectedEnd) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        if len > MAX_FRAME_LEN {
-            return Err(FrameError::TooLarge(len));
-        }
-        let header = buf.len() - reader.remaining();
-        // Like vanilla, wait for the rest without reserving room for it: a
-        // header alone mustn't cost the 2 MiB it can claim.
-        if reader.remaining() < len {
-            return Ok(None);
-        }
-        buf.advance(header);
-        let frame = buf.split_to(len).freeze();
+        self.take_frame(buf, MAX_FRAME_LEN)?
+            .map(Frame::decode)
+            .transpose()
+    }
 
-        let Some(threshold) = self.compression else {
-            return Ok(Some(frame));
-        };
-        let mut reader = Reader::new(&frame);
-        let data_len = reader.varint()? as usize;
-        let compressed = &frame[frame.len() - reader.remaining()..];
-        if data_len == 0 {
-            return Ok(Some(frame.slice(frame.len() - compressed.len()..)));
+    /// Reads the frame and its declared body size without inflating anything.
+    /// A connection can charge its receive budget before paying for decompression.
+    pub fn take_frame(
+        &self,
+        buf: &mut BytesMut,
+        max_frame: usize,
+    ) -> Result<Option<Frame>, FrameError> {
+        let mut len = 0;
+        for (index, &byte) in buf.iter().take(3).enumerate() {
+            len |= usize::from(byte & 0x7f) << (index * 7);
+            if byte & 0x80 != 0 {
+                continue;
+            }
+            if len == 0 {
+                return Err(FrameError::Empty);
+            }
+            if len > max_frame.min(MAX_FRAME_LEN) {
+                return Err(FrameError::TooLarge(len));
+            }
+            let header = index + 1;
+            // A length prefix alone reserves no space for the body.
+            if buf.len() - header < len {
+                return Ok(None);
+            }
+            buf.advance(header);
+            let mut bytes = buf.split_to(len).freeze();
+            let mut inflated_len = 0;
+            if let Some(threshold) = self.compression {
+                let mut reader = Reader::new(&bytes);
+                inflated_len = reader.varint()? as usize;
+                let header = bytes.len() - reader.remaining();
+                bytes.advance(header);
+                if inflated_len != 0 && !(threshold..=MAX_UNCOMPRESSED_LEN).contains(&inflated_len)
+                {
+                    return Err(FrameError::BadCompression);
+                }
+            }
+            if bytes.is_empty() {
+                return Err(FrameError::Empty);
+            }
+            return Ok(Some(Frame {
+                bytes,
+                inflated_len,
+            }));
         }
-        if data_len < threshold || data_len > MAX_UNCOMPRESSED_LEN {
-            return Err(FrameError::BadCompression);
+        if buf.len() >= 3 {
+            return Err(FrameError::LengthPrefix);
         }
-        let mut body = Vec::with_capacity(data_len);
-        ZlibDecoder::new(compressed)
-            .take(data_len as u64 + 1)
-            .read_to_end(&mut body)
-            .map_err(|_| FrameError::BadCompression)?;
-        if body.len() != data_len {
-            return Err(FrameError::BadCompression);
+        Ok(None)
+    }
+}
+
+/// A complete frame, whose advertised length has been checked.
+pub struct Frame {
+    bytes: Bytes,
+    inflated_len: usize,
+}
+
+impl Frame {
+    pub fn body_len(&self) -> usize {
+        if self.inflated_len == 0 {
+            self.bytes.len()
+        } else {
+            self.inflated_len
         }
-        Ok(Some(body.into()))
+    }
+
+    pub fn decode(self) -> Result<Bytes, FrameError> {
+        if self.inflated_len == 0 {
+            return Ok(self.bytes);
+        }
+
+        // Grow only with bytes actually produced. Require the zlib trailer
+        // and checksum, even when the expected number of bytes has arrived.
+        let mut decoder = Decompress::new(true);
+        let mut body = Vec::new();
+        let mut chunk = [0; 8192];
+        loop {
+            let input_start = decoder.total_in() as usize;
+            let room = (self.inflated_len - body.len() + 1).min(chunk.len());
+            let status = decoder
+                .decompress(
+                    &self.bytes[input_start..],
+                    &mut chunk[..room],
+                    FlushDecompress::None,
+                )
+                .map_err(|_| FrameError::BadCompression)?;
+            let written = decoder.total_out() as usize - body.len();
+            if body.len() + written > self.inflated_len {
+                return Err(FrameError::BadCompression);
+            }
+            body.extend_from_slice(&chunk[..written]);
+            if status == Status::StreamEnd {
+                if body.len() != self.inflated_len
+                    || decoder.total_in() as usize != self.bytes.len()
+                {
+                    return Err(FrameError::BadCompression);
+                }
+                return Ok(body.into());
+            }
+            if written == 0 && decoder.total_in() as usize == input_start {
+                return Err(FrameError::BadCompression);
+            }
+        }
     }
 }
 
@@ -250,6 +323,46 @@ mod tests {
         buf.put_slice(b"abc");
         assert!(FrameDecoder::default().decode(&mut buf).unwrap().is_none());
         assert!(buf.capacity() < 1024, "reserved {} bytes", buf.capacity());
+    }
+
+    #[test]
+    fn a_four_byte_frame_prefix_is_rejected_before_the_body_arrives() {
+        let mut buf = BytesMut::from(&b"\x81\x80\x80"[..]);
+        assert!(matches!(
+            FrameDecoder::default().decode(&mut buf),
+            Err(FrameError::LengthPrefix)
+        ));
+    }
+
+    #[test]
+    fn compression_requires_the_declared_size_and_a_complete_stream() {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&[7; 512]).unwrap();
+        let zlib = encoder.finish().unwrap();
+
+        let mut decoder = FrameDecoder::default();
+        decoder.enable_compression(256);
+        for (len, bytes, append_junk) in [
+            (511, zlib.as_slice(), false),
+            (513, zlib.as_slice(), false),
+            (512, &zlib[..zlib.len() - 1], false),
+            (512, zlib.as_slice(), true),
+            (MAX_UNCOMPRESSED_LEN + 1, zlib.as_slice(), false),
+        ] {
+            let mut wire = BytesMut::new();
+            wire.put_varint(
+                (varint_len(len as i32) + bytes.len() + usize::from(append_junk)) as i32,
+            );
+            wire.put_varint(len as i32);
+            wire.extend_from_slice(bytes);
+            if append_junk {
+                wire.put_u8(0);
+            }
+            assert!(matches!(
+                decoder.decode(&mut wire),
+                Err(FrameError::BadCompression)
+            ));
+        }
     }
 
     /// NIST SP 800-38A, F.3.7 and F.3.8: CFB8-AES128.

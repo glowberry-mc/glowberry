@@ -33,7 +33,6 @@ use glowberry_protocol::{
         play::{self, EntityData, GameMode, MovePlayer, PlayerListEntry},
     },
 };
-use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
@@ -48,6 +47,7 @@ use crate::{
     entity::Entities,
     experience::Experience,
     inventory::Inventory,
+    net::{InboundPermit, Outbound},
     player_data,
     recipe_book::RecipeBook,
     rng::Rng,
@@ -103,6 +103,7 @@ pub enum Event {
     Packet {
         conn: ConnId,
         packet: play::Serverbound,
+        permit: InboundPermit,
     },
     Leave {
         conn: ConnId,
@@ -118,12 +119,12 @@ pub struct Joining {
     pub properties: Vec<ProfileProperty>,
     /// Settings from configuration.
     pub client: ClientInformation,
-    pub out: UnboundedSender<Bytes>,
+    pub out: Outbound,
 }
 
 const TICK: Duration = Duration::from_millis(50);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
-const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Vanilla stops sending chunks while this many batches are unacknowledged.
 const MAX_BATCHES_IN_FLIGHT: u32 = 10;
 /// Vanilla saves the world every five minutes.
@@ -232,7 +233,7 @@ struct Player {
     /// The latest settings: skin layers and main hand are entity data that
     /// others see.
     client: ClientInformation,
-    out: UnboundedSender<Bytes>,
+    out: Outbound,
     /// How many `player_chat` packets this player has been sent.
     chat_index: i32,
     position: [f64; 3],
@@ -302,15 +303,12 @@ struct Player {
 
 impl Player {
     fn send<P: Clientbound>(&self, packet: &P) {
-        // A send only fails once the connection is gone; its Leave event follows.
-        let _ = self.out.send(encode(packet));
+        self.out.send(encode(packet));
     }
 
     /// A sink for packets that ignores a closed connection, as `send` does.
-    fn sink(out: &UnboundedSender<Bytes>) -> impl FnMut(Bytes) + '_ {
-        |body| {
-            let _ = out.send(body);
-        }
+    fn sink(out: &Outbound) -> impl FnMut(Bytes) + '_ {
+        |body| out.send(body)
     }
 
     /// Crouching lowers the eyes and hitbox; sneaking while flying doesn't.
@@ -339,7 +337,7 @@ impl Player {
     }
 
     fn send_bytes(&self, body: Bytes) {
-        let _ = self.out.send(body);
+        self.out.send(body);
     }
 
     fn list_entry(&self) -> PlayerListEntry<'_> {
@@ -587,7 +585,11 @@ impl Game {
                 self.joining.retain(|j| j.conn != conn);
                 self.leave(conn, None);
             }
-            Event::Packet { conn, packet } => {
+            Event::Packet {
+                conn,
+                packet,
+                permit: _permit,
+            } => {
                 if let Some(index) = self.locate(conn) {
                     self.handle_packet(index, packet);
                 }
@@ -660,6 +662,22 @@ impl Game {
     }
 
     fn join(&mut self, joining: Joining, read: Result<Option<PlayerData>, String>) {
+        // Several logins may have passed the early check before any finished.
+        if self.online() >= self.shared.config.max_players
+            && !self
+                .shared
+                .admin
+                .read()
+                .expect("admin lock poisoned")
+                .bypasses_player_limit(joining.uuid)
+        {
+            joining.out.send(encode(&play::Disconnect(&Text::translate(
+                "multiplayer.disconnect.server_full",
+                [],
+            ))));
+            return;
+        }
+
         let data = Self::player_data(&joining.name, joining.uuid, read);
         let mut restored = data
             .as_ref()
@@ -890,6 +908,7 @@ impl Game {
             [commands::display_name(&player).into()],
         )
         .color("yellow");
+        player.out.release_login();
         self.players.push(player);
         self.views_changed = true;
         self.shared.online.store(self.online(), Ordering::Relaxed);
@@ -1480,6 +1499,9 @@ impl Game {
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
                     player.keep_alive_pending = None;
+                } else {
+                    let conn = player.conn;
+                    self.leave(conn, Some("Invalid keepalive reply"));
                 }
             }
             play::Serverbound::ChunkBatchReceived { chunks_per_tick } => {
@@ -2019,6 +2041,15 @@ impl Game {
                 self.leave(conn, Some("Invalid move player packet received"));
                 return;
             }
+            // A client that jumps across the map every packet would otherwise
+            // keep asking for fresh terrain. Server teleports reset this origin.
+            let origin = player.last_tick_position;
+            let distance_squared: f64 = (0..3).map(|i| (position[i] - origin[i]).powi(2)).sum();
+            if distance_squared > 30.0_f64.powi(2) {
+                let rotation = [player.yaw, player.pitch];
+                self.teleport_player(index, origin, rotation, [false; 5]);
+                return;
+            }
             player.position = position;
         }
         if let Some([yaw, pitch]) = movement.rotation
@@ -2239,11 +2270,12 @@ impl Game {
         let now = Instant::now();
         let mut timed_out = Vec::new();
         for player in &mut self.players {
+            if now - player.keep_alive_sent < KEEP_ALIVE_INTERVAL {
+                continue;
+            }
             if player.keep_alive_pending.is_some() {
-                if now - player.keep_alive_sent > KEEP_ALIVE_TIMEOUT {
-                    timed_out.push(player.conn);
-                }
-            } else if now - player.keep_alive_sent > KEEP_ALIVE_INTERVAL {
+                timed_out.push(player.conn);
+            } else {
                 let id = (now - self.started).as_millis() as i64;
                 player.keep_alive_pending = Some(id);
                 player.keep_alive_sent = now;
@@ -2345,14 +2377,14 @@ impl Game {
         if batch.is_empty() {
             return;
         }
-        let _ = out.send(encode(&play::ChunkBatchStart));
+        out.send(encode(&play::ChunkBatchStart));
         for &pos in &batch {
             let chunk = self.world.chunk(pos).expect("loaded above");
-            let _ = out.send(encode(&ChunkPacket { pos, chunk }));
+            out.send(encode(&ChunkPacket { pos, chunk }));
             chunks.sent.insert(pos);
         }
         chunks.batches_in_flight += 1;
-        let _ = out.send(encode(&play::ChunkBatchFinished {
+        out.send(encode(&play::ChunkBatchFinished {
             batch_size: batch.len() as i32,
         }));
     }

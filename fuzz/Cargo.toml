@@ -1,0 +1,39 @@
+[package]
+name = "glowberry-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+bytes = "1"
+glowberry-protocol = { path = "../crates/glowberry-protocol" }
+libfuzzer-sys = "0.4"
+
+[workspace]
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "decompression"
+path = "fuzz_targets/decompression.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "serverbound"
+path = "fuzz_targets/serverbound.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "network_nbt"
+path = "fuzz_targets/network_nbt.rs"
+test = false
+doc = false

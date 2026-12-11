@@ -497,7 +497,7 @@ impl Dispatcher {
     }
 
     fn parse<'a>(&self, input: &'a str, start: usize, level: u8) -> Parsed<'a> {
-        self.parse_children(input, start, level, 0)
+        self.parse_children(input, start, level, 0, 128)
     }
 
     fn parse_children<'a>(
@@ -506,6 +506,7 @@ impl Dispatcher {
         start: usize,
         level: u8,
         parent: NodeId,
+        depth_left: u8,
     ) -> Parsed<'a> {
         let word = input[start..].split(' ').next().unwrap_or_default();
         let children = &self.nodes[parent].children;
@@ -551,24 +552,26 @@ impl Dispatcher {
             let end = cursor.pos;
             let next = node.redirect.unwrap_or(id);
             let remaining = input.len() - end;
-            let mut candidate = if remaining > usize::from(node.redirect.is_none()) {
-                self.parse_children(input, end + 1, level, next)
-            } else {
-                Parsed {
-                    cursor: end,
-                    node: id,
-                    help_node: id,
-                    execute: node.execute,
-                    context: Context::default(),
-                    completion: if remaining == 0 {
-                        (parent, start)
-                    } else {
-                        (next, end + 1)
-                    },
-                    error: None,
-                    had_errors: false,
-                }
-            };
+            // `execute ... run` can redirect to the root indefinitely.
+            let mut candidate =
+                if depth_left > 0 && remaining > usize::from(node.redirect.is_none()) {
+                    self.parse_children(input, end + 1, level, next, depth_left - 1)
+                } else {
+                    Parsed {
+                        cursor: end,
+                        node: id,
+                        help_node: id,
+                        execute: node.execute,
+                        context: Context::default(),
+                        completion: if remaining == 0 {
+                            (parent, start)
+                        } else {
+                            (next, end + 1)
+                        },
+                        error: None,
+                        had_errors: false,
+                    }
+                };
             if node.redirect.is_some() {
                 candidate.help_node = id;
             }

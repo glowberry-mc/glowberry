@@ -43,5 +43,8 @@ pub fn encode<P: Clientbound>(packet: &P) -> Bytes {
 pub(crate) fn split_id(body: &[u8]) -> Result<(i32, crate::Reader<'_>), crate::DecodeError> {
     let mut reader = crate::Reader::new(body);
     let id = reader.varint()?;
+    if id < 0 {
+        return Err(crate::DecodeError::Invalid("negative packet id"));
+    }
     Ok((id, reader))
 }

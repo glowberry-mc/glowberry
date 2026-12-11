@@ -25,7 +25,7 @@ fn suffocation_matches_vanilla_trace() {
     let mut game = open_game(&dir.0);
     load(&mut game, ChunkPos { x: 0, z: 0 });
     join_probe(&mut game, [8.5, -60.0, 8.5]);
-    let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let (send, mut received) = crate::net::play_channel();
     game.players[0].out = send;
 
     let head = BlockPos::new(8, -59, 8);

@@ -27,7 +27,7 @@ impl HashedPatchMap {
         let mut added = BTreeMap::new();
         for _ in 0..count {
             let ty = ComponentType::read(r)?;
-            let hash = u32::from_be_bytes(r.bytes(4)?.try_into().unwrap());
+            let hash = u32::from_be_bytes(r.array()?);
             added.insert(ty, hash);
         }
         let count = read_len(r, 256)?;

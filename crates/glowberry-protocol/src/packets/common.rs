@@ -36,11 +36,20 @@ impl Clientbound for ConfigurationTransfer<'_> {
 
 /// Validates the mod list. Glowberry needs no client mod state.
 pub(super) fn read_mod_list(r: &mut Reader<'_>) -> Result<bool, DecodeError> {
-    if !matches!(
-        r.identifier()?,
-        "minecraft:mod_list" | ":mod_list" | "mod_list"
-    ) {
-        return Ok(false);
+    match r.identifier()? {
+        "minecraft:mod_list" | ":mod_list" | "mod_list" => {}
+        "minecraft:brand" | ":brand" | "brand" => {
+            r.string(32_767)?;
+            r.finish()?;
+            return Ok(false);
+        }
+        _ => {
+            if r.remaining() > 32_767 {
+                return Err(DecodeError::Invalid("custom payload is too large"));
+            }
+            r.bytes(r.remaining())?;
+            return Ok(false);
+        }
     }
     let mods = r.varint()?;
     if !(0..=8192).contains(&mods) {

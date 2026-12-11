@@ -9,6 +9,8 @@ pub enum DecodeError {
     UnexpectedEnd,
     #[error("VarInt is longer than 5 bytes")]
     VarIntTooLong,
+    #[error("VarInt has bits outside its 32-bit range")]
+    VarIntOverflow,
     #[error("string of {0} bytes is over the limit")]
     StringTooLong(usize),
     #[error("string is not valid UTF-8")]
@@ -112,6 +114,10 @@ impl<'a> Reader<'a> {
         Self { buf }
     }
 
+    pub(crate) fn slice_mut(&mut self) -> &mut &'a [u8] {
+        &mut self.buf
+    }
+
     pub fn remaining(&self) -> usize {
         self.buf.len()
     }
@@ -125,8 +131,10 @@ impl<'a> Reader<'a> {
         Ok(head)
     }
 
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], DecodeError> {
-        Ok(self.bytes(N)?.try_into().unwrap())
+    pub(crate) fn array<const N: usize>(&mut self) -> Result<[u8; N], DecodeError> {
+        self.bytes(N)?
+            .try_into()
+            .map_err(|_| DecodeError::UnexpectedEnd)
     }
 
     pub fn u8(&mut self) -> Result<u8, DecodeError> {
@@ -161,12 +169,23 @@ impl<'a> Reader<'a> {
         let mut value = 0u32;
         for i in 0..5 {
             let byte = self.u8()?;
+            if i == 4 && byte & 0x70 != 0 {
+                return Err(DecodeError::VarIntOverflow);
+            }
             value |= u32::from(byte & 0x7F) << (7 * i);
             if byte & 0x80 == 0 {
                 return Ok(value as i32);
             }
         }
         Err(DecodeError::VarIntTooLong)
+    }
+
+    pub(crate) fn finish(&self) -> Result<(), DecodeError> {
+        if self.buf.is_empty() {
+            Ok(())
+        } else {
+            Err(DecodeError::Invalid("trailing packet data"))
+        }
     }
 
     pub(crate) fn identifier(&mut self) -> Result<&'a str, DecodeError> {
@@ -183,7 +202,7 @@ impl<'a> Reader<'a> {
         let len = self.varint()?;
         let len = usize::try_from(len).map_err(|_| DecodeError::Invalid("negative length"))?;
         // A UTF-16 code unit is at most 3 bytes of UTF-8.
-        if len > max_chars * 3 {
+        if len > max_chars.saturating_mul(3) {
             return Err(DecodeError::StringTooLong(len));
         }
         let text = std::str::from_utf8(self.bytes(len)?).map_err(|_| DecodeError::InvalidUtf8)?;

@@ -1,7 +1,5 @@
 mod schema;
 
-use std::io;
-
 use bytes::BufMut;
 use uuid::Uuid;
 
@@ -257,7 +255,7 @@ fn read_elements<T>(
     mut read: impl FnMut(&mut Reader<'_>) -> Result<T, DecodeError>,
 ) -> Result<Box<[T]>, DecodeError> {
     // Grow with successfully read values, including for truncated packets.
-    let mut values = Vec::with_capacity(count.min(64));
+    let mut values = Vec::new();
     for _ in 0..count {
         values.push(read(r)?);
     }
@@ -287,23 +285,13 @@ fn read_nbt(
     context: &mut ReadContext,
     limits: Limits,
 ) -> Result<Tag, DecodeError> {
-    struct Input<'a, 'b>(&'a mut Reader<'b>);
-
-    impl io::Read for Input<'_, '_> {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            let len = buf.len().min(self.0.remaining());
-            buf[..len].copy_from_slice(self.0.bytes(len).unwrap());
-            Ok(len)
-        }
-    }
-
     let limit = if context.codec == StackCodec::Untrusted {
         limits.max_bytes.min(context.nbt_left)
     } else {
         limits.max_bytes
     };
     let mut accounter = Accounter::new(Limits::new(limit, limits.max_depth));
-    let tag = nbt::read_network_with_accounter(Input(r), &mut accounter)
+    let tag = nbt::read_network_slice_with_accounter(r.slice_mut(), &mut accounter)
         .map_err(|_| DecodeError::Invalid("invalid item component NBT"))?;
     if context.codec == StackCodec::Untrusted {
         context.nbt_left -= accounter.used();

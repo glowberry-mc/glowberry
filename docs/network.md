@@ -1,0 +1,55 @@
+# Connection limits
+
+Glowberry checks incoming traffic on the connection task before passing
+decoded packets to the game thread. Invalid frames and malformed fields in
+decoded packets close that connection. Login, configuration and play send a
+disconnect reason when the socket can still write. Handshake and status
+have no disconnect packet. Registered packet types whose behaviour is
+unimplemented are discarded after framing and rate checks.
+
+| Limit | Value |
+| --- | --- |
+| Frame | Three-byte length prefix, up to 2,097,151 bytes |
+| Decompressed packet | 8 MiB, exact declared length and one complete zlib stream |
+| Network NBT | 2 MiB of accounted data per tag, depth 512, 8 MiB across an untrusted item stack |
+| Chat, commands and completion inputs | 256, 32,767 and 32,500 UTF-16 code units respectively |
+| Handshake and status | 10 seconds each. One status response per connection |
+| Login | 30 seconds, including the session lookup and login acknowledgement. At most 16 session lookups at a time |
+| Configuration | 30 seconds, 64 packets and 8 MiB of decoded bodies. The registry response is sent once |
+| Pending connections | 64 across handshake, status, login, configuration and player load |
+| Connections per source IP | A burst of eight, then one slot refills every two seconds. The table stores up to 4,096 active addresses |
+| Play packet rate | 160 packets per second with a burst allowance of 256, and about 2 MiB per second of packet bodies with an 8 MiB burst allowance |
+| Chat, command and completion rate | One chat message and one command per second, with a burst allowance of ten each. 20 completion requests per second with a burst of 40 |
+| Play queue to the game | Up to 256 waiting or executing packets. Larger packets use more of the 4 MiB accounting budget |
+| Play queue to the socket | 2,048 packets or 16 MiB of packet bodies. A socket write has 15 seconds to finish |
+| Play keepalive | The server sends a challenge every 15 seconds and gives the client 15 seconds to reply with its id |
+
+String lengths are checked in bytes before decoding UTF-8 and in UTF-16
+code units afterwards. Lists and arrays check their field limit or byte
+budget before reading entries. The receiver charges play packets using
+their advertised decompressed size before inflating them. Unknown custom
+payload channels are limited to 32,767 payload bytes. The known mod list and
+brand channels have their own field limits.
+
+The per-IP limit starts at TCP accept, so status pings count too. When
+admission is full the listener closes new sockets before starting a task.
+An excessive movement packet sends the player back to their position at
+the start of the tick. The allowed displacement is 30 blocks per tick.
+The game also limits nesting in command syntax and SNBT to protect its stack.
+
+## Fuzzing
+
+The `fuzz/` manifest is a separate workspace. With nightly Rust,
+`cargo-fuzz` and the generated game data in place, run one target for three
+minutes from the repository root:
+
+```sh
+cargo +nightly fuzz run frame -- -max_total_time=180
+cargo +nightly fuzz run decompression -- -max_total_time=180
+cargo +nightly fuzz run serverbound -- -max_total_time=180
+cargo +nightly fuzz run network_nbt -- -max_total_time=180
+```
+
+The serverbound target calls each phase's decoder. Fuzz corpora and crash
+artifacts stay out of Git. Add a protocol regression test for each
+confirmed crash before fixing it.

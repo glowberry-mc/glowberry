@@ -1,4 +1,4 @@
-use bytes::Bytes;
+use crate::net::{OutboundReceiver, play_channel};
 use glowberry_data::{
     ItemId, block,
     packets::play::clientbound,
@@ -7,7 +7,6 @@ use glowberry_data::{
 };
 use glowberry_nbt::Compound;
 use glowberry_protocol::{Reader, item::ItemStack, packets::block::BlockPos};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use uuid::Uuid;
 
 use crate::{
@@ -157,7 +156,7 @@ fn restock_updates_the_open_trade_screen_after_refills_and_missed_work() {
         game.world.tick_at(tick);
         game.world.set_day_time(27_000);
         join_probe(&mut game, SECOND);
-        let (out, mut received) = unbounded_channel();
+        let (out, mut received) = play_channel();
         game.players[0].out = out;
         let hero = EffectId::named("minecraft:hero_of_the_village").unwrap();
         assert!(game.add_effect(Living::Player(0), Effect::new(hero, 200, 0, true)));
@@ -295,16 +294,16 @@ fn rechecks_sharing_each_tick_during_the_sixty_tick_meeting() {
     assert_eq!(game.entities.len(), 5);
 }
 
-fn observe(game: &mut Game) -> UnboundedReceiver<Bytes> {
+fn observe(game: &mut Game) -> OutboundReceiver {
     join_probe(game, [2.5, -60.0, 2.5]);
-    let (out, received) = unbounded_channel();
+    let (out, received) = play_channel();
     game.players[0].out = out;
     game.players[0].chunks.sent.insert(CHUNK);
     game.sync_entities();
     received
 }
 
-fn events(received: &mut UnboundedReceiver<Bytes>) -> Vec<(i32, u8)> {
+fn events(received: &mut OutboundReceiver) -> Vec<(i32, u8)> {
     let mut events = Vec::new();
     while let Ok(body) = received.try_recv() {
         let mut packet = Reader::new(&body);

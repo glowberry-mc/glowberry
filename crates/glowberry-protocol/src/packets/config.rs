@@ -50,7 +50,7 @@ pub enum Serverbound {
 impl Serverbound {
     pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
         let (id, mut r) = split_id(body)?;
-        Ok(match id {
+        let packet = match id {
             serverbound::CLIENT_INFORMATION => {
                 Self::ClientInformation(ClientInformation::read(&mut r)?)
             }
@@ -59,17 +59,32 @@ impl Serverbound {
                 if !(0..=64).contains(&count) {
                     return Err(DecodeError::Invalid("too many known packs"));
                 }
-                Self::SelectKnownPacks(
-                    (0..count)
-                        .map(|_| KnownPack::read(&mut r))
-                        .collect::<Result<_, _>>()?,
-                )
+                let mut packs = Vec::new();
+                for _ in 0..count {
+                    packs.push(KnownPack::read(&mut r)?);
+                }
+                Self::SelectKnownPacks(packs)
             }
             serverbound::FINISH_CONFIGURATION => Self::FinishConfiguration,
             serverbound::KEEP_ALIVE => Self::KeepAlive(r.i64()?),
-            serverbound::CUSTOM_PAYLOAD if read_mod_list(&mut r)? => Self::ModList,
-            other => Self::Other(other),
-        })
+            serverbound::CUSTOM_PAYLOAD => {
+                if read_mod_list(&mut r)? {
+                    Self::ModList
+                } else {
+                    Self::Other(id)
+                }
+            }
+            serverbound::ACCEPT_CODE_OF_CONDUCT
+            | serverbound::COOKIE_RESPONSE
+            | serverbound::CUSTOM_CLICK_ACTION
+            | serverbound::PONG
+            | serverbound::RESOURCE_PACK => {
+                return Ok(Self::Other(id));
+            }
+            _ => return Err(DecodeError::Invalid("unknown configuration packet")),
+        };
+        r.finish()?;
+        Ok(packet)
     }
 }
 
@@ -103,7 +118,7 @@ impl Default for ClientInformation {
 impl ClientInformation {
     pub(crate) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         let _language = r.string(16)?;
-        let view_distance = r.u8()?;
+        let view_distance = (r.u8()? as i8).max(0) as u8;
         let _chat_visibility = r.varint()?;
         let _chat_colours = r.bool()?;
         let model_customisation = r.u8()?;
@@ -111,6 +126,9 @@ impl ClientInformation {
             0 => MainHand::Left,
             _ => MainHand::Right,
         };
+        let _text_filtering = r.bool()?;
+        let _allows_listing = r.bool()?;
+        let _particles = r.varint()?;
         Ok(Self {
             view_distance,
             model_customisation,

@@ -98,8 +98,14 @@ impl Serverbound {
     pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
         let (id, mut r) = split_id(body)?;
         let mut position = || Ok::<_, DecodeError>([r.f64()?, r.f64()?, r.f64()?]);
-        Ok(match id {
-            serverbound::ACCEPT_TELEPORTATION => Self::AcceptTeleportation(r.varint()?),
+        let packet = match id {
+            serverbound::ACCEPT_TELEPORTATION => {
+                let id = r.varint()?;
+                // The client echoes its position and rotation. The server has
+                // already set both when issuing the teleport.
+                r.bytes(32)?;
+                Self::AcceptTeleportation(id)
+            }
             serverbound::MOVE_PLAYER_POS => {
                 let position = Some(position()?);
                 Self::MovePlayer(MovePlayer {
@@ -130,11 +136,27 @@ impl Serverbound {
                 rotation: None,
                 on_ground: r.u8()? & 1 != 0,
             }),
-            // Signatures and acknowledgements that follow are ignored: Glowberry
-            // doesn't enforce secure chat, so it relays chat unsigned.
-            serverbound::CHAT => Self::Chat(r.string(256)?.to_owned()),
-            serverbound::CHAT_COMMAND | serverbound::CHAT_COMMAND_SIGNED => {
-                Self::ChatCommand(r.string(32767)?.to_owned())
+            // Glowberry relays unsigned chat. Check the signing fields before discarding them.
+            serverbound::CHAT => {
+                let message = r.string(256)?;
+                r.bytes(16)?; // timestamp and salt
+                if r.bool()? {
+                    r.bytes(256)?;
+                }
+                read_last_seen(&mut r)?;
+                Self::Chat(message.to_owned())
+            }
+            serverbound::CHAT_COMMAND => Self::ChatCommand(r.string(32_767)?.to_owned()),
+            serverbound::CHAT_COMMAND_SIGNED => {
+                let command = r.string(32_767)?;
+                r.bytes(16)?;
+                let count = crate::item::read_len(&mut r, 8)?;
+                for _ in 0..count {
+                    r.string(16)?; // argument name
+                    r.bytes(256)?;
+                }
+                read_last_seen(&mut r)?;
+                Self::ChatCommand(command.to_owned())
             }
             serverbound::COMMAND_SUGGESTION => Self::CommandSuggestion {
                 id: r.varint()?,
@@ -194,13 +216,15 @@ impl Serverbound {
             serverbound::PLAYER_COMMAND => {
                 // The player's own entity id comes first; vanilla ignores it.
                 r.varint()?;
-                Self::PlayerCommand(match r.varint()? {
+                let action = match r.varint()? {
                     0 => PlayerCommand::LeaveBed,
                     1 => PlayerCommand::StartSprinting,
                     2 => PlayerCommand::StopSprinting,
                     3..=6 => PlayerCommand::Other,
                     _ => return Err(DecodeError::Invalid("player command action")),
-                })
+                };
+                r.varint()?; // jump strength
+                Self::PlayerCommand(action)
             }
             serverbound::CLIENT_COMMAND => Self::ClientCommand(match r.varint()? {
                 0 => ClientCommand::Respawn,
@@ -213,10 +237,36 @@ impl Serverbound {
                 Self::RecipeBookChangeSettings(RecipeBookChangeSettings::read(&mut r)?)
             }
             serverbound::RECIPE_BOOK_SEEN_RECIPE => Self::RecipeBookSeenRecipe(r.varint()?),
-            serverbound::CUSTOM_PAYLOAD if read_mod_list(&mut r)? => Self::ModList,
-            other => Self::Other(other),
-        })
+            serverbound::CUSTOM_PAYLOAD => {
+                if read_mod_list(&mut r)? {
+                    Self::ModList
+                } else {
+                    Self::Other(id)
+                }
+            }
+            // The packet table is contiguous. Unsupported vanilla packets are discarded.
+            other if other <= serverbound::CUSTOM_CLICK_ACTION => return Ok(Self::Other(other)),
+            _ => return Err(DecodeError::Invalid("unknown play packet")),
+        };
+        r.finish()?;
+        if let Self::MovePlayer(movement) = &packet
+            && (movement
+                .position
+                .is_some_and(|pos| pos.iter().any(|v| !v.is_finite() || v.abs() > 3.0e7))
+                || movement
+                    .rotation
+                    .is_some_and(|rot| rot.iter().any(|v| !v.is_finite())))
+        {
+            return Err(DecodeError::Invalid("invalid player movement"));
+        }
+        Ok(packet)
     }
+}
+
+fn read_last_seen(r: &mut crate::Reader<'_>) -> Result<(), DecodeError> {
+    r.varint()?; // offset
+    r.bytes(4)?; // 20 acknowledgement bits and a checksum
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1401,6 +1451,19 @@ mod tests {
             values: &values,
         };
         assert_eq!(body(&packet), hex("050f2a0010007fff"));
+    }
+
+    #[test]
+    fn teleport_acknowledgement_includes_the_echoed_position_and_rotation() {
+        let mut packet = Vec::new();
+        packet.put_varint(serverbound::ACCEPT_TELEPORTATION);
+        packet.put_varint(7);
+        packet.extend_from_slice(&[0; 32]);
+        assert!(matches!(
+            Serverbound::decode(&packet),
+            Ok(Serverbound::AcceptTeleportation(7))
+        ));
+        assert!(Serverbound::decode(&packet[..packet.len() - 1]).is_err());
     }
 
     #[test]

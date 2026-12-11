@@ -24,7 +24,7 @@ impl Intention {
         if id != ids::INTENTION {
             return Err(DecodeError::Invalid("expected a handshake"));
         }
-        Ok(Self {
+        let handshake = Self {
             protocol_version: r.varint()?,
             host: r.string(1024)?.to_owned(),
             port: r.u16()?,
@@ -34,6 +34,8 @@ impl Intention {
                 3 => Intent::Transfer,
                 _ => return Err(DecodeError::Invalid("unknown intent")),
             },
-        })
+        };
+        r.finish()?;
+        Ok(handshake)
     }
 }

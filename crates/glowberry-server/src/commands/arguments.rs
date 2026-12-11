@@ -1138,7 +1138,7 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
                 }
                 reader.skip_whitespace();
                 let val_start = reader.pos;
-                let tag = parse_snbt(reader)?;
+                let tag = parse_snbt(reader, 0)?;
                 components.insert(full_comp.clone(), tag);
                 added_keys.push((full_comp, val_start));
             }
@@ -1180,11 +1180,15 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
 
 /// Parses one SNBT tag value (compound, list, typed array, string, boolean,
 /// or numeric literal with optional type suffix).
-fn parse_snbt(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
+fn parse_snbt(reader: &mut Cursor<'_>, depth: usize) -> Result<Tag, CommandError> {
+    // SNBT runs on the game thread with its native stack.
+    if depth >= 128 {
+        return Err(reader.error("parsing.nbt_too_complex"));
+    }
     reader.skip_whitespace();
     match reader.peek() {
-        Some('{') => parse_snbt_compound(reader),
-        Some('[') => parse_snbt_list_or_array(reader),
+        Some('{') => parse_snbt_compound(reader, depth).map(Tag::compound),
+        Some('[') => parse_snbt_list_or_array(reader, depth),
         Some('"' | '\'') => Ok(Tag::string(reader.string()?)),
         Some(_) => parse_snbt_scalar(reader),
         None => Err(reader.error("parsing.expected.value")),
@@ -1195,17 +1199,15 @@ pub(super) fn parse_compound(reader: &mut Cursor<'_>) -> Result<Compound, Comman
     if reader.peek() != Some('{') {
         return Err(reader.error("parsing.expected.compound"));
     }
-    Ok(parse_snbt_compound(reader)?
-        .into_compound()
-        .expect("parsed compound"))
+    parse_snbt_compound(reader, 0)
 }
 
-fn parse_snbt_compound(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
+fn parse_snbt_compound(reader: &mut Cursor<'_>, depth: usize) -> Result<Compound, CommandError> {
     reader.eat('{');
     let mut compound = Compound::new();
     reader.skip_whitespace();
     if reader.eat('}') {
-        return Ok(Tag::compound(compound));
+        return Ok(compound);
     }
     loop {
         reader.skip_whitespace();
@@ -1218,7 +1220,7 @@ fn parse_snbt_compound(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
         if !reader.eat(':') {
             return Err(reader.error("parsing.expected.colon"));
         }
-        let value = parse_snbt(reader)?;
+        let value = parse_snbt(reader, depth + 1)?;
         compound.insert(key, value);
         reader.skip_whitespace();
         if reader.eat(',') {
@@ -1233,10 +1235,10 @@ fn parse_snbt_compound(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
         }
         return Err(reader.error("parsing.expected.end"));
     }
-    Ok(Tag::compound(compound))
+    Ok(compound)
 }
 
-fn parse_snbt_list_or_array(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
+fn parse_snbt_list_or_array(reader: &mut Cursor<'_>, depth: usize) -> Result<Tag, CommandError> {
     reader.eat('[');
     reader.skip_whitespace();
     if reader.eat(']') {
@@ -1252,7 +1254,7 @@ fn parse_snbt_list_or_array(reader: &mut Cursor<'_>) -> Result<Tag, CommandError
             reader.skip_whitespace();
             if !reader.eat(']') {
                 loop {
-                    items.push(parse_snbt(reader)?);
+                    items.push(parse_snbt(reader, depth + 1)?);
                     reader.skip_whitespace();
                     if reader.eat(',') {
                         reader.skip_whitespace();
@@ -1304,7 +1306,7 @@ fn parse_snbt_list_or_array(reader: &mut Cursor<'_>) -> Result<Tag, CommandError
 
     let mut list = Vec::new();
     loop {
-        list.push(parse_snbt(reader)?);
+        list.push(parse_snbt(reader, depth + 1)?);
         reader.skip_whitespace();
         if reader.eat(',') {
             reader.skip_whitespace();
@@ -1378,6 +1380,12 @@ fn parse_snbt_scalar(reader: &mut Cursor<'_>) -> Result<Tag, CommandError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deeply_nested_snbt_is_rejected() {
+        let nested = format!("{}0{}", "{key:".repeat(512), "}".repeat(512));
+        assert!(parse_compound(&mut Cursor::new(&nested, 0)).is_err());
+    }
 
     #[test]
     fn summon_snbt_accepts_unquoted_keys_and_nested_compounds() {

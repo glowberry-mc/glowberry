@@ -136,10 +136,16 @@ pub struct BlockHit {
 
 impl BlockHit {
     fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let pos = BlockPos::read(r)?;
+        let face = DIRECTIONS_3D[r.varint()?.rem_euclid(6) as usize];
+        let cursor = [r.f32()?, r.f32()?, r.f32()?];
+        if cursor.iter().any(|axis| !axis.is_finite()) {
+            return Err(DecodeError::Invalid("invalid block hit position"));
+        }
         Ok(Self {
-            pos: BlockPos::read(r)?,
-            face: DIRECTIONS_3D[r.varint()?.rem_euclid(6) as usize],
-            cursor: [r.f32()?, r.f32()?, r.f32()?],
+            pos,
+            face,
+            cursor,
             inside: r.bool()?,
             world_border: r.bool()?,
         })
@@ -185,11 +191,17 @@ pub struct UseItem {
 
 impl UseItem {
     pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let hand = Hand::read(r)?;
+        let sequence = r.varint()?;
+        let (yaw, pitch) = (r.f32()?, r.f32()?);
+        if !yaw.is_finite() || !pitch.is_finite() {
+            return Err(DecodeError::Invalid("invalid item use rotation"));
+        }
         Ok(Self {
-            hand: Hand::read(r)?,
-            sequence: r.varint()?,
-            yaw: r.f32()?,
-            pitch: r.f32()?,
+            hand,
+            sequence,
+            yaw,
+            pitch,
         })
     }
 }

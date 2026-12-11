@@ -862,12 +862,12 @@ fn set_difficulty(game: &mut Game, source: usize, target: Difficulty) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use crate::net::play_channel;
     use glowberry_data::{DATA_PACK_VERSION, packets::play::clientbound};
     use glowberry_protocol::{
         Reader,
         nbt::{Limits, read_network_slice},
     };
-    use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
     use crate::game::{
@@ -906,7 +906,7 @@ mod tests {
         let mut game = open_game(&dir.0);
         let uuid = Uuid::new_v4();
         game.shared.admin.write().unwrap().op(uuid, "Lister".into());
-        let (out, mut packets) = unbounded_channel();
+        let (out, mut packets) = play_channel();
         game.join(
             Joining {
                 conn: 1,

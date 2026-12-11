@@ -286,7 +286,7 @@ impl Shape {
             Bool => Value::Bool(r.bool()?),
             VarInt => Value::VarInt(r.varint()?),
             Range(min, max) => Value::VarInt(read_integer(r, context, min, max)?),
-            Int => Value::Int(i32::from_be_bytes(r.bytes(4)?.try_into().unwrap())),
+            Int => Value::Int(i32::from_be_bytes(r.array()?)),
             Long => Value::Long(r.i64()?),
             Float => Value::Float(r.f32()?.to_bits()),
             Double => Value::Double(r.f64()?.to_bits()),

@@ -380,7 +380,7 @@ mod tests {
         let (_dir, mut game) = setup();
         let pos = [3.5, 80.0, 2.5];
         join_probe(&mut game, pos);
-        let (out, mut packets) = tokio::sync::mpsc::unbounded_channel();
+        let (out, mut packets) = crate::net::play_channel();
         let player = &mut game.players[0];
         player.out = out;
         player.game_mode = GameMode::Survival;
@@ -435,8 +435,8 @@ mod tests {
         let subject = [3.5, 80.0, 2.5];
         join_probe(&mut game, subject);
         join_probe(&mut game, [3.5, 80.0, 3.5]);
-        let (subject_out, mut subject_packets) = tokio::sync::mpsc::unbounded_channel();
-        let (observer_out, mut observer_packets) = tokio::sync::mpsc::unbounded_channel();
+        let (subject_out, mut subject_packets) = crate::net::play_channel();
+        let (observer_out, mut observer_packets) = crate::net::play_channel();
         game.players[0].out = subject_out;
         game.players[1].out = observer_out;
         let id = game.players[0].entity_id;
