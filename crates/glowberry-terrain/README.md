@@ -1,5 +1,11 @@
 # glowberry-terrain
 
+Vanilla 26.4 overworld terrain, block for block. This crate handles biomes,
+noise terrain, aquifers, ore veins, surface rules, eroded badlands pillars and
+frozen ocean icebergs. Carvers and features live in
+`glowberry-features`, which works on this crate's chunks through the carving
+handle below, and structures in `glowberry-structures`, which asks this crate
+where the ground will be before any chunk exists.
 
 ```rust
 let generator = glowberry_terrain::Generator::new(seed);
@@ -107,6 +113,13 @@ matches.
 
 ## The clean-room method
 
+The biome search, noise and density evaluation, aquifers, ore veins, surface
+rules, pillars and icebergs were implemented clean room. For biome temperature,
+some noise seeds, scales and thresholds in `temperature.rs` were already known
+to the implementer. The temperature calculation was written independently and
+checked against the probe.
+
+The clean-room work used these sources.
 
 - the data pack (`data/generated`): noise parameters, density functions,
   material rules, the biome parameter list;
@@ -138,9 +151,9 @@ Some of what came out:
   shuffle. Samples at and around triangle corners pinned down the gradient
   lookup, the falloff and the output scale. Successive samplers also check
   how far each construction advances the random stream.
-- Biome temperature: sampler fingerprints identified the three seeds and
-  the order in which the ocean's three octaves are drawn. Controlled noise
-  inputs showed the thresholds for warm patches. Samples at several sea
+- Biome temperature: sampler fingerprints and controlled noise inputs
+  checked the seeds, the order of the ocean's three octaves and the warm-patch
+  thresholds. Samples at several sea
   levels give the altitude adjustment and its rounding. Above 16,777,216
   blocks, adjacent coordinates show that the altitude sampler receives
   positions rounded to single precision.

@@ -1,0 +1,527 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 4ee071c..ad07685 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -79,7 +79,6 @@ sha1 = "0.11.0"
+ sha2 = "0.11.1"
+ simdnbt = "0.10.0"
+ # simdnbt = { git = "https://github.com/azalea-rs/simdnbt" }
+-socks5-impl = "0.10.3"
+ syn = "3.0.10"
+ thiserror = "2.0.21"
+ tokio = "1.54.1"
+diff --git a/azalea-client/Cargo.toml b/azalea-client/Cargo.toml
+index 13789b3..819be48 100644
+--- a/azalea-client/Cargo.toml
++++ b/azalea-client/Cargo.toml
+@@ -31,7 +31,7 @@ indexmap.workspace = true
+ minecraft_folder_path.workspace = true
+ parking_lot.workspace = true
+ regex.workspace = true
+-reqwest = { workspace = true, optional = true, features = ["socks"] }
++reqwest = { workspace = true, optional = true }
+ simdnbt.workspace = true
+ thiserror.workspace = true
+ tokio = { workspace = true, features = ["sync"] }
+diff --git a/azalea-client/src/ping.rs b/azalea-client/src/ping.rs
+index ccaaed4..281749d 100644
+--- a/azalea-client/src/ping.rs
++++ b/azalea-client/src/ping.rs
+@@ -4,7 +4,7 @@ use std::io;
+
+ use azalea_protocol::{
+     address::{ResolvableAddr, ServerAddr},
+-    connect::{Connection, ConnectionError, Proxy},
++    connect::{Connection, ConnectionError},
+     packets::{
+         ClientIntention, PROTOCOL_VERSION,
+         handshake::{
+@@ -55,16 +55,6 @@ pub async fn ping_server(
+     ping_server_with_connection(address.server, conn).await
+ }
+
+-/// Ping a Minecraft server through a SOCKS5 proxy.
+-pub async fn ping_server_with_proxy(
+-    address: impl ResolvableAddr,
+-    proxy: Proxy,
+-) -> Result<ClientboundStatusResponse, PingError> {
+-    let address = address.resolve().await?;
+-    let conn = Connection::new_with_proxy(&address.socket, proxy).await?;
+-    ping_server_with_connection(address.server, conn).await
+-}
+-
+ /// Ping a Minecraft server after we've already created a [`Connection`].
+ ///
+ /// The `Connection` must still be in the handshake state (which is the state
+diff --git a/azalea-client/src/plugins/join.rs b/azalea-client/src/plugins/join.rs
+index 4f16cb5..ba8a621 100644
+--- a/azalea-client/src/plugins/join.rs
++++ b/azalea-client/src/plugins/join.rs
+@@ -4,7 +4,7 @@ use azalea_entity::{LocalEntity, indexing::EntityUuidIndex};
+ use azalea_protocol::{
+     address::ResolvedAddr,
+     common::client_information::ClientInformation,
+-    connect::{Connection, ConnectionError, Proxy},
++    connect::{Connection, ConnectionError},
+     packets::{
+         ClientIntention, ConnectionProtocol, PROTOCOL_VERSION,
+         handshake::ServerboundIntention,
+@@ -65,17 +65,6 @@ pub struct StartJoinServerEvent {
+ #[derive(Clone, Component, Debug)]
+ pub struct ConnectOpts {
+     pub address: ResolvedAddr,
+-    /// The SOCKS5 proxy used for connecting to the Minecraft server.
+-    pub server_proxy: Option<Proxy>,
+-    /// The SOCKS5 proxy that will be used when authenticating our server join
+-    /// with Mojang.
+-    ///
+-    /// This should typically be either the same as [`Self::server_proxy`], or
+-    /// `None`.
+-    ///
+-    /// This is useful to set if a server has `prevent-proxy-connections`
+-    /// enabled.
+-    pub sessionserver_proxy: Option<Proxy>,
+ }
+
+ /// An event that's sent when creating the TCP connection and sending the first
+@@ -164,11 +153,7 @@ pub fn handle_start_join_server_event(
+ async fn create_conn_and_send_intention_packet(
+     opts: ConnectOpts,
+ ) -> Result<LoginConn, ConnectionError> {
+-    let mut conn = if let Some(proxy) = opts.server_proxy {
+-        Connection::new_with_proxy(&opts.address.socket, proxy).await?
+-    } else {
+-        Connection::new(&opts.address.socket).await?
+-    };
++    let mut conn = Connection::new(&opts.address.socket).await?;
+
+     conn.write(
+         Default::default(),
+diff --git a/azalea-client/src/plugins/login.rs b/azalea-client/src/plugins/login.rs
+index 930572d..d6f8e8d 100644
+--- a/azalea-client/src/plugins/login.rs
++++ b/azalea-client/src/plugins/login.rs
+@@ -1,20 +1,17 @@
+ #[cfg(feature = "online-mode")]
+ use azalea_auth::sessionserver::ClientSessionServerError;
+-use azalea_protocol::{
+-    connect::Proxy,
+-    packets::login::{ClientboundKey, ServerboundCustomQueryAnswer, ServerboundKey},
+-};
++use azalea_protocol::packets::login::{ClientboundKey, ServerboundCustomQueryAnswer, ServerboundKey};
+ use bevy_app::prelude::*;
+ use bevy_ecs::prelude::*;
+ use bevy_tasks::{IoTaskPool, Task, futures_lite::future};
+ use thiserror::Error;
+-use tracing::{debug, error, trace, warn};
++use tracing::{debug, error, trace};
+
+ use super::{
+     connection::RawConnection,
+     packet::login::{ReceiveCustomQueryEvent, ReceiveKeyEvent, SendLoginPacketEvent},
+ };
+-use crate::{account::Account, join::ConnectOpts};
++use crate::account::Account;
+
+ /// Some systems that run during the `login` state.
+ pub struct LoginPlugin;
+@@ -28,7 +25,6 @@ impl Plugin for LoginPlugin {
+ fn handle_receive_hello_event(
+     receive_hello: On<ReceiveKeyEvent>,
+     mut commands: Commands,
+-    query: Query<&ConnectOpts>,
+ ) {
+     let task_pool = IoTaskPool::get();
+
+@@ -36,17 +32,7 @@ fn handle_receive_hello_event(
+     let packet = receive_hello.packet.clone();
+     let client = receive_hello.entity;
+
+-    // we store the auth proxy in the ConnectOpts component to make it easily
+-    // configurable. that component should've definitely been inserted by now,
+-    // but if it somehow wasn't then we should let the user know.
+-    let connect_opts = if let Ok(opts) = query.get(client) {
+-        opts.sessionserver_proxy.clone()
+-    } else {
+-        warn!("ConnectOpts component missing on a client ({client}) that got ReceiveHelloEvent");
+-        None
+-    };
+-
+-    let task = task_pool.spawn(async { auth_with_account(account, packet, connect_opts).await });
++    let task = task_pool.spawn(async { auth_with_account(account, packet).await });
+     commands.entity(client).insert(AuthTask(task));
+ }
+
+@@ -102,7 +88,6 @@ pub enum AuthWithAccountError {
+ pub async fn auth_with_account(
+     account: Account,
+     packet: ClientboundKey,
+-    proxy: Option<Proxy>,
+ ) -> Result<(ServerboundKey, [u8; 16]), AuthWithAccountError> {
+     let Ok(encrypt_res) = azalea_crypto::encrypt(&packet.public_key, &packet.challenge) else {
+         return Err(AuthWithAccountError::Encryption(packet));
+@@ -114,9 +99,6 @@ pub async fn auth_with_account(
+     };
+     let private_key = encrypt_res.secret_key;
+
+-    #[cfg(not(feature = "online-mode"))]
+-    let _ = (account, proxy);
+-
+     if !packet.should_authenticate || account.access_token().is_none() {
+         return Ok((key_packet, private_key));
+     }
+@@ -125,16 +107,12 @@ pub async fn auth_with_account(
+     // give up after too many
+     let mut attempts: usize = 1;
+
+-    let proxy = proxy.map(Proxy::into);
+-
+     while let Err(err) = {
+-        let proxy = proxy.clone();
+-
+         // this is necessary since reqwest usually depends on tokio and
+         // we're using `futures` here
+         async_compat::Compat::new(async {
+             account
+-                .join(&packet.public_key, &private_key, &packet.server_id, proxy)
++                .join(&packet.public_key, &private_key, &packet.server_id, None)
+                 .await
+         })
+         .await
+diff --git a/azalea-protocol/Cargo.toml b/azalea-protocol/Cargo.toml
+index 0ed401d..a0b19bd 100644
+--- a/azalea-protocol/Cargo.toml
++++ b/azalea-protocol/Cargo.toml
+@@ -35,7 +35,6 @@ futures.workspace = true
+ futures-lite.workspace = true
+ serde_json.workspace = true
+ simdnbt.workspace = true
+-socks5-impl = { workspace = true, features = ["client"] }
+ thiserror.workspace = true
+ tokio = { workspace = true, features = ["io-util", "net", "macros"] }
+ tokio-util = { workspace = true, features = ["codec"] }
+@@ -43,14 +42,13 @@ tracing.workspace = true
+ hickory-resolver = { workspace = true, features = ["tokio", "system-config"] }
+ uuid.workspace = true
+ indexmap.workspace = true
+-reqwest = { workspace = true, optional = true, features = ["socks"] }
+ azalea-codec.workspace = true
+ simd-json.workspace = true
+
+ [features]
+ default = ["online-mode", "connecting"]
+ connecting = []
+-online-mode = ["azalea-auth/online-mode", "dep:reqwest"]
++online-mode = ["azalea-auth/online-mode"]
+ bevy_ecs = [
+     "dep:bevy_ecs",
+     "dep:azalea-world",
+diff --git a/azalea-protocol/examples/packet_logger.rs b/azalea-protocol/examples/packet_logger.rs
+index d10b6c3..a90dbe9 100644
+--- a/azalea-protocol/examples/packet_logger.rs
++++ b/azalea-protocol/examples/packet_logger.rs
+@@ -274,7 +274,7 @@ async fn proxy_conn(
+
+                     while let Err(e) = {
+                         server_conn
+-                            .authenticate(&access_token, &account.uuid(), e.secret_key, &p, None)
++                            .authenticate(&access_token, &account.uuid(), e.secret_key, &p)
+                             .await
+                     } {
+                         if attempts >= 2 {
+diff --git a/azalea-protocol/src/connect.rs b/azalea-protocol/src/connect.rs
+index bd5496e..c46acce 100644
+--- a/azalea-protocol/src/connect.rs
++++ b/azalea-protocol/src/connect.rs
+@@ -1,7 +1,7 @@
+ //! Connect to remote servers/clients.
+
+ use std::{
+-    fmt::{self, Debug, Display},
++    fmt::Debug,
+     io::{self, Cursor},
+     marker::PhantomData,
+     net::SocketAddr,
+@@ -15,7 +15,7 @@ use azalea_auth::{
+ use azalea_crypto::{Aes128CfbDec, Aes128CfbEnc};
+ use thiserror::Error;
+ use tokio::{
+-    io::{AsyncWriteExt, BufStream},
++    io::AsyncWriteExt,
+     net::{
+         TcpStream,
+         tcp::{OwnedReadHalf, OwnedWriteHalf, ReuniteError},
+@@ -345,38 +345,6 @@ pub enum ConnectionError {
+     Io(#[from] io::Error),
+ }
+
+-use socks5_impl::UserKey;
+-
+-/// An address and authentication method for connecting to a SOCKS5 proxy.
+-#[derive(Clone, Debug)]
+-pub struct Proxy {
+-    pub addr: SocketAddr,
+-    pub auth: Option<UserKey>,
+-}
+-
+-impl Proxy {
+-    pub fn new(addr: SocketAddr, auth: Option<UserKey>) -> Self {
+-        Self { addr, auth }
+-    }
+-}
+-impl Display for Proxy {
+-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        write!(f, "socks5://")?;
+-        if let Some(auth) = &self.auth {
+-            write!(f, "{auth}@")?;
+-        }
+-        write!(f, "{}", self.addr)
+-    }
+-}
+-
+-#[cfg(feature = "online-mode")]
+-impl From<Proxy> for reqwest::Proxy {
+-    fn from(proxy: Proxy) -> Self {
+-        reqwest::Proxy::all(proxy.to_string())
+-            .expect("azalea proxies should not fail to parse as reqwest proxies")
+-    }
+-}
+-
+ impl Connection<ClientboundHandshakePacket, ServerboundHandshakePacket> {
+     /// Create a new connection to the given address.
+     pub async fn new(address: &SocketAddr) -> Result<Self, ConnectionError> {
+@@ -388,23 +356,6 @@ impl Connection<ClientboundHandshakePacket, ServerboundHandshakePacket> {
+         Self::new_from_stream(stream).await
+     }
+
+-    /// Create a new connection to the given address and SOCKS5 proxy.
+-    ///
+-    /// If you're not using a proxy, use [`Self::new`] instead.
+-    pub async fn new_with_proxy(
+-        address: &SocketAddr,
+-        proxy: Proxy,
+-    ) -> Result<Self, ConnectionError> {
+-        let proxy_stream = TcpStream::connect(proxy.addr).await?;
+-        let mut stream = BufStream::new(proxy_stream);
+-
+-        let _ = socks5_impl::client::connect(&mut stream, address, proxy.auth)
+-            .await
+-            .map_err(io::Error::other)?;
+-
+-        Self::new_from_stream(stream.into_inner()).await
+-    }
+-
+     /// Create a new connection from an existing stream.
+     ///
+     /// Useful if you want to set custom options on the stream. Otherwise, just
+@@ -521,7 +472,7 @@ impl Connection<ClientboundLoginPacket, ServerboundLoginPacket> {
+     ///     ClientboundLoginPacket::Hello(p) => {
+     ///         // tell Mojang we're joining the server & enable encryption
+     ///         let e = azalea_crypto::encrypt(&p.public_key, &p.challenge).unwrap();
+-    ///         conn.authenticate(&access_token, &profile.id, e.secret_key, &p, None)
++    ///         conn.authenticate(&access_token, &profile.id, e.secret_key, &p)
+     ///             .await?;
+     ///         conn.write(
+     ///             Default::default(),
+@@ -545,7 +496,6 @@ impl Connection<ClientboundLoginPacket, ServerboundLoginPacket> {
+         uuid: &Uuid,
+         private_key: [u8; 16],
+         packet: &ClientboundKey,
+-        sessionserver_proxy: Option<Proxy>,
+     ) -> Result<(), ClientSessionServerError> {
+         use azalea_auth::sessionserver::{self, SessionServerJoinOpts};
+
+@@ -555,7 +505,7 @@ impl Connection<ClientboundLoginPacket, ServerboundLoginPacket> {
+             private_key: &private_key,
+             uuid,
+             server_id: &packet.server_id,
+-            proxy: sessionserver_proxy.map(Proxy::into),
++            proxy: None,
+         })
+         .await
+     }
+diff --git a/azalea/src/client_impl/mod.rs b/azalea/src/client_impl/mod.rs
+index 1234ffd..ac353cd 100644
+--- a/azalea/src/client_impl/mod.rs
++++ b/azalea/src/client_impl/mod.rs
+@@ -17,7 +17,6 @@ use azalea_core::entity_id::MinecraftEntityId;
+ use azalea_entity::indexing::{EntityIdIndex, EntityUuidIndex};
+ use azalea_protocol::{
+     address::{ResolvableAddr, ResolvedAddr},
+-    connect::Proxy,
+     packets::{Packet, game::ServerboundGamePacket},
+     resolve::ResolveError,
+ };
+@@ -104,45 +103,12 @@ impl StartClientOpts {
+             Self {
+                 ecs_lock,
+                 account,
+-                connect_opts: ConnectOpts {
+-                    address,
+-                    server_proxy: None,
+-                    sessionserver_proxy: None,
+-                },
++                connect_opts: ConnectOpts { address },
+                 event_sender,
+             },
+             appexit_rx,
+         )
+     }
+-
+-    /// Configure the SOCKS5 proxy used for connecting to the server and for
+-    /// authenticating with Mojang.
+-    ///
+-    /// To configure these separately, for example to only use the proxy for the
+-    /// Minecraft server and not for authentication, you may use
+-    /// [`Self::server_proxy`] and [`Self::sessionserver_proxy`] individually.
+-    pub fn proxy(self, proxy: Proxy) -> Self {
+-        self.server_proxy(proxy.clone()).sessionserver_proxy(proxy)
+-    }
+-    /// Configure the SOCKS5 proxy that will be used for connecting to the
+-    /// Minecraft server.
+-    ///
+-    /// To avoid errors on servers with the "prevent-proxy-connections" option
+-    /// set, you should usually use [`Self::proxy`] instead.
+-    ///
+-    /// Also see [`Self::sessionserver_proxy`].
+-    pub fn server_proxy(mut self, proxy: Proxy) -> Self {
+-        self.connect_opts.server_proxy = Some(proxy);
+-        self
+-    }
+-    /// Configure the SOCKS5 proxy that this bot will use for authenticating the
+-    /// server join with Mojang's API.
+-    ///
+-    /// Also see [`Self::proxy`] and [`Self::server_proxy`].
+-    pub fn sessionserver_proxy(mut self, proxy: Proxy) -> Self {
+-        self.connect_opts.sessionserver_proxy = Some(proxy);
+-        self
+-    }
+ }
+
+ impl Client {
+@@ -190,19 +156,6 @@ impl Client {
+         Ok((client, rx))
+     }
+
+-    pub async fn join_with_proxy(
+-        account: Account,
+-        address: impl ResolvableAddr,
+-        proxy: Proxy,
+-    ) -> Result<(Self, mpsc::UnboundedReceiver<Event>), ResolveError> {
+-        let address = address.resolve().await?;
+-        let (tx, rx) = mpsc::unbounded_channel();
+-
+-        let client =
+-            Self::start_client(StartClientOpts::new(account, address, Some(tx)).proxy(proxy)).await;
+-        Ok((client, rx))
+-    }
+-
+     /// Create a [`Client`] when you already have the ECS made with
+     /// [`start_ecs_runner`]. You'd usually want to use [`Self::join`] instead.
+     pub async fn start_client(
+diff --git a/azalea/src/join_opts.rs b/azalea/src/join_opts.rs
+index d728367..2698f98 100644
+--- a/azalea/src/join_opts.rs
++++ b/azalea/src/join_opts.rs
+@@ -1,23 +1,11 @@
+ use std::net::SocketAddr;
+
+-use azalea_protocol::{address::ServerAddr, connect::Proxy};
++use azalea_protocol::address::ServerAddr;
+
+ /// Optional settings when adding an account to a swarm or client.
+ #[derive(Clone, Debug, Default)]
+ #[non_exhaustive]
+ pub struct JoinOpts {
+-    /// The SOCKS5 proxy that this bot will use for connecting to the Minecraft
+-    /// server.
+-    pub server_proxy: Option<Proxy>,
+-    /// The SOCKS5 proxy that will be used when authenticating the bot's join
+-    /// with Mojang.
+-    ///
+-    /// This should typically be either the same as [`Self::server_proxy`] or
+-    /// `None`.
+-    ///
+-    /// This is useful to set if a server has `prevent-proxy-connections`
+-    /// enabled.
+-    pub sessionserver_proxy: Option<Proxy>,
+     /// Override the server address that this specific bot will send in the
+     /// handshake packet.
+     #[doc(alias = "custom_address")]
+@@ -34,12 +22,6 @@ impl JoinOpts {
+     }
+
+     pub fn update(&mut self, other: &Self) {
+-        if let Some(proxy) = other.server_proxy.clone() {
+-            self.server_proxy = Some(proxy);
+-        }
+-        if let Some(proxy) = other.sessionserver_proxy.clone() {
+-            self.sessionserver_proxy = Some(proxy);
+-        }
+         if let Some(custom_server_addr) = other.custom_server_addr.clone() {
+             self.custom_server_addr = Some(custom_server_addr);
+         }
+@@ -48,38 +30,6 @@ impl JoinOpts {
+         }
+     }
+
+-    /// Configure the SOCKS5 proxy used for connecting to the server and for
+-    /// authenticating with Mojang.
+-    ///
+-    /// To configure these separately, for example to only use the proxy for the
+-    /// Minecraft server and not for authentication, you may use
+-    /// [`Self::server_proxy`] and [`Self::sessionserver_proxy`] individually.
+-    #[must_use]
+-    pub fn proxy(self, proxy: Proxy) -> Self {
+-        self.server_proxy(proxy.clone()).sessionserver_proxy(proxy)
+-    }
+-    /// Configure the SOCKS5 proxy that will be used for connecting to the
+-    /// Minecraft server.
+-    ///
+-    /// To avoid errors on servers with the "prevent-proxy-connections" option
+-    /// set, you should usually use [`Self::proxy`] instead.
+-    ///
+-    /// Also see [`Self::sessionserver_proxy`].
+-    #[must_use]
+-    pub fn server_proxy(mut self, proxy: Proxy) -> Self {
+-        self.server_proxy = Some(proxy);
+-        self
+-    }
+-    /// Configure the SOCKS5 proxy that this bot will use for authenticating the
+-    /// server join with Mojang's API.
+-    ///
+-    /// Also see [`Self::proxy`] and [`Self::server_proxy`].
+-    #[must_use]
+-    pub fn sessionserver_proxy(mut self, proxy: Proxy) -> Self {
+-        self.sessionserver_proxy = Some(proxy);
+-        self
+-    }
+-
+     /// Set the custom address that this bot will send in the handshake packet.
+     #[must_use]
+     pub fn custom_server_addr(mut self, server_addr: ServerAddr) -> Self {
+diff --git a/azalea/src/swarm/mod.rs b/azalea/src/swarm/mod.rs
+index 22a8e90..7adfb33 100644
+--- a/azalea/src/swarm/mod.rs
++++ b/azalea/src/swarm/mod.rs
+@@ -178,19 +178,12 @@ impl Swarm {
+         if let Some(custom_socket_addr) = join_opts.custom_socket_addr {
+             address.socket = custom_socket_addr;
+         }
+-        let server_proxy = join_opts.server_proxy.clone();
+-        let sessionserver_proxy = join_opts.sessionserver_proxy.clone();
+-
+         let (tx, rx) = mpsc::unbounded_channel();
+
+         let client = Client::start_client(StartClientOpts {
+             ecs_lock: self.ecs.clone(),
+             account: account.clone(),
+-            connect_opts: ConnectOpts {
+-                address,
+-                server_proxy,
+-                sessionserver_proxy,
+-            },
++            connect_opts: ConnectOpts { address },
+             event_sender: Some(tx),
+         })
+         .await;

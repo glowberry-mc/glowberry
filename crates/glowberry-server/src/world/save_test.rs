@@ -632,7 +632,7 @@ fn region_file(dir: &Path, dim: Dimension) -> PathBuf {
 
 /// Loads saved chunks, ticks with nothing changing, runs both an autosave
 /// and a shutdown, and checks the region file wasn't touched. Covers normal
-/// Glowberry saves, vanilla-like saves without `patinamc:settled_light_faces`,
+/// Glowberry saves, vanilla-like saves without `glowberry:settled_light_faces`,
 /// rebuilt missing heightmaps, no-op block edits, resting furnaces and
 /// pending-queue reloads.
 #[test]
@@ -661,7 +661,7 @@ fn idle_loaded_world_does_not_rewrite_region_files() {
     for &pos in &positions {
         let mut data =
             ChunkData::from_bytes(&regions.read(pos.x, pos.z).unwrap().unwrap()).unwrap();
-        data.extra.remove("patinamc:settled_light_faces");
+        data.extra.remove("glowberry:settled_light_faces");
         if pos == ORIGIN {
             data.heightmaps.retain(|(name, _)| &**name != "OCEAN_FLOOR");
         }
@@ -1008,12 +1008,12 @@ fn paced_save_does_not_skip_light_repair_across_asymmetric_seam() {
             1,
         );
         let mut a_data = ChunkData::from_bytes(&regions.read(0, 0).unwrap().unwrap()).unwrap();
-        a_data.extra.remove("patinamc:settled_light_faces");
+        a_data.extra.remove("glowberry:settled_light_faces");
         regions.write(0, 0, &a_data.to_bytes().unwrap()).unwrap();
 
         let mut b_data = ChunkData::from_bytes(&regions.read(1, 0).unwrap().unwrap()).unwrap();
         b_data.extra.insert(
-            "patinamc:settled_light_faces",
+            "glowberry:settled_light_faces",
             glowberry_nbt::Tag::Byte(0b0100),
         );
         regions.write(1, 0, &b_data.to_bytes().unwrap()).unwrap();

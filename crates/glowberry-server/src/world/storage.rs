@@ -23,9 +23,9 @@ use super::{
 };
 
 const FULL: &str = "minecraft:full";
-/// Tag written by saves from before the rename, dropped on load now that
-/// settled light faces live in memory only.
-const SETTLED_LIGHT_FACES: &str = "patinamc:settled_light_faces";
+/// Settled light faces live in memory. Discard either saved key on load.
+const SETTLED_LIGHT_FACES: &str = "glowberry:settled_light_faces";
+const LEGACY_SETTLED_LIGHT_FACES: &str = "patinamc:settled_light_faces";
 /// The y of light section 0, one below the world.
 fn lowest_light_y(height: Height) -> i32 {
     (height.min_y >> 4) - 1
@@ -730,6 +730,7 @@ pub fn load(data: ChunkData, height: Height) -> Result<Chunk, String> {
     }
 
     retained.extra.remove(SETTLED_LIGHT_FACES);
+    retained.extra.remove(LEGACY_SETTLED_LIGHT_FACES);
     chunk.light = ChunkLight::from_saved(height, data.light_on, sky_light, block_light);
     chunk.inhabited_time = data.inhabited_time;
     crate::block_entity::load_from_extra(&mut retained.extra, &mut chunk.block_entities);

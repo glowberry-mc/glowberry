@@ -5,6 +5,11 @@
 /run
 /server.properties
 /eula.txt
+/ops.json
+/whitelist.json
+/banned-players.json
+/banned-ips.json
+/usercache.json
 # The default world folder
 /world
 /site/.astro/

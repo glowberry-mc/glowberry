@@ -101,6 +101,18 @@ jobs:
         working-directory: tools/azbot
         run: cargo build --locked --release
 
+      - name: Stage the test binaries
+        run: |
+          install -D -m 755 target/release/glowberry e2e-bin/glowberry
+          install -D -m 755 tools/azbot/target/release/azbot e2e-bin/azbot
+
+      - name: Save the test binaries
+        uses: actions/cache/save@v5
+        with:
+          path: &e2e-path e2e-bin
+          # A failed-job rerun reuses the original build and keeps the same run ID.
+          key: &e2e-key e2e-binaries-${{ github.run_id }}
+
   e2e:
     name: e2e (${{ matrix.mode }})
     needs: build
@@ -143,25 +155,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore the test binaries
+        uses: actions/cache/restore@v5
+        with:
+          path: *e2e-path
+          key: *e2e-key
+          fail-on-cache-miss: true
+
       - name: Run the bot
         env:
           BOT_MODE: ${{ matrix.mode }}
           GLOWBERRY_CACHE: ${{ github.workspace }}/cache
           GLOWBERRY_EULA: 'true'
-        run: |
-          mkdir -p e2e-bin
-          tar -xzf e2e-binaries.tar.gz -C e2e-bin
-          tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
+        run: tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
 
-  cleanup:
-    name: Delete test binaries
-    needs: [build, e2e]
-    if: ${{ always() }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
-    steps:
   gate:
     name: CI passed
-    needs: [check, build, e2e, cleanup, docs]
+    needs: [check, build, e2e, docs]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     steps:
@@ -170,13 +180,11 @@ jobs:
           CHECK_RESULT: ${{ needs.check.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
-          CLEANUP_RESULT: ${{ needs.cleanup.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
         run: |
           test "$CHECK_RESULT" = success
           test "$BUILD_RESULT" = success
           test "$E2E_RESULT" = success
-          test "$CLEANUP_RESULT" = success
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
             test "$DOCS_RESULT" = success
           fi

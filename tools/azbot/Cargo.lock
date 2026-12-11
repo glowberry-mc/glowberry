@@ -473,7 +473,6 @@ dependencies = [
  "futures-lite",
  "hickory-resolver",
  "indexmap",
- "reqwest",
  "serde_json",
  "simd-json",
  "simdnbt",

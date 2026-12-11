@@ -11,6 +11,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 - Mojang's code is under the Minecraft EULA. Read the decompiled server to understand behaviour, then write our own code. Never paste or line-by-line translate Mojang code.
   - In practice: don't carry over Mojang's class, method or local variable names, or its statement-by-statement structure. Registry ids, NBT keys, translation keys and protocol field names are fine. Design the code our own way and check parity on outcomes (wire bytes, block states, light values, generated chunks), not by mirroring the source.
   - Where vanilla's behaviour is intricate (lighting, worldgen, fluids), work clean room: the implementer doesn't read that part of the decompiled server and checks against a harness that runs vanilla as a black box.
+  - The terrain rewrites, light occlusion and the world spawn search were checked against black-box probes. Use `tools/worldgen-harness`, `tools/light-harness` and `tools/spawn-probe` to check them against vanilla.
 - Never commit Mojang's jar, data generator output or assets. `data/` is gitignored for this reason.
 
 ## Layout
@@ -90,7 +91,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 ## Working here
 
 - `glowberry bake` opens or bakes the content images and exits; `cargo xtask ram` runs it before its trials so no trial counts a bake.
-- On pull requests and pushes to `main`, CI runs formatting, Clippy, Rust tests and Java tool checks, builds the server and bot once, and runs a parallel matrix of bot modes on Blacksmith. Each bot job accepts the EULA and bakes from the pinned server jar. CI seeds the jar cache from datagen and keeps generated data and baked images on the runner. CI deletes the test binaries after the matrix, with one-day retention as a fallback. Readers can download the binaries until cleanup. Rerun all jobs if the matrix needs another run.
+- On pull requests and pushes to `main`, CI runs formatting, Clippy, Rust tests and Java tool checks, builds the server and bot once, and runs a parallel matrix of bot modes on Blacksmith. Each bot job accepts the EULA and bakes from the pinned server jar. CI seeds the jar cache from datagen and keeps generated data and baked images on the runner. The matrix restores both executables from a cache keyed by the workflow run ID, which stays the same when failed jobs are rerun.
 - The release workflow builds both binaries on the runner while the server still embeds vanilla loot, recipes and structure settings.
 - Tests should check behaviour against vanilla (wire bytes, ids, shapes), not restate the code.
 - British English in comments and user-facing text. Comments explain why, briefly.

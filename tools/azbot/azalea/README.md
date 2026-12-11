@@ -1,8 +1,8 @@
 # Azalea for Minecraft 26.4
 
-Azalea is MIT licensed, copyright (c) 2022 mat. The upstream checkout retains
-Azalea's `LICENSE`. We pin revision `b596da0f7e2d37ace08cbc6e4001adfe6f5b7f27`
-(26.4 snapshot 8).
+Azalea is MIT licensed, copyright (c) 2022 mat. Its licence is included in
+[LICENSE-AZALEA](LICENSE-AZALEA). We pin revision
+`b596da0f7e2d37ace08cbc6e4001adfe6f5b7f27` (26.4 snapshot 8).
 
 From the repository root, run `tools/azbot/azalea/fetch.sh`. It puts the patched
 checkout in `data/azalea`. Then run `cargo run --release` from `tools/azbot`.
@@ -21,3 +21,5 @@ again.
   as templates, with the item before the count.
 - `0006-read-stepped-movement-start-flag.patch` reads the start flag before the
   steps in relative entity movement packets.
+- `0007-remove-socks5-proxy-support.patch` removes the unused SOCKS5 path and
+  its GPL-licensed dependency.

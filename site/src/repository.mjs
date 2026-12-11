@@ -2,9 +2,8 @@ import { matchesGlob, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const root = new URL('../../', import.meta.url);
-// Update the repository URL and base path when Glowberry moves.
-export const github = 'https://github.com/tommyothen/patinamc';
-export const base = '/patinamc';
+export const github = 'https://github.com/tommyothen/glowberry';
+export const base = '/glowberry';
 export const origin = 'https://tommyothen.github.io';
 
 export const markdownPatterns = ['README.md', 'docs/*.md', 'crates/*/README.md', 'tools/*/README.md'];
