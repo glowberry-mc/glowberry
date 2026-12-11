@@ -113,7 +113,7 @@ cd run
 GLOWBERRY_SOURCE="$(realpath ..)" GLOWBERRY_EULA=true ../target/release/glowberry
 ```
 
-Timber fells connected natural logs when you sneak and break one with an axe. It also adds a furnace recipe that turns rotten flesh into leather. See [Extensibility](docs/extensibility.md#mods) for the manifest, API and supported data files.
+Timber fells connected natural logs when you sneak and break one with an axe. It also adds a furnace recipe that turns rotten flesh into leather. See [Extensibility](docs/extensibility.md#3-mods) for the manifest, API and supported data files.
 
 ## Plugins
 
