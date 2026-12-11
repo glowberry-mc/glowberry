@@ -37,8 +37,8 @@ fn build_table() -> OcclusionTable {
     let mut max_shape = 0usize;
     for id in 0..BLOCK_STATE_COUNT {
         let data = BlockState(id as u16).data();
-        if data.has_occlusion() && data.uses_light_face_shape() {
-            max_shape = max_shape.max(usize::from(data.occlusion.0) + 1);
+        if let Some(shape) = blocking_geometry(data) {
+            max_shape = max_shape.max(usize::from(shape.0) + 1);
         }
     }
 
@@ -48,16 +48,16 @@ fn build_table() -> OcclusionTable {
 
     for id in 0..BLOCK_STATE_COUNT {
         let data = BlockState(id as u16).data();
-        if !data.has_occlusion() || !data.uses_light_face_shape() {
+        let Some(shape) = blocking_geometry(data) else {
             continue;
-        }
-        let shape_idx = usize::from(data.occlusion.0);
+        };
+        let shape_idx = usize::from(shape.0);
         if computed[shape_idx] {
             continue;
         }
         computed[shape_idx] = true;
 
-        let boxes = data.occlusion.boxes();
+        let boxes = shape.boxes();
         for dir in Direction::ALL {
             faces_by_shape[shape_idx][dir as usize] = classify_face(boxes, dir, &mut masks);
         }
@@ -158,10 +158,10 @@ fn to_sixteenth(coord: f64) -> Option<usize> {
 #[inline]
 fn blocking_geometry(state: &BlockStateData) -> Option<ShapeId> {
     if state.has_occlusion() && state.uses_light_face_shape() {
-        let shape = state.occlusion;
-        return (!shape.boxes().is_empty()).then_some(shape);
+        Some(state.occlusion)
+    } else {
+        None
     }
-    None
 }
 
 /// True when putting `new` where `old` was can't change any light: both give

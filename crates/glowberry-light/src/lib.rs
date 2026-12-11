@@ -4,7 +4,7 @@
 //! channel, the lowest y in each column that still sees the open sky, and
 //! the masks that decide which sections are stored, saved and sent. The
 //! [`Relighter`] works on those in place through [`LightWorld`] and
-//! [`ChunkForLighting`], which the server implements over its own chunks.
+//! [`LitChunk`], which the server implements over its own chunks.
 //!
 //! Light settles to the same values vanilla reaches. How it gets there is
 //! Glowberry's own: one pass that removes light which may have depended on a
@@ -17,7 +17,7 @@ mod layer;
 mod occlusion;
 
 pub use chunk::{ChunkLight, PacketLight};
-pub use engine::{ChunkForLighting, LightWorld, Relighter};
+pub use engine::{LightWorld, LitChunk, Relighter};
 pub use layer::SectionLight;
 pub use occlusion::lights_alike;
 

@@ -71,7 +71,7 @@ use glowberry_anvil::{
 };
 use glowberry_data::{BlockState, block};
 use glowberry_data::{VERSION_NAME, WORLD_VERSION};
-use glowberry_light::{Channel, ChunkForLighting, ChunkLight, Height, LightWorld, Relighter};
+use glowberry_light::{Channel, ChunkLight, Height, LightWorld, LitChunk, Relighter};
 use glowberry_protocol::{
     encode,
     packets::{block::BlockPos, play::LightUpdate},

@@ -3,7 +3,7 @@
 //! timer and the mob it picks next live there and nowhere else.
 
 use glowberry_data::{Aabb, EntityTypeId, block};
-use glowberry_light::{Channel, ChunkForLighting};
+use glowberry_light::{Channel, LitChunk};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     encode,
