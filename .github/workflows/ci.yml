@@ -169,6 +169,23 @@ jobs:
           GLOWBERRY_EULA: 'true'
         run: tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
 
+  # Fork workflows can restore caches saved on the default branch, so drop
+  # the test binaries once every bot mode has passed. A failed run keeps
+  # them so its failed jobs can be rerun; the cache expires within a week.
+  drop-binaries:
+    name: Drop test binaries
+    needs: e2e
+    if: ${{ success() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the run's binary cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: e2e-binaries-${{ github.run_id }}
+        run: gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"
+
   gate:
     name: CI passed
     needs: [check, build, e2e, docs]
