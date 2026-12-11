@@ -306,12 +306,9 @@ impl Furnace {
         if self.items[INPUT].is_empty() {
             self.recipe = None;
         }
-        let count = self
-            .recipes_used
-            .int(recipe.id())
-            .unwrap_or(0)
-            .saturating_add(1);
-        self.recipes_used.insert(recipe.id(), count);
+        let id = recipe.id();
+        let count = self.recipes_used.int(id).unwrap_or(0).saturating_add(1);
+        self.recipes_used.insert(id, count);
     }
 
     /// Recipes smelted since the output was last taken, which taking it

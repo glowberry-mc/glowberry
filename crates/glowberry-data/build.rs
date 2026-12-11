@@ -14,10 +14,6 @@ use serde_json::Value;
 
 #[path = "build/block_data.rs"]
 mod block_data;
-// Shared with the data image's baker, which encodes what this only counts.
-#[allow(dead_code)]
-#[path = "src/bake/book.rs"]
-mod book;
 #[path = "build/cooking_components.rs"]
 mod cooking_components;
 #[path = "build/enchantments.rs"]
@@ -26,10 +22,6 @@ mod enchantments;
 mod food;
 #[path = "build/properties.rs"]
 mod properties;
-#[path = "build/recipe_book.rs"]
-mod recipe_book;
-#[path = "build/recipes.rs"]
-mod recipes;
 #[path = "src/resource_hash.rs"]
 mod resource_hash;
 #[path = "build/spawns.rs"]
@@ -104,7 +96,7 @@ fn main() {
         "cargo:rerun-if-changed={}",
         tags_root.join("fluid").display()
     );
-    let (block_tags, item_tags) = gen_tags(&mut out, &tags_root, &ids);
+    let block_tags = gen_tags(&mut out, &tags_root, &ids);
     gen_fluids(&mut out, &ids["minecraft:fluid"]);
     block_data::generate(
         &data_dir.join("glowberry/block_data.json"),
@@ -138,34 +130,15 @@ fn main() {
         &data_dir.join("reports/minecraft/components/item"),
         &static_registries,
     );
-    recipes::generate(
-        &out_dir,
-        &data_root,
-        &data_dir.join("reports/minecraft/components/item"),
-        &static_registries,
-    );
-    recipe_book::generate(
-        &out_dir,
-        &data_root,
-        &static_registries,
-        &ids["minecraft:trim_pattern"],
-        &item_tags,
-    );
-
     fs::write(out_dir.join("generated.rs"), out).unwrap();
 
-    // The data image's key: its baker and layouts, and every fact table
-    // this script generated. The baker reads some directly (registry ids,
-    // synced entry names, the book's recipes), and what it writes has to
-    // agree with the rest: a recipe's result count lives in `recipes.rs`
-    // and in the book's displays.
+    // The data image's key includes the baker, layouts and every fact
+    // table the baker reads.
     glowberry_bake::build::Fingerprint::new()
         .watch("src/bake.rs")
         .watch("src/bake")
         .generated(&out_dir.join("generated.rs"))
         .generated(&out_dir.join("cooking_components.rs"))
-        .generated(&out_dir.join("recipe_book.rs"))
-        .generated(&out_dir.join("recipes.rs"))
         .emit();
 }
 
@@ -481,14 +454,13 @@ fn collect_json_ids(root: &Path, dir: &Path, out: &mut Vec<String>) {
 
 /// Flattens every tag of every networked registry into id lists. Tags for
 /// registries the client never sees (structures, presets, trades) are skipped,
-/// as vanilla does. Returns the resolved block tags, for tool rule generation,
-/// and item tags, for recipe unlocks.
+/// as vanilla does. Returns the resolved block tags for tool rule generation.
 ///
 /// Each tag is written twice: in vanilla's order, which the client receives
 /// and world generation picks from by index, and sorted, for membership. The
 /// two share their ids where the orders agree. Everything sits in one array
 /// of `u16` and one string, with offsets, so the tables need no relocations.
-fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> (TagMap, TagMap) {
+fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> TagMap {
     let mut raw: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     for registry in ids.keys() {
         let dir = tags_root.join(registry.strip_prefix("minecraft:").unwrap());
@@ -505,7 +477,6 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> (TagMap, TagMap
     }
 
     let mut block_tags = BTreeMap::new();
-    let mut item_tags = BTreeMap::new();
     let mut members: Vec<u16> = Vec::new();
     let mut names = String::new();
     let mut keys = String::from("/// A key for each vanilla tag, by registry.\npub mod tags {\n");
@@ -556,14 +527,8 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> (TagMap, TagMap
                 const_name(name)
             )
             .unwrap();
-            match registry.as_str() {
-                "minecraft:block" => {
-                    block_tags.insert(name.clone(), sorted);
-                }
-                "minecraft:item" => {
-                    item_tags.insert(name.clone(), sorted);
-                }
-                _ => {}
+            if registry == "minecraft:block" {
+                block_tags.insert(name.clone(), sorted);
             }
         }
         out.push_str("] },\n");
@@ -578,7 +543,7 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> (TagMap, TagMap
         members.len()
     )
     .unwrap();
-    (block_tags, item_tags)
+    block_tags
 }
 
 /// The module holding a registry's tag keys: `minecraft:worldgen/biome`

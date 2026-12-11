@@ -4,10 +4,7 @@
 use glowberry_bake::{Error, Image, Pod, Source, Span, Str, Writer, Zeroable, resource_path};
 use serde_json::Value;
 
-use crate::{
-    ItemId, TagKey,
-    recipes::{CookingKind, Ingredient},
-};
+use crate::{ItemId, TagKey, recipes::Ingredient};
 
 use super::{
     RecipeFiles,
@@ -15,6 +12,14 @@ use super::{
 };
 
 include!(concat!(env!("OUT_DIR"), "/cooking_components.rs"));
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CookingKind {
+    Smelting,
+    Blasting,
+    Smoking,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -115,6 +120,7 @@ fn result_item_and_count(doc: &Value) -> Option<(ItemId, u8)> {
     Some((item, count))
 }
 
+#[cold]
 pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> CraftingRoot {
     let mut recipes = Vec::new();
     let mut by_slots: [Vec<u16>; 9] = std::array::from_fn(|_| Vec::new());
@@ -210,6 +216,7 @@ pub(crate) struct FuelProvider {
     pub times: [u16; 2],
 }
 
+#[cold]
 pub(super) fn cooking(
     source: &dyn Source,
     files: &RecipeFiles,

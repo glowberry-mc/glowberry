@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-pub use crate::bake::recipes::{CookingRecipe, CraftingRecipe};
+pub use crate::bake::recipes::{CookingKind, CookingRecipe, CraftingRecipe};
 
 pub(crate) fn crafting() -> View<CraftingRoot> {
     static CRAFTING: OnceLock<View<CraftingRoot>> = OnceLock::new();
@@ -214,14 +214,6 @@ fn match_shapeless(
         }
     }
     false
-}
-
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CookingKind {
-    Smelting,
-    Blasting,
-    Smoking,
 }
 
 impl CookingRecipe {

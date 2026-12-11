@@ -4,13 +4,26 @@ use std::collections::HashMap;
 
 use glowberry_bake::{Error, Pod, Source, Span, Str, Writer, Zeroable, resource_path};
 
-use crate::{StaticRegistry, SyncedRegistry, TagKey, recipe_book::BookMenu};
+use crate::{StaticRegistry, SyncedRegistry, TagKey};
 
 use super::{
     RecipeFiles,
     book::{self, Ids, Menu, Recipe, ns},
     recipes::IngredientRecord,
 };
+
+/// The recipe book screen that can place a recipe.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookMenu {
+    Crafting,
+    Furnace,
+    BlastFurnace,
+    Smoker,
+    /// Campfire, stonecutter and smithing recipes: in the book, but no
+    /// screen places them.
+    None,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -65,6 +78,7 @@ pub(crate) struct OccupiedUnlock {
     _padding: u8,
 }
 
+#[cold]
 pub(super) fn bake(
     source: &dyn Source,
     files: &RecipeFiles,
@@ -166,6 +180,7 @@ pub(super) fn bake(
 
 /// Each advancement rewards one recipe and completes on any criterion.
 /// Knowing the recipe is one of those criteria. The others are indexed here.
+#[cold]
 fn unlock_triggers(
     source: &dyn Source,
     out: &mut Writer,

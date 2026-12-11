@@ -15,7 +15,7 @@ use crate::{
     recipes::Ingredient,
 };
 
-pub use crate::bake::recipe_book::BookDisplay;
+pub use crate::bake::recipe_book::{BookDisplay, BookMenu};
 
 fn book() -> View<BookRoot> {
     static BOOK: OnceLock<View<BookRoot>> = OnceLock::new();
@@ -23,19 +23,6 @@ fn book() -> View<BookRoot> {
         let root = content();
         root.image().section(root.book)
     })
-}
-
-/// The recipe book screen that can place a recipe.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BookMenu {
-    Crafting,
-    Furnace,
-    BlastFurnace,
-    Smoker,
-    /// Campfire, stonecutter and smithing recipes: in the book, but no
-    /// screen places them.
-    None,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -276,7 +263,3 @@ mod tests {
         assert_eq!(bundle.display_ids().len(), 1);
     }
 }
-
-#[cfg(test)]
-#[path = "recipe_parity.rs"]
-mod parity;

@@ -2,9 +2,6 @@
 //! server can copy them into packets. Each display's index in recipe order
 //! is the id that clients send in `place_recipe` and `recipe_book_seen_recipe`.
 //!
-//! Shared with the build script, which still writes `BOOK_RECIPES` and the
-//! unlock tables from the same recipes, so it uses only `std` and
-//! `serde_json`.
 
 use std::collections::HashMap;
 
@@ -216,6 +213,7 @@ pub struct Recipe {
 
 /// A recipe's book data, or `None` for recipes vanilla never puts in a book
 /// (the special ones).
+#[cold]
 pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
     let kind = doc["type"].as_str()?;
     let notify = doc["show_notification"].as_bool().unwrap_or(true);
@@ -493,14 +491,6 @@ pub(super) fn shaped_pattern(doc: &Value) -> (u32, u32, Vec<Option<Value>>) {
     ((c1 - c0 + 1) as u32, (r1 - r0 + 1) as u32, cells)
 }
 
-/// Every recipe of `names` (sorted, namespaced ids) that a book can hold.
-pub fn learnable_recipes(ids: &Ids<'_>, names: &[String]) -> Vec<Recipe> {
-    names
-        .iter()
-        .filter_map(|id| learnable(ids, id, &(ids.read)("recipe", id)))
-        .collect()
-}
-
 /// Where one display's bytes went in the encoded book.
 pub struct DisplaySpans {
     /// Index of its recipe.
@@ -512,6 +502,7 @@ pub struct DisplaySpans {
 }
 
 /// Writes recipe book entries with display ids starting at 0 in recipe order.
+#[cold]
 pub fn encode(ids: &Ids<'_>, recipes: &[Recipe]) -> (Vec<u8>, Vec<DisplaySpans>) {
     let mut blob = Vec::new();
     let mut spans = Vec::new();

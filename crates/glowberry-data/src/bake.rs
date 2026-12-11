@@ -5,9 +5,7 @@
 //! the image's fingerprint covers. A layout change and its baker change land
 //! together.
 
-// Shared with the build script, which reads parts this doesn't.
-#[allow(dead_code)]
-pub(crate) mod book;
+mod book;
 pub(crate) mod loot;
 mod nbt;
 pub(crate) mod recipe_book;
@@ -47,6 +45,7 @@ pub(crate) fn content() -> View<DataRoot> {
     CONTENT.get()
 }
 
+#[cold]
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let loot = out.try_section(|out| loot::bake(source, out))?;
     let files: Vec<_> = source
