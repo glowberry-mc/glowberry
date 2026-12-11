@@ -53,11 +53,9 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         .into_iter()
         .map(|file| Ok((file.id, source.json(&file.path)?)))
         .collect::<Result<_, Error>>()?;
-    let crafting = out.section(|out| recipes::crafting(&files, out));
-    let cooking =
-        out.section(|out| recipes::cooking(source, &files, out).unwrap_or_else(|e| panic!("{e}")));
-    let book =
-        out.section(|out| recipe_book::bake(source, &files, out).unwrap_or_else(|e| panic!("{e}")));
+    let crafting = out.try_section(|out| recipes::crafting(&files, out))?;
+    let cooking = out.try_section(|out| recipes::cooking(source, &files, out))?;
+    let book = out.try_section(|out| recipe_book::bake(source, &files, out))?;
     out.begin_index();
     let registry_nbt = registry_nbt(source, out)?;
     out.root(&DataRoot {

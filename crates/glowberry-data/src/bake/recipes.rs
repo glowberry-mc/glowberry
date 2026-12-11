@@ -121,7 +121,7 @@ fn result_item_and_count(doc: &Value) -> Option<(ItemId, u8)> {
 }
 
 #[cold]
-pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> CraftingRoot {
+pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> Result<CraftingRoot, Error> {
     let mut recipes = Vec::new();
     let mut by_slots: [Vec<u16>; 9] = std::array::from_fn(|_| Vec::new());
     for (id, doc) in files {
@@ -132,12 +132,7 @@ pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> CraftingRoot {
                     .iter()
                     .map(|cell| IngredientRecord::encode(out, cell.as_ref()))
                     .collect();
-                (
-                    CraftingRecipe::SHAPED,
-                    u8::try_from(width).unwrap(),
-                    u8::try_from(height).unwrap(),
-                    pattern,
-                )
+                (CraftingRecipe::SHAPED, width, height, pattern)
             }
             Some("minecraft:crafting_shapeless") => {
                 let pattern = doc["ingredients"]
@@ -157,10 +152,20 @@ pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> CraftingRoot {
             }
             _ => continue,
         };
+        let slots = pattern.iter().filter(|cell| !cell.is_empty()).count();
+        if !(1..=by_slots.len()).contains(&slots) {
+            return Err(Error::new(format!(
+                "recipe {id} fills {slots} crafting cells, expected 1 to 9"
+            )));
+        }
         let Some((result, count)) = result_item_and_count(doc) else {
             continue;
         };
-        let slots = pattern.iter().filter(|cell| !cell.is_empty()).count();
+        let (Ok(width), Ok(height)) = (u8::try_from(width), u8::try_from(height)) else {
+            return Err(Error::new(format!(
+                "recipe {id} has a pattern that is too large"
+            )));
+        };
         by_slots[slots - 1]
             .push(u16::try_from(recipes.len()).expect("crafting indices fit in u16"));
         recipes.push(CraftingRecipe {
@@ -174,10 +179,10 @@ pub(super) fn crafting(files: &RecipeFiles, out: &mut Writer) -> CraftingRoot {
             _padding: [0; 2],
         });
     }
-    CraftingRoot {
+    Ok(CraftingRoot {
         recipes: out.slice(&recipes),
         by_slots: by_slots.each_ref().map(|list| out.slice(list)),
-    }
+    })
 }
 
 #[repr(C)]
@@ -289,4 +294,52 @@ pub(super) fn cooking(
         providers: out.slice(&providers),
         speeds,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bad_crafting_cell_counts_report_the_recipe_id() {
+        let id = "test:invalid_grid";
+        for (doc, slots) in [
+            (
+                json!({"type": "minecraft:crafting_shaped", "pattern": []}),
+                0,
+            ),
+            (
+                json!({"type": "minecraft:crafting_shaped", "pattern": ["  ", " "]}),
+                0,
+            ),
+            (
+                json!({
+                    "type": "minecraft:crafting_shaped",
+                    "pattern": ["sssss", "sssss"],
+                    "key": {"s": "minecraft:stone"},
+                }),
+                10,
+            ),
+            (
+                json!({"type": "minecraft:crafting_shapeless", "ingredients": []}),
+                0,
+            ),
+            (
+                json!({
+                    "type": "minecraft:crafting_shapeless",
+                    "ingredients": vec!["minecraft:stone"; 10],
+                }),
+                10,
+            ),
+        ] {
+            let error = crafting(&[(id.to_owned(), doc)], &mut Writer::new())
+                .err()
+                .expect("invalid crafting recipes must fail baking");
+            assert_eq!(
+                error.to_string(),
+                format!("recipe {id} fills {slots} crafting cells, expected 1 to 9")
+            );
+        }
+    }
 }

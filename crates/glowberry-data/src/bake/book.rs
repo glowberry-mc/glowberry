@@ -462,7 +462,6 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
 
 /// A shaped recipe's pattern trimmed to its smallest box, row by row.
 pub(super) fn shaped_pattern(doc: &Value) -> (u32, u32, Vec<Option<Value>>) {
-    let key = doc["key"].as_object().unwrap();
     let rows: Vec<Vec<char>> = doc["pattern"]
         .as_array()
         .unwrap()
@@ -470,15 +469,19 @@ pub(super) fn shaped_pattern(doc: &Value) -> (u32, u32, Vec<Option<Value>>) {
         .map(|row| row.as_str().unwrap().chars().collect())
         .collect();
     let filled = |r: usize, c: usize| rows[r].get(c).is_some_and(|&ch| ch != ' ');
-    let width = rows.iter().map(Vec::len).max().unwrap();
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     let used_rows: Vec<usize> = (0..rows.len())
         .filter(|&r| (0..width).any(|c| filled(r, c)))
         .collect();
+    let Some(&r0) = used_rows.first() else {
+        return (0, 0, Vec::new());
+    };
+    let r1 = *used_rows.last().unwrap();
     let used_cols: Vec<usize> = (0..width)
         .filter(|&c| (0..rows.len()).any(|r| filled(r, c)))
         .collect();
-    let (r0, r1) = (used_rows[0], *used_rows.last().unwrap());
     let (c0, c1) = (used_cols[0], *used_cols.last().unwrap());
+    let key = doc["key"].as_object().unwrap();
     let mut cells = Vec::new();
     for row in &rows[r0..=r1] {
         for c in c0..=c1 {

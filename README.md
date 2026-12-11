@@ -48,7 +48,7 @@ These settings use environment variables.
 - `GLOWBERRY_WORLDGEN_THREADS` sets the number of terrain workers, a quarter of the cores (one to four) by default.
 - `GLOWBERRY_TAB_STATS=true` shows tick time, chunk generation and memory under the player list.
 
-The Release build workflow checks Linux x86_64 builds of `glowberry` and its sibling plugin compiler `glowberry-plugc`. It runs manually and for `v*` tags using a fixed Rust version. It keeps both binaries on the runner while the server still embeds vanilla loot, crafting recipes and structure pools.
+The Release build workflow checks Linux x86_64 builds of `glowberry` and its sibling plugin compiler `glowberry-plugc`. It runs manually and for `v*` tags using a fixed Rust version. It keeps both binaries on the runner while the server still embeds vanilla enchantments, trades, spawn lists and structure settings.
 
 Glowberry keeps its world in vanilla's 26.4 Anvil layout. It opens worlds saved by vanilla 26.4 and vanilla opens Glowberry's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from older versions can't be opened yet: vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry doesn't do yet. It shows those chunks empty and never saves over them.
 
