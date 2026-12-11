@@ -325,31 +325,3 @@ impl Template {
         }
     }
 }
-
-#[cfg(test)]
-mod migration {
-    use super::*;
-
-    pub struct Template {
-        size: [u8; 3],
-        blocks: &'static [([u8; 3], BlockState)],
-    }
-
-    include!(concat!(env!("OUT_DIR"), "/templates.rs"));
-
-    #[test]
-    fn templates_match_statics() {
-        assert_eq!(TEMPLATES.len(), bake::template_count());
-        for &(id, ref old) in TEMPLATES {
-            let new = super::Template::get(id);
-            assert_eq!(old.size, new.size(), "{id}");
-            assert!(
-                old.blocks.iter().copied().eq(new
-                    .blocks()
-                    .iter()
-                    .map(|block| { (block.position, block.state) })),
-                "{id}"
-            );
-        }
-    }
-}

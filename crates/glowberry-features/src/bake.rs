@@ -168,8 +168,3 @@ fn collect(source: &dyn Source, kind: &str) -> Result<Map<String, Value>, Error>
     }
     Ok(out)
 }
-
-#[cfg(test)]
-pub(crate) fn template_count() -> usize {
-    CONTENT.get().templates.len()
-}

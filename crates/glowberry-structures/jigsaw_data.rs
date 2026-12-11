@@ -1,4 +1,4 @@
-//! Bakes the pool registry and template connectors used by jigsaw starts.
+//! Bakes the pool registry used by jigsaw starts.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -7,7 +7,6 @@ use std::{
     path::Path,
 };
 
-use glowberry_nbt::Compound;
 use serde_json::Value;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -328,44 +327,4 @@ fn collect(path: &Path, prefix: &str, into: &mut Pools) {
             into.insert(format!("minecraft:{prefix}{name}"), (fallback, entries));
         }
     }
-}
-
-pub fn connectors(root: &Compound, palette: &[&Compound]) -> String {
-    let mut code = String::new();
-    for block in root.compound_list("blocks").expect("a template's blocks") {
-        let state = palette[block.int("state").unwrap() as usize];
-        if state.str("Name").or_else(|| state.str("id")) != Some("minecraft:jigsaw") {
-            continue;
-        }
-        let orientation = state
-            .compound("Properties")
-            .or_else(|| state.compound("properties"))
-            .and_then(|properties| properties.str("orientation"))
-            .expect("a jigsaw's orientation");
-        let (front, up) = orientation.split_once('_').unwrap();
-        let direction = |name: &str| match name {
-            "north" => "North",
-            "east" => "East",
-            "south" => "South",
-            "west" => "West",
-            "up" => "Up",
-            "down" => "Down",
-            _ => panic!("unknown direction {name}"),
-        };
-        let tag = block.compound("nbt").expect("a jigsaw's data");
-        let name = tag.str("name").expect("a jigsaw's name");
-        let target = tag.str("target").expect("a jigsaw's target name");
-        let pool = tag.str("pool").expect("a jigsaw's pool");
-        let rollable = tag
-            .str("joint")
-            .map_or(matches!(front, "up" | "down"), |joint| joint == "rollable");
-        let position: Vec<_> = block.int_list("pos").unwrap().collect();
-        writeln!(
-            code,
-            "Connector {{ position: {position:?}, front: Direction::{}, up: Direction::{}, name: {name:?}, target: {target:?}, pool: {pool:?}, rollable: {rollable}, selection: {}, placement: {} }},",
-            direction(front), direction(up), tag.int("selection_priority").unwrap_or_default(), tag.int("placement_priority").unwrap_or_default()
-        )
-        .unwrap();
-    }
-    code
 }

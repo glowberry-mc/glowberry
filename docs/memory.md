@@ -86,7 +86,11 @@ Property reads and writes are mixed-radix arithmetic on the state's offset withi
 
 The suffocation predicate is a separate bitset in rodata. It takes 4,472 bytes for the vanilla states and adds no heap or bytes to each block state record.
 
-Content (what Minecraft ships as data files rather than what a client or a saved world needs to be read) is moving out of the binary into content images, one per content crate, which `glowberry-bake` bakes from the game's files at run time. An image is a flat array of `#[repr(C)]` `Pod` records with `u32` offsets, read in place. Spans resolve through the image with a bounds check, so a damaged image panics or reads wrong data rather than causing undefined behaviour. An image is checked at startup (its xxh3 checksum, which covers the header, and its recorded input hashes when using a generated data directory) and read into the process's own memory the first time its content is used, then checked again. It is not mapped: a reference into a shared mapping is only sound while nobody writes the file, and the copy that was checked has to be the copy that is read. So an image in use costs its whole size in heap, about 0.5 MiB for the data image and 0.6 MiB for the terrain and features images together, and an image that isn't used costs nothing. A world that never generates terrain never reads the worldgen images. The structures image, at about 6 MiB of templates read a few at a time, will need a different answer. Images live in `cache/<version>/<build key>/` (or under `GLOWBERRY_CACHE`). The build key covers the target, the format's code, `Cargo.lock`, the JSON encoder and each baker's fingerprint. File names also key on the source identity, which includes the pinned jar digest for jar content. A warm cache never opens the jar. Its startup checksum reads through a 64 KiB buffer. A bake streams the inner jar to a temporary file and drops it and its ZIP index before the world opens. Checking an image runs none of the content crates' code: the server checks images through each crate's `IMAGE` spec. On a cached binary every page fault maps its cached neighbours too, so a few startup calls into the terrain and features crates cost about 0.4 MiB of RSS on a flat world that never generates terrain. So far the data image holds the synced registries' network NBT and the recipe book's encoded displays (for exactly the recipes this build compiled into `BOOK_RECIPES`, so their display ids agree), and the terrain and features images their worldgen JSON, which the generators parse when they're built, as before.
+Content images hold data that Minecraft ships as files. `glowberry-bake` writes them at run time from the pinned jar or a generated directory. Views read aligned `Pod` records through bounds-checked spans. The server streams the checksum over each file at startup and checks the recorded input hashes for generated data. It reads an image's resident records on first use and verifies the copy it keeps. Images in use cost heap. The data image is about 0.5 MiB, and the terrain and features images take about 0.6 MiB together before the generators parse their JSON. A flat world leaves the worldgen images unread. The features image also holds the fossil and spring blocks.
+
+Each structure template has two independent sections. The first holds its jigsaw connectors when it has any. The second holds its palettes, blocks and NBT. The index holds names, dimensions and offsets, so bounds checks need neither section. The reader keeps the checked file open and copies each section into aligned memory only when a start needs its connectors or decoration places its blocks. Each copy has its own checksum and is shared by the world's generation threads. Unused template payloads take no process RSS.
+
+Images live in `cache/<version>/<build key>/` (or under `GLOWBERRY_CACHE`). The build key covers the target, format, `Cargo.lock`, JSON encoder and bakers. File names also key on the source identity, including the pinned jar digest for jar content. A warm cache never opens the jar. A bake streams the inner jar to a temporary file and drops it and its ZIP index before opening the world. The server checks each image through its `IMAGE` spec, leaving the baker's code pages cold.
 
 Identifiers are `&'static str` at the edges (NBT, commands, registry sync) and integer newtypes everywhere else. Mod identifiers are baked like vanilla's; only a data pack's new entries are interned on the heap.
 
@@ -448,18 +452,12 @@ rebuilt in fixed-size arrays during decoration, with no per-monument cache.
 Mansions draw their floor plans in fixed-size arrays and save their
 ordered templates through the same bounded start cache.
 
-Templates are baked into rodata by the crate's build script: positions as
-three bytes, a palette index, and the save data of the few blocks and
-entities that carry any, as binary NBT. The three igloo templates, the 20
-shipwrecks with their eight palettes of wood each, the 48 ocean ruins
-without their air and the 13 ruined portals with theirs, which a buried
-portal carves out of the rock, come to about 276 KB. The 483 village,
-11 outpost, 84 trail ruin, 58 ancient city and 191 trial chamber templates
-also keep their connectors. Villages and outposts leave empty air out of
-their tables. Mansions keep air in their 73 templates to clear the rooms.
-Abandoned camps bake 297 templates, leaving air out as villages do.
-The 167 bastion templates keep their air, which hollows the remnant out of
-the netherrack, and come to 2.1 MiB, the largest group after the villages.
+A placed template reads each block's three byte position and palette index
+in file order. Block entities and entities carry binary NBT. Shipwrecks
+choose one of their eight wood palettes when placed. Ocean ruins, villages,
+outposts, Nether fossils and abandoned camps leave air out of their
+placement records. Ruined portals, mansions and bastions keep it to clear
+the space inside their pieces.
 A fortress has no templates: a piece record is its box, the way it faces
 and one flag for its chest or spawner.
 The pool entries and their processors live in rodata. Generation keeps

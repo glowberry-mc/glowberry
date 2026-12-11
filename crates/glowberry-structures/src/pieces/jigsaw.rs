@@ -85,7 +85,7 @@ fn select_aliases(
 }
 
 /// One socket in a template, stored in its file's order before shuffling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Connector {
     pub position: [i32; 3],
     pub front: Direction,

@@ -16,7 +16,6 @@ glowberry-terrain.workspace = true
 
 [build-dependencies]
 glowberry-bake.workspace = true
-glowberry-nbt.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

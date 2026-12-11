@@ -329,8 +329,3 @@ fn socket_section(
         out.slice(&sockets)
     })
 }
-
-#[cfg(test)]
-pub(crate) fn template_count() -> usize {
-    CONTENT.get().len()
-}
