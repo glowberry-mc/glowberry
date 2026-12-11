@@ -14,7 +14,6 @@ path = "src/main.rs"
 default = ["plugins"]
 plugins = [
     "dep:glowberry-plugin",
-    "dep:rustix",
     "dep:target-lexicon",
     "dep:wasmtime",
 ]
@@ -37,7 +36,7 @@ glowberry-structures.workspace = true
 glowberry-terrain.workspace = true
 regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
 ring = "=0.17.14"
-rustix = { version = "1", features = ["fs", "process"], optional = true }
+rustix = { version = "1", features = ["fs", "process"] }
 # ring rather than ureq's default aws-lc-rs: much smaller.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
@@ -45,7 +44,7 @@ serde_json.workspace = true
 sha1_smol = "1"
 sha2 = "0.11"
 semver = "1"
-tar = "0.4"
+signal-hook-registry = "1"
 toml = "1.1"
 zip = { version = "2", default-features = false }
 smallvec = "1"

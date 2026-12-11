@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env,
     fs::{self, File},
     io::{self, Cursor, Read, Write},
     path::{Path, PathBuf},
@@ -11,7 +10,7 @@ use glowberry_bake::{Source, merge_tags, zip::Archive};
 use serde_json::Value;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-use super::Result;
+use super::{Result, content_hash};
 use crate::content::{self, AcceptedEula};
 
 const RELEASE_FACTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mod-build-facts.zip.gz"));
@@ -19,17 +18,19 @@ const RELEASE_FACTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mod-build
 /// Prepare the data tree read by the build scripts. A checkout can supply
 /// datagen output. A release brings the reports and reads the rest from
 /// the same pinned jar the server uses to bake its content.
-pub(super) fn vanilla(eula: AcceptedEula, source: Option<&Path>, dest: &Path) -> Result<()> {
-    let generated = env::var_os("GLOWBERRY_DATA_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            source
-                .map(|root| root.join("data/generated"))
-                .filter(|dir| dir.is_dir())
-        });
-    if let Some(generated) = generated {
-        for file in files(&generated, &[])? {
+pub(super) fn vanilla(
+    eula: AcceptedEula,
+    generated: Option<&(PathBuf, [u8; 32])>,
+    dest: &Path,
+) -> Result<()> {
+    if let Some((generated, digest)) = generated {
+        for file in files(generated, &[])? {
             copy(&generated.join(&file), &dest.join(file))?;
+        }
+        if content_hash(dest, &[])? != *digest {
+            return Err(
+                format!("{} changed while preparing the build", generated.display()).into(),
+            );
         }
     } else {
         if RELEASE_FACTS.is_empty() {
@@ -215,4 +216,37 @@ fn write_json(path: &Path, value: &Value) -> Result<()> {
     serde_json::to_writer(&mut file, value)?;
     file.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unsupported_and_duplicate_mod_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let one = dir.path().join("one");
+        let two = dir.path().join("two");
+        let dest = dir.path().join("generated");
+        let mods = &[("one", one.clone()), ("two", two.clone())];
+        for file in ["two/recipe/test.json", "one/recipe/test.txt"] {
+            let input = one.join(file);
+            fs::create_dir_all(input.parent().unwrap()).unwrap();
+            fs::write(&input, "{}").unwrap();
+            let error = merge(&dest, mods).unwrap_err().to_string();
+            assert_eq!(error, format!("one: unsupported data file {file}"));
+            fs::remove_file(input).unwrap();
+        }
+        let file = "minecraft/loot_table/blocks/dirt.json";
+        for root in [&one, &two] {
+            let input = root.join(file);
+            fs::create_dir_all(input.parent().unwrap()).unwrap();
+            fs::write(input, "{}").unwrap();
+        }
+        let error = merge(&dest, mods).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!("two: {file} is already supplied by another mod")
+        );
+    }
 }

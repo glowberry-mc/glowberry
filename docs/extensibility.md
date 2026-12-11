@@ -113,13 +113,12 @@ Literal registration covers `/rtp`. Parsed arguments, custom suggestions, permis
 
 | Entry | Recognised by | Handling |
 | --- | --- | --- |
-| Mod crate, source | A directory with a `Cargo.toml` that has `[package.metadata.glowberry]` | Compiled in. For mod authors and local changes |
-| Mod crate, packaged | `name-version.pmod`: a gzipped tarball of the same crate, which is what `cargo package` writes | Compiled in. What admins normally install |
+| Mod crate | A directory with a `Cargo.toml` that has `[package.metadata.glowberry]` | Compiled in. A symbolic link to the directory works too |
 | Data pack | A directory or `.zip` with `pack.mcmeta` at its root | Loaded at startup through the overlay. No build, no toolchain |
 | A Java mod (`.jar`) | Its extension | Refused by name: Java mods need a port |
 | `.build/` | | Generated workspaces, Cargo output and cached binaries |
 
-Other entries are ignored.
+Other entries are ignored. Archive installation is planned after the mod API is published.
 
 The manifest lives in the crate's own `Cargo.toml`, so there is one file and cargo already owns the name, the version and the API requirement:
 
@@ -238,20 +237,20 @@ Java mods lean on mixins, which have no general equivalent. A port replaces a va
 
 ### The build
 
-`glowberry build` checks the EULA and the manifests, then builds the selected mod set if needed. Its key covers the stock executable, target triple, mod API version and ordered mod hashes. The launcher skips Cargo and runs the cached binary when the key matches. `GLOWBERRY_AUTO_BUILD=false` requires an explicit build.
+`glowberry build` checks the EULA and the manifests, then builds the selected mod set if needed. Its key covers the stock executable, target triple, mod API version and ordered mod hashes. Local builds also hash the checkout's crate files and Cargo configuration, and any generated data supplied to the build. The launcher skips Cargo and runs the cached binary when the key matches. `GLOWBERRY_AUTO_BUILD=false` requires an explicit build.
 
-1. Copy the crates into a temporary workspace under `mods/.build/`, unpacking any `.pmod` archives and checking the snapshot against the selected hashes.
+1. Copy the crate directories into a staging directory under `mods/.build/` and check the snapshots against the selected hashes.
 2. Prepare the vanilla build inputs. A release carries the generator reports and reads the remaining inputs from the pinned jar in `cache/<version>/server.jar`. A local checkout can provide `data/generated` instead.
 3. Merge tag files in registration order, honouring `replace`. Stage the mod resources for the build's resource path table and write them to a stored ZIP.
-4. Generate a Cargo workspace with the server and its matching `glowberry-mod-api` patch, the mod crates and a small entry point that embeds the content ZIP. Seed the workspace with the server's Cargo lockfile and toolchain configuration. Build into `mods/.build/target` and install the binary atomically at `mods/.build/bin/glowberry-<key>`.
+4. Generate a Cargo workspace with the server and its matching `glowberry-mod-api` patch, the mod crates and a small entry point that embeds the content ZIP. Use the server workspace's Cargo lockfile, toolchain configuration and release profile. Build into `mods/.build/target` and install the binary atomically at `mods/.build/bin/glowberry-<key>`.
 
-Normal startup and `glowberry bake` exec the selected binary before checking any content images. A stock server with an empty mod set starts without a build. Cached binaries and images are retained across mod-set changes and can be removed from their cache directories once those builds are no longer in use.
+Normal startup and `glowberry bake` exec the selected binary before checking any content images. A mismatched binary stops startup with both keys in the error. A stock server with an empty mod set starts without a build. Start through the stock launcher to switch mod sets. The next build clears any staging directories left after a hard kill. Cached binaries and images are retained across mod-set changes and can be removed from their cache directories once those builds are no longer in use.
 
 ### Static data
 
 Vanilla block, item and registry ids are unchanged. The build script resolves merged tags for networked registries into the usual static tables. Recipes, their displays and unlocks, supported loot and worldgen data go into the same content images as vanilla's. Bakers read the embedded mod ZIP above the verified jar or `GLOWBERRY_DATA_DIR`. Paths are keyed by full namespace and id, and display ids follow the sorted recipe list.
 
-A mod puts its resources under `data/<namespace>/` in its crate. Recipes, recipe advancements, chest loot tables and predicates belong in the mod's namespace. Tags may extend vanilla's or define new names in that namespace. Block loot overrides use the vanilla namespace. The worldgen bakers accept carvers, features, placed features, noise settings, noises, density functions and material rules and conditions. Existing vanilla definitions can reference mod resources. Custom blocks, items, biomes and structures require further registry or client work.
+A mod puts its resources under `data/<namespace>/` in its crate. Recipes, recipe advancements, chest loot tables and predicates belong in the mod's namespace. Tags may use the mod's own namespace or `minecraft`. Block loot overrides use the vanilla namespace. The worldgen bakers accept carvers, features, placed features, noise settings, noises, density functions and material rules and conditions. Existing vanilla definitions can reference mod resources. Custom blocks, items, biomes and structures require further registry or client work.
 
 The merged source id covers both layers. The mod set has its own image directory under `cache/<version>/mods-<key>/`, so switching between mod sets and stock keeps each one's images available. Pack reporting recognises overrides of baked mod resources.
 
@@ -292,19 +291,13 @@ glowberry-mod-api = { git = "<repo>", rev = "<the same>" }
 
 The patch makes the mods and server share one `Mod` type. Cargo fetches and caches the pinned checkout. A release build embeds its repository URL and commit, so the build host needs access to that revision.
 
-`GLOWBERRY_SOURCE=<directory>` switches to path dependencies, for local checkouts, forks and air-gapped hosts. A release build never falls back to its own `CARGO_MANIFEST_DIR`, which would put a home path into the binary.
+`GLOWBERRY_SOURCE=<directory>` switches to path dependencies for local checkouts, forks and air-gapped hosts. Point it at the checkout used to build the stock launcher so the linked server uses the same mod API and selection logic. A release build never falls back to its own `CARGO_MANIFEST_DIR`, which would put a home path into the binary.
 
 ### Trust
 
 A compiled mod is native code in the server process. It can read and write anything the server's user can, and there is no sandbox, memory cap or permission system that could honestly be claimed for it. Its build script and proc macros also run during the build, so building a mod already means running its author's code. Installing a mod is trusting its author and every crate it depends on, exactly as with a Java mod.
 
-What Glowberry does:
-
-- Checksums and recorded sources for every mod and dependency, as above, so what was reviewed is what gets built and a swapped archive is caught.
-- No automatic updates and no fetching of mods at startup. New code arrives only when an admin adds or updates it.
-- The startup log lists every mod compiled in, with version and source.
-- `mods/.build/bin` holds executables the server will run, so like the plugin cache it must be writable only by the server's user.
-- A prebuilt bundle is a binary from whoever built it. Its checksums prove it matches its lockfile only to someone who rebuilds it.
+Glowberry builds the installed directories and prints each mod's id, version and path when building. Cargo may fetch dependencies during that build. Keep `mods/.build/bin` writable only by the server's user, since Glowberry runs the executables stored there.
 
 Anything that should run untrusted belongs in a plugin.
 
@@ -432,7 +425,7 @@ Different:
 | --- | --- | --- |
 | Trust | Sandboxed, capped | Full, like a Java mod |
 | Lifetime | Loaded and reloaded while running | Fixed at build; changing the set means a build and a restart |
-| Installing | Drop a `.wasm` in `plugins/` | Drop a `.pmod` in `mods/`; needs a toolchain or a bundle |
+| Installing | Drop a `.wasm` in `plugins/` | Put a mod crate directory in `mods/` and build it with Cargo |
 | Adds registry entries | Never | Yes |
 | Behaviour hooks | Events at the edges of actions | `Behaviour` tables inside them |
 | API | Narrow, versioned ABI | Wide, typed `glowberry-mod-api` with its own semver |

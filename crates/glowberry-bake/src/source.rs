@@ -576,6 +576,37 @@ mod tests {
         fs::remove_dir_all(overlay).unwrap();
     }
 
+    #[test]
+    fn layered_tags_keep_replacements_and_append_values_in_order() {
+        let path = "data/minecraft/tags/item/maps.json";
+        let base = tree("tags-base", &[path]);
+        let overlay = tree("tags-overlay", &[path]);
+        fs::write(base.join(path), r#"{"values":["minecraft:map"]}"#).unwrap();
+        let source = LayeredSource {
+            base: DirSource::new(&base).unwrap(),
+            overlay: DirSource::new(&overlay).unwrap(),
+        };
+        let lower = serde_json::json!({"values": ["timber:a"]});
+        let replace = serde_json::json!({"replace": true, "values": ["timber:b"]});
+        let append = serde_json::json!({"values": ["timber:c"]});
+        for (tag, expected) in [
+            (
+                lower.clone(),
+                serde_json::json!({"values": ["minecraft:map", "timber:a"]}),
+            ),
+            (merge_tags(lower, replace.clone()).unwrap(), replace.clone()),
+            (
+                merge_tags(replace, append).unwrap(),
+                serde_json::json!({"replace": true, "values": ["timber:b", "timber:c"]}),
+            ),
+        ] {
+            fs::write(overlay.join(path), tag.to_string()).unwrap();
+            assert_eq!(source.json(path).unwrap(), expected);
+        }
+        fs::remove_dir_all(base).unwrap();
+        fs::remove_dir_all(overlay).unwrap();
+    }
+
     /// A partial tree fails when a baker lists it, not later as an entry
     /// that isn't there, even if another namespace has the kind.
     #[test]
