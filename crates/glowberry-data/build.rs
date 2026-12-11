@@ -137,6 +137,10 @@ fn main() {
     glowberry_bake::build::Fingerprint::new()
         .watch("src/bake.rs")
         .watch("src/bake")
+        .watch("src/lib.rs")
+        .watch("src/block_data.rs")
+        .watch("src/enchantments.rs")
+        .watch("src/spawns.rs")
         .generated(&out_dir.join("generated.rs"))
         .generated(&out_dir.join("cooking_components.rs"))
         .emit();

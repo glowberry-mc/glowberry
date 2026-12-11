@@ -6,6 +6,7 @@
 //! together.
 
 mod book;
+pub(crate) mod gameplay;
 pub(crate) mod loot;
 mod nbt;
 pub(crate) mod recipe_book;
@@ -30,6 +31,10 @@ pub struct DataRoot {
     pub(crate) crafting: Section<recipes::CraftingRoot>,
     pub(crate) cooking: Section<recipes::CookingRoot>,
     pub(crate) loot: Section<loot::LootRoot>,
+    enchantments: Section<gameplay::enchantments::Root>,
+    trades: Section<gameplay::villagers::TradeRoot>,
+    villager_schedule: Section<gameplay::villagers::ScheduleRoot>,
+    spawning: gameplay::spawning::Sections,
 }
 
 /// The data image, for the server to open at startup.
@@ -56,6 +61,10 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let crafting = out.try_section(|out| recipes::crafting(&files, out))?;
     let cooking = out.try_section(|out| recipes::cooking(source, &files, out))?;
     let book = out.try_section(|out| recipe_book::bake(source, &files, out))?;
+    let enchantments = out.try_section(|out| gameplay::enchantments::bake(source, out))?;
+    let trades = out.try_section(|out| gameplay::villagers::bake_trades(source, out))?;
+    let villager_schedule = out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
+    let spawning = gameplay::spawning::Sections::bake(source, out)?;
     out.begin_index();
     let registry_nbt = registry_nbt(source, out)?;
     out.root(&DataRoot {
@@ -64,6 +73,10 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         crafting,
         cooking,
         book,
+        enchantments,
+        trades,
+        villager_schedule,
+        spawning,
     });
     Ok(())
 }

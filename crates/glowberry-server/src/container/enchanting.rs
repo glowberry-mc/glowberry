@@ -2,7 +2,7 @@
 
 use glowberry_data::{
     BlockState, ItemId, TagKey,
-    enchantments::{Enchantment as Definition, TABLE_ORDER, compatible, definition},
+    enchantments::{Enchantment as Definition, compatible, definition, table_order},
     tags,
 };
 use glowberry_protocol::{
@@ -154,7 +154,7 @@ fn table_selection(
     stack: &ItemStack,
     cost: i32,
 ) -> SmallVec<[Enchantment; 4]> {
-    let mut chosen = selection(rng, stack, cost, TABLE_ORDER);
+    let mut chosen = selection(rng, stack, cost, table_order());
     if stack.item().name() == "minecraft:book" && chosen.len() > 1 {
         let index = rng.below(chosen.len() as u32) as usize;
         chosen.remove(index);

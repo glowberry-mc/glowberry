@@ -132,7 +132,10 @@ pub struct BiomeClimate {
 
 impl BiomeClimate {
     pub fn get(biome: u16) -> Option<Self> {
-        BIOME_CLIMATES.get(usize::from(biome)).copied()
+        bake::gameplay::spawning::biome_data()
+            .climates
+            .get(usize::from(biome))
+            .copied()
     }
 }
 

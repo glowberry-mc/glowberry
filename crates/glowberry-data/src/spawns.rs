@@ -1,23 +1,37 @@
 //! Biome spawn lists, mob categories and spawn settings baked from vanilla data.
 
-use crate::EntityTypeId;
+use crate::{
+    EntityTypeId,
+    bake::gameplay::spawning::{
+        biome_data, light_data, spawn_targets, structure_data, variant_data,
+    },
+};
 
 pub struct BiomeSpawns {
     pub probability: f32,
     pub entries: &'static [SpawnEntry],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, glowberry_bake::Pod, glowberry_bake::Zeroable)]
 pub struct SpawnEntry {
     pub entity: EntityTypeId,
     pub weight: u8,
     pub min: u8,
     pub max: u8,
+    pub(crate) padding: u8,
 }
 
-pub const MAX_CREATURE_PROBABILITY: f32 = crate::MAX_CREATURE_PROBABILITY;
+pub fn max_creature_probability() -> f32 {
+    biome_data().max_probability
+}
 
-pub fn creatures(biome: u16) -> &'static BiomeSpawns {
-    &crate::CREATURE_SPAWNS[usize::from(biome)]
+pub fn creatures(biome: u16) -> BiomeSpawns {
+    let (probability, lists) = &biome_data().natural[usize::from(biome)];
+    BiomeSpawns {
+        probability: *probability,
+        entries: lists[Category::Creature as usize].entries,
+    }
 }
 
 /// Spawn order and limits observed by the vanilla mob probe. Miscellaneous
@@ -58,6 +72,7 @@ pub fn category(entity: EntityTypeId) -> Option<Category> {
         .flatten()
 }
 
+#[derive(Debug)]
 pub struct SpawnList {
     pub weight: u32,
     pub entries: &'static [SpawnEntry],
@@ -78,14 +93,16 @@ impl SpawnList {
 }
 
 pub fn natural(biome: u16, category: Category) -> &'static SpawnList {
-    &crate::NATURAL_SPAWNS[usize::from(biome)][category as usize]
+    &biome_data().natural[usize::from(biome)].1[category as usize]
 }
 
+#[derive(Debug)]
 pub enum SpawnBounds {
     Piece,
     Full { padding: i32 },
 }
 
+#[derive(Debug)]
 pub struct StructureSpawns {
     pub id: &'static str,
     pub bounds: SpawnBounds,
@@ -93,16 +110,24 @@ pub struct StructureSpawns {
 }
 
 pub fn structure_overrides(category: Category) -> &'static [StructureSpawns] {
-    crate::STRUCTURE_SPAWNS[category as usize]
+    structure_data()[category as usize]
 }
 
 /// The block light limit, then the range the light level a monster needs is
 /// drawn from, of a dimension.
-pub const OVERWORLD_MONSTER_LIGHT: (u8, u8, u8) = crate::OVERWORLD_MONSTER_LIGHT;
-pub const NETHER_MONSTER_LIGHT: (u8, u8, u8) = crate::NETHER_MONSTER_LIGHT;
-pub const END_MONSTER_LIGHT: (u8, u8, u8) = crate::END_MONSTER_LIGHT;
-pub const OVERWORLD_SKY_LIGHT: &[(i64, f32)] = crate::OVERWORLD_SKY_LIGHT;
+pub fn monster_light() -> [[u8; 3]; 3] {
+    light_data().monster
+}
 
+pub fn overworld_sky_light() -> &'static [(i64, f32)] {
+    light_data().sky
+}
+
+pub fn overworld_spawn_targets() -> &'static [[Option<[f32; 2]>; 6]] {
+    spawn_targets()
+}
+
+#[derive(Debug)]
 pub struct VariantRule {
     pub id: u8,
     pub priority: i32,
@@ -110,6 +135,7 @@ pub struct VariantRule {
 }
 
 /// Where a variant's rule applies.
+#[derive(Debug)]
 pub enum VariantBiome {
     Any,
     Tag(crate::TagKey),
@@ -118,7 +144,7 @@ pub enum VariantBiome {
 }
 
 pub fn variants(registry: &str) -> &'static [VariantRule] {
-    crate::SPAWN_VARIANTS
+    variant_data()
         .iter()
         .find(|&&(name, _)| name == registry)
         .map_or(&[], |&(_, rules)| rules)
@@ -206,4 +232,55 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn baked_spawning_matches_compiled() {
+    use crate::{
+        BIOME_CLIMATES, CREATURE_SPAWNS, END_MONSTER_LIGHT, MAX_CREATURE_PROBABILITY,
+        NATURAL_SPAWNS, NETHER_MONSTER_LIGHT, OVERWORLD_MONSTER_LIGHT, OVERWORLD_SKY_LIGHT,
+        OVERWORLD_SPAWN_TARGETS, SPAWN_VARIANTS, STRUCTURE_SPAWNS,
+    };
+
+    assert_eq!(max_creature_probability(), MAX_CREATURE_PROBABILITY);
+    let data = biome_data();
+    assert_eq!(data.climates.len(), BIOME_CLIMATES.len());
+    assert_eq!(data.natural.len(), NATURAL_SPAWNS.len());
+    for (i, old) in BIOME_CLIMATES.iter().enumerate() {
+        let climate = crate::BiomeClimate::get(i as u16).unwrap();
+        assert_eq!(format!("{climate:?}"), format!("{old:?}"), "climate {i}");
+        let creature = creatures(i as u16);
+        assert_eq!(creature.probability, CREATURE_SPAWNS[i].probability);
+        assert_eq!(
+            format!("{:?}", creature.entries),
+            format!("{:?}", CREATURE_SPAWNS[i].entries)
+        );
+        assert_eq!(
+            format!("{:?}", data.natural[i].1),
+            format!("{:?}", NATURAL_SPAWNS[i])
+        );
+    }
+
+    for category in Category::ALL {
+        assert_eq!(
+            format!("{:?}", structure_overrides(category)),
+            format!("{:?}", STRUCTURE_SPAWNS[category as usize])
+        );
+    }
+    assert_eq!(
+        format!("{:?}", variant_data()),
+        format!("{SPAWN_VARIANTS:?}")
+    );
+    assert_eq!(
+        monster_light(),
+        [
+            OVERWORLD_MONSTER_LIGHT,
+            NETHER_MONSTER_LIGHT,
+            END_MONSTER_LIGHT,
+        ]
+        .map(|(limit, min, max)| [limit, min, max])
+    );
+    assert_eq!(overworld_sky_light(), OVERWORLD_SKY_LIGHT);
+    assert_eq!(overworld_spawn_targets(), OVERWORLD_SPAWN_TARGETS);
 }

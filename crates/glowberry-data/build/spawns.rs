@@ -135,7 +135,7 @@ fn spawn_list(out: &mut String, list: &[Value], entities: &HashMap<String, u32>)
                 count["max_inclusive"].as_u64().unwrap(),
             )
         };
-        writeln!(out, "crate::spawns::SpawnEntry {{ entity: crate::EntityTypeId({entity}), weight: {weight}, min: {min}, max: {max} }},").unwrap();
+        writeln!(out, "crate::spawns::SpawnEntry {{ entity: crate::EntityTypeId({entity}), weight: {weight}, min: {min}, max: {max}, padding: 0 }},").unwrap();
     }
     out.push_str("] }");
 }

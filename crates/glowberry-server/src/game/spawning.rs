@@ -529,11 +529,13 @@ impl LightDraws for crate::rng::Rng {
 /// The dimension's block light limit and range of light levels a monster
 /// can spawn in.
 pub(super) fn monster_light_rule(dimension: crate::world::Dimension) -> (u8, u8, u8) {
-    match dimension {
-        crate::world::Dimension::Overworld => spawns::OVERWORLD_MONSTER_LIGHT,
-        crate::world::Dimension::Nether => spawns::NETHER_MONSTER_LIGHT,
-        crate::world::Dimension::End => spawns::END_MONSTER_LIGHT,
-    }
+    let [overworld, nether, end] = spawns::monster_light();
+    let [limit, min, max] = match dimension {
+        crate::world::Dimension::Overworld => overworld,
+        crate::world::Dimension::Nether => nether,
+        crate::world::Dimension::End => end,
+    };
+    (limit, min, max)
 }
 
 pub(super) fn monster_light(
@@ -570,7 +572,7 @@ pub(super) fn current_shade(world: &crate::world::World) -> u8 {
 pub(super) fn sky_darken(time: i64, rain: f32, thunder: f32) -> u8 {
     const DAY: i64 = 24_000;
     let time = time.rem_euclid(DAY);
-    let frames = spawns::OVERWORLD_SKY_LIGHT;
+    let frames = spawns::overworld_sky_light();
     let (first_tick, dawn) = frames[0];
     let (last_tick, night) = frames[frames.len() - 1];
     let time = if time < first_tick { time + DAY } else { time };

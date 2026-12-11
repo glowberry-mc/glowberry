@@ -1,6 +1,6 @@
 //! The vanilla enchantment definitions and the effect components used by gameplay.
 
-use crate::{ItemId, TagKey};
+use crate::{ItemId, TagKey, bake::gameplay::enchantments::definitions};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Set {
@@ -134,7 +134,11 @@ impl Enchantment {
 }
 
 pub fn definition(id: i32) -> Option<&'static Enchantment> {
-    DEFINITIONS.get(id as usize)
+    definitions().entries.get(id as usize)
+}
+
+pub fn table_order() -> &'static [u32] {
+    definitions().table_order
 }
 
 pub fn compatible(a: i32, b: i32) -> bool {
@@ -162,3 +166,18 @@ pub fn repair_materials(item: ItemId) -> Set {
 }
 
 include!(concat!(env!("OUT_DIR"), "/enchantments.rs"));
+
+#[cfg(test)]
+#[test]
+fn baked_enchantments_match_compiled() {
+    assert_eq!(table_order(), TABLE_ORDER);
+    assert_eq!(definitions().entries.len(), DEFINITIONS.len());
+    for (i, old) in DEFINITIONS.iter().enumerate() {
+        assert_eq!(
+            format!("{:?}", definition(i as i32).unwrap()),
+            format!("{old:?}"),
+            "{}",
+            old.name
+        );
+    }
+}

@@ -2,7 +2,7 @@ use glowberry_anvil::gamerules::{RuleValue, find_rule};
 
 use super::*;
 use crate::game::entity_chunks::tests::{TestWorld, join_probe, load, open_game};
-use glowberry_data::{BlockState, spawns::OVERWORLD_MONSTER_LIGHT as OVERWORLD_RULE};
+use glowberry_data::BlockState;
 
 fn flat_game() -> (Game, TestWorld) {
     let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-spawn-{}", Uuid::new_v4())));
@@ -93,22 +93,23 @@ fn overworld_monster_light_matches_vanilla_outdoors() {
     ] {
         assert_eq!(sky_darken(time, rain, thunder), expected, "at clock {time}");
     }
+    let rule = monster_light_rule(crate::world::Dimension::Overworld);
     let mut thunder_rng = CarverRandom::new(1);
     assert_eq!(
         (0..1000)
-            .filter(|_| monster_light(15, || 0, 10, &mut thunder_rng, OVERWORLD_RULE))
+            .filter(|_| monster_light(15, || 0, 10, &mut thunder_rng, rule))
             .count(),
         207,
     );
     assert_eq!(
         (0..1000)
-            .filter(|_| monster_light(15, || 0, midnight, &mut rng, OVERWORLD_RULE))
+            .filter(|_| monster_light(15, || 0, midnight, &mut rng, rule))
             .count(),
         268
     );
-    assert!((0..1000).all(|_| !monster_light(15, || 0, noon, &mut rng, OVERWORLD_RULE)));
-    assert!((0..1000).all(|_| !monster_light(0, || 1, midnight, &mut rng, OVERWORLD_RULE)));
-    assert!((0..1000).all(|_| monster_light(0, || 0, noon, &mut rng, OVERWORLD_RULE)));
+    assert!((0..1000).all(|_| !monster_light(15, || 0, noon, &mut rng, rule)));
+    assert!((0..1000).all(|_| !monster_light(0, || 1, midnight, &mut rng, rule)));
+    assert!((0..1000).all(|_| monster_light(0, || 0, noon, &mut rng, rule)));
 }
 
 #[test]

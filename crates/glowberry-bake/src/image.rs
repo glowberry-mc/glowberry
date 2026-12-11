@@ -102,7 +102,7 @@ pub(crate) fn checksum(file: &[u8]) -> u64 {
 /// Where a run of records sits: an offset from the start of the image and a
 /// count of elements.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Pod, Zeroable)]
 pub struct RawSpan {
     pub offset: u32,
     pub len: u32,

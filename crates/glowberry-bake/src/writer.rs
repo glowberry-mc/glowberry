@@ -84,6 +84,10 @@ impl Writer {
         Str(self.slice(text.as_bytes()))
     }
 
+    pub fn str_shared(&mut self, text: &str) -> Str {
+        Str(self.slice_shared(text.as_bytes()))
+    }
+
     /// Appends an independent section before the image's resident records.
     /// Its spans start at zero within the section.
     pub fn section<T: Pod>(&mut self, write: impl FnOnce(&mut Self) -> T) -> Section<T> {

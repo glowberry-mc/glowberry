@@ -1,12 +1,16 @@
 //! Vanilla's villager trades and daily schedule, baked from the data
 //! generator's `trade_set`, `villager_trade` and `timeline` folders.
 
-use crate::ItemId;
+use crate::{
+    ItemId,
+    bake::gameplay::villagers::{schedule_data, trade_data},
+};
 
 include!(concat!(env!("OUT_DIR"), "/villagers.rs"));
 
 /// The offers a profession adds at one level: `amount` of `trades`, each
 /// picked at most once.
+#[derive(Debug)]
 pub struct TradeSet {
     pub amount: u8,
     pub trades: &'static [&'static Trade],
@@ -76,7 +80,7 @@ pub enum Activity {
 
 /// The trade sets for levels 1 to 5 of a profession.
 pub fn trade_sets(profession: &str) -> Option<&'static [TradeSet; 5]> {
-    TRADE_SETS
+    trade_data()
         .iter()
         .find(|(name, _)| *name == profession)
         .map(|(_, sets)| sets)
@@ -84,8 +88,9 @@ pub fn trade_sets(profession: &str) -> Option<&'static [TradeSet; 5]> {
 
 /// What a villager does at this time of day, from vanilla's timeline.
 pub fn activity(day_time: i64, baby: bool) -> Activity {
-    let schedule = if baby { BABY_SCHEDULE } else { SCHEDULE };
-    let time = day_time.rem_euclid(i64::from(SCHEDULE_PERIOD)) as u32;
+    let data = schedule_data();
+    let schedule = if baby { data.baby } else { data.adult };
+    let time = day_time.rem_euclid(i64::from(data.period)) as u32;
     // Before the first keyframe the day's last one still holds.
     schedule
         .iter()
@@ -159,4 +164,19 @@ mod tests {
         assert_eq!(activity(24_000 + 12_000, false), Activity::Rest);
         assert_eq!(activity(4000, true), Activity::Play);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn baked_villagers_match_compiled() {
+    let baked = trade_data();
+    assert_eq!(baked.len(), TRADE_SETS.len());
+    for ((name, baked), (old_name, old)) in baked.iter().zip(TRADE_SETS) {
+        assert_eq!(name, old_name);
+        assert_eq!(format!("{baked:?}"), format!("{old:?}"), "{name}");
+    }
+    let schedule = schedule_data();
+    assert_eq!(schedule.adult, SCHEDULE);
+    assert_eq!(schedule.baby, BABY_SCHEDULE);
+    assert_eq!(schedule.period, SCHEDULE_PERIOD);
 }

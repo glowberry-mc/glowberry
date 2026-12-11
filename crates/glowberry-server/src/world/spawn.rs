@@ -15,7 +15,7 @@
 //! decoration, so where vanilla stands on a tree Glowberry stands on the
 //! ground below, and water that vanilla covers in ice or lily pads stays open.
 
-use glowberry_data::OVERWORLD_SPAWN_TARGETS;
+use glowberry_data::spawns::overworld_spawn_targets;
 use glowberry_terrain::{Generator, Scratch};
 
 use super::{
@@ -41,7 +41,7 @@ fn quantise(value: f32) -> i64 {
 }
 
 /// The squared distance of a climate sample from the nearest target.
-fn miss(climate: [i64; 6]) -> i64 {
+fn miss(targets: &[[Interval; 6]], climate: [i64; 6]) -> i64 {
     let miss_one = |target: &[Interval; 6]| -> i64 {
         target
             .iter()
@@ -53,23 +53,24 @@ fn miss(climate: [i64; 6]) -> i64 {
             })
             .sum()
     };
-    OVERWORLD_SPAWN_TARGETS
+    targets
         .iter()
         .map(miss_one)
         .min()
         .expect("there are targets")
 }
 
-fn score(generator: &Generator, x: i32, z: i32) -> i64 {
+fn score(generator: &Generator, targets: &[[Interval; 6]], x: i32, z: i32) -> i64 {
     // The climate is sampled at the corner of the 4 by 4 cell, as biomes are.
     let climate = generator.climate(x & !3, 0, z & !3);
     let (x, z) = (i64::from(x), i64::from(z));
-    MISS_WEIGHT * miss(climate) + x * x + z * z
+    MISS_WEIGHT * miss(targets, climate) + x * x + z * z
 }
 
 /// The position the climate search settles on, in blocks.
 pub fn search(generator: &Generator) -> [i32; 2] {
-    let mut best = ([0, 0], score(generator, 0, 0));
+    let targets = overworld_spawn_targets();
+    let mut best = ([0, 0], score(generator, targets, 0, 0));
     for (step, radius) in [COARSE, FINE] {
         let centre = best.0;
         let mut ring = step;
@@ -79,7 +80,7 @@ pub fn search(generator: &Generator) -> [i32; 2] {
             while angle < std::f64::consts::TAU {
                 let x = centre[0] + (ring * angle.sin()) as i32;
                 let z = centre[1] + (ring * angle.cos()) as i32;
-                let score = score(generator, x, z);
+                let score = score(generator, targets, x, z);
                 if score < best.1 {
                     best = ([x, z], score);
                 }
@@ -245,6 +246,9 @@ mod tests {
     fn climate_score_matches_vanilla() {
         // tools/spawn-probe/run.sh score 0,0 -0.12 0.5
         let climate = [0, 0, quantise(-0.12), 0, 0, quantise(0.5)];
-        assert_eq!(MISS_WEIGHT * miss(climate), 41_943_040_000);
+        assert_eq!(
+            MISS_WEIGHT * miss(overworld_spawn_targets(), climate),
+            41_943_040_000
+        );
     }
 }

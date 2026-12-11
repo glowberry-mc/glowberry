@@ -57,7 +57,7 @@ fn positions(
     let [min_x, min_z] = [pos.x * 16, pos.z * 16];
     random.decoration_seed(seed, min_x, min_z);
     let mut chance = random.next_f32();
-    if chance >= spawns::MAX_CREATURE_PROBABILITY {
+    if chance >= spawns::max_creature_probability() {
         return;
     }
     let biome = biome();

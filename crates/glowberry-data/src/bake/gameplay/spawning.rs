@@ -1,0 +1,535 @@
+use std::sync::OnceLock;
+
+use glowberry_bake::{Error, Pod, Section, Source, Span, Str, Writer, Zeroable};
+use serde_json::Value;
+
+use super::{File, Tag};
+use crate::{
+    BiomeClimate, EntityTypeId, SyncedRegistry,
+    spawns::{
+        Category, SpawnBounds, SpawnEntry, SpawnList, StructureSpawns, VariantBiome, VariantRule,
+    },
+};
+
+const BIOMES: &str = "minecraft:worldgen/biome";
+const CATEGORIES: [&str; Category::ALL.len()] = [
+    "monster",
+    "creature",
+    "ambient",
+    "axolotls",
+    "underground_water_creature",
+    "water_creature",
+    "water_ambient",
+];
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct Sections {
+    biomes: Section<BiomeRoot>,
+    structures: Section<StructureRoot>,
+    variants: Section<VariantRoot>,
+    light: Section<LightRoot>,
+    targets: Section<TargetRoot>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BiomeRoot {
+    climates: Span<Climate>,
+    spawns: Span<BiomeLists>,
+    max_probability: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Climate {
+    temperature: f32,
+    frozen: u8,
+    precipitation: u8,
+    padding: [u8; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BiomeLists {
+    lists: [List; CATEGORIES.len()],
+    probability: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct List {
+    entries: Span<SpawnEntry>,
+    weight: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct StructureRoot {
+    lists: [Span<Structure>; CATEGORIES.len()],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Structure {
+    id: Str,
+    list: List,
+    // Negative for a piece's bounding box.
+    padding: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct VariantRoot {
+    registries: Span<VariantRegistry>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct VariantRegistry {
+    name: Str,
+    rules: Span<Rule>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Rule {
+    tag: Tag,
+    priority: i32,
+    biome: u16,
+    kind: u8,
+    id: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LightRoot {
+    sky: Span<SkyFrame>,
+    monster: [[u8; 3]; 3],
+    padding: [u8; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SkyFrame {
+    time: i64,
+    level: f32,
+    padding: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct TargetRoot {
+    targets: Span<Target>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Target {
+    ranges: [[f32; 2]; 6],
+    present: u32,
+}
+
+pub(crate) struct Biomes {
+    pub climates: &'static [BiomeClimate],
+    pub natural: &'static [(f32, [SpawnList; CATEGORIES.len()])],
+    pub max_probability: f32,
+}
+
+type Variants = [(&'static str, &'static [VariantRule])];
+
+pub(crate) struct Light {
+    pub sky: &'static [(i64, f32)],
+    pub monster: [[u8; 3]; 3],
+}
+
+pub(crate) type SpawnTarget = [Option<[f32; 2]>; 6];
+
+impl Sections {
+    pub(crate) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Self, Error> {
+        Ok(Self {
+            biomes: out.try_section(|out| biomes(source, out))?,
+            structures: out.try_section(|out| structures(source, out))?,
+            variants: out.try_section(|out| variants(source, out))?,
+            light: out.try_section(|out| light(source, out))?,
+            targets: out.try_section(|out| targets(source, out))?,
+        })
+    }
+}
+
+pub(crate) fn biome_data() -> &'static Biomes {
+    static DATA: OnceLock<Biomes> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = crate::bake::content();
+        let view = root.image().section(root.spawning.biomes);
+        Biomes {
+            climates: view
+                .slice(view.climates)
+                .iter()
+                .map(|r| BiomeClimate {
+                    temperature: r.temperature,
+                    frozen: r.frozen != 0,
+                    precipitation: r.precipitation != 0,
+                })
+                .collect::<Vec<_>>()
+                .leak(),
+            natural: view
+                .slice(view.spawns)
+                .iter()
+                .map(|r| {
+                    (
+                        r.probability,
+                        r.lists.map(|list| SpawnList {
+                            weight: list.weight,
+                            entries: view.slice(list.entries),
+                        }),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .leak(),
+            max_probability: view.max_probability,
+        }
+    })
+}
+
+pub(crate) fn structure_data() -> &'static [&'static [StructureSpawns]; CATEGORIES.len()] {
+    static DATA: OnceLock<[&[StructureSpawns]; CATEGORIES.len()]> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = crate::bake::content();
+        let view = root.image().section(root.spawning.structures);
+        view.lists.map(|list| {
+            let records = view
+                .slice(list)
+                .iter()
+                .map(|r| StructureSpawns {
+                    id: view.str(r.id),
+                    bounds: if r.padding < 0 {
+                        SpawnBounds::Piece
+                    } else {
+                        SpawnBounds::Full { padding: r.padding }
+                    },
+                    list: SpawnList {
+                        weight: r.list.weight,
+                        entries: view.slice(r.list.entries),
+                    },
+                })
+                .collect::<Vec<_>>();
+            &*records.leak()
+        })
+    })
+}
+
+pub(crate) fn variant_data() -> &'static Variants {
+    static DATA: OnceLock<&Variants> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = crate::bake::content();
+        let view = root.image().section(root.spawning.variants);
+        view.slice(view.registries)
+            .iter()
+            .map(|registry| {
+                let rules = view
+                    .slice(registry.rules)
+                    .iter()
+                    .map(|rule| VariantRule {
+                        id: rule.id,
+                        priority: rule.priority,
+                        biome: match rule.kind {
+                            0 => VariantBiome::Any,
+                            1 => VariantBiome::One(rule.biome),
+                            2 => VariantBiome::Tag(rule.tag.key()),
+                            _ => unreachable!("invalid baked variant rule"),
+                        },
+                    })
+                    .collect::<Vec<_>>();
+                (view.str(registry.name), &*rules.leak())
+            })
+            .collect::<Vec<_>>()
+            .leak()
+    })
+}
+
+pub(crate) fn light_data() -> &'static Light {
+    static DATA: OnceLock<Light> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = crate::bake::content();
+        let view = root.image().section(root.spawning.light);
+        Light {
+            sky: view
+                .slice(view.sky)
+                .iter()
+                .map(|r| (r.time, r.level))
+                .collect::<Vec<_>>()
+                .leak(),
+            monster: view.monster,
+        }
+    })
+}
+
+pub(crate) fn spawn_targets() -> &'static [SpawnTarget] {
+    static DATA: OnceLock<&[SpawnTarget]> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = crate::bake::content();
+        let view = root.image().section(root.spawning.targets);
+        view.slice(view.targets)
+            .iter()
+            .map(|r| std::array::from_fn(|i| ((r.present & (1 << i)) != 0).then_some(r.ranges[i])))
+            .collect::<Vec<_>>()
+            .leak()
+    })
+}
+
+fn biomes(source: &dyn Source, out: &mut Writer) -> Result<BiomeRoot, Error> {
+    let registry = SyncedRegistry::get(BIOMES).expect("biome registry");
+    let mut climates = Vec::with_capacity(registry.entries.len());
+    let mut spawns = Vec::with_capacity(registry.entries.len());
+    let mut max_probability = 0.0_f32;
+    for name in registry.entries {
+        let file = File::resource("worldgen/biome", name);
+        let doc = file.read(source)?;
+        climates.push(Climate {
+            temperature: file.float(&doc["temperature"], "temperature")?,
+            frozen: u8::from(doc["temperature_modifier"] == "frozen"),
+            precipitation: u8::from(
+                doc["has_precipitation"]
+                    .as_bool()
+                    .ok_or_else(|| file.invalid("expected has_precipitation"))?,
+            ),
+            padding: [0; 2],
+        });
+        let attrs = &doc["attributes"];
+        let probability = attrs
+            .get("minecraft:gameplay/creature_world_gen_spawn_probability")
+            .map_or(Ok(0.1), |p| {
+                file.float(p, "creature_world_gen_spawn_probability")
+            })?;
+        if !(0.0..1.0).contains(&probability) {
+            return Err(file.invalid("expected creature spawn probability in [0, 1)"));
+        }
+        max_probability = max_probability.max(probability);
+        let natural = &attrs["minecraft:gameplay/natural_mob_spawns"];
+        if !natural.is_null() && natural["modifier"] != "overlay" {
+            return Err(file.invalid("expected overlay for natural_mob_spawns"));
+        }
+        let lists = &natural["argument"]["spawns_by_category"];
+        let mut records = [List::zeroed(); CATEGORIES.len()];
+        for (index, category) in CATEGORIES.into_iter().enumerate() {
+            records[index] = spawn_list(out, &file, &lists[category])?;
+        }
+        spawns.push(BiomeLists {
+            lists: records,
+            probability,
+        });
+    }
+    Ok(BiomeRoot {
+        climates: out.slice(&climates),
+        spawns: out.slice(&spawns),
+        max_probability,
+    })
+}
+
+fn spawn_list(out: &mut Writer, file: &File, list: &Value) -> Result<List, Error> {
+    let mut entries = Vec::new();
+    let mut weight = 0;
+    if !list.is_null() {
+        for entry in file.array(list, "spawns")? {
+            let name = file.text(&entry["type"], "entity type")?;
+            let entity = EntityTypeId::from_name(name)
+                .ok_or_else(|| file.invalid(format!("unknown entity {name}")))?;
+            let (min, max) = count_range(file, &entry["count"])?;
+            let points = entry
+                .get("weight")
+                .map_or(Ok(1_u8), |value| file.integer(value, "weight"))?;
+            weight += u32::from(points);
+            entries.push(SpawnEntry {
+                entity,
+                weight: points,
+                min,
+                max,
+                padding: 0,
+            });
+        }
+    }
+    Ok(List {
+        weight,
+        entries: out.slice_shared(&entries),
+    })
+}
+
+fn count_range(file: &File, value: &Value) -> Result<(u8, u8), Error> {
+    if value.is_number() {
+        let count = file.integer(value, "count")?;
+        return Ok((count, count));
+    }
+    if value["type"] != "minecraft:uniform" {
+        return Err(file.invalid("expected a constant or uniform range"));
+    }
+    let min = file.integer(&value["min_inclusive"], "min_inclusive")?;
+    let max = file.integer(&value["max_inclusive"], "max_inclusive")?;
+    if min > max {
+        return Err(file.invalid("inverted range"));
+    }
+    Ok((min, max))
+}
+
+fn structures(source: &dyn Source, out: &mut Writer) -> Result<StructureRoot, Error> {
+    let mut lists: [Vec<Structure>; CATEGORIES.len()] = std::array::from_fn(|_| Vec::new());
+    for resource in source.resources("worldgen/structure")? {
+        let file = File(resource.path);
+        let doc = file.read(source)?;
+        for (index, category) in CATEGORIES.into_iter().enumerate() {
+            let entry = &doc["spawn_overrides"][category];
+            if entry.is_null() {
+                continue;
+            }
+            let padding = match file.text(&entry["bounding_box"], "bounding_box")? {
+                "piece" => -1,
+                "full" if doc["terrain_adaptation"].as_str().unwrap_or("none") == "none" => 0,
+                "full" => 12,
+                other => return Err(file.invalid(format!("unknown spawn bounds {other}"))),
+            };
+            let list = spawn_list(out, &file, &entry["spawns"])?;
+            lists[index].push(Structure {
+                id: out.str_shared(&resource.id),
+                list,
+                padding,
+            });
+        }
+    }
+    Ok(StructureRoot {
+        lists: lists.map(|list| out.slice_shared(&list)),
+    })
+}
+
+fn variants(source: &dyn Source, out: &mut Writer) -> Result<VariantRoot, Error> {
+    let biomes = SyncedRegistry::get(BIOMES).expect("biome registry");
+    let mut registries = Vec::new();
+    for registry in crate::SYNCED_REGISTRIES
+        .iter()
+        .filter(|r| r.name.ends_with("_variant"))
+    {
+        let mut rules = Vec::new();
+        let kind = crate::bake::registry_dir(registry.name);
+        for (id, name) in registry.entries.iter().enumerate() {
+            let file = File::resource(&kind, name);
+            let doc = file.read(source)?;
+            for entry in doc["spawn_conditions"].as_array().into_iter().flatten() {
+                let condition = &entry["condition"];
+                let mut rule = Rule::zeroed();
+                match condition["type"].as_str() {
+                    None => {}
+                    Some("minecraft:biome") => {
+                        let Some(name) = condition["biomes"].as_str() else {
+                            continue;
+                        };
+                        if let Some(tag) = name.strip_prefix('#') {
+                            rule.kind = 2;
+                            rule.tag = Tag::resolve(&file, BIOMES, tag)?;
+                        } else {
+                            rule.kind = 1;
+                            rule.biome =
+                                biomes
+                                    .id_of(name)
+                                    .and_then(|id| u16::try_from(id).ok())
+                                    .ok_or_else(|| file.invalid(format!("unknown biome {name}")))?;
+                        }
+                    }
+                    Some(_) => continue,
+                }
+                rule.id = u8::try_from(id).map_err(|e| file.invalid(e))?;
+                rule.priority = file.integer(&entry["priority"], "priority")?;
+                rules.push(rule);
+            }
+        }
+        if !rules.is_empty() {
+            registries.push(VariantRegistry {
+                name: out.str_shared(registry.name),
+                rules: out.slice_shared(&rules),
+            });
+        }
+    }
+    Ok(VariantRoot {
+        registries: out.slice(&registries),
+    })
+}
+
+fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {
+    let mut monster = [[0; 3]; 3];
+    for (index, name) in ["overworld", "the_nether", "the_end"]
+        .into_iter()
+        .enumerate()
+    {
+        let file = File::resource("dimension_type", name);
+        let doc = file.read(source)?;
+        let block = file.integer(
+            &doc["monster_spawn_block_light_limit"],
+            "monster_spawn_block_light_limit",
+        )?;
+        let (min, max) = count_range(&file, &doc["monster_spawn_light_level"])?;
+        monster[index] = [block, min, max];
+    }
+    let file = File::resource("timeline", "day");
+    let doc = file.read(source)?;
+    let mut sky = Vec::new();
+    for frame in file.array(
+        &doc["tracks"]["minecraft:gameplay/sky_light_level"]["keyframes"],
+        "sky light keyframes",
+    )? {
+        sky.push(SkyFrame {
+            time: file.integer(&frame["ticks"], "ticks")?,
+            level: file.float(&frame["value"], "sky light level")?,
+            padding: 0,
+        });
+    }
+    if sky.is_empty() {
+        return Err(file.invalid("expected at least one sky light keyframe"));
+    }
+    Ok(LightRoot {
+        sky: out.slice(&sky),
+        monster,
+        padding: [0; 3],
+    })
+}
+
+fn targets(source: &dyn Source, out: &mut Writer) -> Result<TargetRoot, Error> {
+    // Keep this order in step with the terrain generator's climate samples.
+    let parameters = [
+        "temperature",
+        "vegetation",
+        "continents",
+        "erosion",
+        "depth",
+        "ridges",
+    ];
+    let file = File::resource("worldgen/noise_settings", "overworld");
+    let doc = file.read(source)?;
+    let mut targets = Vec::new();
+    for target in file.array(&doc["spawn_target"], "spawn_target")? {
+        let fields = target
+            .as_object()
+            .ok_or_else(|| file.invalid("expected a spawn target object"))?;
+        let mut record = Target::zeroed();
+        for (name, range) in fields {
+            let index = name
+                .strip_prefix("minecraft:overworld/")
+                .and_then(|name| parameters.iter().position(|parameter| *parameter == name))
+                .ok_or_else(|| file.invalid(format!("unknown spawn target parameter {name}")))?;
+            let [min, max] = file.array(range, name)? else {
+                return Err(file.invalid(format!("expected two bounds for {name}")));
+            };
+            let min = file.float(min, name)?;
+            let max = file.float(max, name)?;
+            if min > max {
+                return Err(file.invalid(format!("inverted spawn target bounds for {name}")));
+            }
+            record.present |= 1 << index;
+            record.ranges[index] = [min, max];
+        }
+        targets.push(record);
+    }
+    if targets.is_empty() {
+        return Err(file.invalid("expected at least one spawn target"));
+    }
+    Ok(TargetRoot {
+        targets: out.slice(&targets),
+    })
+}
