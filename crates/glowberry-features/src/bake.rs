@@ -11,14 +11,81 @@
 
 use std::collections::HashSet;
 
-use glowberry_bake::{Content, Error, Pod, Source, Spec, Str, Writer, Zeroable};
+use glowberry_bake::{Content, Error, Pod, Source, Span, Spec, Str, View, Writer, Zeroable};
+use glowberry_data::BlockState;
 use glowberry_terrain::climate;
 use serde_json::{Map, Value};
+
+pub mod templates;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct FeaturesRoot {
     pub worldgen: Str,
+    templates: Span<TemplateRecord>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct TemplateRecord {
+    name: Str,
+    blocks: Span<TemplateBlock>,
+    pub size: [u8; 3],
+    padding: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub(crate) struct TemplateBlock {
+    pub position: [u8; 3],
+    padding: u8,
+    pub state: BlockState,
+}
+
+pub(crate) fn template(id: &str) -> Option<View<TemplateRecord>> {
+    let content = CONTENT.get();
+    let records = content.slice(content.templates);
+    let index = records
+        .binary_search_by(|entry| content.str(entry.name).cmp(id))
+        .ok()?;
+    Some(content.image().view(&records[index]))
+}
+
+impl TemplateRecord {
+    pub(crate) fn blocks(image: View<Self>) -> &'static [TemplateBlock] {
+        image.slice(image.blocks)
+    }
+}
+
+fn bake_templates(source: &dyn Source, out: &mut Writer) -> Result<Span<TemplateRecord>, Error> {
+    let mut records = Vec::new();
+    for (resource, ()) in templates::resources(source, [("fossil", ()), ("spring", ())])? {
+        let root = templates::read(source, &resource)?;
+        let palette: Vec<_> = root
+            .compound_list("palette")
+            .expect("a template palette")
+            .map(templates::state)
+            .collect();
+        let blocks: Vec<_> = root
+            .compound_list("blocks")
+            .expect("a block list")
+            .map(|block| {
+                assert!(!block.contains("nbt"), "{} has block entities", resource.id);
+                TemplateBlock {
+                    position: templates::position(block, "pos"),
+                    padding: 0,
+                    state: palette[block.int("state").expect("a palette index") as usize],
+                }
+            })
+            .collect();
+        records.push(TemplateRecord {
+            name: out.str(&resource.id),
+            blocks: out.slice(&blocks),
+            size: templates::position(&root, "size"),
+            padding: 0,
+        });
+    }
+    Ok(out.slice(&records))
 }
 
 /// The features image, for the server to open at startup. Its key folds in
@@ -85,7 +152,11 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         root.insert(format!("{dimension}_biomes"), Value::Array(order));
     }
     let worldgen = out.str(&Value::Object(root).to_string());
-    out.root(&FeaturesRoot { worldgen });
+    let templates = bake_templates(source, out)?;
+    out.root(&FeaturesRoot {
+        worldgen,
+        templates,
+    });
     Ok(())
 }
 
@@ -96,4 +167,9 @@ fn collect(source: &dyn Source, kind: &str) -> Result<Map<String, Value>, Error>
         out.insert(resource.id, source.json(&resource.path)?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+pub(crate) fn template_count() -> usize {
+    CONTENT.get().templates.len()
 }

@@ -24,7 +24,7 @@ const FLOOR_MARGIN: i32 = 10;
 #[derive(Debug)]
 pub struct Fossil {
     /// Each fossil's bones and the ores that go over them.
-    shapes: Box<[[&'static Template; 2]]>,
+    shapes: Box<[[Template; 2]]>,
     /// The processors for the bones and for the ores.
     processors: [Box<[Processor]>; 2],
     max_empty_corners: usize,
@@ -63,7 +63,7 @@ impl Fossil {
     ) -> bool {
         let rotation = Rotation::ALL[random.below(4) as usize];
         let shape = &self.shapes[random.below(self.shapes.len() as i32) as usize];
-        let size = shape[0].size;
+        let size = shape[0].size();
         let [width, depth] = rotation.footprint(size);
         let (west, north) = (x - width / 2, z - depth / 2);
         // It hangs from the lowest floor over its footprint, or from where

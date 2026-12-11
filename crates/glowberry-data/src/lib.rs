@@ -29,7 +29,19 @@ pub use mining::{
 pub use properties::{ParseBlockStateError, Property, PropertyValue, property};
 
 /// A block state's global id, as used in the global palette and on the wire.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    bytemuck::Pod,
+    bytemuck::Zeroable,
+)]
 #[repr(transparent)]
 pub struct BlockState(pub u16);
 

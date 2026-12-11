@@ -1,6 +1,7 @@
 //! Vanilla 26.4 structure starts, pieces and block placement. Checked against
 //! `tools/structure-probe` and vanilla worlds.
 
+mod bake;
 pub mod definition;
 pub mod pieces;
 pub mod placement;
@@ -14,6 +15,7 @@ pub mod transform;
 use glowberry_features::decoration::FeatureWorld;
 use glowberry_nbt::Compound;
 
+pub use bake::IMAGE;
 pub use placement::{Structures, Terrain};
 pub use shape::wall_under_foliage;
 pub use start::{Bounds, Piece, PieceKind, Start};

@@ -17,7 +17,7 @@
 //! | 60..68 | The root record: its offset and its size in bytes |
 //! | 68..76 | What the baker read from its source, as one string |
 //! | 76..92 | xxh3-128 of what those reads returned |
-//! | 92..96 | Zero |
+//! | 92..96 | Start of the resident records, after any deferred sections |
 //! | 96..104 | xxh3-64 of bytes 0..96 and the payload |
 //!
 //! The checksum covers every other header field, so a damaged root or
@@ -33,6 +33,7 @@ use std::{
     marker::PhantomData,
     mem::offset_of,
     ops::{Deref, Range},
+    sync::Mutex,
 };
 
 use bytemuck::{Pod, Zeroable};
@@ -40,7 +41,7 @@ use xxhash_rust::xxh3::Xxh3;
 
 pub(crate) const HEADER_LEN: usize = size_of::<Header>();
 const MAGIC: [u8; 8] = *b"GLOWBAKE";
-const CONTAINER_VERSION: u32 = 2;
+const CONTAINER_VERSION: u32 = 3;
 const BYTE_ORDER: u32 = 0x0A0B_0C0D;
 /// Records are aligned to at most this, and so is the root.
 pub(crate) const RECORD_ALIGN: usize = 8;
@@ -62,7 +63,7 @@ pub(crate) struct Header {
     pub root: RawSpan,
     pub inputs: Str,
     pub inputs_hash: [u8; 16],
-    zero: u32,
+    pub resident: u32,
     pub checksum: u64,
 }
 
@@ -84,7 +85,7 @@ impl Header {
             root,
             inputs,
             inputs_hash,
-            zero: 0,
+            resident: HEADER_LEN as u32,
             checksum: 0,
         }
     }
@@ -154,6 +155,40 @@ impl<T: Pod> Span<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 pub struct Str(pub(crate) Span<u8>);
 
+/// A self-contained image section, read and checked only when needed.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct SectionRaw {
+    checksum: u64,
+    bytes: Span<u8>,
+    root: RawSpan,
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Section<T>(SectionRaw, PhantomData<T>);
+
+impl<T: Pod> Section<T> {
+    pub(crate) fn new(checksum: u64, bytes: Span<u8>, root: Span<T>) -> Self {
+        assert_eq!(root.len(), 1);
+        Self(
+            SectionRaw {
+                checksum,
+                bytes,
+                root: RawSpan {
+                    offset: root.raw().offset,
+                    len: size_of::<T>() as u32,
+                },
+            },
+            PhantomData,
+        )
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0.bytes.is_empty()
+    }
+}
+
 /// An image, checked and held in the process's own memory for the rest of
 /// its life, so everything read from it is `'static`.
 ///
@@ -163,7 +198,9 @@ pub struct Str(pub(crate) Span<u8>);
 /// that was checked is the copy that is read.
 pub struct Image {
     bytes: &'static [u8],
+    base: usize,
     root: RawSpan,
+    deferred: Option<Mutex<File>>,
 }
 
 impl fmt::Debug for Image {
@@ -185,8 +222,10 @@ pub(crate) enum OpenError {
 /// An image read from disk and checked, not yet kept.
 pub(crate) struct Checked {
     words: Vec<u64>,
+    base: usize,
     len: usize,
     pub header: Header,
+    deferred: Option<File>,
 }
 
 impl Checked {
@@ -230,33 +269,62 @@ impl Checked {
     /// when a reader needs them.
     pub fn verify(file: &File, key: &[u8; 16]) -> Result<(), OpenError> {
         let (header, len) = Self::read_header(file, key)?;
+        let mut hash = Self::hasher(&header);
+        Self::hash_bytes(file, len - HEADER_LEN, &mut hash)?;
+        Self::check_hash(&header, hash)?;
+        Self::check_end(file)
+    }
+
+    fn hasher(header: &Header) -> Xxh3 {
         let mut hash = Xxh3::new();
-        hash.update(&bytemuck::bytes_of(&header)[..offset_of!(Header, checksum)]);
+        hash.update(&bytemuck::bytes_of(header)[..offset_of!(Header, checksum)]);
+        hash
+    }
+
+    fn hash_bytes(file: &File, mut remaining: usize, hash: &mut Xxh3) -> Result<(), OpenError> {
         let mut buffer = [0; 64 * 1024];
-        let mut remaining = len - HEADER_LEN;
         while remaining != 0 {
             let size = remaining.min(buffer.len());
             Self::read_exact(file, &mut buffer[..size])?;
             hash.update(&buffer[..size]);
             remaining -= size;
         }
+        Ok(())
+    }
+
+    fn check_hash(header: &Header, hash: Xxh3) -> Result<(), OpenError> {
         if hash.digest() != header.checksum {
             return Err(OpenError::Damaged("it fails its checksum".into()));
         }
-        Self::check_end(file)
+        Ok(())
     }
 
     /// Reads all of `file` and checks it is a whole image for `key`.
-    pub fn read(mut file: &File, key: &[u8; 16]) -> Result<Self, OpenError> {
-        let (_, len) = Self::read_header(file, key)?;
+    pub fn read(file: &File, key: &[u8; 16]) -> Result<Self, OpenError> {
+        let (header, end) = Self::read_header(file, key)?;
+        let base = header.resident as usize;
+        let len = end - base;
         // Words, so records are aligned however the allocator places them.
         let mut words = vec![0u64; len.div_ceil(8)];
         let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
-        file.seek(SeekFrom::Start(0)).map_err(OpenError::Io)?;
+        let mut hash = Self::hasher(&header);
+        let deferred = if base > HEADER_LEN {
+            Self::hash_bytes(file, base - HEADER_LEN, &mut hash)?;
+            Some(file.try_clone().map_err(OpenError::Io)?)
+        } else {
+            None
+        };
         Self::read_exact(file, bytes)?;
-        let header = Self::check(bytes, key).map_err(OpenError::Damaged)?;
+        hash.update(bytes);
+        Self::check_hash(&header, hash)?;
         Self::check_end(file)?;
-        Ok(Self { words, len, header })
+        Ok(Self {
+            words,
+            base,
+            len,
+            header,
+            deferred,
+        })
     }
 
     fn check(bytes: &[u8], key: &[u8; 16]) -> Result<Header, String> {
@@ -296,8 +364,11 @@ impl Checked {
         // lies in the payload, so a view can't be built anywhere else.
         let RawSpan { offset, len: size } = header.root;
         let (start, size) = (offset as usize, size as usize);
-        if start < HEADER_LEN
-            || start % RECORD_ALIGN != 0
+        let resident = header.resident as usize;
+        if resident < HEADER_LEN
+            || !resident.is_multiple_of(RECORD_ALIGN)
+            || start < resident
+            || !start.is_multiple_of(RECORD_ALIGN)
             || size == 0
             || start.checked_add(size).is_none_or(|end| end > len)
         {
@@ -314,7 +385,7 @@ impl Checked {
     /// list can't be read, which only a bad baker could cause.
     pub fn inputs(&self) -> Option<impl Iterator<Item = &str>> {
         let span = self.header.inputs.0.raw();
-        let start = span.offset as usize;
+        let start = (span.offset as usize).checked_sub(self.base)?;
         let bytes = self
             .bytes()
             .get(start..start.checked_add(span.len as usize)?)?;
@@ -327,18 +398,24 @@ impl Checked {
     pub fn keep(self) -> &'static Image {
         let Self {
             mut words,
+            base,
             mut len,
             header,
+            deferred,
         } = self;
         let inputs = header.inputs.0.raw();
-        if inputs.offset as usize + inputs.len as usize == len {
-            len = inputs.offset as usize;
+        if let Some(start) = (inputs.offset as usize).checked_sub(base)
+            && start + inputs.len as usize == len
+        {
+            len = start;
             words.truncate(len.div_ceil(8));
         }
         let words: &'static [u64] = Box::leak(words.into_boxed_slice());
         Box::leak(Box::new(Image {
             bytes: &bytemuck::cast_slice(words)[..len],
+            base,
             root: header.root,
+            deferred: deferred.map(Mutex::new),
         }))
     }
 }
@@ -353,10 +430,17 @@ impl Image {
         let header = Checked::check(bytes, &key).unwrap_or_else(|e| panic!("an image: {e}"));
         Checked {
             words,
+            base: 0,
             len: bytes.len(),
             header,
+            deferred: None,
         }
         .keep()
+    }
+
+    /// Pairs a record with the image containing the spans it names.
+    pub fn view<T>(&'static self, raw: &'static T) -> View<T> {
+        View { image: self, raw }
     }
 
     /// The image's root record. Panics if `T` isn't the size the baker
@@ -368,16 +452,18 @@ impl Image {
             size_of::<T>(),
             "the content image's root has another layout"
         );
-        let bytes = &self.bytes[offset as usize..][..size_of::<T>()];
+        let bytes = &self.bytes[offset as usize - self.base..][..size_of::<T>()];
         let raw = bytemuck::try_from_bytes(bytes).expect("the content image's root is misaligned");
-        View { image: self, raw }
+        self.view(raw)
     }
 
     /// The records a span names. Panics if the span is out of bounds or
     /// misaligned, which only a damaged image can cause.
     pub fn slice<T: Pod>(&'static self, span: Span<T>) -> &'static [T] {
         let RawSpan { offset, len } = span.0;
-        let start = offset as usize;
+        let start = (offset as usize)
+            .checked_sub(self.base)
+            .expect("a content image span is out of bounds");
         let end = (len as usize)
             .checked_mul(size_of::<T>())
             .and_then(|size| start.checked_add(size))
@@ -392,10 +478,54 @@ impl Image {
     pub fn str(&'static self, text: Str) -> &'static str {
         std::str::from_utf8(self.slice(text.0)).expect("content image text isn't UTF-8")
     }
+
+    /// Reads one deferred section into its own checked allocation. The
+    /// caller keeps the returned view so each used section is read once.
+    pub fn section<T: Pod>(&'static self, section: Section<T>) -> View<T> {
+        let section = section.0;
+        let span = section.bytes.raw();
+        let len = span.len as usize;
+        let resident = if self.deferred.is_some() {
+            assert!(
+                (span.offset as usize)
+                    .checked_add(len)
+                    .is_some_and(|end| end <= self.base)
+                    && span.offset as usize >= HEADER_LEN,
+                "a content image section is out of bounds"
+            );
+            None
+        } else {
+            Some(self.slice(section.bytes))
+        };
+        let mut words = vec![0u64; len.div_ceil(RECORD_ALIGN)];
+        let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
+        if let Some(resident) = resident {
+            bytes.copy_from_slice(resident);
+        } else if let Some(file) = &self.deferred {
+            let mut file = file.lock().unwrap();
+            file.seek(SeekFrom::Start(u64::from(span.offset)))
+                .and_then(|_| file.read_exact(bytes))
+                .expect("reading a deferred content section");
+        }
+        assert_eq!(
+            xxhash_rust::xxh3::xxh3_64(bytes),
+            section.checksum,
+            "a deferred content section changed after startup"
+        );
+        let words = Box::leak(words.into_boxed_slice());
+        Box::leak(Box::new(Image {
+            bytes: &bytemuck::cast_slice(words)[..len],
+            base: 0,
+            root: section.root,
+            deferred: None,
+        }))
+        .root()
+    }
 }
 
 /// A record in an image, with the image it came from so its spans can be
 /// resolved. Plain fields read through `Deref`.
+#[derive(Debug)]
 pub struct View<T: 'static> {
     image: &'static Image,
     raw: &'static T,
@@ -520,6 +650,32 @@ mod tests {
         outside[at..at + 8].copy_from_slice(&sum.to_ne_bytes());
         std::fs::write(&path, &outside).unwrap();
         assert!(damaged(&path, &[7; 16]), "a root in the header");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn deferred_sections_are_read_and_checked_independently() {
+        let dir = tempdir("sections");
+        let path = dir.join("image.bin");
+        let mut writer = Writer::new();
+        let first = writer.section(|out| out.slice(&[3u64; 4096]));
+        let second = writer.section(|out| out.str("second"));
+        writer.begin_index();
+        writer.root(&[first.0, second.0]);
+        let bytes = writer.finish([7; 16], [0; 20], &[], [0; 16]).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let file = File::open(&path).unwrap();
+        let image = Checked::read(&file, &[7; 16]).ok().unwrap().keep();
+        assert_eq!(image.bytes.len(), size_of::<[SectionRaw; 2]>());
+        let first = image.section(first);
+        assert_eq!(first.slice(*first), [3; 4096]);
+
+        let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        writer
+            .seek(SeekFrom::Start(u64::from(second.0.bytes.raw().offset)))
+            .unwrap();
+        std::io::Write::write_all(&mut writer, b"X").unwrap();
+        assert!(std::panic::catch_unwind(|| image.section(second)).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

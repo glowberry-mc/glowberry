@@ -62,6 +62,9 @@ const STEPS: [&str; 11] = [
 ];
 
 fn main() {
+    glowberry_bake::build::Fingerprint::new()
+        .watch("src/bake.rs")
+        .emit();
     let data_dir = env::var_os("GLOWBERRY_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"));

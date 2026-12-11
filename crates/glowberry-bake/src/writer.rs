@@ -3,7 +3,7 @@
 use bytemuck::Pod;
 
 use crate::{
-    Error, RawSpan,
+    Error, RawSpan, Section,
     image::{HEADER_LEN, Header, RECORD_ALIGN, Span, Str, checksum},
 };
 
@@ -12,6 +12,7 @@ use crate::{
 pub struct Writer {
     bytes: Vec<u8>,
     root: Option<RawSpan>,
+    resident: Option<u32>,
 }
 
 impl Default for Writer {
@@ -25,6 +26,7 @@ impl Writer {
         Self {
             bytes: vec![0; HEADER_LEN],
             root: None,
+            resident: None,
         }
     }
 
@@ -51,6 +53,30 @@ impl Writer {
 
     pub fn str(&mut self, text: &str) -> Str {
         Str(self.slice(text.as_bytes()))
+    }
+
+    /// Appends an independent section before the image's resident records.
+    /// Its spans start at zero within the section.
+    pub fn section<T: Pod>(&mut self, write: impl FnOnce(&mut Self) -> T) -> Section<T> {
+        assert!(self.resident.is_none() && self.root.is_none());
+        let mut section = Self::new();
+        section.bytes.clear();
+        let root = write(&mut section);
+        assert!(section.resident.is_none() && section.root.is_none());
+        let root = section.slice(std::slice::from_ref(&root));
+        let checksum = xxhash_rust::xxh3::xxh3_64(&section.bytes);
+        self.bytes
+            .resize(self.bytes.len().next_multiple_of(RECORD_ALIGN), 0);
+        Section::new(checksum, self.slice(&section.bytes), root)
+    }
+
+    /// Finishes the deferred region. Only records written after this
+    /// point can be read directly from the outer image.
+    pub fn begin_index(&mut self) {
+        assert!(self.resident.is_none() && self.root.is_none());
+        self.bytes
+            .resize(self.bytes.len().next_multiple_of(RECORD_ALIGN), 0);
+        self.resident = Some(self.offset());
     }
 
     /// Writes the record the image opens at. Every image has exactly one,
@@ -94,6 +120,9 @@ impl Writer {
         }
         let inputs = self.str(&list);
         let mut header = Header::new(key, source, root, inputs, inputs_hash);
+        if let Some(resident) = self.resident {
+            header.resident = resident;
+        }
         header.payload_len = (self.bytes.len() - HEADER_LEN) as u64;
         self.bytes[..HEADER_LEN].copy_from_slice(bytemuck::bytes_of(&header));
         header.checksum = checksum(&self.bytes);

@@ -50,6 +50,11 @@ pub trait Source: Send + Sync {
     /// a tree without `data/minecraft/<kind>` is partial and fails here,
     /// not as a missing entry later.
     fn resources(&self, kind: &str) -> Result<Vec<Resource>, Error> {
+        self.resources_with_suffix(kind, ".json")
+    }
+
+    /// Like `resources`, for resource files with a different suffix.
+    fn resources_with_suffix(&self, kind: &str, suffix: &str) -> Result<Vec<Resource>, Error> {
         let failed = |what: &str, e: io::Error| {
             Error::new(format!("listing {what} in {}: {e}", self.describe()))
         };
@@ -62,10 +67,11 @@ pub trait Source: Send + Sync {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(failed(&dir, e)),
             };
-            vanilla |= namespace == "minecraft";
             out.extend(files.iter().filter_map(|file| {
+                let name = file.strip_suffix(suffix)?;
+                vanilla |= namespace == "minecraft";
                 Some(Resource {
-                    id: format!("{namespace}:{}", file.strip_suffix(".json")?),
+                    id: format!("{namespace}:{name}"),
                     path: format!("{dir}/{file}"),
                 })
             }));

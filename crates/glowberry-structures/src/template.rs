@@ -1,9 +1,8 @@
 //! Structure templates: fixed arrangements of blocks with the save data
 //! and entities they carry.
 //!
-//! `cargo xtask datagen` copies the templates out of the server jar and the
-//! build script turns them into static tables, so none of them is on the
-//! heap.
+//! The structure image keeps the template index separate from the blocks,
+//! save data and entities loaded for placement.
 //!
 //! How vanilla lays one down was read off `tools/structure-probe place`
 //! traces:
@@ -54,43 +53,27 @@ use glowberry_terrain::random::{Legacy, Rng, hash};
 
 use crate::{
     World,
-    pieces::jigsaw::Connector,
+    bake::{self, Payload, TemplateBlock},
     shape::{AROUND, dry_wall, updated},
     spawn,
     start::Bounds,
     transform::{Mirror, Rotation},
 };
 
-/// A template as its file holds it. One this crate doesn't place yet has
-/// its size and nothing else.
-#[derive(Debug)]
+/// A template's dimensions and the id of its placement records.
+#[derive(Clone, Copy, Debug)]
 pub struct Template {
     pub size: [u8; 3],
-    /// One list of states, or several of the same length to pick from.
-    pub palettes: &'static [&'static [BlockState]],
-    /// Each block's place and its index into a palette, in the file's
-    /// order. Space the file leaves out is left as the world has it.
-    pub blocks: &'static [([u8; 3], u16)],
-    /// Save data by index into `blocks`, as unnamed binary NBT.
-    pub data: &'static [(u16, &'static [u8])],
-    /// Entities: where they stand, the block they are in, and their save
-    /// data as unnamed binary NBT.
-    pub entities: &'static [([f64; 3], [i32; 3], &'static [u8])],
-    pub(crate) connectors: &'static [Connector],
+    id: TemplateId,
 }
 
-include!(concat!(env!("OUT_DIR"), "/templates.rs"));
-
-/// An index into [`TEMPLATES`].
+/// An index into the content image's template directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TemplateId(u16);
 
 /// The template with this namespaced id.
 pub fn find(id: &str) -> Option<TemplateId> {
-    TEMPLATES
-        .binary_search_by_key(&id, |(name, _)| name)
-        .ok()
-        .map(|index| TemplateId(index as u16))
+    bake::find(id).map(|index| TemplateId(u16::try_from(index).expect("a template index")))
 }
 
 /// As [`find`], for ids this crate names itself.
@@ -101,11 +84,18 @@ pub fn known(id: &str) -> TemplateId {
 impl TemplateId {
     /// The template's namespaced id.
     pub fn name(self) -> &'static str {
-        TEMPLATES[usize::from(self.0)].0
+        bake::name(usize::from(self.0))
     }
 
-    pub fn get(self) -> &'static Template {
-        &TEMPLATES[usize::from(self.0)].1
+    pub fn get(self) -> Template {
+        Template {
+            size: bake::size(usize::from(self.0)),
+            id: self,
+        }
+    }
+
+    pub(crate) fn connectors(self) -> impl Iterator<Item = crate::pieces::jigsaw::Connector> {
+        bake::connectors(usize::from(self.0))
     }
 }
 
@@ -367,26 +357,47 @@ fn settle(world: &mut impl World, placed: &[[i32; 3]]) {
     }
 }
 
-impl Template {
-    /// The palette a template laid with its first block at `origin` uses.
-    pub(crate) fn palette(&self, [x, y, z]: [i32; 3]) -> &'static [BlockState] {
-        match self.palettes {
-            [only] => only,
-            several => {
-                let mut random = Legacy::new(hash::block_seed(x, y, z));
-                several[random.next_int_below(several.len() as i32) as usize]
-            }
+/// The palette a template laid with its first block at `origin` uses.
+pub(crate) fn palette(
+    payload: glowberry_bake::View<Payload>,
+    [x, y, z]: [i32; 3],
+) -> &'static [BlockState] {
+    let span = match payload.slice(payload.palettes) {
+        [only] => *only,
+        several => {
+            let mut random = Legacy::new(hash::block_seed(x, y, z));
+            several[random.next_int_below(several.len() as i32) as usize]
         }
+    };
+    payload.slice(span)
+}
+
+impl Template {
+    pub(crate) fn payload(self) -> glowberry_bake::View<Payload> {
+        bake::payload(usize::from(self.id.0))
     }
 
     /// What becomes of each block of the template as it decays, in the
     /// file's order. This looks at the whole template, whatever the clip:
     /// which blocks turn suspicious depends on all of them.
-    fn fates(&self, seed: i64, laying: &Laying<'_>, decay: &Decay) -> Vec<Fate> {
-        let palette = self.palette(laying.origin);
-        let mut fates = vec![Fate::Gone; self.blocks.len()];
+    fn fates(
+        blocks: &[TemplateBlock],
+        palette: &[BlockState],
+        seed: i64,
+        laying: &Laying<'_>,
+        decay: &Decay,
+    ) -> Vec<Fate> {
+        let mut fates = vec![Fate::Gone; blocks.len()];
         let mut survivors = Vec::new();
-        for (index, &(pos, state)) in self.blocks.iter().enumerate() {
+        for (
+            index,
+            &TemplateBlock {
+                position: pos,
+                state,
+                ..
+            },
+        ) in blocks.iter().enumerate()
+        {
             let state = palette[usize::from(state)];
             let [x, y, z] = laying.block(pos.map(i32::from));
             let dropped = state.data().is_air() || state.block() == block::STRUCTURE_BLOCK.block();
@@ -401,7 +412,7 @@ impl Template {
         }
         survivors
             .into_iter()
-            .filter(|&index| palette[usize::from(self.blocks[index].1)] == decay.loose)
+            .filter(|&index| palette[usize::from(blocks[index].state)] == decay.loose)
             .take(decay.limit)
             .for_each(|index| fates[index] = Fate::Suspicious);
         fates
@@ -466,23 +477,35 @@ impl Template {
         ) -> Option<([i32; 3], BlockState)>,
         mut marker: impl FnMut(&mut W, &mut FeatureRandom, &str, [i32; 3]),
     ) {
-        let palette = self.palette(laying.origin);
+        let payload = self.payload();
+        let palette = palette(payload, laying.origin);
+        let blocks = payload.slice(payload.blocks);
         let water = block::WATER.data().fluid;
-        let fates = decay.map(|decay| self.fates(world.seed(), laying, decay));
-        let mut data = self.data.iter().peekable();
+        let fates = decay.map(|decay| Self::fates(blocks, palette, world.seed(), laying, decay));
+        let mut data = payload.slice(payload.data).iter().peekable();
         let mut markers = Vec::new();
         let mut placed = Vec::new();
         let mut joints = Vec::new();
         let mut authored_water = Vec::new();
-        for (index, &(pos, state)) in self.blocks.iter().enumerate() {
-            let nbt = data.next_if(|(at, _)| usize::from(*at) == index);
+        for (
+            index,
+            &TemplateBlock {
+                position: pos,
+                state,
+                ..
+            },
+        ) in blocks.iter().enumerate()
+        {
+            let nbt = data
+                .next_if(|entry| entry.index as usize == index)
+                .map(|entry| payload.slice(entry.nbt));
             let pos = laying.block(pos.map(i32::from));
             if !laying.clip.contains(pos) {
                 continue;
             }
             let state = palette[usize::from(state)];
             if state.block() == block::STRUCTURE_BLOCK.block() {
-                if let Some((_, nbt)) = nbt {
+                if let Some(nbt) = nbt {
                     let nbt = decode(nbt);
                     if nbt.str("mode") == Some("DATA") {
                         markers.push((nbt.str("metadata").unwrap_or_default().to_owned(), pos));
@@ -496,8 +519,7 @@ impl Template {
                 (Fate::Suspicious, Some(decay)) => decay.suspicious,
                 _ => state,
             };
-            let Some((pos, processed)) = process(world, pos, state, nbt.map(|&(_, nbt)| nbt))
-            else {
+            let Some((pos, processed)) = process(world, pos, state, nbt) else {
                 continue;
             };
             // Save data belongs to the block the file holds: it goes with
@@ -518,9 +540,9 @@ impl Template {
             if state.block() == block::JIGSAW.block() {
                 // A jigsaw block stands until the template has settled,
                 // then turns into what its save data names.
-                let last = nbt.and_then(|(_, nbt)| connector_state(nbt));
+                let last = nbt.and_then(connector_state);
                 joints.push((pos, last.unwrap_or(block::AIR)));
-            } else if let Some((_, nbt)) = nbt {
+            } else if let Some(nbt) = nbt {
                 let mut nbt = decode(nbt);
                 if holds_loot(state) {
                     let seed = random.next_i64();
@@ -553,15 +575,15 @@ impl Template {
         for ([x, y, z], last) in joints {
             world.set_block(x, y, z, last);
         }
-        for &(point, block, nbt) in self.entities {
-            if !laying.clip.contains(laying.block(block)) {
+        for entity in payload.slice(payload.entities) {
+            if !laying.clip.contains(laying.block(entity.block)) {
                 continue;
             }
-            let mut nbt = decode(nbt);
+            let mut nbt = decode(payload.slice(entity.nbt));
             if world.peaceful() && nbt.str("id").is_some_and(spawn::hostile) {
                 continue;
             }
-            let point = laying.point(point);
+            let point = laying.point(entity.point);
             nbt.insert("Pos", Tag::list(point.map(Tag::from).to_vec()));
             let (yaw, pitch) = match nbt.list("Rotation") {
                 Some([Tag::Float(yaw), Tag::Float(pitch)]) => (*yaw, *pitch),
@@ -587,66 +609,64 @@ impl Template {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod migration {
+    use super::{BlockState, Direction, bake, known};
+    use crate::pieces::jigsaw::Connector;
 
-    #[test]
-    fn templates_are_sorted_for_lookup() {
-        assert!(TEMPLATES.is_sorted_by_key(|(name, _)| name));
-        assert_eq!(known("minecraft:igloo/top").get().size, [7, 5, 8]);
+    pub struct Template {
+        size: [u8; 3],
+        palettes: &'static [&'static [BlockState]],
+        blocks: &'static [([u8; 3], u16)],
+        data: &'static [(u16, &'static [u8])],
+        entities: &'static [([f64; 3], [i32; 3], &'static [u8])],
+        connectors: &'static [Connector],
     }
 
-    /// The baked tables are all the memory templates cost, and they sit in
-    /// rodata. This keeps an eye on how much that is.
+    include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+
     #[test]
-    fn baked_templates_stay_small() {
-        let slice = |len: usize, item: usize| len * item;
-        let [base, jigsaw, mansion] = TEMPLATES
-            .iter()
-            .map(|(name, template)| {
-                let palettes: usize = template
-                    .palettes
+    fn templates_match_statics() {
+        assert_eq!(TEMPLATES.len(), bake::template_count());
+        for &(id, ref old) in TEMPLATES {
+            let key = known(id);
+            let new = key.get();
+            assert_eq!(old.size, new.size, "{id}");
+            let payload = new.payload();
+            assert!(
+                old.palettes.iter().copied().eq(payload
+                    .slice(payload.palettes)
                     .iter()
-                    .map(|palette| size_of_val(*palette) + size_of::<&[BlockState]>())
-                    .sum();
-                let data: usize = template
-                    .data
+                    .map(|&span| payload.slice(span))),
+                "{id}: palettes"
+            );
+            assert!(
+                old.blocks.iter().copied().eq(payload
+                    .slice(payload.blocks)
                     .iter()
-                    .map(|entry| size_of_val(entry) + entry.1.len())
-                    .sum();
-                let entities: usize = template
-                    .entities
+                    .map(|block| (block.position, block.state))),
+                "{id}: blocks"
+            );
+            assert!(
+                old.data
                     .iter()
-                    .map(|entry| size_of_val(entry) + entry.2.len())
-                    .sum();
-                let bytes = size_of::<(&str, Template)>()
-                    + name.len()
-                    + palettes
-                    + slice(template.blocks.len(), size_of::<([u8; 3], u16)>())
-                    + data
-                    + entities
-                    + size_of_val(template.connectors);
-                let folder = name.split_once('/').map(|(folder, _)| folder);
-                let group = match folder {
-                    Some(
-                        "minecraft:abandoned_camp"
-                        | "minecraft:bastion"
-                        | "minecraft:village"
-                        | "minecraft:pillager_outpost"
-                        | "minecraft:trail_ruins"
-                        | "minecraft:ancient_city"
-                        | "minecraft:trial_chambers",
-                    ) => 1,
-                    Some("minecraft:woodland_mansion") => 2,
-                    _ => 0,
-                };
-                (group, bytes)
-            })
-            .fold([0; 3], |mut totals, (group, size)| {
-                totals[group] += size;
-                totals
-            });
-        eprintln!("Baked template bytes: {base} original, {jigsaw} jigsaw, {mansion} mansion");
-        assert!(base < 320 * 1024, "{base} bytes of templates");
+                    .map(|&(index, nbt)| (u32::from(index), nbt))
+                    .eq(payload
+                        .slice(payload.data)
+                        .iter()
+                        .map(|entry| (entry.index, payload.slice(entry.nbt)))),
+                "{id}: block data"
+            );
+            assert!(
+                old.entities.iter().copied().eq(payload
+                    .slice(payload.entities)
+                    .iter()
+                    .map(|entity| (entity.point, entity.block, payload.slice(entity.nbt)))),
+                "{id}: entities"
+            );
+            assert!(
+                old.connectors.iter().copied().eq(key.connectors()),
+                "{id}: connectors"
+            );
+        }
     }
 }

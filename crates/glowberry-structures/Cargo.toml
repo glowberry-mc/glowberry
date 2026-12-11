@@ -7,12 +7,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
+glowberry-bake.workspace = true
 glowberry-data.workspace = true
 glowberry-features.workspace = true
 glowberry-nbt.workspace = true
 glowberry-terrain.workspace = true
 
 [build-dependencies]
+glowberry-bake.workspace = true
 glowberry-nbt.workspace = true
 serde_json.workspace = true
 

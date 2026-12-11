@@ -57,9 +57,9 @@ checking them against vanilla.
 - **Pieces are placed chunk by chunk.** Each decorated chunk places the part
   of every piece that falls inside it, with a random seeded from the chunk,
   the structure and its step, before that step's features.
-- **Templates are static data.** The build script turns the data generator's
-  structure templates into tables of positions, block states and NBT in
-  rodata. None of it is on the heap.
+- **Templates are read on demand.** The structures image indexes templates
+  by id and size. It reads connectors for jigsaw starts and blocks, palettes
+  and NBT for placement, keeping each checked section for reuse.
 - **A template settles into the world as vanilla's does.** Blocks that can
   hold water take it from the sea they are set in, then from each other.
   Each block is told about its neighbours and the terrain beside it is told

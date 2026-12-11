@@ -31,6 +31,7 @@ fn main() {
     // The features image's key: its baker and layout.
     glowberry_bake::build::Fingerprint::new()
         .watch("src/bake.rs")
+        .watch("src/bake")
         .emit();
 }
 

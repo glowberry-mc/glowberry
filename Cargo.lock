@@ -898,6 +898,7 @@ dependencies = [
 name = "glowberry-structures"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "glowberry-bake",
  "glowberry-data",
  "glowberry-features",

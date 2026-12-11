@@ -1,35 +1,40 @@
 //! Structure templates: fixed arrangements of blocks, and the processors
 //! that decide which of them a placement keeps.
 //!
-//! `cargo xtask datagen` copies the templates out of the server jar and the
-//! build script turns them into static tables, so none of them is on the
-//! heap. How vanilla places one was read off `tools/feature-probe place`
+//! The features image holds the blocks in each template. How vanilla
+//! places one was read off `tools/feature-probe place`
 //! traces: every block is processed in the file's order, then the survivors
 //! are set, then the fluid beside them is woken.
 
+use glowberry_bake::View;
 use glowberry_data::{BlockId, BlockState, block::SULFUR_SPIKE};
 use serde_json::Value;
 
 use crate::{
+    bake::{self, TemplateBlock, TemplateRecord},
     block::{self, Blocks, Direction},
     decoration::FeatureWorld,
     random::FeatureRandom,
 };
 
-/// A template's blocks in the order its file lists them. Space the file
-/// leaves out is left as the world has it.
-#[derive(Debug)]
-pub struct Template {
-    pub size: [u8; 3],
-    pub blocks: &'static [([u8; 3], BlockState)],
-}
+/// A template's blocks in the order its file lists them.
+#[derive(Clone, Copy, Debug)]
+pub struct Template(View<TemplateRecord>);
 
-include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+impl Template {
+    pub fn size(self) -> [u8; 3] {
+        self.0.size
+    }
+
+    fn blocks(self) -> &'static [TemplateBlock] {
+        TemplateRecord::blocks(self.0)
+    }
+}
 
 /// A weighted choice of prebuilt shapes, as used by sulphur springs.
 #[derive(Debug)]
 pub struct TemplateFeature {
-    choices: Box<[(&'static Template, i32)]>,
+    choices: Box<[(Template, i32)]>,
     weight: i32,
 }
 
@@ -62,14 +67,19 @@ impl TemplateFeature {
         let template = self.choices[self.choices.partition_point(|&(_, end)| end <= pick)].0;
         let rotation = Rotation::ALL[random.below(4) as usize];
         // Rotate about the middle of the footprint, keeping its bottom at y.
-        let [width, _, depth] = template.size.map(i32::from);
-        let [cx, cz] = rotation.turn(template.size, [width / 2, depth / 2]);
+        let [width, _, depth] = template.size().map(i32::from);
+        let [cx, cz] = rotation.turn(template.size(), [width / 2, depth / 2]);
         let position = |[dx, dy, dz]: [u8; 3]| {
-            let [rx, rz] = rotation.turn(template.size, [i32::from(dx), i32::from(dz)]);
+            let [rx, rz] = rotation.turn(template.size(), [i32::from(dx), i32::from(dz)]);
             [x + rx - cx, y + i32::from(dy), z + rz - cz]
         };
         random.below(1);
-        for &(local, state) in template.blocks {
+        for &TemplateBlock {
+            position: local,
+            state,
+            ..
+        } in template.blocks()
+        {
             let [x, y, z] = position(local);
             if level.bounds().contains(y) {
                 let mut state = rotation.state(state);
@@ -82,7 +92,12 @@ impl TemplateFeature {
                 level.set_block(x, y, z, state);
             }
         }
-        for &(local, placed) in template.blocks {
+        for &TemplateBlock {
+            position: local,
+            state: placed,
+            ..
+        } in template.blocks()
+        {
             let [x, y, z] = position(local);
             let state = level.block(x, y, z);
             if placed.block() == SULFUR_SPIKE.block() && state.block() == placed.block() {
@@ -249,16 +264,12 @@ impl Processor {
 }
 
 impl Template {
-    fn find(id: &str) -> Option<&'static Self> {
-        TEMPLATES
-            .iter()
-            .find(|(name, _)| *name == id)
-            .map(|(_, template)| template)
+    fn find(id: &str) -> Option<Self> {
+        bake::template(id).map(Self)
     }
 
-    pub fn get(id: &str) -> &'static Self {
-        Self::find(id)
-            .unwrap_or_else(|| panic!("no structure template {id}. Rerun `cargo xtask datagen`."))
+    pub fn get(id: &str) -> Self {
+        Self::find(id).unwrap_or_else(|| panic!("no feature template {id}"))
     }
 
     /// Places the template turned by `rotation`, its lowest corner at
@@ -274,10 +285,16 @@ impl Template {
         // A template can hold several palettes to pick from. These hold
         // one each, and picking it still draws.
         random.below(1);
-        let mut kept = Vec::with_capacity(self.blocks.len());
-        for &(at, state) in self.blocks {
+        let blocks = self.blocks();
+        let mut kept = Vec::with_capacity(blocks.len());
+        for &TemplateBlock {
+            position: at,
+            state,
+            ..
+        } in blocks
+        {
             let [x, y, z] = at.map(i32::from);
-            let [x, z] = rotation.turn(self.size, [x, z]);
+            let [x, z] = rotation.turn(self.size(), [x, z]);
             let pos = [corner[0] + x, corner[1] + y, corner[2] + z];
             let state = processors.iter().try_fold(state, |state, processor| {
                 processor.apply(state, level, random, pos)
@@ -305,6 +322,34 @@ impl Template {
                     level.schedule_fluid_tick(x, y, z, fluid.kind());
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod migration {
+    use super::*;
+
+    pub struct Template {
+        size: [u8; 3],
+        blocks: &'static [([u8; 3], BlockState)],
+    }
+
+    include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+
+    #[test]
+    fn templates_match_statics() {
+        assert_eq!(TEMPLATES.len(), bake::template_count());
+        for &(id, ref old) in TEMPLATES {
+            let new = super::Template::get(id);
+            assert_eq!(old.size, new.size(), "{id}");
+            assert!(
+                old.blocks.iter().copied().eq(new
+                    .blocks()
+                    .iter()
+                    .map(|block| { (block.position, block.state) })),
+                "{id}"
+            );
         }
     }
 }

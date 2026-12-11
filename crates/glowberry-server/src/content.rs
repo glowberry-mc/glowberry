@@ -19,6 +19,7 @@ const IMAGES: &[Spec] = &[
     glowberry_data::IMAGE,
     glowberry_terrain::IMAGE,
     glowberry_features::IMAGE,
+    glowberry_structures::IMAGE,
 ];
 
 pub(super) struct AcceptedEula(());

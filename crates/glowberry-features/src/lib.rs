@@ -37,5 +37,5 @@ mod trig;
 mod underground;
 pub mod value;
 
-pub use bake::IMAGE;
+pub use bake::{IMAGE, templates as template_source};
 pub use predicate::survives;

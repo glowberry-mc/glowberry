@@ -23,7 +23,7 @@ use crate::{
     World,
     placement::Terrain,
     start::{Bounds, Piece, PieceKind},
-    template::{self, Laying, Template},
+    template::{self, Laying, Template, TemplateId},
     transform::{Mirror, Rotation},
 };
 
@@ -85,7 +85,7 @@ fn select_aliases(
 }
 
 /// One socket in a template, stored in its file's order before shuffling.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Connector {
     pub position: [i32; 3],
     pub front: Direction,
@@ -165,7 +165,7 @@ struct Element {
 }
 
 impl Element {
-    fn template(&self) -> Option<&'static Template> {
+    fn template(&self) -> Option<TemplateId> {
         // The vanilla pool names a fifth stair template that the pack lacks.
         // It still takes its turn as a choice, with no connectors to attach.
         if matches!(self.kind, EMPTY | FEATURE | LIST)
@@ -173,7 +173,7 @@ impl Element {
         {
             return None;
         }
-        Some(template::known(self.asset).get())
+        Some(template::known(self.asset))
     }
 
     fn bounds(&self, pos: [i32; 3], turn: Rotation) -> Bounds {
@@ -187,15 +187,15 @@ impl Element {
         }
         self.template().map_or_else(
             || Bounds::spanning(pos, pos),
-            |template| template.bounds(pos, turn, [0; 2]),
+            |template| template.get().bounds(pos, turn, [0; 2]),
         )
     }
 
-    fn connectors(&self) -> &[Connector] {
+    fn append_connectors(&self, output: &mut Vec<Connector>) {
         match self.kind {
-            FEATURE => std::slice::from_ref(&FEATURE_CONNECTOR),
-            LIST => ELEMENTS[usize::from(self.children[0])].connectors(),
-            _ => self.template().map_or(&[], |template| template.connectors),
+            FEATURE => output.push(FEATURE_CONNECTOR),
+            LIST => ELEMENTS[usize::from(self.children[0])].append_connectors(output),
+            _ => output.extend(self.template().into_iter().flat_map(TemplateId::connectors)),
         }
     }
 
@@ -206,7 +206,7 @@ impl Element {
         random: &mut CarverRandom,
     ) -> &'a [Connector] {
         output.clear();
-        output.extend_from_slice(self.connectors());
+        self.append_connectors(output);
         shuffle(output, random);
         output.sort_by_key(|connector| Reverse(connector.selection));
         for connector in output.iter_mut() {
@@ -441,21 +441,22 @@ fn capped_blocks(
         return Vec::new();
     }
     let [x, y, z] = laying.origin;
-    let palette = template.palette(laying.origin);
-    let mut data = template.data.iter().peekable();
-    let mut order: Vec<_> = template
-        .blocks
+    let payload = template.payload();
+    let palette = template::palette(payload, laying.origin);
+    let mut data = payload.slice(payload.data).iter().peekable();
+    let mut order: Vec<_> = payload
+        .slice(payload.blocks)
         .iter()
         .enumerate()
-        .filter_map(|(index, &(pos, state))| {
+        .filter_map(|(index, block)| {
             let nbt = data
-                .next_if(|(at, _)| usize::from(*at) == index)
-                .map(|&(_, nbt)| nbt);
-            let state = palette[usize::from(state)];
+                .next_if(|entry| entry.index as usize == index)
+                .map(|entry| payload.slice(entry.nbt));
+            let state = palette[usize::from(block.state)];
             if state.block() == block::STRUCTURE_BLOCK.block() {
                 return None;
             }
-            let pos = laying.block(pos.map(i32::from));
+            let pos = laying.block(block.position.map(i32::from));
             processed_state(world, pos, base, state, nbt, processors, false)
                 .map(|state| (pos, state))
         })
@@ -544,7 +545,10 @@ fn place_element(
         }
         return;
     }
-    let template = element.template().expect("a single piece has a template");
+    let template = element
+        .template()
+        .expect("a single piece has a template")
+        .get();
     let terrain_matching = element.projection == MATCH_TERRAIN;
     let laying = Laying {
         origin: piece.origin,
@@ -558,7 +562,7 @@ fn place_element(
     let processors = PROCESSORS
         .binary_search_by_key(&element.processors, |&(id, _)| id)
         .map_or(&[][..], |index| PROCESSORS[index].1);
-    let capped = capped_blocks(template, &laying, world, processors, base);
+    let capped = capped_blocks(&template, &laying, world, processors, base);
     template.place_processed(
         world,
         random,
