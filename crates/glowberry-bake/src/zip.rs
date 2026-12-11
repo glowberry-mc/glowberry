@@ -279,10 +279,10 @@ impl<R: Read + Seek> Archive<R> {
         }
         // Extra room for deflate overhead, with a bound on input as well as output.
         if entry.size > limit || entry.compressed > limit.saturating_mul(2) {
-            return Err(invalid("the ZIP entry entry is too large"));
+            return Err(invalid("the ZIP entry is too large"));
         }
         if entry.flags & 0x2041 != 0 {
-            return Err(invalid("the ZIP entry entry is encrypted"));
+            return Err(invalid("the ZIP entry is encrypted"));
         }
         let mut local = [0; 30];
         let Some(header_end) = entry

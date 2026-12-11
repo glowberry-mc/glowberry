@@ -19,7 +19,7 @@ cargo xtask datagen
 cargo build --release -p glowberry-server
 ```
 
-This builds `target/release/glowberry`. From a checkout, set `GLOWBERRY_DATA_DIR="$PWD/data/generated"` to bake directly from the data generator's output.
+This builds `target/release/glowberry`. In a checkout, `cargo run --release -p glowberry-server` uses `data/generated` by default. When running the binary directly, set `GLOWBERRY_DATA_DIR="$PWD/data/generated"` to use that directory.
 
 On first start Glowberry writes `server.properties` in its working directory with the defaults for the settings it supports. It adds missing settings on later starts, keeps unknown entries and logs each unknown key once per start.
 

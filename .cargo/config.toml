@@ -1,6 +1,9 @@
 [alias]
 xtask = "run --package xtask --"
 
+[env]
+GLOWBERRY_DATA_DIR = { value = "data/generated", relative = true }
+
 [target.wasm32-unknown-unknown]
 # Installed guests carry code and data. DWARF sections can exceed the loader's file cap.
 rustflags = ["-C", "strip=debuginfo"]

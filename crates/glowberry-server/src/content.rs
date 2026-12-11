@@ -41,6 +41,7 @@ pub fn open(eula: AcceptedEula, explicit_jar: Option<OsString>) -> Result<(), St
     let cache = env::var_os("GLOWBERRY_CACHE")
         .map_or_else(|| PathBuf::from("cache"), PathBuf::from)
         .join(VERSION_NAME);
+    jar::remove_stale_downloads(&cache);
     let images = cache.join(glowberry_bake::build_key(IMAGES));
     if explicit_jar.is_none()
         && let Some(data) = env::var_os("GLOWBERRY_DATA_DIR")
@@ -79,8 +80,7 @@ fn open_jar(
     requested: Option<&Path>,
 ) -> Result<Box<dyn Source>, glowberry_bake::Error> {
     let (file, path) = jar::get(eula, cache, requested).map_err(glowberry_bake::Error::new)?;
-    let source = jar::source(cache, file, &path)
-        .map_err(|e| glowberry_bake::Error::new(format!("reading {}: {e}", path.display())))?;
+    let source = jar::source(cache, file, &path).map_err(glowberry_bake::Error::new)?;
     Ok(Box::new(source))
 }
 
@@ -88,14 +88,31 @@ pub fn require_eula() -> Result<AcceptedEula, String> {
     if env::var("GLOWBERRY_EULA").is_ok_and(|value| value.eq_ignore_ascii_case("true")) {
         return Ok(AcceptedEula(()));
     }
-    read_eula()
+    check_eula(Path::new("eula.txt"))
 }
 
 #[cold]
-fn read_eula() -> Result<AcceptedEula, String> {
-    let path = Path::new("eula.txt");
-    let accepted = match fs::read(path) {
-        Ok(contents) => String::from_utf8_lossy(&contents)
+fn check_eula(path: &Path) -> Result<AcceptedEula, String> {
+    let problem = match read_eula(path) {
+        Ok(true) => return Ok(AcceptedEula(())),
+        Ok(false) => None,
+        Err(e) => Some(e),
+    };
+    let mut message = format!(
+        "Glowberry needs Minecraft {VERSION_NAME}'s data from Mojang's server jar.\n\
+         You must agree to the Minecraft EULA first (https://aka.ms/MinecraftEULA).\n\
+         Set eula=true in eula.txt, or GLOWBERRY_EULA=true, and start again."
+    );
+    if let Some(problem) = problem {
+        message.push('\n');
+        message.push_str(&problem);
+    }
+    Err(message)
+}
+
+fn read_eula(path: &Path) -> Result<bool, String> {
+    match fs::read(path) {
+        Ok(contents) => Ok(String::from_utf8_lossy(&contents)
             .lines()
             .rev()
             .find_map(|line| {
@@ -108,7 +125,7 @@ fn read_eula() -> Result<AcceptedEula, String> {
                 let rest = rest.trim_start();
                 (key == "eula").then(|| rest.strip_prefix(['=', ':']).unwrap_or(rest).trim_start())
             })
-            .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+            .is_some_and(|value| value.eq_ignore_ascii_case("true"))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let mut options = fs::OpenOptions::new();
             match options.write(true).create_new(true).open(path) {
@@ -121,16 +138,31 @@ fn read_eula() -> Result<AcceptedEula, String> {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(format!("creating {}: {e}", path.display())),
             }
-            false
+            Ok(false)
         }
-        Err(e) => return Err(format!("reading {}: {e}", path.display())),
-    };
-    if accepted {
-        return Ok(AcceptedEula(()));
+        Err(e) => Err(format!("reading {}: {e}", path.display())),
     }
-    Err(format!(
-        "Glowberry needs Minecraft {VERSION_NAME}'s data from Mojang's server jar.\n\
-         You must agree to the Minecraft EULA first (https://aka.ms/MinecraftEULA).\n\
-         Set eula=true in eula.txt, or GLOWBERRY_EULA=true, and start again."
-    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eula_instructions_survive_a_failed_file_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing/eula.txt");
+        let Err(message) = check_eula(&path) else {
+            panic!("accepted an absent EULA");
+        };
+        assert!(
+            message.contains("https://aka.ms/MinecraftEULA"),
+            "{message}"
+        );
+        assert!(message.contains("GLOWBERRY_EULA=true"), "{message}");
+        assert!(
+            message.contains(&format!("creating {}", path.display())),
+            "{message}"
+        );
+    }
 }

@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use glowberry_bake::{JarSource, zip::Archive};
@@ -20,6 +20,9 @@ const PIN: Download<'static> = Download {
     sha1: SERVER_JAR_SHA1,
     size: SERVER_JAR_SIZE,
 };
+const PART_PREFIX: &str = "server.jar.part-";
+const PART_RANDOM_LEN: usize = 6;
+const PART_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 struct Download<'a> {
     url: &'a str,
@@ -75,18 +78,55 @@ pub(super) fn get(
         })
 }
 
-pub(super) fn source(cache: &Path, file: File, path: &Path) -> io::Result<JarSource<File>> {
-    let mut outer = Archive::open(file)?;
+pub(super) fn source(cache: &Path, file: File, path: &Path) -> Result<JarSource<File>, String> {
+    let mut outer = Archive::open(file).map_err(|e| format!("reading {}: {e}", path.display()))?;
     let entry = format!("META-INF/versions/{VERSION_NAME}/server-{VERSION_NAME}.jar");
-    fs::create_dir_all(cache)?;
-    let mut inner = tempfile::tempfile_in(cache)?;
-    if !outer.copy(&entry, 256 << 20, &mut inner)? {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("missing {entry}"),
-        ));
+    fs::create_dir_all(cache)
+        .map_err(|e| format!("creating cache directory {}: {e}", cache.display()))?;
+    let mut inner = tempfile::tempfile_in(cache)
+        .map_err(|e| format!("creating a temporary jar in {}: {e}", cache.display()))?;
+    if !outer.copy(&entry, 256 << 20, &mut inner).map_err(|e| {
+        format!(
+            "extracting {entry} from {} into {}: {e}",
+            path.display(),
+            cache.display()
+        )
+    })? {
+        return Err(format!("{} is missing {entry}", path.display()));
     }
     JarSource::new(inner, path.display().to_string(), PIN.sha1)
+        .map_err(|e| format!("reading the inner jar from {}: {e}", path.display()))
+}
+
+/// Recover space after an interrupted download. Use the last write time so
+/// concurrent downloads that are still making progress keep their files.
+pub(super) fn remove_stale_downloads(cache: &Path) {
+    let Ok(entries) = fs::read_dir(cache) else {
+        return;
+    };
+    let cutoff = SystemTime::now() - PART_MAX_AGE;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(suffix) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(PART_PREFIX))
+        else {
+            continue;
+        };
+        if suffix.len() == PART_RANDOM_LEN
+            && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            && entry.metadata().is_ok_and(|meta| {
+                meta.is_file() && meta.modified().is_ok_and(|modified| modified < cutoff)
+            })
+        {
+            let path = entry.path();
+            if let Err(e) = fs::remove_file(&path)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                warn!("Could not remove stale download {}: {e}", path.display());
+            }
+        }
+    }
 }
 
 fn agent() -> ureq::Agent {
@@ -100,15 +140,25 @@ fn agent() -> ureq::Agent {
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_per_read(Some(Duration::from_secs(30)))
-        .timeout_global(Some(Duration::from_secs(300)))
         .build()
         .new_agent()
 }
 
 fn download(agent: &ureq::Agent, pin: &Download<'_>, path: &Path) -> io::Result<File> {
     let dir = path.parent().expect("the jar is inside a cache directory");
-    fs::create_dir_all(dir)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
+    fs::create_dir_all(dir).map_err(|e| {
+        io::Error::other(format!("creating cache directory {}: {e}", dir.display()))
+    })?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(PART_PREFIX)
+        .rand_bytes(PART_RANDOM_LEN)
+        .tempfile_in(dir)
+        .map_err(|e| {
+            io::Error::other(format!(
+                "creating a temporary jar in {}: {e}",
+                dir.display()
+            ))
+        })?;
     let mut response = agent.get(pin.url).call().map_err(io::Error::other)?;
     if !response.status().is_success() {
         return Err(io::Error::other(format!("HTTP {}", response.status())));
@@ -182,6 +232,30 @@ mod tests {
     use std::{io::BufRead, net::TcpListener, thread};
 
     use super::*;
+
+    #[test]
+    fn removes_only_stale_download_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = tempfile::Builder::new()
+            .prefix(PART_PREFIX)
+            .rand_bytes(PART_RANDOM_LEN)
+            .tempfile_in(dir.path())
+            .unwrap();
+        let stale = dir.path().join(format!("{PART_PREFIX}Ab123z"));
+        let unrelated = dir.path().join(format!("{PART_PREFIX}notes.txt"));
+        let jar = dir.path().join("server.jar");
+        let modified = SystemTime::now() - 2 * PART_MAX_AGE;
+        for path in [&stale, &unrelated, &jar] {
+            File::create(path).unwrap().set_modified(modified).unwrap();
+        }
+
+        remove_stale_downloads(dir.path());
+
+        assert!(!stale.exists());
+        assert!(fresh.path().is_file());
+        assert!(unrelated.is_file());
+        assert!(jar.is_file());
+    }
 
     #[test]
     fn downloads_only_publish_a_complete_jar_with_the_pinned_digest() {
