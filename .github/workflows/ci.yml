@@ -164,11 +164,13 @@ jobs:
   # Fork workflows can restore caches saved on the default branch, so drop
   # the test binaries once every bot mode has passed. A failed run keeps
   # them so its failed jobs can be rerun; the cache expires within a week.
+  # On Blacksmith the cache lives in Blacksmith's store rather than GitHub's,
+  # so a missing entry here is expected and only noted.
   drop-binaries:
     name: Drop test binaries
     needs: e2e
     if: ${{ success() }}
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       actions: write
     steps:
@@ -176,7 +178,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           KEY: e2e-binaries-${{ github.run_id }}
-        run: gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"
+        run: |
+          if ! gh cache delete "$KEY" --repo "$GITHUB_REPOSITORY"; then
+            echo "::notice::No GitHub cache entry $KEY to delete"
+          fi
 
   gate:
     name: CI passed
@@ -201,7 +206,7 @@ jobs:
   docs:
     name: Build documentation
     if: github.event_name == 'pull_request'
-    runs-on: blacksmith-2vcpu-ubuntu-2604
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     defaults:
       run:
         working-directory: site
