@@ -1332,6 +1332,8 @@ fn edit_triggered_replan_uses_saved_path_destination_not_new_target() {
 
 #[test]
 fn change_rings_stay_unallocated_until_dimension_navigates() {
+    use glowberry_anvil::{ChunkData, Compression, RegionStorage};
+
     use crate::{
         config::{Config, LevelType},
         world::{Dimension, World},
@@ -1346,15 +1348,20 @@ fn change_rings_stay_unallocated_until_dimension_navigates() {
         ..Config::default()
     };
     let mut overworld = World::open(&config).unwrap();
-    for cx in 0..=1 {
-        let pos = ChunkPos { x: cx, z: 0 };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while overworld.chunk(pos).is_none() {
-            assert!(Instant::now() < deadline, "waiting for {pos:?}");
-            std::thread::sleep(Duration::from_millis(1));
-            overworld.tick();
+    let origin = ChunkPos { x: 0, z: 0 };
+    let load_chunks = |world: &mut World, positions: &[ChunkPos]| {
+        for &pos in positions {
+            world.chunk(pos);
         }
-    }
+        // Flat and saved chunks reply directly on the IO thread before it
+        // acknowledges the flush. The next tick installs those replies.
+        world.flush_save().recv().unwrap();
+        world.tick();
+        for &pos in positions {
+            assert!(world.has_entity_chunk(pos), "chunk {pos:?} did not load");
+        }
+    };
+    load_chunks(&mut overworld, &[origin, ChunkPos { x: 1, z: 0 }]);
     overworld.set_block(BlockPos::new(4, Y, 4), block::STONE);
     overworld.set_block(BlockPos::new(5, Y, 4), block::FIRE);
     assert!(
@@ -1393,15 +1400,31 @@ fn change_rings_stay_unallocated_until_dimension_navigates() {
     // Opening another dimension after the global surface table is warm must
     // still leave that dimension's rings unallocated through chunk loads and
     // block edits until a mob navigates there.
+    // A saved chunk exercises arrival without generating Nether terrain.
+    let chunk = ChunkData {
+        data_version: glowberry_data::WORLD_VERSION,
+        x: origin.x,
+        y: 0,
+        z: origin.z,
+        status: "minecraft:full".into(),
+        retrogen: None,
+        last_update: 0,
+        inhabited_time: 0,
+        light_on: false,
+        heightmaps: Vec::new(),
+        sections: Vec::new(),
+        extra: Default::default(),
+    };
+    RegionStorage::new(
+        Dimension::Nether.folder(&dir).join("region"),
+        Compression::default(),
+        1,
+    )
+    .write(origin.x, origin.z, &chunk.to_bytes().unwrap())
+    .unwrap();
     let mut nether = overworld.open_dimension(Dimension::Nether);
     overworld.hand_over(&mut nether);
-    let pos = ChunkPos { x: 0, z: 0 };
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while nether.chunk(pos).is_none() {
-        assert!(Instant::now() < deadline, "waiting for nether {pos:?}");
-        std::thread::sleep(Duration::from_millis(1));
-        nether.tick();
-    }
+    load_chunks(&mut nether, &[origin]);
     nether.set_block(BlockPos::new(4, 64, 4), block::STONE);
     nether.set_block(BlockPos::new(5, 64, 4), block::FIRE);
     assert!(
