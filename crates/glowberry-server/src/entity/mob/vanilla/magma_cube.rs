@@ -12,6 +12,8 @@ const JUMP_DELAY_FACTOR: u32 = 4;
 const MAX_SIZE: i32 = 127;
 /// Attack damage it deals on top of its attribute.
 const BITE: f32 = 2.0;
+/// Each piece takes the next corner, a quarter of the parent's width out.
+const SPLIT_CORNERS: [[f32; 2]; 4] = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
 
 pub(super) static MAGMA_CUBE: MobType = MobType {
     translation: "entity.minecraft.magma_cube",
@@ -101,6 +103,13 @@ pub(super) static MAGMA_CUBE: MobType = MobType {
         // A cube is checked for room as if it were a size 4.
         spawn_scale: 4.0,
         split: Some(Split {
+            count: |mob, rng| {
+                if size(mob) > 1 {
+                    rng.between(2, SPLIT_CORNERS.len() as i64) as u8
+                } else {
+                    0
+                }
+            },
             child: split_child,
         }),
         ..MobHooks::DEFAULT
@@ -207,6 +216,26 @@ fn drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 4]> {
     stacks
 }
 
+/// The pieces sit around the dead cube's middle and start at full health.
+fn split_child(parent: &Mob, child: &mut Mob, index: u8, rng: &mut Rng) {
+    let width = parent.dimensions()[0] as f32;
+    let [x, z] = SPLIT_CORNERS[usize::from(index)].map(|fraction| f64::from(fraction * width));
+    child.pos = [parent.pos[0] + x, parent.pos[1] + 0.5, parent.pos[2] + z];
+    set_size(child, size(parent) / 2, true);
+    child.yaw = rng.next_f32() * 360.0;
+    child.head_yaw = child.yaw;
+    child.no_ai = parent.no_ai;
+    child.flags = MobFlags::new(parent.flags.invulnerable(), false);
+    // A name, its visibility and persistence carry over.
+    if let Some(parent_extra) = &parent.extra {
+        for key in ["CustomName", "CustomNameVisible", "PersistenceRequired"] {
+            if let Some(value) = parent_extra.get(key) {
+                Arc::make_mut(child.extra.get_or_insert_with(Default::default))
+                    .insert(key, value.clone());
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -250,6 +279,13 @@ mod tests {
         let split = parent.ty.hooks.split.as_ref().unwrap();
         let mut rng = Rng::seeded(3);
         let mut seen = [false; 5];
+        let reach = f64::from(0.52_f32);
+        let corners = [
+            [10.0 - reach, 70.5, 10.0 - reach],
+            [10.0 + reach, 70.5, 10.0 - reach],
+            [10.0 - reach, 70.5, 10.0 + reach],
+            [10.0 + reach, 70.5, 10.0 + reach],
+        ];
         for _ in 0..200 {
             let count = (split.count)(&parent, &mut rng);
             seen[usize::from(count)] = true;
@@ -258,11 +294,7 @@ mod tests {
                 (split.child)(&parent, &mut piece, index, &mut rng);
                 assert_eq!(size(&piece), 2);
                 assert_eq!(piece.health, 4.0);
-                assert_eq!(piece.pos[1], 70.5);
-                // A quarter of the parent's width out on each axis at most.
-                let reach = f64::from(0.52_f32 * 4.0) / 4.0;
-                assert!((piece.pos[0] - 10.0).abs() <= reach + 1.0e-6);
-                assert!((piece.pos[2] - 10.0).abs() <= reach + 1.0e-6);
+                assert_eq!(piece.pos, corners[usize::from(index)]);
             }
         }
         assert_eq!(seen, [false, false, true, true, true]);

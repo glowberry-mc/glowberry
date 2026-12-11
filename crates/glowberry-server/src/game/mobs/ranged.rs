@@ -9,12 +9,45 @@ use crate::{
         nether::{CROSSBOW, PIGLIN},
     },
     game::projectiles::Shot,
+    rng::Rng,
     vitals::Difficulty,
 };
 
 const CLOCKWISE: u8 = 1;
 const BACKWARDS: u8 = 2;
 const OFF_HAND: u8 = 4;
+const STRAFE_AFTER_SIGHT_TICKS: i8 = 20;
+const STRAFE_REROLL_TICKS: u8 = 20;
+const STRAFE_TURN_CHANCE: f32 = 0.3;
+const MAX_BLIND_DRAW_TICKS: i8 = 60;
+
+fn bow_strafe(
+    rng: &mut Rng,
+    elapsed: &mut u8,
+    flags: &mut u8,
+    distance_squared: f64,
+    range_squared: f64,
+) -> Pursuit {
+    *elapsed += 1;
+    if *elapsed == STRAFE_REROLL_TICKS + 1 {
+        *elapsed = 1;
+        for direction in [CLOCKWISE, BACKWARDS] {
+            if rng.next_f32() < STRAFE_TURN_CHANCE {
+                *flags ^= direction;
+            }
+        }
+    }
+    let backwards = if distance_squared < range_squared * 0.25 {
+        true
+    } else {
+        distance_squared <= range_squared * 0.75 && *flags & BACKWARDS != 0
+    };
+    *flags = (*flags & !BACKWARDS) | (u8::from(backwards) * BACKWARDS);
+    Pursuit::Strafe {
+        backwards,
+        clockwise: *flags & CLOCKWISE != 0,
+    }
+}
 
 pub(super) fn hand_state(mob: &Mob) -> u8 {
     if mob.type_id.name() == PIGLIN {
@@ -37,6 +70,76 @@ pub(super) fn clear(mob: &mut Mob) {
 }
 
 impl Game {
+    pub(super) fn ranged_goal(
+        &mut self,
+        slot: Slot,
+        player: usize,
+        ranged: &Ranged,
+        hand: Hand,
+        visible: bool,
+        mut target: Target,
+    ) -> Target {
+        if ranged.weapon == CROSSBOW {
+            return self.crossbow_goal(slot, player, ranged, hand, visible, target);
+        }
+        let mob = self.entities.mob_mut(slot);
+        let was_using = hand_state(mob);
+        let [sight, mut strafe, draw, mut flags, _] = mob.state;
+        let sight = sight as i8;
+        let sight = match (visible, sight) {
+            (true, 1..) => sight.saturating_add(1),
+            (false, ..=-1) => sight.saturating_sub(1),
+            (true, _) => 1,
+            (false, _) => -1,
+        };
+        let distance = distance_squared(mob.pos, target.feet);
+        let range_squared = ranged.range.powi(2);
+        target.pursuit = Some(
+            if sight >= STRAFE_AFTER_SIGHT_TICKS && distance <= range_squared {
+                bow_strafe(
+                    &mut self.rng,
+                    &mut strafe,
+                    &mut flags,
+                    distance,
+                    range_squared,
+                )
+            } else {
+                strafe = 0;
+                Pursuit::Ranged
+            },
+        );
+
+        let difficulty = self.world.difficulty();
+        let mut state = mob.goals.hostile();
+        let release = draw > 0 && visible && draw >= ranged.draw;
+        let can_draw = sight >= -MAX_BLIND_DRAW_TICKS;
+        let draw = match (draw, release, can_draw) {
+            (_, true, _) => {
+                state.attack_cooldown =
+                    ranged.intervals[usize::from(difficulty == Difficulty::Hard)];
+                0
+            }
+            (0, false, _) => {
+                state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
+                let start = can_draw && state.attack_cooldown == 0;
+                if start {
+                    flags = (flags & !OFF_HAND) | (u8::from(hand == Hand::Off) * OFF_HAND);
+                }
+                u8::from(start)
+            }
+            (_, false, false) => 0,
+            (ticks, false, true) => ticks.saturating_add(1),
+        };
+        mob.state[..4].copy_from_slice(&[sight as u8, strafe, draw, flags]);
+        mob.goals.set_hostile(state);
+        mob.set_aggressive(true);
+        mob.sync.dirty |= was_using != hand_state(mob);
+
+        if release {
+            self.shoot_mob_arrow(slot, player, ranged, hand, target.feet);
+        }
+        target
+    }
 
     fn crossbow_goal(
         &mut self,

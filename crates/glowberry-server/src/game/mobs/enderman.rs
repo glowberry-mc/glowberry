@@ -246,12 +246,13 @@ impl Game {
             let distance = distance_squared(player.position, mob.pos);
             if stared_at_by(&self.world, mob, player) {
                 if distance < 16.0 {
-                    self.enderman_teleport(slot);
+                    self.reposition_enderman(slot, None);
                 }
                 mind.far_updates = 0;
             } else if distance > 256.0 {
                 let waited = mind.far_updates;
                 mind.far_updates = waited.saturating_add(1);
+                if waited >= FAR_UPDATES && self.reposition_enderman(slot, Some(index)) {
                     mind.far_updates = 0;
                 }
             }
@@ -441,13 +442,45 @@ impl Game {
             && self.rng.next_f32() * 30.0 < (brightness - 0.4) * 2.0
         {
             enderman::set_target(self.entities.mob_mut(slot), 0);
-            self.enderman_teleport(slot);
+            self.reposition_enderman(slot, None);
             return true;
         }
         false
     }
 
-
+    /// Samples a broad box for an escape, or a narrow box shifted towards
+    /// the player the enderman is pursuing.
+    fn reposition_enderman(&mut self, slot: Slot, pursuit: Option<usize>) -> bool {
+        let mob = self.entities.mob(slot);
+        let origin = mob.pos;
+        let (width, half_height, pull) = match pursuit {
+            Some(index) => {
+                let player = &self.players[index];
+                let [px, py, pz] = player.actor().eye_position();
+                let separation = [
+                    origin[0] - px,
+                    origin[1] + mob.dimensions()[1] * 0.5 - py,
+                    origin[2] - pz,
+                ];
+                let distance = separation.iter().map(|v| v * v).sum::<f64>().sqrt();
+                let pull = if distance < 1.0e-5 {
+                    [0.0; 3]
+                } else {
+                    separation.map(|v| (v / distance) * 16.0)
+                };
+                (8.0, 8, pull)
+            }
+            None if mob.health <= 0.0 => return false,
+            None => (64.0, 32, [0.0; 3]),
+        };
+        let offset = [
+            (self.rng.next_f64() - 0.5) * width,
+            self.rng.between(-half_height, half_height - 1) as f64,
+            (self.rng.next_f64() - 0.5) * width,
+        ];
+        let candidate = std::array::from_fn(|axis| origin[axis] + offset[axis] - pull[axis]);
+        self.enderman_teleport_to(slot, candidate)
+    }
 
     /// Drops down from `to` to the first block that stops movement and lands
     /// on it, if the ground is safe and the space dry and clear.
@@ -551,7 +584,7 @@ impl Game {
     ) -> bool {
         if crate::enchantments::damage_tag(source, tags::damage_type::IS_PROJECTILE) {
             for _ in 0..64 {
-                if self.enderman_teleport(slot) {
+                if self.reposition_enderman(slot, None) {
                     break;
                 }
             }
@@ -563,7 +596,7 @@ impl Game {
                 || self.entities.by_id(id).is_some_and(Entities::is_mob)
         });
         if !living && self.rng.below(10) != 0 {
-            self.enderman_teleport(slot);
+            self.reposition_enderman(slot, None);
         }
         hurt
     }

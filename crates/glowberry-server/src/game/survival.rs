@@ -1249,7 +1249,11 @@ impl Game {
         } else if fits(Stance::Crawling) {
             player.stance = Stance::Crawling;
         }
-        if let Some(damage) = player.vitals.tick_food(difficulty) {
+        let natural_regeneration = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:natural_health_regeneration", true);
+        if let Some(damage) = player.vitals.tick_food(difficulty, natural_regeneration) {
             self.hurt(index, DamageKind::Starve, damage);
         }
     }
@@ -1307,7 +1311,10 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::entity_chunks::tests::{TestWorld, join_probe, load, open_game};
+    use glowberry_anvil::gamerules::{RuleValue, find_rule};
     use glowberry_data::block;
+    use uuid::Uuid;
 
     #[test]
     fn soft_blocks_cushion_falls() {
@@ -1316,6 +1323,39 @@ mod tests {
         assert_eq!(fall_multiplier(block::SLIME_BLOCK, true), 1.0);
         assert_eq!(fall_multiplier(block::RED_BED, false), 0.5);
         assert_eq!(fall_multiplier(block::STONE, false), 1.0);
+    }
+
+    #[test]
+    fn disabling_natural_regeneration_resets_the_healing_timer() {
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("glowberry-hunger-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        join_probe(&mut game, [8.5, -60.0, 8.5]);
+        let rule = find_rule("natural_health_regeneration").unwrap();
+
+        for (food, saturation, period, healed) in [(20, 5.0, 10, 5.0 / 6.0), (18, 0.0, 80, 1.0)] {
+            game.players[0].vitals = Vitals {
+                health: 10.0,
+                food,
+                saturation,
+                food_timer: period - 1,
+                ..Vitals::default()
+            };
+            assert!(game.world.set_game_rule(rule, RuleValue::Bool(false)));
+            game.tick_vitals(0);
+            assert_eq!(game.players[0].vitals.health, 10.0);
+            assert_eq!(game.players[0].vitals.exhaustion, 0.0);
+
+            assert!(game.world.set_game_rule(rule, RuleValue::Bool(true)));
+            for _ in 1..period {
+                game.tick_vitals(0);
+            }
+            assert_eq!(game.players[0].vitals.health, 10.0);
+            game.tick_vitals(0);
+            assert_eq!(game.players[0].vitals.health, 10.0 + healed);
+        }
+        game.world.shutdown();
     }
 }
 

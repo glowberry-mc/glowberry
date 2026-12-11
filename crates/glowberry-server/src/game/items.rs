@@ -19,6 +19,7 @@ use crate::{
         item::{DroppedItem, SyncState, THROWN_DELAY},
         mob::Mob,
     },
+    rng::Rng,
     world::chunk::ChunkPos,
 };
 
@@ -26,6 +27,22 @@ use crate::{
 const TRACKING_RANGE: f64 = 96.0;
 /// Positions closer than this to what viewers have aren't worth sending.
 const MIN_MOVE_SQ: f64 = 7.629_394_5e-6;
+
+fn drop_heading(rng: &mut Rng) -> [f32; 2] {
+    let angle = rng.next_f32() * std::f32::consts::TAU;
+    [angle.cos(), angle.sin()]
+}
+
+fn toss_velocity(rng: &mut Rng, yaw: f32, pitch: f32) -> [f64; 3] {
+    let (sin_pitch, cos_pitch) = pitch.to_radians().sin_cos();
+    let (sin_yaw, cos_yaw) = yaw.to_radians().sin_cos();
+    let forward = [-sin_yaw * cos_pitch, -sin_pitch, cos_yaw * cos_pitch];
+    let [x, z] = drop_heading(rng);
+    let spread = 0.02 * rng.next_f32();
+    let lift = (rng.next_f32() - rng.next_f32()) * 0.1;
+    let [vx, vy, vz] = forward.map(|axis| axis * 0.3);
+    [vx + x * spread, vy + 0.1 + lift, vz + z * spread].map(f64::from)
+}
 
 impl Game {
     pub(super) fn tick_item(&mut self, slot: Slot) {
@@ -61,6 +78,27 @@ impl Game {
         self.entities.add_item(entity);
     }
 
+    /// A player lets go of a stack: thrown ahead from their eyes, or, when
+    /// they die, scattered around them.
+    pub(super) fn drop_from_player(&mut self, index: usize, stack: ItemStack, scatter: bool) {
+        if stack.is_empty() {
+            return;
+        }
+        let player = &self.players[index];
+        let eye = player.actor().eye_position();
+        let pos = [eye[0], eye[1] - 0.3, eye[2]];
+        let (vel, thrower) = if scatter {
+            let speed = self.rng.next_f32() * 0.5;
+            let [x, z] = drop_heading(&mut self.rng);
+            ([f64::from(-z * speed), 0.2, f64::from(x * speed)], None)
+        } else {
+            (
+                toss_velocity(&mut self.rng, player.yaw, player.pitch),
+                Some(player.uuid.as_u128()),
+            )
+        };
+        self.spawn_item(pos, vel, stack, THROWN_DELAY, thrower);
+    }
 
     /// Throws whatever a player's inventory let go of this tick.
     pub(super) fn throw_from_inventory(&mut self, index: usize) {
@@ -70,6 +108,27 @@ impl Game {
         }
     }
 
+    /// Drops an item from `/give` that didn't fit in the player's inventory:
+    /// no pickup delay and reserved for that player, as in vanilla.
+    pub(super) fn drop_given_item(&mut self, index: usize, stack: ItemStack) {
+        if stack.is_empty() {
+            return;
+        }
+        let player = &self.players[index];
+        let eye = player.actor().eye_position();
+        let pos = [eye[0], eye[1] - 0.3, eye[2]];
+        let uuid = player.uuid.as_u128();
+        let vel = toss_velocity(&mut self.rng, player.yaw, player.pitch);
+        let id = self.next_entity_id;
+        self.next_entity_id += 1;
+        let entity_uuid = (u128::from(self.rng.next_u64()) << 64 | u128::from(self.rng.next_u64()))
+            & !(0xF000 << 64 | 0xC000 << 48)
+            | (0x4000 << 64 | 0x8000 << 48);
+        let mut entity = DroppedItem::new(id, entity_uuid, pos, vel, stack, &mut self.rng);
+        entity.pickup_delay = 0;
+        entity.owner = Some(uuid);
+        self.entities.add_item(entity);
+    }
 
     /// A player walking over items picks up what fits.
     pub(super) fn pick_up_items(&mut self, index: usize) {

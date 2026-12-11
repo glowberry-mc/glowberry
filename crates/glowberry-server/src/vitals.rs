@@ -10,6 +10,14 @@ pub const MAX_FOOD: i32 = 20;
 const SAFE_FALL_DISTANCE: f64 = 3.0;
 /// Exhaustion over this costs saturation, then food.
 const EXHAUSTION_PER_POINT: f32 = 4.0;
+const SATURATED_HEAL_TICKS: i32 = 10;
+const FOOD_EFFECT_TICKS: i32 = 80;
+const HEAL_EXHAUSTION: f32 = 6.0;
+
+enum FoodEffect {
+    Heal { exhaustion: f32 },
+    Starve,
+}
 
 /// Damage types the game knows so far, with what vanilla's registry says of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +159,59 @@ impl Vitals {
         self.exhaustion = (self.exhaustion + amount).min(40.0);
     }
 
+    /// One tick of the food clock: exhaustion eats saturation then food,
+    /// a full stomach heals, an empty one starves. Returns starvation
+    /// damage to deal, if any.
+    pub fn tick_food(&mut self, difficulty: Difficulty, natural_regeneration: bool) -> Option<f32> {
+        if self.exhaustion > EXHAUSTION_PER_POINT {
+            self.exhaustion -= EXHAUSTION_PER_POINT;
+            if self.saturation > 0.0 {
+                self.saturation = (self.saturation - 1.0).max(0.0);
+            } else if difficulty != Difficulty::Peaceful {
+                self.food = (self.food - 1).max(0);
+            }
+        }
+        let can_heal = natural_regeneration && self.health > 0.0 && self.health < MAX_HEALTH;
+        let (effect, interval) = match self.food {
+            ..=0 => (FoodEffect::Starve, FOOD_EFFECT_TICKS),
+            MAX_FOOD.. if can_heal && self.saturation > 0.0 => (
+                FoodEffect::Heal {
+                    exhaustion: self.saturation.min(HEAL_EXHAUSTION),
+                },
+                SATURATED_HEAL_TICKS,
+            ),
+            18.. if can_heal => (
+                FoodEffect::Heal {
+                    exhaustion: HEAL_EXHAUSTION,
+                },
+                FOOD_EFFECT_TICKS,
+            ),
+            _ => {
+                self.food_timer = 0;
+                return None;
+            }
+        };
+        self.food_timer += 1;
+        if self.food_timer < interval {
+            return None;
+        }
+        self.food_timer = 0;
+        match effect {
+            FoodEffect::Heal { exhaustion } => {
+                self.heal(exhaustion / HEAL_EXHAUSTION);
+                self.add_exhaustion(exhaustion);
+                None
+            }
+            FoodEffect::Starve => {
+                let health_floor = match difficulty {
+                    Difficulty::Hard => return Some(1.0),
+                    Difficulty::Normal => 1.0,
+                    Difficulty::Easy | Difficulty::Peaceful => 10.0,
+                };
+                (self.health > health_floor).then_some(1.0)
+            }
+        }
+    }
 
     /// Counts a vertical move towards the fall. On landing, returns the
     /// distance fallen if there is any, and starts counting afresh.
@@ -285,16 +346,16 @@ mod tests {
         let mut vitals = Vitals::default();
         // Sprinting a block costs 0.1; 40 blocks spends one point.
         vitals.add_exhaustion(4.1);
-        vitals.tick_food(Difficulty::Easy);
+        vitals.tick_food(Difficulty::Easy, true);
         assert_eq!(vitals.saturation, 4.0);
         assert_eq!(vitals.food, 20);
         vitals.saturation = 0.0;
         vitals.add_exhaustion(4.1);
-        vitals.tick_food(Difficulty::Easy);
+        vitals.tick_food(Difficulty::Easy, true);
         assert_eq!(vitals.food, 19);
         // Peaceful never costs food.
         vitals.add_exhaustion(4.1);
-        vitals.tick_food(Difficulty::Peaceful);
+        vitals.tick_food(Difficulty::Peaceful, true);
         assert_eq!(vitals.food, 19);
     }
 
@@ -305,10 +366,10 @@ mod tests {
             ..Vitals::default()
         };
         for _ in 0..9 {
-            vitals.tick_food(Difficulty::Easy);
+            vitals.tick_food(Difficulty::Easy, true);
         }
         assert_eq!(vitals.health, 10.0);
-        vitals.tick_food(Difficulty::Easy);
+        vitals.tick_food(Difficulty::Easy, true);
         // 5 saturation heals 5/6 and costs 5 exhaustion.
         assert!((vitals.health - (10.0 + 5.0 / 6.0)).abs() < 1e-6);
         assert_eq!(vitals.exhaustion, 5.0);
@@ -323,10 +384,10 @@ mod tests {
             ..Vitals::default()
         };
         for _ in 0..79 {
-            vitals.tick_food(Difficulty::Easy);
+            vitals.tick_food(Difficulty::Easy, true);
         }
         assert_eq!(vitals.health, 10.0);
-        vitals.tick_food(Difficulty::Easy);
+        vitals.tick_food(Difficulty::Easy, true);
         assert_eq!(vitals.health, 11.0);
         assert_eq!(vitals.exhaustion, 6.0);
     }
@@ -341,13 +402,13 @@ mod tests {
         };
         let mut hits = 0;
         for _ in 0..240 {
-            if let Some(damage) = vitals.tick_food(Difficulty::Easy) {
+            if let Some(damage) = vitals.tick_food(Difficulty::Easy, true) {
                 vitals.health -= damage;
                 hits += 1;
             }
         }
         assert_eq!((hits, vitals.health), (1, 10.0));
-        assert!((0..80).any(|_| vitals.tick_food(Difficulty::Hard).is_some()));
+        assert!((0..80).any(|_| vitals.tick_food(Difficulty::Hard, false).is_some()));
     }
 
     #[test]

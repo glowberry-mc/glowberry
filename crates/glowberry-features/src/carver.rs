@@ -337,10 +337,12 @@ impl CaveWalk {
     ) {
         let random = &mut CarverRandom::new(seed);
         let fork = random.below(self.length / 2) + self.length / 4;
+        let sheer = random.below(6) == 0;
         let mut drift = Drift::default();
         for step in first..self.length {
             let radius = swell(step, self.length, thickness);
             at.advance();
+            at.pitch *= if sheer { 0.92 } else { 0.7 };
             at.pitch += drift.pitch * 0.1;
             at.yaw += drift.yaw * 0.1;
             drift.pitch *= 0.9;
