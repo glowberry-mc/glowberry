@@ -25,8 +25,7 @@ impl Temperature {
     }
 
     pub fn at(&self, base: f32, frozen: bool, [x, y, z]: [i32; 3], sea_level: i32) -> f32 {
-        let (x, z) = (f64::from(x), f64::from(z));
-        let base = if frozen && self.in_warm_patch(x, z) {
+        let base = if frozen && self.in_warm_patch(f64::from(x), f64::from(z)) {
             0.2
         } else {
             base
@@ -35,9 +34,14 @@ impl Temperature {
         if y <= cooling_starts {
             return base;
         }
-        let jitter = 8.0 * self.altitude.sample(x / 8.0, z / 8.0);
-        let height = (y as f32 + jitter) - cooling_starts as f32;
-        base - (height * 0.05) / 40.0
+
+        // The altitude sampler rounds block coordinates to single precision first.
+        let variation = self
+            .altitude
+            .sample(f64::from(x as f32 / 8.0), f64::from(z as f32 / 8.0))
+            * 8.0;
+        let adjusted_height = variation + y as f32 - cooling_starts as f32;
+        base - adjusted_height * 0.05 / 40.0
     }
 
     fn in_warm_patch(&self, x: f64, z: f64) -> bool {

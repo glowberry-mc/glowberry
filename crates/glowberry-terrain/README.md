@@ -129,7 +129,11 @@ Some of what came out:
 - Pillars and icebergs: varying one noise input at a time isolated the
   height and roof limits. Columns with air, stone and water at chosen
   heights showed which blocks could change. Tracing the position random
-  draws pinned down the order of snow, ice and gaps.
+  draws pinned down the order of snow, ice and gaps. Columns near integer
+  heights show that the ridge noise gain rounds to single precision before
+  comparison with the double-precision surface gain. Deep water columns
+  show that the iceberg's lower bound truncates towards zero before
+  checking blocks.
 - Simplex: the constructor's random draws matched the existing gradient
   shuffle. Samples at and around triangle corners pinned down the gradient
   lookup, the falloff and the output scale. Successive samplers also check
@@ -137,7 +141,9 @@ Some of what came out:
 - Biome temperature: sampler fingerprints identified the three seeds and
   the order in which the ocean's three octaves are drawn. Controlled noise
   inputs showed the thresholds for warm patches. Samples at several sea
-  levels give the altitude adjustment and its rounding.
+  levels give the altitude adjustment and its rounding. Above 16,777,216
+  blocks, adjacent coordinates show that the altitude sampler receives
+  positions rounded to single precision.
 - The fluid picker: the harness reads the picker from vanilla's generator.
   Sweeping the height at several sea levels shows where it switches between
   its two fluid statuses, including when the sea level is lower than the

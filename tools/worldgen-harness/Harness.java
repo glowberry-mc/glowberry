@@ -166,6 +166,7 @@ public final class Harness {
          case "temperature" -> temperature(out);
          case "fluids" -> fluids(out, biomeSource);
          case "columns" -> columns(out);
+         case "columns-scan" -> scanColumns(out, args);
          case "density" -> density(out);
          case "volumes" -> volumes(out);
          case "chunks" -> chunks(out, pickChunks());
@@ -332,15 +333,33 @@ public final class Harness {
       try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("temperature.txt")))) {
          for (int i = 0; i < 6000; i++) {
             String name = names[random.nextInt(names.length)];
-            Biome biome = biomes.getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.withDefaultNamespace(name))).value();
             int x = random.nextInt(20001) - 10000, z = random.nextInt(20001) - 10000, y = heights[random.nextInt(heights.length)];
-            BlockPos pos = new BlockPos(x, y, z);
             int sea = switch (i % 3) { case 0 -> 25; case 1 -> 63; default -> 101; };
-            float exact = (float)temperature.invoke(biome, pos, sea);
-            w.println("minecraft:" + name + " " + x + " " + y + " " + z + " " + sea + " : " +
-               hex(exact) + " " + biome.coldEnoughToSnow(pos, sea) + " " + biome.shouldMeltFrozenOceanIcebergSlightly(pos, sea));
+            writeTemperature(w, biomes, temperature, name, x, y, z, sea);
+         }
+         writeTemperature(w, biomes, temperature, "taiga", 16_777_217, 159, 20_000_001, 63);
+         writeTemperature(w, biomes, temperature, "taiga", 16_777_217, 159, -25_000_003, 63);
+         writeTemperature(w, biomes, temperature, "taiga", 16_777_219, 162, 20_000_001, 63);
+         writeTemperature(w, biomes, temperature, "windswept_hills", 16_777_217, 119, 20_000_001, 63);
+         for (int i = 0; i < 600; i++) {
+            String name = names[random.nextInt(names.length)];
+            int x = (1 << 24) + random.nextInt(16) - 8, z = 30_000_000 - random.nextInt(4096);
+            int y = heights[random.nextInt(heights.length)];
+            int sea = switch (i % 3) { case 0 -> 25; case 1 -> 63; default -> 101; };
+            writeTemperature(w, biomes, temperature, name,
+               (i & 1) == 0 ? x : -x, y, (i & 2) == 0 ? z : -z, sea);
          }
       }
+   }
+
+   static void writeTemperature(final PrintWriter w, final HolderLookup.RegistryLookup<Biome> biomes,
+                                final java.lang.reflect.Method temperature, final String name,
+                                final int x, final int y, final int z, final int sea) throws Exception {
+      Biome biome = biomes.getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.withDefaultNamespace(name))).value();
+      BlockPos pos = new BlockPos(x, y, z);
+      float exact = (float)temperature.invoke(biome, pos, sea);
+      w.println("minecraft:" + name + " " + x + " " + y + " " + z + " " + sea + " : " +
+         hex(exact) + " " + biome.coldEnoughToSnow(pos, sea) + " " + biome.shouldMeltFrozenOceanIcebergSlightly(pos, sea));
    }
 
    static void noise(final Path out) throws IOException {
@@ -667,38 +686,86 @@ public final class Harness {
       java.util.Random points = new java.util.Random(842);
       try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("columns.txt")))) {
          for (long seed : SEEDS) {
-            var extensions = randomState(seed).materialSystem().surfaceExtensions();
+            var state = randomState(seed);
             for (int i = 0; i < 256; i++) {
                int x = points.nextInt(60_000_001) - 30_000_000, z = points.nextInt(60_000_001) - 30_000_000;
                int floor = points.nextInt(160) - 64;
                int top = i % 4 == 0 ? floor : Math.max(floor, settings.value().seaLevel());
                int lowest = points.nextInt(144) - 64;
-               String biomeName = i % 2 == 0 ? "minecraft:frozen_ocean" : "minecraft:deep_frozen_ocean";
-               var biome = biomes.getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biomeName))).value();
+               var biome = biomes.getOrThrow(i % 2 == 0 ? Biomes.FROZEN_OCEAN : Biomes.DEEP_FROZEN_OCEAN);
+               writeBadlandsColumn(w, state, seed, x, z, floor, top);
+               writeIcebergColumn(w, state, seed, x, z, floor, top, lowest, biome);
+            }
+         }
+         var state = randomState(42L);
+         // The last two columns are limited by the surface noise.
+         for (int[] point : new int[][]{
+            {5851, 3512}, {7203, 3625}, {1012, 3670}, {6589, 3983}, {5000, 4279}, {6462, 1478}, {2424, 2389}
+         }) {
+            writeBadlandsColumn(w, state, 42L, point[0], point[1], 60, 60);
+         }
+         var biome = biomes.getOrThrow(Biomes.DEEP_FROZEN_OCEAN);
+         for (int[] point : new int[][]{{6286, 4864}, {4201, 6866}, {455, 7104}}) {
+            writeIcebergColumn(w, state, 42L, point[0], point[1], 40, 63, 30, biome);
+         }
+         for (int[] point : new int[][]{{3057, 271}, {3065, 275}, {3066, 275}, {-105781, -801380}}) {
+            writeIcebergColumn(w, state, 42L, point[0], point[1], -40, 63, -50, biome);
+         }
+      }
+   }
 
-               var ground = new NoiseColumn(noiseMinY, noiseHeight);
-               for (int y = noiseMinY; y < floor; y++) ground.setSolid(y);
-               for (int y = floor; y < top; y++) ground.setFluid(y, Blocks.WATER.defaultBlockState());
-               extensions.extendErodedBadlands(ground, x, z);
-               w.println("badlands " + seed + " " + x + " " + z + " " + floor + " " + top + " : " + (ground.topBlockY() + 1));
+   /** Dump a rectangular grid on one of the synthetic columns used above. */
+   static void scanColumns(final Path out, final String[] args) throws IOException {
+      long seed = Long.parseLong(args[2]);
+      String shape = args[3];
+      int x0 = Integer.parseInt(args[4]), z0 = Integer.parseInt(args[5]);
+      int width = Integer.parseInt(args[6]), depth = Integer.parseInt(args[7]);
+      if (width < 1 || depth < 1) throw new IllegalArgumentException("scan dimensions must be positive");
+      if (!Set.of("badlands", "iceberg", "deep-iceberg").contains(shape))
+         throw new IllegalArgumentException("unknown column shape: " + shape);
 
-               var writes = new java.util.TreeMap<Integer, BlockState>();
-               BlockColumn column = new BlockColumn() {
-                  public BlockState getBlock(int y) {
-                     return writes.getOrDefault(y, (y < floor ? Blocks.STONE : y < top ? Blocks.WATER : Blocks.AIR).defaultBlockState());
-                  }
-
-                  public void setBlock(int y, BlockState block) {
-                     writes.put(y, block);
-                  }
-               };
-               extensions.extendFrozenOcean(lowest, biome, column, x, z, top);
-               w.print("iceberg " + seed + " " + x + " " + z + " " + floor + " " + top + " " + lowest + " " + biomeName + " :");
-               writes.forEach((y, block) -> w.print(" " + y + "=" + name(block)));
-               w.println();
+      var state = randomState(seed);
+      var biome = registries.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.DEEP_FROZEN_OCEAN);
+      try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out.resolve("columns.txt")))) {
+         for (int dz = 0; dz < depth; dz++) {
+            for (int dx = 0; dx < width; dx++) {
+               int x = x0 + dx, z = z0 + dz;
+               switch (shape) {
+                  case "badlands" -> writeBadlandsColumn(w, state, seed, x, z, 60, 60);
+                  case "iceberg" -> writeIcebergColumn(w, state, seed, x, z, 40, 63, 30, biome);
+                  case "deep-iceberg" -> writeIcebergColumn(w, state, seed, x, z, -40, 63, -50, biome);
+               }
             }
          }
       }
+   }
+
+   static void writeBadlandsColumn(final PrintWriter w, final RandomState state, final long seed,
+                                   final int x, final int z, final int floor, final int top) {
+      var ground = new NoiseColumn(noiseMinY, noiseHeight);
+      for (int y = noiseMinY; y < floor; y++) ground.setSolid(y);
+      for (int y = floor; y < top; y++) ground.setFluid(y, Blocks.WATER.defaultBlockState());
+      state.materialSystem().surfaceExtensions().extendErodedBadlands(ground, x, z);
+      w.println("badlands " + seed + " " + x + " " + z + " " + floor + " " + top + " : " + (ground.topBlockY() + 1));
+   }
+
+   static void writeIcebergColumn(final PrintWriter w, final RandomState state, final long seed,
+                                  final int x, final int z, final int floor, final int top,
+                                  final int lowest, final Holder.Reference<Biome> biome) {
+      var writes = new java.util.TreeMap<Integer, BlockState>();
+      BlockColumn column = new BlockColumn() {
+         public BlockState getBlock(int y) {
+            return writes.getOrDefault(y, (y < floor ? Blocks.STONE : y < top ? Blocks.WATER : Blocks.AIR).defaultBlockState());
+         }
+
+         public void setBlock(int y, BlockState block) {
+            writes.put(y, block);
+         }
+      };
+      state.materialSystem().surfaceExtensions().extendFrozenOcean(lowest, biome.value(), column, x, z, top);
+      w.print("iceberg " + seed + " " + x + " " + z + " " + floor + " " + top + " " + lowest + " " + biome.key().identifier() + " :");
+      writes.forEach((y, block) -> w.print(" " + y + "=" + name(block)));
+      w.println();
    }
 
    /** Read the picker at both sides of the lava cutoff with several sea levels. */
