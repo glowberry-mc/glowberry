@@ -92,7 +92,7 @@ Priorities, in order: low RAM, then speed, then vanilla parity. Parity still mat
 ## Working here
 
 - `glowberry bake` opens or bakes the content images and exits; `cargo xtask ram` runs it before its trials so no trial counts a bake.
-- On pull requests and pushes to `main`, CI runs formatting, Clippy, Rust tests and Java tool checks, builds the server and bot once, and runs a parallel matrix of bot modes on Blacksmith. Each bot job accepts the EULA and bakes from the pinned server jar. CI seeds the jar cache from datagen and keeps generated data and baked images on the runner. The matrix restores both executables from a cache keyed by the workflow run ID, which stays the same when failed jobs are rerun.
+- On pull requests and pushes to `main`, CI runs formatting, Clippy, Rust tests and Java tool checks. Pull requests also build the server and bot once and run every bot mode, in turn, across three shards; GitHub bills each job by the minute, rounded up, and most modes take well under one. Pushes to `main` skip those, since the pull request already ran them. Each bot job accepts the EULA and bakes from the pinned server jar. CI seeds the jar cache from datagen and keeps generated data and baked images on the runner. The matrix restores both executables from a cache keyed by the workflow run ID, which stays the same when failed jobs are rerun.
 - The release workflow builds both binaries on the runner while the server still embeds vanilla loot, recipes and structure settings.
 - Tests should check behaviour against vanilla (wire bytes, ids, shapes), not restate the code.
 - British English in comments and user-facing text. Comments explain why, briefly.

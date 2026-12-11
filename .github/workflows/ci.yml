@@ -68,7 +68,10 @@ jobs:
       - name: Run tests
         run: cargo test --workspace
 
+  # Pushes to main only run the checks: the pull request already ran the rest
+  # on the same code, and main's cache keeps the Cargo downloads warm for PRs.
   build:
+    if: github.event_name == 'pull_request'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     outputs:
     steps:
@@ -114,44 +117,19 @@ jobs:
           key: &e2e-key e2e-binaries-${{ github.run_id }}
 
   e2e:
-    name: e2e (${{ matrix.mode }})
+    name: e2e shard ${{ strategy.job-index }}
     needs: build
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
-    timeout-minutes: 12
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mode:
-          - walk-flat
-          - walk-seed-42
-          - survival
-          - craft
-          - smelt
-          - hopper
-          - cauldron
-          - plants
-          - gravity
-          - villager
-          - villager-breed
-          - breed
-          - mob
-          - path
-          - zombie
-          - creeper
-          - spider
-          - enderman
-          - ghast
-          - strider
-          - spawning
-          - bucket
-          - nether
-          - redstone
-          - end
-          - end-eye
-          - recipe
-          - skeleton
-          - piglin
-          - fortress
+        # GitHub bills each job by the minute, rounded up, and most modes take
+        # well under one, so the modes run in turn across three balanced shards.
+        shard:
+          - villager-breed spider nether survival hopper walk-seed-42 plants gravity breed cauldron recipe
+          - fortress smelt piglin zombie redstone villager creeper end craft bucket
+          - spawning enderman end-eye skeleton walk-flat ghast strider mob path
     steps:
       - uses: actions/checkout@v4
 
@@ -162,12 +140,26 @@ jobs:
           key: *e2e-key
           fail-on-cache-miss: true
 
-      - name: Run the bot
+      - name: Run the bots
         env:
-          BOT_MODE: ${{ matrix.mode }}
+          BOT_MODES: ${{ matrix.shard }}
           GLOWBERRY_CACHE: ${{ github.workspace }}/cache
           GLOWBERRY_EULA: 'true'
-        run: tools/azbot/run-e2e.sh "$BOT_MODE" e2e-bin/glowberry e2e-bin/azbot
+        # Every mode runs even after one fails, so a rerun shows them all.
+        run: |
+          failed=()
+          for mode in $BOT_MODES; do
+            echo "::group::$mode"
+            if ! tools/azbot/run-e2e.sh "$mode" e2e-bin/glowberry e2e-bin/azbot; then
+              failed+=("$mode")
+              echo "::error title=e2e ($mode)::Bot mode $mode failed"
+            fi
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} )); then
+            echo "Failed modes: ${failed[*]}" >&2
+            exit 1
+          fi
 
   # Fork workflows can restore caches saved on the default branch, so drop
   # the test binaries once every bot mode has passed. A failed run keeps
@@ -200,9 +192,9 @@ jobs:
           DOCS_RESULT: ${{ needs.docs.result }}
         run: |
           test "$CHECK_RESULT" = success
-          test "$BUILD_RESULT" = success
-          test "$E2E_RESULT" = success
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            test "$BUILD_RESULT" = success
+            test "$E2E_RESULT" = success
             test "$DOCS_RESULT" = success
           fi
 
