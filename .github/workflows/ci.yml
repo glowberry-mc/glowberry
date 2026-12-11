@@ -77,8 +77,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust toolchains
-        run: rustup toolchain install stable nightly --profile minimal
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
 
       - name: Cache Cargo downloads
         uses: actions/cache@v5
@@ -97,12 +97,25 @@ jobs:
       - name: Build Glowberry
         run: cargo build --locked --release -p glowberry-server
 
+      # The bot holds no vanilla data and rarely changes, so its binary is
+      # cached on its own sources. A hit skips nightly, Azalea and its build.
+      - name: Restore the bot
+        id: bot
+        uses: actions/cache@v5
+        with:
+          path: tools/azbot/target/release/azbot
+          key: azbot-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/azbot/Cargo.*', 'tools/azbot/rust-toolchain.toml', 'tools/azbot/src/**', 'tools/azbot/azalea/**') }}
+
       - name: Fetch the patched Azalea checkout
+        if: steps.bot.outputs.cache-hit != 'true'
         run: tools/azbot/azalea/fetch.sh
 
       - name: Build the bot
+        if: steps.bot.outputs.cache-hit != 'true'
         working-directory: tools/azbot
-        run: cargo build --locked --release
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo build --locked --release
 
       - name: Stage the test binaries
         run: |
@@ -124,12 +137,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # GitHub bills each job by the minute, rounded up, and most modes take
-        # well under one, so the modes run in turn across three balanced shards.
+        # Runners bill each job by the minute, rounded up, and most modes take
+        # well under one, so the modes run in turn across five shards balanced
+        # on their measured times (about 85 seconds each).
         shard:
-          - villager-breed spider nether survival hopper walk-seed-42 plants gravity breed cauldron recipe
-          - fortress smelt piglin zombie redstone villager creeper end craft bucket
-          - spawning enderman end-eye skeleton walk-flat ghast strider mob path
+          - villager-breed end gravity craft
+          - fortress skeleton end-eye villager breed path
+          - spawning piglin hopper zombie creeper mob bucket
+          - enderman nether survival walk-seed-42 plants strider recipe
+          - smelt spider redstone walk-flat ghast cauldron
     steps:
       - uses: actions/checkout@v4
 
