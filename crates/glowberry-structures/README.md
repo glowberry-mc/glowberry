@@ -57,6 +57,11 @@ checking them against vanilla.
 - **Pieces are placed chunk by chunk.** Each decorated chunk places the part
   of every piece that falls inside it, with a random seeded from the chunk,
   the structure and its step, before that step's features.
+- **Structure settings are baked at run time.** The content image holds
+  definitions, sets, jigsaw pools, elements and processor lists from the
+  pinned jar or the generated data directory. The jigsaw tables share
+  a section that loads when the server first generates or reads a jigsaw
+  structure.
 - **Templates are read on demand.** The structures image indexes templates
   by id and size. It reads connectors for jigsaw starts and blocks, palettes
   and NBT for placement, keeping each checked section for reuse.

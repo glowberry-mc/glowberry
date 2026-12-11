@@ -288,7 +288,6 @@ impl Element {
     }
 }
 
-#[derive(Debug)]
 pub(crate) enum Pattern {
     Any,
     Block(BlockState),
@@ -319,13 +318,11 @@ fn in_tag(state: BlockState, tag: TagKey) -> bool {
 /// structure's first piece, from none there to `most` at `far` blocks
 /// and beyond. A treasure bastion's top walls placed by the probe lose
 /// just the blocks this picks.
-#[derive(Debug)]
 pub(crate) struct Fade {
     pub(crate) far: i32,
     pub(crate) most: f32,
 }
 
-#[derive(Debug)]
 pub(crate) struct Rule {
     pub(crate) input: Pattern,
     pub(crate) location: Pattern,
@@ -351,7 +348,6 @@ impl Rule {
     }
 }
 
-#[derive(Debug)]
 pub(crate) enum Processor {
     Rules(Vec<Rule>),
     Loss {

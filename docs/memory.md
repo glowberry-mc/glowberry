@@ -569,6 +569,11 @@ templates. Those pages are only read when a bastion is placed. With
 structures on, the 625 Nether chunks above include a fortress and take the
 same 9.4 s, with a peak 1.2 MiB higher.
 
+The structures content image stores definitions and sets as offset records.
+Jigsaw pools, elements and processors share a section that loads on first
+use. Template connectors and blocks have separate sections. Processor rules
+resolve their tag keys when a piece is placed.
+
 ### Network
 
 - **Chunk packets are encoded on demand.** Caching them would roughly double chunk memory (about 50 MB here) to save a copy that takes tens of microseconds. A small per-tick map shares one `Bytes` when several players need the same chunk in the same tick.

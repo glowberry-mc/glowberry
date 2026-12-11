@@ -1,8 +1,6 @@
 //! Structure definitions and the template index with its deferred sections.
 
 mod definitions;
-#[cfg(test)]
-mod legacy;
 mod pools;
 mod processors;
 
@@ -450,6 +448,40 @@ fn socket_section(
     })
 }
 
+fn text<'a>(json: &'a Value, key: &str) -> &'a str {
+    json[key]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing string {key} in {json}"))
+}
+
+fn int(json: &Value, key: &str) -> i32 {
+    json[key]
+        .as_i64()
+        .and_then(|value| i32::try_from(value).ok())
+        .unwrap_or_else(|| panic!("missing integer {key} in {json}"))
+}
+
+fn number(json: &Value, key: &str) -> f32 {
+    json[key]
+        .as_f64()
+        .unwrap_or_else(|| panic!("missing number {key} in {json}")) as f32
+}
+
+fn flag(json: &Value, key: &str, mask: u8) -> u8 {
+    if json[key]
+        .as_bool()
+        .unwrap_or_else(|| panic!("missing boolean {key} in {json}"))
+    {
+        mask
+    } else {
+        0
+    }
+}
+
+fn tag(registry: &str, name: &str) -> TagKey {
+    TagKey::lookup(registry, name).unwrap_or_else(|| panic!("unknown {registry} tag {name}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -494,38 +526,4 @@ mod tests {
             );
         }
     }
-}
-
-fn text<'a>(json: &'a Value, key: &str) -> &'a str {
-    json[key]
-        .as_str()
-        .unwrap_or_else(|| panic!("missing string {key} in {json}"))
-}
-
-fn int(json: &Value, key: &str) -> i32 {
-    json[key]
-        .as_i64()
-        .and_then(|value| i32::try_from(value).ok())
-        .unwrap_or_else(|| panic!("missing integer {key} in {json}"))
-}
-
-fn number(json: &Value, key: &str) -> f32 {
-    json[key]
-        .as_f64()
-        .unwrap_or_else(|| panic!("missing number {key} in {json}")) as f32
-}
-
-fn flag(json: &Value, key: &str, mask: u8) -> u8 {
-    if json[key]
-        .as_bool()
-        .unwrap_or_else(|| panic!("missing boolean {key} in {json}"))
-    {
-        mask
-    } else {
-        0
-    }
-}
-
-fn tag(registry: &str, name: &str) -> TagKey {
-    TagKey::lookup(registry, name).unwrap_or_else(|| panic!("unknown {registry} tag {name}"))
 }
