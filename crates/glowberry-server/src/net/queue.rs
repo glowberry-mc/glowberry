@@ -18,6 +18,8 @@ use super::{ConnError, PendingConnection};
 const OUTBOUND_BYTES: usize = 16 * 1024 * 1024;
 const OUTBOUND_PACKETS: usize = 2048;
 const OUTBOUND_GRACE: Duration = Duration::from_secs(5);
+// Limit the chunk data ahead of time-sensitive updates on a slow socket.
+const BULK_BYTES: usize = 1024 * 1024;
 const OUTBOUND_MAX_BYTES: usize = 2 * OUTBOUND_BYTES;
 const OUTBOUND_MAX_PACKETS: usize = 4 * OUTBOUND_PACKETS;
 const INBOUND_BUDGET: usize = 4 * 1024 * 1024;
@@ -30,7 +32,7 @@ struct Pending {
     sender_closed: bool,
     receiver_closed: bool,
     overflowed: bool,
-    over_limit_since: Option<Instant>,
+    stalled_since: Option<Instant>,
 }
 
 impl Pending {
@@ -41,7 +43,7 @@ impl Pending {
     fn failed(&self) -> bool {
         self.overflowed
             || self
-                .over_limit_since
+                .stalled_since
                 .is_some_and(|since| since.elapsed() >= OUTBOUND_GRACE)
     }
 
@@ -52,8 +54,8 @@ impl Pending {
         let body = self.packets.pop_front();
         if let Some(body) = &body {
             self.bytes -= body.len();
-            if self.over_limit_since.is_some() && !self.over_limit() {
-                self.over_limit_since = None;
+            if self.stalled_since.is_some() && !self.over_limit() {
+                self.stalled_since = None;
             }
             if self.packets.is_empty() && self.packets.capacity() > OUTBOUND_PACKETS {
                 self.packets = VecDeque::new();
@@ -105,8 +107,8 @@ impl Outbound {
             } else {
                 out.bytes += body.len();
                 out.packets.push_back(body);
-                if out.over_limit() && out.over_limit_since.is_none() {
-                    out.over_limit_since = Some(Instant::now());
+                if out.over_limit() && out.stalled_since.is_none() {
+                    out.stalled_since = Some(Instant::now());
                 }
             }
         }
@@ -118,7 +120,7 @@ impl Outbound {
         let out = self.queue.outbound.lock().unwrap();
         !out.receiver_closed
             && !out.overflowed
-            && out.bytes < OUTBOUND_BYTES / 2
+            && out.bytes < BULK_BYTES
             && out.packets.len() < OUTBOUND_PACKETS / 2
     }
 
@@ -135,6 +137,18 @@ impl Drop for Outbound {
 }
 
 impl OutboundReceiver {
+    /// Renew the grace period only when bytes reach the socket.
+    pub(super) fn wrote(&self) -> Result<(), ConnError> {
+        let mut out = self.0.outbound.lock().unwrap();
+        if out.overflowed {
+            return Err(ConnError::OutboundFull);
+        }
+        if let Some(since) = &mut out.stalled_since {
+            *since = Instant::now();
+        }
+        Ok(())
+    }
+
     pub(super) fn pop(&self) -> Result<Option<Bytes>, ConnError> {
         self.0.outbound.lock().unwrap().pop()
     }
@@ -249,25 +263,20 @@ mod tests {
         assert!(!send.can_send_bulk());
         while receive.pop().unwrap().is_some() {}
         assert!(send.can_send_bulk());
-        assert!(
-            send.queue
-                .outbound
-                .lock()
-                .unwrap()
-                .over_limit_since
-                .is_none()
-        );
+        assert!(send.queue.outbound.lock().unwrap().stalled_since.is_none());
     }
 
     #[test]
-    fn a_persistent_outbound_backlog_closes_the_connection() {
+    fn socket_progress_renews_the_outbound_grace_period() {
         let (send, receive) = play_channel();
         let body = Bytes::from_static(b"update");
-        for _ in 0..=OUTBOUND_PACKETS {
+        for _ in 0..OUTBOUND_PACKETS + 2 {
             send.send(body.clone());
         }
-        send.queue.outbound.lock().unwrap().over_limit_since =
-            Some(Instant::now() - OUTBOUND_GRACE);
+        send.queue.outbound.lock().unwrap().stalled_since = Some(Instant::now() - OUTBOUND_GRACE);
+        receive.wrote().unwrap();
+        assert_eq!(receive.pop().unwrap(), Some(body));
+        send.queue.outbound.lock().unwrap().stalled_since = Some(Instant::now() - OUTBOUND_GRACE);
         assert!(matches!(receive.pop(), Err(ConnError::OutboundFull)));
     }
 }

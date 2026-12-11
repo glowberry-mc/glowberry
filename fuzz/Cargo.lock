@@ -206,6 +206,7 @@ name = "glowberry-bake"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "flate2",
  "serde_json",
  "thiserror",
  "tracing",

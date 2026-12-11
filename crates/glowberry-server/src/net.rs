@@ -42,7 +42,7 @@ use md5::{Digest, Md5};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{OwnedSemaphorePermit, Semaphore},
+    sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError},
     time::Instant,
 };
 use tracing::{debug, error, info, warn};
@@ -122,12 +122,16 @@ struct Throttle {
     burst: u32,
 }
 
+fn limited_address(ip: IpAddr, connection_burst: u32) -> Option<IpAddr> {
+    let ip = ip.to_canonical();
+    (connection_burst != 0 && !ip.is_loopback()).then_some(ip)
+}
+
 impl Throttle {
     fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
-        let ip = ip.to_canonical();
-        if self.burst == 0 || ip.is_loopback() {
+        let Some(ip) = limited_address(ip, self.burst) else {
             return true;
-        }
+        };
         if now >= self.next_cleanup {
             self.ips.retain(|_, refill| *refill > now);
             self.next_cleanup = now + IP_REFILL;
@@ -144,18 +148,24 @@ impl Throttle {
     }
 }
 
-/// Both slots stay occupied through player load.
+/// Pending slots stay occupied through player load.
 pub(super) struct PendingConnection {
     _global: OwnedSemaphorePermit,
-    _address: OwnedSemaphorePermit,
+    _address: Option<OwnedSemaphorePermit>,
 }
 
 #[derive(Default)]
 struct PendingAddresses(HashMap<IpAddr, Arc<Semaphore>>);
 
 impl PendingAddresses {
-    fn acquire(&mut self, ip: IpAddr) -> Option<OwnedSemaphorePermit> {
-        let ip = ip.to_canonical();
+    fn acquire(
+        &mut self,
+        ip: IpAddr,
+        connection_burst: u32,
+    ) -> Result<Option<OwnedSemaphorePermit>, TryAcquireError> {
+        let Some(ip) = limited_address(ip, connection_burst) else {
+            return Ok(None);
+        };
         if self.0.len() >= MAX_PENDING_CONNECTIONS && !self.0.contains_key(&ip) {
             self.0
                 .retain(|_, slots| slots.available_permits() < MAX_PENDING_PER_IP);
@@ -165,7 +175,7 @@ impl PendingAddresses {
             .or_insert_with(|| Arc::new(Semaphore::new(MAX_PENDING_PER_IP)))
             .clone()
             .try_acquire_owned()
-            .ok()
+            .map(Some)
     }
 }
 
@@ -210,7 +220,7 @@ pub async fn serve(shared: Arc<Shared>, events: Sender<Event>) -> io::Result<()>
         let Ok(global) = pending.clone().try_acquire_owned() else {
             continue;
         };
-        let Some(address) = addresses.acquire(peer.ip()) else {
+        let Ok(address) = addresses.acquire(peer.ip(), throttle.burst) else {
             continue;
         };
         if !throttle.allow(peer.ip(), Instant::now()) {
@@ -813,9 +823,15 @@ async fn write_play(
             let Some(body) = queue.pop()? else { break };
             encoder.encode(&body, buf);
         }
-        tokio::time::timeout(WRITE_TIMEOUT, writer.write_all_buf(buf))
-            .await
-            .map_err(|_| ConnError::TimedOut)??;
+        while !buf.is_empty() {
+            let written = tokio::time::timeout(WRITE_TIMEOUT, writer.write_buf(buf))
+                .await
+                .map_err(|_| ConnError::TimedOut)??;
+            if written == 0 {
+                return Err(io::Error::from(io::ErrorKind::WriteZero).into());
+            }
+            queue.wrote()?;
+        }
         if buf.capacity() > 64 * 1024 {
             *buf = BytesMut::new();
         }
@@ -1576,16 +1592,31 @@ mod tests {
         let mut addresses = PendingAddresses::default();
         let ip = "192.0.2.1".parse().unwrap();
         let mut permits = (0..MAX_PENDING_PER_IP)
-            .map(|_| addresses.acquire(ip).unwrap())
+            .map(|_| addresses.acquire(ip, 8).unwrap().unwrap())
             .collect::<Vec<_>>();
         assert!(
             addresses
-                .acquire("::ffff:192.0.2.1".parse().unwrap())
-                .is_none()
+                .acquire("::ffff:192.0.2.1".parse().unwrap(), 8)
+                .is_err()
         );
-        let _other = addresses.acquire("192.0.2.2".parse().unwrap()).unwrap();
+        let _other = addresses
+            .acquire("192.0.2.2".parse().unwrap(), 8)
+            .unwrap()
+            .unwrap();
         drop(permits.pop());
-        assert!(addresses.acquire(ip).is_some());
+        assert!(addresses.acquire(ip, 8).unwrap().is_some());
+    }
+
+    #[test]
+    fn pending_slots_skip_loopback_and_can_be_disabled() {
+        let mut addresses = PendingAddresses::default();
+        for addr in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            let ip = addr.parse().unwrap();
+            assert!(addresses.acquire(ip, 8).unwrap().is_none());
+        }
+        let ip = "192.0.2.1".parse().unwrap();
+        assert!(addresses.acquire(ip, 0).unwrap().is_none());
+        assert!(addresses.0.is_empty());
     }
 
     #[tokio::test]

@@ -16,12 +16,12 @@ unimplemented are discarded after framing and rate checks.
 | Handshake and status | 10 seconds each. One status response per connection |
 | Login | 30 seconds, including the session lookup and login acknowledgement. At most 16 session lookups at a time |
 | Configuration | 30 seconds, 64 packets and 8 MiB of decoded bodies. The registry response is sent once |
-| Pending connections | 64 total, four per source IP, across handshake, status, login, configuration and player load |
-| Connection rate per source IP | Eight initially, then one slot refills every two seconds. Set `connection-burst` in `server.properties` or override it with `GLOWBERRY_CONNECTION_BURST`. Zero disables the throttle. Loopback is exempt. The table stores up to 4,096 active addresses |
+| Pending connections | 64 total, four per source IP, across handshake, status, login, configuration and player load. The per-IP cap exempts loopback and is disabled when `connection-burst=0` |
+| Connection rate per source IP | Eight initially, then one slot refills every two seconds. Set `connection-burst` in `server.properties` or override it with `GLOWBERRY_CONNECTION_BURST`. Zero disables both per-IP limits. Loopback is exempt. The table stores up to 4,096 active addresses |
 | Play packet rate | 160 packets per second with a burst allowance of 256, and about 2 MiB per second of packet bodies with an 8 MiB burst allowance |
 | Chat, command and completion rate | One chat message and one command per second, with a burst allowance of ten each. Operators are exempt from the command limit. 20 completion requests per second with a burst of 40 |
 | Play queue to the game | Up to 256 waiting or executing packets. Larger packets use more of the 4 MiB accounting budget. The reader waits for space |
-| Play queue to the socket | Chunk batches and packets for newly visible entities wait at 1,024 packets or 8 MiB of packet bodies. Above 2,048 packets or 16 MiB, the queue has five seconds to recover. The absolute limits are 8,192 packets and 32 MiB. A socket write has 15 seconds to finish |
+| Play queue to the socket | Chunk batches and packets for newly visible entities wait at 1,024 packets or 1 MiB of packet bodies. Above 2,048 packets or 16 MiB, five seconds without writing bytes to the socket exhausts the queue's grace period. The absolute limits are 8,192 packets and 32 MiB. A blocked play write times out after 15 seconds without progress |
 | Play keepalive | The server sends a challenge every 15 seconds and gives the client 15 seconds to reply with its id |
 | Creative inventory drops | A burst of 74 dropped stacks, then one per 20 ticks |
 
