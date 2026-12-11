@@ -571,8 +571,9 @@ same 9.4 s, with a peak 1.2 MiB higher.
 
 The structures content image stores definitions and sets as offset records.
 Jigsaw pools, elements and processors share a section that loads on first
-use. Template connectors and blocks have separate sections. Processor rules
-resolve their tag keys when a piece is placed.
+use. The template index also loads on first use, and jigsaw elements refer to
+its entries by index. Template connectors and blocks have separate sections.
+Processor rules resolve their tag keys when a piece is placed.
 
 ### Network
 

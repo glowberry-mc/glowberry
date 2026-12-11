@@ -69,7 +69,7 @@ pub struct Template {
 
 /// An index into the content image's template directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TemplateId(u16);
+pub struct TemplateId(pub(crate) u16);
 
 /// The template with this namespaced id.
 pub fn find(id: &str) -> Option<TemplateId> {

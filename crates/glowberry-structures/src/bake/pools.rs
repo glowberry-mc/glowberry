@@ -7,7 +7,20 @@ use glowberry_terrain::Adjustment;
 use serde_json::Value;
 
 use super::{flag, int, text};
-use crate::pieces::jigsaw::{Element, Pool, Settings};
+use crate::{
+    pieces::jigsaw::{Element, ElementAsset, Pool, Settings},
+    template::TemplateId,
+};
+
+pub(crate) const EMPTY: &str = "minecraft:empty_pool_element";
+pub(crate) const FEATURE: &str = "minecraft:feature_pool_element";
+pub(crate) const LIST: &str = "minecraft:list_pool_element";
+pub(crate) const LEGACY: &str = "minecraft:legacy_single_pool_element";
+const SINGLE: &str = "minecraft:single_pool_element";
+pub(crate) const RIGID: &str = "rigid";
+pub(crate) const MATCH_TERRAIN: &str = "terrain_matching";
+pub(crate) const MISSING_STAIR: &str =
+    "minecraft:ancient_city/walls/intact_horizontal_wall_stairs_5";
 
 pub(super) fn builds(id: &str) -> bool {
     id.starts_with("minecraft:village_")
@@ -212,20 +225,32 @@ pub(super) fn decode_pool(view: View<PoolRecord>) -> Pool {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct ElementRecord {
-    asset: Str,
-    processors: Str,
-    projection: Str,
-    kind: Str,
     children: Span<u16>,
+    // Zero means use the named asset table, otherwise this is a one-based template index.
+    template: u16,
+    named_asset: u16,
+    // One-based so zero can represent an empty processor list.
+    processors: u16,
+    kind: u8,
+    projection: u8,
 }
 
-pub(super) fn decode_element(view: View<ElementRecord>) -> Element {
+const KINDS: [&str; 5] = [EMPTY, FEATURE, LEGACY, LIST, SINGLE];
+const PROJECTIONS: [&str; 3] = ["", RIGID, MATCH_TERRAIN];
+
+pub(super) fn decode_element(root: View<Baked>, entry: &ElementRecord) -> Element {
+    let asset = match entry.template.checked_sub(1) {
+        Some(index) => ElementAsset::Template(TemplateId(index)),
+        None => ElementAsset::Named(
+            root.str(root.slice(root.named_assets)[usize::from(entry.named_asset)]),
+        ),
+    };
     Element {
-        asset: view.str(view.asset),
-        processors: view.str(view.processors),
-        projection: view.str(view.projection),
-        kind: view.str(view.kind),
-        children: view.slice(view.children),
+        asset,
+        processors: entry.processors.checked_sub(1),
+        projection: PROJECTIONS[usize::from(entry.projection)],
+        kind: KINDS[usize::from(entry.kind)],
+        children: root.slice(entry.children),
     }
 }
 
@@ -242,19 +267,13 @@ impl Entry {
     fn read(json: &Value) -> Self {
         let kind = text(json, "element_type");
         let asset = match kind {
-            "minecraft:legacy_single_pool_element" | "minecraft:single_pool_element" => {
-                text(json, "location")
-            }
-            "minecraft:feature_pool_element" => text(json, "feature"),
-            "minecraft:empty_pool_element" | "minecraft:list_pool_element" => "",
+            LEGACY | SINGLE => text(json, "location"),
+            FEATURE => text(json, "feature"),
+            EMPTY | LIST => "",
             _ => panic!("unknown jigsaw pool element {kind}"),
         };
         let processors = json["processors"].as_str().unwrap_or_default();
-        if matches!(
-            kind,
-            "minecraft:legacy_single_pool_element" | "minecraft:single_pool_element"
-        ) && processors.is_empty()
-        {
+        if matches!(kind, LEGACY | SINGLE) && processors.is_empty() {
             assert_eq!(json["processors"]["processors"], serde_json::json!([]));
         }
         Self {
@@ -282,10 +301,15 @@ pub(super) struct Baked {
     pub pools: Span<PoolRecord>,
     pub elements: Span<ElementRecord>,
     pub processors: Span<super::processors::ListRecord>,
+    named_assets: Span<Str>,
 }
 
 #[cold]
-pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Section<Baked>, Error> {
+pub(super) fn bake(
+    source: &dyn Source,
+    out: &mut Writer,
+    template_index: impl Fn(&str) -> Option<usize>,
+) -> Result<Section<Baked>, Error> {
     let mut pools = BTreeMap::new();
     for resource in source.resources("worldgen/template_pool")? {
         let json = source.json(&resource.path)?;
@@ -324,15 +348,46 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Section<Bake
         let mut strings = BTreeMap::new();
         let mut intern =
             |out: &mut Writer, value| *strings.entry(value).or_insert_with(|| out.str(value));
+        let mut named_assets = Vec::new();
+        let mut named_indices = BTreeMap::new();
         let mut elements = Vec::with_capacity(indices.len());
         for &entry in indices.keys() {
             let children: Vec<_> = entry.children.iter().map(|child| indices[child]).collect();
+            let template =
+                if matches!(entry.kind.as_str(), LEGACY | SINGLE) && entry.asset != MISSING_STAIR {
+                    template_index(&entry.asset)
+                } else {
+                    None
+                };
+            let (template, named_asset) = match template {
+                Some(index) => (u16::try_from(index + 1).expect("a template index"), 0),
+                None => {
+                    let index = *named_indices.entry(&entry.asset).or_insert_with(|| {
+                        let index = u16::try_from(named_assets.len()).expect("a named asset index");
+                        named_assets.push(out.str(&entry.asset));
+                        index
+                    });
+                    (0, index)
+                }
+            };
+            let processors = if entry.processors.is_empty() {
+                0
+            } else {
+                let index = processor_lists
+                    .binary_search_by_key(&entry.processors.as_str(), |&(id, _)| id)
+                    .expect("a baked processor list");
+                u16::try_from(index + 1).expect("a processor list index")
+            };
             elements.push(ElementRecord {
-                asset: intern(out, &entry.asset),
-                processors: intern(out, &entry.processors),
-                projection: intern(out, &entry.projection),
-                kind: intern(out, &entry.kind),
                 children: out.slice(&children),
+                template,
+                named_asset,
+                processors,
+                kind: KINDS.iter().position(|&kind| kind == entry.kind).unwrap() as u8,
+                projection: PROJECTIONS
+                    .iter()
+                    .position(|&projection| projection == entry.projection)
+                    .expect("a jigsaw projection") as u8,
             });
         }
         let records: Vec<_> = pools
@@ -358,6 +413,7 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Section<Bake
             pools: out.slice(&records),
             elements: out.slice(&elements),
             processors,
+            named_assets: out.slice(&named_assets),
         }
     }))
 }

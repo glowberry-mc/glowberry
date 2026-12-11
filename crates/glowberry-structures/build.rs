@@ -5,5 +5,6 @@ fn main() {
         .watch("src/bake.rs")
         .watch("src/bake/")
         .watch("src/definition.rs")
+        .watch("../glowberry-features/src/block.rs")
         .emit();
 }

@@ -1004,7 +1004,7 @@ mod tests {
         let (mut worker, _, _) = world.worker();
         let root = ChunkPos { x: 107, z: 48 };
         let mut start_chunk = Box::new(Chunk::empty());
-        Overworld::new(42).begin_structures(root, &mut start_chunk);
+        Overworld::new(42, true).begin_structures(root, &mut start_chunk);
         let record = storage::structure_start(&start_chunk, HOLD).unwrap();
         let (index, _, _, (x, z)) = glowberry_structures::Start::from_nbt(HOLD, record)
             .unwrap()
@@ -1080,7 +1080,7 @@ mod tests {
         fn worker(&self) -> (Worker, Receiver<Request>, Receiver<Loaded>) {
             let (done, requests) = channel();
             let (loaded, inbox) = channel();
-            let pool = Pool::start(Arc::new(Overworld::new(42)), 1, done);
+            let pool = Pool::start(Arc::new(Overworld::new(42, true)), 1, done);
             let worker = Worker {
                 world: self.0.clone(),
                 dimension: Dimension::Overworld,
@@ -1409,7 +1409,7 @@ mod tests {
         ) else {
             panic!("the neighbour should reload as partial");
         };
-        let terrain = Overworld::new(42).terrain(&mut Scratch::default(), pos);
+        let terrain = Overworld::new(42, true).terrain(&mut Scratch::default(), pos);
         for (y, z, leaves) in canopy {
             assert_eq!(terrain.block(0, y, z), block::AIR);
             assert_eq!(leaves.block(), block::DARK_OAK_LEAVES.block());

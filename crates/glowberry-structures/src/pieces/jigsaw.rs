@@ -20,19 +20,13 @@ use glowberry_terrain::{
 
 use super::Begun;
 use crate::{
-    World, bake,
+    World,
+    bake::{self, EMPTY, FEATURE, LEGACY, LIST, MATCH_TERRAIN, MISSING_STAIR, RIGID},
     placement::Terrain,
     start::{Bounds, Piece, PieceKind},
     template::{self, Laying, Template, TemplateId},
     transform::{Mirror, Rotation},
 };
-
-const EMPTY: &str = "minecraft:empty_pool_element";
-const FEATURE: &str = "minecraft:feature_pool_element";
-const LIST: &str = "minecraft:list_pool_element";
-const LEGACY: &str = "minecraft:legacy_single_pool_element";
-const RIGID: &str = "rigid";
-const MATCH_TERRAIN: &str = "terrain_matching";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
@@ -149,9 +143,14 @@ impl Pool {
     }
 }
 
+pub(crate) enum ElementAsset {
+    Template(TemplateId),
+    Named(&'static str),
+}
+
 pub(crate) struct Element {
-    pub(crate) asset: &'static str,
-    pub(crate) processors: &'static str,
+    pub(crate) asset: ElementAsset,
+    pub(crate) processors: Option<u16>,
     pub(crate) projection: &'static str,
     pub(crate) kind: &'static str,
     pub(crate) children: &'static [u16],
@@ -161,12 +160,22 @@ impl Element {
     fn template(&self) -> Option<TemplateId> {
         // The vanilla pool names a fifth stair template that the pack lacks.
         // It still takes its turn as a choice, with no connectors to attach.
-        if matches!(self.kind, EMPTY | FEATURE | LIST)
-            || self.asset == "minecraft:ancient_city/walls/intact_horizontal_wall_stairs_5"
-        {
-            return None;
+        match self.asset {
+            ElementAsset::Template(id) => Some(id),
+            ElementAsset::Named(name)
+                if matches!(self.kind, EMPTY | FEATURE | LIST) || name == MISSING_STAIR =>
+            {
+                None
+            }
+            ElementAsset::Named(name) => Some(template::known(name)),
         }
-        Some(template::known(self.asset))
+    }
+
+    fn asset_name(&self) -> &'static str {
+        match self.asset {
+            ElementAsset::Template(id) => id.name(),
+            ElementAsset::Named(name) => name,
+        }
     }
 
     fn bounds(&self, pos: [i32; 3], turn: Rotation) -> Bounds {
@@ -231,7 +240,7 @@ impl Element {
             .with("element_type", self.kind)
             .with("projection", self.projection);
         match self.kind {
-            FEATURE => base.with("feature", self.asset),
+            FEATURE => base.with("feature", self.asset_name()),
             LIST => base.with(
                 "elements",
                 Tag::list(
@@ -242,12 +251,13 @@ impl Element {
                 ),
             ),
             _ => {
-                let processors = if self.processors.is_empty() {
+                let name = bake::processor_name(self.processors);
+                let processors = if name.is_empty() {
                     Tag::compound(Compound::new().with("processors", Tag::list(Vec::new())))
                 } else {
-                    Tag::from(self.processors)
+                    Tag::from(name)
                 };
-                base.with("location", self.asset)
+                base.with("location", self.asset_name())
                     .with("processors", processors)
             }
         }
@@ -284,7 +294,12 @@ impl Element {
     }
 
     pub(crate) fn key(&self) -> (&str, &str, &str, &str) {
-        (self.asset, self.processors, self.projection, self.kind)
+        (
+            self.asset_name(),
+            bake::processor_name(self.processors),
+            self.projection,
+            self.kind,
+        )
     }
 }
 
@@ -521,10 +536,10 @@ fn place_element(
             Placed::for_structures(
                 bake::elements()
                     .filter(|element| element.kind == FEATURE)
-                    .map(|element| element.asset),
+                    .map(|element| element.asset_name()),
             )
         });
-        if let Some((_, feature)) = features.iter().find(|(id, _)| *id == element.asset) {
+        if let Some((_, feature)) = features.iter().find(|(id, _)| *id == element.asset_name()) {
             feature.place(world, random, piece.origin, &|_, _| true);
         }
         return;

@@ -389,12 +389,12 @@ fn decorate(
 }
 
 impl Overworld {
-    pub fn new(seed: i64) -> Self {
+    pub fn new(seed: i64, generate_structures: bool) -> Self {
         Self {
             generator: Generator::new(seed),
             carvers: Carvers::overworld(),
             features: Features::overworld(seed),
-            structures: Some(Structures::overworld(seed)),
+            structures: generate_structures.then(|| Structures::overworld(seed)),
             level_randoms: LevelRandoms::new(seed),
             seed,
             peaceful: AtomicBool::new(false),
@@ -403,13 +403,6 @@ impl Overworld {
 
     pub fn set_peaceful(&self, peaceful: bool) {
         self.peaceful.store(peaceful, atomic::Ordering::Relaxed);
-    }
-
-    /// Turns structures on or off, as the world's `generate_structures`
-    /// setting does.
-    pub fn with_structures(mut self, on: bool) -> Self {
-        self.structures = on.then(|| Structures::overworld(self.seed));
-        self
     }
 
     pub fn nearest_stronghold(&self, from: BlockPos) -> Option<BlockPos> {
@@ -544,22 +537,15 @@ const NETHER_GENERATION: Heights = Heights {
 };
 
 impl Nether {
-    pub fn new(seed: i64) -> Self {
+    pub fn new(seed: i64, generate_structures: bool) -> Self {
         Self {
             generator: glowberry_terrain::Nether::new(seed),
             carvers: Carvers::nether(),
             features: Features::nether(seed),
             seed,
-            structures: Some(Structures::nether(seed)),
+            structures: generate_structures.then(|| Structures::nether(seed)),
             peaceful: AtomicBool::new(false),
         }
-    }
-
-    /// Turns structures on or off, as the world's `generate_structures`
-    /// setting does.
-    pub fn with_structures(mut self, on: bool) -> Self {
-        self.structures = on.then(|| Structures::nether(self.seed));
-        self
     }
 }
 

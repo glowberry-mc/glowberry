@@ -18,7 +18,7 @@ use super::{
 #[test]
 fn carved_floors_keep_the_original_water_level_and_aquifer_walls() {
     use glowberry_data::block::{DIRT, GRASS_BLOCK, GRAVEL};
-    let world = Overworld::new(42).with_structures(false);
+    let world = Overworld::new(42, false);
     let mut scratch = Scratch::default();
     for ([x, y, z], expected) in [
         ([-15, 52, -104], GRAVEL),
@@ -37,7 +37,7 @@ fn carved_floors_keep_the_original_water_level_and_aquifer_walls() {
             expected
         );
     }
-    let coast = Overworld::new(-7698004251479945323).with_structures(false);
+    let coast = Overworld::new(-7698004251479945323, false);
     let chunk = coast.terrain(&mut scratch, ChunkPos { x: 7, z: 0 });
     assert_eq!(chunk.block(0, 59, 0), GRASS_BLOCK);
 }
@@ -165,7 +165,7 @@ fn carved_terrain_matches_vanilla() {
     let Some(vanilla) = Vanilla::open("GLOWBERRY_CARVED_WORLD") else {
         return;
     };
-    let overworld = Overworld::new(vanilla.seed).with_structures(vanilla.structures);
+    let overworld = Overworld::new(vanilla.seed, vanilla.structures);
     let mut scratch = Scratch::default();
     let mut differences = Differences::default();
     for (pos, theirs) in &vanilla.chunks {
@@ -187,7 +187,7 @@ fn decorated_terrain_matches_vanilla() {
     let Some(vanilla) = Vanilla::open("GLOWBERRY_DECORATED_WORLD") else {
         return;
     };
-    let overworld = Overworld::new(vanilla.seed).with_structures(vanilla.structures);
+    let overworld = Overworld::new(vanilla.seed, vanilla.structures);
     let mut scratch = Scratch::default();
     let full: HashMap<ChunkPos, &Chunk> = vanilla
         .chunks

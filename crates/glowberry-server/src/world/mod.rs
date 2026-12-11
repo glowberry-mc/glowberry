@@ -435,9 +435,9 @@ impl World {
         let state = self.state();
         let terrain = match dimension {
             Dimension::Overworld => unreachable!("the overworld opens with the world"),
-            Dimension::Nether => Terrain::Nether(Arc::new(
-                Nether::new(state.seed).with_structures(state.generate_structures),
-            )),
+            Dimension::Nether => {
+                Terrain::Nether(Arc::new(Nether::new(state.seed, state.generate_structures)))
+            }
             Dimension::End => Terrain::End(Arc::new(generation::End::new())),
         };
         let staged = terrain.staged();
@@ -1754,8 +1754,7 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
             (Terrain::Flat(flat.clone()), flat.settings(), spawn)
         }
         LevelType::Normal => {
-            let generator =
-                Arc::new(Overworld::new(seed).with_structures(config.generate_structures));
+            let generator = Arc::new(Overworld::new(seed, config.generate_structures));
             let spawn = spawn::find(&generator.generator);
             let overworld = WorldGenSettings::normal_overworld();
             (Terrain::Normal(generator), overworld, spawn)
@@ -1821,7 +1820,7 @@ fn existing_terrain(dir: &Path) -> Result<(Terrain, i64), String> {
             let seed = settings
                 .seed()
                 .ok_or("world_gen_settings.dat has no seed")?;
-            let overworld = Overworld::new(seed).with_structures(settings.generates_structures());
+            let overworld = Overworld::new(seed, settings.generates_structures());
             Ok((Terrain::Normal(Arc::new(overworld)), seed))
         }
         _ => Err(unsupported()),
@@ -2130,7 +2129,7 @@ mod tests {
         positions.extend(references.iter().map(|r| r.pos));
         load_all(&mut world, &positions);
 
-        let overworld = Overworld::new(SEED);
+        let overworld = Overworld::new(SEED, true);
         let mut scratch = glowberry_terrain::Scratch::default();
         for &pos in &positions {
             let expected = overworld.terrain(&mut scratch, pos);

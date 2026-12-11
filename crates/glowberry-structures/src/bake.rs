@@ -22,7 +22,9 @@ use crate::{
 
 pub(crate) use definitions::DefinitionRecord;
 pub(crate) use definitions::PortalRecord;
-pub(crate) use pools::Aliases;
+pub(crate) use pools::{
+    Aliases, EMPTY, FEATURE, LEGACY, LIST, MATCH_TERRAIN, MISSING_STAIR, RIGID,
+};
 
 pub const IMAGE: Spec = Spec {
     name: "structures",
@@ -54,9 +56,9 @@ static CONTENT: Content<Root> = Content::new(IMAGE);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Root {
-    templates: Span<Entry>,
     definitions: Span<DefinitionRecord>,
     sets: Span<definitions::SetRecord>,
+    templates: Section<Span<Entry>>,
     jigsaw: Section<pools::Baked>,
 }
 
@@ -110,40 +112,39 @@ pub(crate) fn pool(name: &str) -> Option<Pool> {
 
 pub(crate) fn element(index: u16) -> Element {
     let root = jigsaw();
-    pools::decode_element(
-        root.image()
-            .view(&root.slice(root.elements)[usize::from(index)]),
-    )
+    pools::decode_element(root, &root.slice(root.elements)[usize::from(index)])
 }
 
 pub(crate) fn elements() -> impl ExactSizeIterator<Item = Element> {
     let root = jigsaw();
     root.slice(root.elements)
         .iter()
-        .map(move |entry| pools::decode_element(root.image().view(entry)))
+        .map(move |entry| pools::decode_element(root, entry))
 }
 
 pub(crate) fn find_element(key: (&str, &str, &str, &str)) -> Option<usize> {
     let root = jigsaw();
     root.slice(root.elements)
-        .binary_search_by(|entry| {
-            pools::decode_element(root.image().view(entry))
-                .key()
-                .cmp(&key)
-        })
+        .binary_search_by(|entry| pools::decode_element(root, entry).key().cmp(&key))
         .ok()
 }
 
-pub(crate) fn processors(name: &str) -> Vec<Processor> {
-    if name.is_empty() {
+pub(crate) fn processor_name(index: Option<u16>) -> &'static str {
+    index.map_or("", |index| {
+        let root = jigsaw();
+        root.str(root.slice(root.processors)[usize::from(index)].id)
+    })
+}
+
+pub(crate) fn processors(index: Option<u16>) -> Vec<Processor> {
+    let Some(index) = index else {
         return Vec::new();
-    }
+    };
     let root = jigsaw();
-    let lists = root.slice(root.processors);
-    let index = lists
-        .binary_search_by(|entry| root.str(entry.id).cmp(name))
-        .expect("a baked processor list");
-    processors::decode(root.image().view(&lists[index]))
+    processors::decode(
+        root.image()
+            .view(&root.slice(root.processors)[usize::from(index)]),
+    )
 }
 
 #[derive(Default)]
@@ -212,25 +213,31 @@ struct Socket {
     padding: [u8; 2],
 }
 
+fn templates() -> View<Span<Entry>> {
+    static TEMPLATES: OnceLock<View<Span<Entry>>> = OnceLock::new();
+    *TEMPLATES.get_or_init(|| {
+        let root = CONTENT.get();
+        root.image().section(root.templates)
+    })
+}
+
 fn entry(index: usize) -> View<Entry> {
-    let content = CONTENT.get();
-    content
-        .image()
-        .view(&content.slice(content.templates)[index])
+    let templates = templates();
+    templates.image().view(&templates.slice(*templates)[index])
 }
 
 fn loaded(index: usize) -> &'static Loaded {
     &LOADED.get_or_init(|| {
-        let count = CONTENT.get().templates.len();
+        let count = templates().len();
         (0..count).map(|_| Loaded::default()).collect()
     })[index]
 }
 
 pub(crate) fn find(id: &str) -> Option<usize> {
-    let content = CONTENT.get();
-    content
-        .slice(content.templates)
-        .binary_search_by(|entry| content.str(entry.name).cmp(id))
+    let templates = templates();
+    templates
+        .slice(*templates)
+        .binary_search_by(|entry| templates.str(entry.name).cmp(id))
         .ok()
 }
 
@@ -244,10 +251,9 @@ pub(crate) fn size(index: usize) -> [u8; 3] {
 }
 
 pub(crate) fn payload(index: usize) -> View<Payload> {
-    *loaded(index).blocks.get_or_init(|| {
-        let entry = entry(index);
-        entry.image().section(entry.blocks)
-    })
+    *loaded(index)
+        .blocks
+        .get_or_init(|| CONTENT.get().image().section(entry(index).blocks))
 }
 
 pub(crate) fn connectors(index: usize) -> impl Iterator<Item = Connector> {
@@ -255,7 +261,7 @@ pub(crate) fn connectors(index: usize) -> impl Iterator<Item = Connector> {
     let sockets = (!entry.connectors.is_empty()).then(|| {
         *loaded(index)
             .connectors
-            .get_or_init(|| entry.image().section(entry.connectors))
+            .get_or_init(|| CONTENT.get().image().section(entry.connectors))
     });
     sockets.into_iter().flat_map(|view| {
         view.slice(*view).iter().map(move |socket| Connector {
@@ -297,22 +303,28 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
             connectors,
         ));
     }
-    let jigsaw = pools::bake(source, out)?;
+    let jigsaw = pools::bake(source, out, |id| {
+        entries
+            .binary_search_by(|(name, _, _, _)| name.as_str().cmp(id))
+            .ok()
+    })?;
+    let templates = out.section(|out| {
+        let entries: Vec<_> = entries
+            .into_iter()
+            .map(|(name, size, blocks, connectors)| Entry {
+                name: out.str(&name),
+                size,
+                padding: [0; 5],
+                blocks,
+                connectors,
+            })
+            .collect();
+        out.slice(&entries)
+    });
     out.begin_index();
-    let entries: Vec<_> = entries
-        .into_iter()
-        .map(|(name, size, blocks, connectors)| Entry {
-            name: out.str(&name),
-            size,
-            padding: [0; 5],
-            blocks,
-            connectors,
-        })
-        .collect();
-    let entries = out.slice(&entries);
     let (definitions, sets) = definitions::bake(source, out)?;
     out.root(&Root {
-        templates: entries,
+        templates,
         definitions,
         sets,
         jigsaw,
@@ -492,8 +504,8 @@ mod tests {
         assert_eq!(size(fountain), [9, 4, 9]);
         assert_eq!(connectors(fountain).count(), 10);
 
-        let content = CONTENT.get();
-        for (index, entry) in content.slice(content.templates).iter().enumerate() {
+        let content = templates();
+        for (index, entry) in content.slice(*content).iter().enumerate() {
             let id = content.str(entry.name);
             assert_eq!(find(id), Some(index), "{id}");
 

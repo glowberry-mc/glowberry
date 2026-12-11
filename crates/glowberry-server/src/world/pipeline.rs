@@ -448,7 +448,7 @@ mod tests {
     fn stopped_pool() -> Pipeline {
         let (done, _) = channel();
         // Leave every submission in the queue so the cancellation is deterministic.
-        Pipeline::new(Pool::start(Arc::new(Overworld::new(42)), 0, done))
+        Pipeline::new(Pool::start(Arc::new(Overworld::new(42, true)), 0, done))
     }
 
     #[test]
@@ -527,7 +527,7 @@ mod tests {
     #[test]
     fn abandoning_keeps_writes_from_a_claimed_decoration() {
         let (sender, results) = channel();
-        let pool = Pool::start(Arc::new(Overworld::new(42)), 1, sender);
+        let pool = Pool::start(Arc::new(Overworld::new(42, true)), 1, sender);
         let mut pipeline = Pipeline::new(pool);
         for pos in around(ORIGIN, 1) {
             pipeline.slots.insert(
