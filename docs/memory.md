@@ -149,12 +149,14 @@ A chunk still generating also keeps its 64 cells per section beside its worldgen
 ### Light
 
 ```rust
+enum SectionLight {                       // 24 B
     Uniform(u8),
     Nibbles(Box<[u8; 2048]>),
     Sparse(Box<[u8]>),                     // 64 B and 32 B per mixed cube
     Implied,
 }
 struct ChunkLight {
+    layers: [Box<[SectionLight]>; 2],      // sky and block, sections + 2 each
     tops: [u64; 37],                       // open sky height per column, 9 bits
     // section masks: non empty, stored, written, changed
 }

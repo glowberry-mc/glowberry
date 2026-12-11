@@ -2,6 +2,7 @@
 
 use bytes::{BufMut, BytesMut};
 use glowberry_data::{BlockState, block, packets::play::clientbound};
+use glowberry_light::{ChunkForLighting, ChunkLight, Height};
 use glowberry_protocol::{
     Clientbound, WriteExt, packets::block::BlockPos, packets::play::LightData,
 };
@@ -620,6 +621,7 @@ impl Chunk {
     }
 }
 
+impl ChunkForLighting for Chunk {
     fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
         Chunk::block(self, x, y, z)
     }

@@ -1,5 +1,7 @@
 //! Spreading and removing light across loaded chunks.
 //!
+//! Work is queued as chunks arrive and blocks change, then [`Relighter::drain`]
+//! settles it all at once, normally once per tick:
 //!
 //! 1. Chunks around the work have any implied sky made concrete, so every
 //!    level the passes read is real.
@@ -19,11 +21,13 @@
 use glowberry_data::BlockState;
 
 use crate::{
+    Channel, ChunkLight, Height, SectionLight,
     chunk::{bits, local_index, mask_range},
     occlusion,
 };
 
 /// A chunk the engine can light. The server implements this over its own chunks.
+pub trait ChunkForLighting {
     /// The block at chunk-local `x` and `z` and world `y`, inside the world.
     fn block(&self, x: usize, y: i32, z: usize) -> BlockState;
     /// Whether a section of blocks (0 is the lowest) is all air.
@@ -38,6 +42,7 @@ use crate::{
 /// The loaded chunks, by chunk coordinates. A chunk that isn't here blocks
 /// light and has nothing stored for it.
 pub trait LightWorld {
+    type Chunk: ChunkForLighting;
     fn chunk(&self, x: i32, z: i32) -> Option<&Self::Chunk>;
     /// A chunk whose light is about to change.
     fn chunk_mut(&mut self, x: i32, z: i32) -> Option<&mut Self::Chunk>;
@@ -57,6 +62,7 @@ pub trait LightWorld {
     /// level is, so a world that copies a chunk before it changes can
     /// leave the copy out here.
     fn light_scratch(&mut self, x: i32, z: i32) -> Option<&mut ChunkLight> {
+        self.chunk_mut(x, z).map(ChunkForLighting::light_mut)
     }
 }
 
@@ -190,6 +196,7 @@ enum Removal {
 }
 
 /// Queues and scratch space, reused so a steady state allocates nothing.
+pub struct Relighter {
     height: Height,
     loads: Vec<[i32; 2]>,
     edits: Vec<[i32; 3]>,
@@ -213,6 +220,7 @@ enum Removal {
     changed: Vec<[i32; 2]>,
 }
 
+impl Relighter {
     pub fn new(height: Height) -> Self {
         Self {
             height,
@@ -344,6 +352,7 @@ enum Removal {
                 // Saving leaves empty layers out, so a needed layer that
                 // wasn't saved was empty.
                 for index in bits(added) {
+                    *light.layer_mut(Channel::Sky, index) = SectionLight::Uniform(0);
                 }
             }
         }
@@ -478,6 +487,7 @@ enum Removal {
             }
             for channel in Channel::BOTH {
                 for index in 0..height.light_sections() {
+                    if let SectionLight::Uniform(level) = light.layer(channel, index)
                         && *level <= 1
                     {
                         continue;
@@ -549,6 +559,7 @@ enum Removal {
     ) {
         for channel in Channel::BOTH {
             for index in 0..self.height.light_sections() {
+                if let (SectionLight::Uniform(a), SectionLight::Uniform(b)) =
                     (light.layer(channel, index), other.layer(channel, index))
                     && a.abs_diff(*b) <= 1
                 {
@@ -714,6 +725,7 @@ enum Removal {
 
     /// Carries out a removal in a chunk that is ready to change.
     #[inline(always)]
+    fn remove_in<C: ChunkForLighting>(
         &mut self,
         chunk: &mut C,
         channel: Channel,
@@ -749,6 +761,7 @@ enum Removal {
 
     /// What removing a level of `removed` beside `pos` does to it.
     #[inline(always)]
+    fn removal_at<C: ChunkForLighting>(
         &self,
         chunk: &C,
         channel: Channel,
@@ -773,6 +786,7 @@ enum Removal {
     }
 
     /// Drops a voxel to the level it has on its own and queues what it lit.
+    fn clear<C: ChunkForLighting>(
         &mut self,
         chunk: &mut C,
         channel: Channel,
@@ -870,6 +884,7 @@ enum Removal {
     /// `direction`, gives the voxel at `pos`, with its light section, if
     /// that is brighter than what the voxel has.
     #[inline(always)]
+    fn lit_through<C: ChunkForLighting>(
         &self,
         chunk: &C,
         channel: Channel,
@@ -886,11 +901,13 @@ enum Removal {
         }
         let state = block_in(chunk, self.height, pos);
         let lit = level.saturating_sub(state.data().light_block.max(1));
+        (lit > current && !occlusion::shared_face_is_closed(from, state, direction))
             .then_some((index, lit))
     }
 
     /// Lights a voxel that light reached from the other side of `direction`.
     #[inline(always)]
+    fn light_up<C: ChunkForLighting>(
         &mut self,
         chunk: &mut C,
         channel: Channel,
@@ -1016,6 +1033,7 @@ enum Removal {
     /// Sets a level in the chunk holding `pos`. A change in a stored
     /// section is reported for every section the voxel
     /// and its neighbours touch, as vanilla reports it.
+    fn set_in<C: ChunkForLighting>(
         &mut self,
         chunk: &mut C,
         channel: Channel,
@@ -1090,6 +1108,7 @@ fn probe<W: LightWorld>(
     })
 }
 
+fn level_in<C: ChunkForLighting>(
     chunk: &C,
     height: Height,
     channel: Channel,
@@ -1103,6 +1122,7 @@ fn local_at([x, y, z]: [i32; 3]) -> usize {
     local_index((x & 15) as usize, y, (z & 15) as usize)
 }
 
+fn block_in<C: ChunkForLighting>(chunk: &C, height: Height, [x, y, z]: [i32; 3]) -> BlockState {
     if (height.min_y..height.max_y()).contains(&y) {
         chunk.block((x & 15) as usize, y, (z & 15) as usize)
     } else {
@@ -1111,6 +1131,7 @@ fn local_at([x, y, z]: [i32; 3]) -> usize {
 }
 
 /// The level a voxel has on its own: its emission, or 15 under open sky.
+fn base_in<C: ChunkForLighting>(chunk: &C, height: Height, channel: Channel, pos: [i32; 3]) -> u8 {
     match channel {
         Channel::Sky
             if pos[1]
@@ -1130,6 +1151,7 @@ fn same_chunk(a: [i32; 3], b: [i32; 3]) -> bool {
 }
 
 /// Light sections holding blocks.
+fn non_empty_sections<C: ChunkForLighting>(chunk: &C, height: Height) -> u64 {
     (0..height.sections)
         .filter(|&s| !chunk.is_section_empty(s))
         .fold(0, |mask, s| mask | 1 << (s + 1))
@@ -1157,9 +1179,11 @@ fn neighbours(x: i32, z: i32) -> impl Iterator<Item = (i32, i32)> {
 
 /// Whether straight-down sky light stops between two vertically touching blocks.
 fn stops_sky(above: BlockState, below: BlockState) -> bool {
+    below.data().light_block != 0 || occlusion::shared_face_is_closed(above, below, Direction::Down)
 }
 
 /// The lowest y in a column that sky light reaches undimmed.
+fn column_top<C: ChunkForLighting>(chunk: &C, height: Height, x: usize, z: usize) -> i32 {
     if !height.sky {
         // No column is open, so the sky channel is never seeded.
         return height.max_y() + 16;
@@ -1191,5 +1215,6 @@ fn stops_sky(above: BlockState, below: BlockState) -> bool {
     }
 }
 
+fn column_tops<C: ChunkForLighting>(chunk: &C, height: Height) -> [i32; 256] {
     std::array::from_fn(|i| column_top(chunk, height, i & 15, i >> 4))
 }

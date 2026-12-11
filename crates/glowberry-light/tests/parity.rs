@@ -1,4 +1,4 @@
-//! Light against vanilla 26.3's own light engine.
+//! Light against the vanilla reference dumps.
 //!
 //! Each scenario rebuilds a world the reference harness builds, lights it
 //! the same way and checks every dumped value: block and sky light in each
@@ -12,6 +12,7 @@ mod common;
 use std::{collections::HashMap, fs, path::PathBuf};
 
 use common::{World, state};
+use glowberry_light::{Channel, ChunkLight, SectionLight};
 use glowberry_protocol::{Clientbound, packets::play::LightUpdate};
 
 /// Checks a dump file step by step. `steps` builds the world, then for each
@@ -347,6 +348,7 @@ fn separately_saved_chunks_match_vanilla_at_the_shared_face() {
                     chunk
                         .light
                         .saved_layer(channel, i)
+                        .map(SectionLight::to_nibbles)
                 })
                 .collect()
         };
@@ -382,6 +384,7 @@ fn separately_saved_chunks_match_vanilla_at_the_shared_face() {
                     chunk
                         .light
                         .saved_layer(channel, i)
+                        .map(SectionLight::to_nibbles)
                 })
                 .collect()
         };

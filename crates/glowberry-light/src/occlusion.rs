@@ -9,7 +9,7 @@
 
 use std::sync::OnceLock;
 
-use glowberry_data::{Aabb, BLOCK_STATE_COUNT, BlockState, ShapeId};
+use glowberry_data::{Aabb, BLOCK_STATE_COUNT, BlockState, BlockStateData, ShapeId};
 
 use crate::engine::Direction;
 
@@ -153,6 +153,16 @@ fn to_sixteenth(coord: f64) -> Option<usize> {
     }
 }
 
+/// The geometry that participates in face coverage. Attenuation is handled
+/// separately, so a full block like stone can still have no geometry here.
+#[inline]
+fn blocking_geometry(state: &BlockStateData) -> Option<ShapeId> {
+    if state.has_occlusion() && state.uses_light_face_shape() {
+        let shape = state.occlusion;
+        return (!shape.boxes().is_empty()).then_some(shape);
+    }
+    None
+}
 
 /// True when putting `new` where `old` was can't change any light: both give
 /// off and stop the same light, by level and by shape, and an empty section
@@ -163,12 +173,43 @@ pub fn lights_alike(old: BlockState, new: BlockState) -> bool {
     was.light_emission == now.light_emission
         && was.light_block == now.light_block
         && was.is_air() == now.is_air()
-            (true, true) => true,
-            (false, false) => was.occlusion == now.occlusion,
-            _ => false,
-        }
+        && blocking_geometry(was) == blocking_geometry(now)
 }
 
+/// Light cannot cross a boundary when the two faces leave no opening.
+#[inline]
+pub(crate) fn shared_face_is_closed(
+    source: BlockState,
+    target: BlockState,
+    towards: Direction,
+) -> bool {
+    let outgoing = blocking_geometry(source.data());
+    let incoming = blocking_geometry(target.data());
+    if outgoing.is_none() && incoming.is_none() {
+        return false;
+    }
+
+    let coverage = table();
+    let source_face = outgoing.map_or(FACE_EMPTY, |shape| face_code(coverage, shape, towards));
+    let target_face = incoming.map_or(FACE_EMPTY, |shape| {
+        face_code(coverage, shape, towards.opposite())
+    });
+
+    match (source_face, target_face) {
+        (FACE_FULL, _) | (_, FACE_FULL) => true,
+        (FACE_OFF_GRID, _) | (_, FACE_OFF_GRID) => exact_face_occludes(
+            outgoing.map_or(&[][..], ShapeId::boxes),
+            incoming.map_or(&[][..], ShapeId::boxes),
+            towards,
+        ),
+        (FACE_EMPTY, _) | (_, FACE_EMPTY) => false,
+        (left, right) => {
+            let left = coverage.masks[usize::from(left) - 2];
+            let right = coverage.masks[usize::from(right) - 2];
+            left.into_iter().zip(right).all(|(a, b)| a | b == u64::MAX)
+        }
+    }
+}
 
 #[inline]
 fn face_code(tbl: &OcclusionTable, shape: ShapeId, dir: Direction) -> u8 {
@@ -268,6 +309,7 @@ mod tests {
             for (j, &to) in states.iter().enumerate() {
                 for (d, dir) in Direction::ALL.into_iter().enumerate() {
                     let expected = row[j * 6 + d] == b'1';
+                    if shared_face_is_closed(from, to, dir) != expected {
                         wrong += 1;
                     }
                 }

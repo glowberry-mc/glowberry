@@ -71,6 +71,7 @@ use glowberry_anvil::{
 };
 use glowberry_data::{BlockState, block};
 use glowberry_data::{VERSION_NAME, WORLD_VERSION};
+use glowberry_light::{Channel, ChunkForLighting, ChunkLight, Height, LightWorld, Relighter};
 use glowberry_protocol::{
     encode,
     packets::{block::BlockPos, play::LightUpdate},
@@ -229,6 +230,7 @@ pub struct World {
     /// Chance in what blocks do by themselves, such as which slot a
     /// dispenser fires.
     pub(crate) rng: crate::rng::Rng,
+    light: Relighter,
     /// Requested but still waiting on IO, generation or lighting.
     loading: HashSet<ChunkPos>,
     /// Chunks that have come back from the IO thread, ever.
@@ -401,6 +403,7 @@ impl World {
             chest_viewers: HashMap::new(),
             container_changes: Vec::new(),
             rng: crate::rng::Rng::new(),
+            light: Relighter::new(dimension.height()),
             loading: HashSet::new(),
             arrived: 0,
             block_revision: 0,
@@ -460,6 +463,7 @@ impl World {
             chest_viewers: HashMap::new(),
             container_changes: Vec::new(),
             rng: crate::rng::Rng::new(),
+            light: Relighter::new(dimension.height()),
             loading: HashSet::new(),
             arrived: 0,
             block_revision: 0,

@@ -7,6 +7,7 @@
 
 use glowberry_anvil::{BlockStateEntry, ChunkData, Paletted, SectionData, chunk::Retrogen};
 use glowberry_data::{BlockId, BlockState, SyncedRegistry, VERSION_NAME, WORLD_VERSION};
+use glowberry_light::{Channel, ChunkLight, Height, SectionLight};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
 
@@ -781,9 +782,11 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
         let sky_light = chunk
             .light
             .saved_layer(Channel::Sky, light_index)
+            .map(SectionLight::to_nibbles);
         let block_light = chunk
             .light
             .saved_layer(Channel::Block, light_index)
+            .map(SectionLight::to_nibbles);
         if section.is_none() && sky_light.is_none() && block_light.is_none() {
             continue;
         }

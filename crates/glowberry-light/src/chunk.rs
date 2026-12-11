@@ -3,6 +3,7 @@
 use bytes::{BufMut, BytesMut};
 use glowberry_protocol::{WriteExt, packets::play::LightData};
 
+use crate::{Channel, Height, SectionLight};
 
 /// Bits per column top: enough for 31 light sections.
 const TOP_BITS: u32 = 9;
@@ -15,6 +16,7 @@ const TOP_WORDS: usize = 256usize.div_ceil(TOPS_PER_WORD);
 #[derive(Clone, Debug)]
 pub struct ChunkLight {
     height: Height,
+    layers: [Box<[SectionLight]>; 2],
     /// For each column, the lowest y that sky light reaches undimmed, as an
     /// offset from the bottom of the light range. Packed 9 bits each.
     tops: [u64; TOP_WORDS],
@@ -43,6 +45,7 @@ impl ChunkLight {
     pub fn new(height: Height) -> Self {
         let layers = || {
             (0..height.light_sections())
+                .map(|_| SectionLight::Uniform(0))
                 .collect()
         };
         Self {
@@ -81,11 +84,13 @@ impl ChunkLight {
                 let layer = &mut light.layers[channel as usize][index];
                 match array {
                     Some(array) => {
+                        *layer = SectionLight::from_nibbles(array);
                         light.stored |= 1 << index;
                         light.written[channel as usize] |= 1 << index;
                     }
                     // Unsaved sky in open air settles to what the layers above imply.
                     None if channel == Channel::Sky && height.sky => {
+                        *layer = SectionLight::Implied;
                     }
                     None => {}
                 }
@@ -98,7 +103,7 @@ impl ChunkLight {
         self.height
     }
 
-    /// Whether the light is complete: vanilla's `isLightOn`.
+    /// Whether the light is complete, stored as `isLightOn` in chunk NBT.
     pub fn is_lit(&self) -> bool {
         self.lit
     }
@@ -162,6 +167,7 @@ impl ChunkLight {
     }
 
     /// The layer to save for a light section, if vanilla would save one.
+    pub fn saved_layer(&self, channel: Channel, index: usize) -> Option<&SectionLight> {
         (self.written[channel as usize] >> index & 1 != 0)
             .then(|| &self.layers[channel as usize][index])
     }
@@ -176,9 +182,11 @@ impl ChunkLight {
         }
     }
 
+    pub(crate) fn layer(&self, channel: Channel, index: usize) -> &SectionLight {
         &self.layers[channel as usize][index]
     }
 
+    pub(crate) fn layer_mut(&mut self, channel: Channel, index: usize) -> &mut SectionLight {
         &mut self.layers[channel as usize][index]
     }
 
@@ -202,6 +210,7 @@ impl ChunkLight {
 
     /// Sets a level, returning whether it changed.
     pub(crate) fn set(&mut self, channel: Channel, index: usize, local: usize, level: u8) -> bool {
+        if matches!(self.layers[channel as usize][index], SectionLight::Implied) {
             self.make_concrete(index);
         }
         let changed = self.layers[channel as usize][index].set(local, level);
@@ -217,6 +226,7 @@ impl ChunkLight {
 
     /// Replaces a whole layer, as the first light of a fresh chunk does.
     pub(crate) fn fill(&mut self, channel: Channel, index: usize, level: u8) {
+        self.layers[channel as usize][index] = SectionLight::Uniform(level);
         self.touched[channel as usize] |= 1 << index;
         self.unsaved = true;
         if level > 0 {
@@ -227,16 +237,21 @@ impl ChunkLight {
     /// Turns an implied sky layer, and any implied ones above it, into real levels.
     pub(crate) fn make_concrete(&mut self, index: usize) {
         let sky = &mut self.layers[Channel::Sky as usize];
+        let Some(source) = (index..sky.len()).find(|&i| !matches!(sky[i], SectionLight::Implied))
         else {
+            sky[index..].fill(SectionLight::Uniform(15));
             return;
         };
         let layer = match &sky[source] {
+            SectionLight::Uniform(level) => SectionLight::Uniform(*level),
+            SectionLight::Implied => unreachable!(),
             concrete => {
                 let mut copy = concrete.to_nibbles();
                 let (bottom, above) = copy.split_at_mut(128);
                 for row in above.as_chunks_mut::<128>().0 {
                     row.copy_from_slice(bottom);
                 }
+                SectionLight::Nibbles(copy)
             }
         };
         sky[index..source].fill(layer);
@@ -246,8 +261,10 @@ impl ChunkLight {
     /// Turns every implied layer into real levels.
     pub(crate) fn make_all_concrete(&mut self) {
         let sky = &self.layers[Channel::Sky as usize];
+        if let Some(index) = sky.iter().rposition(|l| matches!(l, SectionLight::Implied)) {
             // Working down means each copy comes from a concrete layer.
             for i in (0..=index).rev() {
+                if matches!(self.layers[Channel::Sky as usize][i], SectionLight::Implied) {
                     self.make_concrete(i);
                 }
             }
@@ -272,6 +289,7 @@ impl ChunkLight {
                 continue;
             }
             let layer = &self.layers[Channel::Sky as usize][index];
+            if !matches!(layer, SectionLight::Nibbles(_) | SectionLight::Sparse(_)) {
                 continue;
             }
             layer.write_nibbles(&mut nibbles);
@@ -284,6 +302,7 @@ impl ChunkLight {
                     level == self.get(Channel::Sky, index + 1, column)
                 });
             if implied {
+                self.layers[Channel::Sky as usize][index] = SectionLight::Implied;
                 // The layer now inherits light and has no array to save.
                 self.written[Channel::Sky as usize] &= !(1 << index);
             }
@@ -340,10 +359,14 @@ impl ChunkLight {
                 mask &= mask - 1;
                 out.put_varint(2048);
                 match self.layer(channel, index) {
+                    SectionLight::Uniform(level) => out.put_bytes(level * 0x11, 2048),
+                    SectionLight::Nibbles(nibbles) => out.put_slice(&nibbles[..]),
+                    sparse @ SectionLight::Sparse(_) => {
                         let mut nibbles = [0; 2048];
                         sparse.write_nibbles(&mut nibbles);
                         out.put_slice(&nibbles);
                     }
+                    SectionLight::Implied => unreachable!("stored layers are concrete"),
                 }
             }
         }
@@ -354,10 +377,12 @@ impl ChunkLight {
         let layers = self
             .layers
             .iter()
+            .map(|l| l.len() * size_of::<SectionLight>());
         let arrays = self
             .layers
             .iter()
             .flat_map(|l| l.iter())
+            .map(SectionLight::heap_bytes);
         layers.sum::<usize>() + arrays.sum::<usize>()
     }
 }
@@ -408,6 +433,10 @@ mod tests {
     fn implied_sky_copies_the_bottom_row_above() {
         let mut light = ChunkLight::new(Height::new(0, 2));
         light.layers[0] = vec![
+            SectionLight::Implied,
+            SectionLight::Implied,
+            SectionLight::Uniform(0),
+            SectionLight::Implied,
         ]
         .into();
         light.set(Channel::Sky, 2, local_index(3, 0, 4), 9);
@@ -417,7 +446,9 @@ mod tests {
         assert_eq!(light.level(Channel::Sky, 3, 1, 3), 0);
         assert_eq!(light.level(Channel::Sky, 0, 40, 0), 15);
         light.make_all_concrete();
+        assert!(matches!(light.layers[0][0], SectionLight::Nibbles(_)));
         assert_eq!(light.level(Channel::Sky, 3, 7, 4), 9);
+        assert_eq!(light.layers[0][3], SectionLight::Uniform(15));
     }
 
     #[test]

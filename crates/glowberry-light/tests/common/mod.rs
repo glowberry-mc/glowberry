@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use glowberry_data::BlockState;
+use glowberry_light::{ChunkForLighting, ChunkLight, Height, LightWorld, Relighter};
 
 pub struct TestChunk {
     pub sections: Vec<Vec<BlockState>>,
@@ -13,6 +14,7 @@ pub struct TestChunk {
     pub light: ChunkLight,
 }
 
+impl ChunkForLighting for TestChunk {
     fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
         let section = &self.sections[((y - self.light.height().min_y) >> 4) as usize];
         section[(((y & 15) as usize) << 8) | (z << 4) | x]
@@ -79,6 +81,7 @@ pub struct World {
     pub height: Height,
     pub chunks: Chunks,
     pub order: Vec<(i32, i32)>,
+    pub engine: Relighter,
 }
 
 impl World {
@@ -88,6 +91,7 @@ impl World {
             height,
             chunks: Chunks::default(),
             order: Vec::new(),
+            engine: Relighter::new(height),
         }
     }
 

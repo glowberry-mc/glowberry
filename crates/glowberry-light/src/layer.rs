@@ -15,6 +15,7 @@ const MAX_STORED_CUBES: usize = 48;
 
 /// Light levels for a 16x16x16 section, in vanilla's YZX order.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SectionLight {
     /// Every voxel at one level. Costs no heap.
     Uniform(u8),
     /// Two 4 bit levels per byte, low nibble first.
@@ -76,8 +77,10 @@ fn sparse_level(packed: &[u8], index: usize) -> u8 {
     (byte >> ((x & 1) * 4)) & 0xF
 }
 
+impl SectionLight {
     /// A stored array, in the smallest form that holds it.
     pub fn from_nibbles(nibbles: Box<[u8; BYTES]>) -> Self {
+        let mut layer = SectionLight::Nibbles(nibbles);
         layer.collapse();
         layer.thin();
         layer
@@ -93,6 +96,9 @@ fn sparse_level(packed: &[u8], index: usize) -> u8 {
     /// Writes the 2,048 bytes vanilla stores and sends.
     pub(crate) fn write_nibbles(&self, out: &mut [u8; BYTES]) {
         match self {
+            SectionLight::Uniform(level) => out.fill(level * 0x11),
+            SectionLight::Nibbles(nibbles) => out.copy_from_slice(&nibbles[..]),
+            SectionLight::Sparse(packed) => {
                 for cube in 0..CUBES {
                     let stored = packed[cube].checked_sub(STORED).map(|block| {
                         let from = CUBES + usize::from(block) * CUBE_BYTES;
@@ -108,6 +114,7 @@ fn sparse_level(packed: &[u8], index: usize) -> u8 {
                     }
                 }
             }
+            SectionLight::Implied => unreachable!("implied layers are never stored"),
         }
     }
 
@@ -115,15 +122,25 @@ fn sparse_level(packed: &[u8], index: usize) -> u8 {
     #[inline]
     pub(crate) fn get(&self, index: usize) -> Option<u8> {
         match self {
+            SectionLight::Uniform(level) => Some(*level),
+            SectionLight::Nibbles(nibbles) => {
+                Some((nibbles[index >> 1] >> ((index & 1) * 4)) & 0xF)
+            }
+            SectionLight::Sparse(packed) => Some(sparse_level(packed, index)),
+            SectionLight::Implied => None,
         }
     }
 
     /// Sets one level on a concrete layer, returning whether it changed.
     pub(crate) fn set(&mut self, index: usize, level: u8) -> bool {
         let nibbles = match self {
+            SectionLight::Nibbles(nibbles) => nibbles,
+            SectionLight::Implied => unreachable!("implied layers are made concrete before writes"),
             // A write that changes nothing leaves the compact forms alone.
             _ if self.get(index) == Some(level) => return false,
             _ => {
+                *self = SectionLight::Nibbles(self.to_nibbles());
+                let SectionLight::Nibbles(nibbles) = self else {
                     unreachable!()
                 };
                 nibbles
@@ -138,28 +155,39 @@ fn sparse_level(packed: &[u8], index: usize) -> u8 {
 
     /// Back to `Uniform` if every level is the same.
     pub(crate) fn collapse(&mut self) {
+        if let SectionLight::Nibbles(nibbles) = self {
             let first = nibbles[0];
             if first >> 4 == first & 0xF && nibbles.iter().all(|&b| b == first) {
+                *self = SectionLight::Uniform(first & 0xF);
             }
         }
     }
 
     /// From a full array to `Sparse` if that is much smaller.
     pub(crate) fn thin(&mut self) {
+        if let SectionLight::Nibbles(nibbles) = self
             && let Some(packed) = sparse(nibbles)
         {
+            *self = SectionLight::Sparse(packed);
         }
     }
 
     pub(crate) fn is_zero(&self) -> bool {
         match self {
+            SectionLight::Uniform(level) => *level == 0,
+            SectionLight::Nibbles(nibbles) => nibbles.iter().all(|&b| b == 0),
             // Only cubes hold levels here, and a stored cube is never uniform.
+            SectionLight::Sparse(packed) => packed[..CUBES].iter().all(|&cube| cube == 0),
+            SectionLight::Implied => false,
         }
     }
 
     /// Heap bytes behind this layer, for measurements.
     pub(crate) fn heap_bytes(&self) -> usize {
         match self {
+            SectionLight::Uniform(_) | SectionLight::Implied => 0,
+            SectionLight::Nibbles(_) => BYTES,
+            SectionLight::Sparse(packed) => packed.len(),
         }
     }
 }
@@ -170,19 +198,25 @@ mod tests {
 
     #[test]
     fn nibbles_are_low_first_and_collapse() {
+        let mut layer = SectionLight::Uniform(0);
         assert!(layer.set(1, 7));
         assert!(!layer.set(1, 7));
+        let SectionLight::Nibbles(bytes) = &layer else {
             panic!("expanded on write")
         };
         assert_eq!(bytes[0], 0x70);
         assert!(layer.set(1, 0));
         layer.collapse();
+        assert_eq!(layer, SectionLight::Uniform(0));
         assert_eq!(
+            SectionLight::from_nibbles(Box::new([0xFF; 2048])),
+            SectionLight::Uniform(15)
         );
     }
 
     /// A dim light in an otherwise dark section, as a full array.
     fn glow() -> Box<[u8; 2048]> {
+        let mut layer = SectionLight::Uniform(0);
         for index in 0..4096usize {
             let (y, z, x) = (index >> 8, index >> 4 & 15, index & 15);
             let distance = y.abs_diff(5) + z.abs_diff(9) + x.abs_diff(2);
@@ -194,6 +228,8 @@ mod tests {
     #[test]
     fn sparse_layers_read_and_expand_as_the_array_they_came_from() {
         let full = glow();
+        let layer = SectionLight::from_nibbles(full.clone());
+        let SectionLight::Sparse(packed) = &layer else {
             panic!("one dim light leaves most cubes dark")
         };
         assert!(packed.len() < 2048 / 2, "{} bytes", packed.len());
@@ -206,23 +242,29 @@ mod tests {
             (seed >> 8) % below
         };
         let scattered = (0..40).map(|round| {
+            let mut layer = SectionLight::Uniform(15);
             for _ in 0..round * 3 {
                 layer.set(random(4096) as usize, random(16) as u8);
             }
             layer.to_nibbles()
         });
         for full in scattered.chain([full]) {
+            let layer = SectionLight::from_nibbles(full.clone());
             assert_eq!(layer.to_nibbles(), full);
+            let direct = SectionLight::Nibbles(full);
             assert!((0..4096).all(|index| layer.get(index) == direct.get(index)));
         }
     }
 
     #[test]
     fn sparse_layers_expand_on_a_real_write_only() {
+        let mut layer = SectionLight::from_nibbles(glow());
         let lit = layer.get(5 << 8 | 9 << 4 | 2);
         assert_eq!(lit, Some(7));
         assert!(!layer.set(5 << 8 | 9 << 4 | 2, 7));
+        assert!(matches!(layer, SectionLight::Sparse(_)));
         assert!(layer.set(5 << 8 | 9 << 4 | 2, 0));
+        assert!(matches!(layer, SectionLight::Nibbles(_)));
         assert_eq!(layer.get(5 << 8 | 9 << 4 | 3), Some(6));
     }
 
@@ -234,6 +276,8 @@ mod tests {
             *byte = (at % 7) as u8;
         }
         assert!(matches!(
+            SectionLight::from_nibbles(noisy),
+            SectionLight::Nibbles(_)
         ));
     }
 }

@@ -9,6 +9,7 @@ use glowberry_data::{
     spawns::{self, Category, Counts},
 };
 use glowberry_features::random::{CarverRandom, FeatureRandom};
+use glowberry_light::{Channel, ChunkForLighting};
 use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 use uuid::Uuid;
 
