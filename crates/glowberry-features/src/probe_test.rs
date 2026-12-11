@@ -900,8 +900,7 @@ fn sculk_cursor_can_pass_a_sensor_from_the_side() {
 }
 
 /// Patch start checks accept sculk, sculk veins and air or source water beside
-/// a sturdy face, and reject catalysts, flowing water, replaceable plants and
-/// isolated air without consuming any random draws.
+/// a full collision cube. Rejected starts consume no random draws.
 #[test]
 fn sculk_patch_start_predicate() {
     use crate::underground::SculkPatch;
@@ -916,6 +915,7 @@ fn sculk_patch_start_predicate() {
 
     for terrain in [
         "air",
+        "air / 0..0 0..0 : air*63,stone_slab[type=top]",
         "bedrock,deepslate*63,sculk_catalyst",
         "bedrock,deepslate*63,water[level=1]",
         "bedrock,deepslate*63,glow_lichen[down=true]",
@@ -932,6 +932,7 @@ fn sculk_patch_start_predicate() {
 
     for terrain in [
         "bedrock,deepslate*63,air",
+        "air / 0..0 0..0 : air*63,stone_slab[type=double]",
         "bedrock,deepslate*63,water",
         "bedrock,deepslate*63,sculk",
         "bedrock,deepslate*63,sculk_vein[down=true]",

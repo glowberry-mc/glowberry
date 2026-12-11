@@ -1,3 +1,15 @@
 # Sculk spreads onto replaceable plants, and needs an open corner to reach another wall.
 bedrock,deepslate*20,air*10,deepslate*10 / -1..-1 0..3 : bedrock,deepslate*20,air*9,deepslate*11 / 0..3 -1..-1 : bedrock,deepslate*20,air*9,deepslate*11 | 1..3 | 0 -34 0 | minecraft:deep_dark | {"feature":"minecraft:sculk_patch_deep_dark","placement":[]}
 bedrock,deepslate*20,air*10,deepslate*10 / 1..1 -1..1 : bedrock,deepslate*20,short_grass,air*9,deepslate*10 / 2..2 2..3 : bedrock,deepslate*23,air*7,deepslate*10 | 1..3 | 0 -43 0 | minecraft:deep_dark | {"feature":"minecraft:sculk_patch_deep_dark","placement":[]}
+
+# An upper slab supports a vein face but cannot start a patch.
+air / 0..0 0..0 : air*63,stone_slab[type=top] | 1..1 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","charge_count":1,"amount_per_charge":2,"spread_attempts":1,"growth_rounds":0,"spread_rounds":1},"placement":[]}
+
+# An occupied east face prevents spreading east from the down face.
+air / 0..0 0..0 : air*63,obsidian / 1..1 0..0 : air*64,oak_leaves | 1..1 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sequence","features":[{"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:sculk_vein","properties":{"down":"true","east":"true"}}},"placement":[]},{"feature":{"type":"minecraft:sculk_patch","charge_count":1,"amount_per_charge":2,"spread_attempts":1,"growth_rounds":0,"spread_rounds":1},"placement":[]}]},"placement":[]}
+
+# A vein can add a face against full leaf collision.
+air / 0..0 0..0 : air*63,obsidian,sculk_vein[down=true] / 1..1 0..0 : air*64,oak_leaves | 1..1 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","charge_count":1,"amount_per_charge":2,"spread_attempts":1,"growth_rounds":0,"spread_rounds":1},"placement":[]}
+
+# Veins leave fire on adjacent obsidian intact.
+air / 0..0 0..0 : air*63,obsidian,sculk_vein[down=true] / 1..1 0..0 : air*63,obsidian,fire | 1..1 | 0 0 0 | minecraft:deep_dark | {"feature":{"type":"minecraft:sculk_patch","charge_count":1,"amount_per_charge":2,"spread_attempts":1,"growth_rounds":0,"spread_rounds":1},"placement":[]}

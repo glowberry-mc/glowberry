@@ -12,6 +12,7 @@ use glowberry_data::{
         AIR, CAVE_AIR, CHEST, COBBLESTONE, MOSSY_COBBLESTONE, SCULK, SCULK_CATALYST, SCULK_SENSOR,
         SCULK_SHRIEKER, SCULK_VEIN, SPAWNER, WATER,
     },
+    tags,
 };
 use glowberry_nbt::{Compound, Tag};
 use serde_json::Value;
@@ -486,7 +487,9 @@ fn growth_inhibitors() -> &'static Blocks {
         return false;
     }
     Direction::ALL.into_iter().any(|dir| {
-        let nb = add(origin, dir.offset());
+        let [x, y, z] = add(origin, dir.offset());
+        matches!(level.block(x, y, z).data().collision.boxes(), [bounds]
+            if bounds.min == [0.0; 3] && bounds.max == [1.0; 3])
     })
 }
 
@@ -552,6 +555,7 @@ fn axis_direction(axis: usize, sign: i32) -> Direction {
 fn can_occupy_for_vein(state: BlockState) -> bool {
     state.block() == SCULK_VEIN.block()
         || (state.data().is_replaceable()
+            && !tags::block::FIRE.contains(state.block().0)
             && (state.data().fluid.is_empty() || state.data().fluid == WATER.data().fluid))
 }
 
@@ -561,8 +565,11 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
     }
     let support_pos = add(pos, face.offset());
     let support = level.block(support_pos[0], support_pos[1], support_pos[2]);
-    if support.block() == SCULK.block()
-        || support.block() == SCULK_CATALYST.block()
+    if support.block() == SCULK.block() || support.block() == SCULK_CATALYST.block() {
+        return false;
+    }
+    let support_face = face.opposite();
+        && !block::covers_face(support.data().collision.boxes(), support_face)
     {
         return false;
     }
@@ -578,7 +585,7 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
 /// trying at most one placement per direction: same cell, same plane, or
 /// wrapped around an open corner.
     for dir in Direction::ALL {
-        if dir == face || dir == face.opposite() {
+        if dir == face || dir == face.opposite() || source_faces & face_bit(dir) != 0 {
             continue;
         }
         if attach_non_sculk_vein(level, pos, dir) {
@@ -598,13 +605,14 @@ fn can_occupy_for_vein(state: BlockState) -> bool {
 }
 
     for face in Direction::ALL {
-        expand_vein_face(level, pos, face);
+        expand_vein_face(level, pos, face, 0);
     }
 }
 
+    let source_faces = vein_mask(state);
     for face in Direction::ALL {
-        if state.get_str(face.name()) == Some("true") {
-            expand_vein_face(level, pos, face);
+        if source_faces & face_bit(face) != 0 {
+            expand_vein_face(level, pos, face, source_faces);
         }
     }
 }
@@ -919,7 +927,7 @@ pub struct Geode {
     base_crack_size: f64,
     crack_point_offset: i32,
     use_potential_placements_chance: f32,
-    use_alternate_layer0_chance: f32,
+    use_alternate_layer0_chance: f64,
     placements_require_layer0_alternate: bool,
     outer_wall_distance: IntProvider,
     distribution_points: IntProvider,
@@ -973,7 +981,7 @@ impl Geode {
             use_alternate_layer0_chance: json
                 .get("use_alternate_layer0_chance")
                 .and_then(Value::as_f64)
-                .unwrap_or(0.0) as f32,
+                .unwrap_or(0.0),
             placements_require_layer0_alternate: json
                 .get("placements_require_layer0_alternate")
                 .and_then(Value::as_bool)
@@ -1064,8 +1072,8 @@ impl Geode {
 
         let noise = GeodeNoise::new(level.seed());
         let mut crystal_hosts = Vec::new();
-        let lo = self.min_gen_offset;
-        let hi = self.max_gen_offset;
+        let lo = self.min_gen_offset.min(self.max_gen_offset);
+        let hi = self.min_gen_offset.max(self.max_gen_offset);
 
         for dz in lo..=hi {
             for dy in lo..=hi {
@@ -1103,7 +1111,8 @@ impl Geode {
                             self.write_replaceable(level, pos, state);
                         }
                     } else if shell_field >= inner_limit {
-                        let use_alt = random.next_f32() < self.use_alternate_layer0_chance;
+                        let use_alt =
+                            f64::from(random.next_f32()) < self.use_alternate_layer0_chance;
                         let chosen = if use_alt {
                             self.alternate_inner_layer.pick(level, random, pos)
                         } else {
