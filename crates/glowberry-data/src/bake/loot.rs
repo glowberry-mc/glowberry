@@ -390,6 +390,7 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         out,
         predicates,
         strings: HashMap::new(),
+        enchantment_options: HashMap::new(),
         unsupported: BTreeSet::new(),
     };
     let mut by_block = Vec::new();
@@ -408,7 +409,7 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
                 if let Some(&index) = indices.get(file) {
                     index
                 } else {
-                    blocks.push(baker.table(&source.json(file)?));
+                    blocks.push(baker.table(&source.json(file)?)?);
                     let index = u16::try_from(blocks.len()).expect("block loot indices fit in u16");
                     indices.insert(file, index);
                     index
@@ -423,13 +424,15 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         let (namespace, path) = file.id.split_once(':').unwrap();
         chests.push(NamedTable {
             name: baker.text(&format!("{namespace}:chests/{path}")),
-            table: baker.table(&source.json(&file.path)?),
+            table: baker.table(&source.json(&file.path)?)?,
         });
     }
-    let piglin =
-        baker.table(&source.json("data/minecraft/loot_table/gameplay/piglin_bartering.json")?);
+    let piglin = baker.table(&source.json(&resource_path(
+        "loot_table",
+        "minecraft:gameplay/piglin_bartering",
+    ))?)?;
     for kind in baker.unsupported {
-        eprintln!("loot tables: {kind} is not supported yet");
+        tracing::debug!("loot tables: {kind} is not supported yet");
     }
     Ok(LootRoot {
         by_block: baker.out.slice(&by_block),
@@ -453,6 +456,7 @@ struct Baker<'a> {
     out: &'a mut Writer,
     predicates: HashMap<String, Value>,
     strings: HashMap<String, Str>,
+    enchantment_options: HashMap<Value, Span<EnchantmentRecord>>,
     unsupported: BTreeSet<String>,
 }
 
@@ -466,37 +470,40 @@ impl Baker<'_> {
         span
     }
 
-    fn table(&mut self, table: &Value) -> TableRecord {
-        TableRecord {
-            pools: self.list(table.get("pools"), Self::pool),
-            modifiers: self.list(table.get("modifier"), Self::modifier),
-        }
+    fn table(&mut self, table: &Value) -> Result<TableRecord, Error> {
+        Ok(TableRecord {
+            pools: self.list(table.get("pools"), Self::pool)?,
+            modifiers: self.list(table.get("modifier"), Self::modifier)?,
+        })
     }
 
-    fn pool(&mut self, pool: &Value) -> PoolRecord {
-        PoolRecord {
+    fn pool(&mut self, pool: &Value) -> Result<PoolRecord, Error> {
+        Ok(PoolRecord {
             rolls: self.number(&pool["rolls"]),
             bonus: pool
                 .get("bonus_rolls")
                 .map_or_else(NumberRecord::zeroed, |v| self.number(v)),
-            conditions: self.list(pool.get("condition"), Self::condition),
-            entries: self.list(pool.get("entries"), Self::entry),
-            modifiers: self.list(pool.get("modifier"), Self::modifier),
-        }
+            conditions: self.list(pool.get("condition"), Self::condition)?,
+            entries: self.list(pool.get("entries"), Self::entry)?,
+            modifiers: self.list(pool.get("modifier"), Self::modifier)?,
+        })
     }
 
     fn list<T: Pod>(
         &mut self,
         field: Option<&Value>,
-        parse: fn(&mut Self, &Value) -> T,
-    ) -> Span<T> {
-        let records: Vec<_> = many(field).iter().map(|value| parse(self, value)).collect();
-        self.out.slice(&records)
+        parse: fn(&mut Self, &Value) -> Result<T, Error>,
+    ) -> Result<Span<T>, Error> {
+        let records = many(field)
+            .iter()
+            .map(|value| parse(self, value))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.out.slice_shared(&records))
     }
 
     #[cold]
-    fn entry(&mut self, entry: &Value) -> EntryRecord {
-        let conditions = self.list(entry.get("condition"), Self::condition);
+    fn entry(&mut self, entry: &Value) -> Result<EntryRecord, Error> {
+        let conditions = self.list(entry.get("condition"), Self::condition)?;
         let mut raw = EntryRecord {
             conditions,
             weight: 1,
@@ -506,7 +513,7 @@ impl Baker<'_> {
             kind @ ("minecraft:item" | "minecraft:empty" | "minecraft:loot_table") => {
                 raw.weight = u32::try_from(entry["weight"].as_u64().unwrap_or(1)).unwrap();
                 raw.quality = i32::try_from(entry["quality"].as_i64().unwrap_or(0)).unwrap();
-                raw.modifiers = self.list(entry.get("modifier"), Self::modifier);
+                raw.modifiers = self.list(entry.get("modifier"), Self::modifier)?;
                 if kind == "minecraft:item" {
                     raw.item = ItemId::from_name(entry["name"].as_str().unwrap()).unwrap();
                     EntryRecord::ITEM
@@ -518,7 +525,7 @@ impl Baker<'_> {
                 }
             }
             "minecraft:alternatives" => {
-                raw.children = self.list(entry.get("children"), Self::entry);
+                raw.children = self.list(entry.get("children"), Self::entry)?;
                 EntryRecord::ALTERNATIVES
             }
             "minecraft:dynamic" => EntryRecord::DYNAMIC,
@@ -527,23 +534,23 @@ impl Baker<'_> {
                 EntryRecord::UNSUPPORTED
             }
         };
-        raw
+        Ok(raw)
     }
 
     #[cold]
-    fn condition(&mut self, condition: &Value) -> ConditionRecord {
+    fn condition(&mut self, condition: &Value) -> Result<ConditionRecord, Error> {
         if let Some(name) = condition.as_str() {
             if let Some(predicate) = self.predicates.get(name).cloned() {
                 return self.condition(&predicate);
             }
             self.unsupported.insert(format!("predicate {name}"));
-            return ConditionRecord::zeroed();
+            return Ok(ConditionRecord::zeroed());
         }
         let mut raw = ConditionRecord::zeroed();
         raw.kind = match condition["type"].as_str().unwrap() {
             "minecraft:survives_explosion" => ConditionRecord::SURVIVES_EXPLOSION,
             kind @ ("minecraft:any_of" | "minecraft:all_of") => {
-                raw.terms = self.list(condition.get("terms"), Self::condition);
+                raw.terms = self.list(condition.get("terms"), Self::condition)?;
                 if kind == "minecraft:any_of" {
                     ConditionRecord::ANY_OF
                 } else {
@@ -551,8 +558,8 @@ impl Baker<'_> {
                 }
             }
             "minecraft:inverted" => {
-                let term = self.condition(&condition["term"]);
-                raw.terms = self.out.slice(&[term]);
+                let term = self.condition(&condition["term"])?;
+                raw.terms = self.out.slice_shared(&[term]);
                 ConditionRecord::INVERTED
             }
             "minecraft:random_chance" => {
@@ -567,7 +574,7 @@ impl Baker<'_> {
                     .iter()
                     .map(|c| c.as_f64().unwrap() as f32)
                     .collect();
-                raw.chances = self.out.slice(&chances);
+                raw.chances = self.out.slice_shared(&chances);
                 ConditionRecord::TABLE_BONUS
             }
             "minecraft:match_block" => {
@@ -586,11 +593,11 @@ impl Baker<'_> {
                 if !only_block {
                     self.unsupported
                         .insert("location_check beyond a block".to_owned());
-                    return raw;
+                    return Ok(raw);
                 }
                 let offset = ["offsetX", "offsetY", "offsetZ"]
                     .map(|key| condition[key].as_i64().unwrap_or(0));
-                raw.offset = self.out.slice(&[offset]);
+                raw.offset = self.out.slice_shared(&[offset]);
                 raw.block = BlockId::from_name(block["blocks"].as_str().unwrap()).unwrap();
                 raw.state = self.state(block.get("state"));
                 ConditionRecord::LOCATION_CHECK
@@ -607,13 +614,13 @@ impl Baker<'_> {
                     ConditionRecord::UNSUPPORTED
                 }
             }
-            "minecraft:match_tool" => return self.match_tool(&condition["predicate"]),
+            "minecraft:match_tool" => return Ok(self.match_tool(&condition["predicate"])),
             other => {
                 self.unsupported.insert(format!("condition {other}"));
                 ConditionRecord::UNSUPPORTED
             }
         };
-        raw
+        Ok(raw)
     }
 
     fn item_set(&mut self, value: &Value) -> ItemSetRecord {
@@ -632,7 +639,7 @@ impl Baker<'_> {
             .map(|name| ItemId::from_name(name.as_str().unwrap()).unwrap())
             .collect();
         ItemSetRecord {
-            items: self.out.slice(&items),
+            items: self.out.slice_shared(&items),
             kind: ItemSetRecord::ITEMS,
             ..ItemSetRecord::zeroed()
         }
@@ -669,7 +676,7 @@ impl Baker<'_> {
         }
         ConditionRecord {
             items,
-            enchantments: self.out.slice(&enchantments),
+            enchantments: self.out.slice_shared(&enchantments),
             kind: ConditionRecord::MATCH_TOOL,
             ..ConditionRecord::zeroed()
         }
@@ -689,7 +696,7 @@ impl Baker<'_> {
                 });
             }
         }
-        self.out.slice(&pairs)
+        self.out.slice_shared(&pairs)
     }
 
     fn number(&mut self, value: &Value) -> NumberRecord {
@@ -717,33 +724,51 @@ impl Baker<'_> {
         raw
     }
 
-    fn enchantment_names(&self, options: &Value, out: &mut Vec<String>) {
+    fn enchantment_names(&self, options: &Value, out: &mut Vec<String>) -> Result<(), Error> {
         if options.is_null() {
             out.extend(
                 self.source
-                    .resources("enchantment")
-                    .unwrap()
+                    .resources("enchantment")?
                     .into_iter()
                     .map(|file| file.id),
             );
         }
         for entry in many(Some(options)).iter().filter_map(Value::as_str) {
             if let Some(tag) = entry.strip_prefix('#') {
-                let tag = self
-                    .source
-                    .json(&resource_path("tags/enchantment", tag))
-                    .unwrap();
-                self.enchantment_names(&tag["values"], out);
+                let tag = self.source.json(&resource_path("tags/enchantment", tag))?;
+                self.enchantment_names(&tag["values"], out)?;
             } else if !out.iter().any(|name| name == entry) {
                 out.push(entry.to_owned());
             }
         }
+        Ok(())
+    }
+
+    fn enchantment_options(&mut self, options: &Value) -> Result<Span<EnchantmentRecord>, Error> {
+        if let Some(&span) = self.enchantment_options.get(options) {
+            return Ok(span);
+        }
+        let mut names = Vec::new();
+        self.enchantment_names(options, &mut names)?;
+        let mut records = Vec::with_capacity(names.len());
+        for name in names {
+            let definition = self.source.json(&resource_path("enchantment", &name))?;
+            records.push(EnchantmentRecord {
+                name: self.text(&name),
+                supported: self.item_set(&definition["supported_items"]),
+                max_level: u8::try_from(definition["max_level"].as_u64().unwrap()).unwrap(),
+                _padding: [0; 3],
+            });
+        }
+        let span = self.out.slice_shared(&records);
+        self.enchantment_options.insert(options.clone(), span);
+        Ok(span)
     }
 
     #[cold]
-    fn modifier(&mut self, modifier: &Value) -> FunctionRecord {
+    fn modifier(&mut self, modifier: &Value) -> Result<FunctionRecord, Error> {
         let mut raw = FunctionRecord {
-            conditions: self.list(modifier.get("condition"), Self::condition),
+            conditions: self.list(modifier.get("condition"), Self::condition)?,
             ..FunctionRecord::zeroed()
         };
         raw.kind = match modifier["type"].as_str().unwrap() {
@@ -757,25 +782,7 @@ impl Baker<'_> {
                 FunctionRecord::SET_POTION
             }
             "minecraft:enchant_randomly" => {
-                let mut names = Vec::new();
-                self.enchantment_names(&modifier["options"], &mut names);
-                let options: Vec<_> = names
-                    .iter()
-                    .map(|name| {
-                        let definition = self
-                            .source
-                            .json(&resource_path("enchantment", name))
-                            .unwrap();
-                        EnchantmentRecord {
-                            name: self.text(name),
-                            supported: self.item_set(&definition["supported_items"]),
-                            max_level: u8::try_from(definition["max_level"].as_u64().unwrap())
-                                .unwrap(),
-                            _padding: [0; 3],
-                        }
-                    })
-                    .collect();
-                raw.options = self.out.slice(&options);
+                raw.options = self.enchantment_options(&modifier["options"])?;
                 raw.flags = u8::from(modifier["only_compatible"].as_bool().unwrap_or(true));
                 FunctionRecord::ENCHANT_RANDOMLY
             }
@@ -807,7 +814,7 @@ impl Baker<'_> {
                     }
                     other => {
                         self.unsupported.insert(format!("bonus formula {other}"));
-                        return FunctionRecord::zeroed();
+                        return Ok(FunctionRecord::zeroed());
                     }
                 }
             }
@@ -819,7 +826,7 @@ impl Baker<'_> {
                     .iter()
                     .map(|p| self.text(p.as_str().unwrap()))
                     .collect();
-                raw.properties = self.out.slice(&properties);
+                raw.properties = self.out.slice_shared(&properties);
                 FunctionRecord::COPY_STATE
             }
             "minecraft:copy_components" => FunctionRecord::COPY_COMPONENTS,
@@ -828,6 +835,6 @@ impl Baker<'_> {
                 FunctionRecord::UNSUPPORTED
             }
         };
-        raw
+        Ok(raw)
     }
 }

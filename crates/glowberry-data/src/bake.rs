@@ -58,7 +58,7 @@ pub(crate) fn content() -> View<DataRoot> {
 }
 
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
-    let loot = out.section(|out| loot::bake(source, out).unwrap_or_else(|e| panic!("{e}")));
+    let loot = out.try_section(|out| loot::bake(source, out))?;
     out.begin_index();
     let registry_nbt = registry_nbt(source, out)?;
     let book_displays = book_displays(source, out)?;

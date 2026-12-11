@@ -1,5 +1,7 @@
 //! Lays records out into an image.
 
+use std::{any::TypeId, collections::HashMap};
+
 use bytemuck::Pod;
 
 use crate::{
@@ -7,12 +9,15 @@ use crate::{
     image::{HEADER_LEN, Header, RECORD_ALIGN, Span, Str, checksum},
 };
 
+type SharedSlices = HashMap<TypeId, HashMap<Vec<u8>, RawSpan>>;
+
 /// Builds one image in memory. A baker pushes its tables, then the root
 /// record that lists them.
 pub struct Writer {
     bytes: Vec<u8>,
     root: Option<RawSpan>,
     resident: Option<u32>,
+    shared_slices: SharedSlices,
 }
 
 impl Default for Writer {
@@ -27,6 +32,7 @@ impl Writer {
             bytes: vec![0; HEADER_LEN],
             root: None,
             resident: None,
+            shared_slices: HashMap::new(),
         }
     }
 
@@ -51,6 +57,29 @@ impl Writer {
         )
     }
 
+    /// Reuses the span of an identical slice previously shared by this writer.
+    pub fn slice_shared<T: Pod>(&mut self, items: &[T]) -> Span<T> {
+        // Byte equality can't distinguish different lengths of zero-sized records.
+        if size_of::<T>() == 0 {
+            return self.slice(items);
+        }
+        let bytes = bytemuck::cast_slice(items);
+        let record_type = TypeId::of::<T>();
+        if let Some(raw) = self
+            .shared_slices
+            .get(&record_type)
+            .and_then(|spans| spans.get(bytes))
+        {
+            return Span::new(raw.offset, raw.len);
+        }
+        let span = self.slice(items);
+        self.shared_slices
+            .entry(record_type)
+            .or_default()
+            .insert(bytes.to_vec(), span.raw());
+        span
+    }
+
     pub fn str(&mut self, text: &str) -> Str {
         Str(self.slice(text.as_bytes()))
     }
@@ -58,16 +87,24 @@ impl Writer {
     /// Appends an independent section before the image's resident records.
     /// Its spans start at zero within the section.
     pub fn section<T: Pod>(&mut self, write: impl FnOnce(&mut Self) -> T) -> Section<T> {
+        self.try_section(|out| Ok(write(out))).unwrap()
+    }
+
+    /// Appends a section only if its baker succeeds.
+    pub fn try_section<T: Pod>(
+        &mut self,
+        write: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<Section<T>, Error> {
         assert!(self.resident.is_none() && self.root.is_none());
         let mut section = Self::new();
         section.bytes.clear();
-        let root = write(&mut section);
+        let root = write(&mut section)?;
         assert!(section.resident.is_none() && section.root.is_none());
         let root = section.slice(std::slice::from_ref(&root));
         let checksum = xxhash_rust::xxh3::xxh3_64(&section.bytes);
         self.bytes
             .resize(self.bytes.len().next_multiple_of(RECORD_ALIGN), 0);
-        Section::new(checksum, self.slice(&section.bytes), root)
+        Ok(Section::new(checksum, self.slice(&section.bytes), root))
     }
 
     /// Finishes the deferred region. Only records written after this
