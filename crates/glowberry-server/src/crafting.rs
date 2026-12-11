@@ -3,7 +3,7 @@
 
 use glowberry_data::{
     ItemId,
-    recipes::{CraftingKind, CraftingRecipe, find_crafting_recipe},
+    recipes::{CraftingRecipe, find_crafting_recipe},
 };
 use glowberry_protocol::item::{Component, ComponentType, ItemStack};
 
@@ -38,16 +38,14 @@ pub fn evaluate_grid(
     book: &RecipeBook,
 ) -> ItemStack {
     if let Some(recipe) = grid_recipe(width, height, grid) {
-        if book.hides(recipe.id) {
+        if book.hides(recipe.id()) {
             return ItemStack::EMPTY;
         }
-        let patch = match recipe.kind {
-            CraftingKind::Transmute { input, .. } => grid
-                .iter()
+        let patch = recipe.transmute_input().and_then(|input| {
+            grid.iter()
                 .find(|s| !s.is_empty() && input.matches(Some(s.item())))
-                .and_then(|s| s.patch().cloned()),
-            _ => None,
-        };
+                .and_then(|s| s.patch().cloned())
+        });
         return ItemStack::new(recipe.result, i32::from(recipe.count), patch);
     }
     repair_item(grid)
@@ -56,7 +54,7 @@ pub fn evaluate_grid(
 /// Teaches the player the recipe the grid makes, as taking its result does.
 pub fn award_grid(width: usize, height: usize, grid: &[ItemStack], book: &mut RecipeBook) {
     if let Some(recipe) = grid_recipe(width, height, grid)
-        .and_then(|r| glowberry_data::recipe_book::book_recipe(r.id))
+        .and_then(|r| glowberry_data::recipe_book::book_recipe(r.id()))
     {
         book.award(recipe);
     }

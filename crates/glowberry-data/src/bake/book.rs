@@ -463,7 +463,7 @@ pub fn learnable(ids: &Ids<'_>, id: &str, doc: &Value) -> Option<Recipe> {
 }
 
 /// A shaped recipe's pattern trimmed to its smallest box, row by row.
-fn shaped_pattern(doc: &Value) -> (u32, u32, Vec<Option<Value>>) {
+pub(super) fn shaped_pattern(doc: &Value) -> (u32, u32, Vec<Option<Value>>) {
     let key = doc["key"].as_object().unwrap();
     let rows: Vec<Vec<char>> = doc["pattern"]
         .as_array()

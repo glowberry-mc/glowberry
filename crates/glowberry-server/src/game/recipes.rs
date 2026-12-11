@@ -2,7 +2,7 @@
 
 use glowberry_data::{
     Aabb,
-    recipe_book::{BOOK_RECIPES, BookDisplay, BookMenu, book_recipe},
+    recipe_book::{BookDisplay, BookMenu, book_recipe, book_recipe_at},
 };
 use glowberry_protocol::{
     encode,
@@ -55,12 +55,12 @@ impl Game {
         if !player.inventory.recipe_book().knows(display.recipe) {
             return;
         }
-        let recipe = &BOOK_RECIPES[usize::from(display.recipe)];
+        let recipe = &book_recipe_at(display.recipe);
         let menu = player
             .open_container
             .as_ref()
             .map_or(BookMenu::Crafting, |c| c.book_menu());
-        if recipe.menu != menu || recipe.menu == BookMenu::None {
+        if recipe.menu() != menu || menu == BookMenu::None {
             return;
         }
         let Player {

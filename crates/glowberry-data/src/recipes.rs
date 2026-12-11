@@ -1,8 +1,34 @@
-//! Vanilla's crafting and cooking recipes as static data in rodata.
+//! Lookups into the deferred crafting and cooking sections.
 
-use crate::ItemId;
+use std::sync::OnceLock;
 
-include!(concat!(env!("OUT_DIR"), "/recipes.rs"));
+use glowberry_bake::{Image, View};
+
+use crate::{
+    ItemId,
+    bake::{
+        content,
+        recipes::{CookingRoot, CraftingRoot, IngredientRecord},
+    },
+};
+
+pub use crate::bake::recipes::{CookingRecipe, CraftingRecipe};
+
+pub(crate) fn crafting() -> View<CraftingRoot> {
+    static CRAFTING: OnceLock<View<CraftingRoot>> = OnceLock::new();
+    *CRAFTING.get_or_init(|| {
+        let root = content();
+        root.image().section(root.crafting)
+    })
+}
+
+pub(crate) fn cooking() -> View<CookingRoot> {
+    static COOKING: OnceLock<View<CookingRoot>> = OnceLock::new();
+    *COOKING.get_or_init(|| {
+        let root = content();
+        root.image().section(root.cooking)
+    })
+}
 
 /// One slot of a crafting recipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,31 +52,6 @@ impl Ingredient {
             _ => false,
         }
     }
-}
-
-#[derive(Debug)]
-pub struct CraftingRecipe {
-    pub id: &'static str,
-    pub kind: CraftingKind,
-    pub result: ItemId,
-    pub count: u8,
-}
-
-#[derive(Debug)]
-pub enum CraftingKind {
-    Shaped {
-        width: u8,
-        height: u8,
-        /// Row-major `width * height` ingredients, trimmed to the minimal box.
-        pattern: &'static [Ingredient],
-    },
-    Shapeless {
-        ingredients: &'static [Ingredient],
-    },
-    Transmute {
-        input: Ingredient,
-        material: Ingredient,
-    },
 }
 
 /// The occupied part of a crafting grid: its bounding box and the items in
@@ -97,36 +98,55 @@ impl<'a> GridBox<'a> {
         })
     }
 
-    fn matches(&self, recipe: &CraftingRecipe) -> bool {
+    fn matches(&self, image: &'static Image, recipe: &CraftingRecipe) -> bool {
         let items = &self.items[..self.count];
-        let (grid, width, min_r, min_c, bw, bh) = (
-            self.grid, self.width, self.min_r, self.min_c, self.bw, self.bh,
-        );
         match recipe.kind {
-            CraftingKind::Shaped {
-                width: rw,
-                height: rh,
-                pattern,
-            } => {
-                usize::from(rw) == bw
-                    && usize::from(rh) == bh
-                    && (match_shaped(grid, width, min_r, min_c, bw, bh, pattern, false)
-                        || (bw > 1
-                            && match_shaped(grid, width, min_r, min_c, bw, bh, pattern, true)))
+            CraftingRecipe::SHAPED => {
+                if usize::from(recipe.width) != self.bw || usize::from(recipe.height) != self.bh {
+                    return false;
+                }
+                let pattern = image.slice(recipe.pattern);
+                self.match_shaped(image, pattern, false)
+                    || (self.bw > 1 && self.match_shaped(image, pattern, true))
             }
-            CraftingKind::Shapeless { ingredients } => {
-                ingredients.len() == items.len() && match_shapeless(items, ingredients, 0, 0)
+            CraftingRecipe::SHAPELESS => {
+                recipe.pattern.len() == items.len()
+                    && match_shapeless(image, items, image.slice(recipe.pattern), 0, 0)
             }
-            CraftingKind::Transmute { input, material } => {
-                items.len() == 2
-                    && ((input.matches(Some(items[0])) && material.matches(Some(items[1])))
-                        || (input.matches(Some(items[1])) && material.matches(Some(items[0]))))
+            CraftingRecipe::TRANSMUTE => {
+                let [a, b] = items else {
+                    return false;
+                };
+                let pattern = image.slice(recipe.pattern);
+                let input = pattern[0].decode(image);
+                let material = pattern[1].decode(image);
+                (input.matches(Some(*a)) && material.matches(Some(*b)))
+                    || (input.matches(Some(*b)) && material.matches(Some(*a)))
+            }
+            _ => false,
+        }
+    }
+
+    fn match_shaped(
+        &self,
+        image: &'static Image,
+        pattern: &[IngredientRecord],
+        mirrored: bool,
+    ) -> bool {
+        for r in 0..self.bh {
+            for c in 0..self.bw {
+                let pc = if mirrored { self.bw - 1 - c } else { c };
+                let item = self.grid[(self.min_r + r) * self.width + self.min_c + c];
+                if !pattern[r * self.bw + pc].decode(image).matches(item) {
+                    return false;
+                }
             }
         }
+        true
     }
 }
 
-/// Returns the first static crafting recipe that matches a `width x height`
+/// Returns the first crafting recipe that matches a `width x height`
 /// row-major grid of optional items.
 pub fn find_crafting_recipe(
     width: usize,
@@ -134,64 +154,61 @@ pub fn find_crafting_recipe(
     grid: &[Option<ItemId>],
 ) -> Option<&'static CraftingRecipe> {
     let grid = GridBox::new(width, height, grid)?;
-    CRAFTING_RECIPES.iter().find(|recipe| grid.matches(recipe))
+    let root = crafting();
+    let recipes = root.slice(root.recipes);
+    root.slice(root.by_slots[grid.count - 1])
+        .iter()
+        .map(|&index| &recipes[usize::from(index)])
+        .find(|recipe| grid.matches(root.image(), recipe))
 }
 
 impl CraftingRecipe {
+    pub fn id(&self) -> &'static str {
+        crafting().str(self.id)
+    }
+
+    /// The ingredient whose components a transmute copies to the result.
+    pub fn transmute_input(&self) -> Option<Ingredient> {
+        if self.kind != Self::TRANSMUTE {
+            return None;
+        }
+        let root = crafting();
+        Some(root.slice(self.pattern)[0].decode(root.image()))
+    }
+
     /// Whether this recipe matches a `width x height` row-major grid.
     pub fn matches(&self, width: usize, height: usize, grid: &[Option<ItemId>]) -> bool {
-        GridBox::new(width, height, grid).is_some_and(|grid| grid.matches(self))
+        GridBox::new(width, height, grid).is_some_and(|grid| grid.matches(crafting().image(), self))
     }
 }
 
-/// A crafting recipe by id.
 pub fn crafting_recipe(id: &str) -> Option<&'static CraftingRecipe> {
-    CRAFTING_RECIPES
-        .binary_search_by_key(&id, |recipe| recipe.id)
-        .ok()
-        .map(|i| &CRAFTING_RECIPES[i])
-}
-
-#[allow(clippy::too_many_arguments)]
-fn match_shaped(
-    grid: &[Option<ItemId>],
-    grid_width: usize,
-    min_r: usize,
-    min_c: usize,
-    bw: usize,
-    bh: usize,
-    pattern: &[Ingredient],
-    mirrored: bool,
-) -> bool {
-    for r in 0..bh {
-        for c in 0..bw {
-            let pc = if mirrored { bw - 1 - c } else { c };
-            let item = grid[(min_r + r) * grid_width + (min_c + c)];
-            if !pattern[r * bw + pc].matches(item) {
-                return false;
-            }
-        }
-    }
-    true
+    let root = crafting();
+    let recipes = root.slice(root.recipes);
+    let index = recipes
+        .binary_search_by(|recipe| root.str(recipe.id).cmp(id))
+        .ok()?;
+    Some(&recipes[index])
 }
 
 /// Exact bipartite match for up to 9 shapeless ingredients using a bitmask of
 /// used grid items.
 fn match_shapeless(
+    image: &'static Image,
     items: &[ItemId],
-    ingredients: &[Ingredient],
+    ingredients: &[IngredientRecord],
     ing_index: usize,
     used_mask: u16,
 ) -> bool {
     if ing_index == ingredients.len() {
         return true;
     }
-    let ingredient = ingredients[ing_index];
+    let ingredient = ingredients[ing_index].decode(image);
     for (i, &item) in items.iter().enumerate() {
         let bit = 1u16 << i;
-        if (used_mask & bit) == 0
+        if used_mask & bit == 0
             && ingredient.matches(Some(item))
-            && match_shapeless(items, ingredients, ing_index + 1, used_mask | bit)
+            && match_shapeless(image, items, ingredients, ing_index + 1, used_mask | bit)
         {
             return true;
         }
@@ -199,6 +216,7 @@ fn match_shapeless(
     false
 }
 
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CookingKind {
     Smelting,
@@ -206,26 +224,45 @@ pub enum CookingKind {
     Smoking,
 }
 
-#[derive(Debug)]
-pub struct CookingRecipe {
-    pub id: &'static str,
-    pub kind: CookingKind,
-    pub ingredient: Ingredient,
-    pub result: ItemId,
-    pub count: u8,
-    pub ticks: i32,
-    pub experience: f32,
+impl CookingRecipe {
+    pub fn id(&self) -> &'static str {
+        cooking().str(self.id)
+    }
 }
 
 pub fn find_cooking_recipe(kind: CookingKind, item: ItemId) -> Option<&'static CookingRecipe> {
-    COOKING_RECIPES
-        .iter()
-        .find(|recipe| recipe.kind == kind && recipe.ingredient.matches(Some(item)))
+    let root = cooking();
+    root.slice(root.recipes).iter().find(|recipe| {
+        recipe.kind == kind as u8 && recipe.ingredient.decode(root.image()).matches(Some(item))
+    })
 }
 
 pub fn cooking_recipe(id: &str) -> Option<&'static CookingRecipe> {
-    COOKING_RECIPES
-        .binary_search_by_key(&id, |recipe| recipe.id)
-        .ok()
-        .map(|i| &COOKING_RECIPES[i])
+    let root = cooking();
+    let recipes = root.slice(root.recipes);
+    let index = recipes
+        .binary_search_by(|recipe| root.str(recipe.id).cmp(id))
+        .ok()?;
+    Some(&recipes[index])
+}
+
+pub fn cooking_fuel(item: ItemId, fast: bool) -> Option<(i32, f32)> {
+    let root = cooking();
+    let fuels = root.slice(root.fuels);
+    let index = fuels.binary_search_by_key(&item, |fuel| fuel.item).ok()?;
+    let mode = usize::from(fast);
+    Some((i32::from(fuels[index].times[mode]), root.speeds[mode]))
+}
+
+pub fn cooking_fuel_time(id: &str, fast: bool) -> Option<i32> {
+    let root = cooking();
+    let providers = root.slice(root.providers);
+    let index = providers
+        .binary_search_by(|provider| root.str(provider.id).cmp(id))
+        .ok()?;
+    Some(i32::from(providers[index].times[usize::from(fast)]))
+}
+
+pub fn cooking_speed(fast: bool) -> f32 {
+    cooking().speeds[usize::from(fast)]
 }

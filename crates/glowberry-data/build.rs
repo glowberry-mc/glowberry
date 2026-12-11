@@ -18,6 +18,8 @@ mod block_data;
 #[allow(dead_code)]
 #[path = "src/bake/book.rs"]
 mod book;
+#[path = "build/cooking_components.rs"]
+mod cooking_components;
 #[path = "build/enchantments.rs"]
 mod enchantments;
 #[path = "build/food.rs"]
@@ -131,6 +133,11 @@ fn main() {
         &static_registries,
         &ids["minecraft:enchantment"],
     );
+    cooking_components::generate(
+        &out_dir,
+        &data_dir.join("reports/minecraft/components/item"),
+        &static_registries,
+    );
     recipes::generate(
         &out_dir,
         &data_root,
@@ -156,6 +163,7 @@ fn main() {
         .watch("src/bake.rs")
         .watch("src/bake")
         .generated(&out_dir.join("generated.rs"))
+        .generated(&out_dir.join("cooking_components.rs"))
         .generated(&out_dir.join("recipe_book.rs"))
         .generated(&out_dir.join("recipes.rs"))
         .emit();

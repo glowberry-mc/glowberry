@@ -1,17 +1,32 @@
-//! The recipe book: every recipe a player can learn, its book entries
-//! already encoded for `recipe_book_add`, how the book places it, and what
-//! unlocks it, from vanilla's recipes and its `recipes/*` advancements. The
-//! encoded entries are in the data image; the rest is static.
-//!
-//! A recipe's index in [`BOOK_RECIPES`] is how players' books refer to it.
-//! A display id is an index in the image's displays; the client echoes it
-//! back.
+//! Recipes a player can learn, their encoded book entries, placement
+//! patterns and unlock triggers. Recipe indices refer to the sorted book;
+//! display ids are separate and the client echoes them back.
 
-use crate::{ItemId, recipes::Ingredient};
+use std::{ops::Range, sync::OnceLock};
 
-include!(concat!(env!("OUT_DIR"), "/recipe_book.rs"));
+use glowberry_bake::View;
+
+use crate::{
+    ItemId,
+    bake::{
+        content,
+        recipe_book::{BookRecord, BookRoot},
+    },
+    recipes::Ingredient,
+};
+
+pub use crate::bake::recipe_book::BookDisplay;
+
+fn book() -> View<BookRoot> {
+    static BOOK: OnceLock<View<BookRoot>> = OnceLock::new();
+    *BOOK.get_or_init(|| {
+        let root = content();
+        root.image().section(root.book)
+    })
+}
 
 /// The recipe book screen that can place a recipe.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BookMenu {
     Crafting,
@@ -23,95 +38,156 @@ pub enum BookMenu {
     None,
 }
 
-#[derive(Debug)]
-pub struct BookRecipe {
-    pub id: &'static str,
-    /// First display id and how many displays follow it. Most recipes have
-    /// one; a transmute with a range of materials has one per count.
-    pub displays: (u16, u8),
-    /// Whether unlocking it shows a toast.
-    pub notify: bool,
-    pub menu: BookMenu,
-    /// Width and height for shaped recipes. Others fill the grid row by row.
-    pub shape: Option<(u8, u8)>,
-    /// Where each ingredient goes: one entry per cell for shaped recipes,
-    /// with `Ingredient::Empty` for a gap, else the ingredients in order.
-    pub pattern: &'static [Ingredient],
-}
+#[derive(Clone, Copy, Debug)]
+pub struct BookRecipe(View<BookRecord>);
 
 impl BookRecipe {
-    /// The ingredients to gather, gaps left out.
-    pub fn ingredients(&self) -> impl Iterator<Item = Ingredient> + Clone {
-        self.pattern
-            .iter()
-            .copied()
-            .filter(|i| *i != Ingredient::Empty)
+    pub fn id(&self) -> &'static str {
+        self.0.str(self.0.id)
     }
 
-    pub fn display_ids(&self) -> std::ops::Range<u16> {
-        self.displays.0..self.displays.0 + u16::from(self.displays.1)
+    pub fn menu(&self) -> BookMenu {
+        match self.0.menu {
+            n if n == BookMenu::Crafting as u8 => BookMenu::Crafting,
+            n if n == BookMenu::Furnace as u8 => BookMenu::Furnace,
+            n if n == BookMenu::BlastFurnace as u8 => BookMenu::BlastFurnace,
+            n if n == BookMenu::Smoker as u8 => BookMenu::Smoker,
+            _ => BookMenu::None,
+        }
+    }
+
+    pub fn notify(&self) -> bool {
+        self.0.notify != 0
+    }
+
+    /// Width and height for shaped recipes. Others fill the grid row by row.
+    pub fn shape(&self) -> Option<(u8, u8)> {
+        (self.0.width != 0).then_some((self.0.width, self.0.height))
+    }
+
+    /// One entry per cell for shaped recipes, with `Ingredient::Empty`
+    /// for a gap. Other recipes list their ingredients in order.
+    pub fn pattern(&self) -> impl ExactSizeIterator<Item = Ingredient> + Clone {
+        let view = self.0;
+        view.slice(view.pattern)
+            .iter()
+            .map(move |cell| cell.decode(view.image()))
+    }
+
+    pub fn ingredients(&self) -> impl Iterator<Item = Ingredient> + Clone {
+        self.pattern().filter(|i| *i != Ingredient::Empty)
+    }
+
+    pub fn display_ids(&self) -> Range<u16> {
+        let start = self.0.first_display;
+        start..start + u16::from(self.0.display_count)
     }
 }
-
-pub use crate::bake::BookDisplay;
 
 impl BookDisplay {
     pub fn get(id: i32) -> Option<&'static Self> {
-        let content = crate::bake::content();
-        content
-            .slice(content.book_displays)
-            .get(usize::try_from(id).ok()?)
+        let book = book();
+        book.slice(book.displays).get(usize::try_from(id).ok()?)
     }
 
     /// The encoded recipe book entry. `recipe_book_add` appends a flags byte.
     pub fn entry(&self) -> &'static [u8] {
-        crate::bake::content().slice(self.entry)
+        book().slice(self.entry)
     }
 
     /// The encoded display sent by `place_ghost_recipe`.
     pub fn display(&self) -> &'static [u8] {
-        crate::bake::content().slice(self.display)
+        book().slice(self.display)
     }
 }
 
-/// The index of a recipe in [`BOOK_RECIPES`], if it can be learnt.
+pub fn book_recipe_at(index: u16) -> BookRecipe {
+    let book = book();
+    BookRecipe(
+        book.image()
+            .view(&book.slice(book.recipes)[usize::from(index)]),
+    )
+}
+
+pub fn book_recipe_ids() -> impl ExactSizeIterator<Item = &'static str> {
+    let book = book();
+    book.slice(book.recipes)
+        .iter()
+        .map(move |recipe| book.str(recipe.id))
+}
+
+/// The index of a learnable recipe.
 pub fn book_recipe(id: &str) -> Option<u16> {
-    BOOK_RECIPES
-        .binary_search_by(|recipe| recipe.id.cmp(id))
+    let book = book();
+    book.slice(book.recipes)
+        .binary_search_by(|recipe| book.str(recipe.id).cmp(id))
         .ok()
         .map(|index| index as u16)
 }
 
 /// Whether `id` names any recipe, learnable or not.
 pub fn recipe_exists(id: &str) -> bool {
-    book_recipe(id).is_some() || OTHER_RECIPES.binary_search(&id).is_ok()
+    let book = book();
+    book_recipe(id).is_some()
+        || book
+            .slice(book.other)
+            .binary_search_by(|&name| book.str(name).cmp(id))
+            .is_ok()
+}
+
+pub fn learnable_recipe_count() -> u16 {
+    book().recipes.len() as u16
 }
 
 /// How many recipes there are in all, as `/recipe give @s *` counts them.
 pub fn recipe_count() -> usize {
-    BOOK_RECIPES.len() + OTHER_RECIPES.len()
+    let book = book();
+    book.recipes.len() + book.other.len()
 }
 
 /// Recipes that having `item` in the inventory unlocks.
 pub fn unlocked_by_item(item: ItemId) -> &'static [u16] {
+    let book = book();
     let item = usize::from(item.0);
-    match (UNLOCK_STARTS.get(item), UNLOCK_STARTS.get(item + 1)) {
-        (Some(&start), Some(&end)) => &UNLOCKS_BY_ITEM[start as usize..end as usize],
+    let starts = book.slice(book.unlocks.starts);
+    match starts.get(item..=item + 1) {
+        Some(&[start, end]) => &book.slice(book.unlocks.by_item)[start as usize..end as usize],
         _ => &[],
     }
 }
 
+pub fn unlocked_on_tick() -> &'static [u16] {
+    let book = book();
+    book.slice(book.unlocks.on_tick)
+}
+
+pub fn unlocked_in_water() -> &'static [u16] {
+    let book = book();
+    book.slice(book.unlocks.in_water)
+}
+
+pub fn unlocked_with_occupied() -> impl Iterator<Item = (u8, u16)> {
+    let book = book();
+    book.slice(book.unlocks.occupied)
+        .iter()
+        .map(|trigger| (trigger.min, trigger.recipe))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn displays_and_recipes_point_at_each_other() {
-        for (index, recipe) in BOOK_RECIPES.iter().enumerate() {
-            assert!(recipe.displays.1 > 0, "{} has no display", recipe.id);
+        for index in 0..learnable_recipe_count() {
+            let recipe = book_recipe_at(index);
+            assert!(
+                !recipe.display_ids().is_empty(),
+                "{} has no display",
+                recipe.id()
+            );
             for id in recipe.display_ids() {
                 let display = BookDisplay::get(i32::from(id)).unwrap();
-                assert_eq!(display.recipe as usize, index);
+                assert_eq!(display.recipe, index);
             }
         }
         // Each entry opens with its own display id, a one-byte varint here.
@@ -124,10 +200,10 @@ mod tests {
         let planks = book_recipe("minecraft:oak_planks").unwrap();
         assert!(unlocked_by_item(oak_log).contains(&planks));
         let table = book_recipe("minecraft:crafting_table").unwrap();
-        assert_eq!(UNLOCK_ON_TICK, &[table]);
-        assert_eq!(UNLOCK_IN_WATER.len(), 11);
+        assert_eq!(unlocked_on_tick(), &[table]);
+        assert_eq!(unlocked_in_water().len(), 11);
         let chest = book_recipe("minecraft:chest").unwrap();
-        assert_eq!(UNLOCK_WITH_OCCUPIED, &[(10, chest)]);
+        assert_eq!(unlocked_with_occupied().collect::<Vec<_>>(), [(10, chest)]);
         // Special recipes never go in a book.
         assert_eq!(book_recipe("minecraft:repair_item"), None);
         assert_eq!(book_recipe("minecraft:firework_rocket"), None);
@@ -158,8 +234,8 @@ mod tests {
     /// then the group, building blocks category and the tag as a requirement.
     #[test]
     fn entries_follow_the_vanilla_wire_format() {
-        let recipe = &BOOK_RECIPES[usize::from(book_recipe("minecraft:oak_planks").unwrap())];
-        let id = recipe.displays.0;
+        let recipe = book_recipe_at(book_recipe("minecraft:oak_planks").unwrap());
+        let id = recipe.display_ids().start;
         let mut display = Vec::new();
         varint(&mut display, 0); // crafting_shapeless
         varint(&mut display, 1);
@@ -193,10 +269,14 @@ mod tests {
 
     #[test]
     fn transmutes_have_a_display_per_material_count() {
-        let maps = &BOOK_RECIPES[usize::from(book_recipe("minecraft:map_cloning").unwrap())];
-        assert_eq!(maps.displays.1, 8);
+        let maps = book_recipe_at(book_recipe("minecraft:map_cloning").unwrap());
+        assert_eq!(maps.display_ids().len(), 8);
         assert_eq!(maps.ingredients().count(), 9);
-        let bundle = &BOOK_RECIPES[usize::from(book_recipe("minecraft:red_bundle").unwrap())];
-        assert_eq!(bundle.displays.1, 1);
+        let bundle = book_recipe_at(book_recipe("minecraft:red_bundle").unwrap());
+        assert_eq!(bundle.display_ids().len(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "recipe_parity.rs"]
+mod parity;

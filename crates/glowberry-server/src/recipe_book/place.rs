@@ -257,7 +257,7 @@ fn assign(
 /// grid; others fill row by row.
 fn layout(recipe: &BookRecipe, width: usize, height: usize) -> Vec<(usize, Ingredient)> {
     let (w, h) = recipe
-        .shape
+        .shape()
         .map_or((width, height), |(w, h)| (usize::from(w), usize::from(h)));
     if w > width {
         return Vec::new();
@@ -271,10 +271,9 @@ fn layout(recipe: &BookRecipe, width: usize, height: usize) -> Vec<(usize, Ingre
     };
     let (top, left) = (offset(h, height), offset(w, width));
     recipe
-        .pattern
-        .iter()
+        .pattern()
         .enumerate()
-        .map_while(|(k, &ingredient)| {
+        .map_while(|(k, ingredient)| {
             let row = top + k / w;
             (row < height).then_some((row * width + left + k % w, ingredient))
         })
@@ -289,8 +288,8 @@ fn holds(recipe: &BookRecipe, grid: &Grid<'_>) -> bool {
         let input = &grid.cells[0];
         return !input.is_empty()
             && recipe
-                .pattern
-                .first()
+                .pattern()
+                .next()
                 .is_some_and(|i| i.matches(Some(input.item())));
     }
     let items: Vec<Option<ItemId>> = grid
@@ -298,7 +297,7 @@ fn holds(recipe: &BookRecipe, grid: &Grid<'_>) -> bool {
         .iter()
         .map(|s| (!s.is_empty()).then(|| s.item()))
         .collect();
-    crafting_recipe(recipe.id).is_some_and(|r| r.matches(grid.width, grid.height, &items))
+    crafting_recipe(recipe.id()).is_some_and(|r| r.matches(grid.width, grid.height, &items))
 }
 
 /// Places `recipe` in the grid, as clicking it in the book does. Creative
@@ -399,7 +398,7 @@ fn clear(grid: &mut Grid<'_>, pockets: &mut Pockets<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use glowberry_data::recipe_book::{BOOK_RECIPES, book_recipe};
+    use glowberry_data::recipe_book::{book_recipe, book_recipe_at};
 
     use super::*;
 
@@ -407,8 +406,8 @@ mod tests {
         ItemStack::new(ItemId::from_name(name).unwrap(), count, None)
     }
 
-    fn recipe(id: &str) -> &'static BookRecipe {
-        &BOOK_RECIPES[usize::from(book_recipe(id).unwrap())]
+    fn recipe(id: &str) -> BookRecipe {
+        book_recipe_at(book_recipe(id).unwrap())
     }
 
     /// Window slots 5 to 45 with `items` placed at window slots.
@@ -452,16 +451,16 @@ mod tests {
         let mut slots = pockets(&[(36, stack("minecraft:oak_log", 20))]);
         let mut cells = vec![ItemStack::EMPTY; 4];
         assert_eq!(
-            run(planks, 2, &mut cells, &mut slots, false),
+            run(&planks, 2, &mut cells, &mut slots, false),
             Placed::Filled
         );
         assert_eq!(look(&cells[0]), Some(("minecraft:oak_log", 1)));
         assert_eq!(look(&slots[36 - 5]), Some(("minecraft:oak_log", 19)));
         // Clicking again with the recipe in place adds one more.
-        run(planks, 2, &mut cells, &mut slots, false);
+        run(&planks, 2, &mut cells, &mut slots, false);
         assert_eq!(look(&cells[0]), Some(("minecraft:oak_log", 2)));
         // Shift takes everything.
-        run(planks, 2, &mut cells, &mut slots, true);
+        run(&planks, 2, &mut cells, &mut slots, true);
         assert_eq!(look(&cells[0]), Some(("minecraft:oak_log", 20)));
         assert!(slots[36 - 5].is_empty());
     }
@@ -472,7 +471,7 @@ mod tests {
         let sticks = recipe("minecraft:stick");
         let mut slots = pockets(&[(9, stack("minecraft:birch_planks", 4))]);
         let mut cells = vec![ItemStack::EMPTY; 9];
-        run(sticks, 3, &mut cells, &mut slots, false);
+        run(&sticks, 3, &mut cells, &mut slots, false);
         let filled: Vec<usize> = (0..9).filter(|&i| !cells[i].is_empty()).collect();
         // One wide is under half of three, so it moves to the middle column.
         assert_eq!(filled, [1, 4]);
@@ -483,7 +482,7 @@ mod tests {
             (10, stack("minecraft:stick", 1)),
         ]);
         let mut cells = vec![ItemStack::EMPTY; 4];
-        run(torch, 2, &mut cells, &mut slots, false);
+        run(&torch, 2, &mut cells, &mut slots, false);
         assert_eq!(look(&cells[0]), Some(("minecraft:coal", 1)));
         assert_eq!(look(&cells[2]), Some(("minecraft:stick", 1)));
     }
@@ -498,7 +497,7 @@ mod tests {
             ItemStack::EMPTY,
             ItemStack::EMPTY,
         ];
-        assert_eq!(run(table, 2, &mut cells, &mut slots, false), Placed::Ghost);
+        assert_eq!(run(&table, 2, &mut cells, &mut slots, false), Placed::Ghost);
         assert!(cells.iter().all(ItemStack::is_empty));
         // The dirt went back to the first free slot: the hotbar.
         assert_eq!(look(&slots[36 - 5]), Some(("minecraft:dirt", 5)));
@@ -513,7 +512,7 @@ mod tests {
             (10, stack("minecraft:spruce_planks", 3)),
         ]);
         let mut cells = vec![ItemStack::EMPTY; 4];
-        assert_eq!(run(table, 2, &mut cells, &mut slots, true), Placed::Filled);
+        assert_eq!(run(&table, 2, &mut cells, &mut slots, true), Placed::Filled);
         assert!(cells.iter().all(|cell| cell.count() == 1));
         assert!(slots.iter().all(ItemStack::is_empty));
     }
@@ -529,7 +528,10 @@ mod tests {
         );
         let mut slots = pockets(&[(9, named)]);
         let mut cells = vec![ItemStack::EMPTY; 4];
-        assert_eq!(run(sticks, 2, &mut cells, &mut slots, false), Placed::Ghost);
+        assert_eq!(
+            run(&sticks, 2, &mut cells, &mut slots, false),
+            Placed::Ghost
+        );
     }
 
     #[test]
@@ -547,7 +549,7 @@ mod tests {
             ItemStack::EMPTY,
         ];
         assert_eq!(
-            run(sticks, 2, &mut cells, &mut slots, false),
+            run(&sticks, 2, &mut cells, &mut slots, false),
             Placed::Nothing
         );
         assert_eq!(look(&cells[0]), Some(("minecraft:dirt", 1)));

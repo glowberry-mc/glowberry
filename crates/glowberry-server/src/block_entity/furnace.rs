@@ -1,8 +1,8 @@
 use glowberry_data::{
     ItemId,
     recipes::{
-        COOKING_FUEL_PROVIDERS, COOKING_FUELS, COOKING_SPEEDS, CookingKind, CookingRecipe,
-        cooking_recipe, find_cooking_recipe,
+        CookingKind, CookingRecipe, cooking_fuel, cooking_fuel_time, cooking_recipe, cooking_speed,
+        find_cooking_recipe,
     },
 };
 use glowberry_nbt::Compound;
@@ -52,33 +52,25 @@ impl FurnaceKind {
 
     fn fuel(self, stack: &ItemStack) -> Option<(i32, f32)> {
         use ComponentValue::{Bool, Float, Int, Record, String};
-        let mode = usize::from(self != Self::Furnace);
+        let fast = self != Self::Furnace;
         let ty = ComponentType::from_name("minecraft:cooking_fuel").unwrap();
         match stack.patch().and_then(|patch| patch.get(ty)) {
-            None => {
-                let i = COOKING_FUELS
-                    .binary_search_by_key(&stack.item(), |&(item, _)| item)
-                    .ok()?;
-                Some((i32::from(COOKING_FUELS[i].1[mode]), COOKING_SPEEDS[mode]))
-            }
+            None => cooking_fuel(stack.item(), fast),
             Some(Some(Component::Other(Record(fields)))) => {
                 let [Record(time), Record(speed)] = fields.as_ref() else {
                     return None;
                 };
                 let time = match time.as_ref() {
                     [Bool(true), Int(ticks)] => *ticks,
-                    [Bool(false), String(id)] => COOKING_FUEL_PROVIDERS
-                        .binary_search_by_key(&id.as_ref(), |&(name, _)| name)
-                        .ok()
-                        .map_or(0, |i| i32::from(COOKING_FUEL_PROVIDERS[i].1[mode])),
+                    [Bool(false), String(id)] => cooking_fuel_time(id, fast).unwrap_or(0),
                     _ => 0,
                 };
                 let speed = match speed.as_ref() {
                     [Bool(true), Float(bits)] => f32::from_bits(*bits),
                     [Bool(false), String(id)] => match id.as_ref() {
-                        "minecraft:cooking/speed_default" => COOKING_SPEEDS[mode],
-                        "minecraft:cooking/fast_speed_multiplier" => COOKING_SPEEDS[1],
-                        _ => COOKING_SPEEDS[0],
+                        "minecraft:cooking/speed_default" => cooking_speed(fast),
+                        "minecraft:cooking/fast_speed_multiplier" => cooking_speed(true),
+                        _ => cooking_speed(false),
                     },
                     _ => 1.0,
                 };
@@ -316,10 +308,10 @@ impl Furnace {
         }
         let count = self
             .recipes_used
-            .int(recipe.id)
+            .int(recipe.id())
             .unwrap_or(0)
             .saturating_add(1);
-        self.recipes_used.insert(recipe.id, count);
+        self.recipes_used.insert(recipe.id(), count);
     }
 
     /// Recipes smelted since the output was last taken, which taking it

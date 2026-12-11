@@ -16,8 +16,8 @@ use glowberry_anvil::player::SavedRecipeBook;
 use glowberry_data::{
     ItemId,
     recipe_book::{
-        BOOK_RECIPES, UNLOCK_IN_WATER, UNLOCK_ON_TICK, UNLOCK_WITH_OCCUPIED, book_recipe,
-        unlocked_by_item,
+        book_recipe, book_recipe_at, learnable_recipe_count, unlocked_by_item, unlocked_in_water,
+        unlocked_on_tick, unlocked_with_occupied,
     },
 };
 use glowberry_protocol::{
@@ -37,7 +37,7 @@ pub use place::{Grid, Placed, Pockets, place};
 pub const WATCHED_SLOTS: usize = 41;
 
 fn words() -> usize {
-    BOOK_RECIPES.len().div_ceil(64)
+    usize::from(learnable_recipe_count()).div_ceil(64)
 }
 
 fn bit(bits: &[u64], index: u16) -> bool {
@@ -62,7 +62,7 @@ fn ones(bits: &[u64]) -> impl Iterator<Item = u16> + '_ {
 }
 
 pub struct RecipeBook {
-    /// Known recipes, then highlighted ones: two bitsets over `BOOK_RECIPES`.
+    /// Known recipes, then highlighted ones: two bitsets over the recipe book.
     bits: Box<[u64]>,
     /// Recipes taken away after their unlock happened. Almost always `None`.
     taken: Option<Box<[u64]>>,
@@ -117,7 +117,7 @@ impl RecipeBook {
     pub fn save(&self) -> SavedRecipeBook {
         let ids = |bits| {
             ones(bits)
-                .map(|i| BOOK_RECIPES[usize::from(i)].id.to_owned())
+                .map(|i| book_recipe_at(i).id().to_owned())
                 .collect()
         };
         SavedRecipeBook {
@@ -167,7 +167,7 @@ impl RecipeBook {
         set_bit(&mut self.bits[..words], recipe, true);
         set_bit(&mut self.bits[words..], recipe, true);
         self.added.push(recipe);
-        usize::from(BOOK_RECIPES[usize::from(recipe)].displays.1)
+        book_recipe_at(recipe).display_ids().len()
     }
 
     /// Forgets a recipe, as `/recipe take` does. Returns its display ids
@@ -184,7 +184,7 @@ impl RecipeBook {
             .get_or_insert_with(|| vec![0; words].into_boxed_slice());
         set_bit(taken, recipe, true);
         self.added.retain(|&r| r != recipe);
-        BOOK_RECIPES[usize::from(recipe)].display_ids()
+        book_recipe_at(recipe).display_ids()
     }
 
     /// The player looked at a highlighted entry.
@@ -204,7 +204,7 @@ impl RecipeBook {
                 } else {
                     0
                 };
-                BOOK_RECIPES[usize::from(recipe)]
+                book_recipe_at(recipe)
                     .display_ids()
                     .map(move |display| (display, flags))
             })
@@ -225,8 +225,8 @@ impl RecipeBook {
             .added
             .drain(..)
             .flat_map(|recipe| {
-                let recipe = &BOOK_RECIPES[usize::from(recipe)];
-                let flags = BOOK_HIGHLIGHT | if recipe.notify { BOOK_NOTIFY } else { 0 };
+                let recipe = book_recipe_at(recipe);
+                let flags = BOOK_HIGHLIGHT | if recipe.notify() { BOOK_NOTIFY } else { 0 };
                 recipe.display_ids().map(move |display| (display, flags))
             })
             .collect();
@@ -262,7 +262,7 @@ impl RecipeBook {
         }
         if changed {
             let occupied = slots.iter().filter(|stack| !stack.is_empty()).count();
-            for &(min, recipe) in UNLOCK_WITH_OCCUPIED {
+            for (min, recipe) in unlocked_with_occupied() {
                 if occupied >= usize::from(min) && !self.unlocked(recipe) {
                     self.award(recipe);
                 }
@@ -272,13 +272,14 @@ impl RecipeBook {
 
     /// Unlocks checked every tick: the first tick, and touching water.
     pub fn tick(&mut self, in_water: impl FnOnce() -> bool) {
-        for &recipe in UNLOCK_ON_TICK {
+        for &recipe in unlocked_on_tick() {
             if !self.unlocked(recipe) {
                 self.award(recipe);
             }
         }
-        if UNLOCK_IN_WATER.iter().any(|&r| !self.unlocked(r)) && in_water() {
-            for &recipe in UNLOCK_IN_WATER {
+        let in_water_unlocks = unlocked_in_water();
+        if in_water_unlocks.iter().any(|&r| !self.unlocked(r)) && in_water() {
+            for &recipe in in_water_unlocks {
                 if !self.unlocked(recipe) {
                     self.award(recipe);
                 }
@@ -329,7 +330,7 @@ mod tests {
         // The packet id fits in one varint byte.
         assert_eq!(i32::from(packet[0]), clientbound::RECIPE_BOOK_ADD);
         let body = &packet[1..];
-        let display = BookDisplay::get(i32::from(BOOK_RECIPES[usize::from(planks)].displays.0))
+        let display = BookDisplay::get(i32::from(book_recipe_at(planks).display_ids().start))
             .unwrap()
             .entry();
         let at = body
@@ -350,7 +351,7 @@ mod tests {
         book.tick(|| false);
         let table = recipe("minecraft:crafting_table");
         assert!(book.knows(table));
-        assert!(!BOOK_RECIPES[usize::from(table)].notify);
+        assert!(!book_recipe_at(table).notify());
     }
 
     #[test]
@@ -360,10 +361,7 @@ mod tests {
         slots[0] = stack("minecraft:oak_log");
         book.check_inventory(&slots);
         let planks = recipe("minecraft:oak_planks");
-        assert_eq!(
-            book.take(planks),
-            BOOK_RECIPES[usize::from(planks)].display_ids()
-        );
+        assert_eq!(book.take(planks), book_recipe_at(planks).display_ids());
         // The unlock already happened: moving the log about doesn't redo it.
         slots.swap(0, 1);
         book.check_inventory(&slots);

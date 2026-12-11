@@ -1373,7 +1373,7 @@ mod tests {
         let mut inventory = joined();
         inventory.inner.slots[HOTBAR.start] = stack("minecraft:oak_log", 1);
         let planks = glowberry_data::recipe_book::book_recipe("minecraft:oak_planks").unwrap();
-        let recipe = &glowberry_data::recipe_book::BOOK_RECIPES[usize::from(planks)];
+        let recipe = &glowberry_data::recipe_book::book_recipe_at(planks);
         assert_eq!(inventory.place_recipe(recipe, None, false), Placed::Filled);
         inventory.refresh_result();
         assert_eq!(

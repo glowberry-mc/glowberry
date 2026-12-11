@@ -1,6 +1,8 @@
 //! `/recipe give|take <targets> <recipe|*>`: teaches or forgets recipes.
 
-use glowberry_data::recipe_book::{BOOK_RECIPES, book_recipe, recipe_count, recipe_exists};
+use glowberry_data::recipe_book::{
+    book_recipe, book_recipe_ids, learnable_recipe_count, recipe_count, recipe_exists,
+};
 
 use super::*;
 use crate::recipe_book::RecipeBook;
@@ -35,9 +37,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
 /// Every recipe, as the client can't list a registry it never receives.
 fn suggest_recipes(_: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
     let bare = !prefix.contains(':');
-    BOOK_RECIPES
-        .iter()
-        .map(|recipe| recipe.id)
+    book_recipe_ids()
         .filter(|id| {
             id.starts_with(prefix)
                 || bare
@@ -86,7 +86,7 @@ fn change(
     let named = named(context)?;
     let recipes: Vec<u16> = match named {
         Some(one) => one.into_iter().collect(),
-        None => (0..BOOK_RECIPES.len() as u16).collect(),
+        None => (0..learnable_recipe_count()).collect(),
     };
     let mut changed = 0;
     for &index in &targets {
