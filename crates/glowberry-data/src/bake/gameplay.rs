@@ -6,7 +6,7 @@ pub(crate) mod villagers;
 
 use std::collections::HashMap;
 
-use glowberry_bake::{Error, Pod, RawSpan, Source, Span, View, resource_path};
+use glowberry_bake::{Error, Pod, RawSpan, Source, Span, resource_path};
 use serde_json::Value;
 
 /// Adds the resource path to errors raised after JSON parsing.
@@ -124,22 +124,18 @@ impl<T> Default for Decoded<T> {
 }
 
 impl<T> Decoded<T> {
-    fn get<U: Pod, R>(
+    fn get<U: Pod>(
         &mut self,
-        view: View<R>,
         span: Span<U>,
+        records: &[U],
         decode: impl FnMut(&U) -> T,
     ) -> &'static [T] {
         if span.is_empty() {
             return &[];
         }
-        self.0.entry(span.raw()).or_insert_with(|| {
-            view.slice(span)
-                .iter()
-                .map(decode)
-                .collect::<Vec<_>>()
-                .leak()
-        })
+        self.0
+            .entry(span.raw())
+            .or_insert_with(|| records.iter().map(decode).collect::<Vec<_>>().leak())
     }
 }
 

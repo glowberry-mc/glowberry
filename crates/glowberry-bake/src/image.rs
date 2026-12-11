@@ -37,7 +37,7 @@ use std::{
 };
 
 use bytemuck::{Pod, Zeroable};
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 pub(crate) const HEADER_LEN: usize = size_of::<Header>();
 const MAGIC: [u8; 8] = *b"GLOWBAKE";
@@ -265,14 +265,23 @@ impl Checked {
         Ok(())
     }
 
-    /// Checks an image whose source is immutable. Only load its records
-    /// when a reader needs them.
-    pub fn verify(file: &File, key: &[u8; 16]) -> Result<(), OpenError> {
+    /// Checks the whole image, recording the checksum of the root so early
+    /// section reads can validate their descriptor without scanning the file.
+    pub fn verify(file: &File, key: &[u8; 16]) -> Result<RootCheck, OpenError> {
         let (header, len) = Self::read_header(file, key)?;
+        let offset = header.root.offset as usize;
+        let size = header.root.len as usize;
         let mut hash = Self::hasher(&header);
-        Self::hash_bytes(file, len - HEADER_LEN, &mut hash)?;
+        let mut root_hash = Xxh3::new();
+        Self::hash_bytes(file, offset - HEADER_LEN, |bytes| hash.update(bytes))?;
+        Self::hash_bytes(file, size, |bytes| {
+            root_hash.update(bytes);
+            hash.update(bytes);
+        })?;
+        Self::hash_bytes(file, len - offset - size, |bytes| hash.update(bytes))?;
         Self::check_hash(&header, hash)?;
-        Self::check_end(file)
+        Self::check_end(file)?;
+        Ok(RootCheck::new(&header, root_hash.digest()))
     }
 
     fn hasher(header: &Header) -> Xxh3 {
@@ -281,12 +290,16 @@ impl Checked {
         hash
     }
 
-    fn hash_bytes(file: &File, mut remaining: usize, hash: &mut Xxh3) -> Result<(), OpenError> {
-        let mut buffer = [0; 64 * 1024];
+    fn hash_bytes(
+        file: &File,
+        mut remaining: usize,
+        mut update: impl FnMut(&[u8]),
+    ) -> Result<(), OpenError> {
+        let mut buffer = [0; 4 * 1024];
         while remaining != 0 {
             let size = remaining.min(buffer.len());
             Self::read_exact(file, &mut buffer[..size])?;
-            hash.update(&buffer[..size]);
+            update(&buffer[..size]);
             remaining -= size;
         }
         Ok(())
@@ -309,7 +322,7 @@ impl Checked {
         let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
         let mut hash = Self::hasher(&header);
         let deferred = if base > HEADER_LEN {
-            Self::hash_bytes(file, base - HEADER_LEN, &mut hash)?;
+            Self::hash_bytes(file, base - HEADER_LEN, |bytes| hash.update(bytes))?;
             Some(file.try_clone().map_err(OpenError::Io)?)
         } else {
             None
@@ -327,29 +340,10 @@ impl Checked {
         })
     }
 
-    /// Reads a deferred section without keeping the resident records.
-    /// Check the copy of the root before trusting its section descriptor.
-    pub fn read_section<R: Pod, T: Pod>(
-        file: &File,
-        key: &[u8; 16],
-        select: impl FnOnce(&R) -> Section<T>,
-    ) -> Result<View<T>, OpenError> {
-        let (header, end) = Self::read_header(file, key)?;
-        let offset = header.root.offset as usize;
-        let size = header.root.len as usize;
-        if size != size_of::<R>() {
-            return Err(OpenError::Damaged("its root has another layout".into()));
-        }
-        let mut root = R::zeroed();
-        let bytes = bytemuck::bytes_of_mut(&mut root);
-        let mut hash = Self::hasher(&header);
-        Self::hash_bytes(file, offset - HEADER_LEN, &mut hash)?;
-        Self::read_exact(file, bytes)?;
-        hash.update(bytes);
-        Self::hash_bytes(file, end - offset - size, &mut hash)?;
-        Self::check_hash(&header, hash)?;
-        Self::check_end(file)?;
-        Image::read_section(select(&root), header.resident as usize, file)
+    pub fn root_check(&self) -> RootCheck {
+        let offset = self.header.root.offset as usize - self.base;
+        let bytes = &self.bytes()[offset..][..self.header.root.len as usize];
+        RootCheck::new(&self.header, xxh3_64(bytes))
     }
 
     fn check(bytes: &[u8], key: &[u8; 16]) -> Result<Header, String> {
@@ -445,6 +439,42 @@ impl Checked {
     }
 }
 
+/// The root and resident boundary authenticated when this file opened.
+pub(crate) struct RootCheck {
+    root: RawSpan,
+    resident: usize,
+    checksum: u64,
+}
+
+impl RootCheck {
+    fn new(header: &Header, checksum: u64) -> Self {
+        Self {
+            root: header.root,
+            resident: header.resident as usize,
+            checksum,
+        }
+    }
+
+    pub fn read_section<R: Pod, T: Pod>(
+        &self,
+        mut file: &File,
+        select: impl FnOnce(&R) -> Section<T>,
+    ) -> Result<SectionData<T>, OpenError> {
+        if self.root.len as usize != size_of::<R>() {
+            return Err(OpenError::Damaged("its root has another layout".into()));
+        }
+        let mut root = R::zeroed();
+        let bytes = bytemuck::bytes_of_mut(&mut root);
+        file.seek(SeekFrom::Start(u64::from(self.root.offset)))
+            .map_err(OpenError::Io)?;
+        Checked::read_exact(file, bytes)?;
+        if xxh3_64(bytes) != self.checksum {
+            return Err(OpenError::Damaged("its root fails its checksum".into()));
+        }
+        Image::read_section(select(&root), self.resident, file)
+    }
+}
+
 impl Image {
     /// An image held in memory, checked against its own key and kept. For
     /// tests.
@@ -471,33 +501,13 @@ impl Image {
     /// The image's root record. Panics if `T` isn't the size the baker
     /// wrote, which a fingerprint that missed a layout change would cause.
     pub fn root<T: Pod>(&'static self) -> View<T> {
-        let RawSpan { offset, len } = self.root;
-        assert_eq!(
-            len as usize,
-            size_of::<T>(),
-            "the content image's root has another layout"
-        );
-        let bytes = &self.bytes[offset as usize - self.base..][..size_of::<T>()];
-        let raw = bytemuck::try_from_bytes(bytes).expect("the content image's root is misaligned");
-        self.view(raw)
+        self.view(root_record(self.bytes, self.base, self.root))
     }
 
     /// The records a span names. Panics if the span is out of bounds or
     /// misaligned, which only a damaged image can cause.
     pub fn slice<T: Pod>(&'static self, span: Span<T>) -> &'static [T] {
-        let RawSpan { offset, len } = span.0;
-        let start = (offset as usize)
-            .checked_sub(self.base)
-            .expect("a content image span is out of bounds");
-        let end = (len as usize)
-            .checked_mul(size_of::<T>())
-            .and_then(|size| start.checked_add(size))
-            .expect("a content image span overflows");
-        let bytes = self
-            .bytes
-            .get(start..end)
-            .expect("a content image span is out of bounds");
-        bytemuck::try_cast_slice(bytes).expect("a content image span is misaligned")
+        records(self.bytes, self.base, span)
     }
 
     pub fn str(&'static self, text: Str) -> &'static str {
@@ -507,25 +517,30 @@ impl Image {
     /// Reads one deferred section into its own checked allocation. The
     /// caller keeps the returned view so each used section is read once.
     pub fn section<T: Pod>(&'static self, section: Section<T>) -> View<T> {
-        if let Some(file) = &self.deferred {
+        self.section_data(section).keep()
+    }
+
+    pub(crate) fn section_data<T: Pod>(&self, section: Section<T>) -> SectionData<T> {
+        let data = if let Some(file) = &self.deferred {
             let file = file.lock().unwrap_or_else(PoisonError::into_inner);
-            return Self::read_section(section, self.base, &file).unwrap_or_else(|err| match err {
-                OpenError::Damaged(reason) => panic!("a deferred content section {reason}"),
-                OpenError::Io(err) => panic!("reading a deferred content section: {err}"),
-            });
-        }
-        Self::keep_section(section, |bytes| {
-            bytes.copy_from_slice(self.slice(section.0.bytes));
-            Ok(())
+            Self::read_section(section, self.base, &file)
+        } else {
+            SectionData::read(section, |bytes| {
+                bytes.copy_from_slice(records(self.bytes, self.base, section.0.bytes));
+                Ok(())
+            })
+        };
+        data.unwrap_or_else(|err| match err {
+            OpenError::Damaged(reason) => panic!("a deferred content section {reason}"),
+            OpenError::Io(err) => panic!("reading a deferred content section: {err}"),
         })
-        .unwrap_or_else(|_| panic!("a deferred content section failed its checksum"))
     }
 
     fn read_section<T: Pod>(
         section: Section<T>,
         resident: usize,
         mut file: &File,
-    ) -> Result<View<T>, OpenError> {
+    ) -> Result<SectionData<T>, OpenError> {
         let span = section.0.bytes.raw();
         if (span.offset as usize) < HEADER_LEN
             || (span.offset as usize)
@@ -534,33 +549,86 @@ impl Image {
         {
             return Err(OpenError::Damaged("is out of bounds".into()));
         }
-        Self::keep_section(section, |bytes| {
+        SectionData::read(section, |bytes| {
             file.seek(SeekFrom::Start(u64::from(span.offset)))
                 .map_err(OpenError::Io)?;
             Checked::read_exact(file, bytes)
         })
     }
+}
 
-    fn keep_section<T: Pod>(
+fn root_record<T: Pod>(bytes: &[u8], base: usize, root: RawSpan) -> &T {
+    let RawSpan { offset, len } = root;
+    assert_eq!(
+        len as usize,
+        size_of::<T>(),
+        "the content image's root has another layout"
+    );
+    &records(bytes, base, Span::new(offset, 1))[0]
+}
+
+fn records<T: Pod>(bytes: &[u8], base: usize, span: Span<T>) -> &[T] {
+    let RawSpan { offset, len } = span.0;
+    let start = (offset as usize)
+        .checked_sub(base)
+        .expect("a content image span is out of bounds");
+    let end = (len as usize)
+        .checked_mul(size_of::<T>())
+        .and_then(|size| start.checked_add(size))
+        .expect("a content image span overflows");
+    let bytes = bytes
+        .get(start..end)
+        .expect("a content image span is out of bounds");
+    bytemuck::try_cast_slice(bytes).expect("a content image span is misaligned")
+}
+
+/// A checked copy of a deferred section. Decoders can borrow its records
+/// while building their tables and drop the copy when they finish.
+pub struct SectionData<T> {
+    words: Vec<u64>,
+    len: usize,
+    root: RawSpan,
+    record: PhantomData<T>,
+}
+
+impl<T: Pod> SectionData<T> {
+    fn read(
         section: Section<T>,
         read: impl FnOnce(&mut [u8]) -> Result<(), OpenError>,
-    ) -> Result<View<T>, OpenError> {
+    ) -> Result<Self, OpenError> {
         let section = section.0;
         let len = section.bytes.len();
         let mut words = vec![0u64; len.div_ceil(RECORD_ALIGN)];
         let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
         read(bytes)?;
-        if xxhash_rust::xxh3::xxh3_64(bytes) != section.checksum {
+        if xxh3_64(bytes) != section.checksum {
             return Err(OpenError::Damaged("failed its checksum".into()));
         }
-        let words = Box::leak(words.into_boxed_slice());
-        Ok(Box::leak(Box::new(Image {
-            bytes: &bytemuck::cast_slice(words)[..len],
-            base: 0,
+        Ok(Self {
+            words,
+            len,
             root: section.root,
+            record: PhantomData,
+        })
+    }
+
+    pub fn root(&self) -> &T {
+        root_record(&bytemuck::cast_slice(&self.words)[..self.len], 0, self.root)
+    }
+
+    pub fn slice<U: Pod>(&self, span: Span<U>) -> &[U] {
+        records(&bytemuck::cast_slice(&self.words)[..self.len], 0, span)
+    }
+
+    pub(crate) fn keep(self) -> View<T> {
+        let words = Box::leak(self.words.into_boxed_slice());
+        Box::leak(Box::new(Image {
+            bytes: &bytemuck::cast_slice(words)[..self.len],
+            base: 0,
+            root: self.root,
             deferred: None,
         }))
-        .root())
+        .root()
     }
 }
 
@@ -707,12 +775,14 @@ mod tests {
         let bytes = writer.finish([7; 16], [0; 20], &[], [0; 16]).unwrap();
         std::fs::write(&path, bytes).unwrap();
         let file = File::open(&path).unwrap();
-        let early = Checked::read_section(&file, &[7; 16], |root: &[SectionRaw; 2]| {
-            Section::<Span<u64>>(root[0], PhantomData)
-        })
-        .ok()
-        .unwrap();
-        assert_eq!(early.slice(*early), [3; 4096]);
+        let checked = Checked::verify(&file, &[7; 16]).ok().unwrap();
+        let early = checked
+            .read_section(&file, |root: &[SectionRaw; 2]| {
+                Section::<Span<u64>>(root[0], PhantomData)
+            })
+            .ok()
+            .unwrap();
+        assert_eq!(early.slice(*early.root()), [3; 4096]);
         let image = Checked::read(&file, &[7; 16]).ok().unwrap().keep();
         assert_eq!(image.bytes.len(), 8192 + size_of::<[SectionRaw; 2]>());
         let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
@@ -720,9 +790,18 @@ mod tests {
             .seek(SeekFrom::Start(u64::from(second.0.bytes.raw().offset)))
             .unwrap();
         std::io::Write::write_all(&mut writer, b"X").unwrap();
-        let damaged = Checked::read_section(&file, &[7; 16], |_: &[SectionRaw; 2]| first);
+        let early = checked.read_section(&file, |_: &[SectionRaw; 2]| first);
+        assert!(early.is_ok());
+        let damaged = checked.read_section(&file, |_: &[SectionRaw; 2]| second);
         assert!(matches!(damaged, Err(OpenError::Damaged(_))));
         assert!(std::panic::catch_unwind(|| image.section(second)).is_err());
+
+        writer
+            .seek(SeekFrom::Start(u64::from(checked.root.offset)))
+            .unwrap();
+        std::io::Write::write_all(&mut writer, b"X").unwrap();
+        let damaged = checked.read_section(&file, |_: &[SectionRaw; 2]| first);
+        assert!(matches!(damaged, Err(OpenError::Damaged(_))));
 
         writer
             .set_len(u64::from(second.0.bytes.raw().offset))

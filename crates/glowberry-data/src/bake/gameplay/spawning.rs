@@ -26,6 +26,7 @@ const CATEGORIES: [&str; Category::ALL.len()] = [
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Sections {
     biomes: Section<BiomeRoot>,
+    biome_spawn_entries: Section<u8>,
     structures: Section<StructureRoot>,
     variants: Section<VariantRoot>,
     light: Section<LightRoot>,
@@ -147,8 +148,11 @@ pub(crate) type SpawnTarget = [Option<[f32; 2]>; 6];
 
 impl Sections {
     pub(crate) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Self, Error> {
+        let (biomes, biome_spawn_entries) =
+            out.try_section_pair(|records, entries| Ok((biomes(source, records, entries)?, 0)))?;
         Ok(Self {
-            biomes: out.try_section(|out| biomes(source, out))?,
+            biomes,
+            biome_spawn_entries,
             structures: out.try_section(|out| structures(source, out))?,
             variants: out.try_section(|out| variants(source, out))?,
             light: out.try_section(|out| light(source, out))?,
@@ -160,10 +164,12 @@ impl Sections {
 pub(crate) fn biome_data() -> &'static Biomes {
     static DATA: OnceLock<Biomes> = OnceLock::new();
     DATA.get_or_init(|| {
-        let view = crate::bake::section(|root| root.spawning.biomes);
+        let data = crate::bake::section_data(|root| root.spawning.biomes);
+        let entries = crate::bake::section(|root| root.spawning.biome_spawn_entries);
+        let root = data.root();
         Biomes {
-            climates: view
-                .slice(view.climates)
+            climates: data
+                .slice(root.climates)
                 .iter()
                 .map(|r| BiomeClimate {
                     temperature: r.temperature,
@@ -172,21 +178,21 @@ pub(crate) fn biome_data() -> &'static Biomes {
                 })
                 .collect::<Vec<_>>()
                 .leak(),
-            natural: view
-                .slice(view.spawns)
+            natural: data
+                .slice(root.spawns)
                 .iter()
                 .map(|r| {
                     (
                         r.probability,
                         r.lists.map(|list| SpawnList {
                             weight: list.weight,
-                            entries: view.slice(list.entries),
+                            entries: entries.slice(list.entries),
                         }),
                     )
                 })
                 .collect::<Vec<_>>()
                 .leak(),
-            max_probability: view.max_probability,
+            max_probability: root.max_probability,
         }
     })
 }
@@ -248,15 +254,16 @@ pub(crate) fn variant_data() -> &'static Variants {
 pub(crate) fn light_data() -> &'static Light {
     static DATA: OnceLock<Light> = OnceLock::new();
     DATA.get_or_init(|| {
-        let view = crate::bake::section(|root| root.spawning.light);
+        let data = crate::bake::section_data(|root| root.spawning.light);
+        let root = data.root();
         Light {
-            sky: view
-                .slice(view.sky)
+            sky: data
+                .slice(root.sky)
                 .iter()
                 .map(|r| (r.time, r.level))
                 .collect::<Vec<_>>()
                 .leak(),
-            monster: view.monster,
+            monster: root.monster,
         }
     })
 }
@@ -264,8 +271,8 @@ pub(crate) fn light_data() -> &'static Light {
 pub(crate) fn spawn_targets() -> &'static [SpawnTarget] {
     static DATA: OnceLock<&[SpawnTarget]> = OnceLock::new();
     DATA.get_or_init(|| {
-        let view = crate::bake::section(|root| root.spawning.targets);
-        view.slice(view.targets)
+        let data = crate::bake::section_data(|root| root.spawning.targets);
+        data.slice(data.root().targets)
             .iter()
             .map(|r| std::array::from_fn(|i| ((r.present & (1 << i)) != 0).then_some(r.ranges[i])))
             .collect::<Vec<_>>()
@@ -273,7 +280,7 @@ pub(crate) fn spawn_targets() -> &'static [SpawnTarget] {
     })
 }
 
-fn biomes(source: &dyn Source, out: &mut Writer) -> Result<BiomeRoot, Error> {
+fn biomes(source: &dyn Source, out: &mut Writer, entries: &mut Writer) -> Result<BiomeRoot, Error> {
     let registry = SyncedRegistry::get(BIOMES).expect("biome registry");
     let mut climates = Vec::with_capacity(registry.entries.len());
     let mut spawns = Vec::with_capacity(registry.entries.len());
@@ -308,7 +315,7 @@ fn biomes(source: &dyn Source, out: &mut Writer) -> Result<BiomeRoot, Error> {
         let lists = &natural["argument"]["spawns_by_category"];
         let mut records = [List::zeroed(); CATEGORIES.len()];
         for (index, category) in CATEGORIES.into_iter().enumerate() {
-            records[index] = spawn_list(out, &file, &lists[category])?;
+            records[index] = spawn_list(entries, &file, &lists[category])?;
         }
         spawns.push(BiomeLists {
             lists: records,

@@ -99,16 +99,40 @@ impl Writer {
         &mut self,
         write: impl FnOnce(&mut Self) -> Result<T, Error>,
     ) -> Result<Section<T>, Error> {
-        assert!(self.resident.is_none() && self.root.is_none());
+        let mut section = Self::section_writer();
+        let root = write(&mut section)?;
+        Ok(self.append_section(section, root))
+    }
+
+    /// Bakes two independent sections together so records in one can name
+    /// spans in the other. Each span is relative to the writer that made it.
+    pub fn try_section_pair<A: Pod, B: Pod>(
+        &mut self,
+        write: impl FnOnce(&mut Self, &mut Self) -> Result<(A, B), Error>,
+    ) -> Result<(Section<A>, Section<B>), Error> {
+        let mut first = Self::section_writer();
+        let mut second = Self::section_writer();
+        let (a, b) = write(&mut first, &mut second)?;
+        Ok((
+            self.append_section(first, a),
+            self.append_section(second, b),
+        ))
+    }
+
+    fn section_writer() -> Self {
         let mut section = Self::new();
         section.bytes.clear();
-        let root = write(&mut section)?;
+        section
+    }
+
+    fn append_section<T: Pod>(&mut self, mut section: Self, root: T) -> Section<T> {
+        assert!(self.resident.is_none() && self.root.is_none());
         assert!(section.resident.is_none() && section.root.is_none());
         let root = section.slice(std::slice::from_ref(&root));
         let checksum = xxhash_rust::xxh3::xxh3_64(&section.bytes);
         self.bytes
             .resize(self.bytes.len().next_multiple_of(RECORD_ALIGN), 0);
-        Ok(Section::new(checksum, self.slice(&section.bytes), root))
+        Section::new(checksum, self.slice(&section.bytes), root)
     }
 
     /// Finishes the deferred region. Only records written after this

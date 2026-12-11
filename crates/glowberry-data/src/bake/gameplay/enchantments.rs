@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::OnceLock};
 
-use glowberry_bake::{Error, Pod, RawSpan, Source, Span, Str, View, Writer, Zeroable};
+use glowberry_bake::{Error, Pod, RawSpan, SectionData, Source, Span, Str, View, Writer, Zeroable};
 use serde_json::Value;
 
 use super::{Decoded, File, OrderedTags, Tag};
@@ -18,7 +18,6 @@ const ENCHANTMENT: &str = "minecraft:enchantment";
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(crate) struct Root {
     definitions: Span<Definition>,
-    table_order: Span<u32>,
 }
 
 #[repr(C)]
@@ -133,12 +132,20 @@ pub(crate) struct Definitions {
 pub(crate) fn definitions() -> &'static Definitions {
     static DATA: OnceLock<Definitions> = OnceLock::new();
     DATA.get_or_init(|| {
-        let view = crate::bake::section(|root| root.enchantments);
+        let data = crate::bake::section_data(|root| root.enchantments);
+        let values = crate::bake::section(|root| root.enchanting_table);
         let registry = SyncedRegistry::get(ENCHANTMENT).expect("enchantment registry");
-        let mut decoder = Decoder::default();
+        let mut decoder = Decoder {
+            data: &data,
+            values,
+            names: Decoded::default(),
+            damage: Decoded::default(),
+            amounts: HashMap::new(),
+            terms: HashMap::new(),
+        };
         let mut effects = Decoded::default();
-        let entries = view
-            .slice(view.definitions)
+        let entries = data
+            .slice(data.root().definitions)
             .iter()
             .zip(registry.entries)
             .map(|(raw, &name)| Enchantment {
@@ -149,39 +156,46 @@ pub(crate) fn definitions() -> &'static Definitions {
                 min_cost: raw.min_cost.into(),
                 max_cost: raw.max_cost.into(),
                 anvil_cost: raw.anvil_cost,
-                supported: decoder.set(view, raw.supported),
-                primary: decoder.set(view, raw.primary),
-                exclusive: decoder.set(view, raw.exclusive),
-                effects: effects.get(view, raw.effects, |effect| decoder.effect(view, effect)),
+                supported: decoder.set(raw.supported),
+                primary: decoder.set(raw.primary),
+                exclusive: decoder.set(raw.exclusive),
+                effects: effects.get(raw.effects, data.slice(raw.effects), |effect| {
+                    decoder.effect(effect)
+                }),
             })
             .collect();
         Definitions {
             entries,
-            table_order: view.slice(view.table_order),
+            table_order: values.slice(*values),
         }
     })
 }
 
-#[derive(Default)]
-struct Decoder {
+struct Decoder<'a> {
+    data: &'a SectionData<Root>,
+    values: View<Span<u32>>,
     names: Decoded<&'static str>,
     damage: Decoded<(TagKey, bool)>,
     amounts: HashMap<RawSpan, &'static [Amount]>,
     terms: HashMap<RawSpan, &'static [Condition]>,
 }
 
-impl Decoder {
-    fn set(&mut self, view: View<Root>, raw: SetRecord) -> Set {
+impl Decoder<'_> {
+    fn set(&mut self, raw: SetRecord) -> Set {
         match raw.kind {
             SetRecord::EMPTY => Set::Empty,
-            SetRecord::ONE => Set::One(view.str(view.slice(raw.names)[0])),
+            SetRecord::ONE => Set::One(self.values.str(self.data.slice(raw.names)[0])),
             SetRecord::TAG => Set::Tag(raw.tag.key()),
-            SetRecord::LIST => Set::List(self.names.get(view, raw.names, |name| view.str(*name))),
+            SetRecord::LIST => Set::List(self.names.get(
+                raw.names,
+                self.data.slice(raw.names),
+                |name| self.values.str(*name),
+            )),
             _ => unreachable!("invalid baked enchantment set"),
         }
     }
 
-    fn amounts(&mut self, view: View<Root>, span: Span<AmountRecord>) -> &'static [Amount] {
+    fn amounts(&mut self, span: Span<AmountRecord>) -> &'static [Amount] {
         if span.is_empty() {
             return &[];
         }
@@ -189,54 +203,56 @@ impl Decoder {
         if let Some(&values) = self.amounts.get(&key) {
             return values;
         }
-        let values = view
+        let values = self
+            .data
             .slice(span)
             .iter()
-            .map(|r| self.amount(view, r))
+            .map(|r| self.amount(r))
             .collect::<Vec<_>>()
             .leak();
         self.amounts.insert(key, values);
         values
     }
 
-    fn amount(&mut self, view: View<Root>, raw: &AmountRecord) -> Amount {
+    fn amount(&mut self, raw: &AmountRecord) -> Amount {
         let [a, b] = raw.values;
         match raw.kind {
             AmountRecord::CONSTANT => Amount::Constant(a),
             AmountRecord::LINEAR => Amount::Linear(a, b),
             AmountRecord::SQUARED => Amount::Squared(a),
             AmountRecord::FRACTION => {
-                let amounts = self.amounts(view, raw.children);
+                let amounts = self.amounts(raw.children);
                 Amount::Fraction(&amounts[0], &amounts[1])
             }
-            AmountRecord::CLAMPED => Amount::Clamped(&self.amounts(view, raw.children)[0], a, b),
+            AmountRecord::CLAMPED => Amount::Clamped(&self.amounts(raw.children)[0], a, b),
             _ => unreachable!("invalid baked enchantment amount"),
         }
     }
 
-    fn predicate(&mut self, view: View<Root>, raw: &Predicate) -> Condition {
+    fn predicate(&mut self, raw: &Predicate) -> Condition {
         match raw.kind {
             Predicate::ALWAYS => Condition::Always,
             Predicate::NEVER => Condition::Never,
             Predicate::ENTITY => {
-                Condition::Entity(TARGETS[usize::from(raw.arg)], self.set(view, raw.set))
+                Condition::Entity(TARGETS[usize::from(raw.arg)].1, self.set(raw.set))
             }
             Predicate::DIRECT => Condition::Direct(raw.arg != 0),
             Predicate::DAMAGE_TAGS => Condition::DamageTags(self.damage.get(
-                view,
                 raw.damage,
+                self.data.slice(raw.damage),
                 |tag| (tag.tag.key(), tag.expected != 0),
             )),
-            Predicate::TOOL => Condition::Tool(self.set(view, raw.set)),
+            Predicate::TOOL => Condition::Tool(self.set(raw.set)),
             Predicate::ALL | Predicate::NOT => {
                 let key = raw.terms.raw();
                 let terms = if let Some(&terms) = self.terms.get(&key) {
                     terms
                 } else {
-                    let terms: &'static [Condition] = view
+                    let terms: &'static [Condition] = self
+                        .data
                         .slice(raw.terms)
                         .iter()
-                        .map(|r| self.predicate(view, r))
+                        .map(|r| self.predicate(r))
                         .collect::<Vec<_>>()
                         .leak();
                     self.terms.insert(key, terms);
@@ -248,27 +264,33 @@ impl Decoder {
                     Condition::Not(&terms[0])
                 }
             }
-            Predicate::CHANCE => Condition::Chance(self.amount(view, &raw.amount)),
+            Predicate::CHANCE => Condition::Chance(self.amount(&raw.amount)),
             _ => unreachable!("invalid baked enchantment predicate"),
         }
     }
 
-    fn effect(&mut self, view: View<Root>, raw: &EffectRecord) -> Effect {
-        let amounts = self.amounts(view, raw.amounts);
+    fn effect(&mut self, raw: &EffectRecord) -> Effect {
+        let amounts = self.amounts(raw.amounts);
         let action = match raw.kind {
             EffectRecord::VALUE => Action::Value(
-                VALUE_KINDS[usize::from(raw.arg)],
-                OPERATIONS[usize::from(raw.op)],
+                VALUE_KINDS[usize::from(raw.arg)].1,
+                OPERATIONS[usize::from(raw.op)].1,
                 amounts[0],
             ),
-            EffectRecord::ATTRIBUTE => {
-                Action::Attribute(view.str(raw.name), view.str(raw.id), raw.op, amounts[0])
-            }
+            EffectRecord::ATTRIBUTE => Action::Attribute(
+                self.values.str(raw.name),
+                self.values.str(raw.id),
+                raw.op,
+                amounts[0],
+            ),
             EffectRecord::IGNITE => Action::Ignite(amounts[0]),
             EffectRecord::PROJECTILE_IGNITE => Action::ProjectileIgnite(amounts[0]),
-            EffectRecord::INFLICT => {
-                Action::Inflict(view.str(raw.name), amounts[0], amounts[1], amounts[2])
-            }
+            EffectRecord::INFLICT => Action::Inflict(
+                self.values.str(raw.name),
+                amounts[0],
+                amounts[1],
+                amounts[2],
+            ),
             EffectRecord::RETALIATE => Action::Retaliate(amounts[0], amounts[1], amounts[2]),
             EffectRecord::DAMAGE_IMMUNITY => Action::DamageImmunity,
             EffectRecord::FROST => Action::Frost(amounts[0]),
@@ -277,38 +299,60 @@ impl Decoder {
             _ => unreachable!("invalid baked enchantment effect"),
         };
         Effect {
-            condition: self.predicate(view, &raw.predicate),
+            condition: self.predicate(&raw.predicate),
             action,
         }
     }
 }
 
-const TARGETS: [Target; 3] = [Target::Victim, Target::Attacker, Target::Direct];
-const OPERATIONS: [Operation; 4] = [
-    Operation::Add,
-    Operation::Multiply,
-    Operation::Set,
-    Operation::RemoveBinomial,
+const TARGETS: [(&str, Target); 3] = [
+    ("this", Target::Victim),
+    ("attacker", Target::Attacker),
+    ("direct_attacker", Target::Direct),
 ];
-const VALUE_KINDS: [ValueKind; 9] = [
-    ValueKind::Damage,
-    ValueKind::Knockback,
-    ValueKind::Protection,
-    ValueKind::ArmourEffectiveness,
-    ValueKind::ItemDamage,
-    ValueKind::RepairWithXp,
-    ValueKind::AmmoUse,
-    ValueKind::BlockExperience,
-    ValueKind::EquipmentDrops,
+const OPERATIONS: [(&str, Operation, &str); 4] = [
+    ("minecraft:add", Operation::Add, "value"),
+    ("minecraft:multiply", Operation::Multiply, "factor"),
+    ("minecraft:set", Operation::Set, "value"),
+    (
+        "minecraft:remove_binomial",
+        Operation::RemoveBinomial,
+        "chance",
+    ),
+];
+const VALUE_KINDS: [(&str, ValueKind); 9] = [
+    ("minecraft:damage", ValueKind::Damage),
+    ("minecraft:knockback", ValueKind::Knockback),
+    ("minecraft:damage_protection", ValueKind::Protection),
+    (
+        "minecraft:armor_effectiveness",
+        ValueKind::ArmourEffectiveness,
+    ),
+    ("minecraft:item_damage", ValueKind::ItemDamage),
+    ("minecraft:repair_with_xp", ValueKind::RepairWithXp),
+    ("minecraft:ammo_use", ValueKind::AmmoUse),
+    ("minecraft:block_experience", ValueKind::BlockExperience),
+    ("minecraft:equipment_drops", ValueKind::EquipmentDrops),
 ];
 
-pub(in crate::bake) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Root, Error> {
+pub(in crate::bake) fn bake(
+    source: &dyn Source,
+    out: &mut Writer,
+    values: &mut Writer,
+) -> Result<(Root, Span<u32>), Error> {
     let registry = SyncedRegistry::get(ENCHANTMENT).expect("enchantment registry");
     let mut definitions = Vec::with_capacity(registry.entries.len());
     for name in registry.entries {
         let file = File::resource("enchantment", name);
         let json = file.read(source)?;
-        definitions.push(Baker { out, file: &file }.definition(&json)?);
+        definitions.push(
+            Baker {
+                out,
+                values,
+                file: &file,
+            }
+            .definition(&json)?,
+        );
     }
     let tag = "minecraft:in_enchanting_table";
     let file = File::resource("tags/enchantment", tag);
@@ -322,14 +366,17 @@ pub(in crate::bake) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Roo
                 .ok_or_else(|| file.invalid(format!("unknown enchantment {name}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Root {
-        definitions: out.slice(&definitions),
-        table_order: out.slice(&table_order),
-    })
+    Ok((
+        Root {
+            definitions: out.slice(&definitions),
+        },
+        values.slice(&table_order),
+    ))
 }
 
 struct Baker<'a> {
     out: &'a mut Writer,
+    values: &'a mut Writer,
     file: &'a File,
 }
 
@@ -398,14 +445,14 @@ impl Baker<'_> {
                 raw.tag = Tag::resolve(self.file, registry, tag)?;
             } else {
                 raw.kind = SetRecord::ONE;
-                let name = self.out.str_shared(value);
+                let name = self.values.str_shared(value);
                 raw.names = self.out.slice_shared(&[name]);
             }
         } else if let Some(values) = json.as_array() {
             raw.kind = SetRecord::LIST;
             let names = values
                 .iter()
-                .map(|value| Ok(self.out.str_shared(self.file.text(value, "set member")?)))
+                .map(|value| Ok(self.values.str_shared(self.file.text(value, "set member")?)))
                 .collect::<Result<Vec<_>, _>>()?;
             raw.names = self.out.slice_shared(&names);
         }
@@ -457,12 +504,9 @@ impl Baker<'_> {
         raw.kind = match json["type"].as_str() {
             None => Predicate::ALWAYS,
             Some("minecraft:entity_properties") => {
-                let target = match json["entity"].as_str() {
-                    Some("this") => Some(Target::Victim),
-                    Some("attacker") => Some(Target::Attacker),
-                    Some("direct_attacker") => Some(Target::Direct),
-                    _ => None,
-                };
+                let target = TARGETS
+                    .iter()
+                    .position(|(name, _)| json["entity"].as_str() == Some(*name));
                 let entity = &json["predicate"]["minecraft:entity_type"];
                 if let Some(target) = target
                     && !entity.is_null()
@@ -556,31 +600,16 @@ impl Baker<'_> {
     fn effect(&mut self, component: &str, entry: &Value) -> Result<Option<EffectRecord>, Error> {
         let effect = &entry["effect"];
         let kind = effect["type"].as_str().unwrap_or_default();
-        let value_kind = match component {
-            "minecraft:damage" => Some(ValueKind::Damage),
-            "minecraft:knockback" => Some(ValueKind::Knockback),
-            "minecraft:damage_protection" => Some(ValueKind::Protection),
-            "minecraft:armor_effectiveness" => Some(ValueKind::ArmourEffectiveness),
-            "minecraft:item_damage" => Some(ValueKind::ItemDamage),
-            "minecraft:repair_with_xp" => Some(ValueKind::RepairWithXp),
-            "minecraft:ammo_use" => Some(ValueKind::AmmoUse),
-            "minecraft:block_experience" => Some(ValueKind::BlockExperience),
-            "minecraft:equipment_drops" => Some(ValueKind::EquipmentDrops),
-            _ => None,
-        };
+        let value_kind = VALUE_KINDS.iter().position(|(name, _)| *name == component);
         let mut raw = EffectRecord::zeroed();
         let amounts;
         if let Some(value_kind) = value_kind {
-            let (op, key) = match kind {
-                "minecraft:add" => (Operation::Add, "value"),
-                "minecraft:multiply" => (Operation::Multiply, "factor"),
-                "minecraft:set" => (Operation::Set, "value"),
-                "minecraft:remove_binomial" => (Operation::RemoveBinomial, "chance"),
-                _ => return Ok(None),
+            let Some(op) = OPERATIONS.iter().position(|(name, _, _)| *name == kind) else {
+                return Ok(None);
             };
             raw.arg = value_kind as u8;
             raw.op = op as u8;
-            amounts = vec![&effect[key]];
+            amounts = vec![&effect[OPERATIONS[op].2]];
         } else {
             let file = self.file;
             let hits_victim = entry["enchanted"] == "attacker" && entry["affected"] == "victim";
@@ -588,10 +617,10 @@ impl Baker<'_> {
             (raw.kind, amounts) = match (component, kind) {
                 ("minecraft:attributes", _) => {
                     raw.name = self
-                        .out
+                        .values
                         .str_shared(file.text(&entry["attribute"], "attribute")?);
                     raw.id = self
-                        .out
+                        .values
                         .str_shared(file.text(&entry["id"], "attribute modifier id")?);
                     raw.op = match file.text(&entry["operation"], "attribute operation")? {
                         "add_value" => 0,
@@ -615,7 +644,7 @@ impl Baker<'_> {
                     let Some(name) = effect["to_apply"].as_str() else {
                         return Ok(None);
                     };
-                    raw.name = self.out.str_shared(name);
+                    raw.name = self.values.str_shared(name);
                     (
                         EffectRecord::INFLICT,
                         vec![

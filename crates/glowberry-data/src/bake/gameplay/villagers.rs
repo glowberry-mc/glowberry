@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::OnceLock};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::OnceLock,
+};
 
 use glowberry_bake::{Error, Pod, Source, Span, Str, Writer, Zeroable};
 use serde_json::Value;
@@ -8,23 +11,6 @@ use crate::{
     ItemId, SyncedRegistry,
     villagers::{Activity, Cost, Modifier, Trade, TradeSet},
 };
-
-/// Wandering traders have their own offer rules, which are not simulated.
-const PROFESSIONS: [&str; 13] = [
-    "armorer",
-    "butcher",
-    "cartographer",
-    "cleric",
-    "farmer",
-    "fisherman",
-    "fletcher",
-    "leatherworker",
-    "librarian",
-    "mason",
-    "shepherd",
-    "toolsmith",
-    "weaponsmith",
-];
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -111,11 +97,13 @@ type TradeSets = [(&'static str, [TradeSet; 5])];
 pub(crate) fn trade_data() -> &'static TradeSets {
     static DATA: OnceLock<&TradeSets> = OnceLock::new();
     DATA.get_or_init(|| {
-        let view = crate::bake::section(|root| root.trades);
+        let data = crate::bake::section_data(|root| root.trades);
+        let values = crate::bake::section(|root| root.trade_values);
+        let root = data.root();
         let mut names = Decoded::default();
         let mut effects = Decoded::default();
-        let trades = view
-            .slice(view.trades)
+        let trades = data
+            .slice(root.trades)
             .iter()
             .map(|r| {
                 let cost = |i: usize| Cost {
@@ -132,17 +120,17 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                     max_uses: r.max_uses,
                     xp: r.xp,
                     discount: r.discount,
-                    kinds: names.get(view, r.kinds, |name| view.str(*name)),
+                    kinds: names.get(r.kinds, data.slice(r.kinds), |name| values.str(*name)),
                     modifier: match m.kind {
                         0 => Modifier::None,
                         1 => Modifier::EnchantWithLevels {
                             min,
                             max,
-                            options: view.slice(m.enchantments),
+                            options: values.slice(m.enchantments),
                             extra_cost,
                         },
                         2 => Modifier::EnchantRandomly {
-                            options: view.slice(m.enchantments),
+                            options: values.slice(m.enchantments),
                             only_compatible: m.only_compatible != 0,
                             extra_cost,
                         },
@@ -151,12 +139,16 @@ pub(crate) fn trade_data() -> &'static TradeSets {
                             n: max,
                             p: m.probability,
                         },
-                        4 => Modifier::StewEffect(effects.get(view, m.effects, |effect| {
-                            (view.str(effect.name), effect.duration)
-                        })),
-                        5 => {
-                            Modifier::RandomPotion(names.get(view, m.names, |name| view.str(*name)))
-                        }
+                        4 => Modifier::StewEffect(effects.get(
+                            m.effects,
+                            data.slice(m.effects),
+                            |effect| (values.str(effect.name), effect.duration),
+                        )),
+                        5 => Modifier::RandomPotion(names.get(
+                            m.names,
+                            data.slice(m.names),
+                            |name| values.str(*name),
+                        )),
                         6 => Modifier::ExplorationMap,
                         _ => unreachable!("invalid baked trade modifier"),
                     },
@@ -166,14 +158,16 @@ pub(crate) fn trade_data() -> &'static TradeSets {
             .collect::<Vec<_>>()
             .leak();
         let mut sets = Decoded::default();
-        view.slice(view.sets)
+        data.slice(root.sets)
             .iter()
             .map(|r| {
                 (
-                    view.str(r.name),
+                    values.str(r.name),
                     r.sets.map(|set| TradeSet {
                         amount: set.amount,
-                        trades: sets.get(view, set.trades, |&id| &trades[id as usize]),
+                        trades: sets.get(set.trades, data.slice(set.trades), |&id| {
+                            &trades[id as usize]
+                        }),
                     }),
                 )
             })
@@ -191,18 +185,19 @@ pub(crate) struct Schedule {
 pub(crate) fn schedule_data() -> &'static Schedule {
     static DATA: OnceLock<Schedule> = OnceLock::new();
     DATA.get_or_init(|| {
-        let view = crate::bake::section(|root| root.villager_schedule);
+        let data = crate::bake::section_data(|root| root.villager_schedule);
+        let root = data.root();
         let frames = |span| -> &'static [(u32, Activity)] {
-            view.slice(span)
+            data.slice(span)
                 .iter()
                 .map(|r: &Frame| (r.tick, ACTIVITIES[r.activity as usize].1))
                 .collect::<Vec<_>>()
                 .leak()
         };
         Schedule {
-            adult: frames(view.adult),
-            baby: frames(view.baby),
-            period: view.period,
+            adult: frames(root.adult),
+            baby: frames(root.baby),
+            period: root.period,
         }
     })
 }
@@ -210,13 +205,23 @@ pub(crate) fn schedule_data() -> &'static Schedule {
 pub(in crate::bake) fn bake_trades(
     source: &dyn Source,
     out: &mut Writer,
+    values: &mut Writer,
 ) -> Result<TradeRoot, Error> {
     let mut tags = OrderedTags::default();
     let mut modifier_tags = OrderedTags::default();
     let mut index = HashMap::new();
     let mut trades = Vec::new();
     let mut professions = Vec::new();
-    for profession in PROFESSIONS {
+    let resources = source.resources("trade_set")?;
+    // Wandering trader sets have names such as `common`, not profession levels.
+    let profession_names: BTreeSet<_> = resources
+        .iter()
+        .filter_map(|resource| {
+            let (profession, level) = resource.id.rsplit_once("/level_")?;
+            matches!(level, "1" | "2" | "3" | "4" | "5").then_some(profession)
+        })
+        .collect();
+    for profession in profession_names {
         let mut sets = [SetRecord::zeroed(); 5];
         for (level, set) in sets.iter_mut().enumerate() {
             let file = File::resource("trade_set", &format!("{profession}/level_{}", level + 1));
@@ -230,7 +235,7 @@ pub(in crate::bake) fn bake_trades(
                         let file = File::resource("villager_trade", name);
                         let doc = file.read(source)?;
                         let id = u32::try_from(trades.len()).map_err(|e| file.invalid(e))?;
-                        trades.push(trade(source, out, &mut modifier_tags, &file, &doc)?);
+                        trades.push(trade(source, out, values, &mut modifier_tags, &file, &doc)?);
                         *entry.insert(id)
                     }
                 };
@@ -243,7 +248,7 @@ pub(in crate::bake) fn bake_trades(
             };
         }
         professions.push(Profession {
-            name: out.str_shared(&format!("minecraft:{profession}")),
+            name: values.str_shared(profession),
             sets,
         });
     }
@@ -262,6 +267,7 @@ fn tag_name<'a>(file: &File, value: &'a Value, name: &str) -> Result<&'a str, Er
 fn trade(
     source: &dyn Source,
     out: &mut Writer,
+    values: &mut Writer,
     tags: &mut OrderedTags,
     file: &File,
     json: &Value,
@@ -298,7 +304,7 @@ fn trade(
                 .collect::<Result<Vec<_>, _>>()?,
             None => vec![file.text(kinds, "villager variant")?],
         };
-        let names: Vec<_> = names.iter().map(|name| out.str_shared(name)).collect();
+        let names: Vec<_> = names.iter().map(|name| values.str_shared(name)).collect();
         record.kinds = out.slice_shared(&names);
     }
 
@@ -308,7 +314,7 @@ fn trade(
         Some(one) => std::slice::from_ref(one),
     };
     for entry in modifiers {
-        if let Some(modifier) = modifier(source, out, tags, file, entry)? {
+        if let Some(modifier) = modifier(source, out, values, tags, file, entry)? {
             record.modifier = modifier;
         }
     }
@@ -326,6 +332,7 @@ fn trade(
 fn modifier(
     source: &dyn Source,
     out: &mut Writer,
+    values: &mut Writer,
     tags: &mut OrderedTags,
     file: &File,
     entry: &Value,
@@ -347,7 +354,7 @@ fn modifier(
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            raw.enchantments = out.slice_shared(&options);
+            raw.enchantments = values.slice_shared(&options);
             raw.extra_cost = u8::from(
                 entry["include_additional_cost_component"]
                     .as_bool()
@@ -389,7 +396,7 @@ fn modifier(
                 .iter()
                 .map(|effect| {
                     Ok(StewEffect {
-                        name: out.str_shared(file.text(&effect["type"], "effect type")?),
+                        name: values.str_shared(file.text(&effect["type"], "effect type")?),
                         duration: file.integer(&effect["duration"], "effect duration")?,
                     })
                 })
@@ -402,7 +409,7 @@ fn modifier(
             let names: Vec<_> = tags
                 .entries(source, "potion", tag)?
                 .iter()
-                .map(|name| out.str_shared(name))
+                .map(|name| values.str_shared(name))
                 .collect();
             raw.names = out.slice_shared(&names);
             5

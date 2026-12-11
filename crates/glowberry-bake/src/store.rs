@@ -18,8 +18,8 @@ use tracing::{info, warn};
 use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 
 use crate::{
-    Error, Section, Source, View, Writer,
-    image::{Checked, Image, OpenError},
+    Error, Section, SectionData, Source, View, Writer,
+    image::{Checked, Image, OpenError, RootCheck},
     source::{Recorder, replay},
 };
 
@@ -64,11 +64,18 @@ impl<T: Pod> Content<T> {
     /// Reads one deferred section even if nothing has needed the resident
     /// records yet. The caller caches its view after the first read.
     pub fn section<U: Pod>(&self, select: impl FnOnce(&T) -> Section<U>) -> View<U> {
+        self.section_data(select).keep()
+    }
+
+    /// Reads a section that the caller can drop after decoding its records.
+    pub fn section_data<U: Pod>(&self, select: impl FnOnce(&T) -> Section<U>) -> SectionData<U> {
         let mut images = images();
         let opened = opened(&mut images, &self.spec).unwrap_or_else(|e| panic!("{e}"));
         match opened {
-            Opened::Kept(image) => image.section(select(&image.root())),
-            Opened::Checked { file, key } => Checked::read_section(file, key, select)
+            Opened::Kept(image) => image.section_data(select(&image.root())),
+            Opened::Checked(cached) => cached
+                .root
+                .read_section(&cached.file, select)
                 .unwrap_or_else(|err| panic!("{}", changed(&self.spec, err))),
         }
     }
@@ -158,7 +165,7 @@ fn check_all(
                 bake_file(spec, &path, key, source, live)?
             }
         };
-        checked.push((spec.name, Opened::Checked { file, key }));
+        checked.push((spec.name, Opened::Checked(file)));
     }
     images.extend(checked);
     Ok(())
@@ -178,13 +185,13 @@ pub fn build_key(specs: &[Spec]) -> String {
 fn load(spec: &Spec) -> Result<&'static Image, Error> {
     let mut images = images();
     let opened = opened(&mut images, spec)?;
-    let (file, key) = match opened {
+    let cached = match opened {
         Opened::Kept(image) => return Ok(image),
-        Opened::Checked { file, key } => (file, key),
+        Opened::Checked(cached) => cached,
     };
     // The file checked at startup, read again: its inputs were checked
     // then, and the checksum still has to hold for this copy.
-    let image = Checked::read(file, key)
+    let image = Checked::read(&cached.file, &cached.key)
         .map_err(|err| changed(spec, err))?
         .keep();
     *opened = Opened::Kept(image);
@@ -224,11 +231,14 @@ fn images() -> MutexGuard<'static, Vec<(&'static str, Opened)>> {
 enum Opened {
     /// Checked, with the file kept open so the image read later is the one
     /// that was checked, whatever is renamed over its path meanwhile.
-    Checked {
-        file: fs::File,
-        key: [u8; 16],
-    },
+    Checked(Cached),
     Kept(&'static Image),
+}
+
+struct Cached {
+    file: fs::File,
+    key: [u8; 16],
+    root: RootCheck,
 }
 
 #[cfg(feature = "dev-data")]
@@ -245,7 +255,7 @@ fn dev_image(spec: &Spec) -> Result<Opened, Error> {
         Some(file) => file,
         None => bake_file(spec, &path, key, &source, Some(&source))?,
     };
-    Ok(Opened::Checked { file, key })
+    Ok(Opened::Checked(file))
 }
 
 #[cfg(not(feature = "dev-data"))]
@@ -257,7 +267,7 @@ fn open_cached(
     path: &Path,
     key: &[u8; 16],
     live: Option<&dyn Source>,
-) -> Result<Option<fs::File>, Error> {
+) -> Result<Option<Cached>, Error> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -288,7 +298,7 @@ fn bake_file(
     key: [u8; 16],
     source: &dyn Source,
     live: Option<&dyn Source>,
-) -> Result<fs::File, Error> {
+) -> Result<Cached, Error> {
     // Check the file this process wrote. Another server may publish over
     // its path using a different copy of the source.
     let file = bake_into(source, spec.name, key, path, spec.bake)?;
@@ -323,21 +333,25 @@ fn reason(e: OpenError) -> String {
     }
 }
 
-/// Checks the image in `file` and that its source still holds what it was
-/// baked from, and returns the file still open.
-fn verify(file: fs::File, key: &[u8; 16], live: Option<&dyn Source>) -> Result<fs::File, Unusable> {
-    let Some(source) = live else {
-        Checked::verify(&file, key).map_err(Unusable::Open)?;
-        return Ok(file);
+/// Checks the image and any mutable inputs, then keeps the file open.
+fn verify(file: fs::File, key: &[u8; 16], live: Option<&dyn Source>) -> Result<Cached, Unusable> {
+    let root = if let Some(source) = live {
+        let image = Checked::read(&file, key).map_err(Unusable::Open)?;
+        let inputs = image.inputs().ok_or_else(|| {
+            Unusable::Open(OpenError::Damaged("its input list is unreadable".into()))
+        })?;
+        if replay(source, inputs) != Some(image.header.inputs_hash) {
+            return Err(Unusable::Stale);
+        }
+        image.root_check()
+    } else {
+        Checked::verify(&file, key).map_err(Unusable::Open)?
     };
-    let image = Checked::read(&file, key).map_err(Unusable::Open)?;
-    let inputs = image
-        .inputs()
-        .ok_or_else(|| Unusable::Open(OpenError::Damaged("its input list is unreadable".into())))?;
-    if replay(source, inputs) != Some(image.header.inputs_hash) {
-        return Err(Unusable::Stale);
-    }
-    Ok(file)
+    Ok(Cached {
+        file,
+        key: *key,
+        root,
+    })
 }
 
 /// The source, this platform, the format's code and the baker's, so an

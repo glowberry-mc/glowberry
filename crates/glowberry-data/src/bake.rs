@@ -15,7 +15,8 @@ pub(crate) mod recipes;
 use serde_json::Value;
 
 use glowberry_bake::{
-    Content, Error, Pod, Section, Source, Span, Spec, View, Writer, Zeroable, resource_path,
+    Content, Error, Pod, Section, SectionData, Source, Span, Spec, View, Writer, Zeroable,
+    resource_path,
 };
 
 type RecipeFiles = [(String, Value)];
@@ -32,7 +33,9 @@ pub struct DataRoot {
     pub(crate) cooking: Section<recipes::CookingRoot>,
     pub(crate) loot: Section<loot::LootRoot>,
     enchantments: Section<gameplay::enchantments::Root>,
+    enchanting_table: Section<Span<u32>>,
     trades: Section<gameplay::villagers::TradeRoot>,
+    trade_values: Section<u8>,
     villager_schedule: Section<gameplay::villagers::ScheduleRoot>,
     spawning: gameplay::spawning::Sections,
 }
@@ -54,10 +57,16 @@ pub(crate) fn section<T: Pod>(select: impl FnOnce(&DataRoot) -> Section<T>) -> V
     CONTENT.section(select)
 }
 
+pub(crate) fn section_data<T: Pod>(select: impl FnOnce(&DataRoot) -> Section<T>) -> SectionData<T> {
+    CONTENT.section_data(select)
+}
+
 #[cold]
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     // Validate the enchantment definitions before loot reads them for its options.
-    let enchantments = out.try_section(|out| gameplay::enchantments::bake(source, out))?;
+    let (enchantments, enchanting_table) = out.try_section_pair(|records, values| {
+        gameplay::enchantments::bake(source, records, values)
+    })?;
     let loot = out.try_section(|out| loot::bake(source, out))?;
     let files: Vec<_> = source
         .resources("recipe")?
@@ -67,8 +76,14 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let crafting = out.try_section(|out| recipes::crafting(&files, out))?;
     let cooking = out.try_section(|out| recipes::cooking(source, &files, out))?;
     let book = out.try_section(|out| recipe_book::bake(source, &files, out))?;
-    let trades = out.try_section(|out| gameplay::villagers::bake_trades(source, out))?;
-    let villager_schedule = out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
+    let (trades, trade_values) = out.try_section_pair(|records, values| {
+        Ok((
+            gameplay::villagers::bake_trades(source, records, values)?,
+            0,
+        ))
+    })?;
+    let villager_schedule =
+        out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
     let spawning = gameplay::spawning::Sections::bake(source, out)?;
     out.begin_index();
     let registry_nbt = registry_nbt(source, out)?;
@@ -79,7 +94,9 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         cooking,
         book,
         enchantments,
+        enchanting_table,
         trades,
+        trade_values,
         villager_schedule,
         spawning,
     });
