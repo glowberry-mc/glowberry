@@ -45,7 +45,7 @@ String pointers and lengths are unsigned byte offsets and byte counts in linear 
 | `teleport` | `(player: i32, x: f64, y: f64, z: f64, feedback: i32) -> i32` | Queues an absolute teleport through the server's existing path, preserving rotation. Set `feedback` to `1` for vanilla's translated command feedback or `0` for silence. The same coordinate limits and feedback rule as `/teleport` apply. |
 | `send_message` | `(player: i32, ptr: i32, len: i32) -> i32` | Queues a plain system message. |
 
-The [Rust guest crate](../crates/glowberry-plugin) wraps these imports and exports. [The RTP example](../examples/rtp) shows how to register and run a command. The [README](../README.md#plugins) gives the build and install commands. The example is shipped as source, so admins choose whether to install it.
+The [Rust guest crate](../crates/glowberry-plugin) wraps these imports and exports. [The RTP example](../examples/rtp) shows how to register and run a command. [Running Glowberry](running.md#plugins) gives the build and install commands. The example is shipped as source, so admins choose whether to install it.
 
 ### Events and queued actions
 

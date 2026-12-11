@@ -1,0 +1,106 @@
+# Running Glowberry
+
+Run the `glowberry` binary from the directory where you want the server files. On Linux it needs glibc 2.36 or newer.
+
+Accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) by setting `eula=true` in `eula.txt` in the working directory or starting with `GLOWBERRY_EULA=true`.
+
+After checking the EULA, Glowberry downloads and verifies Mojang's Minecraft 26.4 server jar in `cache/26.4/server.jar` when it needs to bake content images. It checks the EULA and the images on every start.
+
+- `GLOWBERRY_SERVER_JAR`: path to a local copy of the pinned server jar
+- `GLOWBERRY_CACHE`: directory for the jar and baked content images
+- `glowberry bake [--jar <path>]`: prepares the content images and exits without opening a world
+
+Java is needed for datagen when building Glowberry from a checkout. Release builds carry the reports needed for compiling mods.
+
+## Building from source
+
+Install Rust using the pinned toolchain and Java 25, then run:
+
+```sh
+cargo xtask datagen
+cargo build --release -p glowberry-server
+```
+
+This builds `target/release/glowberry`. In a checkout, `cargo run --release -p glowberry-server` uses `data/generated` by default. When running the binary directly, set `GLOWBERRY_DATA_DIR="$PWD/data/generated"` to use that directory.
+
+The Release build workflow checks Linux x86_64 builds of `glowberry` and its sibling plugin compiler `glowberry-plugc`. It runs manually and for `v*` tags using a fixed Rust version. It generates vanilla data for the build and keeps both binaries on the runner. The server uses that generated data for built-in tables such as protocol ids, block states, item properties and biome parameter lists.
+
+## Why the data step
+
+Glowberry's own code is MIT. `cargo xtask datagen` runs Mojang's data generator on your machine and extracts the structure templates Glowberry uses. The build uses that local data for its static tables, and Glowberry also bakes content such as registry payloads, recipe displays and world generation definitions into a local cache.
+
+## Server settings
+
+On first start, Glowberry writes `server.properties` in its working directory with the defaults for the settings it supports. It adds missing settings on later starts, keeps unknown entries and logs each unknown key once per start.
+
+| Property | Default | Environment override |
+| --- | --- | --- |
+| `server-ip`, `server-port` | Blank IP (all IPv4 interfaces), `25565` | `GLOWBERRY_BIND` takes an IP and port |
+| `motd`, `status-contact-details` | `A Minecraft Server`, no contact text | `GLOWBERRY_MOTD`, `GLOWBERRY_CONTACT` |
+| `view-distance`, `simulation-distance` | `10` each, both accept 2 to 32 chunks | `GLOWBERRY_VIEW_DISTANCE` |
+| `online-mode`, `white-list` | `true` each | `GLOWBERRY_ONLINE_MODE`, `GLOWBERRY_WHITELIST` |
+| `level-name` | `world` | `GLOWBERRY_WORLD` |
+| `level-type`, `level-seed`, `generate-structures` | `minecraft:normal`, random seed, `true` | `GLOWBERRY_LEVEL_TYPE`, `GLOWBERRY_SEED`, `GLOWBERRY_GENERATE_STRUCTURES` |
+| `gamemode` | `survival` | `GLOWBERRY_GAMEMODE` |
+| `difficulty` | `easy` | |
+| `max-players` | `20` | |
+| `spawn-protection` | `16` blocks around Overworld spawn with operators present. `0` disables it | |
+| `network-compression-threshold` | `256` bytes. A negative value disables compression | |
+| `connection-burst` | `8` connections per address before throttling. `0` disables the per-address throttle and pending connection cap | `GLOWBERRY_CONNECTION_BURST` |
+
+Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/difficulty` and `/whitelist on` or `off` are saved to the file. If a write fails, the server logs a warning and uses the settings for the current session. Environment overrides apply on each start and are kept out of the file.
+
+Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a number or text, which is hashed. Existing worlds keep their generation settings. Players who have already joined keep their game mode; use `/gamemode` to change it.
+
+These settings use environment variables only:
+
+- `GLOWBERRY_EXPERIMENTAL_END=true`: enables travel to the End for testing (off by default until terrain generation lands)
+- `GLOWBERRY_WORLDGEN_THREADS`: number of terrain workers, a quarter of the cores (one to four) by default
+- `GLOWBERRY_TAB_STATS=true`: shows tick time, chunk generation and memory under the player list
+
+For framing bounds, rate limits and queue caps, see [Connection limits](network.md).
+
+## Worlds and saves
+
+Glowberry stores worlds in vanilla's 26.4 Anvil layout. It opens worlds saved by vanilla 26.4 and vanilla opens Glowberry's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Normal and flat worlds are supported; Glowberry will not open a world of any other type.
+
+Worlds from older versions cannot be opened yet. Vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry does not do yet. It shows those chunks empty and never saves over them.
+
+Chunks are saved finished, as vanilla saves its own, so chunks generated now will not gain features added later. Vanilla opening the world generates the same terrain wherever Glowberry has not been.
+
+## Compiled mods
+
+Install a trusted Rust mod crate in `mods/` beside the world. Glowberry compiles it with Cargo, caches the resulting server in `mods/.build/` and starts it automatically. Run `glowberry build` to prepare the binary separately, or set `GLOWBERRY_AUTO_BUILD=false` to require that step before startup.
+
+To try [Timber](../examples/mods/timber) with a local Glowberry build, run the following from the checkout after datagen:
+
+```sh
+mkdir -p run/mods
+cp -R examples/mods/timber run/mods/
+cd run
+GLOWBERRY_SOURCE="$(realpath ..)" GLOWBERRY_EULA=true ../target/release/glowberry
+```
+
+Timber fells connected natural logs when you sneak and break one with an axe, and adds a furnace recipe that turns rotten flesh into leather. See [Extensibility](extensibility.md#3-mods) for the manifest, API and supported data files.
+
+## Plugins
+
+Put ABI v1 `.wasm` files in a `plugins/` folder in the server's working directory, and install the matching `glowberry-plugc` binary beside `glowberry`. On startup the server uses the helper to compile new files and stores the results in its private `plugins/.cache/` directory. Keep that directory under the server user's exclusive control. Install plugins as `.wasm` and leave cache creation to the server.
+
+`/rtp` is the example plugin. It sends a level 2 operator to a random spot at y 150, within 10,000 blocks of the origin on each axis, keeping their facing. To build and install it from a checkout:
+
+```sh
+cargo build --release --locked --manifest-path tools/glowberry-plugc/Cargo.toml --target-dir target
+rustup target add wasm32-unknown-unknown
+cargo build --release --locked --target wasm32-unknown-unknown -p glowberry-rtp
+mkdir -p plugins
+cp target/wasm32-unknown-unknown/release/rtp.wasm plugins/
+```
+
+A level 4 operator can run `/glowberry reload rtp` to install or replace it while the server is running. To unload it, remove `rtp.wasm` and run the same command. The `plugins` Cargo feature is enabled by default; build `glowberry-server` with `--no-default-features` for a server without the runtime. See [plugin ABI and limits](extensibility.md#2-plugins).
+
+## Data packs
+
+Glowberry finds directory and ZIP data packs in the world's `datapacks/` folder and in the server's `mods/` folder. It reports their contents at startup while support for loading those resources is in development. `/datapack list` shows the enabled and available packs found at startup.
+
+A pack that changes world generation or adds a dimension stops the world from opening, and so does a world vanilla made with an experiment turned on. Glowberry would generate vanilla terrain into that world and the seams would stay. Take the pack out of its folder to start without it. Loading tags, recipes and loot tables from packs is [planned in stages](extensibility.md#data-packs).

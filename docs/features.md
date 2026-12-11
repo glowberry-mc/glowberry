@@ -1,0 +1,100 @@
+# What works
+
+Glowberry targets Minecraft Java Edition 26.4 and is early. This page summarises what is implemented and where gaps remain.
+
+## Survival and player mechanics
+
+- **Accounts and chat.** Join with a Microsoft account (or offline), see other players and their skins, and chat.
+- **Mining and crafting.** Digging, block drops, inventory and crafting table recipes, and the recipe book (unlocking and filling recipes as vanilla does).
+- **Storage and smelting.** Chests and barrels hold items; furnaces, blast furnaces and smokers cook items.
+- **Vitals and experience.** Health, hunger and suffocation work, including sand or gravel that lands on a player's or mob's eyes. Smelting, mining ores and killing mobs award experience.
+- **Status effects.** Players and supported mobs save status effects in vanilla's format, including weaker effects queued beneath a stronger one. Operators can run `/effect give` and `/effect clear`. Golden apples, pufferfish, spider eyes, rotten flesh and suspicious stew apply their effects when eaten.
+- **Enchanting, anvils and grindstones.** Enchanting tables count nearby bookshelves and roll offers from the player's saved enchantment seed. Anvils repair and combine gear and books, and rename items. Grindstones remove non-curse enchantments and return experience. Combat, mining and equipment use the effect components in the vanilla enchantment registry.
+
+## World generation
+
+### Overworld terrain and features
+
+The terrain probes compare biomes, terrain shape, aquifers, ore veins, surface layers, badlands pillars and icebergs against vanilla. Glowberry generates caves, canyons, ores, trees, flowers, plants, lush and dripstone caves, lakes, springs, snow, kelp, coral, geodes, sculk, dungeons, buried fossils, floating icebergs in frozen oceans and ice spikes.
+
+Finished overworld worlds still have block-state differences when both servers decorate the same area in the same order. `cargo xtask worlddiff --exact-order` compares a patch of Glowberry's world with vanilla's using the same decoration order ([how](worlddiff.md)).
+
+- Dungeon chests roll their loot when first opened or broken. Spawners show their mob in the cage and spawn it with vanilla's delays, range and nearby cap for the mobs Glowberry supports.
+- Generated bee nests keep their bees.
+- After features and lighting, new normal chunks receive their original farm animals, including biome variants, sheep colours and occasional babies. Superflat worlds skip this step, as vanilla does.
+
+### Overworld structures
+
+Set `GLOWBERRY_GENERATE_STRUCTURES=false` (or `generate-structures=false`) for a world without structures. Structure comparisons track remaining block-state differences.
+
+- **Single-piece and template structures.** Igloos (with basements), swamp huts, buried treasure, desert pyramids, jungle temples, shipwrecks (at sea and beached), ocean ruins (cold and warm, alone or in clusters) and ruined portals (on the surface, on the sea floor, sunk in sand or buried) use vanilla's placement and chest loot seeding.
+- **Jigsaw structures.** Villages (including abandoned; pieces shape terrain and streets follow the generated ground), pillager outposts, trail ruins (with seeded archaeology loot in suspicious gravel), ancient cities, trial chambers (saving chosen spawner configurations, vaults and loot seeds) and all 18 abandoned camp variants (tents, loot and surrounding vegetation).
+- **Large procedural structures.** Strongholds (in rings with libraries, seeded chests and a silverfish spawner in every portal room), mineshafts (overworld and badlands, timber bridges, rails, cave spider spawners and seeded chest minecarts), ocean monuments (flooded rooms, sponge chambers, gold vault and saved elder guardians) and woodland mansions (branching corridors, hidden rooms, loot chests and cobblestone foundations).
+- **Structure mobs.** Village villagers come alive with the chunk. A structure's witch, cat, zombie villager and drowned are saved for when Glowberry supports those mobs, and hostile ones stay away on peaceful.
+
+### Blocks, fluids and physics
+
+- **Fluids and bubble columns.** Water and lava flow in the overworld, fall, fill waterlogged blocks and mix into stone, cobblestone or obsidian. New springs start flowing once their chunk ticks. Magma and soul sand turn water sources into bubble columns, including in newly generated terrain. Currents move items, experience orbs, mobs and players. Water puts out burning entities and lava burns them.
+- **Buckets.** Collect water and lava sources (including bubble columns), drain waterlogged blocks, pick up powder snow and place their contents. Buckets of aquatic mobs place water; releasing bucketed mobs is still to come.
+- **Cauldrons.** Accept water, lava and powder snow buckets. Bottles draw and return one water level, and washing dyed leather, banners and shulker boxes uses a water level. Rain, snow and pointed dripstone fill cauldrons. Pointed dripstone also dries mud above it into clay in the overworld.
+- **Plant and fixture support.** Crops and attached faces update at once when their support goes. Sugar cane, cactus, bamboo stalks and kelp collapse one segment per tick. Blocks use their normal loot tables, and water remains where a waterlogged plant or kelp segment breaks.
+- **Gravity and leaf decay.** Sand, gravel, anvils and other gravity blocks fall after a support check. Concrete powder hardens in water, unsupported hanging spikes detach, and anvils can injure mobs and players and chip on impact. Natural leaves recalculate their distance from logs and decay with normal drops on random ticks; player-placed leaves are persistent.
+- **Ice blocks.** Brittle ice cracks underfoot, while strays and frostbite cross it safely. Icicles can grow from packed ice and drop when their support breaks or their tips warm up. Ice crystals break when their support goes and leave any water they held.
+
+## Dimensions
+
+### The Nether
+
+Light an obsidian frame (from 2x3 up to 21 a side) with flint and steel or a fire charge to open a nether portal. Breaking the frame puts it out. Standing in a portal takes you to the Nether after vanilla's delay (at once in creative) at an eighth of your coordinates. You come out of the nearest portal within 16 blocks there or 128 in the overworld; if none exists, a new one is built on the nearest ground with room or on its own obsidian platform.
+
+- **Generation.** Nether wastes, crimson and warped forests, soul sand valleys and basalt deltas with caves, lava, glowstone, fungi, vines, basalt columns and ores, plus fortresses, bastion remnants, Nether fossils and ruined portals. Patches compared so far match vanilla block for block, with and without structures ([numbers](worlddiff.md#the-nether)).
+- **Spawns.** Fortress blaze spawners run, and blazes, zombified piglins, wither skeletons, skeletons and magma cubes spawn naturally inside fortress pieces. Outside, piglins, zombified piglins, hoglins and magma cubes spawn by biome. Bastion piglins, brutes and hoglins are live, including those already saved in existing chunks.
+- **Current limits.** Only players travel through portals, lava flows at its overworld pace and water does not boil away.
+- **Lifecycle.** The Nether takes memory only while someone is in it: it opens with the first traveller and closes half a minute after the last one leaves.
+
+### The End
+
+Fill all twelve inward-facing frames of a stronghold portal with eyes of ender to open it. Throw an eye in the overworld to see which way to go: it flies towards the nearest stronghold in a normal world with structures enabled, then drops or shatters.
+
+With `GLOWBERRY_EXPERIMENTAL_END=true`, stepping into the portal takes you to the obsidian arrival platform in the End. An exit portal returns you to your respawn point and shows the credits on your first trip back. Like the Nether, the End opens on demand.
+
+Use the End switch on a test world. New End chunks generate as void outside the arrival platform, and saved void chunks will stay void when terrain generation arrives. An operator can place an exit portal with `/setblock`. Terrain, features and the dragon fight are still to come.
+
+## Mobs and entities
+
+Farm animals, villagers, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, endermen, piglins, piglin brutes, zombified piglins, hoglins, zoglins, arrows, ice balls, falling blocks, dropped items and experience orbs load and save in each dimension's vanilla entity regions. Unsupported entities and passenger trees stay untouched in the world files for vanilla to load again.
+
+### Natural spawning
+
+Farm animals, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders and endermen spawn during play using the loaded biome's weighted packs, mob caps and overworld placement rules. Farm animals get a pass every 400 game ticks. Peaceful and `/gamerule spawn_monsters false` stop natural hostile spawns, and `/gamerule spawn_mobs false` turns off the whole pass. The Nether runs the same passes with its own light rules across its wastes, valleys and deltas for the mobs Glowberry has. See the [mob probe](../tools/mob-probe/README.md#natural-spawning) for observed spawn rates and remaining differences.
+
+### Supported mobs
+
+- **Farm animals.** `/summon pig`, `/summon cow`, `/summon sheep` and `/summon chicken` accept vanilla coordinates and optional SNBT, such as `/summon sheep ~ ~ ~ {Color:14b}`. Chickens lay eggs and sheep can be sheared. Feed two adults of the same species to breed them and earn experience; babies follow adults and grow faster when fed. Farm animals plan ground routes around walls, jump up a block and pass through open doors.
+- **Villagers.** `/summon villager`, and village villagers come alive with their chunk. Offers follow profession and level, prices shift with demand and gossip, and trading levels them up. Unemployed villagers claim a free job site within 48 blocks. They follow vanilla's daily schedule (work and restock, gather at a bell, sleep in a claimed bed at night), open wooden doors and run from zombies. They pick up and share food, and two adults with enough food breed if they can reach a spare bed. Babies grow up after 20 minutes and refuse trades until then. Iron golems, zombie villagers, raids and wandering traders are still to come.
+- **Zombies.** `/summon zombie` (or `{IsBaby:1b}` for a faster, smaller zombie). Pursue survival and adventure players, deal melee damage based on difficulty and armour, burn in daylight unless wearing a helmet, and disappear on peaceful. Drop rotten flesh and can drop iron, carrots or potatoes on a player kill.
+- **Frostbite.** Spawn in cold biomes, throw held ice balls and inflict Freezing with melee hits. Players can throw ice balls too. Zombies convert to frostbite in powder snow, and frostbite turn back into zombies after submersion.
+- **Creepers.** `/summon creeper` (or `{powered:1b}` for a charged creeper). Swell within three blocks of their target and defuse beyond seven blocks or out of sight. Flint and steel and fire charges ignite the fuse. Blasts damage and push entities based on distance and cover; `mob_griefing` controls block breaking and `mob_explosion_drop_decay` controls drop survival. Drop gunpowder and award experience on player kills before detonation.
+- **Skeletons and strays.** `/summon skeleton`, `/summon stray` and `/summon arrow` (with vanilla arrow NBT). Approach, strafe and shoot, burn in daylight and drop bones, arrows and sometimes their bow. Stray arrows inflict Slowness. Players can draw and release bows, use Infinity with ordinary arrows and retrieve eligible arrows from blocks.
+- **Spiders and cave spiders.** `/summon spider` hunts in the dark, bites back in daylight once hit, sometimes gives up in bright light, climbs walls, leaps from two to four blocks away, cannot be poisoned and drops string (plus spider eyes on a player kill). `/summon cave_spider` poisons on Normal and Hard, spawns from dungeon and mineshaft spawners, and spawns naturally in sulfur caves. Spider jockeys are still to come.
+- **Endermen.** `/summon enderman`. Look at its head without a carved pumpkin and it turns on you, holds still while watched within 16 blocks, teleports away from a close stare or towards an unreachable player, dodges arrows and fireballs, teleports after most hurts, takes damage in water and rain, and gives up in bright daylight under open sky. With `mob_griefing` on it picks up and places blocks in `enderman_holdable`; carrying a block stops despawning and drops the block with its ender pearl. Spawns in the overworld's dark, in Nether wastes, soul sand valleys and warped forests, and on suitable blocks placed in the End.
+- **Fortress mobs.** `/summon blaze` hovers, charges and shoots small fireballs that set fires, takes damage from water and drops blaze rods and experience. `/summon wither_skeleton` inflicts Wither on melee hits. `/summon magma_cube` hops, bites, splits into smaller cubes when killed and drops magma cream.
+- **Ghasts.** `/summon ghast`. Its face changes while charging a shot in sight of a player. Hit the large fireball to send it back; a returned shot kills the ghast and can earn the Tears music disc along with its normal drops and experience. Explosions damage entities and break and ignite blocks when `mob_griefing` is on. Spawns in Nether wastes, soul sand valleys and basalt deltas.
+- **Striders.** `/summon strider`. Walks on lava, shivers and slows on land, follows and breeds with warped fungus, and adults can be saddled (dropping the saddle on death). Spawns in open lava columns across the Nether. Player riding and natural strider jockeys still need passenger support.
+- **Piglins, brutes, zombified piglins, hoglins and zoglins.** Piglins attack players without gold armour; opening a chest in sight or mining gold nearby can anger them through gold armour. Adults admire a given or dropped gold ingot and throw back a reward from the vanilla barter table. Brutes wield golden axes and return to their posts. Zombified piglins start neutral, alert neighbours when attacked and drop rotten flesh, gold nuggets or gold ingots. Hoglins toss targets into the air, avoid warped fungus and breed with crimson fungus. After 301 ticks in the overworld, hoglins turn into zoglins and piglins and brutes turn into zombified piglins.
+
+## Redstone
+
+Redstone runs in vanilla's order, tick for tick. The [redstone probe](../tools/redstone-probe/README.md) records vanilla's block changes in order and Glowberry has to reproduce them exactly, so clocks and piston timings behave as they do in vanilla. `cargo xtask redstone-bench` times heavy circuits on both servers.
+
+- **Power and logic.** Wire, torches, repeaters, comparators, levers, buttons, pressure plates, tripwire, daylight detectors, lamps, redstone blocks, target blocks, note blocks and trapped chests carry and switch power.
+- **Pistons and observers.** Pistons and sticky pistons push up to 12 blocks with slime, honey and quasi-connectivity. Observers watch for changes.
+- **Rails, doors and TNT.** Powered and activator rails light along their line, and rail junctions switch with power. Doors, trapdoors and fence gates open when powered. Powered TNT primes, falls and explodes.
+- **Containers and comparators.** Dispensers shoot arrows, prime TNT and throw other items out. Droppers pass items into the container they face. Hoppers move items between containers, collect dropped stacks and lock when powered. Comparators read chests, barrels, hoppers, furnaces, dispensers, droppers, shulker boxes, cakes, composters and cauldrons.
+
+Current redstone limits:
+
+- Hopper and dropper transfers involving brewing stands, composters, crafters, decorated pots, chiseled bookshelves, jukeboxes, shelves and minecarts are still to come.
+- Pistons that break shulker boxes currently lose their contents.
+- A daylight detector follows vanilla through the day and in settled rain and thunder, but can step a few ticks apart while weather fades in or out.
+- Detector rails and pistons pushing entities are still to come.
