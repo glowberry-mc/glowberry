@@ -22,8 +22,6 @@ mod book;
 mod enchantments;
 #[path = "build/food.rs"]
 mod food;
-#[path = "build/loot.rs"]
-mod loot;
 #[path = "build/properties.rs"]
 mod properties;
 #[path = "build/recipe_book.rs"]
@@ -127,7 +125,6 @@ fn main() {
         &static_registries,
     );
     properties::generate(&out_dir, &blocks, &static_registries);
-    loot::generate(&out_dir, &data_root, &static_registries);
     villagers::generate(
         &out_dir,
         &data_root,
@@ -158,7 +155,9 @@ fn main() {
     glowberry_bake::build::Fingerprint::new()
         .watch("src/bake.rs")
         .watch("src/bake")
-        .generated_dir(&out_dir)
+        .generated(&out_dir.join("generated.rs"))
+        .generated(&out_dir.join("recipe_book.rs"))
+        .generated(&out_dir.join("recipes.rs"))
         .emit();
 }
 

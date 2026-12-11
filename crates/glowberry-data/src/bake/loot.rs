@@ -373,6 +373,7 @@ impl LootRecord for Str {
     }
 }
 
+#[cold]
 pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Error> {
     let tables: HashMap<_, _> = source
         .resources("loot_table/blocks")?
@@ -493,6 +494,7 @@ impl Baker<'_> {
         self.out.slice(&records)
     }
 
+    #[cold]
     fn entry(&mut self, entry: &Value) -> EntryRecord {
         let conditions = self.list(entry.get("condition"), Self::condition);
         let mut raw = EntryRecord {
@@ -528,6 +530,7 @@ impl Baker<'_> {
         raw
     }
 
+    #[cold]
     fn condition(&mut self, condition: &Value) -> ConditionRecord {
         if let Some(name) = condition.as_str() {
             if let Some(predicate) = self.predicates.get(name).cloned() {
@@ -737,6 +740,7 @@ impl Baker<'_> {
         }
     }
 
+    #[cold]
     fn modifier(&mut self, modifier: &Value) -> FunctionRecord {
         let mut raw = FunctionRecord {
             conditions: self.list(modifier.get("condition"), Self::condition),

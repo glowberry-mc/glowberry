@@ -265,7 +265,3 @@ impl fmt::Debug for InvertedCondition {
         self.term().fmt(f)
     }
 }
-
-#[cfg(test)]
-#[path = "loot_parity.rs"]
-mod parity;
