@@ -441,7 +441,7 @@ Built so far: stages 1 and 2. The stages:
 What the protocol allows is the constraint, so it comes first.
 
 - **Built-in registries are never synced.** Blocks, block states, items, entity types, menus, particles, sounds, block entity types: the vanilla client has them compiled in and no packet teaches it more. A state id it does not know is a decode failure.
-- **Data-driven registries are synced in configuration.** Biomes, dimension types, damage types, enchantments, painting, wolf, cat and other variants, trims, banner patterns, jukebox songs, instruments, chat types, dialogs. A vanilla client accepts new entries in all of them. Ids are simply the order sent, so appending keeps vanilla's.
+- **Data-driven registries are synced in configuration.** Biomes, dimension types, damage types, enchantments, painting, wolf, cat and other variants, trims, banner patterns, jukebox songs, instruments, chat types, dialogs. The datagen extractor exports vanilla's synced registry list in packet order to `glowberry/synced_registries.json`. The build sorts each registry's entry names from the generated data. The client assigns entry ids in the order it receives them, so appending keeps vanilla's ids.
 - **Known packs.** The client says which packs it has, and entries from those are sent as bare ids. A vanilla client knows only `minecraft:core`. Every mod, pack or override entry is sent in full, so the choice is per entry, not per connection.
 - **Server-only data.** Loot tables, worldgen beyond biomes, structures and most of a recipe never leave the server. Recipes reach the client only as displays made of items it knows.
 - **Custom payloads** are ignored by a vanilla client and are how modded clients negotiate.

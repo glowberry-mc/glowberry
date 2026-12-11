@@ -13,6 +13,7 @@ pub fn generate(
     ids: &IdMaps,
     synced: &[String],
 ) {
+    world_spawn_targets(out, root);
     let mut biomes: Vec<_> = ids["minecraft:worldgen/biome"].iter().collect();
     biomes.sort_unstable_by_key(|&(_, id)| *id);
     let entities = &ids["minecraft:entity_type"];
@@ -68,6 +69,47 @@ pub fn generate(
     entity_categories(out, category_report, entities);
     light(out, root);
     variants(out, root, ids, synced);
+}
+
+fn world_spawn_targets(out: &mut String, root: &Path) {
+    // Keep this order in step with the terrain generator's climate samples.
+    let parameters = [
+        "temperature",
+        "vegetation",
+        "continents",
+        "erosion",
+        "depth",
+        "ridges",
+    ];
+    let path = root.join("worldgen/noise_settings/overworld.json");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let settings = read_json(&path);
+    let targets = settings["spawn_target"]
+        .as_array()
+        .filter(|targets| !targets.is_empty())
+        .expect("overworld noise settings must contain spawn targets");
+    out.push_str(
+        "/// Overworld spawn targets in climate sample order. Absent ranges are unconstrained.\n\
+         pub static OVERWORLD_SPAWN_TARGETS: &[[Option<[f32; 2]>; 6]] = &[\n",
+    );
+    for target in targets {
+        let mut ranges = [None; 6];
+        for (name, range) in target.as_object().expect("spawn target must be an object") {
+            let index = name
+                .strip_prefix("minecraft:overworld/")
+                .and_then(|name| parameters.iter().position(|parameter| *parameter == name))
+                .unwrap_or_else(|| panic!("unknown overworld spawn target parameter {name}"));
+            let [min, max]: [f32; 2] = serde_json::from_value(range.clone())
+                .unwrap_or_else(|err| panic!("invalid spawn target range for {name}: {err}"));
+            assert!(
+                min.is_finite() && max.is_finite() && min <= max,
+                "invalid spawn target bounds for {name}: {min} to {max}"
+            );
+            ranges[index] = Some([min, max]);
+        }
+        writeln!(out, "{ranges:?},").unwrap();
+    }
+    out.push_str("];\n");
 }
 
 fn spawn_list(out: &mut String, list: &[Value], entities: &HashMap<String, u32>) {

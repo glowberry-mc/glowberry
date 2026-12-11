@@ -1,11 +1,27 @@
+//! Where a new normal world puts its spawn.
+//!
+//! The clean-room evidence comes from vanilla's spawn positions for known
+//! seeds, its scores for synthetic climates and its chunk search on open
+//! water. `tools/spawn-probe` drives vanilla as a black box.
+//!
+//! The search scores positions by how far their climate falls outside the
+//! overworld's spawn targets, plus their squared distance from the origin,
+//! and keeps the first lowest score. It tries rings around the origin, then
+//! finer rings around the best of those. The spawn is then the first column
+//! of that position's chunk that isn't under a fluid, trying chunks further
+//! out in a spiral when there is none.
+//!
+//! Vanilla runs this on fully generated chunks. Glowberry searches before
+//! decoration, so where vanilla stands on a tree Glowberry stands on the
+//! ground below, and water that vanilla covers in ice or lily pads stays open.
 
+use glowberry_data::OVERWORLD_SPAWN_TARGETS;
 use glowberry_terrain::{Generator, Scratch};
 
 use super::{chunk::Chunk, generation};
 
 /// An interval of one climate parameter, as `[min, max]`.
 type Interval = Option<[f32; 2]>;
-
 
 /// How much a squared climate miss counts against a squared block distance.
 /// One quantised step outside a target costs as much as 2,048 blocks.
@@ -34,7 +50,7 @@ fn miss(climate: [i64; 6]) -> i64 {
             })
             .sum()
     };
-    TARGETS
+    OVERWORLD_SPAWN_TARGETS
         .iter()
         .map(miss_one)
         .min()
@@ -72,6 +88,25 @@ pub fn search(generator: &Generator) -> [i32; 2] {
     best.0
 }
 
+/// Chunks the spawn may move to, in the order tried: a square spiral out
+/// from the search's chunk, east first, then south, west and north.
+fn spiral() -> impl Iterator<Item = [i32; 2]> {
+    // The spawn probe's surface scan reached chunk offsets -5 to 5 on both axes.
+    const MAX_CHUNK_OFFSET: i32 = 5;
+    const DIRECTIONS: [[i32; 2]; 4] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+    let legs = (0..).flat_map(|leg: usize| {
+        let length = leg / 2 + 1;
+        std::iter::repeat_n(DIRECTIONS[leg % 4], length)
+    });
+    let steps = legs.scan([0, 0], |at, [dx, dz]| {
+        *at = [at[0] + dx, at[1] + dz];
+        Some(*at)
+    });
+    std::iter::once([0, 0])
+        .chain(steps)
+        .filter(|at| at.iter().all(|d| d.abs() <= MAX_CHUNK_OFFSET))
+        .take(((2 * MAX_CHUNK_OFFSET + 1) * (2 * MAX_CHUNK_OFFSET + 1)) as usize)
+}
 
 /// The first column, x outermost, whose top block can be stood on: anything
 /// but a fluid. Returns chunk-local x and z and the y to stand at, which is
@@ -102,21 +137,18 @@ pub fn find(generator: &Generator) -> [i32; 3] {
             return [cx * 16 + local_x, y, cz * 16 + local_z];
         }
     }
-    // Open water for eleven chunks each way. Not seen from vanilla yet, so
-    // this is a guess: the search's own chunk, on the water.
+    // Keep the climate search's chunk if no tested column is dry.
     let chunk = generate(chunk_x, chunk_z);
     [chunk_x * 16, chunk.height(2, 0, 0), chunk_z * 16]
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     /// The spawns vanilla 26.3 picked for new worlds of these seeds. Vanilla
-    /// stands on trees where they grow; Glowberry has none yet, so there its y
-    /// is the ground below.
+    /// stands on trees where they grow. Searching before decoration puts
+    /// Glowberry on the ground below.
     #[test]
     fn spawns_match_vanilla() {
         const TREE: bool = true;
@@ -167,6 +199,23 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!((order.len(), sorted.len()), (121, 121));
+        if let Some(path) = std::env::var_os("GLOWBERRY_SPAWN_SCAN") {
+            let scan = std::fs::read_to_string(path).unwrap();
+            let expected: Vec<_> = scan
+                .lines()
+                .map(|line| {
+                    let (x, z) = line.split_once(' ').unwrap();
+                    [x.parse::<i32>().unwrap(), z.parse::<i32>().unwrap()]
+                })
+                .collect();
+            assert_eq!(order, expected);
+        }
     }
 
+    #[test]
+    fn climate_score_matches_vanilla() {
+        // tools/spawn-probe/run.sh score 0,0 -0.12 0.5
+        let climate = [0, 0, quantise(-0.12), 0, 0, quantise(0.5)];
+        assert_eq!(MISS_WEIGHT * miss(climate), 41_943_040_000);
+    }
 }
