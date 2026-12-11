@@ -80,12 +80,14 @@ pub(super) fn empty_bucket() -> ItemStack {
 }
 
 impl Game {
-    /// Vanilla's default Overworld spawn radius. With an empty operator list
+    /// Protects the configured Overworld spawn radius. With an empty operator list
     /// nobody can bypass protection, so vanilla leaves spawn open.
     pub(super) fn spawn_protects(&self, index: usize, pos: BlockPos) -> bool {
         let [x, _, z] = self.world.spawn().pos;
-        if self.world.dimension() != crate::world::Dimension::Overworld
-            || pos.x.abs_diff(x).max(pos.z.abs_diff(z)) > 16
+        let radius = self.shared.config.spawn_protection;
+        if radius == 0
+            || self.world.dimension() != crate::world::Dimension::Overworld
+            || pos.x.abs_diff(x).max(pos.z.abs_diff(z)) > radius
         {
             return false;
         }

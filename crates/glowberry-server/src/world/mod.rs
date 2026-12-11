@@ -299,7 +299,8 @@ impl World {
         let (packs, pack_lists) =
             crate::packs::open(Path::new(crate::packs::MODS_DIR), dir, saved.as_ref())?;
         let (mut level, terrain, seed) = match saved {
-            Some(level) => {
+            Some(mut level) => {
+                level.set_difficulty(config.difficulty);
                 let (terrain, seed) = existing_terrain(dir)?;
                 (level, terrain, seed)
             }
@@ -1769,6 +1770,7 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
         pitch: 0.0,
     };
     let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
+    level.set_difficulty(config.difficulty);
     level.mark_saved(0, BRAND);
     level
         .write(dir)

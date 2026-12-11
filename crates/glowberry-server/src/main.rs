@@ -54,14 +54,23 @@ fn main() -> ExitCode {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    let config = match Config::from_env() {
-        Ok(config) => config,
-        Err(message) => {
-            error!("{message}");
-            return ExitCode::FAILURE;
+    let command = std::env::args().nth(1);
+    // A content-only bake needs neither a world nor network settings.
+    let config = if command.as_deref() == Some("bake") {
+        None
+    } else {
+        match Config::load(command.as_deref() != Some("pregen")) {
+            Ok(config) => Some(config),
+            Err(message) => {
+                error!("{message}");
+                return ExitCode::FAILURE;
+            }
         }
     };
-    if config.experimental_end {
+    if config
+        .as_ref()
+        .is_some_and(|config| config.experimental_end)
+    {
         world::enable_experimental_end();
         warn!(
             "Experimental End enabled until terrain generation lands. Saved void chunks will stay void."
@@ -71,12 +80,10 @@ fn main() -> ExitCode {
         error!("{message}");
         return ExitCode::FAILURE;
     }
-    // `glowberry bake` only makes sure the images are there, for container
-    // builds and benchmarks that shouldn't count a bake.
-    if std::env::args().nth(1).as_deref() == Some("bake") {
+    let Some(config) = config else {
         return ExitCode::SUCCESS;
-    }
-    if std::env::args().nth(1).as_deref() == Some("pregen") {
+    };
+    if command.as_deref() == Some("pregen") {
         return match world::pregen::run(&config, std::env::args().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
@@ -88,14 +95,12 @@ fn main() -> ExitCode {
     if !config.online_mode {
         warn!("Online mode is off: players are not authenticated and anyone can join as anyone");
     }
-    let whitelist_enabled = std::env::var("GLOWBERRY_WHITELIST")
-        .ok()
-        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    let admin = admin::AdminLists::load(".", config.whitelist_enabled);
     let shared = Arc::new(Shared {
         config,
         online: AtomicUsize::new(0),
         session_id: Uuid::new_v4(),
-        admin: RwLock::new(admin::AdminLists::load(".", whitelist_enabled)),
+        admin: RwLock::new(admin),
         shutdown: Notify::new(),
     });
 

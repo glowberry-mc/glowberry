@@ -332,10 +332,14 @@ async fn login(
     }
 
     let threshold = shared.config.compression_threshold;
-    conn.send(&login::SetupCompression {
-        threshold: threshold as i32,
-    })
-    .await?;
+    let mut options = 0;
+    if let Some(threshold) = threshold {
+        conn.send(&login::SetupCompression {
+            threshold: threshold as i32,
+        })
+        .await?;
+        options |= login::ENABLE_COMPRESSION;
+    }
 
     // Vanilla takes whatever the session server sends, then fails to encode
     // a profile its own codec can't carry.
@@ -349,13 +353,15 @@ async fn login(
         name: &name,
         properties: &properties,
         session_id: shared.session_id,
-        options: login::ENABLE_COMPRESSION,
+        options,
     })
     .await?;
     match login::Serverbound::decode(&conn.read().await?)? {
         login::Serverbound::LoginAcknowledged => {
-            conn.encoder.enable_compression(threshold);
-            conn.decoder.enable_compression(threshold);
+            if let Some(threshold) = threshold {
+                conn.encoder.enable_compression(threshold);
+                conn.decoder.enable_compression(threshold);
+            }
             Ok(Profile {
                 uuid,
                 name,

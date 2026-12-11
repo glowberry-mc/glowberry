@@ -13,20 +13,34 @@ cargo xtask datagen                  # downloads Mojang's server jar and extract
 cargo run --release -p glowberry-server # listens on 0.0.0.0:25565
 ```
 
-Settings come from the environment for now:
+On first start Glowberry writes `server.properties` in its working directory with the defaults for the settings it supports. It adds missing settings on later starts, keeps unknown entries and logs each unknown key once per start.
 
-- `GLOWBERRY_BIND`: address to listen on, `0.0.0.0:25565` by default.
-- `GLOWBERRY_MOTD`: the server list message.
-- `GLOWBERRY_CONTACT` sets optional contact text in the server status.
-- `GLOWBERRY_VIEW_DISTANCE`: 2 to 32 chunks, 10 by default.
-- `GLOWBERRY_ONLINE_MODE`: `true` by default, as in vanilla: connections are encrypted and players are checked with Mojang's session server. `false` lets anyone join under any name, with an offline UUID and no skin.
-- `GLOWBERRY_WORLD`: the world folder, `world` by default.
-- `GLOWBERRY_LEVEL_TYPE`: `normal` (the default) or `flat`, as vanilla's `level-type`. Only a new world reads it.
-- `GLOWBERRY_SEED`: the seed for a new world, as vanilla's `level-seed`: a number, or any text, which is hashed. Random when unset.
-- `GLOWBERRY_EXPERIMENTAL_END` enables travel to the End for testing. It defaults to `false` until terrain generation lands.
-- `GLOWBERRY_WORLDGEN_THREADS`: threads that generate new terrain, a quarter of the cores (one to four) by default.
-- `GLOWBERRY_GAMEMODE`: the game mode new players start in, as vanilla's `gamemode`: a name or its number, `survival` by default. Players who have played keep theirs; `/gamemode` changes it.
-- `GLOWBERRY_TAB_STATS`: `true` shows tick time, chunk generation and memory under the player list, refreshed every second. Off by default; vanilla has nothing like it.
+| Property | Default | Environment override |
+| --- | --- | --- |
+| `server-ip`, `server-port` | Blank IP (all IPv4 interfaces), `25565` | `GLOWBERRY_BIND` takes an IP and port |
+| `motd`, `status-contact-details` | `A Minecraft Server`, no contact text | `GLOWBERRY_MOTD`, `GLOWBERRY_CONTACT` |
+| `view-distance`, `simulation-distance` | `10` each, both accept 2 to 32 chunks | `GLOWBERRY_VIEW_DISTANCE` |
+| `online-mode`, `white-list` | `true` each | `GLOWBERRY_ONLINE_MODE`, `GLOWBERRY_WHITELIST` |
+| `level-name` | `world` | `GLOWBERRY_WORLD` |
+| `level-type`, `level-seed`, `generate-structures` | `minecraft:normal`, random seed, `true` | `GLOWBERRY_LEVEL_TYPE`, `GLOWBERRY_SEED`, `GLOWBERRY_GENERATE_STRUCTURES` |
+| `gamemode` | `survival` | `GLOWBERRY_GAMEMODE` |
+| `difficulty` | `easy` | |
+| `max-players` | `20` | |
+| `spawn-protection` | `16` blocks around Overworld spawn with operators present. `0` disables it | |
+| `network-compression-threshold` | `256` bytes. A negative value disables compression | |
+
+Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/difficulty` and `/whitelist on` or `off` are saved to the file. Environment overrides apply on each start and are kept out of the file.
+
+Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a number or text, which is hashed. Existing worlds keep their generation settings. Players who have already joined keep their game mode. Use `/gamemode` to change it.
+
+Glowberry-specific settings are environment-only.
+
+- `GLOWBERRY_EXPERIMENTAL_END=true` enables travel to the End for testing. It is off by default until terrain generation lands.
+- `GLOWBERRY_WORLDGEN_THREADS` sets the number of terrain workers, a quarter of the cores (one to four) by default.
+- `GLOWBERRY_TAB_STATS=true` shows tick time, chunk generation and memory under the player list.
+- `GLOWBERRY_DATA_DIR` selects the vanilla data source and defaults to the checkout's `data/generated`. `GLOWBERRY_CACHE` selects the content image cache and defaults to `cache` in the working directory.
+
+The Release build workflow uploads a Linux x86_64 binary archive and SHA-256 checksum for manual runs and `v*` tags. To run a downloaded build, generate the matching vanilla data locally and point `GLOWBERRY_DATA_DIR` at it.
 
 Glowberry keeps its world in vanilla's 26.4 Anvil layout. It opens worlds saved by vanilla 26.4 and vanilla opens Glowberry's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from older versions can't be opened yet: vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry doesn't do yet. It shows those chunks empty and never saves over them.
 

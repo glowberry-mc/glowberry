@@ -1,0 +1,38 @@
+name: Release build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64:
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --target x86_64-unknown-linux-gnu
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Generate vanilla data
+        run: cargo xtask datagen
+
+      - name: Build Glowberry
+        run: cargo build --locked --release -p glowberry-server --target x86_64-unknown-linux-gnu
+
+      - name: Package the binary and checksum
+        run: |
+          mkdir -p dist
+          tar -czf dist/glowberry-linux-x86_64.tar.gz \
+            -C target/x86_64-unknown-linux-gnu/release glowberry
+          cd dist
+          sha256sum glowberry-linux-x86_64.tar.gz > glowberry-linux-x86_64.tar.gz.sha256
+

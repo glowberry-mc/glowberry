@@ -1,9 +1,22 @@
-//! Server settings. Defaults match vanilla's `server.properties` where vanilla
-//! has an equivalent; environment variables override them for now.
+//! Startup settings from `server.properties`, with environment overrides.
 
-use std::{env, net::SocketAddr, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::OsString,
+    fmt::Write as _,
+    fs,
+    io::{self, Write as _},
+    net::{Ipv4Addr, SocketAddr, ToSocketAddrs},
+    ops::Range,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
 
+use glowberry_anvil::Difficulty;
 use glowberry_protocol::packets::play::GameMode;
+
+const FILE: &str = "server.properties";
 
 #[derive(Clone)]
 pub struct Config {
@@ -16,10 +29,13 @@ pub struct Config {
     /// Chunks around each player that tick.
     pub simulation_distance: u8,
     /// Packets at least this big are compressed.
-    pub compression_threshold: usize,
+    pub compression_threshold: Option<usize>,
     /// Encrypt connections and check players with Mojang's session server, as
     /// vanilla's `online-mode` does. Off, players get offline UUIDs and no skins.
     pub online_mode: bool,
+    pub whitelist_enabled: bool,
+    pub spawn_protection: u32,
+    pub difficulty: Difficulty,
     /// Where `hasJoined` lives. Not a setting: tests point it at a fake.
     pub session_server: String,
     /// The world folder, vanilla's `level-name`.
@@ -41,6 +57,8 @@ pub struct Config {
     /// Shows tick time, chunk generation and memory under the player list,
     /// for watching a test server. Vanilla has no such thing.
     pub tab_stats: bool,
+    /// Only a running server writes changes made by commands to this file.
+    pub properties_path: Option<PathBuf>,
 }
 
 /// The world types Glowberry can generate.
@@ -55,7 +73,7 @@ impl LevelType {
     /// the `minecraft:` namespace, and `default` as the old name of `normal`.
     /// An unknown type falls back to normal with a warning, as in vanilla;
     /// vanilla types Glowberry can't generate yet are refused.
-    pub fn parse(value: &str) -> Result<Self, String> {
+    fn parse(key: &str, value: &str) -> Result<Self, String> {
         let value = value.to_lowercase();
         let name = value.strip_prefix("minecraft:").unwrap_or(&value);
         match name {
@@ -66,10 +84,10 @@ impl LevelType {
             | "amplified"
             | "single_biome_surface"
             | "debug_all_block_states" => Err(format!(
-                "GLOWBERRY_LEVEL_TYPE: Glowberry can't generate {value} worlds yet, only normal and flat"
+                "{key}: Glowberry can't generate {value} worlds yet, only normal and flat"
             )),
             _ => {
-                tracing::warn!("unknown GLOWBERRY_LEVEL_TYPE {value:?}, using normal");
+                tracing::warn!("unknown {key} {value:?}, using normal");
                 Ok(Self::Normal)
             }
         }
@@ -108,25 +126,7 @@ pub fn parse_seed(value: &str) -> Option<i64> {
 
 impl Default for Config {
     fn default() -> Self {
-        Self {
-            bind: SocketAddr::from(([0, 0, 0, 0], 25565)),
-            motd: "A Glowberry server".into(),
-            contact: None,
-            max_players: 20,
-            view_distance: 10,
-            simulation_distance: 10,
-            compression_threshold: glowberry_protocol::frame::DEFAULT_COMPRESSION_THRESHOLD,
-            online_mode: true,
-            session_server: "https://sessionserver.mojang.com".into(),
-            world: "world".into(),
-            level_type: LevelType::Normal,
-            seed: None,
-            generate_structures: true,
-            experimental_end: false,
-            worldgen_threads: default_worldgen_threads(),
-            game_mode: GameMode::Survival,
-            tab_stats: false,
-        }
+        Self::read(&mut Properties::default(), |_| None).expect("valid server defaults")
     }
 }
 
@@ -140,75 +140,475 @@ fn default_worldgen_threads() -> usize {
 }
 
 impl Config {
-    /// Defaults, with `GLOWBERRY_BIND`, `GLOWBERRY_MOTD`, `GLOWBERRY_CONTACT`, `GLOWBERRY_VIEW_DISTANCE`,
-    /// `GLOWBERRY_ONLINE_MODE`, `GLOWBERRY_WORLD`, `GLOWBERRY_LEVEL_TYPE`,
-    /// `GLOWBERRY_SEED`, `GLOWBERRY_GENERATE_STRUCTURES`, `GLOWBERRY_EXPERIMENTAL_END`,
-    /// `GLOWBERRY_WORLDGEN_THREADS`, `GLOWBERRY_GAMEMODE` and `GLOWBERRY_TAB_STATS`
-    /// applied.
-    pub fn from_env() -> Result<Self, String> {
-        let mut config = Self::default();
-        if let Ok(bind) = env::var("GLOWBERRY_BIND") {
-            config.bind = bind.parse().map_err(|e| format!("GLOWBERRY_BIND: {e}"))?;
+    pub fn load(write_defaults: bool) -> Result<Self, String> {
+        Self::load_at(Path::new(FILE), write_defaults, |key| env::var_os(key))
+    }
+
+    fn load_at(
+        path: &Path,
+        write_defaults: bool,
+        env: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Self, String> {
+        let mut properties = Properties::open(path)?;
+        let mut config = Self::read(&mut properties, env)?;
+        for key in properties.entries.keys() {
+            tracing::warn!(property = ?key, "unknown server property");
         }
-        if let Ok(motd) = env::var("GLOWBERRY_MOTD") {
-            config.motd = motd;
-        }
-        config.contact = env::var("GLOWBERRY_CONTACT")
-            .ok()
-            .filter(|value| !value.is_empty());
-        if let Ok(distance) = env::var("GLOWBERRY_VIEW_DISTANCE") {
-            config.view_distance = distance
-                .parse()
-                .ok()
-                .filter(|d| (2..=32).contains(d))
-                .ok_or("GLOWBERRY_VIEW_DISTANCE must be 2 to 32")?;
-        }
-        if let Ok(online) = env::var("GLOWBERRY_ONLINE_MODE") {
-            config.online_mode = online
-                .parse()
-                .map_err(|_| "GLOWBERRY_ONLINE_MODE must be true or false")?;
-        }
-        if let Some(world) = env::var_os("GLOWBERRY_WORLD") {
-            config.world = world.into();
-        }
-        if let Ok(level_type) = env::var("GLOWBERRY_LEVEL_TYPE") {
-            config.level_type = LevelType::parse(&level_type)?;
-        }
-        if let Ok(seed) = env::var("GLOWBERRY_SEED") {
-            config.seed = parse_seed(&seed);
-        }
-        if let Ok(structures) = env::var("GLOWBERRY_GENERATE_STRUCTURES") {
-            config.generate_structures = structures
-                .parse()
-                .map_err(|_| "GLOWBERRY_GENERATE_STRUCTURES must be true or false")?;
-        }
-        if let Ok(end) = env::var("GLOWBERRY_EXPERIMENTAL_END") {
-            config.experimental_end = end
-                .parse()
-                .map_err(|_| "GLOWBERRY_EXPERIMENTAL_END must be true or false")?;
-        }
-        if let Ok(threads) = env::var("GLOWBERRY_WORLDGEN_THREADS") {
-            config.worldgen_threads = threads
-                .parse()
-                .ok()
-                .filter(|&t| (1..=64).contains(&t))
-                .ok_or("GLOWBERRY_WORLDGEN_THREADS must be 1 to 64")?;
-        }
-        if let Ok(mode) = env::var("GLOWBERRY_GAMEMODE") {
-            config.game_mode = parse_game_mode(&mode);
-        }
-        if let Ok(stats) = env::var("GLOWBERRY_TAB_STATS") {
-            config.tab_stats = stats
-                .parse()
-                .map_err(|_| "GLOWBERRY_TAB_STATS must be true or false")?;
+        if write_defaults {
+            if !properties.missing.is_empty() {
+                properties.append_missing();
+                properties.save(path)?;
+            }
+            config.properties_path = Some(path.to_owned());
         }
         Ok(config)
     }
+
+    fn read(file: &mut Properties, env: impl Fn(&str) -> Option<OsString>) -> Result<Self, String> {
+        let env_text = |key| env(key).and_then(|value| value.into_string().ok());
+        let address = file.take("server-ip", "");
+        let port = file.take("server-port", "25565");
+        let bind = if let Some(bind) = env_text("GLOWBERRY_BIND") {
+            bind.parse().map_err(|e| format!("GLOWBERRY_BIND: {e}"))?
+        } else {
+            let port = parse("server-port", &port)?;
+            let address = address.trim();
+            let address = address
+                .strip_prefix('[')
+                .and_then(|inner| inner.strip_suffix(']'))
+                .unwrap_or(address);
+            if address.is_empty() {
+                SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
+            } else {
+                (address, port)
+                    .to_socket_addrs()
+                    .map_err(|e| format!("server-ip: {e}"))?
+                    .next()
+                    .ok_or("server-ip did not resolve to an address")?
+            }
+        };
+        let mut get = |key, default, override_key| {
+            let value = file.take(key, default);
+            match env_text(override_key) {
+                Some(value) => (override_key, value),
+                None => (key, value),
+            }
+        };
+        let (_, motd) = get("motd", "A Minecraft Server", "GLOWBERRY_MOTD");
+        let (_, contact) = get("status-contact-details", "", "GLOWBERRY_CONTACT");
+        let (key, distance) = get("view-distance", "10", "GLOWBERRY_VIEW_DISTANCE");
+        let view_distance = distance_in_chunks(key, &distance)?;
+        let (key, online) = get("online-mode", "true", "GLOWBERRY_ONLINE_MODE");
+        let online_mode = boolean(key, &online)?;
+        let (key, level_type) = get("level-type", "minecraft:normal", "GLOWBERRY_LEVEL_TYPE");
+        let level_type = LevelType::parse(key, &level_type)?;
+        let (_, seed) = get("level-seed", "", "GLOWBERRY_SEED");
+        let (key, structures) = get(
+            "generate-structures",
+            "true",
+            "GLOWBERRY_GENERATE_STRUCTURES",
+        );
+        let generate_structures = boolean(key, &structures)?;
+        let (_, game_mode) = get("gamemode", "survival", "GLOWBERRY_GAMEMODE");
+        let (_, whitelist) = get("white-list", "true", "GLOWBERRY_WHITELIST");
+        let world = file.take("level-name", "world");
+        let compression = file.take(
+            "network-compression-threshold",
+            &glowberry_protocol::frame::DEFAULT_COMPRESSION_THRESHOLD.to_string(),
+        );
+        let compression_threshold =
+            usize::try_from(parse::<i32>("network-compression-threshold", &compression)?).ok();
+        let difficulty = file.take("difficulty", "easy");
+        let difficulty = match difficulty.trim() {
+            "0" => Difficulty::Peaceful,
+            "1" => Difficulty::Easy,
+            "2" => Difficulty::Normal,
+            "3" => Difficulty::Hard,
+            name => Difficulty::parse(name).unwrap_or_default(),
+        };
+        Ok(Self {
+            bind,
+            motd,
+            contact: Some(contact).filter(|value| !value.is_empty()),
+            max_players: parse::<i32>("max-players", &file.take("max-players", "20"))?
+                .try_into()
+                .map_err(|_| "max-players must be at least 0")?,
+            view_distance,
+            simulation_distance: distance_in_chunks(
+                "simulation-distance",
+                &file.take("simulation-distance", "10"),
+            )?,
+            compression_threshold,
+            online_mode,
+            whitelist_enabled: whitelist.eq_ignore_ascii_case("true"),
+            spawn_protection: parse::<i32>(
+                "spawn-protection",
+                &file.take("spawn-protection", "16"),
+            )?
+            .max(0) as u32,
+            difficulty,
+            session_server: "https://sessionserver.mojang.com".into(),
+            world: env("GLOWBERRY_WORLD").map_or_else(|| world.into(), PathBuf::from),
+            level_type,
+            seed: parse_seed(&seed),
+            generate_structures,
+            experimental_end: env_text("GLOWBERRY_EXPERIMENTAL_END")
+                .map(|value| boolean("GLOWBERRY_EXPERIMENTAL_END", &value))
+                .transpose()?
+                .unwrap_or(false),
+            worldgen_threads: match env_text("GLOWBERRY_WORLDGEN_THREADS") {
+                Some(value) => value
+                    .parse()
+                    .ok()
+                    .filter(|t| (1..=64).contains(t))
+                    .ok_or("GLOWBERRY_WORLDGEN_THREADS must be 1 to 64")?,
+                None => default_worldgen_threads(),
+            },
+            game_mode: parse_game_mode(&game_mode),
+            tab_stats: env_text("GLOWBERRY_TAB_STATS")
+                .map(|value| boolean("GLOWBERRY_TAB_STATS", &value))
+                .transpose()?
+                .unwrap_or(false),
+            properties_path: None,
+        })
+    }
+
+    pub fn save_property(&self, key: &str, value: &str) -> Result<(), String> {
+        let Some(path) = &self.properties_path else {
+            return Ok(());
+        };
+        let mut file = Properties::open(path)?;
+        writeln!(file.missing, "{key}={value}").unwrap();
+        if let Some(entry) = file.entries.get(key) {
+            file.original
+                .replace_range(entry.lines.clone(), &file.missing);
+        } else {
+            file.append_missing();
+        }
+        file.save(path)
+    }
+}
+
+fn parse<T: std::str::FromStr>(key: &str, value: &str) -> Result<T, String>
+where
+    T::Err: std::fmt::Display,
+{
+    value.trim().parse().map_err(|e| format!("{key}: {e}"))
+}
+
+fn distance_in_chunks(key: &str, value: &str) -> Result<u8, String> {
+    value
+        .trim()
+        .parse()
+        .ok()
+        .filter(|d| (2..=32).contains(d))
+        .ok_or_else(|| format!("{key} must be 2 to 32"))
+}
+
+fn boolean(key: &str, value: &str) -> Result<bool, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(format!("{key} must be true or false")),
+    }
+}
+
+/// Keep the original text so adding defaults or changing one setting leaves
+/// comments, unknown keys and formatting elsewhere intact.
+#[derive(Default)]
+struct Properties {
+    original: String,
+    entries: BTreeMap<String, Entry>,
+    missing: String,
+}
+
+struct Entry {
+    value: String,
+    lines: Range<usize>,
+}
+
+impl Properties {
+    fn open(path: &Path) -> Result<Self, String> {
+        let original = match fs::read(path) {
+            Ok(bytes) => String::from_utf8(bytes).unwrap_or_else(|error| {
+                // Modern vanilla tries UTF-8 first, then Latin-1 for older files.
+                error.into_bytes().into_iter().map(char::from).collect()
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(format!("reading {}: {e}", path.display())),
+        };
+        let entries =
+            Self::parse(&original).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        Ok(Self {
+            original,
+            entries,
+            missing: String::new(),
+        })
+    }
+
+    fn parse(original: &str) -> Result<BTreeMap<String, Entry>, &'static str> {
+        let mut entries = BTreeMap::new();
+        let mut rest = original;
+        while !rest.is_empty() {
+            let start = original.len() - rest.len();
+            let mut line = next_line(&mut rest);
+            if line.is_empty() || line.starts_with(['#', '!']) {
+                continue;
+            }
+            let mut logical = String::new();
+            while line.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1 {
+                logical.push_str(&line[..line.len() - 1]);
+                line = next_line(&mut rest);
+            }
+            logical.push_str(line);
+            let mut escaped = false;
+            let split = logical
+                .char_indices()
+                .find_map(|(i, c)| {
+                    let separator = !escaped && (space(c) || matches!(c, '=' | ':'));
+                    escaped = !escaped && c == '\\';
+                    separator.then_some(i)
+                })
+                .unwrap_or(logical.len());
+            let (key, value) = logical.split_at(split);
+            let value = value.trim_start_matches(space);
+            let value = value
+                .strip_prefix(['=', ':'])
+                .unwrap_or(value)
+                .trim_start_matches(space);
+            entries.insert(
+                unescape(key)?,
+                Entry {
+                    value: unescape(value)?,
+                    lines: start..original.len() - rest.len(),
+                },
+            );
+        }
+        Ok(entries)
+    }
+
+    fn take(&mut self, key: &str, default: &str) -> String {
+        self.entries.remove(key).map_or_else(
+            || {
+                writeln!(self.missing, "{key}={default}").unwrap();
+                default.into()
+            },
+            |entry| entry.value,
+        )
+    }
+
+    fn append_missing(&mut self) {
+        if self.original.is_empty() {
+            self.original.push_str("# Minecraft server properties\n");
+        } else {
+            if !self.original.ends_with('\n') {
+                self.original.push('\n');
+            }
+            // A blank line also closes a continuation at the end of the file.
+            self.original.push('\n');
+        }
+        self.original.push_str(&self.missing);
+    }
+
+    fn save(&self, path: &Path) -> Result<(), String> {
+        let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)
+            .map_err(|e| format!("creating {}: {e}", temporary.display()))?;
+        let result = file
+            .write_all(self.original.as_bytes())
+            .and_then(|()| fs::rename(&temporary, path));
+        if let Err(e) = result {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!("writing {}: {e}", path.display()));
+        }
+        Ok(())
+    }
+}
+
+fn next_line<'a>(rest: &mut &'a str) -> &'a str {
+    let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+    let (line, ending) = rest.split_at(end);
+    *rest = ending
+        .strip_prefix("\r\n")
+        .or_else(|| ending.strip_prefix(['\r', '\n']))
+        .unwrap_or(ending);
+    line.trim_start_matches(space)
+}
+
+fn space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\x0c')
+}
+
+fn unescape(text: &str) -> Result<String, &'static str> {
+    if !text.contains('\\') {
+        return Ok(text.into());
+    }
+    let mut units = Vec::new();
+    let mut chars = text.encode_utf16();
+    while let Some(unit) = chars.next() {
+        let unit = if unit == u16::from(b'\\') {
+            match chars.next() {
+                Some(0x75) => {
+                    let mut codepoint = 0;
+                    for _ in 0..4 {
+                        let hex = chars
+                            .next()
+                            .and_then(|unit| char::from_u32(u32::from(unit)))
+                            .and_then(|c| c.to_digit(16))
+                            .ok_or("invalid Unicode escape")?;
+                        codepoint = (codepoint << 4) | hex as u16;
+                    }
+                    codepoint
+                }
+                Some(0x74) => u16::from(b'\t'),
+                Some(0x6e) => u16::from(b'\n'),
+                Some(0x72) => u16::from(b'\r'),
+                Some(0x66) => u16::from(b'\x0c'),
+                Some(escaped) => escaped,
+                None => break,
+            }
+        } else {
+            unit
+        };
+        units.push(unit);
+    }
+    Ok(String::from_utf16_lossy(&units))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            let path =
+                env::temp_dir().join(format!("glowberry-properties-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn first_start_writes_supported_vanilla_defaults() {
+        let dir = TestDir::new();
+        let path = dir.0.join(FILE);
+        let config = Config::load_at(&path, true, |_| None).unwrap();
+        assert_eq!(config.bind, "0.0.0.0:25565".parse().unwrap());
+        assert_eq!(config.motd, "A Minecraft Server");
+        assert_eq!(config.contact, None);
+        assert_eq!(config.max_players, 20);
+        assert_eq!(config.view_distance, 10);
+        assert_eq!(config.simulation_distance, 10);
+        assert_eq!(config.compression_threshold, Some(256));
+        assert!(config.online_mode);
+        assert!(config.whitelist_enabled);
+        assert_eq!(config.spawn_protection, 16);
+        assert_eq!(config.difficulty, Difficulty::Easy);
+        assert_eq!(config.world, Path::new("world"));
+        assert_eq!(config.level_type, LevelType::Normal);
+        assert_eq!(config.seed, None);
+        assert!(config.generate_structures);
+        assert_eq!(config.game_mode, GameMode::Survival);
+
+        let original = fs::read_to_string(&path).unwrap();
+        assert!(original.contains("server-ip=\n"));
+        assert!(original.contains("level-type=minecraft:normal\n"));
+        assert!(!original.contains("enable-command-block"));
+        assert!(!original.contains("experimental-end"));
+        Config::load_at(&path, true, |_| None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn rewrite_preserves_unknown_properties_and_comments() {
+        let dir = TestDir::new();
+        let path = dir.0.join(FILE);
+        let original = concat!(
+            "! Keep this comment\r\n",
+            "motd: Old message\r\n",
+            "m\\u006ftd = \\ leading\\n\\uD83C\\uDF52\\\r\n",
+            "  berries\r\n",
+            "unknown\\:option old value\r\n",
+            "unknown\\:option = new value\r\n",
+            "difficulty=normal\n",
+            "tail=\\\r",
+        );
+        fs::write(&path, original).unwrap();
+        let config = Config::load_at(&path, true, |_| None).unwrap();
+        assert_eq!(config.motd, " leading\n🍒berries");
+        assert_eq!(config.difficulty, Difficulty::Normal);
+        assert!(fs::read_to_string(&path).unwrap().starts_with(original));
+
+        config.save_property("difficulty", "hard").unwrap();
+        let rewritten = fs::read_to_string(&path).unwrap();
+        assert!(rewritten.starts_with(&original.replace("difficulty=normal", "difficulty=hard")));
+        let entries = Properties::parse(&rewritten).unwrap();
+        assert_eq!(entries["unknown:option"].value, "new value");
+        assert_eq!(entries["tail"].value, "");
+        assert_eq!(
+            Config::load_at(&path, true, |_| None).unwrap().difficulty,
+            Difficulty::Hard,
+        );
+    }
+
+    #[test]
+    fn environment_overrides_file_without_changing_it() {
+        let dir = TestDir::new();
+        let path = dir.0.join(FILE);
+        let original = concat!(
+            "server-ip=127.0.0.1\n",
+            "server-port=25570\n",
+            "motd=From the file\n",
+            "status-contact-details=Some details\n",
+            "online-mode=true\n",
+            "level-type=minecraft\\:flat\n",
+            "level-seed=42\n",
+            "simulation-distance=7\n",
+            "network-compression-threshold=-1\n",
+        );
+        fs::write(&path, original).unwrap();
+        let config = Config::load_at(&path, true, |key| {
+            match key {
+                "GLOWBERRY_BIND" => Some("127.0.0.1:25599"),
+                "GLOWBERRY_MOTD" => Some("From the environment"),
+                "GLOWBERRY_CONTACT" => Some(""),
+                "GLOWBERRY_ONLINE_MODE" => Some("false"),
+                "GLOWBERRY_SEED" => Some(""),
+                "GLOWBERRY_WHITELIST" => Some("false"),
+                _ => None,
+            }
+            .map(OsString::from)
+        })
+        .unwrap();
+        assert_eq!(config.bind, "127.0.0.1:25599".parse().unwrap());
+        assert_eq!(config.motd, "From the environment");
+        assert_eq!(config.contact, None);
+        assert!(!config.online_mode);
+        assert!(!config.whitelist_enabled);
+        assert_eq!(config.seed, None);
+        assert_eq!(config.level_type, LevelType::Flat);
+        assert_eq!(config.simulation_distance, 7);
+        assert_eq!(config.compression_threshold, None);
+
+        let saved = Config::load_at(&path, true, |_| None).unwrap();
+        assert_eq!(saved.bind, "127.0.0.1:25570".parse().unwrap());
+        assert_eq!(saved.seed, Some(42));
+        assert!(saved.online_mode);
+        assert!(saved.whitelist_enabled);
+        assert!(fs::read_to_string(&path).unwrap().starts_with(original));
+    }
 
     #[test]
     fn seeds_parse_like_vanilla() {
@@ -232,10 +632,22 @@ mod tests {
 
     #[test]
     fn level_types_parse_like_vanilla() {
-        assert_eq!(LevelType::parse("normal"), Ok(LevelType::Normal));
-        assert_eq!(LevelType::parse("Minecraft:Flat"), Ok(LevelType::Flat));
-        assert_eq!(LevelType::parse("default"), Ok(LevelType::Normal));
-        assert!(LevelType::parse("amplified").is_err());
-        assert_eq!(LevelType::parse("nonsense"), Ok(LevelType::Normal));
+        assert_eq!(
+            LevelType::parse("level-type", "normal"),
+            Ok(LevelType::Normal)
+        );
+        assert_eq!(
+            LevelType::parse("level-type", "Minecraft:Flat"),
+            Ok(LevelType::Flat)
+        );
+        assert_eq!(
+            LevelType::parse("level-type", "default"),
+            Ok(LevelType::Normal)
+        );
+        assert!(LevelType::parse("level-type", "amplified").is_err());
+        assert_eq!(
+            LevelType::parse("level-type", "nonsense"),
+            Ok(LevelType::Normal)
+        );
     }
 }

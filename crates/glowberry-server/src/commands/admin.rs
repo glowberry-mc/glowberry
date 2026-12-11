@@ -515,6 +515,9 @@ fn whitelist_on(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), C
     if !changed {
         return Err(CommandError::new("commands.whitelist.alreadyOn"));
     }
+    if let Err(error) = game.shared.config.save_property("white-list", "true") {
+        tracing::warn!("{error}");
+    }
     feedback(
         game,
         source,
@@ -532,6 +535,9 @@ fn whitelist_off(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), 
         .set_whitelist_enabled(false);
     if !changed {
         return Err(CommandError::new("commands.whitelist.alreadyOff"));
+    }
+    if let Err(error) = game.shared.config.save_property("white-list", "false") {
+        tracing::warn!("{error}");
     }
     feedback(
         game,
@@ -829,6 +835,13 @@ fn set_difficulty(game: &mut Game, source: usize, target: Difficulty) -> Result<
             [target.as_str().to_owned().into()],
             None,
         ));
+    }
+    if let Err(error) = game
+        .shared
+        .config
+        .save_property("difficulty", target.as_str())
+    {
+        tracing::warn!("{error}");
     }
     game.world.set_difficulty(target);
     game.difficulty_changed();

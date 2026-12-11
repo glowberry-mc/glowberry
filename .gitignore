@@ -3,6 +3,7 @@
 /data
 # Local server runs
 /run
+/server.properties
 # The default world folder
 /world
 /site/.astro/
