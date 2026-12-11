@@ -1,3 +1,6 @@
+//! Item components as vanilla's persistent codecs write them. The same form
+//! becomes NBT on disk and determines the component hashes clients send back.
+//! The stream codec's bytes can have entirely different types and defaults.
 
 mod records;
 
@@ -177,8 +180,11 @@ fn generic_value(name: &str, value: &Value) -> Option<Persistent> {
                 return None;
             };
             fields([
+                ("material", Some(trim_reference(material, false)?)),
+                ("pattern", Some(trim_reference(pattern, true)?)),
             ])
         }
+        ("provides_trim_material", material) => trim_reference(material, false)?,
         ("potion_contents", Value::Record(values)) => potion(values)?,
         ("written_book_content", Value::Record(values)) => written_book(values)?,
         ("writable_book_content", Value::List(values)) => fields([(
@@ -270,6 +276,7 @@ fn attribute(value: &Value) -> Option<Persistent> {
     ]))
 }
 
+fn trim_reference(value: &Value, pattern: bool) -> Option<Persistent> {
     let (name, asset) = if pattern {
         ("minecraft:trim_pattern", "asset_id")
     } else {
@@ -502,8 +509,10 @@ fn text_value(tag: &Tag) -> Option<Persistent> {
     }
 }
 
+/// A component value before conversion to saved NBT or a wire hash.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::item) enum Persistent {
+    /// Booleans become bytes in saved NBT and have their own hash tag.
     Bool(bool),
     Byte(i8),
     Int(i32),
@@ -524,6 +533,8 @@ pub(in crate::item) enum Persistent {
 }
 
 impl Persistent {
+    /// Converts to the saved NBT representation. Returns `None` if a map
+    /// has a non-string key.
     pub(in crate::item) fn to_nbt(&self) -> Option<Tag> {
         Some(match self {
             Self::Bool(value) => Tag::Byte(i8::from(*value)),

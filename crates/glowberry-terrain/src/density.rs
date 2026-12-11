@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::{
     blended::{Blended, BlendedParams},
+    noise::{NoiseParams, PairedGradientNoise},
     random::WorldRandom,
 };
 
@@ -525,6 +526,7 @@ impl Spline {
 /// one seed.
 pub struct Graph {
     pub nodes: Vec<Node>,
+    pub noises: Vec<PairedGradientNoise>,
     pub blended: Vec<Blended>,
     /// Which axes each node's value depends on, as bits: x 1, y 2, z 4.
     pub axes: Vec<u8>,

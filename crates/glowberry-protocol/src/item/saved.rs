@@ -21,6 +21,9 @@ use crate::{
 };
 
 impl ItemStack {
+    /// The stack in saved NBT form, or `None` for an
+    /// empty stack. A component that has no saved form is left out and
+    /// passed to `skipped`.
     pub fn to_nbt(&self, mut skipped: impl FnMut(ComponentType)) -> Option<Compound> {
         if self.is_empty() {
             return None;
@@ -272,6 +275,7 @@ fn equippable(saved: &Compound) -> Option<ComponentValue> {
             optional(saved, "asset_id", string)?,
             optional(saved, "camera_overlay", string)?,
             optional(saved, "allowed_entities", |tag| {
+                registry_selection(tag, "minecraft:entity_type")
             })?,
             V::Bool(saved.bool("dispensable").unwrap_or(true)),
             V::Bool(saved.bool("swappable").unwrap_or(true)),
@@ -346,12 +350,16 @@ fn sound(tag: &Tag) -> Option<ComponentValue> {
     ))
 }
 
+fn registry_selection(tag: &Tag, registry: &str) -> Option<ComponentValue> {
     use ComponentValue as V;
     if let Some(value) = tag.as_str() {
         return Some(if let Some(tag) = value.strip_prefix('#') {
+            V::RegistryTag(tag.into())
         } else {
+            V::RegistryList([V::VarInt(registry_id(registry, value)?)].into())
         });
     }
+    Some(V::RegistryList(
         tag.as_list()?
             .iter()
             .map(|tag| Some(V::VarInt(registry_id(registry, tag.as_str()?)?)))
@@ -383,6 +391,9 @@ fn consume_effect(saved: &Compound) -> Option<ComponentValue> {
             ]
             .into(),
         ),
+        "minecraft:remove_effects" => {
+            registry_selection(saved.get("effects")?, "minecraft:mob_effect")?
+        }
         "minecraft:clear_all_effects" => V::Unit,
         "minecraft:teleport_randomly" => V::Record(
             [

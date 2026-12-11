@@ -174,6 +174,8 @@ impl Game {
                     self.entity_sound_from(name, position, 1.0, pitch, SoundSource::Players as i32);
                 }
             }
+            V::Record(inline_sound) => {
+                let [V::VarInt(0), V::Record(event)] = inline_sound.as_ref() else {
                     return;
                 };
                 let [V::String(id), V::Optional(range)] = event.as_ref() else {

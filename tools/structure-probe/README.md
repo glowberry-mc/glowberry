@@ -1,9 +1,8 @@
 # Structure probe
 
-Black-box probes of vanilla's structures for `glowberry-structures`. It is our
-own Java: it calls Mojang's classes from the server jar and prints what they
-return, with a recording random source and a logging fake level where draws,
-reads and writes matter. Glowberry uses the data generator's JSON and the
+Black-box probes of vanilla's structures for `glowberry-structures`. The
+probe runs the local vanilla server jar and records random draws and world
+access where they matter. Glowberry uses the data generator's JSON and the
 template NBT files, and checks its structures against these dumps and real
 vanilla worlds.
 

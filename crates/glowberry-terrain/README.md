@@ -65,7 +65,7 @@ over the same chunks.
 
 What keeps it quick without changing a single value:
 
-- Normal and blended noise share a corner sampler that works out four
+- Paired gradient noise and blended noise share a corner sampler that works out four
   pairs of gradients together. The coefficients are stored as floats, the
   lattice index and fraction come from one coordinate split, and small
   coordinates skip periodic wrapping.
@@ -166,7 +166,7 @@ pass. `GLOWBERRY_REF_ONLY=<text>` limits the chunk tests to lines of
 
 | File | Holds | Test |
 |---|---|---|
-| `random.txt` | Xoroshiro and legacy random sequences, positional forks | `random_matches_vanilla` |
+| `random.txt` | Xoroshiro and legacy random sequences and generators seeded by position | `random_matches_vanilla` |
 | `noise.txt` | every overworld noise at chosen points, as raw bits | `noise_matches_vanilla` |
 | `simplex.txt` | raw samples from three successive simplex samplers on each seed | `simplex_matches_vanilla` |
 | `density.txt` | the router's functions at single blocks | `points_match_vanilla` |

@@ -24,7 +24,8 @@ use glowberry_protocol::{
     encode,
     item::ItemStack,
     packets::inventory::{
-        BOOK_HIGHLIGHT, BOOK_NOTIFY, RecipeBookAdd, RecipeBookRemove, RecipeBookSettings,
+        BOOK_HIGHLIGHT, BOOK_NOTIFY, RecipeBookAdd, RecipeBookKind, RecipeBookRemove,
+        RecipeBookSettings,
     },
 };
 use tracing::error;
@@ -96,6 +97,7 @@ impl RecipeBook {
         let Some(saved) = saved else {
             return book;
         };
+        for (book_type, [open, filtering]) in RecipeBookKind::ALL.into_iter().zip(saved.settings) {
             book.settings.set(book_type, open, filtering);
         }
         let words = words();
@@ -121,6 +123,7 @@ impl RecipeBook {
         SavedRecipeBook {
             recipes: ids(self.known_bits()),
             highlighted: ids(self.highlight_bits()),
+            settings: RecipeBookKind::ALL
                 .map(|book| [self.settings.open(book), self.settings.filtering(book)]),
         }
     }
@@ -390,6 +393,7 @@ mod tests {
         book.award(recipe("minecraft:oak_planks"));
         book.award(recipe("minecraft:stick"));
         book.seen(recipe("minecraft:stick"));
+        book.settings.set(RecipeBookKind::Furnace, true, true);
         let saved = book.save();
         assert_eq!(saved.recipes, ["minecraft:oak_planks", "minecraft:stick"]);
         assert_eq!(saved.highlighted, ["minecraft:oak_planks"]);

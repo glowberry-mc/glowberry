@@ -62,7 +62,8 @@ impl Ids<'_> {
         varint(out, self.slot_display[format!("minecraft:{name}").as_str()]);
     }
 
-    /// An ingredient as a holder set: a named tag, or the items themselves.
+    /// Writes an ingredient as a named tag or a list of item ids.
+    pub fn write_ingredient_selection(&self, out: &mut Vec<u8>, ingredient: &Value) {
         match ingredient {
             Value::String(s) if s.starts_with('#') => {
                 varint(out, 0);
@@ -82,8 +83,10 @@ impl Ids<'_> {
         }
     }
 
+    /// Writes the ingredient selection as a `tag` slot display.
     fn ingredient(&self, out: &mut Vec<u8>, ingredient: &Value) {
         self.slot_type(out, "tag");
+        self.write_ingredient_selection(out, ingredient);
     }
 
     fn optional_ingredient(&self, out: &mut Vec<u8>, ingredient: &Value) {
@@ -532,6 +535,7 @@ pub fn encode(ids: &Ids<'_>, recipes: &[Recipe]) -> (Vec<u8>, Vec<DisplaySpans>)
             blob.push(1);
             varint(&mut blob, required.len() as u32);
             for ingredient in required {
+                ids.write_ingredient_selection(&mut blob, ingredient);
             }
             spans.push(DisplaySpans {
                 recipe: u16::try_from(index).expect("recipe indices are u16"),

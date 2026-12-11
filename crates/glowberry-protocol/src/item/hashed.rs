@@ -157,6 +157,8 @@ pub(super) fn component_hash(
         .ok_or(UnsupportedComponentHash(ty))
 }
 
+/// Hashes component values with CRC32C. Each value carries a type tag,
+/// and the map hash sorts entries.
 fn hash(value: &Persistent) -> u32 {
     match value {
         Persistent::Bool(value) => scalar(13, &[u8::from(*value)]),
@@ -178,6 +180,7 @@ fn hash(value: &Persistent) -> u32 {
     }
 }
 
+// NBT bytes use a different hash tag from booleans.
 fn nbt_hash(tag: &Tag) -> u32 {
     match tag {
         Tag::Byte(value) => scalar(6, &value.to_le_bytes()),

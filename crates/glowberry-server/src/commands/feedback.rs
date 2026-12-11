@@ -52,6 +52,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
         ),
     );
 
+    let mut playsound_sound = argument("sound", CommandArgument::ResourceId);
     for &(source_name, _) in &SoundSource::COMMAND_NAMES {
         playsound_sound = playsound_sound.then(
             literal(source_name).then(
@@ -95,11 +96,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("playsound").requires(2).then(playsound_sound));
 
     let mut stopsound_targets = players("targets").executes(stopsound).then(
+        literal("*").then(argument("sound", CommandArgument::ResourceId).executes(stopsound)),
     );
     for &(source_name, _) in &SoundSource::COMMAND_NAMES {
         stopsound_targets = stopsound_targets.then(
             literal(source_name)
                 .executes(stopsound)
+                .then(argument("sound", CommandArgument::ResourceId).executes(stopsound)),
         );
     }
     commands.register(literal("stopsound").requires(2).then(stopsound_targets));

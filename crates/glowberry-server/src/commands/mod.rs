@@ -857,6 +857,7 @@ fn parse_arg<'a>(
             Argument::BlockState(state, nbt)
         }
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
+        CommandArgument::ResourceId | CommandArgument::Resource(_) => {
             Argument::String(arguments::parse_resource_location(reader)?.into())
         }
         CommandArgument::NbtCompound => Argument::NbtCompound(arguments::parse_compound(reader)?),

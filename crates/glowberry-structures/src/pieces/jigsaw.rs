@@ -66,6 +66,7 @@ fn select_aliases(
     if groups.is_empty() {
         return Vec::new();
     }
+    let mut random = Legacy::new(seed).draw_position_seeder().at(x, y, z);
     groups
         .iter()
         .flat_map(|choices| {
@@ -461,6 +462,7 @@ fn capped_blocks(
                 .map(|state| (pos, state))
         })
         .collect();
+    let mut random = Legacy::new(world.seed()).draw_position_seeder().at(x, y, z);
     for last in (1..order.len()).rev() {
         order.swap(last, random.next_int_below(last as i32 + 1) as usize);
     }

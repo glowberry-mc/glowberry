@@ -105,6 +105,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
         "cat/variant" => registry_value(value, "minecraft:cat_variant"),
         "cat/sound_variant" => registry_value(value, "minecraft:cat_sound_variant"),
         "provides_pottery_pattern" => registry_value(value, "minecraft:decorated_pot_pattern"),
+        "painting/variant" => registry_or_inline(value, "minecraft:painting_variant", |value| {
             record(
                 value,
                 &[
@@ -116,6 +117,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                 ],
             )
         }),
+        "instrument" => registry_or_inline(value, "minecraft:instrument", |value| {
             record(
                 value,
                 &[
@@ -127,6 +129,8 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                 ],
             )
         }),
+        "jukebox_playable" => registry_or_inline(value, "minecraft:jukebox_song", |_| None),
+        "provides_banner_patterns" => registry_selection(value, "minecraft:banner_pattern"),
         "banner_patterns" => value_list(value, |value| {
             record(
                 value,
@@ -181,6 +185,10 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                 ("cooldown_group", value_identifier, Optional),
             ],
         ),
+        "damage_resistant" => {
+            single_field("types", registry_selection(value, "minecraft:damage_type")?)
+        }
+        "repairable" => single_field("items", registry_selection(value, "minecraft:item")?),
         "tool" => record(
             value,
             &[
@@ -191,6 +199,11 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                             record(
                                 v,
                                 &[
+                                    (
+                                        "blocks",
+                                        |v| registry_selection(v, "minecraft:block"),
+                                        Required,
+                                    ),
                                     ("speed", float, Optional),
                                     ("correct_for_drops", flag, Optional),
                                 ],
@@ -231,6 +244,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
                 ("camera_overlay", value_identifier, Optional),
                 (
                     "allowed_entities",
+                    |v| registry_selection(v, "minecraft:entity_type"),
                     Optional,
                 ),
                 ("dispensable", flag, Bool(true)),
@@ -324,6 +338,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
             &[
                 (
                     "targeting_entity_types",
+                    |v| registry_selection(v, "minecraft:entity_type"),
                     Required,
                 ),
                 ("visibility", float, Required),
@@ -417,7 +432,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
             let Value::Nbt(tag) = value else {
                 return None;
             };
-            // The component reader has already normalised the holder and its inline fields.
+            // The component reader has already normalised the registry reference or inline value.
             Some(nbt_value(tag))
         }
         "container_loot" => {
@@ -521,6 +536,7 @@ fn value_list(value: &Value, persist: Persist) -> Option<Persistent> {
     ))
 }
 
+fn registry_or_inline(value: &Value, name: &str, direct: Persist) -> Option<Persistent> {
     match value {
         Value::VarInt(id) => registry(name, id.checked_sub(1)?),
         Value::Record(values) => {
@@ -533,11 +549,14 @@ fn value_list(value: &Value, persist: Persist) -> Option<Persistent> {
     }
 }
 
+fn registry_selection(value: &Value, name: &str) -> Option<Persistent> {
     match value {
+        Value::RegistryTag(tag) => Some(if tag.contains(':') {
             string(&format!("#{tag}"))
         } else {
             string(&format!("#minecraft:{tag}"))
         }),
+        Value::RegistryList(values) => match values.as_ref() {
             [value] => registry_value(value, name),
             values => Some(list(
                 values
@@ -551,6 +570,7 @@ fn value_list(value: &Value, persist: Persist) -> Option<Persistent> {
 }
 
 fn banner_pattern(value: &Value) -> Option<Persistent> {
+    registry_or_inline(value, "minecraft:banner_pattern", |value| {
         record(
             value,
             &[
@@ -562,6 +582,7 @@ fn banner_pattern(value: &Value) -> Option<Persistent> {
 }
 
 fn sound(value: &Value) -> Option<Persistent> {
+    registry_or_inline(value, SOUND_REGISTRY, |value| {
         record(
             value,
             &[
@@ -610,6 +631,7 @@ fn consume_effect(value: &Value) -> Option<Persistent> {
         }
         "minecraft:remove_effects" => entries.push((
             string("effects"),
+            registry_selection(value, "minecraft:mob_effect")?,
         )),
         "minecraft:clear_all_effects" => {}
         "minecraft:play_sound" => entries.push((string("sound"), sound(value)?)),
@@ -776,6 +798,7 @@ fn blocks_attacks(value: &Value) -> Option<Persistent> {
 }
 
 fn damage_types(value: &Value) -> Option<Persistent> {
+    registry_selection(value, "minecraft:damage_type")
 }
 
 fn optional_value(value: &Value, persist: Persist) -> Option<Option<Persistent>> {
@@ -920,6 +943,7 @@ fn block_predicate(value: &Value) -> Option<Persistent> {
     Some(fields([
         (
             "blocks",
+            optional_value(blocks, |v| registry_selection(v, "minecraft:block"))?,
         ),
         ("state", optional_value(state, state_predicate)?),
         (

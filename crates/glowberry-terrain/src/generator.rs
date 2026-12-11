@@ -3,11 +3,14 @@
 use serde_json::Value;
 
 use crate::{
+    aquifer::{AquiferFunctions, AquiferSampler, Substance},
     biome::{self, ChunkBiomes, zoom_seed},
+    climate::{self, BiomeSearch, ClimatePoint},
     column,
     density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
     material::{BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands},
     pillars::{ColumnBlocks, PillarBlocks, PillarNoises},
+    random::{PositionSeeder, Rng, WorldRandom, Xoroshiro, XoroshiroSeeder},
     temperature::Temperature,
 };
 
@@ -106,12 +109,14 @@ struct Router {
 }
 
 /// Block state ids the fill places.
+struct FillStates {
     default_block: u16,
     default_fluid: u16,
     lava: u16,
     pillars: PillarBlocks,
 }
 
+impl FillStates {
     fn of(settings: &Value, default_block: State) -> Self {
         let state = |name: &str| {
             glowberry_data::BlockId::from_name(name)
@@ -138,9 +143,13 @@ struct Router {
 pub struct Generator {
     graph: Graph,
     router: Router,
+    blocks: FillStates,
     sea_level: i32,
     /// The world's positional random.
+    random: XoroshiroSeeder,
     /// Where each aquifer cell's centre comes from.
+    aquifer_random: XoroshiroSeeder,
+    ore_random: XoroshiroSeeder,
     pub(crate) zoom_seed: i64,
     biomes: &'static BiomeSearch,
     /// Biome registry ids by index into [`climate::NAMES`].
@@ -186,6 +195,7 @@ impl Generator {
         let blob: Value = serde_json::from_str(crate::bake::worldgen_json())
             .expect("the terrain image's worldgen data");
         let settings = &blob["noise_settings"];
+        let random = Xoroshiro::from_seed(seed).draw_position_seeder();
         let mut builder = Builder::new(
             blob["density_function"].as_object().unwrap(),
             blob["noise"].as_object().unwrap(),
@@ -226,6 +236,7 @@ impl Generator {
             rules: blob["material_rule"].as_object().unwrap(),
             conditions: blob["material_condition"].as_object().unwrap(),
             density: &mut builder,
+            random: PositionSeeder::Xoroshiro(random),
             min_y: MIN_Y,
             height: HEIGHT,
         }
@@ -261,8 +272,11 @@ impl Generator {
                 chunk_surface,
                 aquifer,
             },
+            blocks: FillStates::of(settings, material.fallback()),
             sea_level: settings["sea_level"].as_i64().unwrap() as i32,
             random,
+            aquifer_random: random.from_name("minecraft:aquifer").draw_position_seeder(),
+            ore_random: random.from_name("minecraft:ore").draw_position_seeder(),
             zoom_seed: zoom_seed(seed),
             biomes: BiomeSearch::get(),
             biome_ids,
@@ -292,6 +306,7 @@ impl Generator {
 
     /// As [`Self::climate`], remembering column values in a memo kept for
     /// one-block sampling.
+    fn climate_with(&self, [x, y, z]: [i32; 3], memo: &Memo) -> ClimatePoint {
         self.router
             .climate
             .map(|f| climate::quantise(self.graph.sample_with(f, [x, y, z], Mode::Point, memo)))
@@ -416,6 +431,7 @@ impl Generator {
             &mut densities,
             &mut column::Buffers::default(),
         );
+        let mut aquifer = AquiferSampler::new(
             &self.graph,
             &memos.point,
             &self.router.aquifer,
@@ -499,6 +515,7 @@ impl Generator {
             point: Memo::new(&self.graph),
             chunk: Memo::new(&self.graph),
         };
+        let mut aquifer = AquiferSampler::new(
             &self.graph,
             &memos.point,
             &self.router.aquifer,
@@ -552,6 +569,7 @@ impl Generator {
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
         memos: &Memos,
+        aquifer: &mut AquiferSampler<'_>,
         density: Option<&crate::StructureDensity>,
     ) -> Vec<u32> {
         // Marked fluids run in terrain order: X, then Z, then down the column.
@@ -813,6 +831,7 @@ impl ColumnBlocks for SectionColumn<'_> {
 /// [`Generator::generate_carved`].
 pub struct Carving<'a> {
     heights: [i32; 256],
+    aquifer: AquiferSampler<'a>,
     surface: Surface<'a>,
     /// The point sampling path's memo, for the preliminary surface.
     point: &'a Memo,
@@ -1047,6 +1066,7 @@ impl World for Surface<'_> {
         g.bands[(y + offset).rem_euclid(192) as usize]
     }
 
+    fn ore_random(&self) -> XoroshiroSeeder {
         self.generator.ore_random
     }
 }

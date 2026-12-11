@@ -120,6 +120,7 @@ pub fn place(
 
     let size = bounds.size();
     let [x, y, z] = std::array::from_fn(|axis| bounds.min[axis] + size[axis] / 2);
+    let mut random = Legacy::new(world.seed()).draw_position_seeder().at(x, y, z);
     if random.next_float() >= 0.5 {
         return;
     }

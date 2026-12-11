@@ -17,11 +17,13 @@ use serde_json::Value;
 use crate::{
     Estimate, StructureDensity,
     biome::{zoom, zoom_section, zoom_seed},
+    climate::{self, BiomeSearch, ClimatePoint},
     column,
     density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
     generator::{BlockBiomes, Chunk, RuleBlocks, Section, run_rules},
     material::{BiomeSet, Column, Rule, RuleBuilder, State, World},
     pillars::ColumnBlocks,
+    random::{PositionSeeder, WorldRandom, Xoroshiro, XoroshiroSeeder},
 };
 
 /// The Nether's height: 256 blocks from y 0. Its noise fills the lower half.
@@ -49,6 +51,7 @@ pub struct Nether {
     default_block: State,
     default_fluid: State,
     /// The world's positional random.
+    random: PositionSeeder,
     material: Rule,
     surface_noise: u32,
     zoom_seed: i64,
@@ -56,6 +59,7 @@ pub struct Nether {
     /// Biome registry ids by index into [`climate::nether::NAMES`].
     biome_ids: Box<[u16]>,
     /// Ore veins draw from this in the overworld; nothing here does.
+    ore_random: XoroshiroSeeder,
 }
 
 impl Nether {
@@ -90,6 +94,7 @@ impl Nether {
             rules: blob["material_rule"].as_object().unwrap(),
             conditions: blob["material_condition"].as_object().unwrap(),
             density: &mut builder,
+            random: world.position_seeder(),
             min_y: noise_min_y,
             height: noise_height,
         }
@@ -118,11 +123,13 @@ impl Nether {
             sea_level: int(&settings["sea_level"]),
             default_block: material.fallback(),
             default_fluid: state(&settings["default_fluid"]),
+            random: world.position_seeder(),
             material,
             surface_noise,
             zoom_seed: zoom_seed(seed),
             biomes: BiomeSearch::nether(),
             biome_ids,
+            ore_random: Xoroshiro::from_seed(seed).draw_position_seeder(),
         }
     }
 
@@ -136,6 +143,7 @@ impl Nether {
     }
 
     /// The climate of the column of quart cells at `qx`, `qz`.
+    fn climate(&self, qx: i32, qz: i32) -> ClimatePoint {
         let mut climate = [0; 6];
         for (value, function) in climate.iter_mut().zip(self.climate) {
             let v = self
@@ -183,6 +191,7 @@ impl Nether {
     /// A chunk's entries, looked up in vanilla's order (sections from the
     /// bottom, then x, y and z) so that a tie goes to the answer before it.
     fn cells(&self, chunk_x: i32, chunk_z: i32) -> Box<Cells> {
+        let climates: [ClimatePoint; 16] = std::array::from_fn(|i| {
             self.climate(chunk_x * 4 + (i & 3) as i32, chunk_z * 4 + (i >> 2) as i32)
         });
         let mut cells = Box::new([0; CELLS]);
@@ -357,6 +366,7 @@ impl Nether {
             if let Some(structures) = structures {
                 structures.add_column(x, z, self.noise_min_y, &mut densities);
             }
+            let mut blocks = SectionColumn { sections, index };
             for (y, &density) in (self.noise_min_y..).zip(&densities) {
                 if density > 0.0 {
                     blocks.set(y, self.default_block);
@@ -410,6 +420,7 @@ impl Nether {
                 chunk_x * 16 + (index & 15) as i32,
                 chunk_z * 16 + (index >> 4) as i32,
             );
+            let mut column = SectionColumn { sections, index };
             let Some(top) = heights.clone().rev().find(|&y| column.get(y) != 0) else {
                 continue;
             };
@@ -443,11 +454,13 @@ impl Nether {
 }
 
 /// One column of a chunk's sections.
+struct SectionColumn<'a> {
     sections: &'a mut [Section],
     /// `z * 16 + x`.
     index: usize,
 }
 
+impl ColumnBlocks for SectionColumn<'_> {
     fn get(&self, y: i32) -> State {
         let i = (y - MIN_Y) as usize;
         self.sections[i >> 4].blocks[(i & 15) * 256 + self.index]
@@ -548,6 +561,7 @@ impl World for Surface<'_> {
         0
     }
 
+    fn ore_random(&self) -> XoroshiroSeeder {
         self.nether.ore_random
     }
 }

@@ -10,6 +10,8 @@ use serde_json::{Map, Value};
 
 use crate::{
     density::{Builder, Graph, Memo, Mode, NodeId},
+    noise::PairedGradientNoise,
+    random::{PositionSeeder, Rng, XoroshiroSeeder},
 };
 
 /// A block state id.
@@ -93,6 +95,7 @@ pub enum Condition {
         three_d: bool,
     },
     Gradient {
+        random: PositionSeeder,
         true_at: i32,
         false_at: i32,
     },
@@ -126,6 +129,7 @@ pub struct RuleBuilder<'a, 'b> {
     pub conditions: &'a Map<String, Value>,
     pub density: &'a mut Builder<'b>,
     /// The world's positional random, for named randoms.
+    pub random: PositionSeeder,
     /// The lowest block the generator fills and how many it fills, which
     /// vertical anchors count from.
     pub min_y: i32,
@@ -256,6 +260,7 @@ impl RuleBuilder<'_, '_> {
             "vertical_gradient" => Condition::Gradient {
                 random: self
                     .random
+                    .named_seeder(field("random_name")?.as_str().ok_or("random_name")?),
                 true_at: self.anchor(field("true_at_and_below")?)?,
                 false_at: self.anchor(field("false_at_and_above")?)?,
             },
@@ -358,6 +363,7 @@ pub struct Here {
 /// What rules ask of the rest of the generator.
 pub trait World {
     fn graph(&self) -> &Graph;
+    fn noise(&self, id: u32) -> &PairedGradientNoise {
         &self.graph().noises[id as usize]
     }
     fn mode(&self) -> Mode<'_>;
@@ -386,6 +392,7 @@ pub trait World {
     /// The badlands band at a block.
     fn band(&mut self, x: i32, y: i32, z: i32) -> State;
     /// The random ore veins draw from.
+    fn ore_random(&self) -> XoroshiroSeeder;
 }
 
 impl Rule {

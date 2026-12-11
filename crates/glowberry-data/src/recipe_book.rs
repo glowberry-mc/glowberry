@@ -154,7 +154,7 @@ mod tests {
     }
 
     /// The oak planks book entry starts with a shapeless display. It sends
-    /// the oak logs tag as a holder set, four planks and a crafting table,
+    /// the oak logs tag as an ingredient selection, four planks and a crafting table,
     /// then the group, building blocks category and the tag as a requirement.
     #[test]
     fn entries_follow_the_vanilla_wire_format() {
@@ -163,7 +163,7 @@ mod tests {
         let mut display = Vec::new();
         varint(&mut display, 0); // crafting_shapeless
         varint(&mut display, 1);
-        varint(&mut display, 6); // tag slot display, over a holder set
+        varint(&mut display, 6); // tag slot display for an ingredient selection
         varint(&mut display, 0); // a named tag
         string(&mut display, "minecraft:oak_logs");
         varint(&mut display, 5); // item_stack slot display

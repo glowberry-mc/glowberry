@@ -10,6 +10,8 @@
 use crate::{
     density::Builder,
     material::State,
+    noise::PairedGradientNoise,
+    random::{Rng, XoroshiroSeeder},
 };
 
 /// A column of blocks being generated.
@@ -52,12 +54,14 @@ impl Relief {
         }
     }
 
+    fn strength(&self, noises: &[PairedGradientNoise], x: i32, z: i32, ridge_scale: f64) -> f64 {
         let surface = f64::from(Self::sample(noises, self.surface, x, z, 1.0)).abs() * 8.25;
         // The ridge gain rounds to a float before it competes with the surface noise.
         let ridge = f64::from(Self::sample(noises, self.ridge, x, z, ridge_scale) * 15.0);
         surface.min(ridge)
     }
 
+    fn sample(noises: &[PairedGradientNoise], id: u32, x: i32, z: i32, scale: f64) -> f32 {
         noises[id as usize].sample(f64::from(x) * scale, 0.0, f64::from(z) * scale)
     }
 }
@@ -72,6 +76,7 @@ impl PillarNoises {
 
     pub fn badlands(
         &self,
+        noises: &[PairedGradientNoise],
         blocks: &PillarBlocks,
         column: &mut impl ColumnBlocks,
         x: i32,
@@ -94,7 +99,9 @@ impl PillarNoises {
     #[allow(clippy::too_many_arguments)]
     pub fn iceberg(
         &self,
+        noises: &[PairedGradientNoise],
         blocks: &PillarBlocks,
+        random: XoroshiroSeeder,
         column: &mut impl ColumnBlocks,
         [x, z]: [i32; 2],
         lowest: i32,

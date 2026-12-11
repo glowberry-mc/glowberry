@@ -757,6 +757,7 @@ impl Clientbound for AddEntity {
         out.put_uuid(self.uuid);
         out.put_varint(self.kind);
         self.position.iter().for_each(|&v| out.put_f64(v));
+        out.put_packed_velocity(self.velocity);
         out.put_u8(pack_angle(self.pitch));
         out.put_u8(pack_angle(self.yaw));
         out.put_u8(pack_angle(self.head_yaw));
@@ -948,7 +949,7 @@ pub struct Sound<'a> {
 impl Clientbound for Sound<'_> {
     const ID: i32 = clientbound::SOUND;
     fn write(&self, out: &mut BytesMut) {
-        // Direct sound holder.
+        // Inline sound definition.
         out.put_varint(0);
         out.put_string(self.id);
         out.put_bool(self.fixed_range.is_some());
@@ -1139,6 +1140,7 @@ pub const LIVING_ARROW_COUNT: u8 = 12;
 pub const LIVING_STINGER_COUNT: u8 = 13;
 pub const LIVING_SLEEPING_POS: u8 = 14;
 
+/// Player metadata slots after the shared living-entity fields.
 pub const AVATAR_MAIN_HAND: u8 = 15;
 pub const AVATAR_MODEL_CUSTOMISATION: u8 = 16;
 pub const PLAYER_ABSORPTION: u8 = 17;
@@ -1541,6 +1543,7 @@ mod tests {
     }
 
     #[test]
+    fn packed_velocity_matches_vanilla() {
         let cases = [
             ([0.0, 0.0, 0.0], "00"),
             ([0.1, 0.2, -0.1], "293373333332"),
@@ -1554,6 +1557,7 @@ mod tests {
         ];
         for (vec, expected) in cases {
             let mut out = BytesMut::new();
+            out.put_packed_velocity(vec);
             assert_eq!(out.as_ref(), hex(expected).as_slice(), "vec={vec:?}");
         }
     }
@@ -1602,6 +1606,7 @@ mod tests {
                 velocity: [0.0, -0.5, 0.25],
                 yaw: 90.0,
                 pitch: -15.0,
+                relative_flags: 0x09, // Relative x and yaw.
                 on_ground: true,
             }),
             hex(concat!(

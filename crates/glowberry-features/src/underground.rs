@@ -1216,7 +1216,7 @@ fn inv_sqrt(v: f64) -> f64 {
     1.0 / v.sqrt()
 }
 
-/// Single-octave 3D normal noise at octave -4, built from a legacy LCG random
+/// Paired 3D gradient noise at a single octave (-4), built from a legacy LCG random
 /// seeded with the world seed, matching vanilla's geode deformation noise.
 struct GeodeNoise {
     first: Gradient3,

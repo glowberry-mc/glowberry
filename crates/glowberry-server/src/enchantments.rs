@@ -53,9 +53,11 @@ pub fn enchantability(stack: &ItemStack) -> i32 {
 
 pub fn repairable(stack: &ItemStack, material: ItemId) -> bool {
     match component(stack, "minecraft:repairable") {
+        Some(Some(Component::Other(ComponentValue::RegistryTag(tag_id)))) => {
             // The stack names its tag, so the key is found by name.
             TagKey::lookup("minecraft:item", tag_id).is_some_and(|tag| tag.contains(material.0))
         }
+        Some(Some(Component::Other(ComponentValue::RegistryList(items)))) => items
             .iter()
             .any(|item| matches!(item, ComponentValue::VarInt(id) if *id == i32::from(material.0))),
         None => {

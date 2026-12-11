@@ -98,6 +98,7 @@ pub struct ProfileProperty {
     pub signature: Option<String>,
 }
 
+/// Login profile property limits. Field lengths count UTF-16 code units.
 const MAX_PROPERTIES: usize = 16;
 const MAX_NAME: usize = 64;
 const MAX_VALUE: usize = 32767;
@@ -115,6 +116,8 @@ pub fn properties_fit(properties: &[ProfileProperty]) -> bool {
         })
 }
 
+/// Writes the profile's property list in the login packet format.
+/// Check them with [`properties_fit`] first.
 pub(crate) fn write_properties(out: &mut BytesMut, properties: &[ProfileProperty]) {
     debug_assert!(properties_fit(properties), "properties vanilla can't send");
     out.put_varint(properties.len() as i32);

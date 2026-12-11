@@ -168,6 +168,7 @@ pub struct TeleportEntity {
     pub velocity: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
+    /// Bits mark values as relative to the current state (`x=1, y=2, z=4, yaw=8, pitch=16, ...`).
     pub relative_flags: i32,
     pub on_ground: bool,
 }
@@ -198,6 +199,7 @@ impl Clientbound for SetEntityMotion {
 
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.entity_id);
+        out.put_packed_velocity(self.velocity);
     }
 }
 
@@ -212,6 +214,7 @@ impl Clientbound for AddEntityMotion {
 
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.entity_id);
+        out.put_packed_velocity(self.impulse);
     }
 }
 

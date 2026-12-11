@@ -1,5 +1,7 @@
 # Worldgen harness
 
+The clean-room record for `glowberry-terrain`. The harness samples world
+generation from the local vanilla server jar as a black box.
 
 `Harness.java` dumps reference values for the terrain crate's parity tests
 and the server's generation test:

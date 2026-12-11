@@ -41,6 +41,7 @@ pub use table::NAMES;
 
 /// A climate sample: temperature, humidity, continentalness, erosion,
 /// depth and weirdness, each quantised to ten-thousandths.
+pub type ClimatePoint = [i64; 6];
 
 /// Quantises a climate value as biome parameters are: truncated after
 /// scaling by 10,000 in single precision.
@@ -67,7 +68,7 @@ impl Bounds {
         };
         for d in 0..6 {
             b.min[d] = i32::from(entry[d * 2]);
-            // Climate ranges exclude their upper endpoint, including point ranges.
+            // Parameter ranges exclude their upper endpoint, including point ranges.
             b.max[d] = i32::from(entry[d * 2 + 1]) - 1;
         }
         b.min[6] = i32::from(entry[12]);
@@ -242,6 +243,7 @@ impl BiomeSearch {
 
     /// The index of the nearest entry in the parameter table. `last` is the
     /// previous answer, which wins ties as it does in vanilla; it is updated.
+    pub fn nearest_entry(&self, climate: &ClimatePoint, last: &mut Option<u16>) -> usize {
         let mut target = [0; DIMENSIONS];
         target[..6].copy_from_slice(climate);
         let mut best = match *last {
@@ -281,6 +283,7 @@ impl BiomeSearch {
     /// The nearest entry when nothing was looked up before, and whether
     /// another entry is just as near, so a previous answer could change it.
     /// `hint` is any entry, ideally a near one: it only bounds the search.
+    pub fn nearest_alone(&self, climate: &ClimatePoint, hint: u16) -> (u16, bool) {
         let mut target = [0; DIMENSIONS];
         target[..6].copy_from_slice(climate);
         let bound = Bounds::of(&self.entries[usize::from(hint)]).distance(&target);
@@ -329,6 +332,7 @@ impl BiomeSearch {
 
     /// The index into [`NAMES`] of the biome for a climate. See
     /// [`Self::nearest_entry`] for `last`.
+    pub fn biome_index(&self, climate: &ClimatePoint, last: &mut Option<u16>) -> usize {
         self.entries[self.nearest_entry(climate, last)][13] as usize
     }
 }
@@ -352,6 +356,7 @@ mod tests {
             ((state >> 33) % 30000) as i64 - 15000
         };
         for _ in 0..2000 {
+            let climate: ClimatePoint = std::array::from_fn(|_| next());
             let mut target = [0; DIMENSIONS];
             target[..6].copy_from_slice(&climate);
             let nearest = entries.iter().map(|b| b.distance(&target)).min().unwrap();

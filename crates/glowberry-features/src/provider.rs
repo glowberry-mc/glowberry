@@ -1,6 +1,7 @@
 //! Block state providers: how a feature picks the block it places.
 
 use glowberry_data::{BlockId, BlockState};
+use glowberry_terrain::{noise::PairedGradientNoise, noise_params};
 use serde_json::Value;
 
 use crate::{
@@ -165,12 +166,17 @@ pub struct NoiseProvider {
 
 #[derive(Clone, Debug)]
 struct ScaledNoise {
+    noise: PairedGradientNoise,
     scale: f64,
 }
 
 impl ScaledNoise {
     fn parse(seed: i64, noise: &Value, scale: &Value) -> Self {
         Self {
+            noise: PairedGradientNoise::new_legacy(
+                seed,
+                &noise_params(noise).expect("noise parameters"),
+            ),
             scale: f64::from(scale.as_f64().expect("noise scale") as f32),
         }
     }

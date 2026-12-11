@@ -302,6 +302,7 @@ pub fn place<W: World>(
 
     // Suspicious sand: one block of the room's roof, chosen by a random
     // made from the world seed and the roof's first block.
+    let level = Legacy::new(seed).draw_position_seeder();
     let [x, y, z] = frame.at(ROOF);
     let mut roof = level.at(x, y, z);
     let (across, along) = (roof.next_int_below(5), roof.next_int_below(5));

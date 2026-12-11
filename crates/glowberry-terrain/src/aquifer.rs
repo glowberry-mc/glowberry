@@ -12,6 +12,7 @@
 use crate::{
     density::{Graph, Memo, Mode, NodeId},
     generator::{HEIGHT, MIN_Y},
+    random::{Rng, XoroshiroSeeder},
 };
 
 /// The level of a centre with no fluid at all.
@@ -91,9 +92,11 @@ pub struct AquiferFunctions {
 }
 
 /// One chunk's aquifer, remembering the centres it has worked out.
+pub struct AquiferSampler<'a> {
     graph: &'a Graph,
     memo: &'a Memo,
     functions: &'a AquiferFunctions,
+    random: XoroshiroSeeder,
     sea_level: i32,
     /// The lowest cell this chunk can reach, and how many there are in x and z.
     min: [i32; 3],
@@ -107,10 +110,12 @@ pub struct AquiferFunctions {
     surfaces: Vec<((i32, i32), i32)>,
 }
 
+impl<'a> AquiferSampler<'a> {
     pub fn new(
         graph: &'a Graph,
         memo: &'a Memo,
         functions: &'a AquiferFunctions,
+        random: XoroshiroSeeder,
         sea_level: i32,
         chunk_x: i32,
         chunk_z: i32,

@@ -29,6 +29,8 @@ pub(super) enum Shape {
     List(&'static Self, usize),
     Record(&'static [Self]),
     Registry(&'static str),
+    RegistryOrInline(&'static str, &'static Self),
+    RegistrySelection(&'static str),
     Stack,
     EffectDetails,
     ConsumeEffect,
@@ -58,11 +60,19 @@ macro_rules! list {
 }
 
 const STR: Shape = String(32_767);
+const BLOCKS: Shape = RegistrySelection("minecraft:block");
+const DAMAGE_TYPES: Shape = RegistrySelection("minecraft:damage_type");
+const ENTITY_TYPES: Shape = RegistrySelection("minecraft:entity_type");
 const MOB_EFFECT: Shape = Registry("minecraft:mob_effect");
 const MOB_EFFECT_INSTANCE: Shape = record!(MOB_EFFECT, EffectDetails);
+const SOUND: Shape = RegistryOrInline(
     "minecraft:sound_event",
     &record!(Identifier, optional!(Float)),
 );
+const TRIM_MATERIAL: Shape =
+    RegistryOrInline("minecraft:trim_material", &record!(Identifier, Text));
+const TRIM_PATTERN: Shape =
+    RegistryOrInline("minecraft:trim_pattern", &record!(Identifier, Text, Bool));
 const FIREWORK_EXPLOSION: Shape = record!(VarInt, list!(Int), list!(Int), Bool, Bool);
 const KINETIC_CONDITION: Shape = record!(VarInt, Float, Float);
 const FILTERABLE_TEXT: Shape = record!(Text, optional!(Text));
@@ -162,6 +172,7 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
             Bool,
             optional!(SOUND),
         ),
+        "repairable" => RegistrySelection("minecraft:item"),
         "death_protection" => list!(ConsumeEffect),
         "blocks_attacks" => record!(
             Float,
@@ -206,14 +217,17 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
             Bool,
         ),
         "trim" => record!(TRIM_MATERIAL, TRIM_PATTERN),
+        "instrument" => RegistryOrInline(
             "minecraft:instrument",
             &record!(SOUND, Float, Float, VarInt, Text),
         ),
         "provides_trim_material" => TRIM_MATERIAL,
         "ominous_bottle_amplifier" => Range(0, 4),
+        "jukebox_playable" => RegistryOrInline(
             "minecraft:jukebox_song",
             &record!(SOUND, Text, Float, VarInt),
         ),
+        "provides_banner_patterns" => RegistrySelection("minecraft:banner_pattern"),
         "lodestone_tracker" => record!(optional!(record!(Identifier, Long)), Bool),
         "firework_explosion" => FIREWORK_EXPLOSION,
         "fireworks" => record!(VarInt, list!(FIREWORK_EXPLOSION, 256)),
@@ -225,6 +239,7 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
             optional!(Bool),
         ),
         "banner_patterns" => list!(record!(
+            RegistryOrInline("minecraft:banner_pattern", &record!(Identifier, STR)),
             VarInt,
         )),
         "pot_decorations" => record!(
@@ -254,6 +269,7 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
         "chicken/sound_variant" => Registry("minecraft:chicken_sound_variant"),
         "zombie_nautilus/variant" => Registry("minecraft:zombie_nautilus_variant"),
         "frog/variant" => Registry("minecraft:frog_variant"),
+        "painting/variant" => RegistryOrInline(
             "minecraft:painting_variant",
             &record!(
                 VarInt,
@@ -316,6 +332,7 @@ impl Shape {
                     .collect::<Result<_, _>>()?,
             ),
             Registry(name) => Value::VarInt(read_registry_id(r, name)?),
+            RegistryOrInline(name, direct) => {
                 let id = r.varint()?;
                 if id == 0 {
                     Value::Record(Box::new([Value::VarInt(0), read(*direct, r)?]))
@@ -324,9 +341,12 @@ impl Shape {
                     Value::VarInt(id)
                 }
             }
+            RegistrySelection(name) => {
                 let count = read_len(r, r.remaining().saturating_add(1))?;
                 if count == 0 {
+                    Value::RegistryTag(r.identifier()?.into())
                 } else {
+                    Value::RegistryList(read_elements(r, count - 1, |r| read(Registry(name), r))?)
                 }
             }
             Stack => Value::Stack(ItemStack::read_template(r, context, depth + 1)?),
@@ -339,6 +359,7 @@ impl Shape {
                 let id = read_registry_id(r, registry)?;
                 let shape = match registry_entries(registry).unwrap()[id as usize] {
                     "minecraft:apply_effects" => record!(list!(MOB_EFFECT_INSTANCE), Float),
+                    "minecraft:remove_effects" => RegistrySelection("minecraft:mob_effect"),
                     "minecraft:clear_all_effects" => Unit,
                     "minecraft:teleport_randomly" => record!(Float, Bool),
                     "minecraft:play_sound" => SOUND,

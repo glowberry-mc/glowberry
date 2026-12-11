@@ -289,13 +289,16 @@ impl Clientbound for UpdateRecipes {
     }
 }
 
+/// The four recipe books in wire order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipeBookKind {
     Crafting,
     Furnace,
     BlastFurnace,
     Smoker,
 }
 
+impl RecipeBookKind {
     pub const ALL: [Self; 4] = [
         Self::Crafting,
         Self::Furnace,
@@ -311,16 +314,22 @@ impl Clientbound for UpdateRecipes {
     }
 }
 
+/// Whether each recipe book is open and filtering to what can be made: two
+/// bits per book, open then filtering, in [`RecipeBookKind`] order. Sent as
+/// `recipe_book_settings`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecipeBookSettings(pub u8);
 
 impl RecipeBookSettings {
+    pub fn open(self, book: RecipeBookKind) -> bool {
         self.0 & (1 << (book as u8 * 2)) != 0
     }
 
+    pub fn filtering(self, book: RecipeBookKind) -> bool {
         self.0 & (2 << (book as u8 * 2)) != 0
     }
 
+    pub fn set(&mut self, book: RecipeBookKind, open: bool, filtering: bool) {
         let shift = book as u8 * 2;
         self.0 = self.0 & !(3 << shift) | (u8::from(open) | u8::from(filtering) << 1) << shift;
     }
@@ -330,6 +339,7 @@ impl Clientbound for RecipeBookSettings {
     const ID: i32 = clientbound::RECIPE_BOOK_SETTINGS;
 
     fn write(&self, out: &mut BytesMut) {
+        for book in RecipeBookKind::ALL {
             out.put_bool(self.open(book));
             out.put_bool(self.filtering(book));
         }
@@ -414,6 +424,7 @@ impl PlaceRecipe {
 /// `recipe_book_change_settings`: the player opened, closed or filtered a book.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecipeBookChangeSettings {
+    pub book: RecipeBookKind,
     pub open: bool,
     pub filtering: bool,
 }
@@ -421,6 +432,7 @@ pub struct RecipeBookChangeSettings {
 impl RecipeBookChangeSettings {
     pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         Ok(Self {
+            book: RecipeBookKind::read(r)?,
             open: r.bool()?,
             filtering: r.bool()?,
         })

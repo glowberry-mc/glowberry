@@ -229,7 +229,7 @@ pub struct NoiseParams {
     pub amplitude_modifiers: Vec<f64>,
 }
 
-/// Each octave's amplitude in a normal noise. The weights halve per octave
+/// Each octave's amplitude in paired gradient noise. The weights halve per octave
 /// and are scaled by their own root mean square and by the share of the
 /// full weight they carry, then by a constant that maps a single octave to
 /// the target deviation.
@@ -252,7 +252,7 @@ fn octave_amplitudes(params: &NoiseParams) -> Vec<f32> {
         .collect()
 }
 
-/// One octave of a normal noise: two gradient layers at slightly different
+/// One octave of paired gradient noise: two gradient layers at slightly different
 /// scales.
 #[derive(Clone, Debug)]
 struct Octave {
@@ -262,9 +262,10 @@ struct Octave {
     second: Gradient,
 }
 
-/// Vanilla's "normal noise": octaves of gradient noise, each sampled twice
-/// with the second copy stretched, so lattice artefacts don't line up.
+/// Gradient noise with two layers per octave. The second layer is
+/// stretched so the lattice artefacts fall at different positions.
 #[derive(Clone, Debug)]
+pub struct PairedGradientNoise {
     octaves: Box<[Octave]>,
     /// Whether every first layer is added before any second layer, as the
     /// Nether's climate noises do, rather than octave by octave.
@@ -274,10 +275,12 @@ struct Octave {
 /// How much the second layer of each octave is stretched.
 const STRETCH: f64 = 1.018_126_888_217_522_7;
 
+impl PairedGradientNoise {
     /// Builds the noise from `random`, the generator vanilla derives for the
     /// noise's name.
     pub fn new(random: &mut Xoroshiro, params: &NoiseParams) -> Self {
         Self::build(params, || {
+            let positional = random.draw_position_seeder();
             move |name: &str| Gradient::new(&mut positional.from_name(name))
         })
     }
@@ -292,6 +295,7 @@ const STRETCH: f64 = 1.018_126_888_217_522_7;
     /// noise's name.
     pub fn from_legacy(random: &mut Legacy, params: &NoiseParams) -> Self {
         Self::build(params, || {
+            let positional = random.draw_position_seeder();
             move |name: &str| Gradient::new(&mut positional.from_name(name))
         })
     }
@@ -512,6 +516,8 @@ pub(crate) mod tests {
         let Some(text) = reference("noise.txt") else {
             return;
         };
+        let mut cache: std::collections::HashMap<(i64, String), PairedGradientNoise> =
+            Default::default();
         let mut checked = 0;
         for line in text.lines() {
             let (head, expected) = line.split_once(" : ").unwrap();
@@ -519,7 +525,9 @@ pub(crate) mod tests {
             let seed: i64 = w[1].parse().unwrap();
             let name = w[2];
             let noise = cache.entry((seed, name.to_owned())).or_insert_with(|| {
+                let positional = Xoroshiro::from_seed(seed).draw_position_seeder();
                 let params = params(name.strip_prefix("minecraft:").unwrap());
+                PairedGradientNoise::new(&mut positional.from_name(name), &params)
             });
             let coord = |s: &str| f64::from_bits(u64::from_str_radix(s, 16).unwrap());
             let value = noise.sample(coord(w[3]), coord(w[4]), coord(w[5]));
@@ -537,6 +545,8 @@ pub(crate) mod tests {
         let Some(text) = reference("nether/noise.txt") else {
             return;
         };
+        let mut cache: std::collections::HashMap<(i64, String), PairedGradientNoise> =
+            Default::default();
         let mut wrong = Vec::new();
         let mut checked = 0;
         for line in text.lines() {

@@ -7,6 +7,7 @@
 
 use crate::{
     blended::{Blended, BlendedParams},
+    noise::{NoiseParams, PairedGradientNoise},
 };
 
 /// Hashes worldgen uses to turn names and seeds into generator state.
@@ -218,11 +219,14 @@ impl Xoroshiro {
     }
 
     /// A new generator seeded from two draws.
+    pub fn draw_child(&mut self) -> Self {
         let lo = self.next_long();
         let hi = self.next_long();
         Self::from_state(lo, hi)
     }
 
+    pub fn draw_position_seeder(&mut self) -> XoroshiroSeeder {
+        XoroshiroSeeder {
             lo: self.next_long(),
             hi: self.next_long(),
         }
@@ -268,10 +272,12 @@ impl Rng for Xoroshiro {
 
 /// Hands out Xoroshiro generators by position or name.
 #[derive(Clone, Copy, Debug)]
+pub struct XoroshiroSeeder {
     lo: i64,
     hi: i64,
 }
 
+impl XoroshiroSeeder {
     pub fn at(&self, x: i32, y: i32, z: i32) -> Xoroshiro {
         Xoroshiro::from_state(hash::block_seed(x, y, z) ^ self.lo, self.hi)
     }
@@ -308,9 +314,12 @@ impl Legacy {
         (self.state >> (48 - bits)) as i32
     }
 
+    pub fn draw_child(&mut self) -> Self {
         Self::new(self.next_long())
     }
 
+    pub fn draw_position_seeder(&mut self) -> LegacySeeder {
+        LegacySeeder {
             seed: self.next_long(),
         }
     }
@@ -357,9 +366,11 @@ impl Rng for Legacy {
 
 /// Hands out legacy generators by position or name.
 #[derive(Clone, Copy, Debug)]
+pub struct LegacySeeder {
     seed: i64,
 }
 
+impl LegacySeeder {
     pub fn at(&self, x: i32, y: i32, z: i32) -> Legacy {
         Legacy::new(hash::block_seed(x, y, z) ^ self.seed)
     }
@@ -377,36 +388,45 @@ impl Rng for Legacy {
 /// or the legacy one the Nether keeps.
 #[derive(Clone, Copy, Debug)]
 pub enum WorldRandom {
-    Legacy {
-        seed: i64,
-    },
+    Xoroshiro(XoroshiroSeeder),
+    Legacy { seed: i64, positional: LegacySeeder },
 }
 
 impl WorldRandom {
     pub fn xoroshiro(seed: i64) -> Self {
+        Self::Xoroshiro(Xoroshiro::from_seed(seed).draw_position_seeder())
     }
 
     pub fn legacy(seed: i64) -> Self {
         Self::Legacy {
             seed,
+            positional: Legacy::new(seed).draw_position_seeder(),
         }
     }
 
     /// The world's positional random.
+    pub fn position_seeder(&self) -> PositionSeeder {
         match *self {
+            Self::Xoroshiro(positional) => PositionSeeder::Xoroshiro(positional),
+            Self::Legacy { positional, .. } => PositionSeeder::Legacy(positional),
         }
     }
 
     /// The noise registered as `name`, for this world.
+    pub fn noise(&self, name: &str, params: &NoiseParams) -> PairedGradientNoise {
         match *self {
             Self::Xoroshiro(positional) => {
+                PairedGradientNoise::new(&mut positional.from_name(name), params)
             }
             // The Nether's router takes its climate straight off the seed.
             Self::Legacy { seed, .. } if name == "minecraft:nether/temperature" => {
+                PairedGradientNoise::new_sequential(&mut Legacy::new(seed), params)
             }
             Self::Legacy { seed, .. } if name == "minecraft:nether/vegetation" => {
+                PairedGradientNoise::new_sequential(&mut Legacy::new(seed.wrapping_add(1)), params)
             }
             Self::Legacy { positional, .. } => {
+                PairedGradientNoise::from_legacy(&mut positional.from_name(name), params)
             }
         }
     }
@@ -424,10 +444,17 @@ impl WorldRandom {
 
 /// Either kind of positional random.
 #[derive(Clone, Copy, Debug)]
+pub enum PositionSeeder {
+    Xoroshiro(XoroshiroSeeder),
+    Legacy(LegacySeeder),
 }
 
-    /// The positional random a named generator of this one forks.
+impl PositionSeeder {
+    /// Derives another position seeder from a name.
+    pub fn named_seeder(&self, name: &str) -> Self {
         match self {
+            Self::Xoroshiro(p) => Self::Xoroshiro(p.from_name(name).draw_position_seeder()),
+            Self::Legacy(p) => Self::Legacy(p.from_name(name).draw_position_seeder()),
         }
     }
 
@@ -496,9 +523,9 @@ mod tests {
                 [kind @ ("xoroshiro" | "legacy"), seed, "mixed"] => {
                     let seed: i64 = seed.parse().unwrap();
                     if kind == "xoroshiro" {
-                        mixed(Xoroshiro::from_seed(seed), Xoroshiro::fork)
+                        mixed(Xoroshiro::from_seed(seed), Xoroshiro::draw_child)
                     } else {
-                        mixed(Legacy::new(seed), Legacy::fork)
+                        mixed(Legacy::new(seed), Legacy::draw_child)
                     }
                 }
                 [kind @ ("xoroshiro" | "legacy"), seed, what, ref rest @ ..] => {
@@ -520,6 +547,8 @@ mod tests {
                     let pair = |mut r: Box<dyn Rng>| format!("{} {}", r.next_long(), r.next_long());
                     let xoro = kind == "xoroshiro_positional";
                     let (xp, lp) = (
+                        Xoroshiro::from_seed(seed).draw_position_seeder(),
+                        Legacy::new(seed).draw_position_seeder(),
                     );
                     match how {
                         "hash" => {

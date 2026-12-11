@@ -76,6 +76,8 @@ pub enum ComponentValue {
     Optional(Option<Box<Self>>),
     List(Box<[Self]>),
     Record(Box<[Self]>),
+    RegistryTag(Box<str>),
+    RegistryList(Box<[Self]>),
     Stack(ItemStack),
     Component(Box<Component>),
 }
@@ -213,9 +215,11 @@ impl ComponentValue {
                     value.write(out)?;
                 }
             }
+            Self::RegistryTag(tag) => {
                 out.put_varint(0);
                 out.put_string(tag);
             }
+            Self::RegistryList(values) => {
                 out.put_varint(values.len() as i32 + 1);
                 for value in values {
                     value.write(out)?;

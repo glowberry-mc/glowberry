@@ -1,8 +1,9 @@
 # Feature probe
 
 Black-box probes of vanilla's carvers and features for `glowberry-features`.
-It is our own Java: it calls Mojang's classes from the server jar and prints
-what they return, with a recording random source where draws matter. Glowberry's tests use these dumps to check carver, feature and seeding behaviour.
+The probe runs the local vanilla server jar and records the results, including
+random draws where they matter. Glowberry's tests use these dumps to check
+carver, feature and seeding behaviour.
 The implementation also uses the data generator's JSON. The carver, ore,
 geode and sculk code flagged by the licence audit has been rewritten.
 

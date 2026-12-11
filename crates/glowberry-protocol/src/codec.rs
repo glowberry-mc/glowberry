@@ -39,6 +39,10 @@ pub trait WriteExt: BufMut {
         self.put_u8(value as u8);
     }
 
+    /// Writes a velocity vector in the compact format introduced in 26.3.
+    /// Near-zero vectors take one byte. Other vectors have a
+    /// six-byte prefix with three 15-bit axes and an optional VarInt scale tail.
+    fn put_packed_velocity(&mut self, value: [f64; 3]) {
         const SCALE_LIMIT: u64 = (1 << 34) - 1;
         const QUANTISED_ZERO: f64 = 16_383.0;
 
@@ -83,6 +87,8 @@ pub trait WriteExt: BufMut {
         self.put_u128(value.as_u128());
     }
 
+    /// Writes a little-endian bit set with a VarInt byte length and drops
+    /// trailing zero bytes. Versions before 26.3 used an array of longs.
     fn put_bitset(&mut self, words: &[u64]) {
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         let len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
@@ -252,6 +258,7 @@ mod tests {
         ];
         for (value, expected) in cases {
             let mut bytes = Vec::new();
+            bytes.put_packed_velocity(value);
             assert_eq!(bytes, expected, "{value:?}");
         }
     }

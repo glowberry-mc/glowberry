@@ -14,6 +14,7 @@ pub mod transform;
 
 use glowberry_features::decoration::FeatureWorld;
 use glowberry_nbt::Compound;
+use glowberry_terrain::random::{Xoroshiro, XoroshiroSeeder};
 
 pub use bake::IMAGE;
 pub use placement::{Structures, Terrain};
@@ -53,12 +54,15 @@ pub trait World: FeatureWorld {
 /// seed's positional random named `minecraft:worldgen_region_random`, at
 /// the chunk's lowest corner and y 0.
 #[derive(Clone, Copy, Debug)]
+pub struct LevelRandoms(XoroshiroSeeder);
 
 impl LevelRandoms {
     pub fn new(seed: i64) -> Self {
         Self(
             Xoroshiro::from_seed(seed)
+                .draw_position_seeder()
                 .from_name("minecraft:worldgen_region_random")
+                .draw_position_seeder(),
         )
     }
 

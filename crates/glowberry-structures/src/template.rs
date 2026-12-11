@@ -407,6 +407,7 @@ impl Template {
             }
         }
         let [x, y, z] = laying.origin;
+        let mut random = Legacy::new(seed).draw_position_seeder().at(x, y, z);
         for last in (1..survivors.len()).rev() {
             survivors.swap(last, random.next_int_below(last as i32 + 1) as usize);
         }
