@@ -54,36 +54,43 @@ fn main() -> ExitCode {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    let command = std::env::args().nth(1);
-    // A content-only bake needs neither a world nor network settings.
-    let config = if command.as_deref() == Some("bake") {
-        None
-    } else {
-        match Config::load(command.as_deref() != Some("pregen")) {
-            Ok(config) => Some(config),
-            Err(message) => {
-                error!("{message}");
-                return ExitCode::FAILURE;
-            }
+    let eula = match content::require_eula() {
+        Ok(eula) => eula,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::FAILURE;
         }
     };
-    if config
-        .as_ref()
-        .is_some_and(|config| config.experimental_end)
-    {
+    let mut args = std::env::args_os().skip(1);
+    let command = args.next();
+    if command.as_deref().is_some_and(|arg| arg == "bake") {
+        return match content::bake(eula, args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                error!("{message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let pregen = command.as_deref().is_some_and(|arg| arg == "pregen");
+    let config = match Config::load(!pregen) {
+        Ok(config) => config,
+        Err(message) => {
+            error!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if config.experimental_end {
         world::enable_experimental_end();
         warn!(
             "Experimental End enabled until terrain generation lands. Saved void chunks will stay void."
         );
     }
-    if let Err(message) = content::open() {
+    if let Err(message) = content::open(eula, None) {
         error!("{message}");
         return ExitCode::FAILURE;
     }
-    let Some(config) = config else {
-        return ExitCode::SUCCESS;
-    };
-    if command.as_deref() == Some("pregen") {
+    if pregen {
         return match world::pregen::run(&config, std::env::args().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {

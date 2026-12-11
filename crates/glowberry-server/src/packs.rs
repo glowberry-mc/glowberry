@@ -12,7 +12,6 @@ mod policy;
 mod report;
 #[cfg(test)]
 mod tests;
-mod zip;
 
 use std::{
     fs, io,
@@ -21,6 +20,7 @@ use std::{
 };
 
 use glowberry_anvil::LevelData;
+use glowberry_bake::zip::Archive;
 use glowberry_data::packs::experiment_packs;
 use tracing::{info, warn};
 
@@ -292,7 +292,7 @@ fn file_type(path: &Path) -> io::Result<Option<fs::FileType>> {
 
 fn read_meta(path: &Path, zip: bool) -> io::Result<Option<Vec<u8>>> {
     if zip {
-        return zip::Archive::open(path)?.read("pack.mcmeta", MAX_META);
+        return Archive::open(fs::File::open(path)?)?.read("pack.mcmeta", MAX_META);
     }
     let path = path.join("pack.mcmeta");
     let Some(kind) = file_type(&path)? else {

@@ -1,6 +1,6 @@
 [package]
 name = "glowberry-bake"
-description = "Content images: the format, the writer, views over a mapped image, sources and the on-disk cache."
+description = "Content images: the format, the writer, views, sources and the on-disk cache."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,7 @@ dev-data = []
 
 [dependencies]
 bytemuck.workspace = true
+flate2.workspace = true
 # Bakers read numbers as exactly as vanilla does, whatever else is in the build.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true

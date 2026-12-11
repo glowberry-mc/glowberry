@@ -29,8 +29,6 @@ jobs:
         run: cargo xtask datagen
 
       - name: Build Glowberry
-        env:
-          GLOWBERRY_BUILD_DATA_DIR: data/generated
         run: cargo build --locked --release -p glowberry-server --target x86_64-unknown-linux-gnu
 
       - name: Build the plugin compiler

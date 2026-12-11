@@ -12,7 +12,7 @@ use std::{
 use glowberry_anvil::{ChunkData, Compression, RegionStorage, WorldGenSettings};
 
 use super::{Dimension, Square};
-use crate::{Result, workspace_root};
+use crate::{Result, generated_data_dir, workspace_root};
 
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const POLL: Duration = Duration::from_millis(250);
@@ -66,6 +66,8 @@ pub fn glowberry(
             "GLOWBERRY_CACHE",
             workspace_root().join("target/glowberry-content"),
         )
+        .env("GLOWBERRY_DATA_DIR", generated_data_dir()?)
+        .env("GLOWBERRY_EULA", "true")
         .env("GLOWBERRY_WORLD", "world")
         .env("GLOWBERRY_LEVEL_TYPE", "normal")
         .env("GLOWBERRY_SEED", seed.to_string())

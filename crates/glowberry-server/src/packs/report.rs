@@ -6,6 +6,7 @@ use std::{
     path::Path,
 };
 
+use glowberry_bake::zip::Archive;
 use glowberry_data::packs::{element_kinds, is_vanilla_resource, tag_kinds};
 use tracing::{info, warn};
 
@@ -13,7 +14,6 @@ use super::{
     Found, file_type,
     meta::Compatibility,
     policy::{self, Verdict},
-    zip::Archive,
 };
 
 /// Directory names vanilla read before 1.21 and no longer does. A pack that
@@ -192,7 +192,7 @@ fn files(pack: &Found) -> io::Result<BTreeSet<String>> {
             .map(|overlay| format!("{overlay}/")),
     );
     if pack.zip {
-        let archive = Archive::open(&pack.path)?;
+        let archive = Archive::open(fs::File::open(&pack.path)?)?;
         let roots: Vec<_> = roots.map(|root| format!("{root}data/")).collect();
         for name in archive.names() {
             if let Some(path) = roots

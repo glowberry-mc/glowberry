@@ -4,6 +4,7 @@
 # Local server runs
 /run
 /server.properties
+/eula.txt
 # The default world folder
 /world
 /site/.astro/

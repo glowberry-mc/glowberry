@@ -1,31 +1,66 @@
-//! Checks the content images at startup, baking any that are missing,
-//! damaged or out of date, so a problem stops the server before the world
-//! opens rather than mid-tick. Each image is read into memory when its
-//! content is first used.
-//!
-//! The source is the data generator's output: `GLOWBERRY_DATA_DIR`, or the
-//! checkout's `data/generated` this binary was built in. Release artefacts
-//! look for `data/generated` in the working directory. Reading the server
-//! jar itself, with the EULA check and the download, comes next.
-//! Images go in `cache/<version>` in the working directory, or under
-//! `GLOWBERRY_CACHE`.
+//! Checks the content images before the world opens. The pinned server jar
+//! is only opened when an image needs baking. Each image is read into
+//! memory when its content is first used.
 
-use std::{env, path::PathBuf};
+mod jar;
 
-use glowberry_bake::{DirSource, Source};
-use glowberry_data::VERSION_NAME;
-
-const DEFAULT_DATA_DIR: &str = match option_env!("GLOWBERRY_BUILD_DATA_DIR") {
-    Some(path) => path,
-    None => concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/generated"),
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, Write as _},
+    path::{Path, PathBuf},
 };
 
-pub fn open() -> Result<(), String> {
-    let data = env::var_os("GLOWBERRY_DATA_DIR")
-        .map_or_else(|| PathBuf::from(DEFAULT_DATA_DIR), PathBuf::from);
-    let source = DirSource::new(&data).map_err(|e| e.to_string())?;
-    // The binary's fact tables and the content must come from one version.
-    // No baker reads this file, so reading it here doesn't record it.
+use glowberry_bake::{DirSource, JarSource, Source, Spec};
+use glowberry_data::{SERVER_JAR_SHA1, VERSION_NAME};
+
+const IMAGES: &[Spec] = &[
+    glowberry_data::IMAGE,
+    glowberry_terrain::IMAGE,
+    glowberry_features::IMAGE,
+];
+
+pub(super) struct AcceptedEula(());
+
+pub fn bake(eula: AcceptedEula, mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
+    let jar = match args.next().as_deref() {
+        None => None,
+        Some(arg) if arg == "--jar" => {
+            Some(args.next().ok_or("Usage: glowberry bake [--jar <path>]")?)
+        }
+        Some(_) => return Err("Usage: glowberry bake [--jar <path>]".into()),
+    };
+    if args.next().is_some() {
+        return Err("Usage: glowberry bake [--jar <path>]".into());
+    }
+    open(eula, jar)
+}
+
+pub fn open(eula: AcceptedEula, explicit_jar: Option<OsString>) -> Result<(), String> {
+    let cache = env::var_os("GLOWBERRY_CACHE")
+        .map_or_else(|| PathBuf::from("cache"), PathBuf::from)
+        .join(VERSION_NAME);
+    let images = cache.join(glowberry_bake::build_key(IMAGES));
+    if explicit_jar.is_none()
+        && let Some(data) = env::var_os("GLOWBERRY_DATA_DIR")
+    {
+        return open_generated(&images, Path::new(&data));
+    }
+
+    let requested = explicit_jar.or_else(|| env::var_os("GLOWBERRY_SERVER_JAR"));
+    glowberry_bake::check_pinned(
+        &images,
+        IMAGES,
+        JarSource::<fs::File>::identity(SERVER_JAR_SHA1),
+        || open_jar(eula, &cache, requested.as_deref().map(Path::new)),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[cold]
+fn open_generated(images: &Path, data: &Path) -> Result<(), String> {
+    let source = DirSource::new(data).map_err(|e| e.to_string())?;
     let version = source.json("version.json").map_err(|e| e.to_string())?;
     let version = version["name"].as_str().unwrap_or("an unknown version");
     if version != VERSION_NAME {
@@ -34,18 +69,68 @@ pub fn open() -> Result<(), String> {
             data.display(),
         ));
     }
-    let cache = env::var_os("GLOWBERRY_CACHE")
-        .map_or_else(|| PathBuf::from("cache"), PathBuf::from)
-        .join(VERSION_NAME);
-    glowberry_bake::configure(Box::new(source), cache).map_err(|e| e.to_string())?;
-    // Through the crates' specs, not their code, which a flat world may
-    // never run.
-    for image in [
-        glowberry_data::IMAGE,
-        glowberry_terrain::IMAGE,
-        glowberry_features::IMAGE,
-    ] {
-        glowberry_bake::check(&image).map_err(|e| e.to_string())?;
+    glowberry_bake::check(images, IMAGES, &source).map_err(|e| e.to_string())
+}
+
+#[cold]
+fn open_jar(
+    eula: AcceptedEula,
+    cache: &Path,
+    requested: Option<&Path>,
+) -> Result<Box<dyn Source>, glowberry_bake::Error> {
+    let (file, path) = jar::get(eula, cache, requested).map_err(glowberry_bake::Error::new)?;
+    let source = jar::source(cache, file, &path)
+        .map_err(|e| glowberry_bake::Error::new(format!("reading {}: {e}", path.display())))?;
+    Ok(Box::new(source))
+}
+
+pub fn require_eula() -> Result<AcceptedEula, String> {
+    if env::var("GLOWBERRY_EULA").is_ok_and(|value| value.eq_ignore_ascii_case("true")) {
+        return Ok(AcceptedEula(()));
     }
-    Ok(())
+    read_eula()
+}
+
+#[cold]
+fn read_eula() -> Result<AcceptedEula, String> {
+    let path = Path::new("eula.txt");
+    let accepted = match fs::read(path) {
+        Ok(contents) => String::from_utf8_lossy(&contents)
+            .lines()
+            .rev()
+            .find_map(|line| {
+                let line = line.trim_start();
+                if line.starts_with(['#', '!']) {
+                    return None;
+                }
+                let (key, rest) =
+                    line.split_at(line.find(['=', ':', ' ', '\t']).unwrap_or(line.len()));
+                let rest = rest.trim_start();
+                (key == "eula").then(|| rest.strip_prefix(['=', ':']).unwrap_or(rest).trim_start())
+            })
+            .is_some_and(|value| value.eq_ignore_ascii_case("true")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let mut options = fs::OpenOptions::new();
+            match options.write(true).create_new(true).open(path) {
+                Ok(mut file) => file
+                    .write_all(
+                        b"#By changing the setting below to TRUE you are indicating your agreement to our EULA (https://aka.ms/MinecraftEULA).\neula=false\n",
+                    )
+                    .map_err(|e| format!("writing {}: {e}", path.display()))?,
+                // Another process sharing this working directory created it.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("creating {}: {e}", path.display())),
+            }
+            false
+        }
+        Err(e) => return Err(format!("reading {}: {e}", path.display())),
+    };
+    if accepted {
+        return Ok(AcceptedEula(()));
+    }
+    Err(format!(
+        "Glowberry needs Minecraft {VERSION_NAME}'s data from Mojang's server jar.\n\
+         You must agree to the Minecraft EULA first (https://aka.ms/MinecraftEULA).\n\
+         Set eula=true in eula.txt, or GLOWBERRY_EULA=true, and start again."
+    ))
 }

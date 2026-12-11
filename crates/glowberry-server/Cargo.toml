@@ -22,7 +22,6 @@ plugins = [
 
 [dependencies]
 bytes.workspace = true
-flate2.workspace = true
 getrandom = { version = "0.4", features = ["sys_rng"] }
 md-5 = "0.10"
 glowberry-anvil.workspace = true
@@ -38,13 +37,15 @@ glowberry-terrain.workspace = true
 regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
 ring = "=0.17.14"
 rustix = { version = "1", features = ["fs", "process"], optional = true }
-# ring rather than ureq's default aws-lc-rs: much smaller, and TLS is only used for session checks.
+# ring rather than ureq's default aws-lc-rs: much smaller.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
+sha1_smol = "1"
 sha2 = { version = "0.11", optional = true }
 smallvec = "1"
 target-lexicon = { version = "0.13", optional = true }
+tempfile = "3"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
@@ -54,6 +55,7 @@ uuid.workspace = true
 wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "std"], optional = true }
 
 [dev-dependencies]
+flate2.workspace = true
 glowberry-bake = { workspace = true, features = ["dev-data"] }
 wasmtime = { version = "=51.0.1", default-features = false, features = ["cranelift"] }
 wat = "1"

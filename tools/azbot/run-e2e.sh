@@ -10,6 +10,9 @@ mode=$1
 server=$(realpath "$2")
 bot=$(realpath "$3")
 end_runner=$(dirname "$(realpath "$0")")/run-end.sh
+if [[ -z ${GLOWBERRY_DATA_DIR:-} && -z ${GLOWBERRY_SERVER_JAR:-} ]]; then
+    export GLOWBERRY_DATA_DIR="$(realpath "$(dirname "$end_runner")/../../data/generated")"
+fi
 
 level=flat
 structures=true
@@ -42,6 +45,7 @@ trap 'exit 143' TERM
 
 cd "$work"
 export GLOWBERRY_ONLINE_MODE=false GLOWBERRY_WHITELIST=false GLOWBERRY_GAMEMODE=survival GLOWBERRY_EXPERIMENTAL_END=false
+export GLOWBERRY_EULA=true
 export GLOWBERRY_VIEW_DISTANCE=6 GLOWBERRY_WORLDGEN_THREADS=2
 export RUST_LOG=info NO_COLOR=1
 address="127.0.0.1:${GLOWBERRY_TEST_PORT:-25650}"

@@ -6,12 +6,20 @@ It targets the Minecraft 26.4 client and is early: you can join with your Micros
 
 ## Running
 
-You need Rust (the toolchain is pinned in `rust-toolchain.toml`) and Java 25 for the one-off data step. On Linux the server needs glibc 2.36 or newer: it links with packed relative relocations, which keep about 1.5 MiB of pointer fixups out of every process.
+Run the `glowberry` binary from the directory where you want the server files. On Linux it needs glibc 2.36 or newer. To accept the [Minecraft EULA](https://aka.ms/MinecraftEULA), set `eula=true` in the working directory's `eula.txt` or start with `GLOWBERRY_EULA=true`.
+
+After checking the EULA, Glowberry downloads and verifies Mojang's Minecraft 26.4 server jar in `cache/26.4/server.jar` when it needs to bake content images. It checks the EULA and the images on every start. Java and the data generator are only needed when building from source.
+
+Set `GLOWBERRY_SERVER_JAR` to use a local copy of the pinned jar, or `GLOWBERRY_CACHE` to move the cache. `glowberry bake` prepares the images and exits without opening a world. It also accepts `--jar <path>`.
+
+To build from source, install Rust using the pinned toolchain and Java 25, then run:
 
 ```sh
-cargo xtask datagen                  # downloads Mojang's server jar and extracts vanilla data
-cargo run --release -p glowberry-server # listens on 0.0.0.0:25565
+cargo xtask datagen
+cargo build --release -p glowberry-server
 ```
+
+This builds `target/release/glowberry`. From a checkout, set `GLOWBERRY_DATA_DIR="$PWD/data/generated"` to bake directly from the data generator's output.
 
 On first start Glowberry writes `server.properties` in its working directory with the defaults for the settings it supports. It adds missing settings on later starts, keeps unknown entries and logs each unknown key once per start.
 
@@ -38,9 +46,8 @@ Glowberry-specific settings are environment-only.
 - `GLOWBERRY_EXPERIMENTAL_END=true` enables travel to the End for testing. It is off by default until terrain generation lands.
 - `GLOWBERRY_WORLDGEN_THREADS` sets the number of terrain workers, a quarter of the cores (one to four) by default.
 - `GLOWBERRY_TAB_STATS=true` shows tick time, chunk generation and memory under the player list.
-- `GLOWBERRY_DATA_DIR` selects the vanilla data source and defaults to the checkout's `data/generated`. `GLOWBERRY_CACHE` selects the content image cache and defaults to `cache` in the working directory.
 
-The Release build workflow uploads a Linux x86_64 archive containing `glowberry` and its sibling plugin compiler `glowberry-plugc`, plus a SHA-256 checksum. It runs manually and for `v*` tags using a fixed Rust version. To run a downloaded build, generate the matching vanilla data locally in the working directory's `data/generated` or point `GLOWBERRY_DATA_DIR` at it.
+The Release build workflow uploads a Linux x86_64 archive containing `glowberry` and its sibling plugin compiler `glowberry-plugc`, plus a SHA-256 checksum. It runs manually and for `v*` tags using a fixed Rust version.
 
 Glowberry keeps its world in vanilla's 26.4 Anvil layout. It opens worlds saved by vanilla 26.4 and vanilla opens Glowberry's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from older versions can't be opened yet: vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry doesn't do yet. It shows those chunks empty and never saves over them.
 

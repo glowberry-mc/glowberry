@@ -16,7 +16,7 @@ use md5::{Digest, Md5};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{MC_VERSION, Result, workspace_root};
+use crate::{MC_VERSION, Result, generated_data_dir, workspace_root};
 
 const GLOWBERRY_ADDRESS: &str = "127.0.0.1:25731";
 const VANILLA_ADDRESS: &str = "127.0.0.1:25732";
@@ -107,9 +107,12 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     // Content images are baked once here, so no trial counts a bake in its
     // peak RSS.
     let content = target.join("glowberry-content");
+    let data = generated_data_dir()?;
     let status = Command::new(target.join("release/glowberry"))
         .arg("bake")
         .env("GLOWBERRY_CACHE", &content)
+        .env("GLOWBERRY_DATA_DIR", &data)
+        .env("GLOWBERRY_EULA", "true")
         .status()?;
     if !status.success() {
         return Err(format!("baking content exited with {status}").into());
@@ -117,6 +120,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let bench = Benchmark {
         glowberry: target.join("release/glowberry"),
         content,
+        data,
         bot: bot_target.join("release/azbot"),
         runs,
         level,
@@ -164,6 +168,7 @@ struct Benchmark {
     glowberry: PathBuf,
     /// Where Glowberry's content images are, already baked.
     content: PathBuf,
+    data: PathBuf,
     bot: PathBuf,
     runs: usize,
     level: Level,
@@ -373,6 +378,8 @@ impl Benchmark {
                 command
                     .arg(&self.glowberry)
                     .env("GLOWBERRY_CACHE", &self.content)
+                    .env("GLOWBERRY_DATA_DIR", &self.data)
+                    .env("GLOWBERRY_EULA", "true")
                     .env("GLOWBERRY_BIND", GLOWBERRY_ADDRESS)
                     .env("GLOWBERRY_ONLINE_MODE", "false")
                     .env("GLOWBERRY_VIEW_DISTANCE", "10")

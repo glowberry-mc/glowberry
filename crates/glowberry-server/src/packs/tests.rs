@@ -1,3 +1,5 @@
+mod zip;
+
 use std::collections::BTreeMap;
 
 use glowberry_anvil::{LevelData, level::Spawn};
@@ -554,7 +556,7 @@ fn zips_overlays_and_broken_packs() {
         ]}}, "filter": {{"block": [{{"namespace": "minecraft", "path": "^recipe/.*"}}]}}"#,
         next = major + 1
     );
-    zip::tests::write_zip(
+    zip::write_zip(
         &server.0.join("world/datapacks/zipped.zip"),
         &[
             ("pack.mcmeta", &meta(&overlays)),
@@ -567,7 +569,7 @@ fn zips_overlays_and_broken_packs() {
         ],
     );
     // A zip of a folder, the commonest mistake, has no pack.mcmeta at its root.
-    zip::tests::write_zip(
+    zip::write_zip(
         &server.0.join("world/datapacks/nested.zip"),
         &[
             ("nested/pack.mcmeta", &meta("")),

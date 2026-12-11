@@ -13,12 +13,15 @@ from time import monotonic
 def measure(server, seed, workers, radius):
     with TemporaryDirectory(prefix="glowberry-worldgen-bench-", dir="/tmp") as tmp:
         env = os.environ | {
+            "GLOWBERRY_EULA": "true",
             "GLOWBERRY_LEVEL_TYPE": "normal",
             "GLOWBERRY_ONLINE_MODE": "false",
             "GLOWBERRY_SEED": str(seed),
             "GLOWBERRY_WORLD": str(Path(tmp) / "world"),
             "GLOWBERRY_WORLDGEN_THREADS": str(workers),
         }
+        if "GLOWBERRY_DATA_DIR" not in env and "GLOWBERRY_SERVER_JAR" not in env:
+            env["GLOWBERRY_DATA_DIR"] = str(Path(__file__).resolve().parents[2] / "data/generated")
         bounds = [str(-radius)] * 2 + [str(radius)] * 2
         start = monotonic()
         with open(Path(tmp) / "server.log", "w+") as log:

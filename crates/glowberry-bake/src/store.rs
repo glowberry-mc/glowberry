@@ -15,54 +15,13 @@ use std::{
 
 use bytemuck::Pod;
 use tracing::{info, warn};
-use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
+use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 
 use crate::{
     Error, Source, View, Writer,
     image::{Checked, Image, OpenError},
     source::{Recorder, replay},
 };
-
-struct Store {
-    source: Box<dyn Source>,
-    dir: PathBuf,
-}
-
-static STORE: OnceLock<Store> = OnceLock::new();
-
-/// Sets where images are read from and baked into, once, before any
-/// content crate opens its image.
-pub fn configure(source: Box<dyn Source>, dir: PathBuf) -> Result<(), Error> {
-    STORE
-        .set(Store { source, dir })
-        .map_err(|_| Error::new("content is already configured"))
-}
-
-fn store() -> Result<&'static Store, Error> {
-    if let Some(store) = STORE.get() {
-        return Ok(store);
-    }
-    #[cfg(feature = "dev-data")]
-    {
-        let store = dev_store()?;
-        Ok(STORE.get_or_init(|| store))
-    }
-    #[cfg(not(feature = "dev-data"))]
-    Err(Error::new("content was read before its images were opened"))
-}
-
-/// Tests and checkout runs: the checkout's generated data, or
-/// `GLOWBERRY_DATA_DIR`, with images under `target/glowberry-content`.
-#[cfg(feature = "dev-data")]
-fn dev_store() -> Result<Store, Error> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let data = std::env::var_os("GLOWBERRY_DATA_DIR")
-        .map_or_else(|| root.join("data/generated"), PathBuf::from);
-    Ok(Store {
-        source: Box::new(crate::DirSource::new(&data)?),
-        dir: root.join("target/glowberry-content"),
-    })
-}
 
 /// What a baker writes into an image.
 pub type Bake = fn(&dyn Source, &mut Writer) -> Result<(), Error>;
@@ -132,19 +91,75 @@ pub const fn fold(own: u64, other: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Makes sure the image for the configured source is in the cache and
-/// sound, baking it if it's missing, damaged or was baked from files that
-/// have since changed, and keeps the checked file open. The server does this
-/// for every image at startup, so a problem stops it before the world
-/// opens. The image is read into memory only when its content is first
-/// used, so a flat world never holds the worldgen images at all.
-pub fn check(spec: &Spec) -> Result<(), Error> {
+/// Checks every image for a mutable source. Replays the recorded reads so
+/// a changed file in a developer's data directory triggers a rebake.
+pub fn check(dir: &Path, specs: &[Spec], source: &dyn Source) -> Result<(), Error> {
+    check_all(dir, specs, source.id(), Some(source), || Ok(None))
+}
+
+/// Checks the images for a source identified by immutable inputs. Opens
+/// the source only if an image needs baking, then drops it before play.
+pub fn check_pinned(
+    dir: &Path,
+    specs: &[Spec],
+    id: [u8; 20],
+    open: impl FnOnce() -> Result<Box<dyn Source>, Error>,
+) -> Result<(), Error> {
+    check_all(dir, specs, id, None, || open().map(Some))
+}
+
+fn check_all(
+    dir: &Path,
+    specs: &[Spec],
+    id: [u8; 20],
+    live: Option<&dyn Source>,
+    open: impl FnOnce() -> Result<Option<Box<dyn Source>>, Error>,
+) -> Result<(), Error> {
     let mut images = images();
-    if !images.iter().any(|(name, _)| *name == spec.name) {
-        let file = open_or_bake(spec)?;
-        images.push((spec.name, Opened::Checked(file)));
+    let mut checked = Vec::with_capacity(specs.len());
+    let mut open = Some(open);
+    let mut pinned = None;
+    for spec in specs {
+        if images
+            .iter()
+            .chain(&checked)
+            .any(|(name, _)| *name == spec.name)
+        {
+            return Err(Error::new(format!("{} content is already open", spec.name)));
+        }
+        let key = key(spec.name, id, spec.fingerprint);
+        let path = dir.join(file_name(spec.name, &key));
+        let file = match open_cached(&path, &key, live)? {
+            Some(file) => file,
+            None => {
+                if live.is_none()
+                    && let Some(open) = open.take()
+                {
+                    pinned = open()?;
+                }
+                let source = live.or(pinned.as_deref()).expect("a source to bake from");
+                if source.id() != id {
+                    return Err(Error::new(
+                        "the content source did not match its expected identity",
+                    ));
+                }
+                bake_file(spec, &path, key, source, live)?
+            }
+        };
+        checked.push((spec.name, Opened::Checked { file, key }));
     }
+    images.extend(checked);
     Ok(())
+}
+
+/// One image directory per set of bakers, independent of the source. A
+/// source still has its own image key inside the directory.
+pub fn build_key(specs: &[Spec]) -> String {
+    let mut hash = Xxh3::new();
+    for spec in specs {
+        hash.update(&key(spec.name, [0; 20], spec.fingerprint));
+    }
+    format!("{:032x}", hash.digest128())
 }
 
 /// The image, read and kept for the life of the process.
@@ -153,18 +168,17 @@ fn load(spec: &Spec) -> Result<&'static Image, Error> {
     let index = match images.iter().position(|(name, _)| *name == spec.name) {
         Some(index) => index,
         None => {
-            images.push((spec.name, Opened::Checked(open_or_bake(spec)?)));
+            images.push((spec.name, dev_image(spec)?));
             images.len() - 1
         }
     };
-    let file = match &images[index].1 {
+    let (file, key) = match &images[index].1 {
         Opened::Kept(image) => return Ok(image),
-        Opened::Checked(file) => file,
+        Opened::Checked { file, key } => (file, key),
     };
     // The file checked at startup, read again: its inputs were checked
     // then, and the checksum still has to hold for this copy.
-    let key = key(spec.name, store()?.source.id(), spec.fingerprint);
-    let image = Checked::read(file, &key)
+    let image = Checked::read(file, key)
         .map_err(|e| {
             Error::new(format!(
                 "the {} content image changed after startup ({})",
@@ -188,58 +202,87 @@ fn images() -> MutexGuard<'static, Vec<(&'static str, Opened)>> {
 enum Opened {
     /// Checked, with the file kept open so the image read later is the one
     /// that was checked, whatever is renamed over its path meanwhile.
-    Checked(fs::File),
+    Checked {
+        file: fs::File,
+        key: [u8; 16],
+    },
     Kept(&'static Image),
 }
 
-fn open_or_bake(
-    &Spec {
-        name,
-        fingerprint,
-        bake,
-    }: &Spec,
-) -> Result<fs::File, Error> {
-    let store = store()?;
-    let source = &*store.source;
-    let key = key(name, source.id(), fingerprint);
-    let path = store.dir.join(file_name(name, &key));
-    let problem = match fs::File::open(&path) {
-        Ok(file) => match verify(file, &key, source) {
-            Ok(file) => return Ok(file),
-            Err(problem) => problem,
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Unusable::Open(OpenError::Missing),
+#[cfg(feature = "dev-data")]
+fn dev_image(spec: &Spec) -> Result<Opened, Error> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let data = std::env::var_os("GLOWBERRY_DATA_DIR")
+        .map_or_else(|| root.join("data/generated"), PathBuf::from);
+    let source = crate::DirSource::new(&data)?;
+    let key = key(spec.name, source.id(), spec.fingerprint);
+    let path = root
+        .join("target/glowberry-content")
+        .join(file_name(spec.name, &key));
+    let file = match open_cached(&path, &key, Some(&source))? {
+        Some(file) => file,
+        None => bake_file(spec, &path, key, &source, Some(&source))?,
+    };
+    Ok(Opened::Checked { file, key })
+}
+
+#[cfg(not(feature = "dev-data"))]
+fn dev_image(_: &Spec) -> Result<Opened, Error> {
+    Err(Error::new("content was read before its images were opened"))
+}
+
+fn open_cached(
+    path: &Path,
+    key: &[u8; 16],
+    live: Option<&dyn Source>,
+) -> Result<Option<fs::File>, Error> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(Error::new(format!("opening {}: {e}", path.display()))),
     };
-    match problem {
-        Unusable::Open(OpenError::Io(e)) => {
+    match verify(file, key, live) {
+        Ok(file) => return Ok(Some(file)),
+        Err(Unusable::Open(OpenError::Io(e))) => {
             return Err(Error::new(format!("reading {}: {e}", path.display())));
         }
-        Unusable::Open(OpenError::Damaged(reason)) => warn!(
-            "The {name} content image {} is unusable ({reason}). Baking it again.",
+        Err(Unusable::Open(OpenError::Damaged(reason))) => warn!(
+            "The content image {} is unusable ({reason}). Baking it again.",
             path.display()
         ),
-        Unusable::Stale => info!(
-            "{} has changed since the {name} content image was baked. Baking it again.",
-            source.describe()
+        Err(Unusable::Stale) => info!(
+            "{} has changed since {} was baked. Baking it again.",
+            live.expect("a mutable source").describe(),
+            path.display()
         ),
-        Unusable::Open(OpenError::Missing) => {}
     }
-    // Checked through the file this process wrote, not the path: another
-    // server with another tree at the same path shares the key and may
-    // publish over it at any moment, and its image says nothing about ours.
-    let file = bake_into(store, name, key, &path, bake)?;
-    verify(file, &key, source).map_err(|problem| {
+    Ok(None)
+}
+
+#[cold]
+fn bake_file(
+    spec: &Spec,
+    path: &Path,
+    key: [u8; 16],
+    source: &dyn Source,
+    live: Option<&dyn Source>,
+) -> Result<fs::File, Error> {
+    // Check the file this process wrote. Another server may publish over
+    // its path using a different copy of the source.
+    let file = bake_into(source, spec.name, key, path, spec.bake)?;
+    verify(file, &key, live).map_err(|problem| {
         Error::new(match problem {
             Unusable::Stale => format!(
-                "{} changed while the {name} content image was baked from it",
-                source.describe()
+                "{} changed while the {} content image was baked from it",
+                source.describe(),
+                spec.name,
             ),
             Unusable::Open(e) => format!(
-                "the {name} content image {} was unusable straight after baking ({}). \
+                "the {} content image {} was unusable straight after baking ({}). \
                  Check the disk.",
+                spec.name,
                 path.display(),
-                reason(e)
+                reason(e),
             ),
         })
     })
@@ -253,7 +296,6 @@ enum Unusable {
 
 fn reason(e: OpenError) -> String {
     match e {
-        OpenError::Missing => "it vanished".into(),
         OpenError::Damaged(reason) => reason,
         OpenError::Io(e) => e.to_string(),
     }
@@ -261,7 +303,11 @@ fn reason(e: OpenError) -> String {
 
 /// Checks the image in `file` and that its source still holds what it was
 /// baked from, and returns the file still open.
-fn verify(file: fs::File, key: &[u8; 16], source: &dyn Source) -> Result<fs::File, Unusable> {
+fn verify(file: fs::File, key: &[u8; 16], live: Option<&dyn Source>) -> Result<fs::File, Unusable> {
+    let Some(source) = live else {
+        Checked::verify(&file, key).map_err(Unusable::Open)?;
+        return Ok(file);
+    };
     let image = Checked::read(&file, key).map_err(Unusable::Open)?;
     let inputs = image
         .inputs()
@@ -310,7 +356,7 @@ fn file_name(name: &str, key: &[u8; 16]) -> String {
 /// Bakes the image, publishes it at `path` and returns the file written,
 /// open for reading whatever is renamed over `path` since.
 fn bake_into(
-    store: &Store,
+    source: &dyn Source,
     name: &str,
     key: [u8; 16],
     path: &Path,
@@ -318,7 +364,7 @@ fn bake_into(
 ) -> Result<fs::File, Error> {
     let started = Instant::now();
     let mut writer = Writer::new();
-    let recorder = Recorder::new(&*store.source);
+    let recorder = Recorder::new(source);
     // A baker meeting data it doesn't expect panics, as the build scripts
     // did. Turn that into an error the server can report.
     catch_unwind(AssertUnwindSafe(|| bake(&recorder, &mut writer)))
@@ -326,11 +372,11 @@ fn bake_into(
     let (inputs, inputs_hash) = recorder.finish().map_err(|call| {
         Error::new(format!(
             "{} changed while the {name} content image was baked from it ({call} answered differently)",
-            store.source.describe()
+            source.describe()
         ))
     })?;
-    let bytes = writer.finish(key, store.source.id(), &inputs, inputs_hash)?;
-    let file = publish(&store.dir, path, &bytes)
+    let bytes = writer.finish(key, source.id(), &inputs, inputs_hash)?;
+    let file = publish(path.parent().expect("a cache directory"), path, &bytes)
         .map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
     info!(
         "Baked {name} content ({} KiB) in {:.2} s",

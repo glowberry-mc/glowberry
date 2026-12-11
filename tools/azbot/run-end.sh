@@ -9,6 +9,10 @@ mode="$1"
 server="$(realpath "$2")"
 bot="$(realpath "$3")"
 address="127.0.0.1:${GLOWBERRY_TEST_PORT:-25650}"
+if [[ -z ${GLOWBERRY_DATA_DIR:-} && -z ${GLOWBERRY_SERVER_JAR:-} ]]; then
+    export GLOWBERRY_DATA_DIR="$(realpath "$(dirname "$0")/../../data/generated")"
+fi
+export GLOWBERRY_EULA=true
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/glowberry-end-probe.XXXXXX")"
 cd "$work"

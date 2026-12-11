@@ -1,8 +1,9 @@
 //! Where bakers read Minecraft's files from.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs, io,
+    io::{Read, Seek},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -10,14 +11,14 @@ use std::{
 use serde_json::Value;
 use xxhash_rust::xxh3::{Xxh3, xxh3_128};
 
-use crate::Error;
+use crate::{Error, zip::Archive};
 
 /// A tree of files laid out as in the server jar, so paths start with
 /// `data/<namespace>/`.
 pub trait Source: Send + Sync {
-    /// Which source this is, for image keys and messages. It names the
-    /// place, not the contents: what a baker read is recorded in its image
-    /// and checked against the source each time the image is opened.
+    /// Identity for image keys. It can name an immutable source by its
+    /// contents, or a mutable source by its location. Mutable sources are
+    /// checked against the recorded inputs when an image opens.
     fn id(&self) -> [u8; 20];
 
     /// For messages.
@@ -71,13 +72,82 @@ pub trait Source: Send + Sync {
         }
         if !vanilla {
             return Err(Error::new(format!(
-                "{} has no data/minecraft/{kind}, which vanilla always has. \
-                 Run `cargo xtask datagen` again.",
+                "{} is missing the required folder data/minecraft/{kind}",
                 self.describe()
             )));
         }
         out.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         Ok(out)
+    }
+}
+
+/// The inner server jar. The caller supplies the verified outer jar's
+/// digest, which covers every file the baker can read here.
+pub struct JarSource<R> {
+    archive: Mutex<Archive<R>>,
+    description: String,
+    id: [u8; 20],
+}
+
+impl<R: Read + Seek> JarSource<R> {
+    /// The jar digest identifies the input bytes. Tag their identity as a
+    /// jar source so other source kinds can use the same key space.
+    pub fn identity(digest: [u8; 20]) -> [u8; 20] {
+        let mut id = [0; 20];
+        id[..16].copy_from_slice(&xxh3_128(&digest).to_le_bytes());
+        id[16..].copy_from_slice(b"jar\0");
+        id
+    }
+
+    pub fn new(reader: R, description: String, digest: [u8; 20]) -> io::Result<Self> {
+        Ok(Self {
+            archive: Mutex::new(Archive::open(reader)?),
+            description,
+            id: Self::identity(digest),
+        })
+    }
+}
+
+impl<R: Read + Seek + Send> Source for JarSource<R> {
+    fn id(&self) -> [u8; 20] {
+        self.id
+    }
+
+    fn describe(&self) -> String {
+        self.description.clone()
+    }
+
+    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.archive
+            .lock()
+            .unwrap()
+            .read(path, 32 << 20)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such entry in the jar"))
+    }
+
+    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+        let prefix = format!("{dir}/");
+        let archive = self.archive.lock().unwrap();
+        let mut paths = archive.under(&prefix).peekable();
+        if paths.peek().is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no such directory in the jar",
+            ));
+        }
+        Ok(paths
+            .filter(|path| !path.is_empty() && !path.ends_with('/'))
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn namespaces(&self) -> io::Result<Vec<String>> {
+        let archive = self.archive.lock().unwrap();
+        let names: BTreeSet<_> = archive
+            .under("data/")
+            .filter_map(|path| path.split_once('/').map(|(namespace, _)| namespace))
+            .collect();
+        Ok(names.into_iter().map(str::to_owned).collect())
     }
 }
 

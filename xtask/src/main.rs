@@ -63,13 +63,24 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+fn generated_data_dir() -> Result<PathBuf> {
+    let path = std::env::var_os("GLOWBERRY_DATA_DIR")
+        .map_or_else(|| workspace_root().join("data/generated"), PathBuf::from);
+    Ok(path.canonicalize().map_err(|e| {
+        format!(
+            "{}: {e}. Run cargo xtask datagen or set GLOWBERRY_DATA_DIR.",
+            path.display()
+        )
+    })?)
+}
+
 fn datagen() -> Result<()> {
     let data_dir = workspace_root().join("data");
     fs::create_dir_all(&data_dir)?;
 
     let jar = data_dir.join(format!("server-{MC_VERSION}.jar"));
-    let (url, sha1) = server_jar_download()?;
-    if !jar.exists() || file_sha1(&jar)? != sha1 {
+    let (url, sha1, size) = server_jar_download()?;
+    if !jar.exists() || fs::metadata(&jar)?.len() != size || file_sha1(&jar)? != sha1 {
         println!("downloading {MC_VERSION} server jar");
         let bytes = ureq::get(&url)
             .call()?
@@ -77,8 +88,9 @@ fn datagen() -> Result<()> {
             .with_config()
             .limit(256 * 1024 * 1024)
             .read_to_vec()?;
-        if sha1_smol::Sha1::from(&bytes).digest().to_string() != sha1 {
-            return Err("server jar checksum mismatch".into());
+        if bytes.len() as u64 != size || sha1_smol::Sha1::from(&bytes).digest().to_string() != sha1
+        {
+            return Err("server jar size or checksum mismatch".into());
         }
         fs::write(&jar, bytes)?;
     }
@@ -113,6 +125,10 @@ fn datagen() -> Result<()> {
     extract_block_data(&jars, &work_dir, &generated)?;
     extract_templates(&jars[0], &generated)?;
     fs::write(generated.join("version.json"), version)?;
+    fs::write(
+        generated.join("glowberry/server_jar.json"),
+        serde_json::to_vec(&serde_json::json!({ "url": url, "sha1": sha1, "size": size }))?,
+    )?;
 
     println!("done: {}", generated.display());
     Ok(())
@@ -245,12 +261,16 @@ fn version_metadata() -> Result<Value> {
     Ok(ureq::get(version_url).call()?.body_mut().read_json()?)
 }
 
-/// Looks up the server jar's URL and SHA-1 in Mojang's version manifest.
-fn server_jar_download() -> Result<(String, String)> {
+/// Looks up the server jar's URL, SHA-1 and size in Mojang's version manifest.
+fn server_jar_download() -> Result<(String, String, u64)> {
     let version = version_metadata()?;
     let server = &version["downloads"]["server"];
-    match (server["url"].as_str(), server["sha1"].as_str()) {
-        (Some(url), Some(sha1)) => Ok((url.to_owned(), sha1.to_owned())),
+    match (
+        server["url"].as_str(),
+        server["sha1"].as_str(),
+        server["size"].as_u64(),
+    ) {
+        (Some(url), Some(sha1), Some(size)) => Ok((url.to_owned(), sha1.to_owned(), size)),
         _ => Err("version metadata has no server download".into()),
     }
 }

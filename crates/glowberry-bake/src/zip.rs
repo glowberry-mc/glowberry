@@ -1,10 +1,6 @@
-//! The ZIP central directory and the stored or deflated metadata entry.
+//! The ZIP central directory and its stored or deflated entries.
 
-use std::{
-    fs::File,
-    io::{self, Read, Seek, SeekFrom},
-    path::Path,
-};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 
@@ -15,8 +11,8 @@ const ZIP64_U32: u64 = u32::MAX as u64;
 const ZIP64_U16: u64 = u16::MAX as u64;
 const DATA_DESCRIPTOR: u16 = 1 << 3;
 
-pub struct Archive {
-    file: File,
+pub struct Archive<R> {
+    reader: R,
     directory_start: u64,
     entries: Vec<Entry>,
 }
@@ -47,7 +43,7 @@ fn u64_at(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
-fn read_at(file: &mut File, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
+fn read_at(file: &mut (impl Read + Seek), offset: u64, bytes: &mut [u8]) -> io::Result<()> {
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(bytes)
 }
@@ -59,7 +55,7 @@ struct Directory {
 }
 
 impl Directory {
-    fn locate(file: &mut File, end: &[u8], offset: u64) -> io::Result<Self> {
+    fn locate(file: &mut (impl Read + Seek), end: &[u8], offset: u64) -> io::Result<Self> {
         let disk = u16_at(end, 4);
         let start_disk = u16_at(end, 6);
         let disk_count = u64::from(u16_at(end, 8));
@@ -120,7 +116,7 @@ impl Directory {
         Ok(directory)
     }
 
-    fn read(&self, file: &mut File) -> io::Result<Vec<Entry>> {
+    fn read(&self, file: &mut (impl Read + Seek)) -> io::Result<Vec<Entry>> {
         if self.size > MAX_DIRECTORY || self.count > self.size / 46 {
             return Err(invalid("the ZIP directory is too large or cut short"));
         }
@@ -214,14 +210,13 @@ fn extended_fields<const N: usize>(
     Err(invalid("missing ZIP64 extra field"))
 }
 
-impl Archive {
-    pub fn open(path: &Path) -> io::Result<Self> {
-        let mut file = File::open(path)?;
-        let len = file.metadata()?.len();
+impl<R: Read + Seek> Archive<R> {
+    pub fn open(mut reader: R) -> io::Result<Self> {
+        let len = reader.seek(SeekFrom::End(0))?;
         let tail_len = len.min((END_RECORD + MAX_COMMENT) as u64);
         let tail_start = len - tail_len;
         let mut tail = vec![0; tail_len as usize];
-        read_at(&mut file, tail_start, &mut tail)?;
+        read_at(&mut reader, tail_start, &mut tail)?;
         let mut error = invalid("not a ZIP archive");
         for (at, end) in tail.windows(END_RECORD).enumerate().rev() {
             if !end.starts_with(b"PK\x05\x06")
@@ -229,14 +224,17 @@ impl Archive {
             {
                 continue;
             }
-            match Directory::locate(&mut file, end, tail_start + at as u64).and_then(|directory| {
-                directory
-                    .read(&mut file)
-                    .map(|entries| (directory.start, entries))
-            }) {
-                Ok((directory_start, entries)) => {
+            match Directory::locate(&mut reader, end, tail_start + at as u64).and_then(
+                |directory| {
+                    directory
+                        .read(&mut reader)
+                        .map(|entries| (directory.start, entries))
+                },
+            ) {
+                Ok((directory_start, mut entries)) => {
+                    entries.sort_unstable_by(|a, b| a.name.cmp(&b.name));
                     return Ok(Self {
-                        file,
+                        reader,
                         directory_start,
                         entries,
                     });
@@ -247,26 +245,44 @@ impl Archive {
         Err(error)
     }
 
-    /// Every file's path, as the archive spells it. Directories end in `/`.
+    /// Every path in sorted order. Directories end in `/`.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|entry| &*entry.name)
     }
 
-    /// Reads one metadata entry and checks its local header and contents.
+    pub(crate) fn under<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> {
+        let start = self.entries.partition_point(|entry| &*entry.name < prefix);
+        self.entries[start..]
+            .iter()
+            .map_while(move |entry| entry.name.strip_prefix(prefix))
+    }
+
+    /// Reads one entry and checks its local header and contents.
     pub fn read(&mut self, name: &str, limit: u64) -> io::Result<Option<Vec<u8>>> {
-        let mut matching = self.entries.iter().filter(|entry| &*entry.name == name);
-        let Some(entry) = matching.next() else {
-            return Ok(None);
+        let mut data = Vec::new();
+        Ok(self.copy(name, limit, &mut data)?.then_some(data))
+    }
+
+    /// Writes one checked entry to a scratch output, returning false if it
+    /// is absent. On failure the output may hold part of the entry.
+    pub fn copy(&mut self, name: &str, limit: u64, out: &mut impl Write) -> io::Result<bool> {
+        let index = self.entries.partition_point(|entry| &*entry.name < name);
+        let Some(entry) = self.entries.get(index).filter(|entry| &*entry.name == name) else {
+            return Ok(false);
         };
-        if matching.next().is_some() {
-            return Err(invalid("duplicate root pack.mcmeta"));
+        if self
+            .entries
+            .get(index + 1)
+            .is_some_and(|entry| &*entry.name == name)
+        {
+            return Err(invalid("duplicate ZIP entry"));
         }
         // Extra room for deflate overhead, with a bound on input as well as output.
         if entry.size > limit || entry.compressed > limit.saturating_mul(2) {
-            return Err(invalid("the ZIP metadata entry is too large"));
+            return Err(invalid("the ZIP entry entry is too large"));
         }
         if entry.flags & 0x2041 != 0 {
-            return Err(invalid("the ZIP metadata entry is encrypted"));
+            return Err(invalid("the ZIP entry entry is encrypted"));
         }
         let mut local = [0; 30];
         let Some(header_end) = entry
@@ -276,7 +292,7 @@ impl Archive {
         else {
             return Err(invalid("truncated ZIP local header"));
         };
-        read_at(&mut self.file, entry.header, &mut local)?;
+        read_at(&mut self.reader, entry.header, &mut local)?;
         if !local.starts_with(b"PK\x03\x04")
             || u16_at(&local, 6) != entry.flags
             || u16_at(&local, 8) != entry.method
@@ -290,10 +306,10 @@ impl Archive {
             .checked_add(entry.compressed)
             .is_none_or(|end| end > self.directory_start)
         {
-            return Err(invalid("truncated ZIP metadata payload"));
+            return Err(invalid("truncated ZIP entry payload"));
         }
         let mut fields = vec![0; name_len + extra_len];
-        self.file.read_exact(&mut fields)?;
+        self.reader.read_exact(&mut fields)?;
         if &fields[..name_len] != name.as_bytes() {
             return Err(invalid("the ZIP local and central file names disagree"));
         }
@@ -312,217 +328,82 @@ impl Archive {
                 || u32_at(&local, 14) != entry.crc
             {
                 return Err(invalid(
-                    "the ZIP local and central metadata sizes or CRC disagree",
+                    "the ZIP local and central entry sizes or CRC disagree",
                 ));
             }
         }
-        let mut data = vec![0; entry.compressed as usize];
-        self.file.read_exact(&mut data)?;
-        let contents = match entry.method {
-            0 => data,
-            8 => {
-                let mut contents = vec![0; entry.size as usize + 1];
-                let mut decoder = Decompress::new(false);
-                let status = decoder
-                    .decompress(&data, &mut contents, FlushDecompress::Finish)
-                    .map_err(|_| invalid("damaged ZIP deflate stream"))?;
-                if status != Status::StreamEnd || decoder.total_in() != entry.compressed {
-                    return Err(invalid("unclean end of ZIP deflate stream"));
+        let mut crc = Crc::new();
+        let mut write = |bytes: &[u8]| -> io::Result<()> {
+            crc.update(bytes);
+            out.write_all(bytes)
+        };
+        let mut input = [0; 32 * 1024];
+        match entry.method {
+            0 if entry.compressed == entry.size => {
+                let mut remaining = entry.size;
+                while remaining > 0 {
+                    let len = remaining.min(input.len() as u64) as usize;
+                    self.reader.read_exact(&mut input[..len])?;
+                    write(&input[..len])?;
+                    remaining -= len as u64;
                 }
-                contents.truncate(decoder.total_out() as usize);
-                contents
+            }
+            0 => {
+                return Err(invalid(
+                    "the ZIP entry size or CRC does not match its contents",
+                ));
+            }
+            8 => {
+                let mut decoder = Decompress::new(false);
+                let mut output = [0; 32 * 1024];
+                let mut remaining = entry.compressed;
+                'inflate: loop {
+                    let len = remaining.min(input.len() as u64) as usize;
+                    self.reader.read_exact(&mut input[..len])?;
+                    remaining -= len as u64;
+                    let mut pending = &input[..len];
+                    loop {
+                        let before_in = decoder.total_in();
+                        let before_out = decoder.total_out();
+                        let status = decoder
+                            .decompress(pending, &mut output, FlushDecompress::None)
+                            .map_err(|_| invalid("damaged ZIP deflate stream"))?;
+                        let consumed = (decoder.total_in() - before_in) as usize;
+                        let produced = (decoder.total_out() - before_out) as usize;
+                        if decoder.total_out() > entry.size {
+                            return Err(invalid(
+                                "the ZIP entry size or CRC does not match its contents",
+                            ));
+                        }
+                        write(&output[..produced])?;
+                        pending = &pending[consumed..];
+                        if status == Status::StreamEnd {
+                            if decoder.total_in() != entry.compressed {
+                                return Err(invalid("unclean end of ZIP deflate stream"));
+                            }
+                            break 'inflate;
+                        }
+                        if pending.is_empty() && remaining > 0 {
+                            break;
+                        }
+                        if consumed == 0 && produced == 0 {
+                            return Err(invalid("unclean end of ZIP deflate stream"));
+                        }
+                    }
+                }
+                if decoder.total_out() != entry.size {
+                    return Err(invalid(
+                        "the ZIP entry size or CRC does not match its contents",
+                    ));
+                }
             }
             _ => return Err(invalid("the ZIP uses an unsupported compression method")),
-        };
-        let mut crc = Crc::new();
-        crc.update(&contents);
-        if contents.len() as u64 != entry.size || crc.sum() != entry.crc {
+        }
+        if crc.sum() != entry.crc {
             return Err(invalid(
-                "the ZIP metadata size or CRC does not match its contents",
+                "the ZIP entry size or CRC does not match its contents",
             ));
         }
-        Ok(Some(contents))
-    }
-}
-
-#[cfg(test)]
-pub(super) mod tests {
-    use std::io::Write;
-
-    use flate2::{Compression, write::DeflateEncoder};
-
-    use super::*;
-
-    /// Writes a zip of `files`, deflating every second one, the way any zip
-    /// tool lays one out: local headers and data, then the directory.
-    pub fn write_zip(path: &Path, files: &[(&str, &str)]) {
-        let mut out = Vec::new();
-        let mut directory = Vec::new();
-        for (index, (name, contents)) in files.iter().enumerate() {
-            let (method, data) = if index % 2 == 0 {
-                (0u16, contents.as_bytes().to_vec())
-            } else {
-                let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
-                encoder.write_all(contents.as_bytes()).unwrap();
-                (8u16, encoder.finish().unwrap())
-            };
-            let offset = out.len() as u32;
-            let mut crc = Crc::new();
-            crc.update(contents.as_bytes());
-            let mut header = Vec::new();
-            header.extend(
-                [20u16, 0, method, 0, 0]
-                    .into_iter()
-                    .flat_map(u16::to_le_bytes),
-            );
-            header.extend(
-                [crc.sum(), data.len() as u32, contents.len() as u32]
-                    .into_iter()
-                    .flat_map(u32::to_le_bytes),
-            );
-            header.extend((name.len() as u16).to_le_bytes());
-            header.extend(0u16.to_le_bytes());
-            out.extend(b"PK\x03\x04");
-            out.extend(&header);
-            out.extend(name.as_bytes());
-            out.extend(&data);
-            directory.extend(b"PK\x01\x02");
-            directory.extend(20u16.to_le_bytes());
-            directory.extend(&header);
-            directory.extend([0u8; 10]);
-            directory.extend(offset.to_le_bytes());
-            directory.extend(name.as_bytes());
-        }
-        let start = out.len() as u32;
-        out.extend(&directory);
-        out.extend(b"PK\x05\x06");
-        out.extend([0u8; 4]);
-        out.extend((files.len() as u16).to_le_bytes());
-        out.extend((files.len() as u16).to_le_bytes());
-        out.extend((directory.len() as u32).to_le_bytes());
-        out.extend(start.to_le_bytes());
-        out.extend(0u16.to_le_bytes());
-        std::fs::write(path, out).unwrap();
-    }
-
-    /// Python's `zipfile` wrote this archive, so the reader is checked against
-    /// a zip it didn't lay out itself: `a.txt` stored and `b/c.txt` deflated.
-    const FOREIGN: &[u8] = include_bytes!("fixture.zip");
-
-    #[test]
-    fn reads_stored_and_deflated_files() {
-        let dir = std::env::temp_dir().join(format!("glowberry-zip-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let ours = dir.join("ours.zip");
-        write_zip(
-            &ours,
-            &[("a.txt", "stored"), ("b/c.txt", "deflated deflated")],
-        );
-        let foreign = dir.join("foreign.zip");
-        std::fs::write(&foreign, FOREIGN).unwrap();
-        for path in [&ours, &foreign] {
-            let mut archive = Archive::open(path).unwrap();
-            let names: Vec<_> = archive.names().filter(|n| !n.ends_with('/')).collect();
-            assert_eq!(names, ["a.txt", "b/c.txt"]);
-            assert_eq!(archive.read("a.txt", 64).unwrap().unwrap(), b"stored");
-            assert_eq!(
-                archive.read("b/c.txt", 64).unwrap().unwrap(),
-                b"deflated deflated"
-            );
-            assert!(archive.read("missing", 64).unwrap().is_none());
-            assert!(archive.read("b/c.txt", 4).is_err(), "over the size limit");
-        }
-        std::fs::write(dir.join("not.zip"), b"plain text").unwrap();
-        assert!(Archive::open(&dir.join("not.zip")).is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn rejects_duplicate_root_metadata() {
-        let server = super::super::tests::Server::new("zip-duplicate");
-        let path = server.0.join("duplicate.zip");
-        write_zip(
-            &path,
-            &[("pack.mcmeta", "first"), ("pack.mcmeta", "second")],
-        );
-        let error = Archive::open(&path)
-            .unwrap()
-            .read("pack.mcmeta", 64)
-            .unwrap_err();
-        assert!(error.to_string().contains("duplicate"));
-    }
-
-    #[test]
-    fn rejects_bad_header_payload_size_and_crc() {
-        let server = super::super::tests::Server::new("zip-integrity");
-        let path = server.0.join("integrity.zip");
-        let original = include_bytes!("fixture-descriptor.zip");
-        let central = original
-            .windows(4)
-            .position(|sig| sig == b"PK\x01\x02")
-            .unwrap();
-        for (label, offset, value, message) in [
-            (
-                "truncated local header",
-                central + 42,
-                central as u32 - 1,
-                "local header",
-            ),
-            (
-                "payload overlaps directory",
-                central + 20,
-                central as u32,
-                "payload",
-            ),
-            (
-                "truncated deflate stream",
-                central + 20,
-                u32_at(original, central + 20) - 1,
-                "deflate stream",
-            ),
-            (
-                "false output length",
-                central + 24,
-                u32_at(original, central + 24) + 1,
-                "size or CRC",
-            ),
-            (
-                "false CRC",
-                central + 16,
-                u32_at(original, central + 16) ^ 1,
-                "size or CRC",
-            ),
-        ] {
-            let mut damaged = *original;
-            damaged[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-            std::fs::write(&path, damaged).unwrap();
-            let error = Archive::open(&path)
-                .unwrap()
-                .read("pack.mcmeta", 256)
-                .unwrap_err();
-            assert!(error.to_string().contains(message), "{label}: {error}");
-        }
-    }
-
-    #[test]
-    fn rejects_disagreement_between_local_and_central_headers() {
-        let server = super::super::tests::Server::new("zip-header-mismatch");
-        let path = server.0.join("mismatch.zip");
-        write_zip(&path, &[("pack.mcmeta", "metadata")]);
-        let original = std::fs::read(&path).unwrap();
-        for (offset, message) in [
-            (8, "headers disagree"),
-            (14, "sizes or CRC disagree"),
-            (30, "file names disagree"),
-        ] {
-            let mut damaged = original.clone();
-            damaged[offset] ^= 1;
-            std::fs::write(&path, damaged).unwrap();
-            let error = Archive::open(&path)
-                .unwrap()
-                .read("pack.mcmeta", 64)
-                .unwrap_err();
-            assert!(error.to_string().contains(message), "{error}");
-        }
+        Ok(true)
     }
 }

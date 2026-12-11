@@ -53,6 +53,14 @@ fn main() {
 
     let mut out = String::new();
     gen_version(&mut out, &read_json(&version_path));
+    let server_jar = data_dir.join("glowberry/server_jar.json");
+    println!("cargo:rerun-if-changed={}", server_jar.display());
+    assert!(
+        server_jar.is_file(),
+        "no server jar pin at {}. Run `cargo xtask datagen` again.",
+        server_jar.display()
+    );
+    gen_server_jar(&mut out, &read_json(&server_jar));
     let packets_path = data_dir.join("reports/packets.json");
     let blocks_path = data_dir.join("reports/blocks.json");
     let registries_path = data_dir.join("reports/registries.json");
@@ -205,6 +213,24 @@ fn gen_version(out: &mut String, version: &Value) {
         version["world_version"],
         pack["data_major"],
         pack["data_minor"],
+    )
+    .unwrap();
+}
+
+fn gen_server_jar(out: &mut String, jar: &Value) {
+    let sha1 = jar["sha1"].as_str().unwrap();
+    assert_eq!(sha1.len(), 40, "a server jar's SHA-1 has 40 hex digits");
+    let digest: [u8; 20] = std::array::from_fn(|i| {
+        u8::from_str_radix(&sha1[i * 2..i * 2 + 2], 16).expect("a server jar's SHA-1 is hex")
+    });
+    writeln!(
+        out,
+        "/// Mojang's server jar used to generate the facts in this build.\n\
+         pub const SERVER_JAR_URL: &str = {:?};\n\
+         pub const SERVER_JAR_SHA1: [u8; 20] = {digest:?};\n\
+         pub const SERVER_JAR_SIZE: u64 = {};\n",
+        jar["url"].as_str().unwrap(),
+        jar["size"].as_u64().unwrap(),
     )
     .unwrap();
 }

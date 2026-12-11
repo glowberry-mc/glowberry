@@ -176,7 +176,6 @@ impl fmt::Debug for Image {
 
 /// Why an image on disk can't be used.
 pub(crate) enum OpenError {
-    Missing,
     /// The file is there but isn't the image it should be: damaged, cut
     /// short or for another key.
     Damaged(String),
@@ -191,20 +190,12 @@ pub(crate) struct Checked {
 }
 
 impl Checked {
-    /// Reads all of `file` and checks it is a whole image for `key`.
-    pub fn read(mut file: &File, key: &[u8; 16]) -> Result<Self, OpenError> {
+    fn read_header(mut file: &File, key: &[u8; 16]) -> Result<(Header, usize), OpenError> {
         let len = file.metadata().map_err(OpenError::Io)?.len();
         let len = usize::try_from(len)
             .ok()
             .filter(|&len| len <= u32::MAX as usize)
             .ok_or_else(|| OpenError::Damaged("larger than an image can be".into()))?;
-        let read = |mut file: &File, bytes: &mut [u8]| match file.read_exact(bytes) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                Err(OpenError::Damaged("changed while it was read".into()))
-            }
-            Err(e) => Err(OpenError::Io(e)),
-        };
         // The header first, so a file grown past the image it holds is
         // refused before a buffer its size is allocated.
         if len < HEADER_LEN {
@@ -212,18 +203,59 @@ impl Checked {
         }
         let mut header = Header::zeroed();
         file.seek(SeekFrom::Start(0)).map_err(OpenError::Io)?;
-        read(file, bytemuck::bytes_of_mut(&mut header))?;
+        Self::read_exact(file, bytemuck::bytes_of_mut(&mut header))?;
         Self::check_header(&header, key, len).map_err(OpenError::Damaged)?;
-        // Words, so records are aligned however the allocator places them.
-        let mut words = vec![0u64; len.div_ceil(8)];
-        let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
-        file.seek(SeekFrom::Start(0)).map_err(OpenError::Io)?;
-        read(file, bytes)?;
-        let header = Self::check(bytes, key).map_err(OpenError::Damaged)?;
+        Ok((header, len))
+    }
+
+    fn read_exact(mut file: &File, bytes: &mut [u8]) -> Result<(), OpenError> {
+        match file.read_exact(bytes) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                Err(OpenError::Damaged("changed while it was read".into()))
+            }
+            Err(e) => Err(OpenError::Io(e)),
+        }
+    }
+
+    fn check_end(mut file: &File) -> Result<(), OpenError> {
         // A file that grew while it was read isn't what was checked.
         if file.read(&mut [0]).map_err(OpenError::Io)? != 0 {
             return Err(OpenError::Damaged("changed while it was read".into()));
         }
+        Ok(())
+    }
+
+    /// Checks an image whose source is immutable. Only load its records
+    /// when a reader needs them.
+    pub fn verify(file: &File, key: &[u8; 16]) -> Result<(), OpenError> {
+        let (header, len) = Self::read_header(file, key)?;
+        let mut hash = Xxh3::new();
+        hash.update(&bytemuck::bytes_of(&header)[..offset_of!(Header, checksum)]);
+        let mut buffer = [0; 64 * 1024];
+        let mut remaining = len - HEADER_LEN;
+        while remaining != 0 {
+            let size = remaining.min(buffer.len());
+            Self::read_exact(file, &mut buffer[..size])?;
+            hash.update(&buffer[..size]);
+            remaining -= size;
+        }
+        if hash.digest() != header.checksum {
+            return Err(OpenError::Damaged("it fails its checksum".into()));
+        }
+        Self::check_end(file)
+    }
+
+    /// Reads all of `file` and checks it is a whole image for `key`.
+    pub fn read(mut file: &File, key: &[u8; 16]) -> Result<Self, OpenError> {
+        let (_, len) = Self::read_header(file, key)?;
+        // Words, so records are aligned however the allocator places them.
+        let mut words = vec![0u64; len.div_ceil(8)];
+        let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
+        file.seek(SeekFrom::Start(0)).map_err(OpenError::Io)?;
+        Self::read_exact(file, bytes)?;
+        let header = Self::check(bytes, key).map_err(OpenError::Damaged)?;
+        Self::check_end(file)?;
         Ok(Self { words, len, header })
     }
 
@@ -235,17 +267,6 @@ impl Checked {
         Self::check_header(&header, key, bytes.len())?;
         if checksum(bytes) != header.checksum {
             return Err("it fails its checksum".into());
-        }
-        // The checksum only says the header is as written. Check the root
-        // lies in the payload, so a view can't be built anywhere else.
-        let RawSpan { offset, len } = header.root;
-        let (start, size) = (offset as usize, len as usize);
-        if start < HEADER_LEN
-            || start % RECORD_ALIGN != 0
-            || size == 0
-            || start.checked_add(size).is_none_or(|end| end > bytes.len())
-        {
-            return Err("its root record is out of bounds".into());
         }
         Ok(header)
     }
@@ -270,6 +291,17 @@ impl Checked {
                 "{payload} bytes of payload where its header says {}",
                 header.payload_len
             ));
+        }
+        // The checksum only says the header is as written. Check the root
+        // lies in the payload, so a view can't be built anywhere else.
+        let RawSpan { offset, len: size } = header.root;
+        let (start, size) = (offset as usize, size as usize);
+        if start < HEADER_LEN
+            || start % RECORD_ALIGN != 0
+            || size == 0
+            || start.checked_add(size).is_none_or(|end| end > len)
+        {
+            return Err("its root record is out of bounds".into());
         }
         Ok(())
     }
