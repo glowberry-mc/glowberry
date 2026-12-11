@@ -168,7 +168,7 @@ jobs:
     name: Drop test binaries
     needs: e2e
     if: ${{ success() }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     permissions:
       actions: write
     steps:
@@ -201,7 +201,7 @@ jobs:
   docs:
     name: Build documentation
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     defaults:
       run:
         working-directory: site
