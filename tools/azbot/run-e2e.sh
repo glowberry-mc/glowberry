@@ -10,7 +10,8 @@ mode=$1
 server=$(realpath "$2")
 bot=$(realpath "$3")
 end_runner=$(dirname "$(realpath "$0")")/run-end.sh
-generated=$(dirname "$end_runner")/../../data/generated
+root=$(realpath "$(dirname "$end_runner")/../..")
+generated=$root/data/generated
 if [[ -z ${GLOWBERRY_DATA_DIR:-} && -z ${GLOWBERRY_SERVER_JAR:-} && -d $generated ]]; then
     GLOWBERRY_DATA_DIR=$(realpath "$generated")
     export GLOWBERRY_DATA_DIR
@@ -24,7 +25,7 @@ case "$mode" in
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
     piglin|ghast|strider|spawning) level=normal ;;
-    survival|craft|smelt|bucket|hopper|cauldron|plants|gravity|villager|villager-breed|breed|mob|path|zombie|creeper|skeleton|spider|enderman|redstone|fortress|recipe|end|end-eye) ;;
+    survival|craft|smelt|bucket|hopper|cauldron|plants|gravity|villager|villager-breed|breed|mob|path|zombie|creeper|skeleton|spider|enderman|redstone|fortress|recipe|timber|end|end-eye) ;;
     *) echo "Unknown bot mode: $mode" >&2; exit 2 ;;
 esac
 
@@ -46,6 +47,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 cd "$work"
+if [[ $mode == timber ]]; then
+    mkdir mods
+    cp -R "$root/examples/mods/timber" mods/
+    export GLOWBERRY_AUTO_BUILD=false
+fi
 export GLOWBERRY_ONLINE_MODE=false GLOWBERRY_WHITELIST=false GLOWBERRY_GAMEMODE=survival GLOWBERRY_EXPERIMENTAL_END=false
 export GLOWBERRY_EULA=true
 export GLOWBERRY_VIEW_DISTANCE=6 GLOWBERRY_WORLDGEN_THREADS=2
@@ -113,6 +119,12 @@ case "$mode" in
             ! grep -Eq "^\[alice\] after walking: Ok\(Vec3 \{ $finish" bot.txt ||
             ! grep -Fxq '[alice] done' bot.txt; then
             echo "Bot did not complete the expected walk in $mode" >&2
+            exit 1
+        fi
+        ;;
+    timber)
+        if ! grep -Fq "Timber's furnace recipe produced leather x1" bot.txt; then
+            echo 'The Timber test did not finish' >&2
             exit 1
         fi
         ;;

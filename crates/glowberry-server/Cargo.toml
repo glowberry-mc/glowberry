@@ -15,7 +15,6 @@ default = ["plugins"]
 plugins = [
     "dep:glowberry-plugin",
     "dep:rustix",
-    "dep:sha2",
     "dep:target-lexicon",
     "dep:wasmtime",
 ]
@@ -29,6 +28,8 @@ glowberry-bake.workspace = true
 glowberry-data.workspace = true
 glowberry-features.workspace = true
 glowberry-light.workspace = true
+glowberry-mod-api.workspace = true
+flate2.workspace = true
 glowberry-nbt.workspace = true
 glowberry-plugin = { workspace = true, optional = true }
 glowberry-protocol.workspace = true
@@ -42,7 +43,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 serde.workspace = true
 serde_json.workspace = true
 sha1_smol = "1"
-sha2 = { version = "0.11", optional = true }
+sha2 = "0.11"
+semver = "1"
+tar = "0.4"
+toml = "1.1"
+zip = { version = "2", default-features = false }
 smallvec = "1"
 target-lexicon = { version = "0.13", optional = true }
 tempfile = "3"
@@ -54,8 +59,11 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 uuid.workspace = true
 wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "std"], optional = true }
 
-[dev-dependencies]
+[build-dependencies]
+zip = { version = "2", default-features = false }
 flate2.workspace = true
+
+[dev-dependencies]
 glowberry-bake = { workspace = true, features = ["dev-data"] }
 wasmtime = { version = "=51.0.1", default-features = false, features = ["cranelift"] }
 wat = "1"

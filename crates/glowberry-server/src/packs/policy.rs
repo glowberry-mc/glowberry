@@ -19,20 +19,20 @@ pub enum Verdict {
 /// `Verdict::Refuse` here turns every such pack into a startup error.
 pub const UNAPPLIED_OVERRIDE: Verdict = Verdict::Warn;
 
-/// The verdict on one file Glowberry doesn't load. `vanilla` says whether
-/// vanilla's own pack has a file of the same name.
-pub fn verdict(kind: Kind<'_>, namespace: &str, vanilla: bool) -> Verdict {
+/// The verdict on one file Glowberry doesn't load. `baked` says whether
+/// a built-in pack has a file of the same name.
+pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
     match kind {
         // Generating vanilla terrain into a world made with other terrain
         // leaves seams that never go away, so this is never just a warning.
         Kind::Element(kind) if changes_world_generation(kind, namespace) => Verdict::Refuse,
         Kind::Tags(kind)
             if changes_world_generation(kind, namespace)
-                || (vanilla && matches!(kind, "block" | "fluid")) =>
+                || (baked && matches!(kind, "block" | "fluid")) =>
         {
             Verdict::Refuse
         }
-        Kind::Element(_) | Kind::Tags(_) if vanilla => UNAPPLIED_OVERRIDE,
+        Kind::Element(_) | Kind::Tags(_) if baked => UNAPPLIED_OVERRIDE,
         // Inert without the system that reads it: a function nobody runs.
         Kind::Element(_) | Kind::Tags(_) => Verdict::Count,
         Kind::Legacy(_) | Kind::Other => Verdict::Count,

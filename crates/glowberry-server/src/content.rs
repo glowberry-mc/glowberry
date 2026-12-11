@@ -8,11 +8,11 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::{self, Write as _},
+    io::{self, Cursor, Write as _},
     path::{Path, PathBuf},
 };
 
-use glowberry_bake::{DirSource, JarSource, Source, Spec};
+use glowberry_bake::{DirSource, JarSource, LayeredSource, Source, Spec};
 use glowberry_data::{SERVER_JAR_SHA1, VERSION_NAME};
 
 const IMAGES: &[Spec] = &[
@@ -22,9 +22,14 @@ const IMAGES: &[Spec] = &[
     glowberry_structures::IMAGE,
 ];
 
+#[derive(Clone, Copy)]
 pub(super) struct AcceptedEula(());
 
-pub fn bake(eula: AcceptedEula, mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
+pub fn bake(
+    eula: AcceptedEula,
+    mut args: impl Iterator<Item = OsString>,
+    linked: Option<&crate::LinkedBuild>,
+) -> Result<(), String> {
     let jar = match args.next().as_deref() {
         None => None,
         Some(arg) if arg == "--jar" => {
@@ -35,33 +40,90 @@ pub fn bake(eula: AcceptedEula, mut args: impl Iterator<Item = OsString>) -> Res
     if args.next().is_some() {
         return Err("Usage: glowberry bake [--jar <path>]".into());
     }
-    open(eula, jar)
+    open(eula, jar, linked)
 }
 
-pub fn open(eula: AcceptedEula, explicit_jar: Option<OsString>) -> Result<(), String> {
-    let cache = env::var_os("GLOWBERRY_CACHE")
+type ModZip = JarSource<Cursor<&'static [u8]>>;
+
+fn cache_dir() -> PathBuf {
+    env::var_os("GLOWBERRY_CACHE")
         .map_or_else(|| PathBuf::from("cache"), PathBuf::from)
-        .join(VERSION_NAME);
+        .join(VERSION_NAME)
+}
+
+pub(super) fn build_source(eula: AcceptedEula) -> Result<JarSource<fs::File>, String> {
+    let cache = cache_dir();
+    let requested = env::var_os("GLOWBERRY_SERVER_JAR");
+    let (file, path) = jar::get(eula, &cache, requested.as_deref().map(Path::new))?;
+    jar::source(&cache, file, &path)
+}
+
+fn mod_zip(linked: &crate::LinkedBuild) -> io::Result<ModZip> {
+    ModZip::new(
+        Cursor::new(linked.content),
+        "compiled mod data".into(),
+        linked.content_digest,
+    )
+}
+
+pub fn open(
+    eula: AcceptedEula,
+    explicit_jar: Option<OsString>,
+    linked: Option<&crate::LinkedBuild>,
+) -> Result<(), String> {
+    let cache = cache_dir();
     jar::remove_stale_downloads(&cache);
-    let images = cache.join(glowberry_bake::build_key(IMAGES));
+    let images = match linked {
+        Some(linked) => cache.join(format!("mods-{}", linked.key)),
+        None => cache.clone(),
+    }
+    .join(glowberry_bake::build_key(IMAGES));
     if explicit_jar.is_none()
         && let Some(data) = env::var_os("GLOWBERRY_DATA_DIR")
     {
-        return open_generated(&images, Path::new(&data));
+        return open_generated(&images, Path::new(&data), linked);
     }
 
     let requested = explicit_jar.or_else(|| env::var_os("GLOWBERRY_SERVER_JAR"));
-    glowberry_bake::check_pinned(
-        &images,
-        IMAGES,
-        JarSource::<fs::File>::identity(SERVER_JAR_SHA1),
-        || open_jar(eula, &cache, requested.as_deref().map(Path::new)),
-    )
+    let base_id = JarSource::<fs::File>::identity(SERVER_JAR_SHA1);
+    let id = linked.map_or(base_id, |linked| {
+        LayeredSource::<JarSource<fs::File>, ModZip>::identity(
+            base_id,
+            ModZip::identity(linked.content_digest),
+        )
+    });
+    glowberry_bake::check_pinned(&images, IMAGES, id, || {
+        open_jar(eula, &cache, requested.as_deref().map(Path::new), linked)
+    })
     .map_err(|e| e.to_string())
 }
 
+/// Keep the jar reader's stack off the cached startup path.
 #[cold]
-fn open_generated(images: &Path, data: &Path) -> Result<(), String> {
+#[inline(never)]
+fn open_jar(
+    eula: AcceptedEula,
+    cache: &Path,
+    requested: Option<&Path>,
+    linked: Option<&crate::LinkedBuild>,
+) -> Result<Box<dyn Source>, glowberry_bake::Error> {
+    let (file, path) = jar::get(eula, cache, requested).map_err(glowberry_bake::Error::new)?;
+    let base = jar::source(cache, file, &path).map_err(glowberry_bake::Error::new)?;
+    match linked {
+        Some(linked) => {
+            let overlay = mod_zip(linked).map_err(|e| glowberry_bake::Error::new(e.to_string()))?;
+            Ok(Box::new(LayeredSource { base, overlay }))
+        }
+        None => Ok(Box::new(base)),
+    }
+}
+
+#[cold]
+fn open_generated(
+    images: &Path,
+    data: &Path,
+    linked: Option<&crate::LinkedBuild>,
+) -> Result<(), String> {
     let source = DirSource::new(data).map_err(|e| e.to_string())?;
     let version = source.json("version.json").map_err(|e| e.to_string())?;
     let version = version["name"].as_str().unwrap_or("an unknown version");
@@ -71,18 +133,21 @@ fn open_generated(images: &Path, data: &Path) -> Result<(), String> {
             data.display(),
         ));
     }
-    glowberry_bake::check(images, IMAGES, &source).map_err(|e| e.to_string())
-}
-
-#[cold]
-fn open_jar(
-    eula: AcceptedEula,
-    cache: &Path,
-    requested: Option<&Path>,
-) -> Result<Box<dyn Source>, glowberry_bake::Error> {
-    let (file, path) = jar::get(eula, cache, requested).map_err(glowberry_bake::Error::new)?;
-    let source = jar::source(cache, file, &path).map_err(glowberry_bake::Error::new)?;
-    Ok(Box::new(source))
+    match linked {
+        Some(linked) => {
+            let overlay = mod_zip(linked).map_err(|e| e.to_string())?;
+            glowberry_bake::check(
+                images,
+                IMAGES,
+                &LayeredSource {
+                    base: source,
+                    overlay,
+                },
+            )
+        }
+        None => glowberry_bake::check(images, IMAGES, &source),
+    }
+    .map_err(|e| e.to_string())
 }
 
 pub fn require_eula() -> Result<AcceptedEula, String> {

@@ -5,6 +5,7 @@ use glowberry_data::{
     BlockState, MiningModifiers, destroy_progress_with_attributes, property::Direction, tags,
 };
 use glowberry_data::{SyncedRegistry, enchantments::ValueKind};
+use glowberry_mod_api as native;
 use glowberry_protocol::{
     Text, encode,
     item::{Component, ComponentType, ItemStack},
@@ -82,6 +83,87 @@ impl Default for Digging {
             last_stage: -1,
         }
     }
+}
+
+struct ModBreak<'a> {
+    game: &'a mut Game,
+    index: usize,
+}
+
+impl native::BlockBreak for ModBreak<'_> {
+    fn sneaking(&self) -> bool {
+        self.game.players[self.index].sneaking
+    }
+
+    fn held_item_has_tag(&self, tag: native::TagKey) -> bool {
+        let item = self.game.players[self.index].inventory.main_hand().item();
+        glowberry_data::TagKey::from_indices(tag.0, tag.1, "minecraft:item")
+            .is_some_and(|tag| tag.contains(item.0))
+    }
+
+    fn block(&self, pos: native::BlockPos) -> native::BlockState {
+        native::BlockState(self.game.world.block(BlockPos::new(pos.x, pos.y, pos.z)).0)
+    }
+
+    fn block_has_tag(&self, state: native::BlockState, tag: native::TagKey) -> bool {
+        checked_state(state).is_some_and(|state| {
+            glowberry_data::TagKey::from_indices(tag.0, tag.1, "minecraft:block")
+                .is_some_and(|tag| tag.contains(state.block().0))
+        })
+    }
+
+    fn property(&self, state: native::BlockState, name: &str) -> Option<&'static str> {
+        checked_state(state)?.get_str(name)
+    }
+
+    fn break_block(&mut self, pos: native::BlockPos, expected: native::BlockState) -> bool {
+        let pos = BlockPos::new(pos.x, pos.y, pos.z);
+        let state = self.game.world.block(pos);
+        if state.0 != expected.0
+            || state.data().is_air()
+            || self.game.spawn_protects(self.index, pos)
+        {
+            return false;
+        }
+        let player = &self.game.players[self.index];
+        let tool = player.inventory.main_hand();
+        let cost = mining_wear(tool, state);
+        if player.game_mode != GameMode::Creative
+            && cost != 0
+            && tool_damage(tool)
+                .is_some_and(|(damage, max)| damage.saturating_add(i32::from(cost)) >= max)
+        {
+            return false;
+        }
+        self.game
+            .break_one(self.index, pos, false)
+            .is_some_and(|(_, removed)| removed)
+    }
+}
+
+fn checked_state(state: native::BlockState) -> Option<BlockState> {
+    BlockState::from_id(state.0)
+}
+
+fn mining_wear(tool: &ItemStack, state: BlockState) -> u16 {
+    tool.item()
+        .tool()
+        .filter(|_| state.block().data().destroy_speed != 0.0)
+        .map_or(0, |data| data.damage_per_block)
+}
+
+fn tool_damage(tool: &ItemStack) -> Option<(i32, i32)> {
+    if tool.has_unit_component("minecraft:unbreakable") {
+        return None;
+    }
+    let max = tool.integer_component(
+        "minecraft:max_damage",
+        tool.item().max_damage().map(i32::from),
+    )?;
+    let damage = tool
+        .integer_component("minecraft:damage", Some(0))
+        .unwrap_or(0);
+    Some((damage, max))
 }
 
 /// Where a direction sits in vanilla's order, which level events carry.
@@ -454,6 +536,27 @@ impl Game {
     /// wears and the loot drops if the tool was right for it. Returns false
     /// if the block stayed.
     pub(super) fn destroy_block(&mut self, index: usize, pos: BlockPos) -> bool {
+        let Some((state, removed)) = self.break_one(index, pos, true) else {
+            return false;
+        };
+        if removed && !self.after_break.is_empty() {
+            let handlers = std::mem::take(&mut self.after_break);
+            let mut action = ModBreak { game: self, index };
+            let pos = native::BlockPos::new(pos.x, pos.y, pos.z);
+            for handler in &handlers {
+                handler.after_break(&mut action, pos, native::BlockState(state.0));
+            }
+            self.after_break = handlers;
+        }
+        true
+    }
+
+    fn break_one(
+        &mut self,
+        index: usize,
+        pos: BlockPos,
+        predicted: bool,
+    ) -> Option<(BlockState, bool)> {
         let Game {
             players,
             world,
@@ -463,7 +566,7 @@ impl Game {
         } = self;
         let player = &players[index];
         if !player.game_mode.may_build() {
-            return false;
+            return None;
         }
         let tool = player.inventory.main_hand().clone();
         let luck = player.effects.luck();
@@ -472,7 +575,7 @@ impl Game {
         // drop what it holds, and put it back if the block stays.
         let block_entity = world.remove_block_entity(pos);
         let mut level = BlockWorld::new(world, rules, changes);
-        let broke = block::player_break(&mut level, &actor, pos);
+        let broke = block::player_break(&mut level, &actor, pos, predicted);
         let effects = std::mem::take(&mut level.effects);
         drop(level);
         let removed = broke.is_some_and(|(_, removed)| removed);
@@ -491,9 +594,7 @@ impl Game {
             None => {}
         }
         self.apply_effects(effects);
-        let Some((state, removed)) = broke else {
-            return false;
-        };
+        let (state, removed) = broke?;
         if removed && super::mobs::nether::piglin_guarded(state.block()) {
             self.anger_piglins_near_player(index, false);
         }
@@ -504,12 +605,13 @@ impl Game {
             {
                 self.spawn_block_drop(pos, storage.pack_shulker(ItemStack::new(item, 1, None)));
             }
-            return true;
+            return broke;
         }
         let tool_data = tool.item().tool();
         let correct = !state.data().needs_harvest_tool()
             || tool_data.is_some_and(|t| t.can_harvest(state.block()));
-        self.wear_tool(index, state);
+        let held = self.players[index].inventory.main_hand();
+        self.damage_held_item(index, false, mining_wear(held, state));
         if removed && correct {
             self.players[index].add_exhaustion(0.005);
             let world = &self.world;
@@ -553,20 +655,7 @@ impl Game {
                 self.spawn_experience(block_centre(pos), points);
             }
         }
-        true
-    }
-
-    /// Mining wears the tool in hand by its `damage_per_block`, unless the
-    /// block breaks instantly or the tool is unbreakable.
-    fn wear_tool(&mut self, index: usize, state: BlockState) {
-        let tool = self.players[index].inventory.main_hand().clone();
-        let Some(data) = tool.item().tool() else {
-            return;
-        };
-        if state.block().data().destroy_speed == 0.0 || data.damage_per_block == 0 {
-            return;
-        }
-        self.damage_held_item(index, false, data.damage_per_block);
+        broke
     }
 
     pub(super) fn damage_held_item(&mut self, index: usize, off_hand: bool, cost: u16) {
@@ -584,23 +673,14 @@ impl Game {
 
     pub(super) fn wear_equipment(&mut self, index: usize, slot: usize, cost: u16, break_event: u8) {
         let tool = self.players[index].inventory.slot(slot).clone();
-        let Some(max) = tool.integer_component(
-            "minecraft:max_damage",
-            tool.item().max_damage().map(i32::from),
-        ) else {
+        let Some((damage, max)) = tool_damage(&tool) else {
             return;
         };
-        if tool.has_unit_component("minecraft:unbreakable") {
-            return;
-        }
         let amount = enchanting::durability(&tool, cost, &mut self.rng);
         if amount == 0 {
             return;
         }
-        let damage = tool
-            .integer_component("minecraft:damage", Some(0))
-            .unwrap_or(0)
-            + amount;
+        let damage = damage.saturating_add(amount);
         let player = &mut self.players[index];
         if damage >= max {
             player.inventory.set_slot(slot, ItemStack::EMPTY);

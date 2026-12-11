@@ -2,6 +2,12 @@ use crate::{BLOCKS, BlockInfo, BlockState, StaticRegistry};
 
 include!(concat!(env!("OUT_DIR"), "/block_data.rs"));
 
+impl BlockState {
+    pub fn from_id(id: u16) -> Option<Self> {
+        (usize::from(id) < STATES.len()).then_some(Self(id))
+    }
+}
+
 macro_rules! registry_id {
     ($ty:ident, $registry:literal) => {
         #[derive(

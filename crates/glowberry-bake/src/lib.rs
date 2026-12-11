@@ -25,7 +25,7 @@ pub mod zip;
 
 pub use bytemuck::{Pod, Zeroable};
 pub use image::{Image, RawSpan, Section, SectionData, Span, Str, View};
-pub use source::{DirSource, JarSource, Resource, Source, resource_path};
+pub use source::{DirSource, JarSource, LayeredSource, Resource, Source, merge_tags, resource_path};
 pub use store::{Bake, Content, Spec, build_key, check, check_pinned, fingerprint, fold};
 pub use writer::Writer;
 

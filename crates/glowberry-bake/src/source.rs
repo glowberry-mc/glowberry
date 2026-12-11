@@ -406,6 +406,90 @@ impl Source for Recorder<'_> {
     }
 }
 
+/// Reads the upper tree first and lists the union of both trees.
+pub struct LayeredSource<B, O> {
+    pub base: B,
+    pub overlay: O,
+}
+
+impl<B, O> LayeredSource<B, O> {
+    pub fn identity(base: [u8; 20], overlay: [u8; 20]) -> [u8; 20] {
+        let mut hash = Xxh3::new();
+        hash.update(&base);
+        hash.update(&overlay);
+        let mut id = [0; 20];
+        id[..16].copy_from_slice(&hash.digest128().to_le_bytes());
+        id[16..].copy_from_slice(b"mods");
+        id
+    }
+}
+
+impl<B: Source, O: Source> Source for LayeredSource<B, O> {
+    fn id(&self) -> [u8; 20] {
+        Self::identity(self.base.id(), self.overlay.id())
+    }
+
+    fn describe(&self) -> String {
+        format!("{} over {}", self.overlay.describe(), self.base.describe())
+    }
+
+    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+        let upper = match self.overlay.read(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return self.base.read(path),
+            result => result?,
+        };
+        if !path
+            .strip_prefix("data/")
+            .and_then(|relative| relative.split_once('/'))
+            .is_some_and(|(_, relative)| relative.starts_with("tags/"))
+        {
+            return Ok(upper);
+        }
+        let base = match self.base.read(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(upper),
+            result => result?,
+        };
+        serde_json::to_vec(&merge_tags(
+            serde_json::from_slice(&base)?,
+            serde_json::from_slice(&upper)?,
+        )?)
+        .map_err(io::Error::from)
+    }
+
+    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+        match (self.base.list(dir), self.overlay.list(dir)) {
+            (Ok(base), Ok(overlay)) => Ok(union(base, overlay)),
+            (base, Err(error)) if error.kind() == io::ErrorKind::NotFound => base,
+            (Err(error), overlay) if error.kind() == io::ErrorKind::NotFound => overlay,
+            (Err(error), _) | (_, Err(error)) => Err(error),
+        }
+    }
+
+    fn namespaces(&self) -> io::Result<Vec<String>> {
+        Ok(union(self.base.namespaces()?, self.overlay.namespaces()?))
+    }
+}
+
+/// Apply an upper tag definition, retaining a previous replacement when
+/// several overlays are combined before being applied to the base.
+pub fn merge_tags(mut base: Value, upper: Value) -> io::Result<Value> {
+    let missing_values = || io::Error::new(io::ErrorKind::InvalidData, "tag needs a values array");
+    let values = upper["values"].as_array().ok_or_else(missing_values)?;
+    if upper["replace"].as_bool() == Some(true) {
+        return Ok(upper);
+    }
+    let old = base["values"].as_array_mut().ok_or_else(missing_values)?;
+    old.extend_from_slice(values);
+    Ok(base)
+}
+
+fn union(mut base: Vec<String>, overlay: Vec<String>) -> Vec<String> {
+    base.extend(overlay);
+    base.sort_unstable();
+    base.dedup();
+    base
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,6 +549,31 @@ mod tests {
             "data/minecraft/recipe/cake.json"
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn layered_resources_shadow_and_add_namespaces() {
+        let base = tree("layer-base", &["data/minecraft/recipe/cake.json"]);
+        let overlay = tree(
+            "layer-overlay",
+            &[
+                "data/minecraft/recipe/cake.json",
+                "data/timber/recipe/leather.json",
+            ],
+        );
+        fs::write(overlay.join("data/minecraft/recipe/cake.json"), "true").unwrap();
+        let source = LayeredSource {
+            base: DirSource::new(&base).unwrap(),
+            overlay: DirSource::new(&overlay).unwrap(),
+        };
+        let recipes = source.resources("recipe").unwrap();
+        assert_eq!(recipes.len(), 2);
+        assert_eq!(recipes[0].id, "minecraft:cake");
+        assert_eq!(source.json(&recipes[0].path).unwrap(), Value::Bool(true));
+        assert_eq!(recipes[1].id, "timber:leather");
+        assert_ne!(source.id(), source.base.id());
+        fs::remove_dir_all(base).unwrap();
+        fs::remove_dir_all(overlay).unwrap();
     }
 
     /// A partial tree fails when a baker lists it, not later as an entry

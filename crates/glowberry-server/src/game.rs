@@ -134,8 +134,14 @@ const MAX_BATCHES_IN_FLIGHT: u32 = 10;
 /// Vanilla saves the world every five minutes.
 const AUTOSAVE_TICKS: u64 = 6000;
 
-pub fn run(shared: Arc<Shared>, events: Receiver<Event>, world: World) {
+pub fn run(
+    shared: Arc<Shared>,
+    events: Receiver<Event>,
+    world: World,
+    after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
+) {
     let mut game = Game::new(shared, world);
+    game.after_break = after_break;
     #[cfg(feature = "plugins")]
     game.load_plugins();
     let mut next_tick = Instant::now();
@@ -190,6 +196,7 @@ struct Game {
     world: World,
     players: Vec<Player>,
     views_changed: bool,
+    after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
     /// The other open dimensions.
     parked: Vec<dimensions::Parked>,
     /// Dimensions closed for being empty, until their last writes land.
@@ -539,6 +546,7 @@ impl Game {
             world,
             players: Vec::new(),
             views_changed: false,
+            after_break: Vec::new(),
             parked: Vec::new(),
             closing: Vec::new(),
             travels: Vec::new(),

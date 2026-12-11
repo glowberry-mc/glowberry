@@ -1,21 +1,21 @@
 # Extensibility
 
-Glowberry has a small WASM plugin ABI. Compiled mods and the wider plugin API are designs. Section 7 lists the work they still need.
+Glowberry supports WASM plugins and compiled Rust mods for vanilla clients. Section 7 lists what the wider APIs still need.
 
 - **Plugins** react to events and act through a narrow API. They are untrusted, sandboxed, capped and hot reloadable. Vanilla clients connect unchanged.
-- **Mods** add content (blocks, items, entities, worldgen, recipes) and are ports of Java mods. They are trusted Rust crates that an admin drops into `mods/`; Glowberry builds a server with them compiled in, and they register exactly as vanilla does.
+- **Mods** are trusted Rust crates in `mods/`. Glowberry builds a server with them linked in. The first mod API lets them react to player block breaks, and their data can add recipes and change supported tags, loot and world generation.
 
 ## 1. Recommendations
 
 1. **Plugins run as WASM on Wasmtime, loaded precompiled.** The server links the Wasmtime runtime. A helper binary compiles `plugins/*.wasm` to a cached `.cwasm` in a child process. Prototype measurements were about 0.5 MiB of RSS for the runtime and first plugin, about 20 KiB per further instance and 46 ns per event. The engine is created on demand.
 2. **The plugin ABI is plain core WASM**: one export per event, scalar arguments, strings as pointer and length. No component model. wasmi can run the same plugins if the helper binary ever becomes a nuisance.
 3. **Events fire at fixed points on the game thread, and plugin writes are queued.** A handler may cancel before the action runs. Its queued writes apply after the triggering action in handler order. Vanilla actions keep their existing order.
-4. **Mods are Rust crates in `mods/`, compiled into the server.** An admin drops a mod in and starts the server. `glowberry` sees that the set of mods has changed, builds a server with them linked in, caches it under a hash of the set and runs it. Calls are native, static facts are in rodata, and there is no dynamic library ABI and no WASM for mods. The machine that builds needs a Rust toolchain and no Java; a prebuilt bundle covers machines without a toolchain.
+4. **Mods are Rust crates in `mods/`, compiled into the server.** An admin drops a mod in and starts the server. `glowberry` sees that the set of mods has changed, builds a server with them linked in, caches it under a hash of the set and runs it. Calls are native, static facts are in rodata, and there is no dynamic library ABI and no WASM for mods. Release binaries carry their fact inputs, so building a mod needs Rust and Cargo. A cached mod build can run on a machine without a toolchain.
 5. **Mods compile against `glowberry-mod-api`, a versioned crate, never against the server.** It is a self-contained leaf with its own id types, so the server's internals can change in any release without breaking a mod.
-6. **Mod data follows the same split as vanilla's.** Facts (blocks, states, items, tags of networked registries) merge into the generated data at build time, with mod blocks and states numbered after vanilla's, and the build script bakes them into rodata. Content (recipes, loot, worldgen, structures) joins vanilla's in the first-run content cache. Vanilla ids never move, lookups stay a static index, and mods cost no heap for static data.
+6. **Mod data follows the same split as vanilla's.** Build scripts write merged tag facts to rodata. The existing bakers combine mod content with vanilla in the content images. Recipe matching and unlock tables still compile from the same inputs as the baked displays.
 7. **Data packs load without a build.** A pack in `mods/` or in the world's `datapacks/` is an overlay on the baked tables, built at startup and on `/reload` only when there is a pack beyond the built-in ones. No packs, no heap. What a pack holds that Glowberry can't apply is reported, never ignored silently.
-8. **Compiled mods are trusted native code and the design does not pretend otherwise.** No sandbox. What it offers is pinning: checksums for every mod and dependency, sources recorded in a lockfile, and nothing updating by itself.
-9. **Three client tiers, one wire view per server.**
+8. **Compiled mods are trusted native code.** Cargo build scripts and linked mod code run with the server account's permissions. The server hashes each installed mod when it selects a build.
+9. **Three client tiers are planned.** Tier A is implemented.
    - A, data only: vanilla clients, nothing to map.
    - B, server-side content: real blocks and items on the server, each mapped to a vanilla stand-in on the wire (as Polymer does). Vanilla clients, with an optional resource pack.
    - C, client mod required: a Fabric client with the original Java mod. Glowberry speaks Fabric's registry sync. A server with any tier C mod refuses clients without it, so every client sees the same bytes and broadcasts are still encoded once.
@@ -117,33 +117,35 @@ Literal registration covers `/rtp`. Parsed arguments, custom suggestions, permis
 | Mod crate, packaged | `name-version.pmod`: a gzipped tarball of the same crate, which is what `cargo package` writes | Compiled in. What admins normally install |
 | Data pack | A directory or `.zip` with `pack.mcmeta` at its root | Loaded at startup through the overlay. No build, no toolchain |
 | A Java mod (`.jar`) | Its extension | Refused by name: Java mods need a port |
-| `.build/`, `mods.lock`, `Cargo.lock` | | Glowberry's own; see below |
+| `.build/` | | Generated workspaces, Cargo output and cached binaries |
 
-Anything else gets a warning and is ignored.
+Other entries are ignored.
 
 The manifest lives in the crate's own `Cargo.toml`, so there is one file and cargo already owns the name, the version and the API requirement:
 
 ```toml
 [package]
-name = "farmers-delight"
-version = "1.2.0"
+name = "glowberry-timber"
+version = "0.1.0"
 
 [dependencies]
-glowberry-mod-api = "1.3"
+glowberry-mod-api = "0.1"
 
 [package.metadata.glowberry]
-id = "farmersdelight"            # namespace of its content, unique in the folder
+id = "timber"        # namespace of its content, unique in the folder
 minecraft = "26.4"
-client = "mod"                   # "vanilla" (tier A), "stand-in" (tier B) or "mod" (tier C)
-client-mod = "farmersdelight@1.2" # tier C only: the Java mod a client must have
-depends = { create = ">=0.5" }   # other mods by id, optional
+client = "vanilla"
 ```
 
-Glowberry reads this as plain TOML before anything is compiled, so a clash of ids, a missing dependency or a wrong Minecraft or API version is reported by mod name, not as a cargo error. A server's tier is the highest of its mods'.
-
-A mod does not name its blocks and items with generated consts such as `block::OAK_LOG`, since its crate cannot see the server's data. It resolves them by name through `Registrar` while it registers, which is a lookup in the baked tables at startup.
+Glowberry checks the manifest before compiling. Optional `depends` entries map mod ids to version requirements. Dependencies register first, with id order breaking ties.
 
 ### Registration
+
+A mod exports `pub static MOD: glowberry_mod_api::Mod`. Its registration function can look up tags by registry and name and install a block break handler. Handlers run on the game thread after a successful player break, in registration order. The action exposes sneaking, the held item's tags and the world blocks. Extra breaks use normal protection, block updates, drops and wear. They stop before breaking the player's tool and run without re-entering the handlers. [Timber](../examples/mods/timber) shows the API and a recipe with an item tag.
+
+### Planned registration and events
+
+The wider registrar design is below.
 
 ```rust
 // farmers-delight/src/lib.rs
@@ -236,90 +238,24 @@ Java mods lean on mixins, which have no general equivalent. A port replaces a va
 
 ### The build
 
-`glowberry build` does the work, and the server runs it at startup when it has to. Everything it writes is under `mods/.build/`, which is safe to delete.
+`glowberry build` checks the EULA and the manifests, then builds the selected mod set if needed. Its key covers the stock executable, target triple, mod API version and ordered mod hashes. The launcher skips Cargo and runs the cached binary when the key matches. `GLOWBERRY_AUTO_BUILD=false` requires an explicit build.
 
-1. **Check.** Parse every manifest; check ids, mod dependencies, Minecraft and API versions, and each archive's checksum against `mods.lock`. Every failure names the mod and stops here.
-2. **Unpack** archives into `.build/src/`.
-3. **Vanilla facts.** Unpack the fact inputs the release carries into `.build/data/vanilla-<version>`, in the generator's own layout so the build scripts need no change. These are the files only Mojang's generator and our extractor can produce (`blocks.json`, `registries.json`, `packets.json`, the item component and biome parameter reports, `block_data.json` and the like) and the tags of networked registries. Nothing runs Java, so a mod build needs cargo and nothing else. The first-run content cache's jar step provides the server jar, with its pinned URL and SHA-1, at `cache/<version>/server.jar`: one download and one EULA gate for the server and the build.
-4. **Merge** each mod's facts into a copy at `.build/data/<key>`, allocating ids as described below: `blocks.json` fragments, registry entries, `block_data.json` rows, item components, entity categories, synced registry names and the tags of networked registries. A mod's `tags/` folder splits between facts and content by registry, as vanilla's does. The step also writes the mods' content files (everything else under `data/`) to one stored ZIP.
-5. **Generate a workspace** in `.build/workspace/`: a `Cargo.toml` that depends on `glowberry-server` by git revision and on each mod by path, the `main` above with the content ZIP embedded by `include_bytes!`, and `mods/Cargo.lock` if there is one. See [Publishing](#publishing).
-6. **Compile**: `cargo build --release` with `GLOWBERRY_DATA_DIR` pointing at the merged facts and one shared target directory, so later builds reuse everything that did not change.
-7. **Install** the result as `.build/bin/glowberry-<key>` and copy the lockfile back. The previous binary is kept, older ones are deleted, and each deleted binary's image directory goes with it.
+1. Copy the crates into a temporary workspace under `mods/.build/`, unpacking any `.pmod` archives and checking the snapshot against the selected hashes.
+2. Prepare the vanilla build inputs. A release carries the generator reports and reads the remaining inputs from the pinned jar in `cache/<version>/server.jar`. A local checkout can provide `data/generated` instead.
+3. Merge tag files in registration order, honouring `replace`. Stage the mod resources for the build's resource path table and write them to a stored ZIP.
+4. Generate a Cargo workspace with the server and its matching `glowberry-mod-api` patch, the mod crates and a small entry point that embeds the content ZIP. Seed the workspace with the server's Cargo lockfile and toolchain configuration. Build into `mods/.build/target` and install the binary atomically at `mods/.build/bin/glowberry-<key>`.
 
-The key is a SHA-256 over the server version, the API version, the target triple and each crate mod's id, version and content hash. Data packs are not in it.
+Normal startup and `glowberry bake` exec the selected binary before checking any content images. A stock server with an empty mod set starts without a build. Cached binaries and images are retained across mod-set changes and can be removed from their cache directories once those builds are no longer in use.
 
-**Startup.** Admins always start the same `glowberry`.
+### Static data
 
-1. No crate mods in `mods/`: run. The stock binary is the build for the empty set, and the check is one directory listing.
-2. Compute the key. If it is the key baked into the running binary, run.
-3. If `.build/bin/glowberry-<key>` exists, replace this process with it (`exec` on Unix; on Windows, a child whose exit code is passed on). This happens before any content image opens, or the stock binary would bake vanilla-only images it never reads.
-4. Otherwise log what changed ("added farmersdelight 1.2.0"), build, and go to 3. `GLOWBERRY_AUTO_BUILD=false` makes this step an error that says to run `glowberry build`, for admins who want builds to be deliberate.
+Vanilla block, item and registry ids are unchanged. The build script resolves merged tags for networked registries into the usual static tables. Recipes, their displays and unlocks, supported loot and worldgen data go into the same content images as vanilla's. Bakers read the embedded mod ZIP above the verified jar or `GLOWBERRY_DATA_DIR`. Paths are keyed by full namespace and id, and display ids follow the sorted recipe list.
 
-Nothing is swapped in place, so a failed build leaves the last working binary alone, and taking a mod out again starts the binary cached for the smaller set at once. `glowberry bake` goes through the same `exec`, so a container image can bake the modded images ahead of time.
+A mod puts its resources under `data/<namespace>/` in its crate. Recipes, recipe advancements, chest loot tables and predicates belong in the mod's namespace. Tags may extend vanilla's or define new names in that namespace. Block loot overrides use the vanilla namespace. The worldgen bakers accept carvers, features, placed features, noise settings, noises, density functions and material rules and conditions. Existing vanilla definitions can reference mod resources. Custom blocks, items, biomes and structures require further registry or client work.
 
-**Without a toolchain** the server does not start, and never starts without the mod: a world holding that mod's blocks would show those chunks empty. It says what is missing and what to do:
+The merged source id covers both layers. The mod set has its own image directory under `cache/<version>/mods-<key>/`, so switching between mod sets and stock keeps each one's images available. Pack reporting recognises overrides of baked mod resources.
 
-```
-mods/ changed (added farmersdelight 1.2.0) and there is no build for this set.
-Building needs cargo 1.100 or newer; cargo was not found on PATH.
-Either install Rust from https://rustup.rs and start again,
-or run `glowberry build` on another machine and copy mods/ across,
-or install a prebuilt bundle for this mod set.
-```
-
-Glowberry does not install Rust itself. Admins who want no toolchain have plugins and data packs, which need no build.
-
-**Cost.** Measured on a shared i7-6700K Linux machine using eight threads and Rust 1.100. The measurements used the server without mods, before content moved to the cache. The server will grow, so read these as the floor.
-
-| | Time | Notes |
-| --- | --- | --- |
-| First build | 74 s (351 s of CPU) | About 3 minutes on 2 cores, plus downloading some 200 crates |
-| After the mod set changes | 35 s, plus the mods' own crates | The merged fact tables are rebuilt and everything that reads them recompiles. Content tables (28.6 MB of structure templates among them) no longer recompile; the first start bakes them, about 2 seconds |
-| A mod's code changes, same data | 21 s, plus that crate | |
-| Cached set | None | One hash of `mods/` at startup |
-
-| | Size |
-| --- | --- |
-| Rust toolchain | 1.7 GB with rustup's default profile |
-| `.build/target` | 480 MB |
-| Each cached binary | 45 MB with line tables |
-| Peak memory while building | 1.1 GiB in the largest compiler process, several running at once |
-
-Allow 3 GB of disk and 2 GiB of free memory. A server that idles at 8.4 MiB may well run on a host that cannot build it; that host should be given a build made elsewhere.
-
-### Static data: facts and content
-
-A mod build is the stock build with more inputs. Data splits in two, as it does for vanilla:
-
-- **Facts** are what a client or a saved world cannot be read without, or what only Mojang's code can produce: blocks and states, registries, packet ids, item properties, entity categories and the tags of networked registries. `glowberry-data`'s build script bakes vanilla's facts plus the mods' merged fragments into rodata.
-- **Content** is everything else that exists as a file: recipes, loot, trades, enchantments, worldgen, structures and templates. It never enters rodata. The first-run content cache bakes it at first start into four images (`data`, `terrain`, `features`, `structures`), and a mod build's content is baked into the same images.
-
-A mod ships `data/` in the generator's own formats: a `blocks.json` fragment, registry entries, `glowberry/block_data.json` rows, item components, and its data pack (tags, recipes, loot tables, worldgen). A tier B mod ships its resource pack beside it.
-
-- The build script bakes one set of fact tables. `STATES`, `BLOCKS`, tags and property arithmetic need no second code path, and `BlockState::data()` stays a static index.
-- The mods' content files travel in the stored ZIP that step 4 writes and the generated `main` embeds. At first start the server layers that ZIP over the jar as a second source and the same bakers write one merged image set. The modded binary plus the jar is all a bake needs, a bundle works on a host that never unpacked the mods, and the mod data's hash is a compile-time constant. The embedded pages are read once, during the bake.
-- Bakers key content by full id and never assume the `minecraft` namespace, so mod content resolves against the merged fact ids.
-- One image set exists per jar, mod set and baker. A mod build keeps its images in `cache/<version>/mods-<key>/`, apart from the stock build's `cache/<version>/`, so stock and modded builds never delete each other's images. A code-only rebuild gets a new directory and rebakes, which is quick next to the compile. The image header's source id covers the jar and the mod data together, and the fingerprint already covers the merged facts, so the cache needs no key of its own for mods.
-- The build script also emits the list of merged mod ids, and `run` checks it against the `Mod`s it was given. The generated workspace cannot get this wrong; a hand-built one can.
-- A mod finds its own blocks and items by name while registering, which is a lookup in the baked tables at startup.
-
-Id allocation, fixed by the merge:
-
-1. Vanilla, exactly as Mojang's generator numbers it. Generated consts and tests against vanilla stay valid whatever is installed.
-2. Blocks a tier C client knows, in the order the client will be told.
-3. Server-only (tier B) blocks.
-
-"Vanilla first, mods after" is a rule for facts only. Content has no such rule: the merged set is numbered by vanilla's own rule, such as sorted recipe ids for recipe displays, since those ids only go to clients. Synced registry bodies follow the fact order.
-
-Each block owns a contiguous run of states, properties sorted by name with the last varying fastest, as vanilla enumerates them. A tier C port must declare the same properties and values as the Java mod or its state ids will not line up with the client's.
-
-Limits: vanilla uses 35,723 of the 65,536 ids a `u16` holds, leaving 29,813. Direct sections already use 16 bits per entry, because 35,723 is past 32,768, so mod states change no bit width and no packing. Overflow fails the build with a clear message; widening `BlockState` is the separate decision [`docs/memory.md`](memory.md) already notes.
-
-Worlds store blocks and items by name, so ids may differ between builds. A chunk naming a block that no longer exists fails to load and is therefore shown empty and never saved (the standing rule). That is safe but harsh for a removed mod; see the open questions.
-
-Baking beats building and leaking a combined table at startup: no heap copy, no startup work, and no "registration must run before the freeze" risk, because the freeze is the compiler. The price is the build above, which now holds only the facts.
-
-### Distribution
+### Planned distribution
 
 A mod is published as an ordinary crate. `glowberry mod add` fetches one and writes it into `mods/` as a `.pmod`, so every route ends with the same file in the same folder:
 
@@ -338,7 +274,7 @@ A mod is published as an ordinary crate. `glowberry mod add` fetches one and wri
 
 ### Publishing
 
-Only two crates are published. Everything else stays `publish = false`: server, data, protocol, nbt, anvil, light, terrain, features, structures and bake.
+The two crate names intended for publishing are `glowberry-mod-api` and `glowberry-plugin`. Everything else stays `publish = false`: server, data, protocol, nbt, anvil, light, terrain, features, structures and bake.
 
 - **`glowberry-mod-api`**, a leaf that depends on nothing of ours. A mod author keeps normal cargo tooling, docs.rs and `cargo package`. Its id newtypes and `BlockPos` have the server's layout, and the server converts at the boundary. The name is reserved now.
 - **`glowberry-plugin`**, the guest crate, reserved and published when the ABI is public. It stays apart from the mod API: different targets, different versioning.
@@ -354,7 +290,7 @@ farmers-delight = { path = "../src/farmers-delight" }
 glowberry-mod-api = { git = "<repo>", rev = "<the same>" }
 ```
 
-The patch makes the mods and the server share one `Mod` type. Cargo fetches and caches the checkout and `mods/Cargo.lock` pins the commit, so there is no download code and no release asset to host. A mod build already fetches some 200 crates, so git asks nothing new of the host. This needs a public repository and releases built from a pushed commit.
+The patch makes the mods and server share one `Mod` type. Cargo fetches and caches the pinned checkout. A release build embeds its repository URL and commit, so the build host needs access to that revision.
 
 `GLOWBERRY_SOURCE=<directory>` switches to path dependencies, for local checkouts, forks and air-gapped hosts. A release build never falls back to its own `CARGO_MANIFEST_DIR`, which would put a home path into the binary.
 
@@ -537,19 +473,15 @@ Sizes are rough lines of Rust, tests included.
 | 9 | Data packs, in the stages listed under [Data packs](#data-packs): the report, tag keys, tags, `/reload`, recipes, loot, synced registry entries | Data packs | 4,500 |
 | 10 | Custom payload packets, Fabric registry sync, payload channels for ports | Tier C | 600 |
 
-ABI v1 implements the plugin portions of steps 2 to 4. The current binary already owns the command graph and the chat fire site, so the mod API, native event handlers and the server library can wait for a mod to use them. Steps 5 to 7 deliver the mods folder; 8 and 10 widen what a mod can show clients. Step 9 depends on none of the others. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `glowberry-features` and `glowberry-terrain` still match by name. Every type that enters `glowberry-mod-api` is a promise, so add to it as ports need things, not ahead of them.
+ABI v1 implements the plugin portions of steps 2 to 4. Timber exercises the server library, the native break hook and the Tier A build and content paths in steps 1, 2, 5 and 6. Steps 8 and 10 widen what a mod can show clients. As entity, recipe and loot support expand, keep new types in tables keyed by id and their data in the compact baked form. Worldgen should do the same for feature, carver and density function types, which `glowberry-features` and `glowberry-terrain` still match by name. Every type that enters `glowberry-mod-api` is a promise, so add to it as ports need things, not ahead of them.
 
 ## 7. What blocks this today
 
-- **The server is a binary only** ([`crates/glowberry-server/Cargo.toml`](../crates/glowberry-server/Cargo.toml)). `Behaviour`, `BlockWorld` and `Rules` cannot be named from another crate, and there is no API crate for them to live in. Step 1.
-- **The crates cannot be fetched.** The workspace marks its crates `publish = false`, and `glowberry-data` cannot build from crates.io at all, since its build script needs generated data. Only `glowberry-mod-api` and `glowberry-plugin` are to be published; the server comes by git revision. Step 6.
-- **Datagen lives in `xtask`** (`xtask/src/main.rs:59`), which admins do not have, and it shells out to `java` and `javac`. A mod build needs no Java: releases carry the fact inputs, and the fact merge has to move into a library that `glowberry build` can call. `GLOWBERRY_DATA_DIR` is already honoured by both build scripts (`glowberry-data/build.rs:58`, `glowberry-terrain/build.rs:17`), so pointing a build at merged facts needs nothing new.
-- **Build commands.** The binary recognises `pregen`. The mod commands `build`, `mod` and `bundle` need their own CLI and build metadata.
+- **Distribution.** The crate names are reserved. Installing, updating and bundling mods still needs commands and lockfiles.
 - **Command extensions.** The dispatcher handles native commands and plugin literals, and command trees use op levels. A mod registrar still needs access to the private builder. Console input, plugin arguments, plugin suggestions and per-player permission grants need their own designs.
 - **More fire sites.** Placement decides its state inside `block::use_item_on`, where the placement hook will live. Break and interact hooks need to preserve client correction. Damage hooks need a common point before health changes. Item grants will need to go through the existing inventory and drop paths.
-- **The data build reads one namespace.** `build.rs:85` roots at `data/minecraft`, and `:266`, `:409` and `:417` unwrap a `minecraft:` prefix. `glowberry-terrain/build.rs` embeds vanilla's worldgen the same way, and the content cache's bakers must not repeat it: `Source` needs one helper that lists a kind across every namespace and bakers key by full id.
-- **Vanilla families are found by name** (`block/vanilla/mod.rs:143`). Fine for vanilla, but `Rules::vanilla()` (`:117`, called at `game.rs:382`) has to become the first `Mod`.
-- **Tags are baked.** Every reader goes through `TagKey` and `UpdateTags` writes from the keys, so nothing holds a tag's members. The members still come from rodata alone until a pack or a mod can change them.
+- **Vanilla registration.** Block and mob behaviours still use the server's private registrars. Moving those APIs out should follow a mod that needs them.
+- **Data pack tags.** Compiled mods can change networked tags at build time. Runtime pack overlays still have to apply their tag edits to the baked tags.
 - **Configuration is all or nothing.** `net.rs:484` sends every synced entry with or without contents depending on one known pack, straight from the statics. Overlays and mod entries need it per entry.
 - **Missing packets.** No custom payload in either direction (`packets/config.rs:66` and `game.rs:781` drop unknown ids) and no resource pack push. Tiers B and C need them.
 - **Wire ids equal server ids everywhere.** Chunk encoding (`world/palette.rs`), block updates, and the inventory's idea of what the client holds (`inventory.rs:35`) all assume it. Tier B needs the `wire()` boundary. Tier A and tier C mods do not.

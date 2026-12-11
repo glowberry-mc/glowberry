@@ -97,6 +97,20 @@ jobs:
       - name: Build Glowberry
         run: cargo build --locked --release -p glowberry-server
 
+      - name: Build the Timber server
+        env:
+          GLOWBERRY_EULA: 'true'
+          GLOWBERRY_SOURCE: ${{ github.workspace }}
+        run: |
+          root=$PWD
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          mkdir "$work/mods"
+          cp -R examples/mods/timber "$work/mods/"
+          cd "$work"
+          binary=$("$root/target/release/glowberry" build | tail -n 1)
+          install -D -m 755 "$binary" "$root/e2e-bin/glowberry-timber"
+
       # The bot holds no vanilla data and rarely changes, so its binary is
       # cached on its own sources. A hit skips nightly, Azalea and its build.
       - name: Restore the bot
@@ -141,7 +155,7 @@ jobs:
         # well under one, so the modes run in turn across five shards balanced
         # on their measured times (about 85 seconds each).
         shard:
-          - villager-breed end gravity craft
+          - villager-breed end gravity craft timber
           - fortress skeleton end-eye villager breed path
           - spawning piglin hopper zombie creeper mob bucket
           - enderman nether survival walk-seed-42 plants strider recipe
@@ -166,7 +180,11 @@ jobs:
           failed=()
           for mode in $BOT_MODES; do
             echo "::group::$mode"
-            if ! tools/azbot/run-e2e.sh "$mode" e2e-bin/glowberry e2e-bin/azbot; then
+            server=e2e-bin/glowberry
+            if [[ $mode == timber ]]; then
+              server=e2e-bin/glowberry-timber
+            fi
+            if ! tools/azbot/run-e2e.sh "$mode" "$server" e2e-bin/azbot; then
               failed+=("$mode")
               echo "::error title=e2e ($mode)::Bot mode $mode failed"
             fi

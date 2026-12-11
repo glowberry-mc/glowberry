@@ -366,7 +366,7 @@ fn placement_matches_vanilla() {
         let mut key = format!("place {}", scenario.name);
         if let Some(pos) = scenario.broken {
             key = format!("break {}", level.block(pos).block().name());
-            player_break(&mut level, &actor, pos);
+            player_break(&mut level, &actor, pos, true);
         }
         let ours: BTreeMap<_, _> = store.0.iter().map(|(p, &s)| ((p.x, p.y, p.z), s)).collect();
         let mut diff = Vec::new();
@@ -659,7 +659,7 @@ fn door_places_both_halves_and_breaks_as_one() {
     let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
     let (hand, empty) = (ItemStack::EMPTY, ItemStack::EMPTY);
     let actor = LOOKING_SOUTH.actor(&hand, &empty);
-    assert!(player_break(&mut level, &actor, at(0, 1, 0)).is_some());
+    assert!(player_break(&mut level, &actor, at(0, 1, 0), true).is_some());
     // As in vanilla: the lower half goes first, without drops, which knocks
     // out the upper half for everyone; then the breaker's own events, which
     // their client already showed.
@@ -704,7 +704,7 @@ fn breaking_the_upper_half_in_survival_can_drop_the_lower_half() {
         let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
 
         assert_eq!(
-            player_break(&mut level, &actor, top),
+            player_break(&mut level, &actor, top, true),
             Some((state(upper), true))
         );
         assert_eq!(level.block(base), block::AIR);
@@ -740,7 +740,7 @@ fn breaking_a_bed_foot_in_survival_drops_the_bed() {
     ]);
     let mut changes = Changes::default();
     let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
-    assert!(player_break(&mut level, &actor, foot).is_some());
+    assert!(player_break(&mut level, &actor, foot, true).is_some());
     assert_eq!(level.block(head), block::AIR);
     assert!(dropped(&level, head));
 }
@@ -797,7 +797,7 @@ fn tall_breaks_match_vanilla() {
         let mut store = fixture();
         let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
         assert!(
-            player_break(&mut level, &actor, clicked).is_some(),
+            player_break(&mut level, &actor, clicked, true).is_some(),
             "{line}"
         );
         assert_eq!(level.block(base), parse_state(final_lower), "{line}");
@@ -812,7 +812,12 @@ fn torch_comes_away_with_the_block_under_it() {
     let mut changes = Changes::default();
     let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
     let (hand, empty) = (ItemStack::EMPTY, ItemStack::EMPTY);
-    player_break(&mut level, &LOOKING_SOUTH.actor(&hand, &empty), at(0, 0, 0));
+    player_break(
+        &mut level,
+        &LOOKING_SOUTH.actor(&hand, &empty),
+        at(0, 0, 0),
+        true,
+    );
     assert_eq!(store.block(at(0, 1, 0)), block::AIR);
 }
 
@@ -962,8 +967,8 @@ fn end_portal_needs_twelve_eyes_facing_in() {
     let mut level = BlockWorld::new(&mut store, &rules, &mut changes);
     let mut actor = LOOKING_SOUTH.actor(&ItemStack::EMPTY, &ItemStack::EMPTY);
     actor.creative = false;
-    assert!(super::player_break(&mut level, &actor, last).is_none());
-    assert!(super::player_break(&mut level, &actor, at(0, 0, 0)).is_none());
+    assert!(super::player_break(&mut level, &actor, last, true).is_none());
+    assert!(super::player_break(&mut level, &actor, at(0, 0, 0), true).is_none());
 }
 
 /// The columns in the vanilla probe lose exactly one segment per block

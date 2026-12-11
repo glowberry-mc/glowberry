@@ -155,10 +155,6 @@ impl AdminLists {
         self.ops.iter().map(|entry| entry.name.clone()).collect()
     }
 
-    pub fn whitelist_enabled(&self) -> bool {
-        self.whitelist_enabled
-    }
-
     pub fn set_whitelist_enabled(&mut self, enabled: bool) -> bool {
         if self.whitelist_enabled == enabled {
             return false;

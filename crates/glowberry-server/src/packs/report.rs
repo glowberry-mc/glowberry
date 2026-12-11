@@ -7,7 +7,7 @@ use std::{
 };
 
 use glowberry_bake::zip::Archive;
-use glowberry_data::packs::{element_kinds, is_vanilla_resource, tag_kinds};
+use glowberry_data::packs::{element_kinds, is_baked_resource, tag_kinds};
 use tracing::{info, warn};
 
 use super::{
@@ -114,8 +114,8 @@ impl Report {
                 }
                 Kind::Other => continue,
             };
-            let vanilla = namespace == "minecraft" && is_vanilla_resource(rest);
-            match policy::verdict(kind, namespace, vanilla) {
+            let baked = is_baked_resource(&path);
+            match policy::verdict(kind, namespace, baked) {
                 Verdict::Refuse => *report.refused.entry(label).or_default() += 1,
                 Verdict::Warn => report.overrides.push(format!("data/{path}")),
                 Verdict::Count => *report.ignored.entry(label).or_default() += 1,

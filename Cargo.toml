@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "examples/rtp", "xtask"]
+exclude = ["examples/mods/timber"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +15,7 @@ glowberry-bake = { path = "crates/glowberry-bake" }
 glowberry-data = { path = "crates/glowberry-data" }
 glowberry-features = { path = "crates/glowberry-features" }
 glowberry-light = { path = "crates/glowberry-light" }
+glowberry-mod-api = { path = "crates/glowberry-mod-api" }
 glowberry-nbt = { path = "crates/glowberry-nbt" }
 glowberry-plugin = { path = "crates/glowberry-plugin" }
 glowberry-protocol = { path = "crates/glowberry-protocol" }

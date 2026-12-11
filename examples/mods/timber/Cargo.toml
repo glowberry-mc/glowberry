@@ -1,0 +1,15 @@
+[package]
+name = "glowberry-timber"
+description = "Fell natural trees by breaking a log while sneaking with an axe."
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+glowberry-mod-api = "0.1"
+
+[package.metadata.glowberry]
+id = "timber"
+minecraft = "26.4"
+client = "vanilla"

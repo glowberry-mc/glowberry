@@ -314,6 +314,7 @@ pub fn player_break(
     level: &mut BlockWorld<'_>,
     actor: &Actor<'_>,
     pos: BlockPos,
+    predicted: bool,
 ) -> Option<(BlockState, bool)> {
     let state = level.block(pos);
     // Command, structure and jigsaw blocks need an operator, and there are none.
@@ -326,6 +327,11 @@ pub fn player_break(
     (level.rules.behaviour(state).before_break)(level, pos, state, actor);
     // The breaker's client shows its own effect.
     let id = i32::from(state.id());
-    level.level_event(Some(actor.entity_id), LevelEvent::DESTROY_BLOCK, pos, id);
+    level.level_event(
+        predicted.then_some(actor.entity_id),
+        LevelEvent::DESTROY_BLOCK,
+        pos,
+        id,
+    );
     Some((state, level.clear_block(pos)))
 }

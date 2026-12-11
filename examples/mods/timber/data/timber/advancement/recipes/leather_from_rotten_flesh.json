@@ -1,0 +1,18 @@
+{
+  "criteria": {
+    "has_rotten_flesh": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "minecraft:rotten_flesh"
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [["has_rotten_flesh"]],
+  "rewards": {
+    "recipes": ["timber:leather_from_rotten_flesh"]
+  }
+}

@@ -5,7 +5,7 @@ use std::{
     fs::{File, Permissions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -144,7 +144,11 @@ fn load(engine: &Engine, file: File) -> Result<Module> {
 }
 
 fn compile(cache: &File, key: &str, wasm: &[u8]) -> Result<()> {
-    let helper = std::env::current_exe()?.with_file_name("glowberry-plugc");
+    let executable = match crate::PLUGIN_COMPILER_STOCK.get() {
+        Some(stock) => PathBuf::from(stock),
+        None => std::env::current_exe()?,
+    };
+    let helper = executable.with_file_name("glowberry-plugc");
     let temporary = format!(".{}.tmp", uuid::Uuid::new_v4());
     let artifact = File::from(openat(
         cache,

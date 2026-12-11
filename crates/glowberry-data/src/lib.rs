@@ -210,6 +210,17 @@ impl TagKey {
         self.tag().name()
     }
 
+    /// The indices used by a compiled mod within this build.
+    pub fn indices(self) -> (u8, u16) {
+        (self.registry, self.index)
+    }
+
+    pub fn from_indices(registry: u8, index: u16, expected: &str) -> Option<Self> {
+        let tags = TAGS.get(usize::from(registry))?;
+        (tags.registry == expected && usize::from(index) < tags.tags.len())
+            .then_some(Self::new(registry, index))
+    }
+
     /// The members in vanilla's order: what the client is sent, and what a
     /// pick by index counts through.
     pub fn ids(self) -> &'static [u16] {

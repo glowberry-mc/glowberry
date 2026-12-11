@@ -43,6 +43,14 @@ fn main() {
 
     let mut out = String::new();
     gen_version(&mut out, &read_json(&version_path));
+    let mod_ids_path = data_dir.join("compiled-mods.json");
+    let mod_ids: Vec<String> = if mod_ids_path.is_file() {
+        println!("cargo:rerun-if-changed={}", mod_ids_path.display());
+        serde_json::from_value(read_json(&mod_ids_path)).unwrap()
+    } else {
+        Vec::new()
+    };
+    writeln!(out, "pub const COMPILED_MOD_IDS: &[&str] = &{mod_ids:?};").unwrap();
     let server_jar = data_dir.join("glowberry/server_jar.json");
     println!("cargo:rerun-if-changed={}", server_jar.display());
     assert!(
@@ -63,7 +71,7 @@ fn main() {
     gen_packs(
         &mut out,
         &read_json(&pack_report_path),
-        &data_dir.join("data/minecraft"),
+        &data_dir.join("data"),
     );
     let blocks = read_json(&blocks_path);
     gen_blocks(&mut out, &blocks);
@@ -87,12 +95,9 @@ fn main() {
         &data_dir.join("glowberry/entity_categories.json"),
         &ids["minecraft:entity_type"],
     );
-    let tags_root = data_root.join("tags");
-    println!(
-        "cargo:rerun-if-changed={}",
-        tags_root.join("fluid").display()
-    );
-    let block_tags = gen_tags(&mut out, &tags_root, &ids);
+    let data = data_dir.join("data");
+    println!("cargo:rerun-if-changed={}", data.display());
+    let block_tags = gen_tags(&mut out, &data, &ids);
     gen_fluids(&mut out, &ids["minecraft:fluid"]);
     block_data::generate(
         &data_dir.join("glowberry/block_data.json"),
@@ -303,7 +308,7 @@ fn gen_packs(out: &mut String, report: &Value, data_root: &Path) {
     )
     .unwrap();
 
-    let mut experiments: Vec<String> = fs::read_dir(data_root.join("datapacks"))
+    let mut experiments: Vec<String> = fs::read_dir(data_root.join("minecraft/datapacks"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
@@ -320,21 +325,23 @@ fn gen_packs(out: &mut String, report: &Value, data_root: &Path) {
     let mut hashes: Vec<u64> = files
         .iter()
         .filter(|path| {
-            // The experiments' built-in packs live here, and the server
-            // refuses a pack with world generation or templates outright.
+            let Some((_, relative)) = path.split_once('/') else {
+                return false;
+            };
+            // These are already handled by the pack policy.
             !["datapacks/", "worldgen/", "structure/", "dimension_type/"]
                 .iter()
-                .any(|prefix| path.starts_with(prefix))
+                .any(|prefix| relative.starts_with(prefix))
         })
         .map(|path| resource_hash::resource_hash(path))
         .collect();
     hashes.sort_unstable();
     let count = hashes.len();
     hashes.dedup();
-    assert_eq!(count, hashes.len(), "two vanilla resources share a hash");
+    assert_eq!(count, hashes.len(), "two baked resources share a hash");
     writeln!(
         out,
-        "static VANILLA_RESOURCES: [u64; {count}] = {hashes:?};\n"
+        "static BAKED_RESOURCES: [u64; {count}] = {hashes:?};\n"
     )
     .unwrap();
 }
@@ -406,7 +413,7 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[Strin
         let mut entries = Vec::new();
         if dir.exists() {
             println!("cargo:rerun-if-changed={}", dir.display());
-            collect_json_ids(&dir, &dir, &mut entries);
+            collect_json_ids(&dir, &dir, "minecraft", &mut entries);
         }
         entries.sort();
         writeln!(
@@ -428,16 +435,16 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[Strin
     maps
 }
 
-/// Collects `minecraft:<relative path>` for every JSON file under `dir`.
-fn collect_json_ids(root: &Path, dir: &Path, out: &mut Vec<String>) {
+/// Collects `<namespace>:<relative path>` for every JSON file under `dir`.
+fn collect_json_ids(root: &Path, dir: &Path, namespace: &str, out: &mut Vec<String>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            collect_json_ids(root, &path, out);
+            collect_json_ids(root, &path, namespace, out);
         } else if path.extension().is_some_and(|e| e == "json") {
             let relative = path.strip_prefix(root).unwrap().with_extension("");
             out.push(format!(
-                "minecraft:{}",
+                "{namespace}:{}",
                 relative.to_str().unwrap().replace('\\', "/")
             ));
         }
@@ -452,19 +459,28 @@ fn collect_json_ids(root: &Path, dir: &Path, out: &mut Vec<String>) {
 /// and world generation picks from by index, and sorted, for membership. The
 /// two share their ids where the orders agree. Everything sits in one array
 /// of `u16` and one string, with offsets, so the tables need no relocations.
-fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> TagMap {
+fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
     let mut raw: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+    let namespaces: Vec<_> = fs::read_dir(data_root)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().into_string().unwrap())
+        .collect();
     for registry in ids.keys() {
-        let dir = tags_root.join(registry.strip_prefix("minecraft:").unwrap());
-        if !dir.exists() {
-            continue;
-        }
-        let mut names = Vec::new();
-        collect_json_ids(&dir, &dir, &mut names);
-        let tags = raw.entry(registry.clone()).or_default();
-        for name in names {
-            let file = dir.join(format!("{}.json", name.strip_prefix("minecraft:").unwrap()));
-            tags.insert(name, read_json(&file));
+        let kind = format!("tags/{}", registry.strip_prefix("minecraft:").unwrap());
+        for namespace in &namespaces {
+            let dir = data_root.join(namespace).join(&kind);
+            if !dir.exists() {
+                continue;
+            }
+            let mut names = Vec::new();
+            collect_json_ids(&dir, &dir, namespace, &mut names);
+            let tags = raw.entry(registry.clone()).or_default();
+            for name in names {
+                let file = dir.join(format!("{}.json", name.split_once(':').unwrap().1));
+                tags.insert(name, read_json(&file));
+            }
         }
     }
 
@@ -472,7 +488,7 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> TagMap {
     let mut members: Vec<u16> = Vec::new();
     let mut names = String::new();
     let mut keys = String::from("/// A key for each vanilla tag, by registry.\npub mod tags {\n");
-    out.push_str("/// Vanilla tags with nested tags resolved, by registry and then by name.\nstatic TAGS: &[crate::RegistryTags] = &[\n");
+    out.push_str("/// Tags with nested tags resolved, by registry and then by name.\nstatic TAGS: &[crate::RegistryTags] = &[\n");
     for (registry_index, (registry, tags)) in raw.iter().enumerate() {
         let registry_ids = &ids[registry];
         writeln!(
@@ -486,6 +502,7 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> TagMap {
             tag_module(registry)
         )
         .unwrap();
+        let mut mod_keys = String::new();
         for (index, name) in tags.keys().enumerate() {
             let mut ordered = Vec::new();
             resolve_tag(name, tags, registry_ids, &mut ordered, &mut Vec::new());
@@ -513,10 +530,15 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> TagMap {
             )
             .unwrap();
             names.push_str(name);
+            assert!(u16::try_from(index).is_ok(), "too many tags in {registry}");
+            let (out, constant) = if name.starts_with("minecraft:") {
+                (&mut keys, const_name(name))
+            } else {
+                (&mut mod_keys, mod_tag_const(name))
+            };
             writeln!(
-                keys,
-                "pub const {}: TagKey = TagKey::new({registry_index}, {index});",
-                const_name(name)
+                out,
+                "pub const {constant}: TagKey = TagKey::new({registry_index}, {index});"
             )
             .unwrap();
             if registry == "minecraft:block" {
@@ -524,6 +546,15 @@ fn gen_tags(out: &mut String, tags_root: &Path, ids: &IdMaps) -> TagMap {
             }
         }
         out.push_str("] },\n");
+        if !mod_keys.is_empty() {
+            writeln!(
+                keys,
+                "#[allow(dead_code)]\npub(crate) mod compiled {{
+use crate::TagKey;
+{mod_keys}}}"
+            )
+            .unwrap();
+        }
         keys.push_str("}\n");
     }
     out.push_str("];\n");
@@ -544,19 +575,25 @@ fn tag_module(registry: &str) -> String {
     const_name(registry).to_lowercase()
 }
 
-/// The path of a vanilla tag's generated key, for tables that refer to tags.
+/// Encode punctuation without conflating distinct resource ids.
+fn mod_tag_const(name: &str) -> String {
+    let mut constant = String::from("TAG_");
+    for byte in name.bytes() {
+        write!(constant, "{byte:02X}").unwrap();
+    }
+    constant
+}
+
+/// The path of a generated key, for tables that refer to tags.
 fn tag_key(registry: &str, name: &str) -> String {
     let name = name.trim_start_matches('#');
-    let name = if name.contains(':') {
-        name.to_owned()
+    let module = tag_module(registry);
+    let constant = if name.contains(':') && !name.starts_with("minecraft:") {
+        format!("compiled::{}", mod_tag_const(name))
     } else {
-        format!("minecraft:{name}")
+        const_name(name)
     };
-    format!(
-        "crate::tags::{}::{}",
-        tag_module(registry),
-        const_name(&name)
-    )
+    format!("crate::tags::{module}::{constant}")
 }
 
 /// Tag name to its resolved, sorted entry ids.

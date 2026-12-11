@@ -82,7 +82,7 @@ pub struct BlockStateData {          // 16 B, 35,723 entries = 572 KB
 pub struct Registry<T: 'static> { entries: &'static [T] }
 ```
 
-Property reads and writes are mixed-radix arithmetic on the state's offset within its block, so there are no neighbour tables. `entries` points straight into rodata. Mods in `mods/` are compiled into the server. Their facts are merged at build time into the same tables, after vanilla's ids, and their content joins vanilla's in the first-run content cache, so mods cost no heap either; see [`docs/extensibility.md`](extensibility.md).
+Property reads and writes are mixed-radix arithmetic on the state's offset within its block, so there are no neighbour tables. `entries` points straight into rodata. Mods in `mods/` are compiled into the server. Their tag facts merge into the same static tables at build time, and their baked content joins vanilla's in the first-run content cache. A stock server allocates no mod data. See [`docs/extensibility.md`](extensibility.md).
 
 The suffocation predicate is a separate bitset in rodata. It takes 4,472 bytes for the vanilla states and adds no heap or bytes to each block state record.
 

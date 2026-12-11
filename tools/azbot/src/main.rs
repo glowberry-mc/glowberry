@@ -66,6 +66,7 @@ mod nether;
 mod piglin;
 mod plants;
 mod recipe;
+mod timber;
 mod redstone;
 mod skeleton;
 mod spawning;
@@ -132,6 +133,7 @@ async fn main() -> AppExit {
             "--ghast" => state.ghast = true,
             "--strider" => state.strider = true,
             "--recipe" => state.recipe = true,
+            "--timber" => state.timber = true,
             "--recipe-dump" => {
                 state.recipe = true;
                 // The output file, then the recipe folder to give from.
@@ -193,6 +195,7 @@ pub struct State {
     ghast: bool,
     strider: bool,
     recipe: bool,
+    timber: bool,
     recipe_dump: Option<String>,
     book: recipe::Book,
     spawning: bool,
@@ -336,6 +339,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.enchant {
         return enchant::handle(bot, event, state.enchant_wire).await;
+    }
+    if state.timber {
+        return timber::handle(bot, event).await;
     }
     if state.recipe {
         return recipe::handle(bot, event, state.book, state.recipe_dump).await;

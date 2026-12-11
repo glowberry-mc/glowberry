@@ -8,7 +8,7 @@ It targets the Minecraft 26.4 client and is early: you can join with your Micros
 
 Run the `glowberry` binary from the directory where you want the server files. On Linux it needs glibc 2.36 or newer. To accept the [Minecraft EULA](https://aka.ms/MinecraftEULA), set `eula=true` in the working directory's `eula.txt` or start with `GLOWBERRY_EULA=true`.
 
-After checking the EULA, Glowberry downloads and verifies Mojang's Minecraft 26.4 server jar in `cache/26.4/server.jar` when it needs to bake content images. It checks the EULA and the images on every start. Java and the data generator are only needed when building from source.
+After checking the EULA, Glowberry downloads and verifies Mojang's Minecraft 26.4 server jar in `cache/26.4/server.jar` when it needs to bake content images. It checks the EULA and the images on every start. Java is needed for datagen when building Glowberry from a checkout. Release builds carry the reports needed for compiling mods.
 
 Set `GLOWBERRY_SERVER_JAR` to use a local copy of the pinned jar, or `GLOWBERRY_CACHE` to move the cache. `glowberry bake` prepares the images and exits without opening a world. It also accepts `--jar <path>`.
 
@@ -99,6 +99,21 @@ Fill all twelve inward-facing frames of a stronghold portal with eyes of ender t
 Use the temporary End switch on a test world. New End chunks generate as void outside the arrival platform. An operator can place an exit portal with `/setblock`. Saved void chunks will stay void when terrain generation arrives. Terrain, features and the dragon fight are still to come.
 
 Piglins attack players without gold armour. Opening a chest in sight or mining gold nearby can anger them even through gold armour. Give an adult a gold ingot or drop one nearby and it will admire it before throwing back a reward from the vanilla barter table. Brutes wield golden axes and return to their posts. Zombified piglins start neutral, alert their neighbours when attacked and can drop rotten flesh, gold nuggets or gold ingots. Hoglins toss targets into the air, avoid warped fungus and breed when fed crimson fungus. Hoglins become zoglins after 301 ticks in the Overworld, and piglins and brutes become zombified piglins.
+
+## Compiled mods
+
+Install a trusted Rust mod crate in `mods/` beside the world. Glowberry compiles it with Cargo, caches the resulting server in `mods/.build/` and starts it automatically. Run `glowberry build` to prepare the binary separately. Set `GLOWBERRY_AUTO_BUILD=false` to require that step before startup.
+
+To try [Timber](examples/mods/timber) with a local Glowberry build, run the following from the checkout after datagen.
+
+```sh
+mkdir -p run/mods
+cp -R examples/mods/timber run/mods/
+cd run
+GLOWBERRY_SOURCE="$(realpath ..)" GLOWBERRY_EULA=true ../target/release/glowberry
+```
+
+Timber fells connected natural logs when you sneak and break one with an axe. It also adds a furnace recipe that turns rotten flesh into leather. See [Extensibility](docs/extensibility.md#mods) for the manifest, API and supported data files.
 
 ## Plugins
 

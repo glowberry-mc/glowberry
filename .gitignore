@@ -17,6 +17,7 @@
 /site/node_modules/
 # Runtime plugin inputs, cached native artifacts, and the helper's build output.
 /plugins/
+/mods/
 /tools/glowberry-plugc/target/
 *.wasm
 *.cwasm
