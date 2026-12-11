@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: run.sh seeds <seed>... | trace <seed> | surface-scan <directory> | placements <entity>... | winter-data | score <x,z>... <continents> <ridges>
+# Usage: run.sh seeds <seed>... | trace <seed> | surface-scan <directory> [seed|flooded] | placements <entity>... | winter-data | score <x,z>... <continents> <ridges>
 set -euo pipefail
 here="$(dirname "$0")"
 if [ "${1:-}" = surface-scan ]; then
@@ -10,7 +10,35 @@ if [ "${1:-}" = surface-scan ]; then
         exit 1
     fi
     printf '%s\n' 'online-mode=false' > "$work/server.properties"
-    exec "$here/../run-java.sh" "$here/SurfaceScan.java" "$work"
+    if [ "${3:-}" = flooded ]; then
+        # Keep the overworld climate search, but give every column open water.
+        python3 - "$work" "${GLOWBERRY_DATA_DIR:-$here/../../data/generated}" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+work, data = map(Path, sys.argv[1:])
+pack = work / "world/datapacks/flooded"
+resource = Path("data/minecraft/worldgen/noise_settings/overworld.json")
+settings = json.loads((data / resource).read_text())
+version = json.loads((data / "version.json").read_text())["pack_version"]
+format_version = [version["data_major"], version["data_minor"]]
+settings["sea_level"] = 90
+settings["noise_router"]["final_density"] = -1.0
+settings["aquifers"]["fluid_level_floodedness"] = 1.0
+settings["aquifers"]["fluid_level_spread"] = 0.0
+settings["disable_mob_generation"] = True
+(pack / resource).parent.mkdir(parents=True)
+(pack / resource).write_text(json.dumps(settings))
+(pack / "pack.mcmeta").write_text(json.dumps({"pack": {
+    "description": "Flooded overworld spawn probe",
+    "min_format": format_version,
+    "max_format": format_version,
+}}))
+PYTHON
+        set -- "$1" "$2" 42
+    fi
+    exec "$here/../run-java.sh" "$here/SurfaceScan.java" "$work" "${@:3}"
 fi
 if [ "${1:-}" = placements ] || [ "${1:-}" = winter-data ]; then
     work="$(mktemp -d)"

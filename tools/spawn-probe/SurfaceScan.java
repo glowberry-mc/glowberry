@@ -10,6 +10,8 @@ import jdk.jfr.consumer.RecordingFile;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.Services;
 import net.minecraft.server.WorldLoader;
@@ -37,11 +39,11 @@ import net.minecraft.world.level.storage.LevelDataAndDimensions;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
 
-/** Records which chunks vanilla finishes while looking for dry ground. */
+/** Records the saved spawn and which chunks vanilla finishes while looking for dry ground. */
 public final class SurfaceScan {
    public static void main(String[] args) {
       try {
-         run();
+         run(args.length == 0 ? Optional.empty() : Optional.of(Long.parseLong(args[0])));
       } catch (Exception error) {
          error.printStackTrace();
          System.exit(1);
@@ -49,7 +51,7 @@ public final class SurfaceScan {
       System.exit(0);
    }
 
-   private static void run() throws Exception {
+   private static void run(Optional<Long> seed) throws Exception {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
       var settings = new DedicatedServerSettings(Path.of("server.properties"));
@@ -59,7 +61,7 @@ public final class SurfaceScan {
          recording.enable(ChunkGenerationEvent.class).withThreshold(Duration.ZERO);
          recording.start();
          var packs = ServerPacksSource.createPackRepository(storage);
-         var stem = loadWorld(packs, settings);
+         var stem = loadWorld(packs, settings, seed);
          var server = new OfflineServer(storage, packs, stem, settings);
          try {
             server.open(storage, stem);
@@ -78,27 +80,36 @@ public final class SurfaceScan {
          .toList();
       Files.write(Path.of("spawn-chunks.txt"), chunks);
       Files.delete(trace);
+
+      var data = NbtIo.readCompressed(Path.of("world/level.dat"), NbtAccounter.uncompressedQuota())
+         .getCompoundOrEmpty("Data");
+      int[] spawn = data.getCompoundOrEmpty("spawn").getIntArray("pos").orElseThrow();
+      Files.writeString(Path.of("spawn.txt"), "%d %d %d%n".formatted(spawn[0], spawn[1], spawn[2]));
    }
 
-   private static WorldStem loadWorld(PackRepository packs, DedicatedServerSettings settings) {
+   private static WorldStem loadWorld(PackRepository packs, DedicatedServerSettings settings,
+                                      Optional<Long> seed) {
       var config = new WorldLoader.InitConfig(
          new WorldLoader.PackConfig(packs, WorldDataConfiguration.DEFAULT, false, true),
          Commands.CommandSelection.DEDICATED, settings.getProperties().functionPermissions);
       return WorldLoader.load(config, context -> {
          var registries = context.datapackWorldRegistries();
+         var preset = seed.isPresent() ? WorldPresets.NORMAL : WorldPresets.FLAT;
          var dimensions = registries.lookupOrThrow(Registries.WORLD_PRESET)
-            .getOrThrow(WorldPresets.FLAT).value().createWorldDimensions();
-         var flat = ((FlatLevelSource) dimensions.overworld()).settings();
-         // An unbroken sea makes the search try every chunk it can reach.
-         var layers = List.of(new FlatLayerInfo(1, Blocks.BEDROCK), new FlatLayerInfo(8, Blocks.WATER));
-         var generator = new FlatLevelSource(flat.withBiomeAndLayers(layers, Optional.empty(), flat.getBiome()));
-         dimensions = dimensions.replaceOverworldGenerator(registries, generator);
+            .getOrThrow(preset).value().createWorldDimensions();
+         if (seed.isEmpty()) {
+            var flat = ((FlatLevelSource) dimensions.overworld()).settings();
+            // An unbroken sea makes the search try every chunk it can reach.
+            var layers = List.of(new FlatLayerInfo(1, Blocks.BEDROCK), new FlatLayerInfo(8, Blocks.WATER));
+            var generator = new FlatLevelSource(flat.withBiomeAndLayers(layers, Optional.empty(), flat.getBiome()));
+            dimensions = dimensions.replaceOverworldGenerator(registries, generator);
+         }
          var baked = dimensions.bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
          var worldSettings = new LevelSettings("Spawn scan", GameType.SURVIVAL,
             new LevelSettings.DifficultySettings(Difficulty.PEACEFUL, false, false),
             true, context.dataConfiguration());
          var data = new PrimaryLevelData(worldSettings, baked.specialWorldProperty(), Lifecycle.stable());
-         var generation = new WorldGenSettings(new WorldOptions(42, false, false), dimensions);
+         var generation = new WorldGenSettings(new WorldOptions(seed.orElse(42L), false, false), dimensions);
          return new WorldLoader.DataLoadOutput<>(
             new LevelDataAndDimensions.WorldDataAndGenSettings(data, generation),
             baked.dimensionsRegistryAccess());

@@ -18,7 +18,10 @@
 use glowberry_data::OVERWORLD_SPAWN_TARGETS;
 use glowberry_terrain::{Generator, Scratch};
 
-use super::{chunk::Chunk, generation};
+use super::{
+    chunk::{Chunk, LIGHT_HEIGHT},
+    generation,
+};
 
 /// An interval of one climate parameter, as `[min, max]`.
 type Interval = Option<[f32; 2]>;
@@ -124,22 +127,26 @@ fn column(chunk: &Chunk) -> Option<[i32; 3]> {
 
 /// Vanilla's spawn for a new world of this generator's seed.
 pub fn find(generator: &Generator) -> [i32; 3] {
-    let [x, z] = search(generator);
-    let (chunk_x, chunk_z) = (x >> 4, z >> 4);
     let mut scratch = Scratch::default();
-    let mut generate = |cx, cz| {
-        let generated = generator.generate_with(&mut scratch, cx, cz);
-        generation::convert(&generated, glowberry_light::Height::OVERWORLD)
-    };
+    find_surface(search(generator), |cx, cz| {
+        let terrain = generator.generate_with(&mut scratch, cx, cz);
+        column(&generation::convert(&terrain, LIGHT_HEIGHT))
+    })
+}
+
+fn find_surface(
+    [x, z]: [i32; 2],
+    mut dry_column: impl FnMut(i32, i32) -> Option<[i32; 3]>,
+) -> [i32; 3] {
+    let [cx, cz] = [x >> 4, z >> 4];
     for [dx, dz] in spiral() {
-        let (cx, cz) = (chunk_x + dx, chunk_z + dz);
-        if let Some([local_x, y, local_z]) = column(&generate(cx, cz)) {
-            return [cx * 16 + local_x, y, cz * 16 + local_z];
+        let [cx, cz] = [cx + dx, cz + dz];
+        if let Some([lx, y, lz]) = dry_column(cx, cz) {
+            return [cx * 16 + lx, y, cz * 16 + lz];
         }
     }
-    // Keep the climate search's chunk if no tested column is dry.
-    let chunk = generate(chunk_x, chunk_z);
-    [chunk_x * 16, chunk.height(2, 0, 0), chunk_z * 16]
+    // The flooded noise probe recorded spawn y 64 with a surface heightmap of 90.
+    [cx * 16 + 8, 64, cz * 16 + 8]
 }
 
 #[cfg(test)]
@@ -201,15 +208,37 @@ mod tests {
         assert_eq!((order.len(), sorted.len()), (121, 121));
         if let Some(path) = std::env::var_os("GLOWBERRY_SPAWN_SCAN") {
             let scan = std::fs::read_to_string(path).unwrap();
-            let expected: Vec<_> = scan
+            let mut expected: Vec<_> = scan
                 .lines()
                 .map(|line| {
                     let (x, z) = line.split_once(' ').unwrap();
                     [x.parse::<i32>().unwrap(), z.parse::<i32>().unwrap()]
                 })
                 .collect();
+            let [cx, cz] = expected[0];
+            for [x, z] in &mut expected {
+                *x -= cx;
+                *z -= cz;
+            }
             assert_eq!(order, expected);
         }
+    }
+
+    #[test]
+    fn all_water_spawn_matches_vanilla() {
+        // tools/spawn-probe/run.sh surface-scan <directory> flooded
+        let expected = if let Some(path) = std::env::var_os("GLOWBERRY_SPAWN_NOISE_SCAN") {
+            let dump = std::fs::read_to_string(path).unwrap();
+            let coordinates: Vec<_> = dump
+                .split_ascii_whitespace()
+                .map(|coordinate| coordinate.parse::<i32>().unwrap())
+                .collect();
+            coordinates.try_into().expect("three spawn coordinates")
+        } else {
+            [-24, 64, 8]
+        };
+        let origin = search(&Generator::new(42));
+        assert_eq!(find_surface(origin, |_, _| None), expected);
     }
 
     #[test]

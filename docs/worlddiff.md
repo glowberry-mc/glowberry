@@ -46,6 +46,14 @@ time the count doubles. Each slice compares a single block per pixel. Grey in
 a diff map marks a missing or unfinished chunk. The tool caps the combined
 image buffers at 256 MiB.
 
+## World spawn
+
+The [spawn probe](../tools/spawn-probe/README.md) records vanilla's chunk search
+and saved spawn without running a full world comparison. When all 121 chunks
+lack a dry column, a normal world places its spawn at the centre of the
+starting chunk at y 64. The flooded noise probe measured that height with the
+water surface set to 90.
+
 ## The Nether
 
 `--dimension the_nether` compares Nether chunks of the same world instead:

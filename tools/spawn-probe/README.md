@@ -8,6 +8,7 @@ nobody working on the spawn reads the search's source.
 tools/spawn-probe/run.sh seeds 0 42      # where the search lands for each seed
 tools/spawn-probe/run.sh trace 0         # every point it samples, in order
 tools/spawn-probe/run.sh surface-scan /tmp/spawn-surface
+tools/spawn-probe/run.sh surface-scan /tmp/spawn-flooded flooded
 tools/spawn-probe/run.sh placements minecraft:piglin minecraft:zombified_piglin minecraft:hoglin
 tools/spawn-probe/run.sh placements minecraft:ghast minecraft:strider
 tools/spawn-probe/run.sh score 0,0 100,0 -0.12 0.5
@@ -28,7 +29,14 @@ What it showed:
 - `surface-scan`: a water-covered flat world makes vanilla try every chunk
   before it gives up. Java Flight Recorder shows that spawn selection
   finishes 121 chunks in a square spiral, starting east and reaching five
-  chunks out on each axis. The probe records the order in `spawn-chunks.txt`.
+  chunks out on each axis. The probe records the order in `spawn-chunks.txt`
+  and reads the saved coordinates from `level.dat` into `spawn.txt`. Pass a
+  seed after the output directory to scan a normal noise world with structures
+  disabled. The flat scan saves `[8, -55, 8]`.
+- `surface-scan flooded`: seed 42's normal climate search with a temporary
+  data pack that floods every column and sets sea level to 90. Vanilla tries
+  all 121 chunks and saves `[-24, 64, 8]`. The spawn chunk's motion-blocking
+  heightmap reads 90 at both its corner and centre.
 
 The column within the chosen chunk, and the chunks tried after it, come from
 vanilla's own `level.dat` spawn for new worlds of chosen seeds, compared with
@@ -38,7 +46,9 @@ those seeds.
 Glowberry reads the climate targets from the data generator's overworld
 noise settings at build time. Run the spawn tests with
 `GLOWBERRY_SPAWN_SCAN=/tmp/spawn-surface/spawn-chunks.txt` to also compare the
-full chunk search order against the recorded scan.
+full chunk search order against either recorded scan. Set
+`GLOWBERRY_SPAWN_NOISE_SCAN=/tmp/spawn-flooded/spawn.txt` to replay the
+flooded noise world's saved coordinates.
 
 `placements` reports the mobs' heightmap, dimensions and placement type using
 the [mob probe](../mob-probe/README.md#spawn-rules). Its `rules nether` mode
