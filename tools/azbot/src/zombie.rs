@@ -1,6 +1,6 @@
 use azalea::{
     ecs::query::With,
-    entity::metadata::{Aggressive, OnFire, Zombie},
+    entity::metadata::{Aggressive, ExperienceOrb, OnFire, Zombie},
     prelude::*,
 };
 
@@ -63,14 +63,10 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         bot.username(),
         bot.health()?
     );
-    let mut resting = zombie.position()?;
     for _ in 0..6 {
         let Some(zombie) = bot.entity_by_minecraft_id(id)? else {
             break;
         };
-        if let Ok(position) = zombie.position() {
-            resting = position;
-        }
         if zombie.health().is_ok_and(|health| health == 0.0) {
             break;
         }
@@ -85,12 +81,18 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             .is_none_or(|zombie| zombie.health().is_ok_and(|health| health == 0.0)),
         "zombie survived the sword attacks"
     );
-    bot.write_command_packet(&format!(
-        "tp @s {:.5} {:.5} {:.5}",
-        resting.x, resting.y, resting.z
-    ));
+    // The last tracked zombie position can be several blocks from the drop.
+    // Follow the orbs as they move and only send a teleport for a new position.
+    let mut destination = None;
     for _ in 0..60 {
-        if bot.experience()?.total - xp >= 5 && bot.entity_by_minecraft_id(id)?.is_none() {
+        if let Some(orb) = bot.nearest_entity_by::<(), With<ExperienceOrb>>(|_| true)? {
+            if let Ok(at) = orb.position()
+                && destination != Some(at)
+            {
+                bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", at.x, at.y, at.z));
+                destination = Some(at);
+            }
+        } else if bot.experience()?.total - xp >= 5 && bot.entity_by_minecraft_id(id)?.is_none() {
             break;
         }
         bot.wait_ticks(1).await;
@@ -103,6 +105,11 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     eyre::ensure!(
         bot.entity_by_minecraft_id(id)?.is_none(),
         "dead zombie is still tracked"
+    );
+    eyre::ensure!(
+        bot.nearest_entity_by::<(), With<ExperienceOrb>>(|_| true)?
+            .is_none(),
+        "experience orb is still tracked"
     );
 
     bot.write_command_packet("weather clear");
