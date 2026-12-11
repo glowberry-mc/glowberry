@@ -4,24 +4,25 @@
 //! content is first used.
 //!
 //! The source is the data generator's output: `GLOWBERRY_DATA_DIR`, or the
-//! checkout's `data/generated` this binary was built in. Reading the server
+//! checkout's `data/generated` this binary was built in. Release artefacts
+//! look for `data/generated` in the working directory. Reading the server
 //! jar itself, with the EULA check and the download, comes next.
 //! Images go in `cache/<version>` in the working directory, or under
 //! `GLOWBERRY_CACHE`.
 
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::{env, path::PathBuf};
 
 use glowberry_bake::{DirSource, Source};
 use glowberry_data::VERSION_NAME;
 
+const DEFAULT_DATA_DIR: &str = match option_env!("GLOWBERRY_BUILD_DATA_DIR") {
+    Some(path) => path,
+    None => concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/generated"),
+};
+
 pub fn open() -> Result<(), String> {
-    let data = env::var_os("GLOWBERRY_DATA_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"),
-        PathBuf::from,
-    );
+    let data = env::var_os("GLOWBERRY_DATA_DIR")
+        .map_or_else(|| PathBuf::from(DEFAULT_DATA_DIR), PathBuf::from);
     let source = DirSource::new(&data).map_err(|e| e.to_string())?;
     // The binary's fact tables and the content must come from one version.
     // No baker reads this file, so reading it here doesn't record it.

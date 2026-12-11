@@ -157,7 +157,9 @@ impl Config {
         if write_defaults {
             if !properties.missing.is_empty() {
                 properties.append_missing();
-                properties.save(path)?;
+                if let Err(error) = properties.save(path) {
+                    tracing::warn!("{error}");
+                }
             }
             config.properties_path = Some(path.to_owned());
         }
@@ -278,7 +280,7 @@ impl Config {
             return Ok(());
         };
         let mut file = Properties::open(path)?;
-        writeln!(file.missing, "{key}={value}").unwrap();
+        write_property(&mut file.missing, key, value);
         if let Some(entry) = file.entries.get(key) {
             file.original
                 .replace_range(entry.lines.clone(), &file.missing);
@@ -349,18 +351,25 @@ impl Properties {
     fn parse(original: &str) -> Result<BTreeMap<String, Entry>, &'static str> {
         let mut entries = BTreeMap::new();
         let mut rest = original;
-        while !rest.is_empty() {
+        'properties: while !rest.is_empty() {
             let start = original.len() - rest.len();
             let mut line = next_line(&mut rest);
-            if line.is_empty() || line.starts_with(['#', '!']) {
-                continue;
-            }
             let mut logical = String::new();
-            while line.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1 {
+            loop {
+                // A line containing only a continuation can leave the logical line empty.
+                if logical.is_empty() && (line.is_empty() || line.starts_with(['#', '!'])) {
+                    continue 'properties;
+                }
+                if line.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0 {
+                    logical.push_str(line);
+                    break;
+                }
                 logical.push_str(&line[..line.len() - 1]);
+                if rest.is_empty() {
+                    break;
+                }
                 line = next_line(&mut rest);
             }
-            logical.push_str(line);
             let mut escaped = false;
             let split = logical
                 .char_indices()
@@ -390,7 +399,7 @@ impl Properties {
     fn take(&mut self, key: &str, default: &str) -> String {
         self.entries.remove(key).map_or_else(
             || {
-                writeln!(self.missing, "{key}={default}").unwrap();
+                write_property(&mut self.missing, key, default);
                 default.into()
             },
             |entry| entry.value,
@@ -411,22 +420,20 @@ impl Properties {
     }
 
     fn save(&self, path: &Path) -> Result<(), String> {
-        let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let mut file = fs::OpenOptions::new()
+        // Opening follows symlinks and keeps the mode of an existing file.
+        fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
+            .create(true)
+            .truncate(true)
             .mode(0o600)
-            .open(&temporary)
-            .map_err(|e| format!("creating {}: {e}", temporary.display()))?;
-        let result = file
-            .write_all(self.original.as_bytes())
-            .and_then(|()| fs::rename(&temporary, path));
-        if let Err(e) = result {
-            let _ = fs::remove_file(&temporary);
-            return Err(format!("writing {}: {e}", path.display()));
-        }
-        Ok(())
+            .open(path)
+            .and_then(|mut file| file.write_all(self.original.as_bytes()))
+            .map_err(|e| format!("writing {}: {e}", path.display()))
     }
+}
+
+fn write_property(text: &mut String, key: &str, value: &str) {
+    writeln!(text, "{key}={}", value.replace(':', "\\:")).unwrap();
 }
 
 fn next_line<'a>(rest: &mut &'a str) -> &'a str {
@@ -481,6 +488,8 @@ fn unescape(text: &str) -> Result<String, &'static str> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
     use super::*;
 
     struct TestDir(PathBuf);
@@ -524,7 +533,7 @@ mod tests {
 
         let original = fs::read_to_string(&path).unwrap();
         assert!(original.contains("server-ip=\n"));
-        assert!(original.contains("level-type=minecraft:normal\n"));
+        assert!(original.contains("level-type=minecraft\\:normal\n"));
         assert!(!original.contains("enable-command-block"));
         assert!(!original.contains("experimental-end"));
         Config::load_at(&path, true, |_| None).unwrap();
@@ -532,9 +541,10 @@ mod tests {
     }
 
     #[test]
-    fn rewrite_preserves_unknown_properties_and_comments() {
+    fn rewrite_preserves_symlinks_modes_unknown_properties_and_comments() {
         let dir = TestDir::new();
         let path = dir.0.join(FILE);
+        let target = dir.0.join("managed.properties");
         let original = concat!(
             "! Keep this comment\r\n",
             "motd: Old message\r\n",
@@ -545,22 +555,62 @@ mod tests {
             "difficulty=normal\n",
             "tail=\\\r",
         );
-        fs::write(&path, original).unwrap();
+        fs::write(&target, original).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink("managed.properties", &path).unwrap();
         let config = Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(config.motd, " leading\n🍒berries");
         assert_eq!(config.difficulty, Difficulty::Normal);
         assert!(fs::read_to_string(&path).unwrap().starts_with(original));
 
         config.save_property("difficulty", "hard").unwrap();
-        let rewritten = fs::read_to_string(&path).unwrap();
+        config.save_property("white-list", "false").unwrap();
+        assert_eq!(
+            fs::read_link(&path).unwrap(),
+            Path::new("managed.properties")
+        );
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        let rewritten = fs::read_to_string(&target).unwrap();
         assert!(rewritten.starts_with(&original.replace("difficulty=normal", "difficulty=hard")));
         let entries = Properties::parse(&rewritten).unwrap();
         assert_eq!(entries["unknown:option"].value, "new value");
         assert_eq!(entries["tail"].value, "");
+        assert_eq!(entries["white-list"].value, "false");
         assert_eq!(
             Config::load_at(&path, true, |_| None).unwrap().difficulty,
             Difficulty::Hard,
         );
+    }
+
+    #[test]
+    fn defaults_are_used_when_the_file_cannot_be_created() {
+        let dir = TestDir::new();
+        let path = dir.0.join("missing").join(FILE);
+        let config = Config::load_at(&path, true, |_| None).unwrap();
+        assert_eq!(config.difficulty, Difficulty::Easy);
+        assert!(config.save_property("difficulty", "hard").is_err());
+    }
+
+    #[test]
+    fn empty_continuations_skip_blank_lines_and_comments() {
+        let entries = Properties::parse(concat!(
+            "\\\n",
+            "  # ignored \\uXXXX\\\n",
+            "first=yes\n",
+            "\\\r\n",
+            "  ! ignored\r\n",
+            "\\\n",
+            " \t\n",
+            "second=\\\n",
+            "  # kept\n",
+        ))
+        .unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries["first"].value, "yes");
+        assert_eq!(entries["second"].value, "# kept");
     }
 
     #[test]

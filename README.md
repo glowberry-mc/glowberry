@@ -29,7 +29,7 @@ On first start Glowberry writes `server.properties` in its working directory wit
 | `spawn-protection` | `16` blocks around Overworld spawn with operators present. `0` disables it | |
 | `network-compression-threshold` | `256` bytes. A negative value disables compression | |
 
-Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/difficulty` and `/whitelist on` or `off` are saved to the file. Environment overrides apply on each start and are kept out of the file.
+Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/difficulty` and `/whitelist on` or `off` are saved to the file. If a write fails, the server logs a warning and uses the settings for the current session. Environment overrides apply on each start and are kept out of the file.
 
 Choose `minecraft:normal` or `minecraft:flat` for new worlds. The seed can be a number or text, which is hashed. Existing worlds keep their generation settings. Players who have already joined keep their game mode. Use `/gamemode` to change it.
 
@@ -40,7 +40,7 @@ Glowberry-specific settings are environment-only.
 - `GLOWBERRY_TAB_STATS=true` shows tick time, chunk generation and memory under the player list.
 - `GLOWBERRY_DATA_DIR` selects the vanilla data source and defaults to the checkout's `data/generated`. `GLOWBERRY_CACHE` selects the content image cache and defaults to `cache` in the working directory.
 
-The Release build workflow uploads a Linux x86_64 binary archive and SHA-256 checksum for manual runs and `v*` tags. To run a downloaded build, generate the matching vanilla data locally and point `GLOWBERRY_DATA_DIR` at it.
+The Release build workflow uploads a Linux x86_64 archive containing `glowberry` and its sibling plugin compiler `glowberry-plugc`, plus a SHA-256 checksum. It runs manually and for `v*` tags using a fixed Rust version. To run a downloaded build, generate the matching vanilla data locally in the working directory's `data/generated` or point `GLOWBERRY_DATA_DIR` at it.
 
 Glowberry keeps its world in vanilla's 26.4 Anvil layout. It opens worlds saved by vanilla 26.4 and vanilla opens Glowberry's. A folder without a `level.dat` becomes a new world, spawning where vanilla would for its seed. Worlds from older versions can't be opened yet: vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry doesn't do yet. It shows those chunks empty and never saves over them.
 
