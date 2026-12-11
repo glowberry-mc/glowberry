@@ -327,6 +327,31 @@ impl Checked {
         })
     }
 
+    /// Reads a deferred section without keeping the resident records.
+    /// Check the copy of the root before trusting its section descriptor.
+    pub fn read_section<R: Pod, T: Pod>(
+        file: &File,
+        key: &[u8; 16],
+        select: impl FnOnce(&R) -> Section<T>,
+    ) -> Result<View<T>, OpenError> {
+        let (header, end) = Self::read_header(file, key)?;
+        let offset = header.root.offset as usize;
+        let size = header.root.len as usize;
+        if size != size_of::<R>() {
+            return Err(OpenError::Damaged("its root has another layout".into()));
+        }
+        let mut root = R::zeroed();
+        let bytes = bytemuck::bytes_of_mut(&mut root);
+        let mut hash = Self::hasher(&header);
+        Self::hash_bytes(file, offset - HEADER_LEN, &mut hash)?;
+        Self::read_exact(file, bytes)?;
+        hash.update(bytes);
+        Self::hash_bytes(file, end - offset - size, &mut hash)?;
+        Self::check_hash(&header, hash)?;
+        Self::check_end(file)?;
+        Image::read_section(select(&root), header.resident as usize, file)
+    }
+
     fn check(bytes: &[u8], key: &[u8; 16]) -> Result<Header, String> {
         let header: Header = bytes
             .get(..HEADER_LEN)
@@ -482,46 +507,60 @@ impl Image {
     /// Reads one deferred section into its own checked allocation. The
     /// caller keeps the returned view so each used section is read once.
     pub fn section<T: Pod>(&'static self, section: Section<T>) -> View<T> {
+        if let Some(file) = &self.deferred {
+            let file = file.lock().unwrap_or_else(PoisonError::into_inner);
+            return Self::read_section(section, self.base, &file).unwrap_or_else(|err| match err {
+                OpenError::Damaged(reason) => panic!("a deferred content section {reason}"),
+                OpenError::Io(err) => panic!("reading a deferred content section: {err}"),
+            });
+        }
+        Self::keep_section(section, |bytes| {
+            bytes.copy_from_slice(self.slice(section.0.bytes));
+            Ok(())
+        })
+        .unwrap_or_else(|_| panic!("a deferred content section failed its checksum"))
+    }
+
+    fn read_section<T: Pod>(
+        section: Section<T>,
+        resident: usize,
+        mut file: &File,
+    ) -> Result<View<T>, OpenError> {
+        let span = section.0.bytes.raw();
+        if (span.offset as usize) < HEADER_LEN
+            || (span.offset as usize)
+                .checked_add(span.len as usize)
+                .is_none_or(|end| end > resident)
+        {
+            return Err(OpenError::Damaged("is out of bounds".into()));
+        }
+        Self::keep_section(section, |bytes| {
+            file.seek(SeekFrom::Start(u64::from(span.offset)))
+                .map_err(OpenError::Io)?;
+            Checked::read_exact(file, bytes)
+        })
+    }
+
+    fn keep_section<T: Pod>(
+        section: Section<T>,
+        read: impl FnOnce(&mut [u8]) -> Result<(), OpenError>,
+    ) -> Result<View<T>, OpenError> {
         let section = section.0;
-        let span = section.bytes.raw();
-        let len = span.len as usize;
-        let resident = if self.deferred.is_some() {
-            assert!(
-                (span.offset as usize)
-                    .checked_add(len)
-                    .is_some_and(|end| end <= self.base)
-                    && span.offset as usize >= HEADER_LEN,
-                "a content image section is out of bounds"
-            );
-            None
-        } else {
-            Some(self.slice(section.bytes))
-        };
+        let len = section.bytes.len();
         let mut words = vec![0u64; len.div_ceil(RECORD_ALIGN)];
         let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
-        if let Some(resident) = resident {
-            bytes.copy_from_slice(resident);
-        } else if let Some(file) = &self.deferred {
-            let read = {
-                let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
-                file.seek(SeekFrom::Start(u64::from(span.offset)))
-                    .and_then(|_| file.read_exact(bytes))
-            };
-            read.expect("reading a deferred content section");
+        read(bytes)?;
+        if xxhash_rust::xxh3::xxh3_64(bytes) != section.checksum {
+            return Err(OpenError::Damaged("failed its checksum".into()));
         }
-        assert_eq!(
-            xxhash_rust::xxh3::xxh3_64(bytes),
-            section.checksum,
-            "a deferred content section changed after startup"
-        );
         let words = Box::leak(words.into_boxed_slice());
-        Box::leak(Box::new(Image {
+        Ok(Box::leak(Box::new(Image {
             bytes: &bytemuck::cast_slice(words)[..len],
             base: 0,
             root: section.root,
             deferred: None,
         }))
-        .root()
+        .root())
     }
 }
 
@@ -663,17 +702,26 @@ mod tests {
         let first = writer.section(|out| out.slice(&[3u64; 4096]));
         let second = writer.section(|out| out.str("second"));
         writer.begin_index();
+        writer.slice(&[5u64; 1024]);
         writer.root(&[first.0, second.0]);
         let bytes = writer.finish([7; 16], [0; 20], &[], [0; 16]).unwrap();
         std::fs::write(&path, bytes).unwrap();
         let file = File::open(&path).unwrap();
+        let early = Checked::read_section(&file, &[7; 16], |root: &[SectionRaw; 2]| {
+            Section::<Span<u64>>(root[0], PhantomData)
+        })
+        .ok()
+        .unwrap();
+        assert_eq!(early.slice(*early), [3; 4096]);
         let image = Checked::read(&file, &[7; 16]).ok().unwrap().keep();
-        assert_eq!(image.bytes.len(), size_of::<[SectionRaw; 2]>());
+        assert_eq!(image.bytes.len(), 8192 + size_of::<[SectionRaw; 2]>());
         let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         writer
             .seek(SeekFrom::Start(u64::from(second.0.bytes.raw().offset)))
             .unwrap();
         std::io::Write::write_all(&mut writer, b"X").unwrap();
+        let damaged = Checked::read_section(&file, &[7; 16], |_: &[SectionRaw; 2]| first);
+        assert!(matches!(damaged, Err(OpenError::Damaged(_))));
         assert!(std::panic::catch_unwind(|| image.section(second)).is_err());
 
         writer

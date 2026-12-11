@@ -111,8 +111,7 @@ type TradeSets = [(&'static str, [TradeSet; 5])];
 pub(crate) fn trade_data() -> &'static TradeSets {
     static DATA: OnceLock<&TradeSets> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = crate::bake::content();
-        let view = root.image().section(root.trades);
+        let view = crate::bake::section(|root| root.trades);
         let mut names = Decoded::default();
         let mut effects = Decoded::default();
         let trades = view
@@ -192,8 +191,7 @@ pub(crate) struct Schedule {
 pub(crate) fn schedule_data() -> &'static Schedule {
     static DATA: OnceLock<Schedule> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = crate::bake::content();
-        let view = root.image().section(root.villager_schedule);
+        let view = crate::bake::section(|root| root.villager_schedule);
         let frames = |span| -> &'static [(u32, Activity)] {
             view.slice(span)
                 .iter()

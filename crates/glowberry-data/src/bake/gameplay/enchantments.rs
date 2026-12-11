@@ -133,8 +133,7 @@ pub(crate) struct Definitions {
 pub(crate) fn definitions() -> &'static Definitions {
     static DATA: OnceLock<Definitions> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = crate::bake::content();
-        let view = root.image().section(root.enchantments);
+        let view = crate::bake::section(|root| root.enchantments);
         let registry = SyncedRegistry::get(ENCHANTMENT).expect("enchantment registry");
         let mut decoder = Decoder::default();
         let mut effects = Decoded::default();
@@ -360,7 +359,11 @@ impl Baker<'_> {
                 other => return Err(file.invalid(format!("unknown enchantment slot {other}"))),
             };
         }
-        let supported = self.set(&json["supported_items"], ITEM)?;
+        let items = &json["supported_items"];
+        if !items.is_string() && !items.is_array() {
+            return Err(file.invalid("expected supported_items to name an item, a tag or a list"));
+        }
+        let supported = self.set(items, ITEM)?;
         let primary = match json.get("primary_items") {
             Some(items) => self.set(items, ITEM)?,
             None => supported,

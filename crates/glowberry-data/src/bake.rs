@@ -50,8 +50,14 @@ pub(crate) fn content() -> View<DataRoot> {
     CONTENT.get()
 }
 
+pub(crate) fn section<T: Pod>(select: impl FnOnce(&DataRoot) -> Section<T>) -> View<T> {
+    CONTENT.section(select)
+}
+
 #[cold]
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
+    // Validate the enchantment definitions before loot reads them for its options.
+    let enchantments = out.try_section(|out| gameplay::enchantments::bake(source, out))?;
     let loot = out.try_section(|out| loot::bake(source, out))?;
     let files: Vec<_> = source
         .resources("recipe")?
@@ -61,7 +67,6 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let crafting = out.try_section(|out| recipes::crafting(&files, out))?;
     let cooking = out.try_section(|out| recipes::cooking(source, &files, out))?;
     let book = out.try_section(|out| recipe_book::bake(source, &files, out))?;
-    let enchantments = out.try_section(|out| gameplay::enchantments::bake(source, out))?;
     let trades = out.try_section(|out| gameplay::villagers::bake_trades(source, out))?;
     let villager_schedule = out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
     let spawning = gameplay::spawning::Sections::bake(source, out)?;

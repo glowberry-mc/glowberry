@@ -160,8 +160,7 @@ impl Sections {
 pub(crate) fn biome_data() -> &'static Biomes {
     static DATA: OnceLock<Biomes> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = crate::bake::content();
-        let view = root.image().section(root.spawning.biomes);
+        let view = crate::bake::section(|root| root.spawning.biomes);
         Biomes {
             climates: view
                 .slice(view.climates)
@@ -195,8 +194,7 @@ pub(crate) fn biome_data() -> &'static Biomes {
 pub(crate) fn structure_data() -> &'static [&'static [StructureSpawns]; CATEGORIES.len()] {
     static DATA: OnceLock<[&[StructureSpawns]; CATEGORIES.len()]> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = crate::bake::content();
-        let view = root.image().section(root.spawning.structures);
+        let view = crate::bake::section(|root| root.spawning.structures);
         view.lists.map(|list| {
             let records = view
                 .slice(list)
@@ -222,8 +220,7 @@ pub(crate) fn structure_data() -> &'static [&'static [StructureSpawns]; CATEGORI
 pub(crate) fn variant_data() -> &'static Variants {
     static DATA: OnceLock<&Variants> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = crate::bake::content();
-        let view = root.image().section(root.spawning.variants);
+        let view = crate::bake::section(|root| root.spawning.variants);
         view.slice(view.registries)
             .iter()
             .map(|registry| {
@@ -251,8 +248,7 @@ pub(crate) fn variant_data() -> &'static Variants {
 pub(crate) fn light_data() -> &'static Light {
     static DATA: OnceLock<Light> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = crate::bake::content();
-        let view = root.image().section(root.spawning.light);
+        let view = crate::bake::section(|root| root.spawning.light);
         Light {
             sky: view
                 .slice(view.sky)
@@ -268,8 +264,7 @@ pub(crate) fn light_data() -> &'static Light {
 pub(crate) fn spawn_targets() -> &'static [SpawnTarget] {
     static DATA: OnceLock<&[SpawnTarget]> = OnceLock::new();
     DATA.get_or_init(|| {
-        let root = crate::bake::content();
-        let view = root.image().section(root.spawning.targets);
+        let view = crate::bake::section(|root| root.spawning.targets);
         view.slice(view.targets)
             .iter()
             .map(|r| std::array::from_fn(|i| ((r.present & (1 << i)) != 0).then_some(r.ranges[i])))

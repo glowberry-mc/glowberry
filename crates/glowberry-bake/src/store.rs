@@ -18,7 +18,7 @@ use tracing::{info, warn};
 use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 
 use crate::{
-    Error, Source, View, Writer,
+    Error, Section, Source, View, Writer,
     image::{Checked, Image, OpenError},
     source::{Recorder, replay},
 };
@@ -59,6 +59,18 @@ impl<T: Pod> Content<T> {
         *self
             .root
             .get_or_init(|| load(&self.spec).unwrap_or_else(|e| panic!("{e}")).root())
+    }
+
+    /// Reads one deferred section even if nothing has needed the resident
+    /// records yet. The caller caches its view after the first read.
+    pub fn section<U: Pod>(&self, select: impl FnOnce(&T) -> Section<U>) -> View<U> {
+        let mut images = images();
+        let opened = opened(&mut images, &self.spec).unwrap_or_else(|e| panic!("{e}"));
+        match opened {
+            Opened::Kept(image) => image.section(select(&image.root())),
+            Opened::Checked { file, key } => Checked::read_section(file, key, select)
+                .unwrap_or_else(|err| panic!("{}", changed(&self.spec, err))),
+        }
     }
 }
 
@@ -165,6 +177,24 @@ pub fn build_key(specs: &[Spec]) -> String {
 /// The image, read and kept for the life of the process.
 fn load(spec: &Spec) -> Result<&'static Image, Error> {
     let mut images = images();
+    let opened = opened(&mut images, spec)?;
+    let (file, key) = match opened {
+        Opened::Kept(image) => return Ok(image),
+        Opened::Checked { file, key } => (file, key),
+    };
+    // The file checked at startup, read again: its inputs were checked
+    // then, and the checksum still has to hold for this copy.
+    let image = Checked::read(file, key)
+        .map_err(|err| changed(spec, err))?
+        .keep();
+    *opened = Opened::Kept(image);
+    Ok(image)
+}
+
+fn opened<'a>(
+    images: &'a mut Vec<(&'static str, Opened)>,
+    spec: &Spec,
+) -> Result<&'a mut Opened, Error> {
     let index = match images.iter().position(|(name, _)| *name == spec.name) {
         Some(index) => index,
         None => {
@@ -172,23 +202,15 @@ fn load(spec: &Spec) -> Result<&'static Image, Error> {
             images.len() - 1
         }
     };
-    let (file, key) = match &images[index].1 {
-        Opened::Kept(image) => return Ok(image),
-        Opened::Checked { file, key } => (file, key),
-    };
-    // The file checked at startup, read again: its inputs were checked
-    // then, and the checksum still has to hold for this copy.
-    let image = Checked::read(file, key)
-        .map_err(|e| {
-            Error::new(format!(
-                "the {} content image changed after startup ({})",
-                spec.name,
-                reason(e)
-            ))
-        })?
-        .keep();
-    images[index].1 = Opened::Kept(image);
-    Ok(image)
+    Ok(&mut images[index].1)
+}
+
+fn changed(spec: &Spec, err: OpenError) -> Error {
+    Error::new(format!(
+        "the {} content image changed after startup ({})",
+        spec.name,
+        reason(err)
+    ))
 }
 
 /// The images this process has checked or read, by name. One open at a
