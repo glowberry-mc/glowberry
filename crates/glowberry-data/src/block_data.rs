@@ -4,7 +4,18 @@ include!(concat!(env!("OUT_DIR"), "/block_data.rs"));
 
 macro_rules! registry_id {
     ($ty:ident, $registry:literal) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(
+            Clone,
+            Copy,
+            Debug,
+            PartialEq,
+            Eq,
+            PartialOrd,
+            Ord,
+            Hash,
+            bytemuck::Pod,
+            bytemuck::Zeroable,
+        )]
         #[repr(transparent)]
         pub struct $ty(pub u16);
 

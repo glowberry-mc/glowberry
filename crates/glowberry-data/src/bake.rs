@@ -8,12 +8,13 @@
 // Shared with the build script, which reads parts this doesn't.
 #[allow(dead_code)]
 mod book;
+pub(crate) mod loot;
 mod nbt;
 
 use std::collections::HashMap;
 
 use glowberry_bake::{
-    Content, Error, Pod, Source, Span, Spec, View, Writer, Zeroable, resource_path,
+    Content, Error, Pod, Section, Source, Span, Spec, View, Writer, Zeroable, resource_path,
 };
 
 use crate::{StaticRegistry, SyncedRegistry, recipe_book::BOOK_RECIPES};
@@ -27,6 +28,7 @@ pub struct DataRoot {
     pub registry_nbt: Span<Span<u8>>,
     /// The recipe book's displays, by display id.
     pub book_displays: Span<BookDisplay>,
+    pub(crate) loot: Section<loot::LootRoot>,
 }
 
 /// Where one recipe book display's bytes sit in the data image.
@@ -56,11 +58,14 @@ pub(crate) fn content() -> View<DataRoot> {
 }
 
 fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
+    let loot = out.section(|out| loot::bake(source, out).unwrap_or_else(|e| panic!("{e}")));
+    out.begin_index();
     let registry_nbt = registry_nbt(source, out)?;
     let book_displays = book_displays(source, out)?;
     out.root(&DataRoot {
         registry_nbt,
         book_displays,
+        loot,
     });
     Ok(())
 }

@@ -13,12 +13,13 @@
 
 use std::sync::Arc;
 
+use glowberry_bake::View;
 use glowberry_data::{
     BlockState, ItemId, SyncedRegistry,
     loot::{
-        BlockMatch, BonusFormula, ItemSet, LootCondition, LootEntry, LootFunction,
-        LootFunctionKind, LootNumber, LootPool, LootTable, PIGLIN_BARTERING, ToolMatch,
-        chest_table,
+        BlockMatch, BonusFormula, ConditionRecord, EntryRecord, FunctionRecord, ItemSet,
+        LootCondition, LootEntry, LootFunctionKind, LootList, LootNumber, LootPool, LootRecord,
+        LootTable, ToolMatch, chest_table, piglin_bartering,
     },
 };
 use glowberry_features::random::CarverRandom;
@@ -166,7 +167,7 @@ pub fn piglin_barter(rng: &mut Rng) -> SmallVec<[ItemStack; 1]> {
         block_at: &|_| state,
     };
     let mut stacks = SmallVec::new();
-    roll_table(&PIGLIN_BARTERING, &context, rng, &mut |drop| {
+    roll_table(piglin_bartering(), &context, rng, &mut |drop| {
         split(drop, &mut |stack| stacks.push(stack))
     });
     stacks
@@ -179,7 +180,7 @@ fn shuffle<T>(values: &mut [T], rng: &mut impl LootRandom) {
 }
 
 fn fill(
-    table: &LootTable,
+    table: LootTable,
     context: &Breaking<'_>,
     rng: &mut impl LootRandom,
     items: &mut [ItemStack],
@@ -275,7 +276,7 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
 }
 
 fn roll_table<R: LootRandom>(
-    table: &LootTable,
+    table: LootTable,
     context: &Breaking<'_>,
     rng: &mut R,
     out: &mut dyn FnMut(Drop),
@@ -284,13 +285,13 @@ fn roll_table<R: LootRandom>(
         modify(&mut drop, table.modifiers, context, rng);
         out(drop);
     };
-    for pool in table.pools {
+    for pool in table.pools.iter() {
         roll_pool(pool, context, rng, &mut apply_table);
     }
 }
 
 fn roll_pool<R: LootRandom>(
-    pool: &LootPool,
+    pool: LootPool,
     context: &Breaking<'_>,
     rng: &mut R,
     out: &mut dyn FnMut(Drop, &mut R),
@@ -305,13 +306,13 @@ fn roll_pool<R: LootRandom>(
             (float(pool.bonus, rng) * context.luck).floor() as i64
         };
     for _ in 0..rolls {
-        let mut candidates = SmallVec::<[&LootEntry; 8]>::new();
-        for entry in pool.entries {
+        let mut candidates = SmallVec::<[View<EntryRecord>; 8]>::new();
+        for entry in pool.entries.entries() {
             expand(entry, context, rng, &mut candidates);
         }
-        let weight = |entry: &LootEntry| weight(entry, context.luck);
+        let weight = |entry: &View<EntryRecord>| weight(entry, context.luck);
         candidates.retain(|entry| weight(entry) > 0);
-        let total: u32 = candidates.iter().map(|e| weight(e)).sum();
+        let total: u32 = candidates.iter().map(&weight).sum();
         let chosen = match candidates.len() {
             0 => continue,
             1 => candidates[0],
@@ -322,19 +323,19 @@ fn roll_pool<R: LootRandom>(
                 for candidate in &candidates {
                     index -= i64::from(weight(candidate));
                     if index < 0 {
-                        chosen = candidate;
+                        chosen = *candidate;
                         break;
                     }
                 }
                 chosen
             }
         };
-        match chosen {
+        match chosen.decode(chosen.image()) {
             LootEntry::Item {
                 item, modifiers, ..
             } => {
                 let mut drop = Drop {
-                    item: *item,
+                    item,
                     count: 1,
                     block_state: None,
                     enchantment: None,
@@ -350,7 +351,7 @@ fn roll_pool<R: LootRandom>(
                 ..
             } => {
                 if let Some(table) = chest_table(name) {
-                    for nested_pool in table.pools {
+                    for nested_pool in table.pools.iter() {
                         roll_pool(nested_pool, context, rng, &mut |mut drop, rng| {
                             modify(&mut drop, table.modifiers, context, rng);
                             modify(&mut drop, modifiers, context, rng);
@@ -365,33 +366,23 @@ fn roll_pool<R: LootRandom>(
     }
 }
 
-fn weight(entry: &LootEntry, luck: f32) -> u32 {
-    match entry {
-        LootEntry::Item {
-            weight, quality, ..
-        }
-        | LootEntry::Table {
-            weight, quality, ..
-        } => {
-            if luck == 0.0 {
-                *weight
-            } else {
-                (*weight as f32 + *quality as f32 * luck).floor() as u32
-            }
-        }
-        _ => 1,
+fn weight(entry: &EntryRecord, luck: f32) -> u32 {
+    if luck == 0.0 {
+        entry.weight
+    } else {
+        (entry.weight as f32 + entry.quality as f32 * luck).floor() as u32
     }
 }
 
 /// Adds the entries this one stands for to `candidates`. Returns whether
 /// its conditions passed, which alternatives use to pick the first.
-fn expand<'t, R: LootRandom>(
-    entry: &'t LootEntry,
+fn expand<R: LootRandom>(
+    entry: View<EntryRecord>,
     context: &Breaking<'_>,
     rng: &mut R,
-    candidates: &mut SmallVec<[&'t LootEntry; 8]>,
+    candidates: &mut SmallVec<[View<EntryRecord>; 8]>,
 ) -> bool {
-    match entry {
+    match entry.decode(entry.image()) {
         LootEntry::Item { conditions, .. }
         | LootEntry::Table { conditions, .. }
         | LootEntry::Dynamic { conditions } => {
@@ -407,26 +398,30 @@ fn expand<'t, R: LootRandom>(
         } => {
             all(conditions, context, rng)
                 && children
-                    .iter()
+                    .entries()
                     .any(|child| expand(child, context, rng, candidates))
         }
         LootEntry::Unsupported => false,
     }
 }
 
-fn all<R: LootRandom>(conditions: &[LootCondition], context: &Breaking<'_>, rng: &mut R) -> bool {
+fn all<R: LootRandom>(
+    conditions: LootList<ConditionRecord>,
+    context: &Breaking<'_>,
+    rng: &mut R,
+) -> bool {
     conditions.iter().all(|c| test(c, context, rng))
 }
 
-fn test<R: LootRandom>(condition: &LootCondition, context: &Breaking<'_>, rng: &mut R) -> bool {
+fn test<R: LootRandom>(condition: LootCondition, context: &Breaking<'_>, rng: &mut R) -> bool {
     match condition {
         LootCondition::SurvivesExplosion => context
             .explosion_radius
             .is_none_or(|radius| rng.next_f32() <= radius.recip()),
         LootCondition::AnyOf(terms) => terms.iter().any(|c| test(c, context, rng)),
         LootCondition::AllOf(terms) => all(terms, context, rng),
-        LootCondition::Inverted(term) => !test(term, context, rng),
-        LootCondition::RandomChance(chance) => rng.next_f32() < *chance,
+        LootCondition::Inverted(term) => !test(term.term(), context, rng),
+        LootCondition::RandomChance(chance) => rng.next_f32() < chance,
         LootCondition::TableBonus {
             enchantment,
             chances,
@@ -435,14 +430,14 @@ fn test<R: LootRandom>(condition: &LootCondition, context: &Breaking<'_>, rng: &
             let chance = chances[level.min(chances.len() - 1)];
             rng.next_f32() < chance
         }
-        LootCondition::MatchBlock(matcher) => matches_block(matcher, context.state),
+        LootCondition::MatchBlock(matcher) => matches_block(&matcher, context.state),
         LootCondition::LocationCheck { offset, block } => {
             let [dx, dy, dz] = offset.map(|d| d as i32);
             let pos = BlockPos::new(context.pos.x + dx, context.pos.y + dy, context.pos.z + dz);
-            matches_block(block, (context.block_at)(pos))
+            matches_block(&block, (context.block_at)(pos))
         }
         LootCondition::EntityPresent => context.breaker,
-        LootCondition::MatchTool(matcher) => matches_tool(matcher, context.tool),
+        LootCondition::MatchTool(matcher) => matches_tool(&matcher, context.tool),
         LootCondition::Unsupported => false,
     }
 }
@@ -452,7 +447,7 @@ fn matches_block(matcher: &BlockMatch, state: BlockState) -> bool {
         && matcher
             .state
             .iter()
-            .all(|&(name, value)| state.get_str(name) == Some(value))
+            .all(|(name, value)| state.get_str(name) == Some(value))
 }
 
 fn matches_tool(matcher: &ToolMatch, tool: &ItemStack) -> bool {
@@ -461,7 +456,7 @@ fn matches_tool(matcher: &ToolMatch, tool: &ItemStack) -> bool {
         && matcher
             .enchantments
             .iter()
-            .all(|&(name, min)| enchantment_level(tool, name) >= min)
+            .all(|(name, min)| enchantment_level(tool, name) >= min)
 }
 
 fn matches_item(set: &ItemSet, item: ItemId) -> bool {
@@ -490,15 +485,15 @@ pub fn enchantment_level(stack: &ItemStack, name: &str) -> u8 {
 
 fn modify<R: LootRandom>(
     drop: &mut Drop,
-    functions: &[LootFunction],
+    functions: LootList<FunctionRecord>,
     context: &Breaking<'_>,
     rng: &mut R,
 ) {
-    for function in functions {
+    for function in functions.iter() {
         if !all(function.conditions, context, rng) {
             continue;
         }
-        match &function.kind {
+        match function.kind {
             LootFunctionKind::EnchantRandomly {
                 options,
                 only_compatible,
@@ -511,7 +506,7 @@ fn modify<R: LootRandom>(
                     })
                     .collect();
                 if !options.is_empty() {
-                    let selected = options[rng.below(options.len() as u32) as usize];
+                    let selected = &options[rng.below(options.len() as u32) as usize];
                     let id = SyncedRegistry::get("minecraft:enchantment")
                         .unwrap()
                         .id_of(selected.name)
@@ -529,15 +524,15 @@ fn modify<R: LootRandom>(
             }
             LootFunctionKind::SetPotion(name) => drop.potion = Some(name),
             LootFunctionKind::SetCount { count, add } => {
-                let value = int(*count, rng);
-                drop.count = if *add { drop.count + value } else { value };
+                let value = int(count, rng);
+                drop.count = if add { drop.count + value } else { value };
             }
             LootFunctionKind::LimitCount { min, max } => {
                 if let Some(min) = min {
-                    drop.count = drop.count.max(*min);
+                    drop.count = drop.count.max(min);
                 }
                 if let Some(max) = max {
-                    drop.count = drop.count.min(*max);
+                    drop.count = drop.count.min(max);
                 }
             }
             LootFunctionKind::ApplyBonus {
@@ -545,11 +540,11 @@ fn modify<R: LootRandom>(
                 formula,
             } => {
                 let level = i64::from(enchantment_level(context.tool, enchantment));
-                drop.count = bonus(*formula, drop.count, level, rng);
+                drop.count = bonus(formula, drop.count, level, rng);
             }
             LootFunctionKind::CopyState { block, properties } => {
-                if context.state.block() == *block {
-                    let copied = properties.iter().filter_map(|&name| {
+                if context.state.block() == block {
+                    let copied = properties.iter().filter_map(|name| {
                         Some(BlockStateProperty {
                             name: name.into(),
                             value: context.state.get_str(name)?.into(),

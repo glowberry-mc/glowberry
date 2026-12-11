@@ -1,48 +1,116 @@
-//! Vanilla's block and chest loot tables as static data. The build script compiles
-//! each JSON table into these types, so a table is a tree of slices in
-//! rodata and evaluating it allocates nothing but the drops. The server
-//! evaluates them; this crate only describes them.
+//! Views over the block, chest and bartering loot in the data image.
 
-use crate::{BlockId, ItemId};
+use std::{fmt, sync::OnceLock};
 
-include!(concat!(env!("OUT_DIR"), "/loot.rs"));
+use glowberry_bake::{Image, Pod, Span, Str, View};
+
+pub use crate::bake::loot::{
+    ConditionRecord, EnchantmentRecord, EntryRecord, FunctionRecord, LevelRecord, PoolRecord,
+    PropertyRecord,
+};
+use crate::{
+    BlockId, ItemId, TagKey,
+    bake::{content, loot::LootRoot},
+};
+
+fn loot() -> View<LootRoot> {
+    static LOOT: OnceLock<View<LootRoot>> = OnceLock::new();
+    *LOOT.get_or_init(|| {
+        let root = content();
+        root.image().section(root.loot)
+    })
+}
 
 impl BlockId {
     /// What the block drops when broken, if it drops anything at all.
-    pub fn loot_table(self) -> Option<&'static LootTable> {
-        BLOCK_LOOT.get(usize::from(self.0)).copied().flatten()
+    pub fn loot_table(self) -> Option<LootTable> {
+        let loot = loot();
+        let index = *loot.slice(loot.by_block).get(usize::from(self.0))?;
+        let table = &loot.slice(loot.blocks)[usize::from(index.checked_sub(1)?)];
+        Some(table.decode(loot.image()))
     }
 }
 
 /// Loot tables used by chests and barrels.
-pub fn chest_table(id: &str) -> Option<&'static LootTable> {
-    let namespaced;
-    let id = if id.contains(':') {
-        id
-    } else {
-        namespaced = format!("minecraft:{id}");
-        &namespaced
-    };
-    CHEST_LOOT
-        .binary_search_by_key(&id, |(name, _)| *name)
-        .ok()
-        .map(|index| CHEST_LOOT[index].1)
+pub fn chest_table(id: &str) -> Option<LootTable> {
+    let loot = loot();
+    let chests = loot.slice(loot.chests);
+    let index = chests
+        .binary_search_by(|chest| {
+            let name = loot.str(chest.name);
+            if id.contains(':') {
+                name.cmp(id)
+            } else {
+                name.bytes()
+                    .cmp(b"minecraft:".iter().copied().chain(id.bytes()))
+            }
+        })
+        .ok()?;
+    Some(chests[index].table.decode(loot.image()))
+}
+
+pub fn piglin_bartering() -> LootTable {
+    let loot = loot();
+    loot.piglin.decode(loot.image())
+}
+
+/// A list of loot records. Decode each child only when evaluation visits it.
+pub struct LootList<T: 'static> {
+    image: &'static Image,
+    records: &'static [T],
+}
+
+impl<T> Clone for LootList<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for LootList<T> {}
+
+pub trait LootRecord: Pod {
+    type Value;
+
+    fn decode(&self, image: &'static Image) -> Self::Value;
+}
+
+impl<T: LootRecord> LootList<T> {
+    pub(crate) fn new(image: &'static Image, span: Span<T>) -> Self {
+        Self {
+            image,
+            records: image.slice(span),
+        }
+    }
+
+    pub fn iter(self) -> impl ExactSizeIterator<Item = T::Value> + Clone {
+        self.records
+            .iter()
+            .map(move |record| record.decode(self.image))
+    }
+}
+
+impl LootList<EntryRecord> {
+    pub fn entries(self) -> impl Iterator<Item = View<EntryRecord>> {
+        self.records
+            .iter()
+            .map(move |record| self.image.view(record))
+    }
 }
 
 #[derive(Debug)]
 pub struct LootTable {
-    pub pools: &'static [LootPool],
+    pub pools: LootList<PoolRecord>,
     /// Applied to everything any pool drops.
-    pub modifiers: &'static [LootFunction],
+    pub modifiers: LootList<FunctionRecord>,
 }
 
 #[derive(Debug)]
 pub struct LootPool {
     pub rolls: LootNumber,
     pub bonus: LootNumber,
-    pub conditions: &'static [LootCondition],
-    pub entries: &'static [LootEntry],
-    pub modifiers: &'static [LootFunction],
+    pub conditions: LootList<ConditionRecord>,
+    pub entries: LootList<EntryRecord>,
+    pub modifiers: LootList<FunctionRecord>,
 }
 
 #[derive(Debug)]
@@ -51,27 +119,25 @@ pub enum LootEntry {
         item: ItemId,
         weight: u32,
         quality: i32,
-        conditions: &'static [LootCondition],
-        modifiers: &'static [LootFunction],
+        conditions: LootList<ConditionRecord>,
+        modifiers: LootList<FunctionRecord>,
     },
     /// An empty result or another named table, picked like an item entry.
     Table {
         table: Option<&'static str>,
         weight: u32,
         quality: i32,
-        conditions: &'static [LootCondition],
-        modifiers: &'static [LootFunction],
+        conditions: LootList<ConditionRecord>,
+        modifiers: LootList<FunctionRecord>,
     },
     /// The first child whose conditions pass.
     Alternatives {
-        children: &'static [LootEntry],
-        conditions: &'static [LootCondition],
+        children: LootList<EntryRecord>,
+        conditions: LootList<ConditionRecord>,
     },
-    /// The block entity's contents, such as a decorated pot's.
     Dynamic {
-        conditions: &'static [LootCondition],
+        conditions: LootList<ConditionRecord>,
     },
-    /// A kind Glowberry can't evaluate yet. It drops nothing.
     Unsupported,
 }
 
@@ -87,62 +153,67 @@ pub enum LootNumber {
 
 #[derive(Debug)]
 pub enum LootCondition {
-    /// An item survives blast decay with probability 1 / radius.
     SurvivesExplosion,
-    AnyOf(&'static [LootCondition]),
-    AllOf(&'static [LootCondition]),
-    Inverted(&'static LootCondition),
+    AnyOf(LootList<ConditionRecord>),
+    AllOf(LootList<ConditionRecord>),
+    Inverted(InvertedCondition),
     RandomChance(f32),
-    /// The chance at the tool's level of `enchantment`, capped at the last.
     TableBonus {
         enchantment: &'static str,
         chances: &'static [f32],
     },
-    /// The broken block matches.
     MatchBlock(BlockMatch),
-    /// The block this far from the broken one matches.
     LocationCheck {
         offset: [i64; 3],
         block: BlockMatch,
     },
-    /// Something broke the block, rather than an explosion or a piston.
     EntityPresent,
     MatchTool(ToolMatch),
-    /// A kind Glowberry can't evaluate yet. It never passes.
     Unsupported,
+}
+
+pub struct InvertedCondition(pub(crate) LootList<ConditionRecord>);
+
+impl InvertedCondition {
+    pub fn term(&self) -> LootCondition {
+        self.0
+            .iter()
+            .next()
+            .expect("inverted loot condition has a term")
+    }
 }
 
 #[derive(Debug)]
 pub struct BlockMatch {
     pub block: BlockId,
     /// Properties that must have exactly these values.
-    pub state: &'static [(&'static str, &'static str)],
+    pub state: LootList<PropertyRecord>,
 }
 
 #[derive(Debug)]
 pub struct ToolMatch {
     pub items: ItemSet,
     /// Enchantments the tool needs, with their lowest level.
-    pub enchantments: &'static [(&'static str, u8)],
+    pub enchantments: LootList<LevelRecord>,
 }
 
 #[derive(Debug)]
 pub enum ItemSet {
     Any,
     Items(&'static [ItemId]),
-    Tag(crate::TagKey),
+    Tag(TagKey),
 }
 
 #[derive(Debug)]
 pub struct LootFunction {
-    pub conditions: &'static [LootCondition],
+    pub conditions: LootList<ConditionRecord>,
     pub kind: LootFunctionKind,
 }
 
 #[derive(Debug)]
 pub enum LootFunctionKind {
     EnchantRandomly {
-        options: &'static [LootEnchantment],
+        options: LootList<EnchantmentRecord>,
         only_compatible: bool,
     },
     SetPotion(&'static str),
@@ -150,7 +221,6 @@ pub enum LootFunctionKind {
         count: LootNumber,
         add: bool,
     },
-    /// Loses items to an explosion; a no-op otherwise.
     ExplosionDecay,
     LimitCount {
         min: Option<i64>,
@@ -164,9 +234,8 @@ pub enum LootFunctionKind {
     /// `block_state` component.
     CopyState {
         block: BlockId,
-        properties: &'static [&'static str],
+        properties: LootList<Str>,
     },
-    /// Copies data from the block entity, which Glowberry doesn't keep yet.
     CopyBlockEntityComponents,
     Unsupported,
 }
@@ -180,13 +249,23 @@ pub struct LootEnchantment {
 
 #[derive(Clone, Copy, Debug)]
 pub enum BonusFormula {
-    /// Fortune on ores: multiplies the count.
     OreDrops,
-    UniformBonusCount {
-        multiplier: i64,
-    },
-    BinomialWithBonusCount {
-        extra: i64,
-        probability: f32,
-    },
+    UniformBonusCount { multiplier: i64 },
+    BinomialWithBonusCount { extra: i64, probability: f32 },
 }
+
+impl<T: LootRecord<Value: fmt::Debug>> fmt::Debug for LootList<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl fmt::Debug for InvertedCondition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.term().fmt(f)
+    }
+}
+
+#[cfg(test)]
+#[path = "loot_parity.rs"]
+mod parity;

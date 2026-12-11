@@ -1,7 +1,7 @@
 //! Vanilla's data. Facts (ids, block states, tags, properties) are built
 //! from the reports and extractor output of `cargo xtask datagen` into
 //! static tables. Content moving out of the binary is baked from the game's
-//! files into the data image at run time (see `bake.rs`). Neither costs heap.
+//! files into the data image at run time (see `bake.rs`).
 
 mod bake;
 mod block_data;
