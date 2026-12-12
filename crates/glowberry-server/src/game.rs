@@ -74,6 +74,7 @@ mod falling_blocks;
 mod fireballs;
 mod food;
 mod furnaces;
+mod guest;
 mod hoppers;
 mod items;
 pub(crate) mod mobs;
@@ -224,6 +225,8 @@ struct Game {
     plugin_events: u8,
     #[cfg(feature = "plugins")]
     plugin_reload: Option<Box<plugins::Reload>>,
+    /// Optional Tier 1 native guest isolate loaded when `GLOWBERRY_GUEST_LIB` is set.
+    guest: Option<Box<guest::Guest>>,
     /// What every block and block item does.
     rules: Arc<Rules>,
     /// Block changes this tick, sent at its end.
@@ -568,6 +571,7 @@ impl Game {
             plugin_events: 0,
             #[cfg(feature = "plugins")]
             plugin_reload: None,
+            guest: guest::Guest::load_from_env(),
             rules,
             changes: Changes::default(),
             autosave: true,
@@ -932,6 +936,9 @@ impl Game {
         }
 
         info!(name = %player.name, entity_id, "spawned");
+        let join_conn = player.conn;
+        let join_uuid = player.uuid;
+        let join_name = player.name.clone();
         let message = Text::translate(
             "multiplayer.player.joined",
             [commands::display_name(&player).into()],
@@ -941,10 +948,14 @@ impl Game {
         self.players.push(player);
         self.views_changed = true;
         self.shared.online.store(self.online(), Ordering::Relaxed);
-        self.broadcast(&play::SystemChat {
-            text: &message,
-            overlay: false,
-        });
+        if self.guest.is_some() {
+            self.guest_player_join(join_conn, join_uuid, &join_name);
+        } else {
+            self.broadcast(&play::SystemChat {
+                text: &message,
+                overlay: false,
+            });
+        }
     }
 
     fn enchant_item(&mut self, index: usize, id: i32, button: i32) {
@@ -1360,10 +1371,14 @@ impl Game {
             [commands::display_name(&player).into()],
         )
         .color("yellow");
-        self.broadcast(&play::SystemChat {
-            text: &message,
-            overlay: false,
-        });
+        if self.guest.is_some() {
+            self.guest_player_leave(player.conn);
+        } else {
+            self.broadcast(&play::SystemChat {
+                text: &message,
+                overlay: false,
+            });
+        }
     }
 
     /// Queues a player's file to be written, unless their file couldn't be
