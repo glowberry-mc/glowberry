@@ -163,7 +163,7 @@ impl Column<'_> {
                         for (i, ((w, &v), &req)) in
                             wanted.iter_mut().zip(out.iter()).zip(mask).enumerate()
                         {
-                            if req && !(v < b_min) {
+                            if req && (v >= b_min || v.is_nan()) {
                                 *w = true;
                                 first = first.min(i);
                                 end = i + 1;
@@ -207,7 +207,7 @@ impl Column<'_> {
                         for (i, ((w, &v), &req)) in
                             wanted.iter_mut().zip(out.iter()).zip(mask).enumerate()
                         {
-                            if req && !(v > b_max) {
+                            if req && (v <= b_max || v.is_nan()) {
                                 *w = true;
                                 first = first.min(i);
                                 end = i + 1;

@@ -482,11 +482,9 @@ impl Chunk {
         let new_solid = !new_data.is_air();
         let old_solid = !old_data.is_air();
         section.non_air = section.non_air + u16::from(new_solid) - u16::from(old_solid);
-        section.fluids = section.fluids
-            + u16::from(new_solid && !new_data.fluid.is_empty())
+        section.fluids = section.fluids + u16::from(new_solid && !new_data.fluid.is_empty())
             - u16::from(old_solid && !old_data.fluid.is_empty());
-        section.random_blocks = section.random_blocks
-            + u16::from(new_data.takes_random_ticks())
+        section.random_blocks = section.random_blocks + u16::from(new_data.takes_random_ticks())
             - u16::from(old_data.takes_random_ticks());
         self.dirty = true;
         self.update_heightmaps(x, y, z, new_data);

@@ -738,6 +738,7 @@ impl Generator {
     /// Fills the chunk with stone, air, water and lava from the terrain's
     /// density and the aquifers. Also records each column's top height (one
     /// above its highest non-air block, or `MIN_Y`).
+    #[allow(clippy::too_many_arguments)]
     fn fill(
         &self,
         sections: &mut [Section],
@@ -912,7 +913,6 @@ impl Generator {
             steep,
         }
     }
-
 }
 
 /// The blocks the material rules tell apart in a filled column.

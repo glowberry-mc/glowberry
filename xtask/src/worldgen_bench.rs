@@ -484,7 +484,9 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--threads" => {
-                let list = args.next().ok_or("--threads needs a comma-separated list")?;
+                let list = args
+                    .next()
+                    .ok_or("--threads needs a comma-separated list")?;
                 thread_counts = list
                     .split(',')
                     .map(|s| s.trim().parse::<usize>())

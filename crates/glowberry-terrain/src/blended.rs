@@ -121,8 +121,8 @@ impl Blended {
                         wrap(z * frequency),
                     )
                 };
-                lower += sample_limit(low, px, py, pz, self.smear * frequency, y * frequency)
-                    * weight;
+                lower +=
+                    sample_limit(low, px, py, pz, self.smear * frequency, y * frequency) * weight;
                 frequency *= 0.5;
                 weight *= 2.0;
             }
@@ -141,8 +141,8 @@ impl Blended {
                         wrap(z * frequency),
                     )
                 };
-                upper += sample_limit(high, px, py, pz, self.smear * frequency, y * frequency)
-                    * weight;
+                upper +=
+                    sample_limit(high, px, py, pz, self.smear * frequency, y * frequency) * weight;
                 frequency *= 0.5;
                 weight *= 2.0;
             }

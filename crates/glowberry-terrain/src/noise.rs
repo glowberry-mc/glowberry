@@ -200,6 +200,7 @@ impl Gradient {
 
     /// The noise within one cell, fading along y by the unsmeared fraction.
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     fn sample_cell(&self, ix: i32, iy: i32, iz: i32, x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
         let lat = &self.lattice;
         let ix = (ix & 255) as usize;
@@ -211,22 +212,22 @@ impl Gradient {
         let ab = i32::from(lat[ay + 1]);
         let ba = i32::from(lat[by]);
         let bb = i32::from(lat[by + 1]);
-        let aaz = ((aa + iz) & 255) as usize;
-        let abz = ((ab + iz) & 255) as usize;
-        let baz = ((ba + iz) & 255) as usize;
-        let bbz = ((bb + iz) & 255) as usize;
+        let aa_z = ((aa + iz) & 255) as usize;
+        let ab_z = ((ab + iz) & 255) as usize;
+        let ba_z = ((ba + iz) & 255) as usize;
+        let bb_z = ((bb + iz) & 255) as usize;
 
         let hl = [
-            usize::from(lat[aaz] & 15),
-            usize::from(lat[abz] & 15),
-            usize::from(lat[aaz + 1] & 15),
-            usize::from(lat[abz + 1] & 15),
+            usize::from(lat[aa_z] & 15),
+            usize::from(lat[ab_z] & 15),
+            usize::from(lat[aa_z + 1] & 15),
+            usize::from(lat[ab_z + 1] & 15),
         ];
         let hh = [
-            usize::from(lat[baz] & 15),
-            usize::from(lat[bbz] & 15),
-            usize::from(lat[baz + 1] & 15),
-            usize::from(lat[bbz + 1] & 15),
+            usize::from(lat[ba_z] & 15),
+            usize::from(lat[bb_z] & 15),
+            usize::from(lat[ba_z + 1] & 15),
+            usize::from(lat[bb_z + 1] & 15),
         ];
 
         cell_interp(hl, hh, x, y, z, fade_y)
@@ -349,11 +350,7 @@ fn cell_interp(hl: [usize; 4], hh: [usize; 4], x: f32, y: f32, z: f32, fade_y: f
     let even = i32x4_shuffle::<0, 2, 0, 2>(d, d);
     let odd = i32x4_shuffle::<1, 3, 1, 3>(d, d);
     let yz = f32x4_add(even, f32x4_mul(v, f32x4_sub(odd, even)));
-    lerp(
-        w,
-        f32x4_extract_lane::<0>(yz),
-        f32x4_extract_lane::<1>(yz),
-    )
+    lerp(w, f32x4_extract_lane::<0>(yz), f32x4_extract_lane::<1>(yz))
 }
 
 #[cfg(not(any(

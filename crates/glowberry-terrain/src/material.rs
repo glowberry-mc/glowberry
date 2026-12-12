@@ -664,7 +664,11 @@ impl Condition {
                 {
                     return SpecCond::Always;
                 }
-                let kept: Vec<u16> = ids.iter().copied().filter(|&id| biomes.contains(id)).collect();
+                let kept: Vec<u16> = ids
+                    .iter()
+                    .copied()
+                    .filter(|&id| biomes.contains(id))
+                    .collect();
                 SpecCond::Test(Condition::Biome(kept.into_boxed_slice()))
             }
             Condition::Not(inner) => match inner.specialise(biomes, single, above_preliminary) {

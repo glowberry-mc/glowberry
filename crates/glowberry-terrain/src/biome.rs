@@ -397,10 +397,8 @@ pub fn zoom_section(
             biomes[corner]
         } else {
             biomes[at(nearest(base, p.map(|v| v & 3), |bits| {
-                let idx = corner
-                    + (bits[1] as usize) * 36
-                    + (bits[2] as usize) * 6
-                    + (bits[0] as usize);
+                let idx =
+                    corner + (bits[1] as usize) * 36 + (bits[2] as usize) * 6 + (bits[0] as usize);
                 jitters[idx]
             }))]
         };

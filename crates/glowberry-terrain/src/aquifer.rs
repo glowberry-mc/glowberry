@@ -254,7 +254,14 @@ impl<'a> AquiferSampler<'a> {
     fn gather_slab(&self, origin: usize, x: i32, z: i32) -> [(i32, i32, Fluid); 12] {
         let stride_z = self.size[0];
         let stride_y = stride_z * self.size[1];
-        let mut out = [(0, 0, Fluid { level: 0, lava: false }); 12];
+        let mut out = [(
+            0,
+            0,
+            Fluid {
+                level: 0,
+                lava: false,
+            },
+        ); 12];
         let mut k = 0;
         for dx in 0..2 {
             for dy in 0..3 {

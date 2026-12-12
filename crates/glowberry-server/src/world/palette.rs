@@ -111,8 +111,8 @@ fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
     match bits {
         4 => {
             let mut words = Vec::with_capacity(values.len().div_ceil(16));
-            let mut chunks = values.chunks_exact(16);
-            for chunk in &mut chunks {
+            let (chunks, remainder) = values.as_chunks::<16>();
+            for chunk in chunks {
                 let w = u64::from(chunk[0])
                     | (u64::from(chunk[1]) << 4)
                     | (u64::from(chunk[2]) << 8)
@@ -131,9 +131,9 @@ fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
                     | (u64::from(chunk[15]) << 60);
                 words.push(w);
             }
-            if !chunks.remainder().is_empty() {
+            if !remainder.is_empty() {
                 let mut w = 0u64;
-                for (i, &v) in chunks.remainder().iter().enumerate() {
+                for (i, &v) in remainder.iter().enumerate() {
                     w |= u64::from(v) << (i * 4);
                 }
                 words.push(w);
@@ -142,8 +142,8 @@ fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
         }
         5 => {
             let mut words = Vec::with_capacity(values.len().div_ceil(12));
-            let mut chunks = values.chunks_exact(12);
-            for chunk in &mut chunks {
+            let (chunks, remainder) = values.as_chunks::<12>();
+            for chunk in chunks {
                 let w = u64::from(chunk[0])
                     | (u64::from(chunk[1]) << 5)
                     | (u64::from(chunk[2]) << 10)
@@ -158,9 +158,9 @@ fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
                     | (u64::from(chunk[11]) << 55);
                 words.push(w);
             }
-            if !chunks.remainder().is_empty() {
+            if !remainder.is_empty() {
                 let mut w = 0u64;
-                for (i, &v) in chunks.remainder().iter().enumerate() {
+                for (i, &v) in remainder.iter().enumerate() {
                     w |= u64::from(v) << (i * 5);
                 }
                 words.push(w);

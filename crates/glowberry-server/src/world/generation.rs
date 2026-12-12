@@ -1004,11 +1004,8 @@ impl Pool {
         debug_assert!(spawn_id.is_none());
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(id) = spawn_id {
-            let (generator, jobs, done) = (
-                self.generator.clone(),
-                self.jobs.clone(),
-                self.done.clone(),
-            );
+            let (generator, jobs, done) =
+                (self.generator.clone(), self.jobs.clone(), self.done.clone());
             std::thread::Builder::new()
                 .name(format!("worldgen-{id}"))
                 .spawn(move || work(&*generator, &jobs, &done))

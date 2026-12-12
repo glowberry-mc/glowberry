@@ -227,7 +227,10 @@ const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--seed N] [--th
 /// Full-server pregeneration benchmark (terrain, decoration, light, entity
 /// saves, region compression and disk flush) following the published
 /// warm-up + off-origin square methodology.
-pub fn run_bench(base_config: &Config, mut args: impl Iterator<Item = String>) -> Result<(), String> {
+pub fn run_bench(
+    base_config: &Config,
+    mut args: impl Iterator<Item = String>,
+) -> Result<(), String> {
     let mut seed: i64 = 114_862_964_781_274_189;
     let mut threads: usize = base_config.worldgen_threads;
     let mut warmup_blocks: i32 = 512;

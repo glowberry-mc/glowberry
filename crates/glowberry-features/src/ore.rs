@@ -134,6 +134,7 @@ impl SmallAxis {
 
 /// Inline bitset for [`Ore::fill`], avoiding heap allocation for every vanilla
 /// ore size (up to size 64 = 148 words).
+#[allow(clippy::large_enum_variant)]
 enum BitBuf {
     Stack([u64; 160], usize),
     Heap(Vec<u64>),
