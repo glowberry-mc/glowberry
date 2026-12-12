@@ -21,8 +21,8 @@ use glowberry_nbt::Compound;
 use serde_json::Value;
 
 use crate::{
-    data,
-    feature::{Placed, Registries},
+    Worldgen,
+    feature::Placed,
     random::FeatureRandom,
     value::{Bounds, OVERWORLD},
 };
@@ -174,25 +174,20 @@ pub struct Features {
     listed: Box<[Box<[bool]>]>,
 }
 
-impl Features {
-    pub fn overworld(seed: i64) -> Self {
-        Self::of(seed, "overworld_biomes")
+impl Worldgen {
+    pub fn overworld_features(&self, seed: i64) -> Features {
+        self.features(seed, "overworld_biomes")
     }
 
-    pub fn nether(seed: i64) -> Self {
-        Self::of(seed, "nether_biomes")
+    pub fn nether_features(&self, seed: i64) -> Features {
+        self.features(seed, "nether_biomes")
     }
 
     /// The features of the biomes a dimension's biome source lists under
     /// `biomes` in the baked data.
-    fn of(seed: i64, biomes: &str) -> Self {
-        let data = data::worldgen();
-        let registries = Registries {
-            features: &data["feature"],
-            placed: &data["placed_feature"],
-            providers: &data["block_state_provider"],
-            processors: &data["processor_list"],
-        };
+    fn features(&self, seed: i64, biomes: &str) -> Features {
+        let data = &self.0;
+        let registries = self.registries();
         let biomes: Vec<&str> = data[biomes]
             .as_array()
             .expect("the dimension's biomes")
@@ -253,7 +248,7 @@ impl Features {
                 listed
             })
             .collect();
-        Self {
+        Features {
             seed,
             #[cfg(test)]
             names: names.iter().map(|&n| n.into()).collect(),
@@ -261,6 +256,16 @@ impl Features {
             steps,
             listed,
         }
+    }
+}
+
+impl Features {
+    pub fn overworld(seed: i64) -> Self {
+        Worldgen::load().overworld_features(seed)
+    }
+
+    pub fn nether(seed: i64) -> Self {
+        Worldgen::load().nether_features(seed)
     }
 
     fn lists(&self, biome: u16, feature: usize) -> bool {

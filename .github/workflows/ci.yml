@@ -92,6 +92,13 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # Bare wasm also catches accidental dependencies on a host RNG.
+      - name: Build the embedded libraries
+        run: |
+          cargo build --locked --target wasm32-unknown-unknown \
+            -p glowberry-bake -p glowberry-terrain -p glowberry-features -p glowberry-structures \
+            -p glowberry-anvil -p glowberry-protocol -p glowberry-light
+
       - name: Check the compiler helper and example plugin
         run: |
           cargo clippy --locked --manifest-path tools/glowberry-plugc/Cargo.toml --all-targets -- -D warnings

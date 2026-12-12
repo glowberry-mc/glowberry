@@ -1,7 +1,7 @@
 //! Where bakers read Minecraft's files from.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     io::{Read, Seek},
     path::{Path, PathBuf},
@@ -87,6 +87,69 @@ pub trait Source: Send + Sync {
     }
 }
 
+/// A snapshot of files keyed by jar path, such as `data/minecraft/recipe/stick.json`.
+pub struct MemorySource {
+    files: BTreeMap<String, Vec<u8>>,
+    id: [u8; 20],
+}
+
+impl MemorySource {
+    pub fn new(files: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
+        let files: BTreeMap<_, _> = files.into_iter().collect();
+        // Hash in path order so insertion order cannot change the image key.
+        let mut hash = Xxh3::new();
+        for (path, bytes) in &files {
+            feed(&mut hash, path, Ok(bytes));
+        }
+        let mut id = [0; 20];
+        id[..16].copy_from_slice(&hash.digest128().to_le_bytes());
+        id[16..].copy_from_slice(b"mem\0");
+        Self { files, id }
+    }
+
+    fn under<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> {
+        self.files
+            .range(prefix.to_owned()..)
+            .map_while(move |(path, _)| path.strip_prefix(prefix))
+    }
+}
+
+impl Source for MemorySource {
+    fn id(&self) -> [u8; 20] {
+        self.id
+    }
+
+    fn describe(&self) -> String {
+        "in-memory resources".into()
+    }
+
+    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.files
+            .get(path)
+            .cloned()
+            .ok_or(io::ErrorKind::NotFound.into())
+    }
+
+    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+        let paths: Vec<_> = self.under(&format!("{dir}/")).map(str::to_owned).collect();
+        if paths.is_empty() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(paths)
+    }
+
+    fn namespaces(&self) -> io::Result<Vec<String>> {
+        Ok(namespaces(self.under("data/")))
+    }
+}
+
+fn namespaces<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let names: BTreeSet<_> = paths
+        .filter_map(|path| path.split_once('/').map(|(namespace, _)| namespace))
+        .collect();
+    names.into_iter().map(str::to_owned).collect()
+}
+
 /// The inner server jar. The caller supplies the verified outer jar's
 /// digest, which covers every file the baker can read here.
 pub struct JarSource<R> {
@@ -149,11 +212,7 @@ impl<R: Read + Seek + Send> Source for JarSource<R> {
 
     fn namespaces(&self) -> io::Result<Vec<String>> {
         let archive = self.archive.lock().unwrap();
-        let names: BTreeSet<_> = archive
-            .under("data/")
-            .filter_map(|path| path.split_once('/').map(|(namespace, _)| namespace))
-            .collect();
-        Ok(names.into_iter().map(str::to_owned).collect())
+        Ok(namespaces(archive.under("data/")))
     }
 }
 

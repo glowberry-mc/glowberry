@@ -5,6 +5,7 @@ use glowberry_data::block::{SMALL_DRIPLEAF, TALL_SEAGRASS, WATER};
 use serde_json::Value;
 
 use crate::{
+    Worldgen,
     cave::Cave,
     crevasse::Crevasse,
     decoration::FeatureWorld,
@@ -48,19 +49,28 @@ pub struct Placed {
     pub feature: Feature,
 }
 
+impl Worldgen {
+    /// Loads named placed features used by structure pools.
+    pub fn structure_features<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<(&'a str, Placed)> {
+        let registries = self.registries();
+        ids.into_iter()
+            .map(|id| {
+                (
+                    id,
+                    Placed::parse(&Value::String(id.to_owned()), &registries),
+                )
+            })
+            .collect()
+    }
+}
+
 impl Placed {
     /// Loads named placed features used by structure pools.
     pub fn for_structures<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, Self)> {
-        let data = crate::data::worldgen();
-        let registries = Registries {
-            features: &data["feature"],
-            placed: &data["placed_feature"],
-            providers: &data["block_state_provider"],
-            processors: &data["processor_list"],
-        };
-        ids.into_iter()
-            .map(|id| (id, Self::parse(&Value::String(id.to_owned()), &registries)))
-            .collect()
+        Worldgen::load().structure_features(ids)
     }
 
     /// A placed feature by id, or inline.

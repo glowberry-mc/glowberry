@@ -15,7 +15,7 @@
 use serde_json::Value;
 
 use crate::{
-    Estimate, StructureDensity,
+    Estimate, StructureDensity, Worldgen,
     biome::{zoom, zoom_section, zoom_seed},
     climate::{self, BiomeSearch, ClimatePoint},
     column,
@@ -64,8 +64,12 @@ pub struct Nether {
 
 impl Nether {
     pub fn new(seed: i64) -> Self {
-        let blob: Value = serde_json::from_str(crate::bake::worldgen_json())
-            .expect("the terrain image's worldgen data");
+        Self::with_worldgen(seed, &Worldgen::load())
+    }
+
+    /// Builds the seed's Nether from already parsed definitions.
+    pub fn with_worldgen(seed: i64, worldgen: &Worldgen) -> Self {
+        let blob = &worldgen.0;
         let settings = &blob["nether_noise_settings"];
         let world = if settings["legacy_random_source"] == true {
             WorldRandom::legacy(seed)

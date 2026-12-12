@@ -163,6 +163,8 @@ fn damage_is_an_error_not_a_missing_chunk() {
     // Claim a longer stream than the sector holds for chunk (0, 0).
     let mut file = fs::read(&path).unwrap();
     file[2 * SECTOR..2 * SECTOR + 4].copy_from_slice(&5000u32.to_be_bytes());
+    // Slot 2 points to 4 GiB, past EOF even on a 32-bit host.
+    file[8..12].copy_from_slice(&0x1000_0001u32.to_be_bytes());
     fs::write(&path, &file).unwrap();
 
     let region = RegionFile::open(&path, false).unwrap().unwrap();

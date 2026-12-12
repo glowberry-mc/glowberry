@@ -55,7 +55,7 @@ tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
-uuid.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "std"], optional = true }
 
 [build-dependencies]

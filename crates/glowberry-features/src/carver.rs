@@ -590,7 +590,7 @@ mod tests {
 
     #[test]
     fn carvers_match_vanilla() {
-        let data = crate::data::worldgen();
+        let data = crate::Worldgen::load().0;
         let mut checked = 0;
         for name in ["cave", "cave_extra_underground", "canyon"] {
             let Some(text) = probe(&format!("carvers_{name}.txt")) else {

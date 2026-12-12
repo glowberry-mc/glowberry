@@ -38,4 +38,5 @@ mod underground;
 pub mod value;
 
 pub use bake::{IMAGE, templates as template_source};
+pub use data::Worldgen;
 pub use predicate::survives;

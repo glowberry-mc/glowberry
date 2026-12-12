@@ -11,8 +11,9 @@
 //! - [`Writer`] lays records out and [`Image`] reads them back through
 //!   [`Span`]s, checked against the image's bounds, so a damaged image can
 //!   panic or read wrong data but never cause undefined behaviour.
-//! - [`Source`] is where a baker reads files: a directory or a jar. An
-//!   image records its inputs so changes in a directory trigger a rebake.
+//! - [`Source`] supplies files from a directory, a jar or memory. An image
+//!   records its inputs so changes in a directory trigger a rebake.
+//! - [`open_memory`] bakes from any source without a filesystem cache.
 //! - [`build`] is for build scripts: it hashes the files that decide an
 //!   image's layout into the crate's fingerprint.
 
@@ -26,9 +27,11 @@ pub mod zip;
 pub use bytemuck::{Pod, Zeroable};
 pub use image::{Image, RawSpan, Section, SectionData, Span, Str, View};
 pub use source::{
-    DirSource, JarSource, LayeredSource, Resource, Source, merge_tags, resource_path,
+    DirSource, JarSource, LayeredSource, MemorySource, Resource, Source, merge_tags, resource_path,
 };
-pub use store::{Bake, Content, Spec, build_key, check, check_pinned, fingerprint, fold};
+pub use store::{
+    Bake, Content, Spec, build_key, check, check_pinned, fingerprint, fold, open_memory,
+};
 pub use writer::Writer;
 
 /// Why content couldn't be read, baked or opened. The message is meant for

@@ -4,6 +4,20 @@ use serde_json::Value;
 
 use crate::noise::NoiseParams;
 
+/// Parsed terrain definitions shared across dimensions and seeds. The
+/// generators own their compiled rules, so this can be dropped afterwards.
+pub struct Worldgen(pub(crate) Value);
+
+impl Worldgen {
+    /// Parses the open terrain image once for a batch of generators.
+    pub fn load() -> Self {
+        Self(
+            serde_json::from_str(crate::bake::worldgen_json())
+                .expect("the terrain image's worldgen data"),
+        )
+    }
+}
+
 /// A noise definition, as `worldgen/noise/*.json` writes it.
 pub fn noise_params(json: &Value) -> Result<NoiseParams, String> {
     let base_amplitude = json["base_amplitude"]

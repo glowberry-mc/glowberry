@@ -219,7 +219,7 @@ pub(crate) enum OpenError {
     Io(io::Error),
 }
 
-/// An image read from disk and checked, not yet kept.
+/// An image checked but not yet kept.
 pub(crate) struct Checked {
     words: Vec<u64>,
     base: usize,
@@ -346,7 +346,8 @@ impl Checked {
         RootCheck::new(&self.header, xxh3_64(bytes))
     }
 
-    fn check(bytes: &[u8], key: &[u8; 16]) -> Result<Header, String> {
+    /// Keep the deferred region too, since there is no file to read it from.
+    pub fn from_bytes(bytes: &[u8], key: &[u8; 16]) -> Result<Self, String> {
         let header: Header = bytes
             .get(..HEADER_LEN)
             .map(bytemuck::pod_read_unaligned)
@@ -355,7 +356,15 @@ impl Checked {
         if checksum(bytes) != header.checksum {
             return Err("it fails its checksum".into());
         }
-        Ok(header)
+        let mut words = vec![0u64; bytes.len().div_ceil(RECORD_ALIGN)];
+        bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self {
+            words,
+            base: 0,
+            len: bytes.len(),
+            header,
+            deferred: None,
+        })
     }
 
     /// What the header alone can say about a file of `len` bytes.
@@ -479,18 +488,10 @@ impl Image {
     /// An image held in memory, checked against its own key and kept. For
     /// tests.
     pub fn from_bytes(bytes: &[u8]) -> &'static Self {
-        let mut words = vec![0u64; bytes.len().div_ceil(8)];
-        bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..bytes.len()].copy_from_slice(bytes);
         let key = bytemuck::pod_read_unaligned::<Header>(&bytes[..HEADER_LEN]).key;
-        let header = Checked::check(bytes, &key).unwrap_or_else(|e| panic!("an image: {e}"));
-        Checked {
-            words,
-            base: 0,
-            len: bytes.len(),
-            header,
-            deferred: None,
-        }
-        .keep()
+        Checked::from_bytes(bytes, &key)
+            .unwrap_or_else(|e| panic!("an image: {e}"))
+            .keep()
     }
 
     /// Pairs a record with the image containing the spans it names.
@@ -514,8 +515,8 @@ impl Image {
         std::str::from_utf8(self.slice(text.0)).expect("content image text isn't UTF-8")
     }
 
-    /// Reads one deferred section into its own checked allocation. The
-    /// caller keeps the returned view so each used section is read once.
+    /// Checks one deferred section. The caller keeps the returned view so
+    /// each used section is read once.
     pub fn section<T: Pod>(&'static self, section: Section<T>) -> View<T> {
         self.section_data(section).keep()
     }
@@ -525,10 +526,8 @@ impl Image {
             let file = file.lock().unwrap_or_else(PoisonError::into_inner);
             Self::read_section(section, self.base, &file)
         } else {
-            SectionData::read(section, |bytes| {
-                bytes.copy_from_slice(records(self.bytes, self.base, section.0.bytes));
-                Ok(())
-            })
+            let bytes = records(self.bytes, self.base, section.0.bytes);
+            SectionData::checked(section, SectionBytes::Shared(bytes))
         };
         data.unwrap_or_else(|err| match err {
             OpenError::Damaged(reason) => panic!("a deferred content section {reason}"),
@@ -549,11 +548,12 @@ impl Image {
         {
             return Err(OpenError::Damaged("is out of bounds".into()));
         }
-        SectionData::read(section, |bytes| {
-            file.seek(SeekFrom::Start(u64::from(span.offset)))
-                .map_err(OpenError::Io)?;
-            Checked::read_exact(file, bytes)
-        })
+        let len = section.0.bytes.len();
+        let mut words = vec![0u64; len.div_ceil(RECORD_ALIGN)];
+        file.seek(SeekFrom::Start(u64::from(span.offset)))
+            .map_err(OpenError::Io)?;
+        Checked::read_exact(file, &mut bytemuck::cast_slice_mut(&mut words)[..len])?;
+        SectionData::checked(section, SectionBytes::Owned(words))
     }
 }
 
@@ -582,50 +582,56 @@ fn records<T: Pod>(bytes: &[u8], base: usize, span: Span<T>) -> &[T] {
     bytemuck::try_cast_slice(bytes).expect("a content image span is misaligned")
 }
 
-/// A checked copy of a deferred section. Decoders can borrow its records
-/// while building their tables and drop the copy when they finish.
+/// A checked section. Decoders can drop the copy read from disk when
+/// they finish. An in-memory image already owns the bytes for life.
 pub struct SectionData<T> {
-    words: Vec<u64>,
-    len: usize,
-    root: RawSpan,
-    record: PhantomData<T>,
+    bytes: SectionBytes,
+    section: Section<T>,
+}
+
+enum SectionBytes {
+    Owned(Vec<u64>),
+    Shared(&'static [u8]),
 }
 
 impl<T: Pod> SectionData<T> {
-    fn read(
-        section: Section<T>,
-        read: impl FnOnce(&mut [u8]) -> Result<(), OpenError>,
-    ) -> Result<Self, OpenError> {
-        let section = section.0;
-        let len = section.bytes.len();
-        let mut words = vec![0u64; len.div_ceil(RECORD_ALIGN)];
-        let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
-        read(bytes)?;
-        if xxh3_64(bytes) != section.checksum {
+    fn checked(section: Section<T>, bytes: SectionBytes) -> Result<Self, OpenError> {
+        let data = Self { bytes, section };
+        if xxh3_64(data.bytes()) != section.0.checksum {
             return Err(OpenError::Damaged("failed its checksum".into()));
         }
-        Ok(Self {
-            words,
-            len,
-            root: section.root,
-            record: PhantomData,
-        })
+        Ok(data)
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match &self.bytes {
+            SectionBytes::Owned(words) => {
+                &bytemuck::cast_slice(words)[..self.section.0.bytes.len()]
+            }
+            SectionBytes::Shared(bytes) => bytes,
+        }
     }
 
     pub fn root(&self) -> &T {
-        root_record(&bytemuck::cast_slice(&self.words)[..self.len], 0, self.root)
+        root_record(self.bytes(), 0, self.section.0.root)
     }
 
     pub fn slice<U: Pod>(&self, span: Span<U>) -> &[U] {
-        records(&bytemuck::cast_slice(&self.words)[..self.len], 0, span)
+        records(self.bytes(), 0, span)
     }
 
     pub(crate) fn keep(self) -> View<T> {
-        let words = Box::leak(self.words.into_boxed_slice());
+        let bytes = match self.bytes {
+            SectionBytes::Owned(words) => {
+                let words = Box::leak(words.into_boxed_slice());
+                &bytemuck::cast_slice(words)[..self.section.0.bytes.len()]
+            }
+            SectionBytes::Shared(bytes) => bytes,
+        };
         Box::leak(Box::new(Image {
-            bytes: &bytemuck::cast_slice(words)[..self.len],
+            bytes,
             base: 0,
-            root: self.root,
+            root: self.section.0.root,
             deferred: None,
         }))
         .root()

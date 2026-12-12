@@ -3,21 +3,26 @@
 //! blocks vanilla left. The experiments are `tools/feature-probe/places/*.txt`;
 //! the probe's output for `<name>.txt` is `$GLOWBERRY_FEATURE_PROBE/places/<name>.out`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    sync::LazyLock,
+};
 
 use glowberry_data::{BlockId, BlockState, FluidId, SyncedRegistry};
 use glowberry_nbt::{Compound, Limits, read_disk_compound};
 use serde_json::Value;
 
 use crate::{
+    Worldgen,
     block_entity::{default_data, with_metadata},
-    data,
     decoration::{FeatureWorld, Heightmap},
-    feature::{Feature, Placed, Registries},
+    feature::{Feature, Placed},
     provider::StateProvider,
     random::FeatureRandom,
     value::{Bounds, OVERWORLD},
 };
+
+static WORLDGEN: LazyLock<Worldgen> = LazyLock::new(Worldgen::load);
 
 /// Layers of blocks from the bottom of the world, the same in every column
 /// but for boxes of columns with layers of their own, as the probe's fake
@@ -188,13 +193,7 @@ fn describe(state: BlockState) -> String {
 
 #[test]
 fn waterlily_patch_stays_on_the_water() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     let patch = Placed::parse(&serde_json::json!("minecraft:patch_waterlily"), &registries);
     let ground = "bedrock,stone*124,mud*2,water*2";
     let biome = "minecraft:mangrove_swamp";
@@ -224,13 +223,7 @@ fn waterlily_patch_stays_on_the_water() {
 
 #[test]
 fn sugar_cane_requires_a_supported_bank() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     let cane = Placed::parse(
         &serde_json::json!({
             "feature": "minecraft:sugar_cane",
@@ -364,13 +357,7 @@ fn tree_edge_refresh_keeps_a_supported_mushroom_beside_leaf_litter() {
 }
 
 fn configured_feature(feature: &str) -> Feature {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     Feature::parse(&serde_json::json!(feature), &registries)
 }
 
@@ -608,13 +595,7 @@ fn shelf_mushrooms_replace_leaf_litter_but_not_water() {
 /// with the order neighbouring chunks are decorated in.
 #[test]
 fn a_later_stone_ore_replaces_an_earlier_one() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     // Each vein keeps its own seed, so it has the same shape alone and after
     // the other.
     let place = |veins: &[(&str, i64)]| {
@@ -651,13 +632,7 @@ fn a_later_stone_ore_replaces_an_earlier_one() {
 
 #[test]
 fn trees_place_trunks_on_clear_ground() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     for (tree, log) in [
         ("acacia", "minecraft:acacia_log"),
         ("mega_spruce", "minecraft:spruce_log"),
@@ -705,13 +680,7 @@ fn census(level: &Layered) -> (BTreeMap<String, usize>, [[i32; 3]; 2]) {
 /// coal, and under diamond ore lower down.
 #[test]
 fn fossils_bury_bones_under_ore() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     let ground = "bedrock,stone*124,dirt*3,grass_block";
     for (fossil, ore, at, bounds) in [
         (
@@ -752,13 +721,7 @@ fn fossils_bury_bones_under_ore() {
 /// as the probe's does: 90 of them, all in the two layers of water.
 #[test]
 fn fossils_wake_the_water_beside_them() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     let feature = Feature::parse(&serde_json::json!("minecraft:fossil_coal"), &registries);
     let mut level = Layered::new("bedrock,stone*61,water*2,stone*60", "minecraft:desert");
     let mut random = FeatureRandom::new(1);
@@ -776,13 +739,7 @@ fn fossils_wake_the_water_beside_them() {
 /// snow, the same in blue ice from the bottom of the world, and a bare spire.
 #[test]
 fn icebergs_float_at_sea_level() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     let sea = "bedrock,stone*100,gravel*3,water*23";
     for (iceberg, seed, at, blocks, bounds) in [
         (
@@ -826,13 +783,7 @@ fn icebergs_float_at_sea_level() {
 /// one and one lifted into a tall spire, each on a pillar down to the stone.
 #[test]
 fn ice_spikes_stand_on_pillars() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     let feature = Feature::parse(&serde_json::json!("minecraft:ice_spike"), &registries);
     for (seed, ice, bounds) in [
         (257, 14, [[0, 61, -1], [1, 70, 1]]),
@@ -861,13 +812,7 @@ fn ice_spikes_stand_on_pillars() {
 /// which is over the feature's threshold, and vanilla writes nothing.
 #[test]
 fn geodes_give_up_with_two_points_in_air() {
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     let feature = Feature::parse(&serde_json::json!("minecraft:amethyst_geode"), &registries);
     let terrain = "bedrock,deepslate*60,stone*60 / 4..4 4..4 : \
                    bedrock,deepslate*60,stone*7,air*4,stone*49";
@@ -1051,13 +996,7 @@ fn places_match_vanilla() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../tools/feature-probe/places"
     );
-    let data = data::worldgen();
-    let registries = Registries {
-        features: &data["feature"],
-        placed: &data["placed_feature"],
-        providers: &data["block_state_provider"],
-        processors: &data["processor_list"],
-    };
+    let registries = WORLDGEN.registries();
     let mut checked = 0;
     let mut wrong = Vec::new();
     let mut names: Vec<_> = std::fs::read_dir(experiments)
@@ -1158,7 +1097,7 @@ fn places_match_vanilla() {
                 // A registered placed feature passes the biome filter where
                 // the biome lists it, as decoration checks; an inline one never.
                 let listed = fields[4].starts_with("minecraft:")
-                    && data["biome"][fields[3]]["features"]
+                    && WORLDGEN.0["biome"][fields[3]]["features"]
                         .as_array()
                         .unwrap()
                         .iter()

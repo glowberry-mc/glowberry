@@ -14,7 +14,7 @@ png = "0.18"
 serde.workspace = true
 serde_json.workspace = true
 sha1_smol = "1"
-uuid.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 ureq = { version = "3", features = ["json"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

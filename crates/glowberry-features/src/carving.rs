@@ -14,8 +14,8 @@
 use glowberry_data::{BlockState, block, tags};
 
 use crate::{
+    Worldgen,
     carver::{Carver, Target},
-    data,
     random::CarverRandom,
     value::Bounds,
 };
@@ -44,20 +44,20 @@ pub struct Carvers {
     carvers: Box<[Carver]>,
 }
 
-impl Carvers {
+impl Worldgen {
     /// Every overworld biome lists the same carvers, so they are
     /// read once from plains.
-    pub fn overworld() -> Self {
-        Self::of("minecraft:plains")
+    pub fn overworld_carvers(&self) -> Carvers {
+        self.carvers("minecraft:plains")
     }
 
     /// The Nether's biomes all list its one carver.
-    pub fn nether() -> Self {
-        Self::of("minecraft:nether_wastes")
+    pub fn nether_carvers(&self) -> Carvers {
+        self.carvers("minecraft:nether_wastes")
     }
 
-    fn of(biome: &str) -> Self {
-        let data = data::worldgen();
+    fn carvers(&self, biome: &str) -> Carvers {
+        let data = &self.0;
         // One carver is written as its id alone.
         let listed = &data["biome"][biome]["carvers"];
         let carvers = listed
@@ -69,7 +69,17 @@ impl Carvers {
                 Carver::parse(&data["carver"][name])
             })
             .collect();
-        Self { carvers }
+        Carvers { carvers }
+    }
+}
+
+impl Carvers {
+    pub fn overworld() -> Self {
+        Worldgen::load().overworld_carvers()
+    }
+
+    pub fn nether() -> Self {
+        Worldgen::load().nether_carvers()
     }
 
     /// Carves the chunk at `chunk` of a world with `seed`.

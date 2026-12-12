@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use crate::{
+    Worldgen,
     aquifer::{AquiferFunctions, AquiferSampler, Substance},
     biome::{self, ChunkBiomes, zoom_seed},
     climate::{self, BiomeSearch, ClimatePoint},
@@ -21,6 +22,7 @@ pub const SECTIONS: usize = (HEIGHT / 16) as usize;
 
 /// One 16 by 16 by 16 section of a generated chunk.
 #[derive(Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Section {
     /// Block state ids, indexed `(y * 16 + z) * 16 + x`.
     pub blocks: [u16; 4096],
@@ -32,6 +34,7 @@ pub struct Section {
 
 /// A section's block biomes, indexed as its blocks are.
 #[derive(Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 pub enum BlockBiomes {
     /// Every cell the zoom can reach has this biome.
     Uniform(u16),
@@ -40,6 +43,7 @@ pub enum BlockBiomes {
 
 /// A generated chunk, sections from the bottom.
 #[derive(Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Chunk {
     pub sections: Vec<Section>,
     /// Aquifer positions to update after decoration, in generation order.
@@ -192,8 +196,12 @@ enum Stage {
 
 impl Generator {
     pub fn new(seed: i64) -> Self {
-        let blob: Value = serde_json::from_str(crate::bake::worldgen_json())
-            .expect("the terrain image's worldgen data");
+        Self::with_worldgen(seed, &Worldgen::load())
+    }
+
+    /// Builds the seed's overworld from already parsed definitions.
+    pub fn with_worldgen(seed: i64, worldgen: &Worldgen) -> Self {
+        let blob = &worldgen.0;
         let settings = &blob["noise_settings"];
         let random = Xoroshiro::from_seed(seed).draw_position_seeder();
         let mut builder = Builder::new(
@@ -1077,6 +1085,17 @@ mod tests {
 
     use super::*;
     use crate::test_util::ReferenceChunk;
+
+    #[test]
+    fn shared_worldgen_preserves_whole_chunks_in_both_dimensions() {
+        let definitions = Worldgen::load();
+        let overworld = Generator::with_worldgen(42, &definitions);
+        let nether = crate::Nether::with_worldgen(-17, &definitions);
+        drop(definitions);
+
+        assert!(overworld.generate(-2, 3) == Generator::new(42).generate(-2, 3));
+        assert!(nether.generate(4, -1) == crate::Nether::new(-17).generate(4, -1));
+    }
 
     #[test]
     fn surface_extensions_match_vanilla() {

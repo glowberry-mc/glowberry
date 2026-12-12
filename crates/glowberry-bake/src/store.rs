@@ -127,6 +127,26 @@ pub fn check_pinned(
     check_all(dir, specs, id, None, || open().map(Some))
 }
 
+/// Bakes and opens every image without a filesystem cache. The source can
+/// be dropped on return, including when it is a [`crate::MemorySource`].
+///
+/// Call once at startup with the specs the host needs. Content crates use
+/// static [`Content`]s whose views live for the process, so each name can
+/// be opened only once. A failed batch leaves none of its images open.
+pub fn open_memory(specs: &[Spec], source: &dyn Source) -> Result<(), Error> {
+    let id = source.id();
+    open_all(
+        specs,
+        |spec| {
+            let key = key(spec.name, id, spec.fingerprint);
+            let bytes = bake_bytes(spec, source, key)?;
+            Checked::from_bytes(&bytes, &key)
+                .map_err(|e| Error::new(format!("opening {} content: {e}", spec.name)))
+        },
+        |image| Opened::Kept(image.keep()),
+    )
+}
+
 fn check_all(
     dir: &Path,
     specs: &[Spec],
@@ -134,40 +154,47 @@ fn check_all(
     live: Option<&dyn Source>,
     open: impl FnOnce() -> Result<Option<Box<dyn Source>>, Error>,
 ) -> Result<(), Error> {
-    let mut images = images();
-    let mut checked = Vec::with_capacity(specs.len());
     let mut open = Some(open);
     let mut pinned = None;
+    let prepare = |spec: &Spec| {
+        let key = key(spec.name, id, spec.fingerprint);
+        let path = dir.join(file_name(spec.name, &key));
+        if let Some(file) = open_cached(&path, &key, live)? {
+            return Ok(file);
+        }
+        if live.is_none()
+            && let Some(open) = open.take()
+        {
+            pinned = open()?;
+        }
+        let source = live.or(pinned.as_deref()).expect("a source to bake from");
+        if source.id() != id {
+            return Err(Error::new(
+                "the content source did not match its expected identity",
+            ));
+        }
+        bake_file(spec, &path, key, source, live)
+    };
+    open_all(specs, prepare, Opened::Checked)
+}
+
+/// Only give images their permanent lifetime once the whole batch succeeds.
+fn open_all<T>(
+    specs: &[Spec],
+    mut prepare: impl FnMut(&Spec) -> Result<T, Error>,
+    keep: impl Fn(T) -> Opened,
+) -> Result<(), Error> {
+    let mut images = images();
+    let mut checked = Vec::with_capacity(specs.len());
     for spec in specs {
-        if images
-            .iter()
-            .chain(&checked)
-            .any(|(name, _)| *name == spec.name)
+        if images.iter().any(|(name, _)| *name == spec.name)
+            || checked.iter().any(|(name, _)| *name == spec.name)
         {
             return Err(Error::new(format!("{} content is already open", spec.name)));
         }
-        let key = key(spec.name, id, spec.fingerprint);
-        let path = dir.join(file_name(spec.name, &key));
-        let file = match open_cached(&path, &key, live)? {
-            Some(file) => file,
-            None => {
-                if live.is_none()
-                    && let Some(open) = open.take()
-                {
-                    pinned = open()?;
-                }
-                let source = live.or(pinned.as_deref()).expect("a source to bake from");
-                if source.id() != id {
-                    return Err(Error::new(
-                        "the content source did not match its expected identity",
-                    ));
-                }
-                bake_file(spec, &path, key, source, live)?
-            }
-        };
-        checked.push((spec.name, Opened::Checked(file)));
+        checked.push((spec.name, prepare(spec)?));
     }
-    images.extend(checked);
+    images.extend(checked.into_iter().map(|(name, image)| (name, keep(image))));
     Ok(())
 }
 
@@ -301,7 +328,7 @@ fn bake_file(
 ) -> Result<Cached, Error> {
     // Check the file this process wrote. Another server may publish over
     // its path using a different copy of the source.
-    let file = bake_into(source, spec.name, key, path, spec.bake)?;
+    let file = bake_into(spec, source, key, path)?;
     verify(file, &key, live).map_err(|problem| {
         Error::new(match problem {
             Unusable::Stale => format!(
@@ -389,16 +416,8 @@ fn file_name(name: &str, key: &[u8; 16]) -> String {
     format!("{name}-{hex}.bin")
 }
 
-/// Bakes the image, publishes it at `path` and returns the file written,
-/// open for reading whatever is renamed over `path` since.
-fn bake_into(
-    source: &dyn Source,
-    name: &str,
-    key: [u8; 16],
-    path: &Path,
-    bake: Bake,
-) -> Result<fs::File, Error> {
-    let started = Instant::now();
+fn bake_bytes(spec: &Spec, source: &dyn Source, key: [u8; 16]) -> Result<Vec<u8>, Error> {
+    let Spec { name, bake, .. } = *spec;
     let mut writer = Writer::new();
     let recorder = Recorder::new(source);
     // A baker meeting data it doesn't expect panics, as the build scripts
@@ -411,11 +430,24 @@ fn bake_into(
             source.describe()
         ))
     })?;
-    let bytes = writer.finish(key, source.id(), &inputs, inputs_hash)?;
+    writer.finish(key, source.id(), &inputs, inputs_hash)
+}
+
+/// Bakes the image, publishes it at `path` and returns the file written,
+/// open for reading whatever is renamed over `path` since.
+fn bake_into(
+    spec: &Spec,
+    source: &dyn Source,
+    key: [u8; 16],
+    path: &Path,
+) -> Result<fs::File, Error> {
+    let started = Instant::now();
+    let bytes = bake_bytes(spec, source, key)?;
     let file = publish(path.parent().expect("a cache directory"), path, &bytes)
         .map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
     info!(
-        "Baked {name} content ({} KiB) in {:.2} s",
+        "Baked {} content ({} KiB) in {:.2} s",
+        spec.name,
         bytes.len() / 1024,
         started.elapsed().as_secs_f64()
     );
@@ -484,6 +516,78 @@ fn create_temporary(path: &Path) -> io::Result<(PathBuf, fs::File)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{DirSource, MemorySource, Span, image::HEADER_LEN};
+
+    const EXAMPLE: Spec = Spec {
+        name: "example",
+        fingerprint: 1,
+        bake: |source, writer| {
+            let mut values = Vec::new();
+            for resource in source.resources("example")? {
+                values.push(source.json(&resource.path)?.as_u64().unwrap());
+            }
+            let section = writer.section(|out| out.slice(&values));
+            writer.begin_index();
+            writer.root(&section);
+            Ok(())
+        },
+    };
+
+    fn files() -> [(String, Vec<u8>); 3] {
+        [
+            ("data/timber/example/b.json".into(), b"3".to_vec()),
+            ("data/minecraft/example/nested/c.json".into(), b"2".to_vec()),
+            ("data/minecraft/example/a.json".into(), b"1".to_vec()),
+        ]
+    }
+
+    #[test]
+    fn memory_and_directory_bake_the_same_records_and_inputs() {
+        let dir = std::env::temp_dir().join(format!("glowberry-memory-{}", std::process::id()));
+        for (name, bytes) in files() {
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        fs::write(dir.join("version.json"), "{}").unwrap();
+        let directory = DirSource::new(&dir).unwrap();
+        let memory = MemorySource::new(files());
+        let image_key = |source: &dyn Source| key(EXAMPLE.name, source.id(), EXAMPLE.fingerprint);
+        let path = dir.join("example.bin");
+        bake_into(&EXAMPLE, &directory, image_key(&directory), &path).unwrap();
+        let file = fs::read(path).unwrap();
+        let bytes = bake_bytes(&EXAMPLE, &memory, image_key(&memory)).unwrap();
+        // The header identifies the source by location or by contents.
+        assert_eq!(bytes[HEADER_LEN..], file[HEADER_LEN..]);
+        let checked = Checked::from_bytes(&bytes, &image_key(&memory)).unwrap();
+        assert_eq!(
+            replay(&directory, checked.inputs().unwrap()),
+            Some(checked.header.inputs_hash)
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn memory_open_is_atomic_and_sections_outlive_the_source() {
+        let missing = Spec {
+            name: "missing",
+            bake: |source, _| source.json("missing.json").map(|_| ()),
+            ..EXAMPLE
+        };
+        let source = MemorySource::new(files());
+        assert!(open_memory(&[EXAMPLE, missing], &source).is_err());
+        assert!(open_memory(&[EXAMPLE, EXAMPLE], &source).is_err());
+        open_memory(&[EXAMPLE], &source).unwrap();
+        assert!(open_memory(&[EXAMPLE], &source).is_err());
+        drop(source);
+
+        static CONTENT: Content<Section<Span<u64>>> = Content::new(EXAMPLE);
+        let data = CONTENT.section_data(|section| *section);
+        assert_eq!(data.slice(*data.root()), [1, 2, 3]);
+        let root = CONTENT.get();
+        let section = root.image().section(*root);
+        assert_eq!(section.slice(*section), [1, 2, 3]);
+    }
 
     /// Two servers baking into one cache: neither may lose the other's
     /// image, whether it has the same key or another.

@@ -11,10 +11,11 @@
 //! at half-written data: new sectors first, then the header, and only then are
 //! the old sectors released for reuse.
 
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Write},
-    os::unix::fs::FileExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -34,10 +35,18 @@ fn index(x: i32, z: i32) -> usize {
     (x & 31) as usize + (z & 31) as usize * 32
 }
 
+/// A 24-bit sector index can address more than 4 GiB on a 32-bit host.
+fn sector_offset(start: usize) -> u64 {
+    start as u64 * SECTOR as u64
+}
+
 /// One open `.mca` file. Chunk positions are absolute; only their low five
 /// bits pick the slot.
 pub struct RegionFile {
     file: File,
+    // Without positional IO, concurrent readers share the file cursor.
+    #[cfg(not(unix))]
+    cursor: std::sync::Mutex<()>,
     path: PathBuf,
     /// Sector index << 8 | sector count, or 0 for no chunk.
     locations: Box<[u32; CHUNKS]>,
@@ -69,6 +78,8 @@ impl RegionFile {
         let word = |at: usize| u32::from_be_bytes(header[at..at + 4].try_into().expect("4 bytes"));
         let mut region = Self {
             file,
+            #[cfg(not(unix))]
+            cursor: std::sync::Mutex::new(()),
             path: path.to_owned(),
             locations: Box::new(std::array::from_fn(|i| word(i * 4))),
             timestamps: Box::new(std::array::from_fn(|i| word(SECTOR + i * 4))),
@@ -87,7 +98,7 @@ impl RegionFile {
                 Some("overlaps the header")
             } else if count == 0 {
                 Some("has no sectors")
-            } else if (start * SECTOR) as u64 > size {
+            } else if sector_offset(start) > size {
                 Some("starts past the end of the file")
             } else {
                 None
@@ -117,7 +128,11 @@ impl RegionFile {
         }
         let (start, count) = split(location);
         let mut data = vec![0; count * SECTOR];
-        let read = read_at_most(&self.file, &mut data, (start * SECTOR) as u64)?;
+        let read = {
+            #[cfg(not(unix))]
+            let _cursor = self.cursor.lock().unwrap();
+            read_at_most(&self.file, &mut data, sector_offset(start))?
+        };
         data.truncate(read);
         let Some((&[a, b, c, d, id], rest)) = data.split_first_chunk::<5>() else {
             return Err(Error::corrupt(format!(
@@ -163,7 +178,7 @@ impl RegionFile {
             let start = self.allocate(1);
             let mut stub = 1u32.to_be_bytes().to_vec();
             stub.push(compression.id() | EXTERNAL_FLAG);
-            self.file.write_all_at(&stub, (start * SECTOR) as u64)?;
+            self.file.write_all_at(&stub, sector_offset(start))?;
             (start, 1)
         } else {
             let start = self.allocate(needed);
@@ -171,7 +186,7 @@ impl RegionFile {
             sectors.extend_from_slice(&(length as u32).to_be_bytes());
             sectors.push(compression.id());
             sectors.extend_from_slice(data);
-            self.file.write_all_at(&sectors, (start * SECTOR) as u64)?;
+            self.file.write_all_at(&sectors, sector_offset(start))?;
             (start, needed)
         };
         self.file.sync_data()?;
@@ -305,6 +320,30 @@ fn read_at_most(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usi
         }
     }
     Ok(filled)
+}
+
+// WASI's FileExt is unstable. Use the ordinary cursor where Unix's
+// positional operations aren't available. Writes have exclusive access.
+#[cfg(not(unix))]
+trait FileExt {
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize>;
+    fn write_all_at(&mut self, buf: &[u8], offset: u64) -> std::io::Result<()>;
+}
+
+#[cfg(not(unix))]
+impl FileExt for File {
+    fn read_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = self;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read(buf)
+    }
+
+    fn write_all_at(&mut self, buf: &[u8], offset: u64) -> std::io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        self.seek(SeekFrom::Start(offset))?;
+        self.write_all(buf)
+    }
 }
 
 fn remove_if_present(path: &Path) -> std::io::Result<()> {
