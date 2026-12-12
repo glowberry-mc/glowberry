@@ -62,7 +62,7 @@ use crate::{
 
 use super::{
     Dimension, World,
-    chunk::{Chunk, ChunkPos, Section},
+    chunk::{Chunk, ChunkPos},
     flat::FlatGenerator,
     io::Request,
     palette::Biomes,
@@ -997,21 +997,7 @@ impl Job {
 /// Packs a generated chunk into the server's storage, keeping what the
 /// rest of generation needs. It is new, so it needs saving.
 pub fn convert(generated: &glowberry_terrain::Chunk, height: Height) -> Chunk {
-    let mut chunk = Chunk::empty_in(height);
-    chunk.sections = generated
-        .sections
-        .iter()
-        .map(|s| Section::from_terrain(&s.blocks, &s.block_biomes))
-        .collect();
-    chunk.prime_heightmaps([true; 4]);
-    chunk.freeze_worldgen_heightmaps();
-    chunk
-        .generation
-        .as_mut()
-        .expect("frozen above")
-        .noise_biomes = Some(generated.sections.iter().map(|s| s.biomes).collect());
-    chunk.dirty = true;
-    chunk
+    Chunk::from_terrain(generated, height)
 }
 
 /// A freshly generated chunk as carvers see it.

@@ -91,6 +91,14 @@ pub struct AquiferFunctions {
     pub surface: NodeId,
 }
 
+/// Reusable working storage for [`AquiferSampler`].
+#[derive(Default)]
+pub(crate) struct AquiferScratch {
+    cells: Vec<Option<([i32; 3], Option<Fluid>)>>,
+    uniform: Vec<Option<Option<Fluid>>>,
+    surfaces: Vec<((i32, i32), i32)>,
+}
+
 /// One chunk's aquifer, remembering the centres it has worked out.
 pub struct AquiferSampler<'a> {
     graph: &'a Graph,
@@ -120,6 +128,29 @@ impl<'a> AquiferSampler<'a> {
         chunk_x: i32,
         chunk_z: i32,
     ) -> Self {
+        Self::with_scratch(
+            graph,
+            memo,
+            functions,
+            random,
+            sea_level,
+            chunk_x,
+            chunk_z,
+            AquiferScratch::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn with_scratch(
+        graph: &'a Graph,
+        memo: &'a Memo,
+        functions: &'a AquiferFunctions,
+        random: XoroshiroSeeder,
+        sea_level: i32,
+        chunk_x: i32,
+        chunk_z: i32,
+        mut scratch: AquiferScratch,
+    ) -> Self {
         let grid = |v: i32, shift: i32, cell: i32| (v - shift).div_euclid(cell);
         let min = [
             grid(chunk_x * 16, SHIFT_XZ, CELL_XZ),
@@ -136,6 +167,11 @@ impl<'a> AquiferSampler<'a> {
             (max[2] - min[2] + 1) as usize,
         ];
         let count = size[0] * size[1] * (max[1] - min[1] + 1) as usize;
+        scratch.cells.clear();
+        scratch.cells.resize(count, None);
+        scratch.uniform.clear();
+        scratch.uniform.resize(count, None);
+        scratch.surfaces.clear();
         Self {
             graph,
             memo,
@@ -144,9 +180,17 @@ impl<'a> AquiferSampler<'a> {
             sea_level,
             min,
             size,
-            cells: vec![None; count],
-            uniform: vec![None; count],
-            surfaces: Vec::new(),
+            cells: scratch.cells,
+            uniform: scratch.uniform,
+            surfaces: scratch.surfaces,
+        }
+    }
+
+    pub(crate) fn into_scratch(self) -> AquiferScratch {
+        AquiferScratch {
+            cells: self.cells,
+            uniform: self.uniform,
+            surfaces: self.surfaces,
         }
     }
 
@@ -180,6 +224,7 @@ impl<'a> AquiferSampler<'a> {
         let mut slab = MIN_Y..MIN_Y;
         let mut origin = 0;
         let mut uniform = None;
+        let mut slab_cells: Option<[(i32, i32, Fluid); 12]> = None;
         move |y, density| {
             if let Some(substance) = self.without_centres(y, density) {
                 return (substance, false);
@@ -191,12 +236,107 @@ impl<'a> AquiferSampler<'a> {
                 let base = [gx, gy - 1, gz];
                 origin = self.index(base);
                 uniform = self.uniform(base, origin);
+                slab_cells = None;
             }
             match uniform {
                 Some(fluid) if !self.meets_lava_floor(y, fluid.at(y)) => (fluid.at(y), false),
-                _ => self.between_centres([x, y, z], density, origin),
+                _ => {
+                    let cells = *slab_cells.get_or_insert_with(|| self.gather_slab(origin, x, z));
+                    self.between_slab_centres([x, y, z], density, &cells)
+                }
             }
         }
+    }
+
+    /// Collects the twelve neighbouring centres' horizontal squared distance, y
+    /// and fluid for a fixed `(x, z)` column slab. `uniform` has already
+    /// populated every centre and fluid in the slab.
+    fn gather_slab(&self, origin: usize, x: i32, z: i32) -> [(i32, i32, Fluid); 12] {
+        let stride_z = self.size[0];
+        let stride_y = stride_z * self.size[1];
+        let mut out = [(0, 0, Fluid { level: 0, lava: false }); 12];
+        let mut k = 0;
+        for dx in 0..2 {
+            for dy in 0..3 {
+                for dz in 0..2 {
+                    let index = origin + dx + dy * stride_y + dz * stride_z;
+                    let ([cx, cy, cz], fluid) = self.cells[index].expect("uniform found centre");
+                    let ddx = cx - x;
+                    let ddz = cz - z;
+                    out[k] = (
+                        ddx * ddx + ddz * ddz,
+                        cy,
+                        fluid.expect("uniform found fluid"),
+                    );
+                    k += 1;
+                }
+            }
+        }
+        out
+    }
+
+    fn between_slab_centres(
+        &self,
+        p: [i32; 3],
+        density: f32,
+        cells: &[(i32, i32, Fluid); 12],
+    ) -> (Substance, bool) {
+        let y = p[1];
+        // The four nearest of the twelve centres around the block. On a
+        // tie the later cell, in x then y then z order, counts as nearer.
+        let mut nearest = [(i32::MAX, 0usize); 4];
+        for (i, &(horiz, cy, _)) in cells.iter().enumerate() {
+            let dy = cy - y;
+            let distance = horiz + dy * dy;
+            if distance <= nearest[3].0 {
+                let candidate = (distance, i);
+                let [n0, n1, n2, _] = nearest;
+                if distance <= n0.0 {
+                    nearest = [candidate, n0, n1, n2];
+                } else if distance <= n1.0 {
+                    nearest = [n0, candidate, n1, n2];
+                } else if distance <= n2.0 {
+                    nearest = [n0, n1, candidate, n2];
+                } else {
+                    nearest[3] = candidate;
+                }
+            }
+        }
+        let [(d1, c1), (d2, c2), (d3, c3), (d4, c4)] = nearest;
+        let first = cells[c1].2;
+        let substance = first.at(y);
+        let similar12 = similarity(d1, d2);
+        const UPDATE_DISTANCE: i32 = 44;
+        if similar12 <= 0.0 {
+            let update = d2 - d1 <= UPDATE_DISTANCE && first != cells[c2].2;
+            return (substance, update);
+        }
+        if self.meets_lava_floor(y, substance) {
+            return (Substance::Fluid, true);
+        }
+        let mut barrier = None;
+        let density = f64::from(density);
+        let second = cells[c2].2;
+        let mut walled = |a: Fluid, b: Fluid, weight: f64| {
+            let pressure = self.pressure(p, &mut barrier, a, b);
+            density + weight * pressure > 0.0
+        };
+        if walled(first, second, similar12) {
+            return (Substance::Solid, false);
+        }
+        let third = cells[c3].2;
+        let similar13 = similarity(d1, d3);
+        if similar13 > 0.0 && walled(first, third, similar12 * similar13) {
+            return (Substance::Solid, false);
+        }
+        let similar23 = similarity(d2, d3);
+        if similar23 > 0.0 && walled(second, third, similar12 * similar23) {
+            return (Substance::Solid, false);
+        }
+        let update = first != second
+            || (d3 - d2 <= UPDATE_DISTANCE && second != third)
+            || (d4 - d1 <= UPDATE_DISTANCE && first != cells[c4].2);
+        (substance, update)
     }
 
     #[inline]

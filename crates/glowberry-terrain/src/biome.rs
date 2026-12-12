@@ -349,13 +349,37 @@ pub fn zoom_section(
     if biomes.iter().all(|&biome| biome == biomes[0]) {
         return crate::BlockBiomes::Uniform(biomes[0]);
     }
-    let jitters: [[f64; 3]; 216] = std::array::from_fn(|i| {
-        let (x, z, y) = (i % 6, i / 6 % 6, i / 36);
-        jitter(
-            seed,
-            [low[0] + x as i32, low[1] + y as i32, low[2] + z as i32],
-        )
-    });
+    // Precompute once per 5x5x5 zoom cell whether all eight corners agree,
+    // and only compute corner jitters for corners touched by a mixed cell.
+    let mut shared_cell = [false; 125];
+    let mut need_jitter = [false; 216];
+    for cy in 0..5 {
+        for cz in 0..5 {
+            for cx in 0..5 {
+                let corner = (cy * 6 + cz) * 6 + cx;
+                let first = biomes[corner];
+                let shared = [1, 6, 7, 36, 37, 42, 43]
+                    .iter()
+                    .all(|&step| biomes[corner + step] == first);
+                shared_cell[(cy * 5 + cz) * 5 + cx] = shared;
+                if !shared {
+                    for step in [0, 1, 6, 7, 36, 37, 42, 43] {
+                        need_jitter[corner + step] = true;
+                    }
+                }
+            }
+        }
+    }
+    let mut jitters = [[0.0f64; 3]; 216];
+    for (i, slot) in jitters.iter_mut().enumerate() {
+        if need_jitter[i] {
+            let (x, z, y) = (i % 6, i / 6 % 6, i / 36);
+            *slot = jitter(
+                seed,
+                [low[0] + x as i32, low[1] + y as i32, low[2] + z as i32],
+            );
+        }
+    }
     let mut out = Box::new([0u16; 4096]);
     for (i, biome) in out.iter_mut().enumerate() {
         let (x, z, y) = (i & 15, i >> 4 & 15, i >> 8);
@@ -365,16 +389,19 @@ pub fn zoom_section(
             origin[2] + z as i32 - 2,
         ];
         let base = p.map(|v| v >> 2);
-        let corner = at(base);
-        // Inside a zoom cell whose eight corners agree, any corner will do.
-        let shared = [0, 1, 6, 7, 36, 37, 42, 43]
-            .iter()
-            .all(|&step| biomes[corner + step] == biomes[corner]);
-        *biome = if shared {
+        let cx = (base[0] - low[0]) as usize;
+        let cy = (base[1] - low[1]) as usize;
+        let cz = (base[2] - low[2]) as usize;
+        let corner = (cy * 6 + cz) * 6 + cx;
+        *biome = if shared_cell[(cy * 5 + cz) * 5 + cx] {
             biomes[corner]
         } else {
             biomes[at(nearest(base, p.map(|v| v & 3), |bits| {
-                jitters[at(std::array::from_fn(|i| base[i] + bits[i]))]
+                let idx = corner
+                    + (bits[1] as usize) * 36
+                    + (bits[2] as usize) * 6
+                    + (bits[0] as usize);
+                jitters[idx]
             }))]
         };
     }

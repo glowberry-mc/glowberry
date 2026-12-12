@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     Worldgen,
-    aquifer::{AquiferFunctions, AquiferSampler, Substance},
+    aquifer::{AquiferFunctions, AquiferSampler, AquiferScratch, Substance},
     biome::{self, ChunkBiomes, zoom_seed},
     climate::{self, BiomeSearch, ClimatePoint, ColumnClimate},
     column,
@@ -232,6 +232,7 @@ pub struct Scratch {
     lattices: Option<Lattices>,
     memos: Option<Memos>,
     buffers: column::Buffers,
+    aquifer: AquiferScratch,
 }
 
 /// How far [`Generator::generate_until`] goes.
@@ -664,7 +665,7 @@ impl Generator {
                 slot.as_ref().unwrap()
             }
         };
-        let mut aquifer = AquiferSampler::new(
+        let mut aquifer = AquiferSampler::with_scratch(
             &self.graph,
             &memos.point,
             &self.router.aquifer,
@@ -672,6 +673,7 @@ impl Generator {
             self.sea_level,
             chunk_x,
             chunk_z,
+            std::mem::take(&mut scratch.aquifer),
         );
         let (fluid_updates, heights) = self.fill(
             &mut sections,
@@ -683,6 +685,7 @@ impl Generator {
             density.filter(|density| !density.is_empty()),
         );
         if stage != Stage::Surface {
+            scratch.aquifer = aquifer.into_scratch();
             return Chunk::new(sections, fluid_updates);
         }
         self.surface(
@@ -710,6 +713,7 @@ impl Generator {
             aquifer,
         };
         carve(&mut chunk, &mut carving);
+        scratch.aquifer = carving.aquifer.into_scratch();
         chunk
     }
 

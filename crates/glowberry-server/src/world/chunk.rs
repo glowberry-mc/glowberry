@@ -220,6 +220,93 @@ impl Chunk {
         }
     }
 
+    /// Packs freshly generated terrain sections and primes all four heightmaps
+    /// directly from the flat block arrays without unpacking palettes.
+    pub fn from_terrain(generated: &glowberry_terrain::Chunk, height: Height) -> Self {
+        let sections: Box<[Section]> = generated
+            .sections
+            .iter()
+            .map(|s| Section::from_terrain(&s.blocks, &s.block_biomes))
+            .collect();
+        let mut heightmaps: [Heightmap; 4] =
+            std::array::from_fn(|_| Heightmap([0; HEIGHTMAP_WORDS]));
+        let matters = |section: &Section| {
+            section.non_air > 0 || section.blocks.any_state(|s| heightmap_mask(s) != 0)
+        };
+        let scan_to = sections.iter().rposition(matters).map_or(0, |top| top + 1);
+        for z in 0..16 {
+            for x in 0..16 {
+                let mut found = 0u8;
+                let col_xz = (z << 4) | x;
+                'sections: for section_idx in (0..scan_to).rev() {
+                    let section = &sections[section_idx];
+                    if !matters(section) {
+                        continue;
+                    }
+                    let base_y = (section_idx * 16) as u16;
+                    match &section.blocks {
+                        Blocks::Uniform(state) => {
+                            let mask = heightmap_mask(*state) & !found;
+                            if mask != 0 {
+                                let h = base_y + 16;
+                                for (kind, map) in heightmaps.iter_mut().enumerate() {
+                                    if mask & (1 << kind) != 0 {
+                                        map.set(x, z, h);
+                                    }
+                                }
+                                found |= mask;
+                                if found == 0b1111 {
+                                    break 'sections;
+                                }
+                            }
+                        }
+                        Blocks::Packed(_) => {
+                            let blocks = &generated.sections[section_idx].blocks;
+                            for ly in (0..16).rev() {
+                                let raw = blocks[(ly << 8) | col_xz];
+                                if raw == 0 {
+                                    continue;
+                                }
+                                let mask = heightmap_mask(BlockState(raw)) & !found;
+                                if mask != 0 {
+                                    let h = base_y + ly as u16 + 1;
+                                    for (kind, map) in heightmaps.iter_mut().enumerate() {
+                                        if mask & (1 << kind) != 0 {
+                                            map.set(x, z, h);
+                                        }
+                                    }
+                                    found |= mask;
+                                    if found == 0b1111 {
+                                        break 'sections;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let [surface, floor, ..] = &heightmaps;
+        let generation = Some(Box::new(GenerationData {
+            heightmaps: [surface.clone(), floor.clone()],
+            post_processing: Vec::new(),
+            noise_biomes: Some(generated.sections.iter().map(|s| s.biomes).collect()),
+        }));
+        Self {
+            sections,
+            heightmaps,
+            light: ChunkLight::new(height),
+            inhabited_time: 0,
+            block_entities: Vec::new(),
+            ticks: None,
+            retained: None,
+            generation,
+            dirty: true,
+            awaits_save: false,
+            saved_hopper_cooldowns_at: None,
+        }
+    }
+
     /// The lowest block y of the chunk's dimension.
     pub fn min_y(&self) -> i32 {
         self.light.height().min_y

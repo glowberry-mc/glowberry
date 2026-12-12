@@ -267,9 +267,70 @@ impl Column<'_> {
                 second,
             } => {
                 self.eval_span(*alpha, start, out, mask, buffers);
+                let len = out.len();
+                if let Node::Constant(a) = graph.nodes[*first as usize] {
+                    let a_short_circuits = a.is_finite() && a != 0.0;
+                    let mut wanted_b = [false; LEN];
+                    let wanted_b = &mut wanted_b[..len];
+                    let mut b_first = usize::MAX;
+                    let mut b_end = 0;
+                    for (i, ((w, &t), &req)) in
+                        wanted_b.iter_mut().zip(out.iter()).zip(mask).enumerate()
+                    {
+                        if req && !(t == 0.0 && a_short_circuits) {
+                            *w = true;
+                            b_first = b_first.min(i);
+                            b_end = i + 1;
+                        }
+                    }
+                    if b_first < b_end {
+                        let mut b_buf = buffers.take();
+                        let b_len = b_end - b_first;
+                        self.eval_span(
+                            *second,
+                            start + b_first,
+                            &mut b_buf[..b_len],
+                            &wanted_b[b_first..b_end],
+                            buffers,
+                        );
+                        for (t, &req) in out[..b_first].iter_mut().zip(&mask[..b_first]) {
+                            if req {
+                                *t = a;
+                            }
+                        }
+                        for ((t, &b), &req) in out[b_first..b_end]
+                            .iter_mut()
+                            .zip(&b_buf[..b_len])
+                            .zip(&mask[b_first..b_end])
+                        {
+                            if req {
+                                *t = if *t == 1.0 {
+                                    b
+                                } else if *t == 0.0 && a_short_circuits {
+                                    a
+                                } else {
+                                    a + *t * (b - a)
+                                };
+                            }
+                        }
+                        for (t, &req) in out[b_end..len].iter_mut().zip(&mask[b_end..len]) {
+                            if req {
+                                *t = a;
+                            }
+                        }
+                        buffers.give(b_buf);
+                    } else {
+                        for (t, &req) in out.iter_mut().zip(mask) {
+                            if req {
+                                *t = a;
+                            }
+                        }
+                    }
+                    return;
+                }
                 let mut a_buf = buffers.take();
                 let mut wanted_a = [false; LEN];
-                let wanted_a = &mut wanted_a[..out.len()];
+                let wanted_a = &mut wanted_a[..len];
                 let mut a_first = usize::MAX;
                 let mut a_end = 0;
                 for (i, ((w, &t), &req)) in
@@ -292,13 +353,13 @@ impl Column<'_> {
                 }
                 let mut b_buf = buffers.take();
                 let mut wanted_b = [false; LEN];
-                let wanted_b = &mut wanted_b[..out.len()];
+                let wanted_b = &mut wanted_b[..len];
                 let mut b_first = usize::MAX;
                 let mut b_end = 0;
                 for (i, (((w, &t), &a), &req)) in wanted_b
                     .iter_mut()
                     .zip(out.iter())
-                    .zip(a_buf[..out.len()].iter())
+                    .zip(a_buf[..len].iter())
                     .zip(mask)
                     .enumerate()
                 {
@@ -317,7 +378,6 @@ impl Column<'_> {
                         buffers,
                     );
                 }
-                let len = out.len();
                 for (((t, &a), &b), &req) in out
                     .iter_mut()
                     .zip(a_buf[..len].iter())
@@ -345,8 +405,7 @@ impl Column<'_> {
                 outside,
             } => {
                 self.eval_span(*input, start, out, mask, buffers);
-                let pick = |v: f32| usize::from(!(v >= *min && v < *max));
-                self.choose(start, out, mask, &[*inside, *outside], pick, buffers);
+                self.choose_range(start, out, mask, *min, *max, *inside, *outside, buffers);
             }
             Node::IntervalSelect {
                 input,
@@ -364,6 +423,100 @@ impl Column<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Two-way specialisation of [`Self::choose`] for `RangeChoice`: classifies
+    /// the column in one pass and evaluates directly into `out` when only one
+    /// branch is taken.
+    #[allow(clippy::too_many_arguments)]
+    fn choose_range(
+        &self,
+        start: usize,
+        out: &mut [f32],
+        mask: &[bool],
+        min: f32,
+        max: f32,
+        inside: NodeId,
+        outside: NodeId,
+        buffers: &mut Buffers,
+    ) {
+        let len = out.len();
+        let mut in_mask = [false; LEN];
+        let mut out_mask = [false; LEN];
+        let mut in_first = usize::MAX;
+        let mut in_end = 0;
+        let mut out_first = usize::MAX;
+        let mut out_end = 0;
+        for (i, (&v, &req)) in out.iter().zip(mask).enumerate() {
+            if !req {
+                continue;
+            }
+            if v >= min && v < max {
+                in_mask[i] = true;
+                in_first = in_first.min(i);
+                in_end = i + 1;
+            } else {
+                out_mask[i] = true;
+                out_first = out_first.min(i);
+                out_end = i + 1;
+            }
+        }
+        let has_in = in_first < in_end;
+        let has_out = out_first < out_end;
+        if !has_in && !has_out {
+            return;
+        }
+        if has_in && !has_out {
+            self.eval_span(
+                inside,
+                start + in_first,
+                &mut out[in_first..in_end],
+                &in_mask[in_first..in_end],
+                buffers,
+            );
+            return;
+        }
+        if has_out && !has_in {
+            self.eval_span(
+                outside,
+                start + out_first,
+                &mut out[out_first..out_end],
+                &out_mask[out_first..out_end],
+                buffers,
+            );
+            return;
+        }
+        // Both branches are active. Handle constant branches in place without a
+        // scratch buffer, and reuse a single buffer for any non-constant ones.
+        let mut values = None;
+        for (id, first, end, branch_mask) in [
+            (inside, in_first, in_end, &in_mask[..len]),
+            (outside, out_first, out_end, &out_mask[..len]),
+        ] {
+            if let Node::Constant(value) = self.graph.nodes[id as usize] {
+                for (v, &wanted) in out[first..end].iter_mut().zip(&branch_mask[first..end]) {
+                    if wanted {
+                        *v = value;
+                    }
+                }
+                continue;
+            }
+            let buf = values.get_or_insert_with(|| buffers.take());
+            let slice = &mut buf[..end - first];
+            self.eval_span(id, start + first, slice, &branch_mask[first..end], buffers);
+            for ((v, &wanted), &value) in out[first..end]
+                .iter_mut()
+                .zip(&branch_mask[first..end])
+                .zip(slice.iter())
+            {
+                if wanted {
+                    *v = value;
+                }
+            }
+        }
+        if let Some(buf) = values {
+            buffers.give(buf);
         }
     }
 

@@ -105,6 +105,72 @@ fn pack(mut values: impl ExactSizeIterator<Item = u16>, bits: u8) -> Box<[u64]> 
     words
 }
 
+/// Packs a slice at `bits` each, specialising the common 4-bit and 5-bit widths
+/// used by generated sections.
+fn pack_slice(values: &[u16], bits: u8) -> Box<[u64]> {
+    match bits {
+        4 => {
+            let mut words = Vec::with_capacity(values.len().div_ceil(16));
+            let mut chunks = values.chunks_exact(16);
+            for chunk in &mut chunks {
+                let w = u64::from(chunk[0])
+                    | (u64::from(chunk[1]) << 4)
+                    | (u64::from(chunk[2]) << 8)
+                    | (u64::from(chunk[3]) << 12)
+                    | (u64::from(chunk[4]) << 16)
+                    | (u64::from(chunk[5]) << 20)
+                    | (u64::from(chunk[6]) << 24)
+                    | (u64::from(chunk[7]) << 28)
+                    | (u64::from(chunk[8]) << 32)
+                    | (u64::from(chunk[9]) << 36)
+                    | (u64::from(chunk[10]) << 40)
+                    | (u64::from(chunk[11]) << 44)
+                    | (u64::from(chunk[12]) << 48)
+                    | (u64::from(chunk[13]) << 52)
+                    | (u64::from(chunk[14]) << 56)
+                    | (u64::from(chunk[15]) << 60);
+                words.push(w);
+            }
+            if !chunks.remainder().is_empty() {
+                let mut w = 0u64;
+                for (i, &v) in chunks.remainder().iter().enumerate() {
+                    w |= u64::from(v) << (i * 4);
+                }
+                words.push(w);
+            }
+            words.into_boxed_slice()
+        }
+        5 => {
+            let mut words = Vec::with_capacity(values.len().div_ceil(12));
+            let mut chunks = values.chunks_exact(12);
+            for chunk in &mut chunks {
+                let w = u64::from(chunk[0])
+                    | (u64::from(chunk[1]) << 5)
+                    | (u64::from(chunk[2]) << 10)
+                    | (u64::from(chunk[3]) << 15)
+                    | (u64::from(chunk[4]) << 20)
+                    | (u64::from(chunk[5]) << 25)
+                    | (u64::from(chunk[6]) << 30)
+                    | (u64::from(chunk[7]) << 35)
+                    | (u64::from(chunk[8]) << 40)
+                    | (u64::from(chunk[9]) << 45)
+                    | (u64::from(chunk[10]) << 50)
+                    | (u64::from(chunk[11]) << 55);
+                words.push(w);
+            }
+            if !chunks.remainder().is_empty() {
+                let mut w = 0u64;
+                for (i, &v) in chunks.remainder().iter().enumerate() {
+                    w |= u64::from(v) << (i * 5);
+                }
+                words.push(w);
+            }
+            words.into_boxed_slice()
+        }
+        _ => pack(values.iter().copied(), bits),
+    }
+}
+
 fn unpack(words: &[u64], bits: u8, index: usize) -> usize {
     let per_word = 64 / bits as usize;
     let shift = (index % per_word) as u32 * u32::from(bits);
@@ -577,13 +643,13 @@ impl Blocks {
             Packed {
                 bits,
                 palette: Vec::new(),
-                words: pack(states.iter().copied(), bits),
+                words: pack_slice(states, bits),
             }
         } else {
             Packed {
                 bits,
                 palette,
-                words: pack(indices.iter().copied(), bits),
+                words: pack_slice(&indices, bits),
             }
         };
         (Self::Packed(Box::new(packed)), non_air, fluids, random)
