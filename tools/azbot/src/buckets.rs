@@ -147,6 +147,15 @@ pub(super) async fn select(bot: &Client, item: &str) -> eyre::Result<usize> {
     Ok(slot)
 }
 
+/// Call from Init. Under load the spawn chunk can already be loaded by the
+/// time Azalea attaches the event receiver, so there may be no Spawn event.
+pub(super) async fn wait_for_spawn(bot: &Client) -> eyre::Result<()> {
+    wait_for(bot, "Spawn chunk did not load", || {
+        Ok(bot.component::<azalea::entity::InLoadedChunk>().is_ok())
+    })
+    .await
+}
+
 pub(super) async fn wait_for(
     bot: &Client,
     message: &str,

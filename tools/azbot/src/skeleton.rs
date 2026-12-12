@@ -12,7 +12,7 @@ use azalea::{
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
-        Event::Spawn => {
+        Event::Init => {
             if let Err(error) = check(&bot).await {
                 eprintln!("[{}] skeleton test failed: {error:#}", bot.username());
                 std::process::exit(1);
@@ -30,13 +30,18 @@ pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 }
 
 async fn check(bot: &Client) -> eyre::Result<()> {
+    super::buckets::wait_for_spawn(bot).await?;
     bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("difficulty normal");
     bot.write_command_packet("time set midnight");
     bot.wait_ticks(65).await;
     let health = bot.health()?;
     let xp = bot.experience()?.total;
-    bot.write_command_packet("summon skeleton ~ ~ ~8");
+    // Keep the bow AI, but take random strafing out of the exchange. At three
+    // blocks the skeleton's spread is small and its arrow is still visible in flight.
+    bot.write_command_packet(
+        r#"summon skeleton ~ ~ ~3 {attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+    );
 
     let mut skeleton = None;
     for _ in 0..60 {
@@ -103,7 +108,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         let Some(skeleton) = bot.entity_by_minecraft_id(id)? else {
             break;
         };
-        if skeleton.health()? <= 0.0 {
+        let before = skeleton.health()?;
+        if before <= 0.0 {
             break;
         }
         let aim = |at: Vec3| -> eyre::Result<(f32, f32)> {
@@ -122,11 +128,9 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             seq,
         });
         bot.wait_ticks(21).await;
-        let previous = skeleton.position()?;
-        bot.wait_ticks(1).await;
+        // Either shooter may have been knocked back during the draw.
         resting = skeleton.position()?;
-        let lead = (resting - previous) * 2.0;
-        bot.look_at(resting + lead + Vec3::new(0.0, 1.15, 0.0));
+        bot.look_at(resting + Vec3::new(0.0, 1.15, 0.0));
         bot.wait_ticks(1).await;
         bot.write_packet(ServerboundPlayerAction {
             action: Action::ReleaseUseItem,
@@ -135,7 +139,12 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             seq: 0,
         });
         shots += 1;
-        bot.wait_ticks(8).await;
+        for _ in 0..8 {
+            bot.wait_ticks(1).await;
+            if skeleton.health().is_ok_and(|health| health < before) {
+                break;
+            }
+        }
     }
     eyre::ensure!(
         count("minecraft:arrow")? < 8,

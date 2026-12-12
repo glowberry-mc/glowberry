@@ -1,6 +1,8 @@
 use azalea::{
     BlockPos,
     core::direction::Direction,
+    ecs::query::With,
+    entity::metadata::{Item, ItemItem},
     prelude::*,
     protocol::packets::game::{
         s_interact::InteractionHand,
@@ -10,11 +12,11 @@ use azalea::{
     registry::builtin::BlockKind,
 };
 
-use super::buckets::{select, wait_for};
+use super::buckets::{select, wait_for, wait_for_spawn};
 
 pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
-        Event::Spawn => match check_columns(&bot).await {
+        Event::Init => match check_columns(&bot).await {
             Ok(()) => std::process::exit(0),
             Err(err) => {
                 eprintln!("[{}] plant test failed: {err}", bot.username());
@@ -30,6 +32,7 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
 }
 
 async fn check_columns(bot: &Client) -> eyre::Result<()> {
+    wait_for_spawn(bot).await?;
     // Each plot is outside spawn protection and the other modes' build spots.
     bot.write_command_packet("tp @s 40.5 -60 40.5");
     wait_for(bot, "Could not teleport to the plant plots", || {
@@ -141,15 +144,31 @@ async fn check_columns(bot: &Client) -> eyre::Result<()> {
                 seq,
             });
             seq += 1;
-            bot.wait_ticks(20).await;
+            if action == Action::StartDestroyBlock {
+                bot.wait_ticks(20).await;
+            }
         }
         wait_for(bot, &format!("{item} column did not collapse"), || {
             Ok(state(lower) == Some(remains) && state(upper) == Some(remains))
         })
         .await?;
-        bot.write_command_packet(&format!("tp @s {} -60 40.5", x as f64 + 0.5));
+        // Drops can scatter beyond pickup range or float up out of the kelp tank.
+        let mut destination = None;
         wait_for(bot, &format!("Did not collect both {item} drops"), || {
-            Ok(count(&item_id)? == initial + 2)
+            if count(&item_id)? == initial + 2 {
+                return Ok(true);
+            }
+            if let Some(drop) =
+                bot.nearest_entity_by::<&ItemItem, With<Item>>(|stack: &ItemItem| {
+                    stack.0.kind().to_string() == item_id
+                })?
+                && let Ok(at) = drop.position()
+                && destination != Some(at)
+            {
+                bot.write_command_packet(&format!("tp @s {} {} {}", at.x, at.y, at.z));
+                destination = Some(at);
+            }
+            Ok(false)
         })
         .await?;
         let remains = if remains == BlockKind::Water {
