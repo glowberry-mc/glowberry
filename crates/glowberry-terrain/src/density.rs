@@ -10,7 +10,7 @@
 //! volume at once. They agree everywhere except inside `upscale`, where
 //! the volume path rounds the vertical interpolation differently, so [`Mode`] says which one to reproduce.
 
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 use serde_json::Value;
 
@@ -41,45 +41,16 @@ impl Mode<'_> {
     }
 }
 
-/// The corner values of a chunk's `upscale` functions, so each corner
-/// is worked out once rather than once per block.
-pub struct Lattices {
-    /// The chunk's lowest block x and z.
-    origin: [i32; 2],
-    /// Per graph node, its slot, or `NONE`.
+/// Which `4x8x4` `upscale` nodes a pass may read, computed once per generator.
+pub struct LatticePlan {
+    /// Per graph node, its lattice slot, or `Lattices::NONE`.
     slots: Box<[u8]>,
-    /// Per node, the corners in `(z * 5 + x) * layers + y` order.
-    values: Vec<f32>,
-    /// The first layer of corners held, counted in cells from the bottom
-    /// of the overworld, and how many there are.
-    first_layer: usize,
-    layers: usize,
+    /// Per lattice slot, the `input` node of that `Upscale`.
+    inputs: Box<[NodeId]>,
 }
 
-impl Lattices {
-    const XZ: usize = 16 / 4 + 1;
-    /// The y of layer zero.
-    const BOTTOM: i32 = -64;
-    const NONE: u8 = u8::MAX;
-
-    /// Works out the corners of every 4 by 8 `upscale` node `roots`
-    /// reach, for the chunk at `chunk_x`, `chunk_z`.
-    pub fn new(graph: &Graph, roots: &[NodeId], chunk_x: i32, chunk_z: i32) -> Self {
-        Self::spanning(graph, roots, chunk_x, chunk_z, Self::BOTTOM, 384)
-    }
-
-    /// As [`Self::new`], for the `height` blocks from `min_y` only: the
-    /// Nether's noise fills a third of what the overworld's does.
-    pub fn spanning(
-        graph: &Graph,
-        roots: &[NodeId],
-        chunk_x: i32,
-        chunk_z: i32,
-        min_y: i32,
-        height: i32,
-    ) -> Self {
-        let first_layer = ((min_y - Self::BOTTOM) / 8) as usize;
-        let layers = (height / 8 + 1) as usize;
+impl LatticePlan {
+    pub fn new(graph: &Graph, roots: &[NodeId]) -> Self {
         let mut nodes = Vec::new();
         let mut seen = vec![false; graph.nodes.len()];
         let mut stack = roots.to_vec();
@@ -97,45 +68,145 @@ impl Lattices {
             node.for_each_child(|c| stack.push(c));
         }
         nodes.sort_unstable();
-        let mut slots = vec![Self::NONE; graph.nodes.len()].into_boxed_slice();
+        let mut slots = vec![Lattices::NONE; graph.nodes.len()].into_boxed_slice();
+        let mut inputs = Vec::with_capacity(nodes.len());
         for (slot, &id) in nodes.iter().enumerate() {
             slots[id as usize] = u8::try_from(slot).expect("fewer than 256 interpolated nodes");
-            assert_ne!(slots[id as usize], Self::NONE);
-        }
-        let origin = [chunk_x * 16, chunk_z * 16];
-        let memo = Memo::new(graph);
-        let mut values = Vec::with_capacity(nodes.len() * Self::XZ * Self::XZ * layers);
-        for &id in &nodes {
+            assert_ne!(slots[id as usize], Lattices::NONE);
             let Node::Upscale { input, .. } = graph.nodes[id as usize] else {
                 unreachable!()
             };
-            for z in 0..Self::XZ as i32 {
-                for x in 0..Self::XZ as i32 {
-                    for y in 0..layers as i32 {
-                        let p = [origin[0] + x * 4, min_y + y * 8, origin[1] + z * 4];
-                        values.push(graph.sample_with(input, p, Mode::Volume, &memo));
-                    }
-                }
-            }
+            inputs.push(input);
         }
         Self {
-            origin,
             slots,
-            values,
+            inputs: inputs.into_boxed_slice(),
+        }
+    }
+}
+
+/// The corner values of a chunk's `upscale` functions, evaluated lazily per
+/// corner so unreachable branches (unused noodle caves and ore veins) never
+/// sample their noises.
+pub struct Lattices {
+    /// The chunk's lowest block x and z.
+    origin: [i32; 2],
+    /// The y of layer zero of this slice.
+    min_y: i32,
+    /// Per graph node, its slot, or `NONE`.
+    slots: Box<[u8]>,
+    /// Per slot, the input node evaluated at each corner.
+    inputs: Box<[NodeId]>,
+    /// Per `(slot, z, x)` corner column, bit `y` marks whether layer `y` has
+    /// been computed. Overworld has 49 layers (<= 64).
+    computed: Box<[Cell<u64>]>,
+    /// Per node, the corners in `(z * 5 + x) * layers + y` order.
+    values: Box<[Cell<f32>]>,
+    /// Memo for `Mode::Volume` corner evaluations.
+    memo: Memo,
+    /// The first layer of corners held, counted in cells from the bottom
+    /// of the overworld, and how many there are.
+    first_layer: usize,
+    layers: usize,
+}
+
+impl Lattices {
+    const XZ: usize = 16 / 4 + 1;
+    const COLS: usize = Self::XZ * Self::XZ;
+    /// The y of layer zero.
+    const BOTTOM: i32 = -64;
+    const NONE: u8 = u8::MAX;
+
+    /// Allocates lazy corner storage for every 4 by 8 `upscale` node `roots`
+    /// reach, for the chunk at `chunk_x`, `chunk_z`.
+    pub fn new(graph: &Graph, roots: &[NodeId], chunk_x: i32, chunk_z: i32) -> Self {
+        Self::spanning(graph, roots, chunk_x, chunk_z, Self::BOTTOM, 384)
+    }
+
+    /// As [`Self::new`], reusing a precomputed [`LatticePlan`].
+    pub fn from_plan(
+        graph: &Graph,
+        plan: &LatticePlan,
+        chunk_x: i32,
+        chunk_z: i32,
+        min_y: i32,
+        height: i32,
+    ) -> Self {
+        let first_layer = ((min_y - Self::BOTTOM) / 8) as usize;
+        let layers = (height / 8 + 1) as usize;
+        assert!(layers <= 64, "lattice layers fit in u64 bitmask");
+        let slot_count = plan.inputs.len();
+        Self {
+            origin: [chunk_x * 16, chunk_z * 16],
+            min_y,
+            slots: plan.slots.clone(),
+            inputs: plan.inputs.clone(),
+            computed: vec![Cell::new(0u64); slot_count * Self::COLS].into_boxed_slice(),
+            values: vec![Cell::new(0.0f32); slot_count * Self::COLS * layers].into_boxed_slice(),
+            memo: Memo::new(graph),
             first_layer,
             layers,
         }
     }
 
-    /// How many corners each node has.
-    fn size(&self) -> usize {
-        Self::XZ * Self::XZ * self.layers
+    /// Resets this lattice storage for a new chunk without reallocating.
+    pub fn reset(&mut self, chunk_x: i32, chunk_z: i32) {
+        self.origin = [chunk_x * 16, chunk_z * 16];
+        for bits in &self.computed {
+            bits.set(0);
+        }
+        self.memo.clear();
+    }
+
+    /// Whether this lattice storage matches `plan` and `layers`.
+    pub fn matches(&self, plan: &LatticePlan, min_y: i32, height: i32) -> bool {
+        let layers = (height / 8 + 1) as usize;
+        self.min_y == min_y
+            && self.layers == layers
+            && self.slots.len() == plan.slots.len()
+            && self.inputs.len() == plan.inputs.len()
+    }
+
+    /// As [`Self::new`], for the `height` blocks from `min_y` only: the
+    /// Nether's noise fills a third of what the overworld's does.
+    pub fn spanning(
+        graph: &Graph,
+        roots: &[NodeId],
+        chunk_x: i32,
+        chunk_z: i32,
+        min_y: i32,
+        height: i32,
+    ) -> Self {
+        let plan = LatticePlan::new(graph, roots);
+        Self::from_plan(graph, &plan, chunk_x, chunk_z, min_y, height)
+    }
+
+    /// Computes and caches corner `(slot, cx, cz, layer)` if not yet evaluated.
+    #[inline(always)]
+    fn get_corner(&self, graph: &Graph, slot: usize, cx: usize, cz: usize, layer: usize) -> f32 {
+        let col = slot * Self::COLS + cz * Self::XZ + cx;
+        let idx = col * self.layers + layer;
+        let bit = 1u64 << layer;
+        let bits = self.computed[col].get();
+        if bits & bit != 0 {
+            return self.values[idx].get();
+        }
+        let p = [
+            self.origin[0] + cx as i32 * 4,
+            self.min_y + layer as i32 * 8,
+            self.origin[1] + cz as i32 * 4,
+        ];
+        let v = graph.sample_with(self.inputs[slot], p, Mode::Volume, &self.memo);
+        self.values[idx].set(v);
+        // Re-read in case evaluating `input` touched another corner in `col`.
+        self.computed[col].set(self.computed[col].get() | bit);
+        v
     }
 
     /// The corner of node `id` at block `p`, which must be a corner in the
     /// chunk, if this covers it.
     #[inline]
-    fn corner(&self, id: NodeId, p: [i32; 3]) -> Option<f32> {
+    fn corner(&self, graph: &Graph, id: NodeId, p: [i32; 3]) -> Option<f32> {
         let slot = self.slots[id as usize];
         if slot == Self::NONE {
             return None;
@@ -143,45 +214,54 @@ impl Lattices {
         let x = ((p[0] - self.origin[0]) / 4) as usize;
         let z = ((p[2] - self.origin[1]) / 4) as usize;
         let y = ((p[1] - Self::BOTTOM) / 8) as usize - self.first_layer;
-        Some(self.values[usize::from(slot) * self.size() + (z * Self::XZ + x) * self.layers + y])
+        Some(self.get_corner(graph, usize::from(slot), x, z, y))
     }
 
     /// Interpolates just the heights the current branch of the density
-    /// graph needs, using the same additions from the floor of each cell.
+    /// graph needs, skipping any 8-block cell where `mask` is entirely false.
     pub(crate) fn fill_column(
         &self,
+        graph: &Graph,
         id: NodeId,
         [x, z]: [i32; 2],
         start: usize,
         mut out: &mut [f32],
+        mut mask: &[bool],
     ) -> bool {
         let slot = self.slots[id as usize];
         if slot == Self::NONE {
             return false;
         }
+        let slot = usize::from(slot);
         let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
         let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
-        let (tx, tz) = ((lx % 4) as f32 / 4.0, (lz % 4) as f32 / 4.0);
-        let offset = usize::from(slot) * self.size();
-        let corners = &self.values[offset..offset + self.size()];
-        let layers = self.layers;
-        let at =
-            |i: usize, k: usize, j: usize| corners[((cz + k) * Self::XZ + cx + i) * layers + j];
+        let (tx, tz) = ((lx % 4) as f32 * 0.25, (lz % 4) as f32 * 0.25);
         let layer = |j: usize| {
-            let along_x = |k| weighted(tx, at(0, k, j), at(1, k, j));
-            weighted(tz, along_x(0), along_x(1))
+            let c00 = self.get_corner(graph, slot, cx, cz, j);
+            let c10 = self.get_corner(graph, slot, cx + 1, cz, j);
+            let c01 = self.get_corner(graph, slot, cx, cz + 1, j);
+            let c11 = self.get_corner(graph, slot, cx + 1, cz + 1, j);
+            weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
         };
         let (mut cell, mut skip) = (start / 8 - self.first_layer, start % 8);
-        let mut floor = layer(cell);
+        let mut prev_floor: Option<(usize, f32)> = None;
         while !out.is_empty() {
-            let ceiling = layer(cell + 1);
             let take = (8 - skip).min(out.len());
-            let (blocks, rest) = out.split_at_mut(take);
-            for (i, value) in blocks.iter_mut().enumerate() {
-                *value = crate::noise::lerp((skip + i) as f32 / 8.0, floor, ceiling);
+            let (blocks, rest_out) = out.split_at_mut(take);
+            let (cell_mask, rest_mask) = mask.split_at(take);
+            if cell_mask.iter().any(|&w| w) {
+                let floor = match prev_floor {
+                    Some((j, val)) if j == cell => val,
+                    _ => layer(cell),
+                };
+                let ceiling = layer(cell + 1);
+                prev_floor = Some((cell + 1, ceiling));
+                for (i, value) in blocks.iter_mut().enumerate() {
+                    *value = crate::noise::lerp((skip + i) as f32 * 0.125, floor, ceiling);
+                }
             }
-            out = rest;
-            floor = ceiling;
+            out = rest_out;
+            mask = rest_mask;
             cell += 1;
             skip = 0;
         }
@@ -258,6 +338,10 @@ impl Memo {
     pub fn clear(&self) {
         self.slots.iter().for_each(|s| s.set(Self::EMPTY));
         self.points.iter().for_each(|s| s.set(Self::NO_POINT));
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.first.len()
     }
 
     #[inline(always)]
@@ -369,12 +453,17 @@ impl Unary {
 
 /// `lerp`'s blend: unclamped, except that an alpha of exactly one gives the
 /// second value itself rather than `a + (b - a)`, which can round away from it.
+/// An alpha of zero with a finite non-zero `a` avoids evaluating `b` altogether,
+/// since `a + 0.0 * (b - a) == a` bit-for-bit in IEEE-754.
 #[inline(always)]
 pub fn lerp_exact(t: f32, a: impl FnOnce() -> f32, b: impl FnOnce() -> f32) -> f32 {
     if t == 1.0 {
         return b();
     }
     let a = a();
+    if t == 0.0 && a.is_finite() && a != 0.0 {
+        return a;
+    }
     a + t * (b() - a)
 }
 
@@ -530,11 +619,75 @@ pub struct Graph {
     pub blended: Vec<Blended>,
     /// Which axes each node's value depends on, as bits: x 1, y 2, z 4.
     pub axes: Vec<u8>,
+    /// Conservative `(min, max)` interval bounds for each node, used to
+    /// short-circuit `min` and `max` branches when one side dominates.
+    pub bounds: Vec<(f32, f32)>,
 }
 
 pub const AXIS_X: u8 = 1;
 pub const AXIS_Y: u8 = 2;
 pub const AXIS_Z: u8 = 4;
+
+/// Structural identity for deduplicating identical inline density nodes.
+#[derive(PartialEq, Eq, Hash)]
+enum NodeKey {
+    Constant(u32),
+    Gradient(u8, i32, u32, u32, u32, u32),
+    Noise(u32, u64, u64, Option<[NodeId; 2]>),
+    ShiftA(u32),
+    ShiftB(u32),
+    Blended(u32),
+    Binary(u8, NodeId, NodeId),
+    MulConst(NodeId, u32),
+    Unary(u8, NodeId),
+    Clamp(NodeId, u32, u32),
+    Lerp(NodeId, NodeId, NodeId),
+    RangeChoice(NodeId, u32, u32, NodeId, NodeId),
+    Upscale(NodeId, [i32; 3]),
+    Cache(NodeId),
+}
+
+fn node_key(node: &Node) -> Option<NodeKey> {
+    Some(match node {
+        Node::Constant(c) => NodeKey::Constant(c.to_bits()),
+        Node::Gradient(g) => NodeKey::Gradient(
+            g.axis as u8,
+            g.from,
+            g.from_value.to_bits(),
+            g.slope.to_bits(),
+            g.low.to_bits(),
+            g.high.to_bits(),
+        ),
+        Node::Noise {
+            noise,
+            xz_scale,
+            y_scale,
+            shift,
+        } => NodeKey::Noise(*noise, xz_scale.to_bits(), y_scale.to_bits(), *shift),
+        Node::ShiftA(n) => NodeKey::ShiftA(*n),
+        Node::ShiftB(n) => NodeKey::ShiftB(*n),
+        Node::Blended(b) => NodeKey::Blended(*b),
+        Node::Binary(op, a, b) => NodeKey::Binary(*op as u8, *a, *b),
+        Node::MulConst(a, c) => NodeKey::MulConst(*a, c.to_bits()),
+        Node::Unary(op, a) => NodeKey::Unary(*op as u8, *a),
+        Node::Clamp(a, lo, hi) => NodeKey::Clamp(*a, lo.to_bits(), hi.to_bits()),
+        Node::Lerp {
+            alpha,
+            first,
+            second,
+        } => NodeKey::Lerp(*alpha, *first, *second),
+        Node::RangeChoice {
+            input,
+            min,
+            max,
+            inside,
+            outside,
+        } => NodeKey::RangeChoice(*input, min.to_bits(), max.to_bits(), *inside, *outside),
+        Node::Upscale { input, cells } => NodeKey::Upscale(*input, *cells),
+        Node::Cache(a) => NodeKey::Cache(*a),
+        Node::IntervalSelect { .. } | Node::Spline(_) | Node::FindTopSurface { .. } => return None,
+    })
+}
 
 /// Turns density function JSON into a [`Graph`].
 pub struct Builder<'a> {
@@ -544,6 +697,7 @@ pub struct Builder<'a> {
     graph: Graph,
     named: HashMap<String, NodeId>,
     noise_ids: HashMap<String, u32>,
+    dedup: HashMap<NodeKey, NodeId>,
 }
 
 impl<'a> Builder<'a> {
@@ -561,9 +715,11 @@ impl<'a> Builder<'a> {
                 noises: Vec::new(),
                 blended: Vec::new(),
                 axes: Vec::new(),
+                bounds: Vec::new(),
             },
             named: HashMap::new(),
             noise_ids: HashMap::new(),
+            dedup: HashMap::new(),
         }
     }
 
@@ -576,9 +732,24 @@ impl<'a> Builder<'a> {
     }
 
     fn push(&mut self, node: Node) -> NodeId {
+        if let Some(key) = node_key(&node) {
+            if let Some(&existing) = self.dedup.get(&key) {
+                return existing;
+            }
+            let axes = self.graph.node_axes(&node);
+            let bounds = self.graph.node_bounds(&node);
+            let id = self.graph.nodes.len() as NodeId;
+            self.graph.nodes.push(node);
+            self.graph.axes.push(axes);
+            self.graph.bounds.push(bounds);
+            self.dedup.insert(key, id);
+            return id;
+        }
         let axes = self.graph.node_axes(&node);
+        let bounds = self.graph.node_bounds(&node);
         self.graph.nodes.push(node);
         self.graph.axes.push(axes);
+        self.graph.bounds.push(bounds);
         (self.graph.nodes.len() - 1) as NodeId
     }
 
@@ -897,6 +1068,132 @@ impl Graph {
             })
     }
 
+    fn node_bounds(&self, node: &Node) -> (f32, f32) {
+        const ANY: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
+        let of = |id: NodeId| self.bounds[id as usize];
+        let widen = |(lo, hi): (f32, f32)| -> (f32, f32) {
+            if lo.is_finite() && hi.is_finite() {
+                (lo.next_down(), hi.next_up())
+            } else {
+                ANY
+            }
+        };
+        match node {
+            Node::Constant(c) => (*c, *c),
+            Node::Gradient(g) => (g.low, g.high),
+            Node::Noise { noise, .. } => {
+                let m = self.noises[*noise as usize].max_abs();
+                (-m, m)
+            }
+            Node::ShiftA(noise) | Node::ShiftB(noise) => {
+                let m = self.noises[*noise as usize].max_abs() * 4.0;
+                widen((-m, m))
+            }
+            Node::Blended(_) => (-4.0, 4.0),
+            Node::Binary(op, a, b) => {
+                let (al, ah) = of(*a);
+                let (bl, bh) = of(*b);
+                match op {
+                    Binary::Add => widen((al + bl, ah + bh)),
+                    Binary::Sub => widen((al - bh, ah - bl)),
+                    Binary::Mul => {
+                        if !(al.is_finite() && ah.is_finite() && bl.is_finite() && bh.is_finite()) {
+                            return ANY;
+                        }
+                        let ps = [al * bl, al * bh, ah * bl, ah * bh];
+                        let lo = ps.into_iter().fold(f32::INFINITY, f32::min);
+                        let hi = ps.into_iter().fold(f32::NEG_INFINITY, f32::max);
+                        widen((lo, hi))
+                    }
+                    Binary::Div => ANY,
+                    Binary::Min => (al.min(bl), ah.min(bh)),
+                    Binary::Max => (al.max(bl), ah.max(bh)),
+                }
+            }
+            Node::MulConst(a, c) => {
+                let (al, ah) = of(*a);
+                if !(al.is_finite() && ah.is_finite()) {
+                    return ANY;
+                }
+                let (p0, p1) = (al * c, ah * c);
+                widen((p0.min(p1), p0.max(p1)))
+            }
+            Node::Unary(op, a) => {
+                let (al, ah) = of(*a);
+                match op {
+                    Unary::Abs => {
+                        if al >= 0.0 {
+                            (al, ah)
+                        } else if ah <= 0.0 {
+                            (-ah, -al)
+                        } else {
+                            (0.0, (-al).max(ah))
+                        }
+                    }
+                    Unary::Square => {
+                        if !(al.is_finite() && ah.is_finite()) {
+                            return (0.0, f32::INFINITY);
+                        }
+                        let (s0, s1) = (al * al, ah * ah);
+                        if al <= 0.0 && ah >= 0.0 {
+                            widen((0.0, s0.max(s1)))
+                        } else {
+                            widen((s0.min(s1), s0.max(s1)))
+                        }
+                    }
+                    Unary::Cube => widen((Unary::Cube.apply(al), Unary::Cube.apply(ah))),
+                    Unary::HalfNegative => {
+                        widen((Unary::HalfNegative.apply(al), Unary::HalfNegative.apply(ah)))
+                    }
+                    Unary::QuarterNegative => widen((
+                        Unary::QuarterNegative.apply(al),
+                        Unary::QuarterNegative.apply(ah),
+                    )),
+                    Unary::Squeeze => widen((Unary::Squeeze.apply(al), Unary::Squeeze.apply(ah))),
+                    Unary::Negate => (-ah, -al),
+                }
+            }
+            Node::Clamp(a, min, max) => {
+                let (al, ah) = of(*a);
+                (al.clamp(*min, *max), ah.clamp(*min, *max))
+            }
+            Node::Lerp {
+                alpha,
+                first,
+                second,
+            } => {
+                let (tl, th) = of(*alpha);
+                if tl >= 0.0 && th <= 1.0 {
+                    let (al, ah) = of(*first);
+                    let (bl, bh) = of(*second);
+                    widen((al.min(bl), ah.max(bh)))
+                } else {
+                    ANY
+                }
+            }
+            Node::RangeChoice {
+                inside, outside, ..
+            } => {
+                let (il, ih) = of(*inside);
+                let (ol, oh) = of(*outside);
+                (il.min(ol), ih.max(oh))
+            }
+            Node::IntervalSelect { functions, .. } => {
+                let mut lo = f32::INFINITY;
+                let mut hi = f32::NEG_INFINITY;
+                for &f in functions {
+                    let (fl, fh) = of(f);
+                    lo = lo.min(fl);
+                    hi = hi.max(fh);
+                }
+                (lo, hi)
+            }
+            Node::Upscale { input, .. } => widen(of(*input)),
+            Node::Cache(a) => of(*a),
+            Node::Spline(_) | Node::FindTopSurface { .. } => ANY,
+        }
+    }
+
     /// The value of `id` at a block, as vanilla's `mode` path would give it.
     pub fn sample(&self, id: NodeId, p: [i32; 3], mode: Mode) -> f32 {
         self.eval(id, p, mode, None)
@@ -960,8 +1257,11 @@ impl Graph {
             Node::Blended(b) => self.blended[*b as usize].sample(x, y, z),
             Node::Binary(op, a, b) => {
                 let a = self.eval(*a, p, mode, memo);
-                if matches!(op, Binary::Mul) && a == 0.0 {
-                    return 0.0;
+                match op {
+                    Binary::Mul if a == 0.0 => return 0.0,
+                    Binary::Min if a < self.bounds[*b as usize].0 => return a,
+                    Binary::Max if a > self.bounds[*b as usize].1 => return a,
+                    _ => {}
                 }
                 op.apply(a, self.eval(*b, p, mode, memo))
             }
@@ -1091,7 +1391,7 @@ impl Graph {
         let corner = |i: i32, j: i32, k: i32| {
             let c = [x0 + i * cell_x, y0 + j * cell_y, z0 + k * cell_z];
             match mode {
-                Mode::Chunk(lattices) => lattices.corner(id, c),
+                Mode::Chunk(lattices) => lattices.corner(self, id, c),
                 _ => None,
             }
             .unwrap_or_else(|| self.eval(input, c, mode, memo))

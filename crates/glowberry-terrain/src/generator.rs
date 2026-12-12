@@ -8,7 +8,10 @@ use crate::{
     biome::{self, ChunkBiomes, zoom_seed},
     climate::{self, BiomeSearch, ClimatePoint, ColumnClimate},
     column,
-    density::{AXIS_Y, Axis, Binary, Builder, Gradient, Graph, Lattices, Memo, Mode, Node, NodeId},
+    density::{
+        AXIS_Y, Axis, Binary, Builder, Gradient, Graph, LatticePlan, Lattices, Memo, Mode, Node,
+        NodeId,
+    },
     material::{BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands},
     pillars::{ColumnBlocks, PillarBlocks, PillarNoises},
     random::{PositionSeeder, Rng, WorldRandom, Xoroshiro, XoroshiroSeeder},
@@ -187,6 +190,7 @@ impl FillStates {
 pub struct Generator {
     graph: Graph,
     router: Router,
+    lattice_plan: LatticePlan,
     blocks: FillStates,
     sea_level: i32,
     /// The world's positional random.
@@ -224,7 +228,11 @@ pub enum Estimate {
 
 /// Per-thread working memory for generating chunks.
 #[derive(Default)]
-pub struct Scratch {}
+pub struct Scratch {
+    lattices: Option<Lattices>,
+    memos: Option<Memos>,
+    buffers: column::Buffers,
+}
 
 /// How far [`Generator::generate_until`] goes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -329,6 +337,9 @@ impl Generator {
                     .then_some((g, right))
             })
             .flatten();
+        let mut lattice_roots = vec![final_density];
+        material.for_each_function(&mut |f| lattice_roots.push(f));
+        let lattice_plan = LatticePlan::new(&graph, &lattice_roots);
         Self {
             graph,
             router: Router {
@@ -338,6 +349,7 @@ impl Generator {
                 chunk_surface,
                 aquifer,
             },
+            lattice_plan,
             blocks: FillStates::of(settings, material.fallback()),
             sea_level: settings["sea_level"].as_i64().unwrap() as i32,
             random,
@@ -475,13 +487,13 @@ impl Generator {
     /// Adds nearby structure density before aquifers, surface rules and carvers.
     pub fn generate_carved_with_density(
         &self,
-        _scratch: &mut Scratch,
+        scratch: &mut Scratch,
         chunk_x: i32,
         chunk_z: i32,
         density: Option<&crate::StructureDensity>,
         carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
     ) -> Chunk {
-        self.build(chunk_x, chunk_z, Stage::Surface, density, carve)
+        self.build(scratch, chunk_x, chunk_z, Stage::Surface, density, carve)
     }
 
     /// The quart cell whose biome the block at `x`, `y`, `z` takes, with
@@ -509,8 +521,14 @@ impl Generator {
     /// aquifers are solid.
     pub fn base_column(&self, x: i32, z: i32) -> Box<[Estimate]> {
         let (chunk_x, chunk_z) = (x >> 4, z >> 4);
-        let roots = [self.router.final_density];
-        let lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
+        let lattices = Lattices::from_plan(
+            &self.graph,
+            &self.lattice_plan,
+            chunk_x,
+            chunk_z,
+            MIN_Y,
+            HEIGHT,
+        );
         let memos = Memos {
             point: Memo::new(&self.graph),
             chunk: Memo::new(&self.graph),
@@ -564,11 +582,19 @@ impl Generator {
 
     #[cfg(test)]
     fn generate_until(&self, chunk_x: i32, chunk_z: i32, stage: Stage) -> Chunk {
-        self.build(chunk_x, chunk_z, stage, None, |_, _| {})
+        self.build(
+            &mut Scratch::default(),
+            chunk_x,
+            chunk_z,
+            stage,
+            None,
+            |_, _| {},
+        )
     }
 
     fn build(
         &self,
+        scratch: &mut Scratch,
         chunk_x: i32,
         chunk_z: i32,
         stage: Stage,
@@ -605,12 +631,36 @@ impl Generator {
                 self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, [qx, qyi, qz]))]
             });
         }
-        let mut roots = vec![self.router.final_density];
-        self.material.for_each_function(&mut |f| roots.push(f));
-        let lattices = Lattices::new(&self.graph, &roots, chunk_x, chunk_z);
-        let memos = Memos {
-            point: Memo::new(&self.graph),
-            chunk: Memo::new(&self.graph),
+        let lattices = match &mut scratch.lattices {
+            Some(l) if l.matches(&self.lattice_plan, MIN_Y, HEIGHT) => {
+                l.reset(chunk_x, chunk_z);
+                &*l
+            }
+            slot => {
+                *slot = Some(Lattices::from_plan(
+                    &self.graph,
+                    &self.lattice_plan,
+                    chunk_x,
+                    chunk_z,
+                    MIN_Y,
+                    HEIGHT,
+                ));
+                slot.as_ref().unwrap()
+            }
+        };
+        let memos = match &mut scratch.memos {
+            Some(m) if m.point.node_count() == self.graph.nodes.len() => {
+                m.point.clear();
+                m.chunk.clear();
+                &*m
+            }
+            slot => {
+                *slot = Some(Memos {
+                    point: Memo::new(&self.graph),
+                    chunk: Memo::new(&self.graph),
+                });
+                slot.as_ref().unwrap()
+            }
         };
         let mut aquifer = AquiferSampler::new(
             &self.graph,
@@ -624,8 +674,9 @@ impl Generator {
         let fluid_updates = self.fill(
             &mut sections,
             [chunk_x, chunk_z],
-            &lattices,
-            &memos,
+            lattices,
+            memos,
+            &mut scratch.buffers,
             &mut aquifer,
             density.filter(|density| !density.is_empty()),
         );
@@ -637,8 +688,8 @@ impl Generator {
             &mut biomes,
             &chunk_biomes,
             [chunk_x, chunk_z],
-            &lattices,
-            &memos,
+            lattices,
+            memos,
         );
         let mut chunk = Chunk::new(sections, fluid_updates);
         let mut carving = Carving {
@@ -648,7 +699,7 @@ impl Generator {
                 &mut biomes,
                 &chunk_biomes,
                 [chunk_x, chunk_z],
-                &lattices,
+                lattices,
                 &memos.chunk,
             ),
             point: &memos.point,
@@ -666,13 +717,13 @@ impl Generator {
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
         memos: &Memos,
+        buffers: &mut column::Buffers,
         aquifer: &mut AquiferSampler<'_>,
         density: Option<&crate::StructureDensity>,
     ) -> Vec<u32> {
         // Marked fluids run in terrain order: X, then Z, then down the column.
         // A flow can create a source for the next marked block.
         let mut densities = [0.0; column::LEN];
-        let mut buffers = column::Buffers::default();
         let mut fluid_updates = Vec::new();
         for lx in 0..16 {
             for lz in 0..16 {
@@ -685,7 +736,7 @@ impl Generator {
                     x,
                     z,
                 };
-                pass.eval(self.router.final_density, &mut densities, &mut buffers);
+                pass.eval(self.router.final_density, &mut densities, buffers);
                 if let Some(density) = density {
                     density.add_column(x, z, MIN_Y, &mut densities);
                 }

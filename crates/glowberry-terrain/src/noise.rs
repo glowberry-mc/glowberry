@@ -396,6 +396,18 @@ impl PairedGradientNoise {
         }
     }
 
+    /// Strict upper bound on `|self.sample(..)|` across all coordinates.
+    pub(crate) fn max_abs(&self) -> f32 {
+        // Each unsmeared Perlin gradient layer is bounded in [-1, 1], with a
+        // small margin for rounding across octaves.
+        let sum: f64 = self
+            .octaves
+            .iter()
+            .map(|octave| f64::from(octave.amplitude.abs()) * 2.002)
+            .sum();
+        (sum as f32).next_up()
+    }
+
     pub fn sample(&self, x: f64, y: f64, z: f64) -> f32 {
         self.sample_both([x, y, z], [x * STRETCH, y * STRETCH, z * STRETCH])
     }

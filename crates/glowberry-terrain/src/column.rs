@@ -82,31 +82,157 @@ impl Column<'_> {
                     *v = g.at(bottom + i as i32);
                 }
             }
-            Node::Upscale { .. } if self.lattices.fill_column(id, [self.x, self.z], start, out) => {
-            }
+            Node::Upscale { .. }
+                if self
+                    .lattices
+                    .fill_column(graph, id, [self.x, self.z], start, out, mask) => {}
             Node::Binary(op, a, b) => {
                 self.eval_span(*a, start, out, mask, buffers);
-                let mut right = buffers.take();
-                if matches!(op, Binary::Mul) {
-                    let mut wanted = [false; LEN];
-                    let wanted = &mut wanted[..out.len()];
-                    for ((wanted, &v), &requested) in wanted.iter_mut().zip(out.iter()).zip(mask) {
-                        *wanted = requested && v != 0.0;
-                    }
-                    self.eval_span(*b, start, &mut right[..out.len()], wanted, buffers);
-                    combine(out, &right[..], |a, b| if a == 0.0 { 0.0 } else { a * b });
-                } else {
-                    self.eval_span(*b, start, &mut right[..out.len()], mask, buffers);
+                if let Node::Constant(c) = graph.nodes[*b as usize] {
                     match op {
-                        Binary::Add => combine(out, &right[..], |a, b| a + b),
-                        Binary::Sub => combine(out, &right[..], |a, b| a - b),
-                        Binary::Div => combine(out, &right[..], |a, b| a / b),
-                        Binary::Min => combine(out, &right[..], f32::min),
-                        Binary::Max => combine(out, &right[..], f32::max),
-                        Binary::Mul => unreachable!(),
+                        Binary::Add => out.iter_mut().for_each(|v| *v += c),
+                        Binary::Sub => out.iter_mut().for_each(|v| *v -= c),
+                        Binary::Mul => out.iter_mut().for_each(|v| {
+                            if *v == 0.0 {
+                                *v = 0.0;
+                            } else {
+                                *v *= c;
+                            }
+                        }),
+                        Binary::Div => out.iter_mut().for_each(|v| *v /= c),
+                        Binary::Min => out.iter_mut().for_each(|v| *v = v.min(c)),
+                        Binary::Max => out.iter_mut().for_each(|v| *v = v.max(c)),
+                    }
+                    return;
+                }
+                match op {
+                    Binary::Mul => {
+                        let mut wanted = [false; LEN];
+                        let wanted = &mut wanted[..out.len()];
+                        let mut first = usize::MAX;
+                        let mut end = 0;
+                        for (i, ((w, &v), &req)) in
+                            wanted.iter_mut().zip(out.iter()).zip(mask).enumerate()
+                        {
+                            if req && v != 0.0 {
+                                *w = true;
+                                first = first.min(i);
+                                end = i + 1;
+                            }
+                        }
+                        if first < end {
+                            let mut right = buffers.take();
+                            let len = end - first;
+                            self.eval_span(
+                                *b,
+                                start + first,
+                                &mut right[..len],
+                                &wanted[first..end],
+                                buffers,
+                            );
+                            for ((a, &w), &r) in out[first..end]
+                                .iter_mut()
+                                .zip(&wanted[first..end])
+                                .zip(&right[..len])
+                            {
+                                if w {
+                                    *a *= r;
+                                }
+                            }
+                            buffers.give(right);
+                        }
+                        for (a, &req) in out.iter_mut().zip(mask) {
+                            if req && *a == 0.0 {
+                                *a = 0.0;
+                            }
+                        }
+                    }
+                    Binary::Min => {
+                        let b_min = graph.bounds[*b as usize].0;
+                        let mut wanted = [false; LEN];
+                        let wanted = &mut wanted[..out.len()];
+                        let mut first = usize::MAX;
+                        let mut end = 0;
+                        for (i, ((w, &v), &req)) in
+                            wanted.iter_mut().zip(out.iter()).zip(mask).enumerate()
+                        {
+                            if req && !(v < b_min) {
+                                *w = true;
+                                first = first.min(i);
+                                end = i + 1;
+                            }
+                        }
+                        if first < end {
+                            let mut right = buffers.take();
+                            let len = end - first;
+                            self.eval_span(
+                                *b,
+                                start + first,
+                                &mut right[..len],
+                                &wanted[first..end],
+                                buffers,
+                            );
+                            for ((a, &w), &r) in out[first..end]
+                                .iter_mut()
+                                .zip(&wanted[first..end])
+                                .zip(&right[..len])
+                            {
+                                if w {
+                                    *a = a.min(r);
+                                }
+                            }
+                            buffers.give(right);
+                        }
+                    }
+                    Binary::Max => {
+                        let b_max = graph.bounds[*b as usize].1;
+                        let mut wanted = [false; LEN];
+                        let wanted = &mut wanted[..out.len()];
+                        let mut first = usize::MAX;
+                        let mut end = 0;
+                        for (i, ((w, &v), &req)) in
+                            wanted.iter_mut().zip(out.iter()).zip(mask).enumerate()
+                        {
+                            if req && !(v > b_max) {
+                                *w = true;
+                                first = first.min(i);
+                                end = i + 1;
+                            }
+                        }
+                        if first < end {
+                            let mut right = buffers.take();
+                            let len = end - first;
+                            self.eval_span(
+                                *b,
+                                start + first,
+                                &mut right[..len],
+                                &wanted[first..end],
+                                buffers,
+                            );
+                            for ((a, &w), &r) in out[first..end]
+                                .iter_mut()
+                                .zip(&wanted[first..end])
+                                .zip(&right[..len])
+                            {
+                                if w {
+                                    *a = a.max(r);
+                                }
+                            }
+                            buffers.give(right);
+                        }
+                    }
+                    Binary::Add | Binary::Sub | Binary::Div => {
+                        let mut right = buffers.take();
+                        self.eval_span(*b, start, &mut right[..out.len()], mask, buffers);
+                        match op {
+                            Binary::Add => combine(out, &right[..], |a, b| a + b),
+                            Binary::Sub => combine(out, &right[..], |a, b| a - b),
+                            Binary::Div => combine(out, &right[..], |a, b| a / b),
+                            _ => unreachable!(),
+                        }
+                        buffers.give(right);
                     }
                 }
-                buffers.give(right);
             }
             Node::MulConst(a, c) => {
                 self.eval_span(*a, start, out, mask, buffers);
@@ -127,21 +253,75 @@ impl Column<'_> {
                 second,
             } => {
                 self.eval_span(*alpha, start, out, mask, buffers);
-                let mut a = buffers.take();
-                let mut b = buffers.take();
-                // All the way along never looks at the start.
-                let mut wanted = [false; LEN];
-                let wanted = &mut wanted[..out.len()];
-                for ((wanted, &t), &requested) in wanted.iter_mut().zip(out.iter()).zip(mask) {
-                    *wanted = requested && t != 1.0;
+                let mut a_buf = buffers.take();
+                let mut wanted_a = [false; LEN];
+                let wanted_a = &mut wanted_a[..out.len()];
+                let mut a_first = usize::MAX;
+                let mut a_end = 0;
+                for (i, ((w, &t), &req)) in
+                    wanted_a.iter_mut().zip(out.iter()).zip(mask).enumerate()
+                {
+                    if req && t != 1.0 {
+                        *w = true;
+                        a_first = a_first.min(i);
+                        a_end = i + 1;
+                    }
                 }
-                self.eval_span(*first, start, &mut a[..out.len()], wanted, buffers);
-                self.eval_span(*second, start, &mut b[..out.len()], mask, buffers);
-                for ((t, a), b) in out.iter_mut().zip(a.iter()).zip(b.iter()) {
-                    *t = if *t == 1.0 { *b } else { a + *t * (b - a) };
+                if a_first < a_end {
+                    self.eval_span(
+                        *first,
+                        start + a_first,
+                        &mut a_buf[a_first..a_end],
+                        &wanted_a[a_first..a_end],
+                        buffers,
+                    );
                 }
-                buffers.give(a);
-                buffers.give(b);
+                let mut b_buf = buffers.take();
+                let mut wanted_b = [false; LEN];
+                let wanted_b = &mut wanted_b[..out.len()];
+                let mut b_first = usize::MAX;
+                let mut b_end = 0;
+                for (i, (((w, &t), &a), &req)) in wanted_b
+                    .iter_mut()
+                    .zip(out.iter())
+                    .zip(a_buf[..out.len()].iter())
+                    .zip(mask)
+                    .enumerate()
+                {
+                    if req && !(t == 0.0 && a.is_finite() && a != 0.0) {
+                        *w = true;
+                        b_first = b_first.min(i);
+                        b_end = i + 1;
+                    }
+                }
+                if b_first < b_end {
+                    self.eval_span(
+                        *second,
+                        start + b_first,
+                        &mut b_buf[b_first..b_end],
+                        &wanted_b[b_first..b_end],
+                        buffers,
+                    );
+                }
+                let len = out.len();
+                for (((t, &a), &b), &req) in out
+                    .iter_mut()
+                    .zip(a_buf[..len].iter())
+                    .zip(b_buf[..len].iter())
+                    .zip(mask)
+                {
+                    if req {
+                        *t = if *t == 1.0 {
+                            b
+                        } else if *t == 0.0 && a.is_finite() && a != 0.0 {
+                            a
+                        } else {
+                            a + *t * (b - a)
+                        };
+                    }
+                }
+                buffers.give(a_buf);
+                buffers.give(b_buf);
             }
             Node::RangeChoice {
                 input,
