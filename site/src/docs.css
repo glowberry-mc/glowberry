@@ -1,0 +1,142 @@
+@import '@fontsource/inter/latin-400.css';
+@import '@fontsource/inter/latin-600.css';
+@import '@fontsource/jetbrains-mono/latin-400.css';
+
+:root {
+  --sl-font: 'Inter';
+  --sl-font-mono: 'JetBrains Mono';
+  --sl-color-black: #000;
+  --sl-color-bg-nav: #000;
+  --sl-color-bg-sidebar: #000;
+  --sl-color-gray-2: #c4c4cb;
+  --sl-color-gray-3: #a5a5b0;
+  --sl-color-gray-5: #303035;
+  --sl-color-gray-6: #141417;
+  --sl-color-accent: #ffb65b;
+  --sl-color-accent-high: #ffbd6c;
+  --sl-color-accent-low: #38230e;
+  --sl-color-hairline: #28282d;
+  --sl-color-bg-inline-code: #191612;
+  --sl-content-width: 49rem;
+  --sl-sidebar-width: 17rem;
+  --sl-line-height: 1.7;
+}
+
+.site-title {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  font-size: 1.32rem;
+  font-weight: 600;
+  letter-spacing: -.05em;
+  color: white;
+  text-decoration: none;
+}
+
+.site-title span {
+  color: var(--sl-color-gray-3);
+  font-size: .9rem;
+  letter-spacing: -.02em;
+  font-weight: 400;
+  margin-left: .25rem;
+}
+
+.social-icons::after { display: none; }
+site-search button[data-open-modal] { border-radius: 0; background: transparent; }
+.sidebar-content .large, .right-sidebar-panel h2, .chapter-label {
+  font: 400 .74rem/1.5 var(--sl-font-mono);
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+
+.sidebar-content .top-level > li + li { margin-top: 1.4rem; }
+.sidebar-content ul ul li { padding: 0; margin: 0; border: 0; }
+.sidebar-content a { padding: .4rem .6rem; color: var(--sl-color-gray-3); }
+.sidebar-content a:hover, .right-sidebar-panel a:hover { color: white; }
+.sidebar-content [aria-current="page"] {
+  border-radius: 0;
+  font-weight: 400;
+  color: var(--sl-color-accent);
+  background: linear-gradient(90deg, #22170b, transparent);
+  box-shadow: inset 2px 0 var(--sl-color-accent);
+}
+
+.right-sidebar-panel a[aria-current] { color: var(--sl-color-accent); }
+.right-sidebar-panel a { font-size: .83rem; }
+.content-panel { container-type: inline-size; }
+.chapter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36%;
+  align-items: center;
+  gap: 1rem;
+  background: radial-gradient(ellipse 27% 62% at 82% 48%, #241507, transparent);
+}
+
+.chapter-label { color: var(--sl-color-accent); }
+.chapter h1 {
+  font-size: clamp(2rem, 6.3cqi, 3.25rem);
+  line-height: 1.05;
+  margin-top: .65rem;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.chapter svg {
+  width: 100%;
+  mask-image: linear-gradient(90deg, transparent, black 16% 84%, transparent);
+}
+
+.chapter use { --top: #28282d; --left: #17171b; --right: #0b0b0f; stroke: #54545b; }
+.chapter .lit { --top: #ffe6a0; --left: #ffae49; --right: #ac521e; stroke: #ffd282; }
+@container (width < 30rem) {
+  .chapter { grid-template-columns: minmax(0, 1fr) 30%; gap: .3rem; }
+  .chapter h1 { font-size: 1.8rem; }
+}
+
+h1, .sl-markdown-content :is(h2,h3,h4) { letter-spacing: -.045em; }
+.sl-markdown-content { overflow-wrap: anywhere; }
+.sl-markdown-content a { text-underline-offset: .19em; text-decoration-thickness: 1px; }
+.sl-markdown-content :not(pre) > code { color: #f1cc9e; font-size: .86em; }
+.sl-markdown-content table {
+  font-size: .9rem;
+  line-height: 1.55;
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}
+.sl-markdown-content :is(th, td) {
+  padding: .8rem .7rem;
+  vertical-align: top;
+}
+.sl-markdown-content th { text-wrap: balance; }
+.sl-markdown-content :is(th, td):first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--sl-color-bg);
+  max-width: min(16rem, 38cqi);
+  overflow-wrap: break-word;
+}
+.sl-markdown-content :is(th, td):first-child code { white-space: normal; }
+.sl-markdown-content th:not(:first-child) { min-width: 5rem; }
+.sl-markdown-content td[align="right"]:not(:first-child) { text-wrap: balance; }
+.sl-markdown-content .expressive-code {
+  --ec-brdRad: 0;
+  --ec-brdCol: transparent;
+  --ec-codeBg: #101013;
+  --ec-codeFontFml: var(--sl-font-mono);
+  --ec-codeFontSize: .82rem;
+  border-left: 2px solid #975d22;
+}
+
+.command-pair { margin-block: 1.5rem; }
+@container (width >= 41rem) {
+  .command-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr);
+    gap: 1.5rem;
+    align-items: start;
+    padding-top: 1.4rem;
+    border-top: 1px solid var(--sl-color-hairline);
+  }
+  .command-pair > * { margin: 0; min-width: 0; }
+  .command-pair p { font-size: .94rem; }
+}

@@ -1,0 +1,51 @@
+---
+import PageTitle from '@astrojs/starlight/components/PageTitle.astro';
+import { gettingStarted } from './repository.mjs';
+
+const { id } = Astro.locals.starlightRoute;
+const category = gettingStarted.includes(id || 'index') ? 'Get started'
+  : id.startsWith('tools/') ? 'Tools'
+  : id.startsWith('crates/') ? 'Crates'
+  : 'Design';
+
+// Rows run diagonally across the drawing. Each digit is a stack height.
+const scenes = {
+  'Get started': ['11111', '12221', '12321', '12221', '11111'],
+  Design: ['11111', '21121', '32211', '12111', '11121'],
+  Crates: ['11011', '11011', '00300', '11011', '11011'],
+  Tools: ['00100', '00200', '12321', '00200', '00100'],
+};
+const blocks = scenes[category].flatMap((row, z) =>
+  [...row].flatMap((height, x) => Array.from({ length: Number(height) }, (_, y) => ({
+    x: 150 + (x - z) * 20,
+    y: 47 + (x + z) * 10 - y * 20,
+    lit: x === 2 && z === 2 && y === Number(height) - 1,
+  })))
+);
+---
+<div class="chapter">
+  <div>
+    <div class="chapter-label" aria-hidden="true">{category}</div>
+    <PageTitle />
+  </div>
+  <svg aria-hidden="true" viewBox="0 0 300 180" fill="none">
+    <defs>
+      <radialGradient id="ember">
+        <stop stop-color="#ff9124" stop-opacity=".5"/>
+        <stop offset="1" stop-color="#f87b21" stop-opacity="0"/>
+      </radialGradient>
+      <g id="cube" stroke-width=".7">
+        <path d="M0 0l20 10 -20 10 -20 -10Z" fill="var(--top)"/>
+        <path d="M-20 10v20l20 10V20Z" fill="var(--left)"/>
+        <path d="M20 10v20L0 40V20Z" fill="var(--right)"/>
+      </g>
+    </defs>
+    {Array.from({ length: 17 }, (_, i) => (
+      <path d={`M${i*20-10} 25l160 80m-160 -80L${i*20-170} 105`} stroke="#202024"/>
+    ))}
+    {blocks.map(({ x, y, lit }) => <use href="#cube" class:list={{ lit }} x={x} y={y} />)}
+    {blocks.filter(block => block.lit).map(({ x, y }) => (
+      <circle cx={x} cy={y + 17} r="68" fill="url(#ember)"/>
+    ))}
+  </svg>
+</div>

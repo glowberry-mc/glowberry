@@ -11,6 +11,21 @@ export default function remarkRepository() {
     const [heading] = tree.children.splice(headingIndex, 1);
     file.data.astro.frontmatter.title = toString(heading);
 
+    // Keep short shell instructions with their commands, even on narrow screens.
+    for (let i = 1; i < tree.children.length; i++) {
+      const code = tree.children[i];
+      const lead = tree.children[i - 1];
+      if (code.type !== 'code' || !['sh', 'bash'].includes(code.lang)) continue;
+      if (lead.type !== 'paragraph' || code.value.split('\n').some(line => line.length > 46)) continue;
+      const instruction = toString(lead);
+      if (instruction.length > 160 || !instruction.endsWith(':')) continue;
+      tree.children.splice(i - 1, 2, {
+        type: 'commandPair',
+        data: { hName: 'div', hProperties: { className: ['command-pair'] } },
+        children: [lead, code],
+      });
+    }
+
     const source = pathToFileURL(file.path);
     const linkReferences = new Set();
     visit(tree, 'linkReference', node => {

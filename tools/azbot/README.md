@@ -1,7 +1,55 @@
 # Azbot
 
-Azbot is Glowberry's local end-to-end test client. See the
-[Azalea setup](azalea/README.md) for the pinned checkout and build instructions.
+[Azbot](https://github.com/glowberry-mc/glowberry/tree/main/tools/azbot) is
+Glowberry's end-to-end test client. It's built on
+[Azalea](https://github.com/azalea-rs/azalea), an MIT-licensed Minecraft
+client and bot framework written in Rust.
 
-The bot connects directly. The pinned Azalea patches remove SOCKS5 support
-and its `socks5-impl` dependency.
+The bot joins a running server as a player. It sends commands, moves around
+and checks what the server sends back. That catches problems a server test
+can miss, like a block changing on the server while the client still sees
+the old one.
+
+## What it tests
+
+In the [hopper test](src/hopper.rs), the bot builds a smelting line. Hoppers
+feed raw iron and coal into a furnace. The test fails if an iron ingot never
+reaches the barrel below. The bot also checks that a powered hopper stays
+locked and that a hopper can pick up dropped items.
+
+Other modes cover walking and chat, crafting, redstone, mob behaviour and
+travel through portals. The [test runner](run-e2e.sh) lists every mode.
+
+## Running locally
+
+You need Rust nightly for Azbot and Java 25 for data generation. From the
+repository root, generate the server data once, then build both binaries.
+The fetch script checks out Azalea in `data/azalea` and applies our patches.
+
+```sh
+cargo xtask datagen
+cargo build --locked --release -p glowberry-server
+tools/azbot/azalea/fetch.sh
+(cd tools/azbot && cargo build --locked --release)
+```
+
+The runner sets `GLOWBERRY_EULA=true`. Only run it if you agree to the
+[Minecraft EULA](https://aka.ms/MinecraftEULA).
+
+```sh
+tools/azbot/run-e2e.sh hopper target/release/glowberry tools/azbot/target/release/azbot
+```
+
+Replace `hopper` with `walk-seed-42` to try a walk in a normal Overworld.
+Each run starts a fresh offline server on `127.0.0.1:25650` and removes
+the temporary world afterwards. Set `GLOWBERRY_TEST_PORT` if the port is busy.
+
+## Our patches
+
+We pin [Azalea's 26.4 snapshot 8 revision](https://github.com/azalea-rs/azalea/commit/b596da0f7e2d37ace08cbc6e4001adfe6f5b7f27)
+and adapt it to the 26.4 release. The patches cover offline login, packet
+formats and how the client reads biomes and recipes. The bot connects
+directly, so we also remove SOCKS5 support and its `socks5-impl` dependency.
+
+See the [Azalea setup](azalea/README.md) for the full patch list and how
+to update an existing checkout.

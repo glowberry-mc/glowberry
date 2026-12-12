@@ -9,6 +9,8 @@ export const origin = 'https://docs.glowberry.dev';
 
 export const markdownPatterns = ['README.md', 'docs/*.md', 'crates/*/README.md', 'tools/*/README.md'];
 
+export const gettingStarted = ['index', 'design/running', 'design/features'];
+
 export function pageId(file) {
   if (!markdownPatterns.some(pattern => matchesGlob(file, pattern))) return;
   if (file === 'README.md') return 'index';

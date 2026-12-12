@@ -120,19 +120,57 @@ The normal build weaves supported hooks into the hand-written SDK using the Java
 
 [measured] The design study counted the declarations referenced by each mod, including nested libraries where indicated. These counts measure bytecode references. They do not predict whether a mod will start.
 
-| Mod (26.4, licence) | Role | Edge hooks (notify / cancel) | Mid-body / Overwrite | Added fields | Vanilla types extended | Distinct vanilla classes (live state) | Distinct vanilla members: total (live / pure value / reg / cmd) | Vanilla refs in mid-body hooks only (vs all hooks) | Fabric API modules used |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `joinleavemessages` (MIT) | Chat / join | 3 / 1 | 0 / 0 | 1 | 0 | 10 (6) | 13 (8 / 5 / 0 / 0) | 0 (110) | none |
-| `rightclickharvest` (MIT) | Crop tweak | 0 / 0 | 0 / 0 | 0 | 0 | 55 (23) | 92 (46 / 34 / 12 / 0) | 0 (0) | base, interaction-v0 |
-| `simple-warp-tpa-home-back` (CC0) | Commands | 1 / 0 | 0 / 0 | 0 | 0 | 51 (15) | 94 (31 / 43 / 3 / 17) | 0 (56) | base, command-v2, entity, lifecycle, datagen |
-| `clumps` (MIT) | XP tweak | 2 / 4 | 3 / 0 | 2 | 1 | 21 (12) | 29 (16 / 13 / 0 / 0) | 11 (30) | base |
-| `cropsloverain` (MIT) | Growth tweak | 0 / 4 | 5 / 0 | 1 | 1 | 15 (8) | 19 (15 / 3 / 1 / 0) | 36 (45) | none |
-| `fast-rtp` (MIT, root only) | Command | 0 / 0 | 0 / 0 | 0 | 0 | 67 (n/a) | 130 (488 w/ Jar-in-Jar `placeholder-api`) | 0 (0) | base, command-v2, lifecycle, permission |
-| `advanced-chat` (MIT, root + JiJ) | Full chat | 7 / 2 | 8 / 0 | 5 | 4 | 233 (83) | 529 (163 / 288 / 40 / 24) | 118 (286) | base, command-v2, lifecycle, message-v1, permission |
-| `vanish` (MIT) | Utility | 12 / 23 | 61 / 1 | 4 | 6 | 245 (101) | 526 (178 / 258 / 37 / 16) | 555 (895) | 7 modules |
-| `farmersdelight` (MIT) | Content | 9 / 10 | 16 / 0 | 1 | 58 | 602 (301) | 2,042 (877 / 235 / 631 / 0) | 129 (305) | 19 modules (+ CCA) |
-| `cardinal-components` (MIT) | Content lib | 37 / 3 | 13 / 0 | 11 | 7 | 115 (69) | 136 (77 / 32 / 6 / 0) | 243 (1,010) | 5 modules |
-| `carpet` (MIT) | Technical | 85 / 48 | 144 / 0 | 44 | 30 | 817 (447) | 2,600 (1,536 / 396 / 272 / 170) | 1,486 (2,467) | none |
+**Mods and dependencies**
+
+| Mod (26.4, licence) | Role | Fabric API modules used |
+| --- | --- | --- |
+| `joinleavemessages` (MIT) | Chat / join | none |
+| `rightclickharvest` (MIT) | Crop tweak | base, interaction-v0 |
+| `simple-warp-tpa-home-back` (CC0) | Commands | base, command-v2, entity, lifecycle, datagen |
+| `clumps` (MIT) | XP tweak | base |
+| `cropsloverain` (MIT) | Growth tweak | none |
+| `fast-rtp` (MIT, root only) | Command | base, command-v2, lifecycle, permission |
+| `advanced-chat` (MIT, root + JiJ) | Full chat | base, command-v2, lifecycle, message-v1, permission |
+| `vanish` (MIT) | Utility | 7 modules |
+| `farmersdelight` (MIT) | Content | 19 modules (+ CCA) |
+| `cardinal-components` (MIT) | Content lib | 5 modules |
+| `carpet` (MIT) | Technical | none |
+
+**Hooks and fields**
+
+Edge hooks are shown as notify / cancel. The next column counts mid-body hooks and overwrites.
+
+| Mod | Edge hooks | Mid-body / overwrite | Added fields | Vanilla types extended |
+| --- | ---: | ---: | ---: | ---: |
+| `joinleavemessages` | 3 / 1 | 0 / 0 | 1 | 0 |
+| `rightclickharvest` | 0 / 0 | 0 / 0 | 0 | 0 |
+| `simple-warp-tpa-home-back` | 1 / 0 | 0 / 0 | 0 | 0 |
+| `clumps` | 2 / 4 | 3 / 0 | 2 | 1 |
+| `cropsloverain` | 0 / 4 | 5 / 0 | 1 | 1 |
+| `fast-rtp` | 0 / 0 | 0 / 0 | 0 | 0 |
+| `advanced-chat` | 7 / 2 | 8 / 0 | 5 | 4 |
+| `vanish` | 12 / 23 | 61 / 1 | 4 | 6 |
+| `farmersdelight` | 9 / 10 | 16 / 0 | 1 | 58 |
+| `cardinal-components` | 37 / 3 | 13 / 0 | 11 | 7 |
+| `carpet` | 85 / 48 | 144 / 0 | 44 | 30 |
+
+**Vanilla references**
+
+Classes and members count distinct declarations. The class count includes the number with live state in brackets. The member breakdown lists live, pure value, registry and command references in that order. The last column compares references in mid-body hooks alone with all hooks.
+
+| Mod | Classes (live) | Members (breakdown) | Mid-body (all) |
+| --- | ---: | ---: | ---: |
+| `joinleavemessages` | 10 (6) | 13 (8 / 5 / 0 / 0) | 0 (110) |
+| `rightclickharvest` | 55 (23) | 92 (46 / 34 / 12 / 0) | 0 (0) |
+| `simple-warp-tpa-home-back` | 51 (15) | 94 (31 / 43 / 3 / 17) | 0 (56) |
+| `clumps` | 21 (12) | 29 (16 / 13 / 0 / 0) | 11 (30) |
+| `cropsloverain` | 15 (8) | 19 (15 / 3 / 1 / 0) | 36 (45) |
+| `fast-rtp` | 67 (n/a) | 130 (488 w/ Jar-in-Jar `placeholder-api`) | 0 (0) |
+| `advanced-chat` | 233 (83) | 529 (163 / 288 / 40 / 24) | 118 (286) |
+| `vanish` | 245 (101) | 526 (178 / 258 / 37 / 16) | 555 (895) |
+| `farmersdelight` | 602 (301) | 2,042 (877 / 235 / 631 / 0) | 129 (305) |
+| `cardinal-components` | 115 (69) | 136 (77 / 32 / 6 / 0) | 243 (1,010) |
+| `carpet` | 817 (447) | 2,600 (1,536 / 396 / 272 / 170) | 1,486 (2,467) |
 
 ### Earlier 250-mod survey
 
@@ -150,7 +188,9 @@ The normal build weaves supported hooks into the hand-written SDK using the Java
 
 [measured] The early JoinLeaveMessages experiment used a small C host with identical woven bytecode. The figures below are for that host alone. Only the native library path is implemented in Glowberry.
 
-| Runtime (all running unmodified `joinleavemessages-fabric-26.4-2.1.0.jar`) | Total RSS | Delta RSS vs bare host | Anonymous RSS | Startup + mod init | Entry crossing | Full round-trip | Build cost |
+Each runtime used the unmodified `joinleavemessages-fabric-26.4-2.1.0.jar`.
+
+| Runtime | Total RSS | Delta RSS vs bare host | Anonymous RSS | Startup + mod init | Entry crossing | Full round-trip | Build cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | Bare C host (control) | 1.59 MiB | 0.00 MiB | 0.10 MiB | n/a | n/a | n/a | n/a |
 | **GraalVM CE 25 `--shared` (`libglowberry_jlm.so`, 10.50 MiB, Serial GC, `-O2`)** | **8.56 MiB** | **+6.96 MiB** | **0.38 MiB (+0.27 MiB)** | **1.78 ms** | **15.28 ns** | **25.88 ns** | **76.8 s, 1.08 GiB peak RSS** |
