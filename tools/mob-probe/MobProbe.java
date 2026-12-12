@@ -17,6 +17,7 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundMerchantOffersPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetHealthPacket;
 import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerEntity;
 import net.minecraft.server.level.ServerPlayer;
@@ -127,7 +128,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("natural", "suffocation", "path", "frostbite", "winter-data",
+            boolean live = List.of("natural", "suffocation", "peaceful", "path", "frostbite", "winter-data",
                 "winter-review", "villager-restock").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -153,6 +154,7 @@ public final class MobProbe {
                     }
                     case "natural" -> natural(server.overworld(), args);
                     case "suffocation" -> suffocation(server.overworld());
+                    case "peaceful" -> peaceful(server.overworld());
                     case "nether-mobs" -> netherMobs(server.overworld());
                     case "ghast" -> ghast(server.overworld());
                     case "strider" -> strider(server.getLevel(Level.NETHER));
@@ -898,6 +900,54 @@ public final class MobProbe {
             dump.printf("result %s pos=%.2f,%.2f,%.2f recomputes=%d ticks=%s detoured=%s fell=%s done=%s%n",
                 scenario, pig.getX(), pig.getY(), pig.getZ(), recomputes, recomputeTicks, detoured, fell, nav.isDone());
             pig.discard();
+        }
+    }
+
+    static void peaceful(ServerLevel world) {
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.PEACEFUL, true);
+        world.getChunk(0, 0);
+        record Case(int health, int food, float saturation, int disabledTicks, int ticks) {}
+        for (var test : List.of(new Case(8, 0, 0, 0, 200), new Case(12, 0, 0, 85, 120),
+                new Case(10, 17, 0, 0, 100), new Case(10, 20, 0, 0, 80),
+                new Case(16, 20, 0, 0, 80), new Case(18, 20, 6, 0, 40),
+                new Case(20, 0, 0, 10, 440), new Case(20, 20, 19.5f, 0, 40),
+                new Case(20, 8, 8, 10, 20), new Case(20, 20, 5, 25, 80))) {
+            var profile = new GameProfile(UUID.randomUUID(), "PeacefulProbe");
+            var player = new ServerPlayer(server, world, profile, ClientInformation.createDefault());
+            var packets = new ArrayList<ClientboundSetHealthPacket>();
+            player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+                    player, CommonListenerCookie.createInitial(profile, false)) {
+                @Override public void send(net.minecraft.network.protocol.Packet<?> packet) {
+                    if (packet instanceof ClientboundSetHealthPacket update) packets.add(update);
+                }
+                @Override public boolean hasClientLoaded() { return true; }
+            };
+            player.setPos(8.5, -60, 8.5);
+            player.setGameMode(GameType.SURVIVAL);
+            player.setHealth(test.health);
+            var food = player.getFoodData();
+            food.setFoodLevel(test.food);
+            food.setSaturation(test.saturation);
+            dump.printf("case %d %d %s%n", test.health, test.food, test.saturation);
+            for (int tick = 1; tick <= test.ticks; tick++) {
+                boolean enabled = tick > test.disabledTicks;
+                if (tick == 1 || tick == test.disabledTicks + 1) {
+                    world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, enabled, server);
+                }
+                packets.clear();
+                world.tickNonPassenger(player);
+                player.doTick();
+                var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                food.addAdditionalSaveData(output);
+                var saved = output.buildResult();
+                dump.printf("%d %b %d %s %s", player.tickCount, enabled, saved.getIntOr("foodTickTimer", 0),
+                    saved.getFloatOr("foodExhaustionLevel", 0), food.getSaturationLevel());
+                for (var packet : packets) {
+                    dump.printf(" %s %d %s", packet.getHealth(), packet.getFood(), packet.getSaturation());
+                }
+                dump.println();
+            }
         }
     }
 

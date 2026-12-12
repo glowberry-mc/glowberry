@@ -110,6 +110,8 @@ pub struct Vitals {
     pub exhaustion: f32,
     /// Ticks towards the next heal or starvation hit.
     pub food_timer: i32,
+    /// Player age modulo 20, independent of the food timer and game rules.
+    pub peaceful_ticks: u8,
     pub fall_distance: f64,
     /// Ticks of protection left after a hit; only a bigger hit gets through
     /// while more than half remain.
@@ -130,6 +132,7 @@ impl Default for Vitals {
             saturation: 5.0,
             exhaustion: 0.0,
             food_timer: 0,
+            peaceful_ticks: 0,
             fall_distance: 0.0,
             invulnerable_ticks: 0,
             last_hurt: 0.0,
@@ -163,6 +166,20 @@ impl Vitals {
     /// a full stomach heals, an empty one starves. Returns starvation
     /// damage to deal, if any.
     pub fn tick_food(&mut self, difficulty: Difficulty, natural_regeneration: bool) -> Option<f32> {
+        // The hunger timer sees the refill and any health regained this tick.
+        self.peaceful_ticks = (self.peaceful_ticks + 1) % 20;
+        if difficulty == Difficulty::Peaceful && natural_regeneration {
+            if self.peaceful_ticks.is_multiple_of(10) && self.food < MAX_FOOD {
+                self.food += 1;
+            }
+            if self.peaceful_ticks == 0 {
+                self.heal(1.0);
+                // Vanilla adds a whole point even at 19.5 saturation.
+                if self.saturation < MAX_FOOD as f32 {
+                    self.saturation += 1.0;
+                }
+            }
+        }
         if self.exhaustion > EXHAUSTION_PER_POINT {
             self.exhaustion -= EXHAUSTION_PER_POINT;
             if self.saturation > 0.0 {
@@ -357,6 +374,87 @@ mod tests {
         vitals.add_exhaustion(4.1);
         vitals.tick_food(Difficulty::Peaceful, true);
         assert_eq!(vitals.food, 19);
+    }
+
+    #[test]
+    fn peaceful_recovery_follows_player_ticks_across_rule_changes() {
+        let mut vitals = Vitals {
+            health: 10.0,
+            food: 0,
+            saturation: 0.0,
+            ..Vitals::default()
+        };
+        let mut changes = Vec::new();
+        for tick in 1..=60 {
+            let before = (vitals.health, vitals.food, vitals.saturation);
+            vitals.tick_food(Difficulty::Peaceful, !(35..=45).contains(&tick));
+            let after = (vitals.health, vitals.food, vitals.saturation);
+            if before != after {
+                changes.push((tick, after));
+            }
+        }
+        assert_eq!(
+            changes,
+            [
+                (10, (10.0, 1, 0.0)),
+                (20, (11.0, 2, 1.0)),
+                (30, (11.0, 3, 1.0)),
+                (50, (11.0, 4, 1.0)),
+                (60, (12.0, 5, 2.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn peaceful_matches_vanilla_trace() {
+        use std::fmt::Write;
+
+        let Some(path) = std::env::var_os("GLOWBERRY_PEACEFUL_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        for case in trace.strip_prefix("case ").unwrap().split("\ncase ") {
+            let (initial, ticks) = case.split_once('\n').unwrap();
+            let mut fields = initial.split_ascii_whitespace();
+            let mut vitals = Vitals {
+                health: fields.next().unwrap().parse().unwrap(),
+                food: fields.next().unwrap().parse().unwrap(),
+                saturation: fields.next().unwrap().parse().unwrap(),
+                ..Vitals::default()
+            };
+            let mut sent = None;
+            for (index, expected) in ticks.lines().enumerate() {
+                let tick = index + 1;
+                let enabled = expected
+                    .split_ascii_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                vitals.tick();
+                if let Some(damage) = vitals.tick_food(Difficulty::Peaceful, enabled) {
+                    vitals.hurt(DamageKind::Starve, damage, |hit| hit);
+                }
+                let mut actual = format!(
+                    "{tick} {enabled} {} {:?} {:?}",
+                    vitals.food_timer, vitals.exhaustion, vitals.saturation
+                );
+                // As in Player::sync_vitals, only crossing zero sends a saturation-only change.
+                let now = (vitals.health, vitals.food, vitals.saturation == 0.0);
+                if sent.replace(now) != Some(now) {
+                    write!(
+                        actual,
+                        " {:?} {} {:?}",
+                        vitals.health, vitals.food, vitals.saturation
+                    )
+                    .unwrap();
+                }
+                assert_eq!(
+                    actual, expected,
+                    "initial health, food and saturation {initial}"
+                );
+            }
+        }
     }
 
     #[test]

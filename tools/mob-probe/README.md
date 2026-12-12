@@ -255,6 +255,24 @@ mobs remain outside this cycle.
 - Bats and aquatic mobs have no registered natural spawner. Their
   categories have caps and do not run placement passes.
 
+## Peaceful recovery
+
+```sh
+probe="$(mktemp -d)"
+tools/mob-probe/run.sh "$probe" peaceful
+GLOWBERRY_PEACEFUL_TRACE="$probe/mobs.txt" cargo test -p glowberry-server peaceful_matches_vanilla_trace
+```
+
+Each case starts with health, food and saturation. Each tick records the
+player's age, `natural_health_regeneration`, hunger timer, exhaustion and
+saturation, followed by the health, food and saturation in any health packet.
+
+On 26.4 the rule enables one food point every 10 player ticks and one point
+each of health and saturation every 20. Turning the rule off skips a refill
+without shifting the next one. Hunger healing sees the new values on the
+same tick. It can add to the Peaceful heal, but spends no exhaustion if
+that heal already filled the health bar.
+
 ## Suffocation
 
 Run the vanilla entity and player ticks with the subject held in place. The
