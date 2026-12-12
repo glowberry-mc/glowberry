@@ -60,11 +60,27 @@ The Java verifier follows server entrypoints and mixins without running the mod.
 
 [measured] The verifier accepted the four jars together. Farmer's Delight and Carpet each selected Tier 2 with concrete missing members. The operator contract check covered 119 SDK classes, 304 methods and 103 fields with no mismatches.
 
+## Memory with the guest loaded
+
+[measured] Server RSS in MiB on Linux x86_64. Each cell is one fresh process using the same release build and a new peaceful flat world. The final column gives the native library's size on disk.
+
+| Pack | No bots | One bot | Five bots | Library |
+| --- | ---: | ---: | ---: | ---: |
+| Plain Glowberry | 11.12 | 15.57 | 21.20 | None |
+| JoinLeaveMessages | 19.04 | 23.32 | 28.86 | 10.75 |
+| Simple Warp TPA Home Back | 21.38 | 25.82 | 31.35 | 12.19 |
+| RightClickHarvest with JamLib | 21.71 | 25.97 | 31.68 | 12.75 |
+| All three with JamLib | 23.58 | 28.05 | 33.76 | 13.94 |
+
+The clients requested view distance 10 and stood 192 blocks apart on a grid. The harness read the server process's `smaps_rollup` after five seconds idle or after every client had its view and chunk delivery had been quiet for ten seconds. Client memory and the compiler are excluded.
+
+At five bots the combined library added 12.56 MiB RSS over plain Glowberry and 2.08 MiB over RightClickHarvest with JamLib. Anonymous memory rose from 10.18 to 11.27 MiB between plain and combined. GraalVM CE 25 reported 90 seconds and 1.24 GiB peak RSS for the combined native compilation. The cached launch reused the library. These samples cover settled views. They do not measure tick throughput or CPU parity with stock Fabric.
+
 ## Scoped hooks and priority
 
 The normal build weaves supported hooks into the hand-written SDK using the Java 25 ClassFile API. JamLib uses an injection at an invocation inside a server lifecycle method. The separate scoped method experiment takes one method from an operator's local server jar, checks outgoing references against the SDK and substitutes it into a class with the same declaration. Unchecked dynamic links and missing targets are rejected. The experiment does not enable arbitrary mid-method injections in the Rust tick.
 
-[measured] Two synthetic mods at priorities 200 and 1500 hooked one vector addition on stock Fabric and on the local scoped method. Both produced the same vector and eight events. At entry and before the call, 200 ran first. The instruction after the call was also the return. Fabric ran both handlers at that instruction for 200 before either for 1500. Resolving hooks against the original instruction before emitting code preserved that order.
+[measured] Two synthetic mods at priorities 200 and 1500 hooked one vector addition on stock Fabric and on the local scoped method. Stock Fabric, the verifying JVM and the native executable produced the same vector and eight events. At entry and before the call, 200 ran first. The instruction after the call was also the return. Fabric ran both handlers at that instruction for 200 before either for 1500. Resolving hooks against the original instruction before emitting code preserved that order.
 
 ## Design evidence and limits
 
