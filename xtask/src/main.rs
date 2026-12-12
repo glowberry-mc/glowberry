@@ -2,7 +2,7 @@
 //!
 //! `datagen` downloads Mojang's server jar for the version Glowberry targets, runs
 //! the vanilla data generator and the block and item extractor, copies the
-//! structure templates Glowberry places out of the jar, and leaves it all in
+//! structure templates and English language file out of the jar, and leaves it all in
 //! `data/generated`. The `glowberry-data`, `glowberry-features` and
 //! `glowberry-structures` build scripts turn that output into Rust. None of it is ever committed: it is Mojang's
 //! data, covered by their EULA, not our MIT licence.
@@ -123,7 +123,7 @@ fn datagen() -> Result<()> {
         .read_to_string(&mut version)?;
     let jars = bundled_jars(&mut archive, &work_dir)?;
     extract_block_data(&jars, &work_dir, &generated)?;
-    extract_templates(&jars[0], &generated)?;
+    extract_resources(&jars[0], &generated)?;
     fs::write(generated.join("version.json"), version)?;
     fs::write(
         generated.join("glowberry/server_jar.json"),
@@ -182,9 +182,17 @@ const TEMPLATE_FOLDERS: &[&str] = &[
     "woodland_mansion",
 ];
 
-fn extract_templates(server_jar: &Path, generated: &Path) -> Result<()> {
-    println!("extracting the structure templates");
+fn extract_resources(server_jar: &Path, generated: &Path) -> Result<()> {
+    println!("extracting the structure templates and server language file");
     let mut server = zip::ZipArchive::new(fs::File::open(server_jar)?)?;
+    const LANGUAGE: &str = "assets/minecraft/lang/en_us.json";
+    let language = generated.join(LANGUAGE);
+    fs::create_dir_all(language.parent().unwrap())?;
+    io::copy(
+        &mut server.by_name(LANGUAGE)?,
+        &mut fs::File::create(language)?,
+    )?;
+
     let mut counts = [0; TEMPLATE_FOLDERS.len()];
     for index in 0..server.len() {
         let mut entry = server.by_index(index)?;

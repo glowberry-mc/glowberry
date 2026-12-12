@@ -132,9 +132,6 @@ impl Text {
     }
 
     pub fn to_nbt(&self) -> Tag {
-        if let Some(raw) = &self.raw {
-            return raw.as_ref().clone();
-        }
         let mut fields = Compound::new();
         if let Some((key, args)) = &self.translation {
             fields.insert("translate", *key);
@@ -200,6 +197,25 @@ impl Text {
                     .with("value", text.to_nbt()),
             };
             fields.insert("hover_event", compound);
+        }
+        // A saved entity name can carry its own formatting. Apply command
+        // hover and insertion metadata without replacing the component.
+        if let Some(raw) = self.raw.as_deref() {
+            if fields.is_empty() {
+                return raw.clone();
+            }
+            return match raw {
+                Tag::String(text) => Tag::compound(fields.with("text", text.as_ref())),
+                Tag::Compound(component) => {
+                    let mut component = component.as_ref().clone();
+                    for (key, value) in fields {
+                        component.insert(key, value);
+                    }
+                    Tag::compound(component)
+                }
+                Tag::List(_) => Tag::compound(fields.with("text", "").with("extra", raw.clone())),
+                _ => raw.clone(),
+            };
         }
         if fields.is_empty() {
             // A bare string is a valid component and saves bytes.

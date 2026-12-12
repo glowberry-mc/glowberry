@@ -119,6 +119,12 @@ impl BlockId {
 }
 
 impl ItemId {
+    /// The default `item_name` component. Some placeable items have their own name.
+    pub fn translation_key(self) -> &'static str {
+        let index = usize::from(self.0);
+        &ITEM_NAME_KEYS[ITEM_NAME_OFFSETS[index] as usize..ITEM_NAME_OFFSETS[index + 1] as usize]
+    }
+
     pub fn data(self) -> &'static ItemData {
         &ITEM_DATA[usize::from(self.0)]
     }

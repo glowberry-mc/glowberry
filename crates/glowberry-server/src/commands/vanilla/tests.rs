@@ -1,4 +1,5 @@
 use bytes::Bytes;
+use glowberry_anvil::{Compression, RegionStorage, entities::overworld_folder};
 use glowberry_data::SyncedRegistry;
 
 use super::*;
@@ -35,6 +36,20 @@ fn run(game: &mut Game, command: &str, expected: Text) -> Vec<Bytes> {
         "{command} did not send {expected:?}: {packets:?}"
     );
     packets
+}
+
+fn killed(kind: &'static str, uuid: Uuid, name: Text) -> Text {
+    let display = name
+        .clone()
+        .hover_entity(kind, uuid, name)
+        .insertion(uuid.to_string());
+    Text::translate("commands.kill.success.single", [display.into()])
+}
+
+fn no_targets() -> Text {
+    Text::default()
+        .color("red")
+        .append(Text::translate("argument.entity.notfound.entity", []))
 }
 
 #[test]
@@ -76,13 +91,7 @@ fn kill_pigs_sends_death_and_drops_loot_once() {
     let hit = packets.iter().position(|p| *p == damage).unwrap();
     assert!(packets[hit + 1..].contains(&death));
 
-    run(
-        &mut game,
-        "kill @e[type=pig]",
-        Text::default()
-            .color("red")
-            .append(Text::translate("argument.entity.notfound.entity", [])),
-    );
+    run(&mut game, "kill @e[type=pig]", no_targets());
     assert_eq!(game.entities.slots().count(), 2);
     for slot in game.entities.slots() {
         assert_eq!(
@@ -97,6 +106,7 @@ fn kill_pigs_sends_death_and_drops_loot_once() {
 #[test]
 fn kill_by_uuid_preserves_credit_for_a_recent_player_hit() {
     let (_dir, mut game) = operator();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
     execute(&mut game, 0, "summon pig ~ ~ ~2");
     let pig = game.entities.at(0);
     let uuid = game.entities.mob(pig).uuid;
@@ -109,14 +119,13 @@ fn kill_by_uuid_preserves_credit_for_a_recent_player_hit() {
         0,
         false,
     );
-    run(
-        &mut game,
-        &format!("kill {uuid}"),
-        Text::translate(
-            "commands.kill.success.single",
-            [Text::translate("entity.minecraft.pig", []).into()],
-        ),
+    let command = format!("kill {uuid}");
+    let success = killed(
+        "minecraft:pig",
+        uuid,
+        Text::translate("entity.minecraft.pig", []),
     );
+    run(&mut game, &command, success.clone());
     let xp: i32 = game
         .entities
         .orb_slots()
@@ -126,6 +135,169 @@ fn kill_by_uuid_preserves_credit_for_a_recent_player_hit() {
         })
         .sum();
     assert!((1..=3).contains(&xp));
+    let drops = game.entities.len();
+    run(&mut game, "kill @e[type=pig]", no_targets());
+    let second = run(&mut game, &command, success);
+    assert_eq!(second.len(), 1, "only the success message is repeated");
+    assert_eq!(game.entities.len(), drops);
+    for _ in 0..20 {
+        game.tick_entities();
+        game.sweep_entities();
+    }
+    run(&mut game, &command, no_targets());
+    game.world.shutdown();
+}
+
+#[test]
+fn kill_self_and_nearest_select_the_player_even_with_a_mob_present() {
+    for command in ["kill", "kill @s", "kill @e[sort=nearest,limit=1]"] {
+        let (_dir, mut game) = operator();
+        execute(&mut game, 0, "summon pig ~ ~ ~1");
+        let player = display_name(&game.players[0]);
+        run(
+            &mut game,
+            command,
+            Text::translate("commands.kill.success.single", [player.into()]),
+        );
+        assert!(game.players[0].vitals.is_dead());
+        assert!(game.entities.mob(game.entities.at(0)).health > 0.0);
+        game.world.shutdown();
+    }
+}
+
+#[test]
+fn kill_clears_the_saved_chunk_after_its_last_entity_is_removed() {
+    let (dir, mut game) = operator();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    execute(&mut game, 0, "summon arrow");
+    let saved = || {
+        RegionStorage::new(overworld_folder(dir.path()), Compression::default(), 1)
+            .read(0, 0)
+            .unwrap()
+    };
+    game.save_and_flush();
+    assert!(saved().is_some());
+    execute(&mut game, 0, "kill @e[type=arrow]");
+    game.save_and_flush();
+    assert!(saved().is_none());
+    game.world.shutdown();
+}
+
+#[test]
+fn kill_matches_item_names_in_the_same_order_as_feedback() {
+    let (_dir, mut game) = operator();
+    for (nbt, filter, name) in [
+        (
+            r#"{Item:{id:"minecraft:potion",count:1,components:{"minecraft:item_name":"Fizz","minecraft:potion_contents":{potion:"minecraft:water"}}}}"#,
+            "Water Bottle",
+            Text::translate("item.minecraft.potion.effect.water", []),
+        ),
+        (
+            r#"{Item:{id:"minecraft:redstone",count:1}}"#,
+            "Redstone Dust",
+            Text::translate("item.minecraft.redstone", []),
+        ),
+        (
+            r#"{Item:{id:"minecraft:stone",count:1,components:{"minecraft:custom_name":"Pebble"}}}"#,
+            "Stone",
+            Text::translate("block.minecraft.stone", []),
+        ),
+        (
+            r#"{Item:{id:"minecraft:stone",count:1,components:{"minecraft:item_name":"Rock","minecraft:custom_name":"Pebble"}}}"#,
+            "Rock",
+            Text::plain("Rock"),
+        ),
+        (
+            r#"{CustomName:"Boulder",Item:{id:"minecraft:stone",count:1,components:{"minecraft:item_name":"Rock"}}}"#,
+            "Boulder",
+            Text::plain("Boulder"),
+        ),
+    ] {
+        execute(&mut game, 0, &format!("summon item ~ ~ ~ {nbt}"));
+        let uuid = Uuid::from_u128(game.entities.item(game.entities.at(0)).uuid);
+        run(&mut game, "kill @e[name=Pebble]", no_targets());
+        run(&mut game, "kill @e[name=Item]", no_targets());
+        run(
+            &mut game,
+            &format!(r#"kill @e[name="{filter}"]"#),
+            killed("minecraft:item", uuid, name),
+        );
+        assert!(game.entities.is_empty());
+    }
+    game.world.shutdown();
+}
+
+#[test]
+fn kill_uses_english_entity_and_falling_block_names() {
+    let (_dir, mut game) = operator();
+    execute(&mut game, 0, "summon tnt");
+    execute(&mut game, 0, "summon falling_block");
+    game.summon(
+        "minecraft:eye_of_ender",
+        [0.5, -58.0, 0.5],
+        Default::default(),
+    )
+    .unwrap();
+    run(&mut game, "kill @e[name=Tnt]", no_targets());
+    for (kind, filter, name) in [
+        (
+            "minecraft:tnt",
+            "Primed TNT",
+            Text::translate("entity.minecraft.tnt", []),
+        ),
+        (
+            "minecraft:falling_block",
+            "Falling Sand",
+            Text::translate(
+                "entity.minecraft.falling_block_type",
+                [Text::translate("block.minecraft.sand", []).into()],
+            ),
+        ),
+        (
+            "minecraft:eye_of_ender",
+            "Eye of Ender",
+            Text::translate("entity.minecraft.eye_of_ender", []),
+        ),
+    ] {
+        let uuid = Uuid::from_u128(game.entities.identity(game.entities.at(0)).1);
+        run(
+            &mut game,
+            &format!(r#"kill @e[name="{filter}"]"#),
+            killed(kind, uuid, name),
+        );
+    }
+    assert!(game.entities.is_empty());
+    game.world.shutdown();
+}
+
+#[test]
+fn kill_combines_type_tags_and_exclusions() {
+    let (_dir, mut game) = operator();
+    execute(&mut game, 0, "summon zombie");
+    execute(&mut game, 0, "summon pig");
+    execute(&mut game, 0, "summon arrow");
+    let zombie = game.entities.mob(game.entities.at(0)).uuid;
+    let pig = game.entities.mob(game.entities.at(1)).uuid;
+    run(&mut game, "kill @e[type=#missing]", no_targets());
+    run(
+        &mut game,
+        "kill @e[type=!player,type=!arrow,type=!#undead]",
+        killed(
+            "minecraft:pig",
+            pig,
+            Text::translate("entity.minecraft.pig", []),
+        ),
+    );
+    run(
+        &mut game,
+        "kill @e[type=#minecraft:undead]",
+        killed(
+            "minecraft:zombie",
+            zombie,
+            Text::translate("entity.minecraft.zombie", []),
+        ),
+    );
+    assert!(!game.players[0].vitals.is_dead());
     game.world.shutdown();
 }
 
@@ -173,36 +345,43 @@ fn kill_limits_the_combined_selection_and_respects_distance_across_dimensions() 
     let (_dir, mut game) = operator();
     execute(&mut game, 0, "summon pig ~ ~ ~5");
     execute(&mut game, 0, "summon arrow ~ ~ ~2");
+    let pig = game.entities.mob(game.entities.at(0)).uuid;
+    let arrow = Uuid::from_u128(game.entities.arrow(game.entities.at(1)).uuid);
     game.enter(Dimension::End);
-    game.summon(
-        "minecraft:pig",
-        [0.5, 64.0, 0.5],
-        glowberry_nbt::Compound::new().with("CustomName", "Rose"),
-    )
-    .unwrap();
+    let slot = game
+        .summon(
+            "minecraft:pig",
+            [0.5, 64.0, 0.5],
+            glowberry_nbt::Compound::new().with("CustomName", "Rose"),
+        )
+        .unwrap();
+    let rose = game.entities.mob(slot).uuid;
     game.enter(Dimension::Overworld);
 
     run(
         &mut game,
-        "kill @e[type=!player,sort=nearest,limit=1]",
-        Text::translate(
-            "commands.kill.success.single",
-            [Text::translate("entity.minecraft.arrow", []).into()],
+        "kill @e[z=2.5,sort=nearest,limit=1]",
+        killed(
+            "minecraft:arrow",
+            arrow,
+            Text::translate("entity.minecraft.arrow", []),
         ),
     );
+    assert!(!game.players[0].vitals.is_dead());
     assert_eq!(game.entities.len(), 1);
     run(
         &mut game,
         "kill @e[type=pig,distance=0..]",
-        Text::translate(
-            "commands.kill.success.single",
-            [Text::translate("entity.minecraft.pig", []).into()],
+        killed(
+            "minecraft:pig",
+            pig,
+            Text::translate("entity.minecraft.pig", []),
         ),
     );
     run(
         &mut game,
         "kill @e[type=minecraft:pig,name=Rose]",
-        Text::translate("commands.kill.success.single", [Text::plain("Rose").into()]),
+        killed("minecraft:pig", rose, Text::plain("Rose")),
     );
     assert_eq!(game.dimension(), Dimension::Overworld);
     game.enter(Dimension::End);
@@ -212,45 +391,54 @@ fn kill_limits_the_combined_selection_and_respects_distance_across_dimensions() 
 
 #[test]
 fn kill_without_mob_drops_still_splits_cubes_after_twenty_ticks() {
-    let (_dir, mut game) = operator();
-    load(&mut game, ChunkPos { x: 0, z: 0 });
-    execute(&mut game, 0, "difficulty normal");
-    execute(&mut game, 0, "gamerule mob_drops false");
-    execute(&mut game, 0, "summon pig");
-    execute(&mut game, 0, "summon magma_cube ~3 ~ ~3 {Size:3}");
-    run(
-        &mut game,
-        "kill @e[name=Pig]",
-        Text::translate(
-            "commands.kill.success.single",
-            [Text::translate("entity.minecraft.pig", []).into()],
+    for (kind, name, translation) in [
+        ("minecraft:slime", "Slime", "entity.minecraft.slime"),
+        (
+            "minecraft:magma_cube",
+            "Magma Cube",
+            "entity.minecraft.magma_cube",
         ),
-    );
-    run(
-        &mut game,
-        r#"kill @e[name="Magma Cube"]"#,
-        Text::translate(
-            "commands.kill.success.single",
-            [Text::translate("entity.minecraft.magma_cube", []).into()],
-        ),
-    );
-    for _ in 0..19 {
+    ] {
+        let (_dir, mut game) = operator();
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        execute(&mut game, 0, "difficulty normal");
+        execute(&mut game, 0, "gamerule mob_drops false");
+        execute(&mut game, 0, "summon pig");
+        execute(&mut game, 0, &format!("summon {kind} ~3 ~ ~3 {{Size:3}}"));
+        let pig = game.entities.mob(game.entities.at(0)).uuid;
+        let cube = game.entities.mob(game.entities.at(1)).uuid;
+        run(
+            &mut game,
+            "kill @e[name=Pig]",
+            killed(
+                "minecraft:pig",
+                pig,
+                Text::translate("entity.minecraft.pig", []),
+            ),
+        );
+        run(
+            &mut game,
+            &format!(r#"kill @e[name="{name}"]"#),
+            killed(kind, cube, Text::translate(translation, [])),
+        );
+        for _ in 0..19 {
+            game.tick_entities();
+            game.sweep_entities();
+        }
+        assert_eq!(game.entities.len(), 2);
+        assert!(
+            game.entities
+                .mob_slots()
+                .all(|slot| game.entities.mob(slot).death_ticks == 19)
+        );
         game.tick_entities();
         game.sweep_entities();
+        assert!((2..=4).contains(&game.entities.len()));
+        for slot in game.entities.all_slots() {
+            let child = game.entities.mob(slot);
+            assert_eq!(child.type_id.name(), kind);
+            assert!(child.health > 0.0);
+        }
+        game.world.shutdown();
     }
-    assert_eq!(game.entities.len(), 2);
-    assert!(
-        game.entities
-            .mob_slots()
-            .all(|slot| game.entities.mob(slot).death_ticks == 19)
-    );
-    game.tick_entities();
-    game.sweep_entities();
-    assert!((2..=4).contains(&game.entities.len()));
-    for slot in game.entities.all_slots() {
-        let child = game.entities.mob(slot);
-        assert_eq!(child.type_id.name(), "minecraft:magma_cube");
-        assert!(child.health > 0.0);
-    }
-    game.world.shutdown();
 }

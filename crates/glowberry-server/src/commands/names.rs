@@ -1,0 +1,145 @@
+//! Command feedback sends the component. Selectors compare its English text.
+
+use std::borrow::Cow;
+
+use glowberry_data::{StaticRegistry, name_translation};
+use glowberry_nbt::{Compound, Tag};
+use glowberry_protocol::{
+    Text,
+    item::{Component, ComponentType, ComponentValue as V, ItemStack},
+};
+use uuid::Uuid;
+
+use crate::entity::{Entities, FALLING_BLOCKS, ITEMS, Slot};
+
+const FALLING: &str = "entity.minecraft.falling_block_type";
+
+enum Name<'a> {
+    Empty,
+    Custom(&'a Tag),
+    Translated(Cow<'static, str>),
+    Falling(String),
+}
+
+fn name(entities: &Entities, slot: Slot) -> (&'static str, Name<'_>) {
+    let (kind, custom) = entities.description(slot);
+    let name = match custom {
+        Some(tag) => Name::Custom(tag),
+        None if slot.is_mob() => Name::Translated(entities.mob(slot).ty.translation.into()),
+        None if slot.pool() == ITEMS => item_name(&entities.item(slot).stack),
+        None if slot.pool() == FALLING_BLOCKS => {
+            let block = entities.falling_block(slot).state.block();
+            Name::Falling(format!("block.{}", block.name().replace(':', ".")))
+        }
+        None => Name::Translated(format!("entity.{}", kind.replace(':', ".")).into()),
+    };
+    (kind, name)
+}
+
+/// Dropped items ignore anvil renames. Potion contents, when present on
+/// bottles or tipped arrows, supply a more specific translation.
+fn item_name(stack: &ItemStack) -> Name<'_> {
+    let component = |id| stack.patch()?.get(ComponentType::from_name(id)?);
+    let key = stack.item().translation_key();
+    if matches!(
+        key,
+        "item.minecraft.potion"
+            | "item.minecraft.splash_potion"
+            | "item.minecraft.lingering_potion"
+            | "item.minecraft.tipped_arrow"
+    ) {
+        let suffix = match component("minecraft:potion_contents") {
+            Some(None) => None,
+            Some(Some(Component::Other(V::Record(fields)))) => Some(potion_name(fields)),
+            _ => Some("empty"),
+        };
+        if let Some(suffix) = suffix {
+            return Name::Translated(format!("{key}.effect.{suffix}").into());
+        }
+    }
+    match component("minecraft:item_name") {
+        Some(Some(Component::Text(name))) => Name::Custom(name),
+        Some(None) => Name::Empty,
+        _ => Name::Translated(key.into()),
+    }
+}
+
+fn potion_name(fields: &[V]) -> &str {
+    let [V::Optional(potion), _, _, V::Optional(custom)] = fields else {
+        return "empty";
+    };
+    if let Some(V::String(name)) = custom.as_deref() {
+        return name;
+    }
+    let Some(V::VarInt(id)) = potion.as_deref() else {
+        return "empty";
+    };
+    let name = StaticRegistry::get("minecraft:potion")
+        .and_then(|registry| registry.entries.get(*id as usize))
+        .and_then(|id| id.strip_prefix("minecraft:"))
+        .unwrap_or("empty");
+    name.trim_start_matches("long_")
+        .trim_start_matches("strong_")
+}
+
+pub(super) fn entity_display_name(entities: &Entities, slot: Slot) -> Text {
+    let (kind, name) = name(entities, slot);
+    let translated =
+        |key: String| Text::from_nbt(Tag::compound(Compound::new().with("translate", key)));
+    let text = match name {
+        Name::Empty => Text::default(),
+        Name::Custom(tag) => Text::from_nbt(tag.clone()),
+        Name::Translated(Cow::Borrowed(key)) => Text::translate(key, []),
+        Name::Translated(Cow::Owned(key)) => translated(key),
+        Name::Falling(key) => Text::translate(FALLING, [translated(key).into()]),
+    };
+    let uuid = Uuid::from_u128(entities.identity(slot).1);
+    text.clone()
+        .hover_entity(kind, uuid, text)
+        .insertion(uuid.to_string())
+}
+
+pub(super) fn entity_name_matches(entities: &Entities, slot: Slot, filter: &str) -> bool {
+    match name(entities, slot).1 {
+        Name::Empty => filter.is_empty(),
+        Name::Custom(tag) => {
+            let mut text = String::new();
+            append_text(tag, &mut text);
+            text == filter
+        }
+        Name::Translated(key) => name_translation(&key).unwrap_or(&key) == filter,
+        Name::Falling(key) => {
+            let block = name_translation(&key).unwrap_or(&key);
+            name_translation(FALLING)
+                .unwrap_or(FALLING)
+                .replace("%s", block)
+                == filter
+        }
+    }
+}
+
+fn append_text(tag: &Tag, text: &mut String) {
+    match tag {
+        Tag::String(value) => text.push_str(value),
+        Tag::List(parts) => {
+            for part in parts {
+                append_text(part, text);
+            }
+        }
+        Tag::Compound(component) => {
+            if let Some(value) = component.str("text") {
+                text.push_str(value);
+            } else if let Some(key) = component.str("translate") {
+                text.push_str(
+                    name_translation(key)
+                        .or_else(|| component.str("fallback"))
+                        .unwrap_or(key),
+                );
+            }
+            if let Some(extra) = component.get("extra") {
+                append_text(extra, text);
+            }
+        }
+        _ => {}
+    }
+}

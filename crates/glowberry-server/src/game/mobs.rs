@@ -78,7 +78,7 @@ impl Game {
         kind: &str,
         pos: [f64; 3],
         mut nbt: Compound,
-    ) -> Result<Text, SummonError> {
+    ) -> Result<Slot, SummonError> {
         let entry = saved::summoned(
             kind,
             pos,
@@ -106,7 +106,6 @@ impl Game {
         }
         let id = self.next_entity_id;
         self.next_entity_id += 1;
-        let default_name = |key| Text::translate(key, []);
         Ok(match entry {
             StoredEntity::Mob(mut mob) => {
                 mob.id = id;
@@ -128,55 +127,38 @@ impl Game {
                     let biome = self.world.biome(pos.map(|v| v.floor() as i32));
                     villager.settle_kind(crate::entity::mob::villager::biome_name(biome));
                 }
-                let name = custom_name(&mob).unwrap_or_else(|| default_name(mob.ty.translation));
-                self.entities.add_mob(mob, self.world.mob_registry());
-                name
+                self.entities.add_mob(mob, self.world.mob_registry())
             }
             StoredEntity::Item(mut item) => {
                 if item.stack.is_empty() {
                     return Err(SummonError::InvalidData);
                 }
                 item.id = id;
-                let name = super::commands::item_display_name(&item.stack);
-                self.entities.add_item(item);
-                name
+                self.entities.add_item(item)
             }
             StoredEntity::Orb(mut orb) => {
                 orb.id = id;
-                self.entities.add_orb(orb);
-                default_name("entity.minecraft.experience_orb")
+                self.entities.add_orb(orb)
             }
             StoredEntity::Arrow(mut arrow) => {
                 arrow.id = id;
-                self.entities.add_arrow(arrow);
-                default_name("entity.minecraft.arrow")
+                self.entities.add_arrow(arrow)
             }
             StoredEntity::FallingBlock(mut entity) => {
                 entity.id = id;
-                self.entities.add_falling_block(entity);
-                default_name("entity.minecraft.falling_block")
+                self.entities.add_falling_block(entity)
             }
             StoredEntity::Tnt(mut entity) => {
                 entity.id = id;
-                self.entities.add_tnt(entity);
-                default_name("entity.minecraft.tnt")
+                self.entities.add_tnt(entity)
             }
             StoredEntity::Fireball(mut entity) => {
                 entity.id = id;
-                let name = if entity.ice_ball {
-                    "entity.minecraft.ice_ball"
-                } else if entity.explosion_power.is_some() {
-                    "entity.minecraft.fireball"
-                } else {
-                    "entity.minecraft.small_fireball"
-                };
-                self.entities.add_fireball(entity);
-                default_name(name)
+                self.entities.add_fireball(entity)
             }
             StoredEntity::Eye(mut entity) => {
                 entity.id = id;
-                self.entities.add_eye(entity);
-                default_name("entity.minecraft.eye_of_ender")
+                self.entities.add_eye(entity)
             }
             StoredEntity::Raw(_) => unreachable!("raw entity rejected above"),
         })

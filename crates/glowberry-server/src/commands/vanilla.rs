@@ -219,47 +219,10 @@ fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
     Ok(())
 }
 
-/// Vanilla's `[Item Name]` display text used in `/give` feedback and errors.
-pub(crate) fn item_display_name(stack: &ItemStack) -> Text {
-    Text::translate("chat.square_brackets", [item_name(stack).into()])
-}
-
-fn item_name(stack: &ItemStack) -> Text {
-    let item = stack.item();
-    let kind = if item.placed_block().is_some() {
-        "block"
-    } else {
-        "item"
-    };
-    translated_name(kind, item.name())
-}
-
-fn translated_name(kind: &str, id: &str) -> Text {
-    let key = format!("{kind}.{}", id.replace(':', "."));
-    Text::from_nbt(glowberry_nbt::Tag::compound(
-        glowberry_nbt::Compound::new().with("translate", key),
-    ))
-}
-
-fn entity_name(entities: &crate::entity::Entities, slot: crate::entity::Slot) -> Text {
-    use crate::entity::{FALLING_BLOCKS, ITEMS};
-
-    let (kind, custom) = entities.description(slot);
-    if let Some(name) = custom {
-        return Text::from_nbt(name.clone());
-    }
-    match slot.pool() {
-        ITEMS => item_name(&entities.item(slot).stack),
-        FALLING_BLOCKS => {
-            let block = entities.falling_block(slot).state.block();
-            Text::translate(
-                "entity.minecraft.falling_block_type",
-                [translated_name("block", block.name()).into()],
-            )
-        }
-        _ if slot.is_mob() => Text::translate(entities.mob(slot).ty.translation, []),
-        _ => translated_name("entity", kind),
-    }
+/// Vanilla's `[Item Name]` display text used in `/give` feedback.
+fn item_display_name(stack: &ItemStack) -> Text {
+    let name = Text::translate(stack.item().translation_key(), []);
+    Text::translate("chat.square_brackets", [name.into()])
 }
 
 fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
@@ -290,9 +253,11 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
                 }
             }
             Target::Entity(dimension, slot) => {
-                game.enter(dimension);
+                if count == 1 || slot.is_mob() {
+                    game.enter(dimension);
+                }
                 if count == 1 {
-                    name = Some(entity_name(&game.entities, slot));
+                    name = Some(entity_display_name(&game.entities, slot));
                 }
                 if slot.is_mob() {
                     game.damage_mob(
@@ -312,7 +277,7 @@ fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
     // Remove non-living entities in one pass per dimension, before a
     // falling block can land or primed TNT can explode.
     for dimension in Dimension::ALL {
-        if !discard.is_empty() && game.is_open(dimension) {
+        if discard.iter().any(|&(dim, _)| dim == dimension) {
             game.enter(dimension);
             let gone = game
                 .entities

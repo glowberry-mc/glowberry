@@ -66,6 +66,8 @@ Farm animals, villagers, zombies, frostbite, creepers, skeletons, strays, spider
 
 Operators can use `/kill @e[type=pig]` to kill loaded pigs or `/kill @e[type=item]` to clear dropped items. **`/kill @e` includes players across all open dimensions.** Add a distance such as `distance=..16` to stay within 16 blocks in the current dimension. With `mob_drops` on, mobs drop their usual loot and can drop experience if a player hit them recently. Unsupported entities and passenger trees are outside the simulation and `/kill` leaves them alone.
 
+Use `/kill @e[type=#minecraft:undead]` for a type tag or `/kill @e[type=!player,type=!item]` to spare players and dropped items. The `name` filter uses the server's English names, such as `/kill @e[name="Primed TNT"]`. A dropped item's entity name takes precedence over the stack's `item_name`. Potions and tipped arrows take their names from their contents. An anvil rename does not change this filter.
+
 ### Natural spawning
 
 Farm animals, zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes and endermen spawn during play using the loaded biome's weighted packs, mob caps and overworld placement rules. Farm animals get a pass every 400 game ticks. Peaceful and `/gamerule spawn_monsters false` stop natural hostile spawns, and `/gamerule spawn_mobs false` turns off the whole pass. The Nether runs the same passes with its own light rules across its wastes, valleys and deltas for the mobs Glowberry has. See the [mob probe](../tools/mob-probe/README.md#natural-spawning) for observed spawn rates and remaining differences.

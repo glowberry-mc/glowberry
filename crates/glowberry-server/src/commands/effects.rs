@@ -102,13 +102,7 @@ fn effect(context: &Context<'_>) -> Result<Option<EffectId>, CommandError> {
 fn name(game: &Game, target: Living) -> Text {
     match target {
         Living::Player(index) => display_name(&game.players[index]),
-        Living::Mob(slot) => {
-            let mob = game.entities.mob(slot);
-            crate::game::mobs::custom_name(mob).unwrap_or_else(|| {
-                let (namespace, id) = mob.type_id.name().split_once(':').expect("entity id");
-                translated(format!("entity.{namespace}.{id}"))
-            })
-        }
+        Living::Mob(slot) => entity_display_name(&game.entities, slot),
     }
 }
 

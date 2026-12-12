@@ -484,8 +484,6 @@ impl Entities {
 
     /// Registry id and optional custom name used by selectors and command feedback.
     pub fn description(&self, slot: Slot) -> (&'static str, Option<&glowberry_nbt::Tag>) {
-        use glowberry_protocol::item::{Component, ComponentType};
-
         let (kind, extra) = match slot.pool() {
             ITEMS => (saved::ITEM, &self.item(slot).saved.extra),
             ORBS => (saved::ORB, &self.orb(slot).saved.extra),
@@ -502,16 +500,7 @@ impl Entities {
                 (mob.type_id.name(), &mob.extra)
             }
         };
-        let custom = extra.as_ref().and_then(|nbt| nbt.get("CustomName"));
-        if custom.is_none()
-            && slot.pool() == ITEMS
-            && let Some(patch) = self.item(slot).stack.patch()
-            && let Some(key) = ComponentType::from_name("minecraft:custom_name")
-            && let Some(Some(Component::Text(name))) = patch.get(key)
-        {
-            return (kind, Some(name));
-        }
-        (kind, custom)
+        (kind, extra.as_ref().and_then(|nbt| nbt.get("CustomName")))
     }
 
     pub fn removed(&self, slot: Slot) -> bool {

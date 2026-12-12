@@ -5,6 +5,7 @@ mod admin;
 mod arguments;
 mod effects;
 mod feedback;
+mod names;
 mod recipe;
 mod summon;
 mod vanilla;
@@ -29,9 +30,10 @@ use crate::{Shared, world::Dimension};
 
 #[cfg(feature = "plugins")]
 pub(super) use vanilla::teleport_location_response;
-pub(super) use vanilla::{item_display_name, valid_teleport_position};
+pub(super) use vanilla::valid_teleport_position;
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
+use names::entity_display_name;
 
 type NativeExecute = fn(&mut Game, usize, &Context<'_>) -> Result<(), CommandError>;
 

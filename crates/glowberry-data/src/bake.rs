@@ -12,10 +12,12 @@ mod nbt;
 pub(crate) mod recipe_book;
 pub(crate) mod recipes;
 
+use std::sync::OnceLock;
+
 use serde_json::Value;
 
 use glowberry_bake::{
-    Content, Error, Pod, Section, SectionData, Source, Span, Spec, View, Writer, Zeroable,
+    Content, Error, Pod, Section, SectionData, Source, Span, Spec, Str, View, Writer, Zeroable,
     resource_path,
 };
 
@@ -38,6 +40,7 @@ pub struct DataRoot {
     trade_values: Section<u8>,
     villager_schedule: Section<gameplay::villagers::ScheduleRoot>,
     spawning: gameplay::spawning::Sections,
+    names: Section<Span<[Str; 2]>>,
 }
 
 /// The data image, for the server to open at startup.
@@ -85,6 +88,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let villager_schedule =
         out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
     let spawning = gameplay::spawning::Sections::bake(source, out)?;
+    let names = out.try_section(|out| bake_names(source, out))?;
     out.begin_index();
     let registry_nbt = registry_nbt(source, out)?;
     out.root(&DataRoot {
@@ -99,8 +103,39 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         trade_values,
         villager_schedule,
         spawning,
+        names,
     });
     Ok(())
+}
+
+fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, Error> {
+    let language = source.json("assets/minecraft/lang/en_us.json")?;
+    let mut names: Vec<_> = language
+        .as_object()
+        .ok_or_else(|| Error::new("expected an object in en_us.json"))?
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("entity.") || key.starts_with("item.") || key.starts_with("block.")
+        })
+        .filter_map(|(key, value)| Some((key, value.as_str()?)))
+        .collect();
+    names.sort_unstable_by_key(|&(key, _)| key);
+    let pairs: Vec<_> = names
+        .into_iter()
+        .map(|(key, value)| [out.str(key), out.str(value)])
+        .collect();
+    Ok(out.slice(&pairs))
+}
+
+/// English entity, item and block names used by the server for selector matching.
+pub fn name_translation(key: &str) -> Option<&'static str> {
+    static NAMES: OnceLock<View<Span<[Str; 2]>>> = OnceLock::new();
+    let view = *NAMES.get_or_init(|| section(|root| root.names));
+    let names = view.slice(*view);
+    let index = names
+        .binary_search_by_key(&key, |pair| view.str(pair[0]))
+        .ok()?;
+    Some(view.str(names[index][1]))
 }
 
 fn registry_nbt(source: &dyn Source, out: &mut Writer) -> Result<Span<Span<u8>>, Error> {

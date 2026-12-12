@@ -59,12 +59,13 @@ fn summon(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), C
         Some(Argument::NbtCompound(nbt)) => nbt.clone(),
         _ => Default::default(),
     };
-    let name = game.summon(kind, pos, nbt).map_err(|error| {
+    let slot = game.summon(kind, pos, nbt).map_err(|error| {
         CommandError::new(match error {
             SummonError::InvalidData => "commands.summon.failed",
             SummonError::DuplicateUuid => "commands.summon.failed.uuid",
         })
     })?;
+    let name = entity_display_name(&game.entities, slot);
     feedback(
         game,
         source,

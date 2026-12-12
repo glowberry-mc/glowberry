@@ -7,6 +7,7 @@ use glowberry_protocol::{
     item::{ComponentType, ItemStack},
     packets::block::BlockPos,
 };
+use smallvec::SmallVec;
 use uuid::Uuid;
 
 use super::{CommandError, ConnId, Dimension, Game, Player};
@@ -296,9 +297,71 @@ pub(super) struct Query {
     limit: usize,
     order: Order,
     name: Option<(String, bool)>,
-    entity_type: Option<(&'static str, bool)>,
+    types: SmallVec<[TypeFilter; 1]>,
     origin: [Option<f64>; 3],
     distance: Option<(f64, f64)>,
+}
+
+#[derive(Clone, Copy)]
+enum TypeFilter {
+    Only(&'static str),
+    Except(&'static str),
+    // An unknown tag matches nothing, so its negation matches everything.
+    Tag { key: Option<TagKey>, inverted: bool },
+}
+
+impl TypeFilter {
+    fn parse(reader: &mut Cursor<'_>, previous: &[Self]) -> Result<Self, CommandError> {
+        let start = reader.pos;
+        let inverted = reader.eat('!');
+        reader.skip_whitespace();
+        let tag = reader.eat('#');
+        // One tag can accompany any number of exclusions. A positive
+        // concrete type must be the only type option.
+        let applicable = if tag {
+            !previous.iter().any(|f| matches!(f, Self::Tag { .. }))
+        } else {
+            inverted || previous.is_empty()
+        };
+        if !applicable {
+            return Err(CommandError::with_args(
+                "argument.entity.options.inapplicable",
+                ["type".to_owned().into()],
+                Some(start),
+            ));
+        }
+        let kind = parse_resource_location(reader)?;
+        if tag {
+            return Ok(Self::Tag {
+                key: TagKey::lookup("minecraft:entity_type", &normalise_id(kind)),
+                inverted,
+            });
+        }
+        let id = EntityTypeId::from_name(kind).ok_or_else(|| {
+            CommandError::with_args(
+                "argument.entity.options.type.invalid",
+                [normalise_id(kind).into_owned().into()],
+                Some(start),
+            )
+        })?;
+        Ok(if inverted {
+            Self::Except(id.name())
+        } else {
+            Self::Only(id.name())
+        })
+    }
+
+    fn matches(self, kind: &str) -> bool {
+        match self {
+            Self::Only(name) => name == kind,
+            Self::Except(name) => name != kind,
+            Self::Tag { key, inverted } => {
+                key.is_some_and(|tag| {
+                    EntityTypeId::from_name(kind).is_some_and(|id| tag.contains(id.0))
+                }) != inverted
+            }
+        }
+    }
 }
 
 pub(super) const SELECTORS: [(&str, &str); 6] = [
@@ -395,9 +458,7 @@ impl Selector {
         mut players: impl Iterator<Item = (T, &'a Player)>,
         entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
     ) -> Vec<T> {
-        let mut entities = entities.filter(|&(_, pool, slot)| {
-            !pool.removed(slot) && (!slot.is_mob() || pool.mob(slot).health > 0.0)
-        });
+        let mut entities = entities.filter(|&(_, pool, slot)| !pool.removed(slot));
         match self {
             Self::Name(name) => players
                 .find(|(_, p)| p.name.eq_ignore_ascii_case(name))
@@ -448,7 +509,7 @@ impl Query {
             limit,
             order,
             name: None,
-            entity_type: None,
+            types: SmallVec::new(),
             origin: [None; 3],
             distance: None,
         };
@@ -494,7 +555,9 @@ impl Query {
                     Some(start),
                 ));
             }
-            seen |= 1 << option;
+            if option != 7 {
+                seen |= 1 << option;
+            }
             reader.skip_whitespace();
             if !reader.eat('=') {
                 return Err(CommandError::with_args(
@@ -559,18 +622,12 @@ impl Query {
                     };
                 }
                 7 => {
-                    let inverted = reader.eat('!');
-                    reader.skip_whitespace();
-                    let kind = parse_resource_location(reader)?;
-                    let id = EntityTypeId::from_name(kind).ok_or_else(|| {
-                        CommandError::with_args(
-                            "argument.entity.options.type.invalid",
-                            [normalise_id(kind).into_owned().into()],
-                            Some(value_start),
-                        )
-                    })?;
-                    self.only_players |= !inverted && id.name() == "minecraft:player";
-                    self.entity_type = Some((id.name(), inverted));
+                    let filter = TypeFilter::parse(reader, &self.types)?;
+                    if let TypeFilter::Only(kind) = filter {
+                        seen |= 1 << option;
+                        self.only_players |= kind == "minecraft:player";
+                    }
+                    self.types.push(filter);
                 }
                 _ => unreachable!(),
             }
@@ -601,19 +658,7 @@ impl Query {
         };
         let (min, max) = self.distance.unwrap_or((0.0, f64::INFINITY));
         let range = min.powi(2)..=max.powi(2);
-        let matches = |kind: &str, name: Option<&str>, dist: f64| {
-            range.contains(&dist)
-                && self
-                    .entity_type
-                    .is_none_or(|(filter, inverted)| (kind == filter) != inverted)
-                && self.name.as_ref().is_none_or(|(filter, inverted)| {
-                    let equal = match name {
-                        Some(name) => name == filter,
-                        None => default_name_matches(kind, filter),
-                    };
-                    equal != *inverted
-                })
-        };
+        let matches_type = |kind: &str| self.types.iter().all(|filter| filter.matches(kind));
         let mut candidates: Vec<_> = players
             .filter_map(|(target, player)| {
                 if self.source_only && player.conn != source.conn
@@ -622,16 +667,27 @@ impl Query {
                     return None;
                 }
                 let dist = distance(player.position);
-                matches("minecraft:player", Some(&player.name), dist).then_some((target, dist))
+                (range.contains(&dist)
+                    && matches_type("minecraft:player")
+                    && self
+                        .name
+                        .as_ref()
+                        .is_none_or(|(name, inverted)| (player.name == *name) != *inverted))
+                .then_some((target, dist))
             })
             .collect();
         if !self.only_players && !self.source_only {
             candidates.extend(entities.filter_map(|(target, pool, slot)| {
+                if self.alive_only && slot.is_mob() && pool.mob(slot).health <= 0.0 {
+                    return None;
+                }
                 let dist = distance(pool.identity(slot).2);
-                let (kind, custom) = pool.description(slot);
-                let name =
-                    custom.and_then(|tag| tag.as_str().or_else(|| tag.as_compound()?.str("text")));
-                matches(kind, name, dist).then_some((target, dist))
+                (range.contains(&dist)
+                    && (self.types.is_empty() || matches_type(pool.description(slot).0))
+                    && self.name.as_ref().is_none_or(|(name, inverted)| {
+                        super::names::entity_name_matches(pool, slot, name) != *inverted
+                    }))
+                .then_some((target, dist))
             }));
         }
         match self.order {
@@ -648,21 +704,6 @@ impl Query {
         candidates.truncate(self.limit);
         candidates.into_iter().map(|(target, _)| target).collect()
     }
-}
-
-/// Unnamed mobs use their display name in selectors, e.g. "Pig" or "Magma Cube".
-fn default_name_matches(kind: &str, filter: &str) -> bool {
-    let path = kind.strip_prefix("minecraft:").unwrap_or(kind);
-    let mut initial = true;
-    filter.bytes().eq(path.bytes().map(|byte| {
-        let letter = if initial {
-            byte.to_ascii_uppercase()
-        } else {
-            byte
-        };
-        initial = byte == b'_';
-        if initial { b' ' } else { letter }
-    }))
 }
 
 fn distance_range(reader: &mut Cursor<'_>) -> Result<(f64, f64), CommandError> {
@@ -1513,6 +1554,27 @@ mod tests {
                 false,
                 8,
                 "argument.entity.options.type.invalid",
+            ),
+            (
+                "@e[type=pig,type=!item]",
+                false,
+                false,
+                12,
+                "argument.entity.options.inapplicable",
+            ),
+            (
+                "@e[type=!item,type=pig]",
+                false,
+                false,
+                19,
+                "argument.entity.options.inapplicable",
+            ),
+            (
+                "@e[type=#undead,type=#undead]",
+                false,
+                false,
+                21,
+                "argument.entity.options.inapplicable",
             ),
             (
                 "12345678901234567",
