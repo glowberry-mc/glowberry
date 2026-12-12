@@ -18,6 +18,8 @@
 //! no structures yet, and finished chunks are saved as full, so they won't
 //! gain structures later.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod bench;
 pub mod chunk;
 mod chunks;
 mod dimension;
@@ -417,6 +419,56 @@ impl World {
         world.time = state.level.time();
         world.state = Some(Box::new(state));
         Ok(world)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    /// An in-memory overworld with no disk IO or worker threads, for
+    /// repeatable worldgen benchmarks.
+    pub(super) fn in_memory_overworld(
+        overworld: Arc<Overworld>,
+        seed: i64,
+        structures: bool,
+    ) -> Self {
+        let dimension = Dimension::Overworld;
+        let io = Io::noop();
+        let spawn = Spawn {
+            pos: [0, 64, 0],
+            yaw: 0.0,
+            pitch: 0.0,
+        };
+        let level = LevelData::new("bench", VERSION_NAME, WORLD_VERSION, spawn);
+        let clocks = WorldClocks::new(WORLD_VERSION);
+        let weather = WeatherData::new(WORLD_VERSION);
+        let state = LevelState {
+            seed,
+            spawn,
+            flat: false,
+            generate_structures: structures,
+            worldgen_threads: 0,
+            game_rules: GameRules::new(WORLD_VERSION),
+            sky_darken: sky::darken(clocks.overworld_ticks(), 0.0, 0.0),
+            clocks,
+            weather,
+            rain_level: 0.0,
+            thunder_level: 0.0,
+            players_read: Vec::new(),
+            files: io.requests(),
+            _lock: None,
+            level,
+            packs: Default::default(),
+        };
+        let mut world = Self::empty(
+            dimension,
+            PathBuf::new(),
+            io,
+            Arc::new(MobRegistry::vanilla()),
+            Arc::new(crate::block::Rules::vanilla()),
+            portals::Portals::default(),
+        );
+        world.staged = Some(overworld.clone());
+        world.overworld = Some(overworld);
+        world.state = Some(Box::new(state));
+        world
     }
 
     /// Opens another dimension of this world, which starts its own IO and

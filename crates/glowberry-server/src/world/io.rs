@@ -300,12 +300,27 @@ pub struct Io {
 
 enum Driver {
     #[cfg(not(target_arch = "wasm32"))]
+    Benchmark,
+    #[cfg(not(target_arch = "wasm32"))]
     Thread(JoinHandle<()>),
     #[cfg(feature = "embedded")]
     Inline(Box<inline::Inline>),
 }
 
 impl Io {
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Inert handle for in-memory benchmarks that never touch disk.
+    pub(super) fn noop() -> Self {
+        let (requests, _) = channel();
+        let (_, loaded) = channel();
+        Self {
+            requests,
+            loaded,
+            copies: Copies::default(),
+            driver: Driver::Benchmark,
+        }
+    }
+
     /// Starts the IO thread, and with it `threads` worldgen threads if the
     /// terrain needs them.
     #[cfg(not(target_arch = "wasm32"))]
@@ -416,6 +431,8 @@ impl Io {
     /// Gives the IO thread the remaining replies to save and waits for it.
     pub fn finish(self, time: i64) {
         match self.driver {
+            #[cfg(not(target_arch = "wasm32"))]
+            Driver::Benchmark => (),
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Thread(thread) => {
                 let _ = self.requests.send(Request::Shutdown {

@@ -60,7 +60,7 @@ impl Io {
         match &mut self.driver {
             Driver::Inline(driver) => Some(driver),
             #[cfg(not(target_arch = "wasm32"))]
-            Driver::Thread(_) => None,
+            Driver::Thread(_) | Driver::Benchmark => None,
         }
     }
 
@@ -71,7 +71,7 @@ impl Io {
                 Some(files.clone())
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Driver::Thread(_) => None,
+            Driver::Thread(_) | Driver::Benchmark => None,
         }
     }
 

@@ -365,25 +365,46 @@ impl Checked {
     /// Reads all of `file` and checks it is a whole image for `key`.
     pub fn read(file: &File, key: &[u8; 16]) -> Result<Self, OpenError> {
         let (header, end) = Self::read_header(file, key)?;
-        let base = header.resident as usize;
-        let mut bytes = AlignedBytes::zeroed(end - base);
-        let mut hash = Self::hasher(&header);
-        let deferred = if base > HEADER_LEN {
-            Self::hash_bytes(file, base - HEADER_LEN, |bytes| hash.update(bytes))?;
-            Some(file.try_clone().map_err(OpenError::Io)?)
-        } else {
-            None
-        };
-        Self::read_exact(file, &mut bytes)?;
-        hash.update(&bytes);
-        Self::check_hash(&header, hash)?;
-        Self::check_end(file)?;
-        Ok(Self {
-            bytes,
-            base,
-            header,
-            deferred,
-        })
+        // WASI cannot duplicate file handles for deferred reads, so keep the
+        // whole image in memory there.
+        #[cfg(target_os = "wasi")]
+        {
+            let mut bytes = AlignedBytes::zeroed(end);
+            bytes[..HEADER_LEN].copy_from_slice(bytemuck::bytes_of(&header));
+            Self::read_exact(file, &mut bytes[HEADER_LEN..])?;
+            let mut hash = Self::hasher(&header);
+            hash.update(&bytes[HEADER_LEN..]);
+            Self::check_hash(&header, hash)?;
+            Self::check_end(file)?;
+            return Ok(Self {
+                bytes,
+                base: 0,
+                header,
+                deferred: None,
+            });
+        }
+        #[cfg(not(target_os = "wasi"))]
+        {
+            let base = header.resident as usize;
+            let mut bytes = AlignedBytes::zeroed(end - base);
+            let mut hash = Self::hasher(&header);
+            let deferred = if base > HEADER_LEN {
+                Self::hash_bytes(file, base - HEADER_LEN, |bytes| hash.update(bytes))?;
+                Some(file.try_clone().map_err(OpenError::Io)?)
+            } else {
+                None
+            };
+            Self::read_exact(file, &mut bytes)?;
+            hash.update(&bytes);
+            Self::check_hash(&header, hash)?;
+            Self::check_end(file)?;
+            Ok(Self {
+                bytes,
+                base,
+                header,
+                deferred,
+            })
+        }
     }
 
     pub fn root_check(&self) -> RootCheck {

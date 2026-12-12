@@ -109,7 +109,10 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         };
     }
     let pregen = command.as_deref().is_some_and(|arg| arg == "pregen");
-    let config = match Config::load(!pregen) {
+    let bench = command
+        .as_deref()
+        .is_some_and(|arg| arg == "worldgen-bench");
+    let config = match Config::load(!pregen && !bench) {
         Ok(config) => config,
         Err(message) => {
             error!("{message}");
@@ -128,6 +131,15 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     }
     if pregen {
         return match world::pregen::run(&config, std::env::args().skip(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                error!("{message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if bench {
+        return match world::bench::run(&config, std::env::args().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 error!("{message}");

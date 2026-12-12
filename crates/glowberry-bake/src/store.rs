@@ -518,10 +518,11 @@ fn create_temporary(path: &Path) -> io::Result<(PathBuf, fs::File)> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.subsec_nanos());
-        let temporary = path.with_file_name(format!(
-            "{name}.{}-{nanos:08x}-{attempt}.tmp",
-            std::process::id()
-        ));
+        #[cfg(target_os = "wasi")]
+        let pid = 0u32;
+        #[cfg(not(target_os = "wasi"))]
+        let pid = std::process::id();
+        let temporary = path.with_file_name(format!("{name}.{pid}-{nanos:08x}-{attempt}.tmp"));
         let mut options = fs::OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]

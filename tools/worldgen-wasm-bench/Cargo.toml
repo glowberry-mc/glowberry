@@ -1,0 +1,23 @@
+# Standalone WASI benchmark for Glowberry's Overworld worldgen crates.
+[workspace]
+
+[package]
+name = "worldgen-wasm-bench"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+glowberry-bake = { path = "../../crates/glowberry-bake" }
+glowberry-data = { path = "../../crates/glowberry-data" }
+glowberry-features = { path = "../../crates/glowberry-features" }
+glowberry-light = { path = "../../crates/glowberry-light" }
+glowberry-nbt = { path = "../../crates/glowberry-nbt" }
+glowberry-protocol = { path = "../../crates/glowberry-protocol" }
+glowberry-structures = { path = "../../crates/glowberry-structures" }
+glowberry-terrain = { path = "../../crates/glowberry-terrain" }
+sha2 = "0.11"
+
+[profile.release]
+debug = "line-tables-only"

@@ -24,6 +24,7 @@ mod client;
 mod ram;
 mod redstone_bench;
 mod worlddiff;
+mod worldgen_bench;
 
 /// The Minecraft release Glowberry targets. Bump this, rerun `cargo xtask datagen`
 /// and fix whatever the generated code breaks.
@@ -39,10 +40,11 @@ fn main() -> ExitCode {
         Some("client") => client::run(env::args().skip(2).collect()),
         Some("ram") => ram::run(env::args().skip(2)),
         Some("worlddiff") => worlddiff::run(env::args().skip(2)),
+        Some("worldgen-bench") => worldgen_bench::run(env::args().skip(2)),
         Some("redstone-bench") => redstone_bench::run(env::args().skip(2)),
         _ => {
             eprintln!(
-                "usage: cargo xtask datagen | client <address> [username] | ram [options] | worlddiff [options] | redstone-bench [options]"
+                "usage: cargo xtask datagen | client <address> [username] | ram [options] | worlddiff [options] | worldgen-bench [options] | redstone-bench [options]"
             );
             return ExitCode::FAILURE;
         }
