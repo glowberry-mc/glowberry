@@ -151,10 +151,38 @@ loot seeds and cushions.
 
 ## Generation order
 
+A seed fixes the terrain through carving. During decoration a tree can
+occupy a spot another tree needs, or a vein can replace the stone another
+vein would have used. Both can reach into neighbouring chunks.
+
+Glowberry lends a decoration job its entire 3 by 3 region. Overlapping jobs
+take turns. Which goes first depends on when workers finish terrain and
+release neighbouring chunks. Even with one worker, the IO thread can queue
+more work while that worker runs. Fixing the request order alone does not
+guarantee identical blocks, heightmaps or light.
+
 With `--twice`, both servers regenerate from scratch with reversed request
 order. Vanilla reverses the order of its forceload tiles. Compare each
 server's self-diff with the cross-server diff to judge how much this order
 change affects that seed and area.
+
+### Seed 42 around spawn
+
+On 26.4 with structures enabled, we ran `glowberry pregen -3 -1 -1 1` ten
+times per worker count. With 1, 2 and 4 workers we saw 2, 2 and 7 distinct
+block layouts respectively. Four fresh vanilla worlds with the same
+force-load requests gave four layouts. Compared with the first, the others
+differed at 1,312, 436 and 2,973 positions. All runs had identical biomes
+and no block entities in the nine chunks around spawn.
+
+Requesting one chunk at a time gave 12 decoration orders across another
+30 runs. Replaying each order reproduced every block, heightmap and light
+value. One pair of orders differed only in whether `(-4, -2)` decorated
+before or after `(-4, -1)` and `(-4, 0)`. Moving it earlier shifted a dark
+oak. In chunk `(-3, -1)`, 75 block states changed, including air becoming a
+log at `(-48, 74, -3)`. Another 118 changed in `(-3, 0)` and one leaf litter
+block disappeared in `(-3, 1)`. Replaying the pair on vanilla changed the
+same 194 positions between the same states.
 
 ## Exact decoration order
 
