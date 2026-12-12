@@ -726,6 +726,7 @@ impl Game {
             return;
         }
 
+        let first_join = matches!(read, Ok(None));
         let data = Self::player_data(&joining.name, joining.uuid, read);
         let mut restored = data
             .as_ref()
@@ -966,7 +967,9 @@ impl Game {
         self.players.push(player);
         self.views_changed = true;
         self.shared.online.store(self.online(), Ordering::Relaxed);
-        if !guest_join.is_some_and(|(conn, uuid, name)| self.guest_player_join(conn, uuid, &name)) {
+        if !guest_join
+            .is_some_and(|(conn, uuid, name)| self.guest_player_join(conn, uuid, &name, first_join))
+        {
             self.broadcast(&play::SystemChat {
                 text: &message,
                 overlay: false,
@@ -1891,67 +1894,18 @@ impl Game {
         let (min_y, max_y) = (self.world.min_y(), self.world.max_y());
         let hit = packet.hit;
         let pos = hit.pos;
-        if self.guest.is_some() {
-            let can_guest_use = self.players.get(index).is_some_and(|player| {
-                let actor = player.actor();
-                let location = hit.location();
-                let centre = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
-                actor.can_reach(pos)
-                    && (0..3).all(|i| (location[i] - centre[i]).abs() < 1.0000001)
-                    && pos.y <= max_y
-                    && pos.y >= min_y
-                    && !protected
-                    && player.awaiting_teleport.is_none()
-                    && player.game_mode != GameMode::Spectator
-            });
-            if can_guest_use && self.guest_use_block(index, pos, hit.face, packet.hand) {
-                let world_block = self.world.block(pos);
-                let adj = block::relative(pos, hit.face);
-                let adj_block = self.world.block(adj);
-                if let Some(player) = self.players.get(index) {
-                    player.send(&BlockUpdate {
-                        pos,
-                        state: world_block,
-                    });
-                    player.send(&BlockUpdate {
-                        pos: adj,
-                        state: adj_block,
-                    });
-                }
-                return;
-            }
-        }
-        let Game {
-            players,
-            world,
-            rules,
-            changes,
-            ..
-        } = self;
-        let Some(player) = players.get(index) else {
+        let Some(player) = self.players.get(index) else {
             return;
         };
-        let actor = player.actor();
-        if !actor.can_reach(pos) {
+        if !player.actor().can_reach(pos) {
             return;
         }
         let location = hit.location();
         let centre = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
-        if (0..3).any(|i| (location[i] - centre[i]).abs() >= 1.0000001) {
+        if !(0..3).all(|i| (location[i] - centre[i]).abs() < 1.0000001) {
             warn!(name = %player.name, ?location, ?pos, "rejected a click too far from its block");
             return;
         }
-        let item = match packet.hand {
-            Hand::Main => actor.main_hand,
-            Hand::Off => actor.off_hand,
-        };
-        let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
-        let mut placed = false;
-        let mut shulker = None;
-        let mut consumed = false;
-        let mut pass = false;
-        let flint = item.item().name() == "minecraft:flint_and_steel";
-        let mut ignited = false;
         let too_high = || build_limit_message("build.tooHigh", max_y);
         let mut messages = Vec::new();
         let mut effects_out = Vec::new();
@@ -1964,7 +1918,35 @@ impl Game {
         } else if player.awaiting_teleport.is_some() {
             // Vanilla says this too, oddly, when it ignores the click.
             messages.push(too_high());
-        } else if player.game_mode != GameMode::Spectator {
+        }
+        let can_use = messages.is_empty() && player.game_mode != GameMode::Spectator;
+        let handled = can_use
+            && self.guest.is_some()
+            && self.guest_use_block(index, pos, hit.face, packet.hand);
+
+        let Game {
+            players,
+            world,
+            rules,
+            changes,
+            ..
+        } = self;
+        let Some(player) = players.get(index) else {
+            return;
+        };
+        let actor = player.actor();
+        let item = match packet.hand {
+            Hand::Main => actor.main_hand,
+            Hand::Off => actor.off_hand,
+        };
+        let powder_bucket = item.item().name() == "minecraft:powder_snow_bucket";
+        let mut placed = false;
+        let mut shulker = None;
+        let mut consumed = false;
+        let mut pass = false;
+        let flint = item.item().name() == "minecraft:flint_and_steel";
+        let mut ignited = false;
+        if can_use && !handled {
             let obstacles: Vec<Aabb> = players.iter().map(Player::hitbox).collect();
             let mut level = BlockWorld::new(world, rules, changes);
             let old = level.block(pos);

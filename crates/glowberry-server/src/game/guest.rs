@@ -8,7 +8,6 @@
 #![allow(unsafe_code)]
 
 use std::{
-    collections::HashMap,
     ffi::{CStr, CString, c_char, c_double, c_int, c_void},
     path::Path,
     ptr,
@@ -104,7 +103,8 @@ type GuestHandleStatsFn = unsafe extern "C" fn(*mut c_void, *mut i64) -> c_int;
 /// of `Game` (eliminating aliasing and preventing re-entrant guest dispatch).
 struct CallCtx<'a> {
     game: Option<&'a mut Game>,
-    known_names: &'a HashMap<Uuid, String>,
+    // A first-time player is already in the live list when their join hook runs.
+    first_join: Option<Uuid>,
 }
 
 fn dim_from_id(id: c_int) -> Dimension {
@@ -263,7 +263,6 @@ unsafe extern "C" fn cb_broadcast_text(
     let json = unsafe { slice_str(ptr, len) };
     if let Some(game) = call.game.as_deref() {
         let text = text_from_json(&json);
-        info!(target: "glowberry::guest", broadcast = %json, "guest broadcast");
         game.broadcast(&play::SystemChat {
             text: &text,
             overlay: overlay != 0,
@@ -307,10 +306,16 @@ unsafe extern "C" fn cb_lookup_cached_name(
     let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
     let raw = ((uuid_hi as u64 as u128) << 64) | (uuid_lo as u64 as u128);
     let uuid = Uuid::from_u128(raw);
-    let Some(name) = call.known_names.get(&uuid) else {
+    let Some(game) = call.game.as_deref() else {
         return 0;
     };
-    unsafe { write_str(name, out_buf, out_cap) }
+    if call.first_join == Some(uuid) {
+        return 0;
+    }
+    let Some(player) = game.all_players().find(|p| p.uuid == uuid) else {
+        return 0;
+    };
+    unsafe { write_str(&player.name, out_buf, out_cap) }
 }
 
 unsafe extern "C" fn cb_get_player_state(
@@ -1057,7 +1062,6 @@ pub(super) struct Guest {
     execute_command: GuestExecCmdFn,
     complete_command: GuestCompleteCmdFn,
     handle_stats: Option<GuestHandleStatsFn>,
-    known_names: HashMap<Uuid, String>,
 }
 
 impl Guest {
@@ -1143,10 +1147,9 @@ impl Guest {
         }
 
         let vtable = build_vtable();
-        let known_names = HashMap::new();
         let mut call_ctx = CallCtx {
             game: None,
-            known_names: &known_names,
+            first_join: None,
         };
         let rc = unsafe {
             init_fn(
@@ -1156,7 +1159,7 @@ impl Guest {
                 cfg_str.len() as c_int,
                 world_str.as_ptr().cast::<c_char>(),
                 world_str.len() as c_int,
-                (&mut call_ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                ptr::from_mut(&mut call_ctx).cast(),
                 vtable.as_ptr(),
                 vtable.len() as c_int,
             )
@@ -1192,7 +1195,6 @@ impl Guest {
             execute_command,
             complete_command,
             handle_stats,
-            known_names,
         }))
     }
 
@@ -1262,7 +1264,7 @@ impl Game {
         }
         let mut ctx = CallCtx {
             game: Some(self),
-            known_names: &guest.known_names,
+            first_join: None,
         };
         let rc =
             unsafe { (guest.server_started)(guest.isolate_thread, ptr::from_mut(&mut ctx).cast()) };
@@ -1284,13 +1286,10 @@ impl Game {
         };
         let mut ctx = CallCtx {
             game: Some(self),
-            known_names: &guest.known_names,
+            first_join: None,
         };
         let rc = unsafe {
-            (guest.server_stopping)(
-                guest.isolate_thread,
-                (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
-            )
+            (guest.server_stopping)(guest.isolate_thread, ptr::from_mut(&mut ctx).cast())
         };
         if rc != 0 {
             warn!(rc, "native guest server_stopping returned error");
@@ -1313,14 +1312,9 @@ impl Game {
         };
         let mut ctx = CallCtx {
             game: Some(self),
-            known_names: &guest.known_names,
+            first_join: None,
         };
-        let _ = unsafe {
-            (guest.tick_start)(
-                guest.isolate_thread,
-                (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
-            )
-        };
+        let _ = unsafe { (guest.tick_start)(guest.isolate_thread, ptr::from_mut(&mut ctx).cast()) };
         self.guest = Some(guest);
     }
 
@@ -1349,19 +1343,20 @@ impl Game {
         };
         let mut ctx = CallCtx {
             game: Some(self),
-            known_names: &guest.known_names,
+            first_join: None,
         };
-        let _ = unsafe {
-            (guest.tick_end)(
-                guest.isolate_thread,
-                (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
-            )
-        };
+        let _ = unsafe { (guest.tick_end)(guest.isolate_thread, ptr::from_mut(&mut ctx).cast()) };
         self.guest = Some(guest);
     }
 
-    pub(super) fn guest_player_join(&mut self, conn: ConnId, uuid: Uuid, name: &str) -> bool {
-        let Some(mut guest) = self.guest.take() else {
+    pub(super) fn guest_player_join(
+        &mut self,
+        conn: ConnId,
+        uuid: Uuid,
+        name: &str,
+        first_join: bool,
+    ) -> bool {
+        let Some(guest) = self.guest.take() else {
             return false;
         };
         let raw = uuid.as_u128();
@@ -1370,12 +1365,12 @@ impl Game {
         let rc = {
             let mut ctx = CallCtx {
                 game: Some(self),
-                known_names: &guest.known_names,
+                first_join: first_join.then_some(uuid),
             };
             unsafe {
                 (guest.on_join)(
                     guest.isolate_thread,
-                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    ptr::from_mut(&mut ctx).cast(),
                     conn as i64,
                     hi,
                     lo,
@@ -1387,7 +1382,6 @@ impl Game {
         if rc != 0 {
             warn!(conn, rc, "native guest on_player_join returned error");
         }
-        guest.known_names.insert(uuid, name.to_owned());
         self.guest = Some(guest);
         rc == 0
     }
@@ -1399,12 +1393,12 @@ impl Game {
         let rc = {
             let mut ctx = CallCtx {
                 game: Some(self),
-                known_names: &guest.known_names,
+                first_join: None,
             };
             unsafe {
                 (guest.on_leave)(
                     guest.isolate_thread,
-                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    ptr::from_mut(&mut ctx).cast(),
                     conn as i64,
                 )
             }
@@ -1426,12 +1420,12 @@ impl Game {
         {
             let mut ctx = CallCtx {
                 game: Some(self),
-                known_names: &guest.known_names,
+                first_join: None,
             };
             let _ = unsafe {
                 (guest.on_death)(
                     guest.isolate_thread,
-                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    ptr::from_mut(&mut ctx).cast(),
                     conn as i64,
                 )
             };
@@ -1467,12 +1461,12 @@ impl Game {
         let result = {
             let mut ctx = CallCtx {
                 game: Some(self),
-                known_names: &guest.known_names,
+                first_join: None,
             };
             unsafe {
                 (guest.on_use_block)(
                     guest.isolate_thread,
-                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    ptr::from_mut(&mut ctx).cast(),
                     conn as i64,
                     dim_id,
                     pos.x,
@@ -1484,7 +1478,7 @@ impl Game {
             }
         };
         self.guest = Some(guest);
-        result != 0
+        result > 0
     }
 
     pub(super) fn guest_execute_command(&mut self, source: usize, level: u8, input: &str) {
@@ -1495,12 +1489,12 @@ impl Game {
         {
             let mut ctx = CallCtx {
                 game: Some(self),
-                known_names: &guest.known_names,
+                first_join: None,
             };
             let _ = unsafe {
                 (guest.execute_command)(
                     guest.isolate_thread,
-                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    ptr::from_mut(&mut ctx).cast(),
                     conn as i64,
                     c_int::from(level),
                     input.as_ptr().cast::<c_char>(),
@@ -1526,12 +1520,12 @@ impl Game {
         let written = {
             let mut ctx = CallCtx {
                 game: Some(self),
-                known_names: &guest.known_names,
+                first_join: None,
             };
             unsafe {
                 (guest.complete_command)(
                     guest.isolate_thread,
-                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    ptr::from_mut(&mut ctx).cast(),
                     conn as i64,
                     c_int::from(level),
                     input.as_ptr().cast::<c_char>(),

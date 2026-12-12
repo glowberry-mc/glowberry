@@ -120,7 +120,7 @@ pub(super) struct Commands {
     dispatcher: Dispatcher,
     #[cfg(feature = "plugins")]
     native_nodes: usize,
-    guest_roots: Vec<String>,
+    guest_roots: Vec<NodeId>,
 }
 
 impl Commands {
@@ -168,68 +168,73 @@ impl Commands {
             children: Vec<usize>,
         }
 
-        fn build_subtree(nodes: &[GuestNode], idx: usize, depth: u8) -> Option<Builder> {
+        // The wire format here is a tree, with one parent per node. Taking each
+        // node once also rejects cycles and repeated edges before expanding them.
+        fn build_subtree(
+            nodes: &mut [Option<GuestNode>],
+            idx: usize,
+            depth: u8,
+        ) -> Result<Builder, String> {
             if depth > 16 {
-                return None;
+                return Err("guest command exceeds 16 levels".into());
             }
-            let gn = nodes.get(idx)?;
-            let kind = match gn.kind.as_str() {
-                "literal" => NodeKind::Literal(Cow::Owned(gn.name.clone())),
-                "argument" => {
-                    let arg = match gn.arg_type.as_str() {
+            let node = nodes
+                .get_mut(idx)
+                .and_then(Option::take)
+                .ok_or_else(|| format!("missing or repeated command node {idx}"))?;
+            if node.name.is_empty() || node.perm_level > 4 {
+                return Err(format!("invalid command node {idx}"));
+            }
+            let kind = match node.kind.as_str() {
+                "literal" => NodeKind::Literal(Cow::Owned(node.name)),
+                "argument" if depth > 0 => {
+                    let arg = match node.arg_type.as_str() {
                         "player" => CommandArgument::Entity {
                             single: true,
                             players_only: true,
                         },
                         "integer" => CommandArgument::Integer {
-                            min: gn.min,
-                            max: gn.max,
+                            min: node.min,
+                            max: node.max,
                         },
                         "greedy_string" => CommandArgument::GreedyString,
                         "quotable_string" => CommandArgument::QuotedString,
-                        _ => CommandArgument::Word,
+                        "word" => CommandArgument::Word,
+                        other => return Err(format!("unsupported command argument {other}")),
                     };
-                    NodeKind::Argument(Cow::Owned(gn.name.clone()), arg)
+                    NodeKind::Argument(Cow::Owned(node.name), arg)
                 }
-                _ => return None,
+                _ => return Err(format!("invalid kind at command node {idx}")),
             };
-            let mut builder = Builder::new(kind).requires(gn.perm_level);
-            if gn.executable {
+            let mut builder = Builder::new(kind).requires(node.perm_level);
+            if node.executable {
                 builder.node.execute = Some(Execute::Guest);
             }
-            if gn.ask_server {
-                builder.node.guest_suggest = true;
+            builder.node.guest_suggest = node.ask_server;
+            for child in node.children {
+                builder = builder.then(build_subtree(nodes, child, depth + 1)?);
             }
-            for &child_idx in &gn.children {
-                if let Some(child) = build_subtree(nodes, child_idx, depth + 1) {
-                    builder = builder.then(child);
-                }
-            }
-            Some(builder)
+            Ok(builder)
         }
 
         let tree: GuestTree = serde_json::from_str(tree_json).map_err(|e| e.to_string())?;
-        let root = tree
-            .nodes
-            .first()
+        let mut nodes: Vec<_> = tree.nodes.into_iter().map(Some).collect();
+        let root = nodes
+            .first_mut()
+            .and_then(Option::take)
             .filter(|node| node.kind == "root")
             .ok_or("missing command root")?;
-        for &child_idx in &root.children {
-            let Some(child) = tree.nodes.get(child_idx) else {
-                continue;
+        for index in root.children {
+            let builder = build_subtree(&mut nodes, index, 0)?;
+            let NodeKind::Literal(name) = &builder.node.kind else {
+                return Err("expected a command literal".into());
             };
-            if child.kind != "literal" {
-                continue;
-            }
-            if self.dispatcher.nodes[0].children.iter().any(|&node| {
-                matches!(&self.dispatcher.nodes[node].kind, NodeKind::Literal(existing) if existing.as_ref() == child.name)
+            if self.dispatcher.nodes[0].children.iter().any(|&id| {
+                matches!(&self.dispatcher.nodes[id].kind, NodeKind::Literal(existing) if existing == name)
             }) {
-                continue;
+                return Err(format!("command /{name} is already registered"));
             }
-            if let Some(builder) = build_subtree(&tree.nodes, child_idx, 0) {
-                self.guest_roots.push(child.name.clone());
-                self.dispatcher.register(builder);
-            }
+            self.guest_roots.push(self.dispatcher.register(builder));
         }
         // Reloading a plugin replaces just the commands registered after these.
         #[cfg(feature = "plugins")]
@@ -239,10 +244,13 @@ impl Commands {
         Ok(())
     }
 
-    pub(super) fn is_guest_command(&self, input: &str) -> bool {
+    fn is_guest_command(&self, input: &str, level: u8) -> bool {
         let trimmed = input.strip_prefix('/').unwrap_or(input);
         let root = trimmed.split_whitespace().next().unwrap_or_default();
-        self.guest_roots.iter().any(|name| name == root)
+        self.guest_roots.iter().any(|&id| {
+            self.dispatcher.allowed(id, level)
+                && matches!(&self.dispatcher.nodes[id].kind, NodeKind::Literal(name) if name == root)
+        })
     }
 
     #[cfg(feature = "plugins")]
@@ -290,16 +298,13 @@ impl Commands {
 }
 
 pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
-    if game.guest.is_some() && game.commands.is_guest_command(input) {
-        let level = game
-            .commands
-            .permission(&game.shared, game.players[source].uuid);
-        game.guest_execute_command(source, level, input);
-        return;
-    }
     let level = game
         .commands
         .permission(&game.shared, game.players[source].uuid);
+    if game.guest.is_some() && game.commands.is_guest_command(input, level) {
+        game.guest_execute_command(source, level, input);
+        return;
+    }
     let parsed = game.commands.dispatcher.parse(input, 0, level);
     // `execute in` only moves a teleport: every other command works on the
     // dimension its sender is in. The client shows an unknown key as it is.
@@ -359,7 +364,7 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
     let level = game
         .commands
         .permission(&game.shared, game.players[source].uuid);
-    if game.guest.is_some() && game.commands.is_guest_command(input) {
+    if game.guest.is_some() && game.commands.is_guest_command(input, level) {
         game.guest_complete_command(source, level, id, input);
         return;
     }
@@ -1149,6 +1154,27 @@ mod tests {
 
         let delta = b"\x05delta\x3d\x00";
         assert!(packet.windows(delta.len()).any(|bytes| bytes == delta));
+    }
+
+    #[test]
+    fn guest_commands_obey_permissions_and_reject_cycles() {
+        let mut commands = Commands::load();
+        commands
+            .register_guest_tree(
+                r#"{"nodes":[
+            {"kind":"root","name":"","children":[1]},
+            {"kind":"literal","name":"private","perm_level":2,"executable":true}
+        ]}"#,
+            )
+            .unwrap();
+        assert!(!commands.is_guest_command("/private argument", 0));
+        assert!(commands.is_guest_command("private argument", 2));
+        assert!(!commands.is_guest_command("/private2", 2));
+        let cyclic = r#"{"nodes":[
+            {"kind":"root","name":"","children":[1]},
+            {"kind":"literal","name":"loop","children":[1]}
+        ]}"#;
+        assert!(commands.register_guest_tree(cyclic).is_err());
     }
 
     #[test]
