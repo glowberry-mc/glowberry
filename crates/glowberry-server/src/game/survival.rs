@@ -386,7 +386,9 @@ impl Game {
             // ticks since, so it almost always finishes here.
             } else if self.advance_cracks(index, state, pos, start) >= 1.0 {
                 self.players[index].digging.delayed = None;
-                self.destroy_block(index, pos);
+                if !self.destroy_block(index, pos) {
+                    self.resend_block(index, pos);
+                }
             }
         } else if digging.active {
             let pos = digging.pos;
