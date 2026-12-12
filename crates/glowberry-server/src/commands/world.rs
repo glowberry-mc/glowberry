@@ -627,15 +627,17 @@ fn time_query(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(
             "commands.time.query",
             ((game.world.day_time() / 24_000) % i64::from(i32::MAX)) as i32,
         )
-    } else if context.has_literal("time") {
-        (
-            "commands.time.query",
-            (game.world.day_time() % i64::from(i32::MAX)) as i32,
-        )
-    } else {
+    } else if context.has_literal("daytime") {
         (
             "commands.time.query",
             (game.world.day_time() % 24_000) as i32,
+        )
+    } else {
+        // `time query time`. The root literal is also `time`, so this is
+        // the branch left over rather than one matched by name.
+        (
+            "commands.time.query",
+            (game.world.day_time() % i64::from(i32::MAX)) as i32,
         )
     };
     system(&game.players[source], Text::translate(key, [value.into()]));
@@ -745,4 +747,65 @@ fn gamerule_set(game: &mut Game, source: usize, context: &Context<'_>) -> Result
         ),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use glowberry_data::packets::play::clientbound;
+    use glowberry_protocol::{
+        Reader,
+        nbt::{Limits, read_network_slice},
+    };
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{
+        game::{
+            Joining,
+            entity_chunks::tests::{TestWorld, open_game},
+        },
+        net::play_channel,
+    };
+
+    /// Each `time query` form answers with its own value, as vanilla does.
+    #[test]
+    fn time_query_reports_each_form() {
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("glowberry-time-query-{}", Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        let uuid = Uuid::new_v4();
+        game.shared.admin.write().unwrap().op(uuid, "Clock".into());
+        let (out, mut packets) = play_channel();
+        game.join(
+            Joining {
+                conn: 1,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid,
+                name: "Clock".into(),
+                properties: Vec::new(),
+                client: Default::default(),
+                out,
+            },
+            Ok(None),
+        );
+        game.world.set_day_time(25_000);
+        for (form, expected) in [("daytime", 1_000), ("time", 25_000), ("day", 1)] {
+            while packets.try_recv().is_ok() {}
+            execute(&mut game, 0, &format!("time query {form}"));
+            let mut answers = Vec::new();
+            while let Ok(packet) = packets.try_recv() {
+                let mut reader = Reader::new(&packet);
+                if reader.varint().unwrap() == clientbound::SYSTEM_CHAT {
+                    let mut payload = reader.bytes(reader.remaining()).unwrap();
+                    let message = read_network_slice(&mut payload, Limits::network()).unwrap();
+                    let message = message.as_compound().unwrap();
+                    assert_eq!(message.str("translate"), Some("commands.time.query"));
+                    answers.push(message.list("with").unwrap()[0].as_int());
+                }
+            }
+            assert_eq!(answers, [Some(expected)], "time query {form}");
+        }
+        game.world.shutdown();
+    }
 }
