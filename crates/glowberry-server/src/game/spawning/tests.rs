@@ -383,13 +383,71 @@ fn strays_need_direct_sky_to_spawn() {
     game.world.shutdown();
 }
 
+// Match the spawn probe's world seed, placement stream and batch size.
+fn slime_rolls(biome: &str, pos: BlockPos, light: u8, time: i64) -> (usize, i32) {
+    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let id = biomes.id_of(&format!("minecraft:{biome}")).unwrap() as u16;
+    let mut random = CarverRandom::new(1);
+    let accepted = (0..256)
+        .filter(|_| slime_spawn(42, pos, id, time, || light, &mut random))
+        .count();
+    (accepted, random.next_i32())
+}
+
+#[test]
+fn slime_chunks_wrap_coordinate_products_and_stop_at_y_40() {
+    // The distant pairs exercise 32-bit overflow on each axis, including
+    // the square of z, whose multiplier alone is applied at 64 bits.
+    for (x, z, expected) in [
+        (0, 0, false),
+        (2, 0, true),
+        (-1_700_000, 12, true),
+        (-1_700_000, 13, false),
+        (8, 1_700_000, false),
+        (9, 1_700_000, true),
+    ] {
+        assert_eq!(slime_chunk(42, ChunkPos { x, z }), expected, "{x}, {z}");
+    }
+    for (y, expected) in [(39, 25), (40, 0)] {
+        let pos = BlockPos::new(40, y, 8);
+        assert_eq!(slime_rolls("plains", pos, 15, 18_000).0, expected, "y={y}");
+    }
+}
+
+#[test]
+fn surface_slimes_follow_the_moon_height_and_light_in_both_swamps() {
+    let phases = [0.5, 0.375, 0.25, 0.125, 0.0, 0.125, 0.25, 0.375];
+    for (day, chance) in phases.into_iter().enumerate() {
+        let time = 18_000 + day as i64 * 24_000;
+        assert_eq!(spawns::surface_slime_chance(time), chance, "day {day}");
+    }
+    for biome in ["swamp", "mangrove_swamp"] {
+        for (y, light, time, expected) in [
+            (50, 0, 18_000, 0),
+            (51, 0, 18_000, 130),
+            (69, 0, 18_000, 130),
+            (70, 0, 18_000, 0),
+            (64, 7, 18_000, 9),
+            (64, 8, 18_000, 0),
+            (64, 0, 114_000, 0),
+        ] {
+            let pos = BlockPos::new(40, y, 8);
+            let (count, _) = slime_rolls(biome, pos, light, time);
+            assert_eq!(count, expected, "{biome} y={y} light={light} time={time}");
+        }
+    }
+    assert_eq!(
+        slime_rolls("plains", BlockPos::new(40, 64, 8), 0, 18_000).0,
+        0
+    );
+}
+
 #[test]
 fn slime_placement_matches_vanilla_probe() {
     let Ok(path) = std::env::var("GLOWBERRY_SLIME_TRACE") else {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
-    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
     let mut flat = 0;
     let mut swamp = 0;
     for line in trace.lines() {
@@ -409,16 +467,11 @@ fn slime_placement_matches_vanilla_probe() {
         else {
             continue;
         };
-        let id = biomes.id_of(&format!("minecraft:{biome}")).unwrap() as u16;
         let pos = BlockPos::new(x.parse().unwrap(), y.parse().unwrap(), z.parse().unwrap());
-        let light = light.parse().unwrap();
-        let time = time.parse().unwrap();
-        let mut random = CarverRandom::new(1);
-        let accepted = (0..256)
-            .filter(|_| slime_spawn(42, pos, id, time, || light, &mut random))
-            .count();
+        let (accepted, draw) =
+            slime_rolls(biome, pos, light.parse().unwrap(), time.parse().unwrap());
         assert_eq!(accepted, expected.parse::<usize>().unwrap(), "{line}");
-        assert_eq!(random.next_i32(), next.parse::<i32>().unwrap(), "{line}");
+        assert_eq!(draw, next.parse::<i32>().unwrap(), "{line}");
         if pos.y == -60 {
             flat += accepted;
         }

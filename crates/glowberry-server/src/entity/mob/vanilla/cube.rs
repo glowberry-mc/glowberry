@@ -1,7 +1,7 @@
 use super::*;
 use hostile::{Despawn, Hostile, Loot, PlayerTargeting};
 
-/// The five state bytes: the size, ticks until the next jump, ticks until
+/// The five state bytes: the size, grounded goal updates to wait, ticks until
 /// it picks a new heading to wander along, and that heading in whole
 /// degrees (a u16 whose top bit says whether it stood on the ground last
 /// tick, as vanilla saves it).
@@ -58,7 +58,7 @@ const MAGMA_HOP: Hop = Hop {
 
 pub(super) const SLIME: MobType = MobType {
     translation: "entity.minecraft.slime",
-    // These are the size 1 values. Other sizes save their own attributes.
+    // Size 1 defaults. The scaled attributes are derived from the size byte.
     max_health: 1.0,
     width: 0.52_f32 as f64,
     height: 0.52_f32 as f64,
@@ -212,7 +212,7 @@ impl Hop {
     }
 }
 
-pub fn pitch(size: i32, rng: &mut Rng) -> f32 {
+pub fn jump_pitch(size: i32, rng: &mut Rng) -> f32 {
     let scale = if size == 1 { 1.4 } else { 0.8 };
     scale * (1.0 + (rng.next_f32() - rng.next_f32()) * 0.2)
 }

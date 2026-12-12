@@ -370,6 +370,7 @@ impl Game {
                 Hazard::Stalagmite => "minecraft:stalagmite",
                 Hazard::Drown => "minecraft:drown",
                 Hazard::Fire => "minecraft:on_fire",
+                Hazard::Lava => "minecraft:lava",
                 Hazard::Void => "minecraft:out_of_world",
             };
             self.damage_mob(slot, amount, source, None, 0, matches!(kind, Hazard::Void));
@@ -914,17 +915,16 @@ impl Game {
             .hooks
             .sound
             .map_or_else(|| mob.ty.sounds.get(action), |select| select(mob, action));
-        let (volume, pitch) = if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
+        let volume = if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
             if sound.is_empty() {
                 return;
             }
-            let size = cubes::size(mob);
-            (0.4 * size as f32, cubes::pitch(size, &mut self.rng))
+            0.4 * cubes::size(mob) as f32
         } else {
-            let pitch = (self.rng.next_f32() - self.rng.next_f32()) * 0.2
-                + if mob.age < 0 { 1.5 } else { 1.0 };
-            (volume, pitch)
+            volume
         };
+        let pitch =
+            (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if mob.age < 0 { 1.5 } else { 1.0 };
         let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
         self.entity_sound_from(sound, pos, volume, pitch, source);
     }

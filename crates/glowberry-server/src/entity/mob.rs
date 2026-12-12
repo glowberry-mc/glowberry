@@ -663,7 +663,14 @@ pub enum Hazard {
     Stalagmite,
     Drown,
     Fire,
+    Lava,
     Void,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum TravelFluid {
+    Water,
+    Lava { shallow: bool },
 }
 
 #[derive(Default)]
@@ -986,6 +993,30 @@ impl Mob {
             || (self.ticks.wrapping_add(1).wrapping_add(self.id as u32)).is_multiple_of(2)
     }
 
+    /// Use the same surface for the hop goal and the movement it requests.
+    pub(crate) fn travel_fluid(&self, terrain: &dyn Terrain) -> Option<TravelFluid> {
+        let [x, y, z] = self.pos;
+        let mut feet = block_at([x, y + 0.05, z]);
+        let (surface, water) = physics::fluid_at(terrain, feet)?;
+        if water {
+            return (y + 0.05 < surface).then_some(TravelFluid::Water);
+        }
+        // Only hopping mobs swim in lava here. Striders have their own support rules.
+        if !matches!(self.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
+            return None;
+        }
+        let depth = surface - y;
+        if depth > 0.4 {
+            return Some(TravelFluid::Lava { shallow: false });
+        }
+        // Stacked sources fill the gap at the top of the lower block.
+        feet.y += 1;
+        let covered = physics::is_lava(terrain.block(feet));
+        (covered || depth > 0.0).then(|| TravelFluid::Lava {
+            shallow: !covered && self.dimensions()[2] > 0.4,
+        })
+    }
+
     pub fn tick(
         &mut self,
         terrain: &dyn Terrain,
@@ -1026,7 +1057,8 @@ impl Mob {
 
         let [x, y, z] = self.pos;
         let eye_height = self.dimensions()[2];
-        let wet = physics::in_water(terrain, [x, y + 0.05, z]);
+        let fluid = self.travel_fluid(terrain);
+        let wet = fluid == Some(TravelFluid::Water);
         if self.ty.hostile.is_none() && self.tick_fire(wet) {
             result.damage = Some((Hazard::Fire, 1.0));
         }
@@ -1053,14 +1085,14 @@ impl Mob {
         self.sync.dirty |= self.air != before_air;
 
         let on_ground = self.on_ground;
-        let ground_friction = (!wet && on_ground).then(|| {
+        let ground_friction = (fluid.is_none() && on_ground).then(|| {
             terrain
                 .block(block_at([x, y - 0.01, z]))
                 .block()
                 .data()
                 .friction
         });
-        if !wet {
+        if fluid.is_none() {
             for axis in [0, 2] {
                 if self.vel[axis].abs() < 0.003 {
                     self.vel[axis] = 0.0;
@@ -1073,7 +1105,7 @@ impl Mob {
         let levitation = self.effects.level("minecraft:levitation");
         let slow_falling = self.effects.level("minecraft:slow_falling") > 0 && self.vel[1] <= 0.0;
         let climbing = self.ty.hooks.climbs_walls && self.flags.climbing();
-        if wet || slow_falling || levitation > 0 || climbing {
+        if fluid.is_some() || slow_falling || levitation > 0 || climbing {
             self.fall = 0.0;
         }
         if climbing && !wet {
@@ -1176,31 +1208,44 @@ impl Mob {
         if self.pos[1] < f64::from(MIN_Y - 64) {
             result.damage = Some((Hazard::Void, f32::MAX));
         }
-        let friction = if wet {
-            0.8
+        let friction = if let Some(TravelFluid::Lava { shallow }) = fluid {
+            // Lava slows the kick before gravity. Near the surface larger
+            // cubes retain more of their vertical speed.
+            self.vel[1] *= if shallow { 0.8 } else { 0.5 };
+            if !self.no_gravity {
+                self.vel[1] -= if shallow { 0.025 } else { 0.02 };
+            }
+            if self.health > 0.0 && !self.ty.hooks.fire_immune {
+                self.ignite(15 * 20);
+                result.damage = Some((Hazard::Lava, 4.0));
+            }
+            0.5
         } else {
-            f64::from(ground_friction.unwrap_or(1.0) * 0.91_f32)
+            let friction = if wet {
+                0.8
+            } else {
+                f64::from(ground_friction.unwrap_or(1.0) * 0.91_f32)
+            };
+            if levitation > 0 {
+                self.vel[1] += (0.05 * f64::from(levitation) - self.vel[1]) * 0.2;
+            } else if !self.no_gravity && !self.ty.hooks.flying {
+                self.vel[1] -= if wet {
+                    0.02
+                } else if slow_falling {
+                    0.01
+                } else {
+                    0.08
+                };
+            }
+            self.vel[1] *= if self.ty.hooks.flying || wet {
+                friction
+            } else {
+                0.98
+            };
+            friction
         };
         self.vel[0] *= friction;
         self.vel[2] *= friction;
-        if levitation > 0 {
-            self.vel[1] += (0.05 * f64::from(levitation) - self.vel[1]) * 0.2;
-        } else if !self.no_gravity && !self.ty.hooks.flying {
-            self.vel[1] -= if wet {
-                0.02
-            } else if slow_falling {
-                0.01
-            } else {
-                0.08
-            };
-        }
-        self.vel[1] *= if self.ty.hooks.flying {
-            friction
-        } else if wet {
-            0.8
-        } else {
-            0.98
-        };
         if in_lava && !self.on_ground {
             self.vel = self.vel.map(|v| v * 0.5);
             self.vel[1] += 0.05;

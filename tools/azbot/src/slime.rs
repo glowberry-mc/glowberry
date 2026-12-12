@@ -59,9 +59,9 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         health - bot.health()?
     );
     bot.write_command_packet("effect give @s resistance 120 4 true");
-    kill(bot, &large).await?;
+    kill(bot, &large, floor).await?;
     let mut halves = pieces(bot, 2).await?;
-    kill(bot, &halves.pop().unwrap()).await?;
+    kill(bot, &halves.pop().unwrap(), floor).await?;
     let mut small = pieces(bot, 1).await?;
     // The last size can legitimately drop nothing. Try the other branches
     // before summoning more in the unlikely event that none drops a ball.
@@ -69,14 +69,14 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         if small.is_empty()
             && let Some(half) = halves.pop()
         {
-            kill(bot, &half).await?;
+            kill(bot, &half, floor).await?;
             small = pieces(bot, 1).await?;
         }
         let tiny = match small.pop() {
             Some(piece) => piece,
             None => summoned::<Slime>(bot, "summon slime ~ ~ ~ {Size:0}").await?,
         };
-        kill(bot, &tiny).await?;
+        kill(bot, &tiny, floor).await?;
         if let Some(ball) = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
             item.0.kind() == ItemKind::SlimeBall
         })? {
@@ -116,7 +116,7 @@ async fn pieces(bot: &Client, size: i32) -> eyre::Result<Vec<EntityRef>> {
     eyre::bail!("expected two to four size {size} slimes")
 }
 
-async fn kill(bot: &Client, slime: &EntityRef) -> eyre::Result<()> {
+async fn kill(bot: &Client, slime: &EntityRef, floor: f64) -> eyre::Result<()> {
     let id = slime.minecraft_id()?;
     for _ in 0..12 {
         let Some(slime) = bot.entity_by_minecraft_id(id)? else {
@@ -127,7 +127,7 @@ async fn kill(bot: &Client, slime: &EntityRef) -> eyre::Result<()> {
             return Ok(());
         }
         let at = slime.position()?;
-        bot.write_command_packet(&format!("tp @s {} -60 {}", at.x, at.z));
+        bot.write_command_packet(&format!("tp @s {} {floor} {}", at.x, at.z));
         bot.wait_ticks(2).await;
         slime.look_at()?;
         slime.attack();

@@ -7,10 +7,7 @@ use super::{
     hostile::{attackable, melee_reach},
 };
 use crate::{
-    entity::{
-        mob::{Hop, approach_angle, block_at, heading, vanilla::cube},
-        physics,
-    },
+    entity::mob::{Hop, TravelFluid, approach_angle, heading, vanilla::cube},
     game::ray::Ray,
     vitals::DamageKind,
 };
@@ -33,10 +30,7 @@ impl Game {
         let size = cube::size(mob);
         let bite = hop.bite(mob);
         let grounded = mob.on_ground;
-        let [x, y, z] = mob.pos;
-        let feet = [x, y + 0.05, z];
-        let fluid = physics::fluid_at(&self.world, block_at(feet))
-            .filter(|(surface, _)| *surface > feet[1]);
+        let fluid = mob.travel_fluid(&self.world);
         let wet = fluid.is_some();
 
         // Facing a target turns 10 degrees a tick. Otherwise a new random
@@ -63,37 +57,42 @@ impl Game {
         mob.yaw = approach_angle(mob.yaw, f32::from(cube::heading_degrees(mob)), 90.0);
         mob.head_yaw = mob.yaw;
 
-        // The jump delay counts down on the ground, and a jump takes a
-        // fresh one that is a third as long when chasing.
-        let pace = if wet { WET_PACE } else { 1.0 };
-        let mut speed = mob.speed() * pace;
+        // Swimming pushes every tick. On land the goal runs every other
+        // tick, including the full wait between landing and the next hop.
         let mut jumped = false;
-        // Water uses the shared swimming impulse in Mob::steer. Only magma
-        // cubes have a stronger, size-dependent kick in lava.
-        if let Some((_, false)) = fluid {
-            if self.rng.below(5) != 0 {
-                mob.vel[1] = hop.lava_jump.map_or(mob.vel[1] + 0.04, |(base, step)| {
-                    base + f64::from(size) * step
-                });
+        let speed = if let Some(fluid) = fluid {
+            // Water already gets its kick in Mob::steer.
+            if matches!(fluid, TravelFluid::Lava { .. }) {
+                if mob.vel[1].abs() < 0.003 {
+                    mob.vel[1] = 0.0;
+                }
+                if self.rng.below(5) != 0 {
+                    mob.vel[1] = hop.lava_jump.map_or(mob.vel[1] + 0.04, |(base, step)| {
+                        base + f64::from(size) * step
+                    });
+                }
             }
-        } else if grounded && !wet {
-            let delay = cube::jump_delay(mob).saturating_sub(1);
-            if delay == 0 {
-                let fresh = hop.next_jump_delay(&mut self.rng, target.is_some() && bite.is_some());
-                cube::set_jump_delay(mob, fresh);
-                let boost = f64::from(mob.effects.level("minecraft:jump_boost"));
-                mob.vel[1] = 0.42 + 0.1 * boost + f64::from(size) * hop.jump_per_size;
-                mob.sync.mark_urgent();
-                jumped = true;
-            } else {
-                cube::set_jump_delay(mob, delay);
-                speed = 0.0;
-            }
-        }
+            mob.speed() * WET_PACE
+        } else if !mob.goal_update() {
+            0.0
+        } else if !grounded {
+            mob.speed()
+        } else if let Some(left) = cube::jump_delay(mob).checked_sub(1) {
+            cube::set_jump_delay(mob, left);
+            0.0
+        } else {
+            let fresh = hop.next_jump_delay(&mut self.rng, target.is_some() && bite.is_some());
+            cube::set_jump_delay(mob, fresh);
+            let boost = f64::from(mob.effects.level("minecraft:jump_boost"));
+            mob.vel[1] = 0.42 + 0.1 * boost + f64::from(size) * hop.jump_per_size;
+            mob.sync.mark_urgent();
+            jumped = true;
+            mob.speed()
+        };
         let pos = mob.pos;
         let yaw = mob.yaw;
         if jumped && !mob.flags.silent() {
-            let pitch = cube::pitch(size, &mut self.rng);
+            let pitch = cube::jump_pitch(size, &mut self.rng);
             self.entity_sound_from(
                 hop.jump[usize::from(size > 1)],
                 pos,
@@ -168,5 +167,99 @@ impl Game {
                 self.entity_sound_from("minecraft:entity.slime.attack", pos, 1.0, pitch, 5);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        game::entity_chunks::tests::{TestWorld, load, open_game},
+        rng::Rng,
+        world::chunk::ChunkPos,
+    };
+    use glowberry_anvil::Difficulty;
+    use glowberry_data::block;
+    use glowberry_nbt::Compound;
+    use glowberry_protocol::packets::block::BlockPos;
+    use uuid::Uuid;
+
+    fn setup() -> (TestWorld, Game) {
+        let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-hop-{}", Uuid::new_v4())));
+        let mut game = open_game(&dir.0);
+        game.world.set_difficulty(Difficulty::Normal);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        (dir, game)
+    }
+
+    #[test]
+    fn the_full_jump_delay_runs_on_grounded_goal_updates() {
+        let (_dir, mut game) = setup();
+        game.rng = Rng::seeded(42);
+        for kind in ["minecraft:slime", "minecraft:magma_cube"] {
+            game.summon(kind, [8.5, -60.0, 8.5], Compound::new().with("Size", 3))
+                .unwrap();
+            let slot = game.entities.at(game.entities.len() - 1);
+            game.entities.mob_mut(slot).on_ground = true;
+            game.tick_mob(slot, 0);
+            let delay = u32::from(cube::jump_delay(game.entities.mob(slot)));
+            assert!(delay > 0);
+
+            let mut pause = 0;
+            for _ in 0..270 {
+                let grounded = game.entities.mob(slot).on_ground;
+                game.tick_mob(slot, 0);
+                if grounded {
+                    if !game.entities.mob(slot).on_ground {
+                        break;
+                    }
+                    pause += 1;
+                }
+            }
+            // Landing between goal updates adds a tick to the probe's pause.
+            assert!(
+                (2 * delay..=2 * delay + 1).contains(&pause),
+                "{kind} {delay} {pause}"
+            );
+        }
+        game.world.shutdown();
+    }
+
+    #[test]
+    fn lava_kicks_and_drag_match_the_mob_probe() {
+        let (_dir, mut game) = setup();
+        for y in -60..=-59 {
+            game.world.set_block(BlockPos::new(8, y, 8), block::LAVA);
+        }
+        // Height gained on a kick and the vertical speed left for the next tick.
+        for (kind, size, y, rise, carry, health) in [
+            ("slime", 4, -60.0, 0.04, 0.0, 12.0),
+            ("slime", 4, -58.4, 0.04, 0.007, 12.0),
+            ("magma_cube", 4, -60.0, 0.42, 0.19, 16.0),
+            ("magma_cube", 4, -58.4, 0.42, 0.311, 16.0),
+            ("magma_cube", 1, -58.4, 0.27, 0.115, 1.0),
+        ] {
+            game.rng = Rng::seeded(42);
+            let pos = [8.5, y, 8.5];
+            game.summon(
+                &format!("minecraft:{kind}"),
+                pos,
+                Compound::new().with("Size", size - 1),
+            )
+            .unwrap();
+            let slot = game.entities.at(game.entities.len() - 1);
+            game.entities.mob_mut(slot).on_ground = y == -60.0;
+            game.tick_mob(slot, 0);
+            let mob = game.entities.mob(slot);
+            assert!((mob.pos[1] - y - rise).abs() < 1e-6, "{kind} {:?}", mob.pos);
+            assert!((mob.vel[1] - carry).abs() < 1e-6, "{kind} {:?}", mob.vel);
+            let stride = (mob.pos[0] - pos[0]).hypot(mob.pos[2] - pos[2]);
+            let speed = mob.vel[0].hypot(mob.vel[2]);
+            assert!((stride - if size == 1 { 0.0072 } else { 0.0144 }).abs() < 1e-6);
+            assert!((speed - stride * 0.5).abs() < 1e-6);
+            assert_eq!(mob.health, health);
+            assert_eq!(mob.fire > 0, kind == "slime");
+        }
+        game.world.shutdown();
     }
 }
