@@ -183,15 +183,20 @@ const STONE: &str = "stone";
 const AIR: &str = "air";
 const TORCH: &str = "torch";
 
+fn open_air() -> World {
+    let mut world = World::new(0, 64);
+    world.chunks(-1..=1, -1..=1);
+    world.fill([-16, 0, -16], [31, 0, 31], state(STONE));
+    world.light_all();
+    world
+}
+
 #[test]
 fn torch_open() {
     let Some(mut check) = Check::open("torch_open") else {
         return;
     };
-    let mut world = World::new(0, 64);
-    world.chunks(-1..=1, -1..=1);
-    world.fill([-16, 0, -16], [31, 0, 31], state(STONE));
-    world.light_all();
+    let mut world = open_air();
     check.step(&mut world);
     world.edit(8, 1, 8, state(TORCH));
     world.run();
@@ -199,6 +204,39 @@ fn torch_open() {
     world.edit(8, 1, 8, state(AIR));
     world.run();
     check.step(&mut world);
+    check.done();
+}
+
+#[test]
+fn open_air_sources() {
+    let Some(mut check) = Check::open("open_air_sources") else {
+        return;
+    };
+    let mut world = open_air();
+    check.step(&mut world);
+    for source in [
+        TORCH,
+        "soul_torch",
+        "redstone_torch",
+        "lantern",
+        "glowstone",
+        "lantern[hanging=true]",
+        "redstone_torch[lit=false]",
+    ] {
+        let source = state(source);
+        world.edit(8, 8, 8, source);
+        world.run();
+        check.step(&mut world);
+
+        world.edit(8, 8, 8, state(AIR));
+        world.edit(16, 8, 8, source);
+        world.run();
+        check.step(&mut world);
+
+        world.edit(16, 8, 8, state(AIR));
+        world.run();
+        check.step(&mut world);
+    }
     check.done();
 }
 

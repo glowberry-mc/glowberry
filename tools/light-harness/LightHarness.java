@@ -43,6 +43,7 @@ import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.piston.PistonHeadBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.block.state.properties.StairsShape;
@@ -89,6 +90,7 @@ public final class LightHarness {
 
                 dumpFaceOcclusion(outDir.resolve("occlusion_pairs.txt"));
                 runTorchOpen(outDir.resolve("torch_open.txt"));
+                runOpenAirSources(outDir.resolve("open_air_sources.txt"));
                 runTorchSealedBox(outDir.resolve("torch_sealed_box.txt"));
                 runGlowstoneUnderWater(outDir.resolve("glowstone_under_water.txt"));
                 runSlabsAndStairs(outDir.resolve("slabs_and_stairs.txt"));
@@ -369,7 +371,7 @@ public final class LightHarness {
         System.out.println("Dumped " + states.size() + " occlusion representative states (" + (states.size() * states.size() * 6) + " pairs)");
     }
 
-    static void runTorchOpen(Path out) throws IOException {
+    static MiniWorld openAir() {
         MiniWorld world = new MiniWorld(0, 64, true);
         for (int cx = -1; cx <= 1; cx++) {
             for (int cz = -1; cz <= 1; cz++) {
@@ -378,7 +380,11 @@ public final class LightHarness {
         }
         world.fillRaw(-16, 0, -16, 31, 0, 31, Blocks.STONE.defaultBlockState());
         world.lightFixtures();
+        return world;
+    }
 
+    static void runTorchOpen(Path out) throws IOException {
+        MiniWorld world = openAir();
         try (BufferedWriter w = Files.newBufferedWriter(out)) {
             writeBox(w, world, "init", -8, 0, -8, 24, 16, 24);
             world.editBlock(8, 1, 8, Blocks.TORCH.defaultBlockState());
@@ -387,6 +393,41 @@ public final class LightHarness {
             world.editBlock(8, 1, 8, Blocks.AIR.defaultBlockState());
             world.runUpdates();
             writeBox(w, world, "break_torch", -8, 0, -8, 24, 16, 24);
+        }
+    }
+
+    static void runOpenAirSources(Path out) throws IOException {
+        MiniWorld world = openAir();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockState lantern = Blocks.LANTERN.defaultBlockState();
+        BlockState redstone = Blocks.REDSTONE_TORCH.defaultBlockState();
+        record Source(String name, BlockState state) {}
+        var sources = List.of(
+            new Source("torch", Blocks.TORCH.defaultBlockState()),
+            new Source("soul_torch", Blocks.SOUL_TORCH.defaultBlockState()),
+            new Source("redstone_torch", redstone),
+            new Source("lantern", lantern),
+            new Source("glowstone", Blocks.GLOWSTONE.defaultBlockState()),
+            new Source("hanging_lantern", lantern.setValue(BlockStateProperties.HANGING, true)),
+            new Source("unlit_redstone_torch", redstone.setValue(BlockStateProperties.LIT, false))
+        );
+        try (BufferedWriter w = Files.newBufferedWriter(out)) {
+            // Keep three layers of air above and below the source in each sample.
+            writeBox(w, world, "init", 0, 5, 0, 16, 11, 16);
+            for (Source source : sources) {
+                world.editBlock(8, 8, 8, source.state());
+                world.runUpdates();
+                writeBox(w, world, "place_" + source.name(), 0, 5, 0, 16, 11, 16);
+
+                world.editBlock(8, 8, 8, air);
+                world.editBlock(16, 8, 8, source.state());
+                world.runUpdates();
+                writeBox(w, world, "move_" + source.name(), 8, 5, 0, 24, 11, 16);
+
+                world.editBlock(16, 8, 8, air);
+                world.runUpdates();
+                writeBox(w, world, "remove_" + source.name(), 8, 5, 0, 24, 11, 16);
+            }
         }
     }
 
