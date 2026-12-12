@@ -78,6 +78,22 @@ The clients requested view distance 10 and stood 192 blocks apart on a grid. The
 
 At five bots the combined library added 12.56 MiB RSS over plain Glowberry and 2.08 MiB over RightClickHarvest with JamLib. Anonymous memory rose from 10.18 to 11.27 MiB between plain and combined. GraalVM CE 25 reported 90 seconds and 1.24 GiB peak RSS for the combined native compilation. The cached launch reused the library. These samples cover settled views. They do not measure tick throughput or CPU parity with stock Fabric.
 
+### Five clients over an hour
+
+[measured] A separate 61-minute run used the combined guest with GC logging. Three clients held their views. Two more exercised commands, tab completion and harvesting, with one reconnecting roughly once a minute. The harness saw a replanted crop and a suggestion in each of 832 cycles. Across 59 reconnects the server recorded five live player handles at every minute check. After disconnecting all clients, the counters showed 64 created, 64 evicted and none live.
+
+| Elapsed minutes | Server RSS (MiB) | Anonymous (MiB) | Guest collections so far |
+| ---: | ---: | ---: | ---: |
+| 0.50 | 32.48 | 10.13 | 0 |
+| 4.52 | 35.09 | 12.43 | 2 |
+| 14.55 | 35.01 | 12.29 | 6 |
+| 29.61 | 34.86 | 12.13 | 13 |
+| 44.68 | 34.88 | 12.16 | 20 |
+| 59.75 | 34.90 | 12.18 | 27 |
+| 61.00 | 34.91 | 12.19 | 27 |
+
+Across 62 samples, median RSS was 34.89 MiB and the highest sample was 35.35 MiB. Linux recorded a high water mark of 35.77 MiB. All 27 guest collections were incremental. Pauses totalled 26.72 ms, with a median of 0.858 ms, a 95th percentile of 1.605 ms and a maximum of 1.618 ms. This checks handle eviction for the tested players. Other mods can still retain objects themselves.
+
 ## Scoped hooks and priority
 
 The normal build weaves supported hooks into the hand-written SDK using the Java 25 ClassFile API. JamLib uses an injection at an invocation inside a server lifecycle method. The separate scoped method experiment takes one method from an operator's local server jar, checks outgoing references against the SDK and substitutes it into a class with the same declaration. Unchecked dynamic links and missing targets are rejected. The experiment does not enable arbitrary mid-method injections in the Rust tick.
