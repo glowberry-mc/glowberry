@@ -86,28 +86,103 @@ struct Blob {
     radius: f64,
 }
 
+/// Inline storage for one axis's squared offsets inside [`Blob::mark`],
+/// avoiding heap allocation for all vanilla ore ball diameters (<= 10).
+struct SmallAxis {
+    inline: [f64; 16],
+    len: usize,
+    overflow: Vec<f64>,
+}
+
+impl Default for SmallAxis {
+    fn default() -> Self {
+        Self {
+            inline: [0.0; 16],
+            len: 0,
+            overflow: Vec::new(),
+        }
+    }
+}
+
+impl SmallAxis {
+    fn fill(&mut self, low: i32, high: i32, middle: f64, radius: f64) {
+        let count = (high - low + 1).max(0) as usize;
+        if count <= self.inline.len() {
+            self.len = count;
+            for (slot, cell) in self.inline[..count].iter_mut().zip(low..=high) {
+                let off = (f64::from(cell) + 0.5 - middle) / radius;
+                *slot = off * off;
+            }
+        } else {
+            self.len = usize::MAX;
+            self.overflow.clear();
+            self.overflow.extend((low..=high).map(|cell| {
+                let off = (f64::from(cell) + 0.5 - middle) / radius;
+                off * off
+            }));
+        }
+    }
+
+    fn as_slice(&self) -> &[f64] {
+        if self.len == usize::MAX {
+            &self.overflow
+        } else {
+            &self.inline[..self.len]
+        }
+    }
+}
+
+/// Inline bitset for [`Ore::fill`], avoiding heap allocation for every vanilla
+/// ore size (up to size 64 = 148 words).
+enum BitBuf {
+    Stack([u64; 160], usize),
+    Heap(Vec<u64>),
+}
+
+impl BitBuf {
+    fn zeroed(words: usize) -> Self {
+        if words <= 160 {
+            Self::Stack([0; 160], words)
+        } else {
+            Self::Heap(vec![0; words])
+        }
+    }
+
+    fn as_slice(&self) -> &[u64] {
+        match self {
+            Self::Stack(buf, len) => &buf[..*len],
+            Self::Heap(vec) => vec,
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u64] {
+        match self {
+            Self::Stack(buf, len) => &mut buf[..*len],
+            Self::Heap(vec) => vec,
+        }
+    }
+}
+
 impl Blob {
     /// Sets the bit of every block whose middle is inside the ball, through
     /// `mark`. A block's offset from the centre is taken in radii on each
     /// axis, squared and added up x, y, z; each axis's squares are worked
     /// out once per ball into `squares`, so the sum for a block is the same
     /// to the last bit as working it out afresh for every block.
-    fn mark(&self, squares: &mut [Vec<f64>; 3], mut mark: impl FnMut([i32; 3])) {
+    fn mark(&self, squares: &mut [SmallAxis; 3], mut mark: impl FnMut([i32; 3])) {
         let mut lows = [0; 3];
         for (axis, squares) in squares.iter_mut().enumerate() {
             let (middle, r) = (self.centre[axis], self.radius);
             let (low, high) = ((middle - r).floor() as i32, (middle + r).floor() as i32);
             lows[axis] = low;
-            squares.clear();
-            squares.extend((low..=high).map(|cell| {
-                let off = (f64::from(cell) + 0.5 - middle) / r;
-                off * off
-            }));
+            squares.fill(low, high, middle, r);
         }
         // Rounded addition never decreases, so a row whose x and y part
         // already reaches 1 holds nothing, and the blocks a row holds are
         // one run along z.
-        let [xs, ys, zs] = &*squares;
+        let xs = squares[0].as_slice();
+        let ys = squares[1].as_slice();
+        let zs = squares[2].as_slice();
         for (x, dx) in (lows[0]..).zip(xs) {
             for (y, dy) in (lows[1]..).zip(ys) {
                 let flat = dx + dy;
@@ -220,56 +295,64 @@ impl Ore {
             let [x, y, z] = [x - low[0], y - low[1], z - low[2]].map(|n| n as usize);
             (x * width + z) * height + y
         };
-        let mut inside = vec![0_u64; (width * width * height).div_ceil(64)];
-        let mut squares: [Vec<f64>; 3] = Default::default();
+        let mut inside = BitBuf::zeroed((width * width * height).div_ceil(64));
+        let mut min_word = usize::MAX;
+        let mut max_word = 0usize;
+        let mut squares: [SmallAxis; 3] = Default::default();
         let girth = f64::from(self.size) / 16.0;
-        for i in 0..self.size {
-            let along = i as f32 / self.size as f32;
-            let swell = f64::from(trig::sin(f64::from(PI * along)) + 1.0);
-            let ball = Blob {
-                centre: std::array::from_fn(|axis| {
-                    from[axis] + (to[axis] - from[axis]) * f64::from(along)
-                }),
-                radius: (swell * (random.next_f64() * girth) + 1.0) / 2.0,
-            };
-            ball.mark(&mut squares, |cell| {
-                let bit = index(cell);
-                inside[bit / 64] |= 1 << (bit % 64);
-            });
+        {
+            let words = inside.as_mut_slice();
+            for i in 0..self.size {
+                let along = i as f32 / self.size as f32;
+                let swell = f64::from(trig::sin(f64::from(PI * along)) + 1.0);
+                let ball = Blob {
+                    centre: std::array::from_fn(|axis| {
+                        from[axis] + (to[axis] - from[axis]) * f64::from(along)
+                    }),
+                    radius: (swell * (random.next_f64() * girth) + 1.0) / 2.0,
+                };
+                ball.mark(&mut squares, |cell| {
+                    let bit = index(cell);
+                    let w = bit >> 6;
+                    words[w] |= 1u64 << (bit & 63);
+                    min_word = min_word.min(w);
+                    max_word = max_word.max(w);
+                });
+            }
+        }
+        if min_word > max_word {
+            return false;
         }
         let bounds = level.bounds();
         let mut placed = false;
-        let set = inside.iter().enumerate().flat_map(|(word, &bits)| {
-            let mut bits = bits;
-            std::iter::from_fn(move || {
-                (bits != 0).then(|| {
-                    let bit = bits.trailing_zeros() as usize;
-                    bits &= bits - 1;
-                    word * 64 + bit
-                })
-            })
-        });
-        for bit in set {
-            let (column, y) = (bit / height, bit % height);
-            let pos = [
-                low[0] + (column / width) as i32,
-                low[1] + y as i32,
-                low[2] + (column % width) as i32,
-            ];
-            let [x, y, z] = pos;
-            if !(bounds.min_y..=bounds.max_y).contains(&y) {
-                continue;
-            }
-            // Only the first target that takes the block is tried: one
-            // that loses the exposure draw doesn't hand it to the next.
-            let current = level.block(x, y, z);
-            let Some((_, state)) = self.targets.iter().find(|(rule, _)| rule.test(current, y))
-            else {
-                continue;
-            };
-            if self.keeps(level, random, pos) {
-                level.set_block(x, y, z, *state);
-                placed = true;
+        let words = inside.as_slice();
+        for (word_offset, &bits_word) in words[min_word..=max_word].iter().enumerate() {
+            let mut bits = bits_word;
+            let word = min_word + word_offset;
+            while bits != 0 {
+                let bit = (word << 6) + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let (column, y) = (bit / height, bit % height);
+                let pos = [
+                    low[0] + (column / width) as i32,
+                    low[1] + y as i32,
+                    low[2] + (column % width) as i32,
+                ];
+                let [x, y, z] = pos;
+                if !(bounds.min_y..=bounds.max_y).contains(&y) {
+                    continue;
+                }
+                // Only the first target that takes the block is tried: one
+                // that loses the exposure draw doesn't hand it to the next.
+                let current = level.block(x, y, z);
+                let Some((_, state)) = self.targets.iter().find(|(rule, _)| rule.test(current, y))
+                else {
+                    continue;
+                };
+                if self.keeps(level, random, pos) {
+                    level.set_block(x, y, z, *state);
+                    placed = true;
+                }
             }
         }
         placed

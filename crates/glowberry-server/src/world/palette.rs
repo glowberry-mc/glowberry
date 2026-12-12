@@ -282,6 +282,7 @@ impl<T: Entry> Packed<T> {
         self.palette.is_empty()
     }
 
+    #[inline]
     fn slot(&self, index: usize) -> (usize, u32) {
         let (per_word, reciprocal) = SLOTS[usize::from(self.bits)];
         let word = (index as u64 * reciprocal) >> 24;
@@ -289,6 +290,7 @@ impl<T: Entry> Packed<T> {
         (word as usize, within * u32::from(self.bits))
     }
 
+    #[inline]
     fn raw(&self, index: usize) -> u64 {
         let (word, shift) = self.slot(index);
         (self.words[word] >> shift) & ((1 << self.bits) - 1)
@@ -315,6 +317,7 @@ impl<T: Entry> Packed<T> {
         self.words[word] = (self.words[word] & !mask) | (value << shift);
     }
 
+    #[inline]
     pub(super) fn get(&self, index: usize) -> T {
         let raw = self.raw(index);
         if self.is_global() {
@@ -376,6 +379,7 @@ impl<T: Entry> Container<T> {
         }
     }
 
+    #[inline]
     pub fn get(&self, index: usize) -> T {
         match self {
             Self::Uniform(entry) => *entry,
@@ -396,9 +400,24 @@ impl<T: Entry> Container<T> {
             }
             Self::Packed(packed) => packed,
         };
-        let old = packed.get(index);
+        let (word, shift) = packed.slot(index);
+        let bits = packed.bits;
+        let raw = (packed.words[word] >> shift) & ((1u64 << bits) - 1);
+        let old = if packed.is_global() {
+            T::from_id(raw as u16)
+        } else {
+            packed.palette[raw as usize]
+        };
+        if old == entry {
+            return old;
+        }
         let value = packed.value_for(entry);
-        packed.set_raw(index, value);
+        if packed.bits == bits {
+            let mask = ((1u64 << bits) - 1) << shift;
+            packed.words[word] = (packed.words[word] & !mask) | (value << shift);
+        } else {
+            packed.set_raw(index, value);
+        }
         old
     }
 

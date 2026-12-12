@@ -172,10 +172,6 @@ fn is_log(state: BlockState) -> bool {
         .contains(state)
 }
 
-fn is_leaves(state: BlockState) -> bool {
-    state.get_str("distance").is_some() && state.get_str("persistent").is_some()
-}
-
 /// A tree being placed: the level, and what the distance pass needs.
 struct Growth<'a, L> {
     level: &'a mut L,
@@ -314,15 +310,16 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
 
     /// A leaf, if the tree may grow there.
     fn leaf(&mut self, random: &mut FeatureRandom, tree: &Tree, pos: [i32; 3]) -> bool {
+        use glowberry_data::property;
         let here = self.get(pos);
-        if here.get_str("persistent") == Some("true") || !replaceable(here) {
+        if here.get(property::PERSISTENT) == Some(true) || !replaceable(here) {
             return false;
         }
         let Some(mut state) = tree.foliage_state.pick(self.level, random, pos) else {
             return false;
         };
         if is_water(here) {
-            state = state.with_str("waterlogged", "true").unwrap_or(state);
+            state = state.with(property::WATERLOGGED, true).unwrap_or(state);
         }
         self.level.set_block(pos[0], pos[1], pos[2], state);
         self.extend(pos);
@@ -350,7 +347,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
         for pos in layer.iter() {
             shape.fill(pos);
         }
-        for distance in ["1", "2", "3", "4", "5", "6"] {
+        for distance in 1u8..=6 {
             while layer.len != 0 {
                 let pos = layer.pop_first();
                 for [dx, dy, dz] in NEIGHBOURS {
@@ -359,15 +356,20 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                         continue;
                     }
                     let state = self.get(near);
-                    if !is_leaves(state) {
+                    if state.data().is_air() {
                         continue;
                     }
-                    let Some(known) = state.get_str("distance") else {
+                    let Some(known) = state.get(glowberry_data::property::DISTANCE) else {
                         continue;
                     };
+                    if state.get(glowberry_data::property::PERSISTENT).is_none() {
+                        continue;
+                    }
                     if known >= distance {
                         if known != distance {
-                            let leaf = state.with_str("distance", distance).unwrap();
+                            let leaf = state
+                                .with(glowberry_data::property::DISTANCE, distance)
+                                .unwrap();
                             self.level.set_block(near[0], near[1], near[2], leaf);
                         }
                         shape.fill(near);
@@ -445,16 +447,22 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
             MELON_STEM, PALE_HANGING_MOSS, PUMPKIN_STEM, RED_MUSHROOM, SHORT_GRASS,
             SWEET_BERRY_BUSH, VINE, WATER,
         };
+        use glowberry_data::property::{self, TallHalf};
         let state = self.get(pos);
+        if state.data().is_air() {
+            return;
+        }
         let block = state.block();
         let [x, y, z] = pos;
         let [dx, dy, dz] = from.offset();
         let neighbour = || self.get([x + dx, y + dy, z + dz]);
-        let updated = if is_leaves(state) {
-            if !is_log(neighbour()) || state.get_str("distance") != Some("1") {
+        let updated = if let Some(distance) = state.get(property::DISTANCE)
+            && state.get(property::PERSISTENT).is_some()
+        {
+            if !is_log(neighbour()) || distance != 1 {
                 self.level.schedule_block_tick(x, y, z, block);
             }
-            if state.get_str("waterlogged") == Some("true") {
+            if state.get(property::WATERLOGGED) == Some(true) {
                 self.level
                     .schedule_fluid_tick(x, y, z, state.data().fluid.kind());
             }
@@ -479,7 +487,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                 AIR
             }
         } else if block == MANGROVE_PROPAGULE.block() {
-            if state.get_str("hanging") == Some("true") {
+            if state.get(property::HANGING) == Some(true) {
                 if from == Direction::Up
                     && self.get([pos[0], pos[1] + 1, pos[2]]).block() != MANGROVE_LEAVES.block()
                 {
@@ -502,18 +510,19 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                 if ok { state } else { AIR }
             } else if from == Direction::Down {
                 let below = self.get([pos[0], pos[1] - 1, pos[2]]);
-                let tip = if below.block() == PALE_HANGING_MOSS.block() {
-                    "false"
-                } else {
-                    "true"
-                };
-                state.with_str("tip", tip).unwrap_or(state)
+                let tip = below.block() != PALE_HANGING_MOSS.block();
+                state.with(property::TIP, tip).unwrap_or(state)
             } else {
                 state
             }
         } else if block == COCOA.block() {
             static JUNGLE_LOGS: OnceLock<Blocks> = OnceLock::new();
-            let facing = Direction::parse(state.get_str("facing").unwrap_or("north"));
+            let facing = match state.get(property::FACING) {
+                Some(property::Direction::South) => Direction::South,
+                Some(property::Direction::West) => Direction::West,
+                Some(property::Direction::East) => Direction::East,
+                _ => Direction::North,
+            };
             if from == facing {
                 let [dx, dy, dz] = facing.offset();
                 let support = self.get([pos[0] + dx, pos[1] + dy, pos[2] + dz]);
@@ -528,7 +537,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
             } else {
                 state
             }
-        } else if is_crop(state) && state.get_str("half").is_none() {
+        } else if is_crop(state) && state.get(property::DOUBLE_BLOCK_HALF).is_none() {
             static SOIL: OnceLock<Blocks> = OnceLock::new();
             let supported = SOIL
                 .get_or_init(|| Blocks::tag("minecraft:supports_crops"))
@@ -545,40 +554,42 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
             } else {
                 AIR
             }
-        } else if let Some(half) = state.get_str("half") {
+        } else if let Some(half) = state.get(property::DOUBLE_BLOCK_HALF) {
             match (half, from) {
-                ("lower", Direction::Up) => {
+                (TallHalf::Lower, Direction::Up) => {
                     let above = self.get([pos[0], pos[1] + 1, pos[2]]);
-                    if above.block() == block && above.get_str("half") == Some("upper") {
+                    if above.block() == block
+                        && above.get(property::DOUBLE_BLOCK_HALF) == Some(TallHalf::Upper)
+                    {
                         state
                     } else {
                         AIR
                     }
                 }
-                ("upper", Direction::Down) => {
+                (TallHalf::Upper, Direction::Down) => {
                     let below = self.get([pos[0], pos[1] - 1, pos[2]]);
-                    if below.block() == block && below.get_str("half") == Some("lower") {
+                    if below.block() == block
+                        && below.get(property::DOUBLE_BLOCK_HALF) == Some(TallHalf::Lower)
+                    {
                         state
                     } else {
                         AIR
                     }
                 }
-                ("lower", Direction::Down)
+                (TallHalf::Lower, Direction::Down)
                     if !crate::predicate::survives(state, self.level, pos) =>
                 {
                     AIR
                 }
                 _ => state,
             }
-        } else if from == Direction::Up && state.get_str("snowy").is_some() {
+        } else if from == Direction::Up && state.get(property::SNOWY).is_some() {
             static SNOW: OnceLock<Blocks> = OnceLock::new();
             let above = self.get([pos[0], pos[1] + 1, pos[2]]);
             let snowy = SNOW
                 .get_or_init(|| Blocks::tag("minecraft:snow"))
                 .contains(above);
-            state
-                .with_str("snowy", if snowy { "true" } else { "false" })
-                .unwrap_or(state)
+            state.with(property::SNOWY, snowy).unwrap_or(state)
         } else {
             return;
         };
@@ -606,6 +617,7 @@ fn update_vine(
     state: BlockState,
     from: Direction,
 ) -> BlockState {
+    use glowberry_data::property;
     if from == Direction::Down {
         return state;
     }
@@ -613,24 +625,29 @@ fn update_vine(
     let above_vine = above.block() == glowberry_data::block::VINE.block();
     let mut updated = state;
     let mut any = false;
-    for side in Direction::HORIZONTAL {
-        let name = side.name();
-        if state.get_str(name) != Some("true") {
+    for (side, prop) in [
+        (Direction::North, property::FENCE_NORTH),
+        (Direction::East, property::FENCE_EAST),
+        (Direction::South, property::FENCE_SOUTH),
+        (Direction::West, property::FENCE_WEST),
+    ] {
+        if state.get(prop) != Some(true) {
             continue;
         }
         let [dx, dy, dz] = side.offset();
         let neighbour = level.block(x + dx, y + dy, z + dz);
         let supported = vine_supports(neighbour, side.opposite())
-            || (above_vine && above.get_str(name) == Some("true"));
+            || (above_vine && above.get(prop) == Some(true));
         if supported {
             any = true;
         } else {
-            updated = updated.with_str(name, "false").unwrap();
+            updated = updated.with(prop, false).unwrap();
         }
     }
-    let up = state.get_str("up") == Some("true") && vine_supports(above, Direction::Down);
-    if state.get_str("up") == Some("true") && !up {
-        updated = updated.with_str("up", "false").unwrap();
+    let had_up = state.get(property::UP) == Some(true);
+    let up = had_up && vine_supports(above, Direction::Down);
+    if had_up && !up {
+        updated = updated.with(property::UP, false).unwrap();
     }
     if !any && !up {
         return glowberry_data::block::AIR;

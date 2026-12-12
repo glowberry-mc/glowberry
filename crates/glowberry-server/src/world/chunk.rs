@@ -142,6 +142,7 @@ fn heightmap_matches(state: BlockState) -> [bool; 4] {
 pub struct Heightmap(pub [u64; HEIGHTMAP_WORDS]);
 
 impl Heightmap {
+    #[inline]
     fn set(&mut self, x: usize, z: usize, height: u16) {
         let i = z * 16 + x;
         let shift = (i % HEIGHTS_PER_WORD) as u32 * HEIGHT_BITS;
@@ -149,10 +150,22 @@ impl Heightmap {
         *word = (*word & !(((1 << HEIGHT_BITS) - 1) << shift)) | (u64::from(height) << shift);
     }
 
+    #[inline]
     fn get(&self, x: usize, z: usize) -> u16 {
         let i = z * 16 + x;
         let shift = (i % HEIGHTS_PER_WORD) as u32 * HEIGHT_BITS;
         ((self.0[i / HEIGHTS_PER_WORD] >> shift) & ((1 << HEIGHT_BITS) - 1)) as u16
+    }
+
+    #[inline]
+    fn get_at(&self, word: usize, shift: u32) -> u16 {
+        ((self.0[word] >> shift) & ((1 << HEIGHT_BITS) - 1)) as u16
+    }
+
+    #[inline]
+    fn set_at(&mut self, word: usize, shift: u32, height: u16) {
+        let slot = &mut self.0[word];
+        *slot = (*slot & !(((1 << HEIGHT_BITS) - 1) << shift)) | (u64::from(height) << shift);
     }
 }
 
@@ -461,34 +474,49 @@ impl Chunk {
         let local_y = (y - self.min_y()) as usize;
         let section = &mut self.sections[local_y >> 4];
         let old = section.blocks.set(section_index(x, local_y & 15, z), state);
-        let counts = |s: BlockState| {
-            let data = s.data();
-            let solid = !data.is_air();
-            (u16::from(solid), u16::from(solid && !data.fluid.is_empty()))
-        };
-        let ((new_solid, new_fluid), (old_solid, old_fluid)) = (counts(state), counts(old));
-        section.non_air = section.non_air + new_solid - old_solid;
-        section.fluids = section.fluids + new_fluid - old_fluid;
-        section.random_blocks = section.random_blocks
-            + u16::from(state.data().takes_random_ticks())
-            - u16::from(old.data().takes_random_ticks());
-        if old != state {
-            self.dirty = true;
-            self.update_heightmaps(x, y, z, state);
+        if old == state {
+            return old;
         }
+        let new_data = state.data();
+        let old_data = old.data();
+        let new_solid = !new_data.is_air();
+        let old_solid = !old_data.is_air();
+        section.non_air = section.non_air + u16::from(new_solid) - u16::from(old_solid);
+        section.fluids = section.fluids
+            + u16::from(new_solid && !new_data.fluid.is_empty())
+            - u16::from(old_solid && !old_data.fluid.is_empty());
+        section.random_blocks = section.random_blocks
+            + u16::from(new_data.takes_random_ticks())
+            - u16::from(old_data.takes_random_ticks());
+        self.dirty = true;
+        self.update_heightmaps(x, y, z, new_data);
         old
     }
 
     /// Keeps each heightmap right for one column after a block there changed.
-    fn update_heightmaps(&mut self, x: usize, y: i32, z: usize, state: BlockState) {
-        let matches = heightmap_matches(state);
+    fn update_heightmaps(
+        &mut self,
+        x: usize,
+        y: i32,
+        z: usize,
+        data: &glowberry_data::BlockStateData,
+    ) {
+        let matches = [
+            data.is_world_surface(),
+            data.is_ocean_floor(),
+            data.is_motion_blocking(),
+            data.is_motion_blocking_no_leaves(),
+        ];
         let min_y = self.min_y();
         let height = (y + 1 - min_y) as u16;
+        let col = z * 16 + x;
+        let word = col / HEIGHTS_PER_WORD;
+        let shift = (col % HEIGHTS_PER_WORD) as u32 * HEIGHT_BITS;
         for kind in 0..4 {
-            let current = self.heightmaps[kind].get(x, z);
+            let current = self.heightmaps[kind].get_at(word, shift);
             if matches[kind] {
                 if height > current {
-                    self.heightmaps[kind].set(x, z, height);
+                    self.heightmaps[kind].set_at(word, shift, height);
                 }
             } else if height == current {
                 // The top block stopped counting: find the next one down.
@@ -496,7 +524,7 @@ impl Chunk {
                     .rev()
                     .find(|&below| heightmap_matches(self.block(x, below, z))[kind])
                     .map_or(0, |below| (below + 1 - min_y) as u16);
-                self.heightmaps[kind].set(x, z, below);
+                self.heightmaps[kind].set_at(word, shift, below);
             }
         }
     }
@@ -562,6 +590,7 @@ impl Chunk {
         }
     }
 
+    #[inline]
     pub fn block(&self, x: usize, y: i32, z: usize) -> BlockState {
         let local_y = (y - self.min_y()) as usize;
         self.sections[local_y >> 4]

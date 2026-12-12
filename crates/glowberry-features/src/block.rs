@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use glowberry_data::{Aabb, BlockId, BlockState, TagKey};
+use glowberry_data::{Aabb, BlockId, BlockState, TagKey, property};
 use serde_json::Value;
 
 /// A block state as the data writes one: a bare id, or an object with
@@ -44,52 +44,129 @@ pub fn supports_seagrass(state: BlockState) -> bool {
     state.block() != glowberry_data::block::MAGMA_BLOCK.block() && supports_on(state, Direction::Up)
 }
 
-/// A set of blocks: a tag, or a list in the data. A tag is held by its key,
-/// so the set never keeps a copy of the tag's members.
+/// Compact membership table for a [`Blocks`] set so `contains` is O(1) without
+/// binary searching a tag's sorted member list.
 #[derive(Clone, Debug)]
-pub enum Blocks {
+enum FastSet {
+    Empty,
+    /// Up to four block ids, unused lanes padded with `ids[0]` for branchless checks.
+    Small([u16; 4]),
+    /// Compact bitset covering `min..=max`.
+    Bits {
+        min: u16,
+        max: u16,
+        words: Box<[u64]>,
+    },
+}
+
+impl FastSet {
+    fn from_ids(ids: &[u16]) -> Self {
+        match ids.len() {
+            0 => Self::Empty,
+            1..=4 => {
+                let first = ids[0];
+                let mut small = [first; 4];
+                small[..ids.len()].copy_from_slice(ids);
+                Self::Small(small)
+            }
+            _ => {
+                let mut min = u16::MAX;
+                let mut max = 0u16;
+                for &id in ids {
+                    min = min.min(id);
+                    max = max.max(id);
+                }
+                let span = usize::from(max - min) + 1;
+                let mut words = vec![0u64; span.div_ceil(64)].into_boxed_slice();
+                for &id in ids {
+                    let off = usize::from(id - min);
+                    words[off >> 6] |= 1u64 << (off & 63);
+                }
+                Self::Bits { min, max, words }
+            }
+        }
+    }
+
+    #[inline]
+    fn contains(&self, id: u16) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Small(s) => id == s[0] || id == s[1] || id == s[2] || id == s[3],
+            Self::Bits { min, max, words } => {
+                if id < *min || id > *max {
+                    return false;
+                }
+                let off = usize::from(id - *min);
+                (words[off >> 6] >> (off & 63)) & 1 != 0
+            }
+        }
+    }
+}
+
+/// Where a [`Blocks`] set's ordered member list comes from.
+#[derive(Clone, Debug)]
+enum BlocksSource {
     Tag(TagKey),
     List(Box<[u16]>),
+}
+
+/// A set of blocks: a tag, or a list in the data. A tag keeps its key so
+/// `ids()` stays in vanilla order, paired with a compact O(1) membership table.
+#[derive(Clone, Debug)]
+pub struct Blocks {
+    source: BlocksSource,
+    fast: FastSet,
 }
 
 impl Blocks {
     pub fn tag(name: &str) -> Self {
         let name = name.trim_start_matches('#');
-        Self::Tag(
-            TagKey::lookup("minecraft:block", name)
-                .unwrap_or_else(|| panic!("no block tag {name}")),
-        )
+        let key = TagKey::lookup("minecraft:block", name)
+            .unwrap_or_else(|| panic!("no block tag {name}"));
+        let fast = FastSet::from_ids(key.ids());
+        Self {
+            source: BlocksSource::Tag(key),
+            fast,
+        }
     }
 
     /// A tag (`#name`), one block or a list of blocks.
     pub fn parse(json: &Value) -> Self {
         match json {
             Value::String(name) if name.starts_with('#') => Self::tag(name),
-            Value::String(name) => Self::List(Box::new([block(name).0])),
-            Value::Array(names) => Self::List(
-                names
+            Value::String(name) => {
+                let id = block(name).0;
+                Self {
+                    source: BlocksSource::List(Box::new([id])),
+                    fast: FastSet::Small([id; 4]),
+                }
+            }
+            Value::Array(names) => {
+                let ids: Box<[u16]> = names
                     .iter()
                     .map(|name| block(name.as_str().expect("a block id")).0)
-                    .collect(),
-            ),
+                    .collect();
+                let fast = FastSet::from_ids(&ids);
+                Self {
+                    source: BlocksSource::List(ids),
+                    fast,
+                }
+            }
             _ => panic!("not a block list: {json}"),
         }
     }
 
+    #[inline]
     pub fn contains(&self, state: BlockState) -> bool {
-        let block = state.block().0;
-        match self {
-            Self::Tag(tag) => tag.contains(block),
-            Self::List(blocks) => blocks.contains(&block),
-        }
+        self.fast.contains(state.block().0)
     }
 
     /// The blocks in the data's order, a tag's as vanilla lists them:
     /// `random_block` picks one by its place.
     pub fn ids(&self) -> &[u16] {
-        match self {
-            Self::Tag(tag) => tag.ids(),
-            Self::List(blocks) => blocks,
+        match &self.source {
+            BlocksSource::Tag(key) => key.ids(),
+            BlocksSource::List(ids) => ids,
         }
     }
 }
@@ -200,7 +277,7 @@ pub fn supports_on(state: BlockState, direction: Direction) -> bool {
         return true;
     }
     if block == SNOW.block() {
-        return direction == Direction::Down || state.get_str("layers") == Some("8");
+        return direction == Direction::Down || state.get(property::LAYERS) == Some(8);
     }
     if block == CHORUS_FLOWER.block()
         || LEAVES
@@ -238,7 +315,10 @@ pub fn fence_side(
     let joined = if fences.contains(neighbour) {
         wooden.contains(state) == wooden.contains(neighbour)
     } else if gates.contains(neighbour) {
-        let along_z = matches!(neighbour.get_str("facing"), Some("north" | "south"));
+        let along_z = matches!(
+            neighbour.get(property::FACING),
+            Some(property::Direction::North | property::Direction::South)
+        );
         along_z == matches!(side, Direction::East | Direction::West)
     } else {
         use glowberry_data::block::{BARRIER, CARVED_PUMPKIN, JACK_O_LANTERN, MELON, PUMPKIN};
@@ -249,11 +329,27 @@ pub fn fence_side(
             && !shulkers.contains(neighbour)
             && supports_on(neighbour, side.opposite())
     };
-    state.with_str(side.name(), if joined { "true" } else { "false" })
+    let prop = match side {
+        Direction::North => property::FENCE_NORTH,
+        Direction::South => property::FENCE_SOUTH,
+        Direction::East => property::FENCE_EAST,
+        Direction::West => property::FENCE_WEST,
+        Direction::Up | Direction::Down => unreachable!(),
+    };
+    state.with(prop, joined)
 }
 
 /// Whether `boxes` cover the whole of one face of the block.
 pub fn covers_face(boxes: &[Aabb], direction: Direction) -> bool {
+    if boxes.is_empty() {
+        return false;
+    }
+    if let [b] = boxes
+        && b.min == [0.0; 3]
+        && b.max == [1.0; 3]
+    {
+        return true;
+    }
     let (axis, at_max) = match direction {
         Direction::Down => (1, false),
         Direction::Up => (1, true),
