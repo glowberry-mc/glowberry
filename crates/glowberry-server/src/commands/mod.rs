@@ -1144,4 +1144,56 @@ mod tests {
         let delta = b"\x05delta\x3d\x00";
         assert!(packet.windows(delta.len()).any(|bytes| bytes == delta));
     }
+
+    #[test]
+    fn guest_command_tree_exports_literals_arguments_and_ask_server_suggestions() {
+        let mut commands = Commands::load();
+        let tree_json = r#"{
+            "nodes": [
+                {
+                    "kind": "root",
+                    "name": "",
+                    "executable": false,
+                    "perm_level": 0,
+                    "children": [1]
+                },
+                {
+                    "kind": "literal",
+                    "name": "home",
+                    "executable": true,
+                    "perm_level": 0,
+                    "children": [2]
+                },
+                {
+                    "kind": "argument",
+                    "name": "name",
+                    "arg_type": "word",
+                    "executable": true,
+                    "perm_level": 0,
+                    "ask_server": true,
+                    "children": []
+                }
+            ]
+        }"#;
+        commands.register_guest_tree(tree_json);
+
+        let nodes = commands.dispatcher.visible_nodes(0);
+        let home = nodes
+            .iter()
+            .find(|n| matches!(n.kind, NodeKind::Literal("home")))
+            .expect("guest literal /home must be visible to players");
+        assert!(home.executable);
+        assert_eq!(home.children.len(), 1);
+
+        let arg = &nodes[home.children[0]];
+        assert!(matches!(
+            arg.kind,
+            NodeKind::Argument("name", CommandArgument::Word)
+        ));
+        assert!(arg.executable);
+        assert!(matches!(
+            arg.suggestions,
+            Some(SuggestionProvider::AskServer)
+        ));
+    }
 }

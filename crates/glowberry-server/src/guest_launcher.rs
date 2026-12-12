@@ -328,3 +328,65 @@ fn find_java_bin() -> Option<PathBuf> {
     }
     Some(PathBuf::from("java"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let f = File::create(path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in entries {
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(body).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+
+    #[test]
+    fn discovers_only_fabric_jars_in_sorted_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain_jar = dir.path().join("plain-lib.jar");
+        let mod_b = dir.path().join("b-mod.jar");
+        let mod_a = dir.path().join("a-mod.jar");
+        write_zip(
+            &plain_jar,
+            &[("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n")],
+        );
+        write_zip(
+            &mod_b,
+            &[("fabric.mod.json", br#"{"schemaVersion":1,"id":"b"}"#)],
+        );
+        write_zip(
+            &mod_a,
+            &[("fabric.mod.json", br#"{"schemaVersion":1,"id":"a"}"#)],
+        );
+        fs::write(dir.path().join("notes.txt"), b"ignored").unwrap();
+
+        let found = find_fabric_jars(dir.path()).unwrap();
+        assert_eq!(found, vec![mod_a, mod_b]);
+    }
+
+    #[test]
+    fn cache_key_is_deterministic_and_sensitive_to_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("demo.jar");
+        write_zip(
+            &jar,
+            &[("fabric.mod.json", br#"{"id":"demo","version":"1.0"}"#)],
+        );
+        let k1 = pack_cache_key(std::slice::from_ref(&jar)).unwrap();
+        let k2 = pack_cache_key(std::slice::from_ref(&jar)).unwrap();
+        assert_eq!(k1, k2);
+        assert_eq!(k1.len(), 16);
+
+        write_zip(
+            &jar,
+            &[("fabric.mod.json", br#"{"id":"demo","version":"1.1"}"#)],
+        );
+        let k3 = pack_cache_key(&[jar]).unwrap();
+        assert_ne!(k1, k3);
+    }
+}

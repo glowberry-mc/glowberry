@@ -1301,6 +1301,12 @@ impl Game {
         if rc != 0 {
             warn!(rc, "native guest server_stopping returned error");
         }
+        if let Some((live, created, evicted)) = guest.handle_stats() {
+            info!(
+                live,
+                created, evicted, "Fabric guest handle stats at shutdown"
+            );
+        }
         self.guest = Some(guest);
     }
 
@@ -1325,6 +1331,22 @@ impl Game {
     }
 
     pub(super) fn guest_tick_end(&mut self) {
+        static LOG_STATS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let log_stats = *LOG_STATS.get_or_init(|| {
+            std::env::var("GLOWBERRY_GUEST_LOG_STATS")
+                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        });
+        if log_stats
+            && self.ticks > 0
+            && self.ticks.is_multiple_of(1200)
+            && let Some((live, created, evicted)) =
+                self.guest.as_ref().and_then(|g| g.handle_stats())
+        {
+            info!(
+                tick = self.ticks,
+                live, created, evicted, "Fabric guest handle stats"
+            );
+        }
         if self.guest_mask() & EVENT_TICK_END == 0 {
             return;
         }
