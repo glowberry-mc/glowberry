@@ -43,6 +43,7 @@ enum Execute {
         slot: usize,
         handler: i32,
     },
+    Guest,
 }
 type Suggest = fn(&Game, usize, &str) -> Vec<Suggestion>;
 type NodeId = usize;
@@ -119,6 +120,7 @@ pub(super) struct Commands {
     dispatcher: Dispatcher,
     #[cfg(feature = "plugins")]
     native_nodes: usize,
+    guest_roots: Vec<String>,
 }
 
 impl Commands {
@@ -137,7 +139,104 @@ impl Commands {
             #[cfg(feature = "plugins")]
             native_nodes: dispatcher.nodes.len(),
             dispatcher,
+            guest_roots: Vec::new(),
         }
+    }
+
+    pub(super) fn register_guest_tree(&mut self, tree_json: &str) {
+        #[derive(serde::Deserialize)]
+        struct GuestTree {
+            nodes: Vec<GuestNode>,
+        }
+        #[derive(serde::Deserialize)]
+        struct GuestNode {
+            kind: String,
+            name: String,
+            #[serde(default)]
+            arg_type: String,
+            #[serde(default)]
+            min: Option<i32>,
+            #[serde(default)]
+            max: Option<i32>,
+            #[serde(default)]
+            executable: bool,
+            #[serde(default)]
+            perm_level: u8,
+            #[serde(default)]
+            ask_server: bool,
+            #[serde(default)]
+            children: Vec<usize>,
+        }
+
+        fn build_subtree(nodes: &[GuestNode], idx: usize, depth: u8) -> Option<Builder> {
+            if depth > 16 {
+                return None;
+            }
+            let gn = nodes.get(idx)?;
+            let kind = match gn.kind.as_str() {
+                "literal" => NodeKind::Literal(Cow::Owned(gn.name.clone())),
+                "argument" => {
+                    let arg = match gn.arg_type.as_str() {
+                        "player" => CommandArgument::Entity {
+                            single: true,
+                            players_only: true,
+                        },
+                        "integer" => CommandArgument::Integer {
+                            min: gn.min,
+                            max: gn.max,
+                        },
+                        "greedy_string" => CommandArgument::GreedyString,
+                        "quotable_string" => CommandArgument::QuotedString,
+                        _ => CommandArgument::Word,
+                    };
+                    NodeKind::Argument(Cow::Owned(gn.name.clone()), arg)
+                }
+                _ => return None,
+            };
+            let mut builder = Builder::new(kind).requires(gn.perm_level);
+            if gn.executable {
+                builder.node.execute = Some(Execute::Guest);
+            }
+            if gn.ask_server {
+                builder.node.guest_suggest = true;
+            }
+            for &child_idx in &gn.children {
+                if let Some(child) = build_subtree(nodes, child_idx, depth + 1) {
+                    builder = builder.then(child);
+                }
+            }
+            Some(builder)
+        }
+
+        let Ok(tree) = serde_json::from_str::<GuestTree>(tree_json) else {
+            return;
+        };
+        let Some(root) = tree.nodes.first() else {
+            return;
+        };
+        for &child_idx in &root.children {
+            let Some(child) = tree.nodes.get(child_idx) else {
+                continue;
+            };
+            if child.kind != "literal" {
+                continue;
+            }
+            if self.dispatcher.nodes[0].children.iter().any(|&node| {
+                matches!(&self.dispatcher.nodes[node].kind, NodeKind::Literal(existing) if existing.as_ref() == child.name)
+            }) {
+                continue;
+            }
+            if let Some(builder) = build_subtree(&tree.nodes, child_idx, 0) {
+                self.guest_roots.push(child.name.clone());
+                self.dispatcher.register(builder);
+            }
+        }
+    }
+
+    pub(super) fn is_guest_command(&self, input: &str) -> bool {
+        let trimmed = input.strip_prefix('/').unwrap_or(input);
+        let root = trimmed.split_whitespace().next().unwrap_or_default();
+        self.guest_roots.iter().any(|name| name == root)
     }
 
     #[cfg(feature = "plugins")]
@@ -185,6 +284,13 @@ impl Commands {
 }
 
 pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
+    if game.guest.is_some() && game.commands.is_guest_command(input) {
+        let level = game
+            .commands
+            .permission(&game.shared, game.players[source].uuid);
+        game.guest_execute_command(source, level, input);
+        return;
+    }
     let level = game
         .commands
         .permission(&game.shared, game.players[source].uuid);
@@ -208,6 +314,10 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
         #[cfg(feature = "plugins")]
         Some(Execute::Plugin { slot, handler }) if parsed.cursor == input.len() => {
             game.plugin_command(source, slot, handler);
+            Ok(())
+        }
+        Some(Execute::Guest) => {
+            game.guest_execute_command(source, level, input);
             Ok(())
         }
         _ => Err(parsed.error.unwrap_or_else(|| {
@@ -239,10 +349,14 @@ fn reload_plugin(
     Ok(())
 }
 
-pub(super) fn complete(game: &Game, source: usize, id: i32, input: &str) {
+pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
     let level = game
         .commands
         .permission(&game.shared, game.players[source].uuid);
+    if game.guest.is_some() && game.commands.is_guest_command(input) {
+        game.guest_complete_command(source, level, id, input);
+        return;
+    }
     let start = usize::from(input.starts_with('/'));
     let dispatcher = &game.commands.dispatcher;
     let parsed = dispatcher.parse(input, start, level);
@@ -350,6 +464,7 @@ struct Node {
     execute: Option<Execute>,
     level: u8,
     suggest: Option<Suggest>,
+    guest_suggest: bool,
     redirect: Option<NodeId>,
     children: Vec<NodeId>,
 }
@@ -361,6 +476,7 @@ impl Node {
             execute: None,
             level: 0,
             suggest: None,
+            guest_suggest: false,
             redirect: None,
             children: Vec::new(),
         }
@@ -379,7 +495,7 @@ impl Builder {
     }
 
     fn argument(name: &'static str, kind: CommandArgument) -> Self {
-        Self::new(NodeKind::Argument(name, kind))
+        Self::new(NodeKind::Argument(name.into(), kind))
     }
 
     fn new(kind: NodeKind<Cow<'static, str>>) -> Self {
@@ -490,7 +606,11 @@ impl Dispatcher {
                 redirect,
                 executable: node.execute.is_some(),
                 restricted: node.level > 0,
-                suggestions: node.suggest.map(|_| SuggestionProvider::AskServer),
+                suggestions: if node.suggest.is_some() || node.guest_suggest {
+                    Some(SuggestionProvider::AskServer)
+                } else {
+                    None
+                },
             });
         }
         output
@@ -533,7 +653,13 @@ impl Dispatcher {
                     Ok((Some(word), None))
                 }
                 NodeKind::Argument(name, kind) => {
-                    parse_arg(*kind, &mut cursor, level).map(|value| (None, Some((*name, value))))
+                    parse_arg(*kind, &mut cursor, level).map(|value| {
+                        let arg = match name {
+                            Cow::Borrowed(static_name) => Some((*static_name, value)),
+                            Cow::Owned(_) => None,
+                        };
+                        (None, arg)
+                    })
                 }
                 NodeKind::Root => unreachable!(),
             };

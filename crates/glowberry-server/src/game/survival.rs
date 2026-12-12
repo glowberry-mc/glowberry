@@ -1101,6 +1101,10 @@ impl Game {
     }
 
     fn die(&mut self, index: usize, attacker: Option<i32>) {
+        if self.guest.is_some() {
+            let conn = self.players[index].conn;
+            self.guest_player_death(conn);
+        }
         let player = &self.players[index];
         let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
         let key = vitals::death_message_key(kind, player.vitals.last_fall_distance);

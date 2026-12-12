@@ -14,6 +14,7 @@ mod enchantments;
 mod entity;
 mod experience;
 mod game;
+mod guest_launcher;
 mod inventory;
 mod loot;
 mod memory;
@@ -136,6 +137,14 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         shutdown: Notify::new(),
     });
 
+    let launch_plan = match guest_launcher::resolve(&shared.config.world) {
+        Ok(plan) => plan,
+        Err(message) => {
+            error!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     // Opened before anything else so a world Glowberry can't use stops startup.
     let world = match world::World::open(&shared.config) {
         Ok(world) => world,
@@ -152,7 +161,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     let game_shared = shared.clone();
     let game = std::thread::Builder::new()
         .name("game".into())
-        .spawn(move || game::run(game_shared, receiver, world, registrations.0))
+        .spawn(move || game::run(game_shared, receiver, world, registrations.0, launch_plan))
         .expect("spawning the game thread");
 
     // Networking is light next to the game thread; a couple of workers is plenty.

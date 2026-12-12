@@ -1,23 +1,49 @@
-//! Minimal opt-in C-ABI host bridge for a Tier 1 native guest isolate.
+//! Clean-room C-ABI v2 host bridge for a Tier 1 native guest isolate.
 //!
-//! Dormant unless `GLOWBERRY_GUEST_LIB` points to a compiled guest shared
-//! library. Speaks only Glowberry's domain events (player join, player leave,
-//! system messages).
+//! Completely dormant unless switched on (either by `GLOWBERRY_GUEST_LIB` or
+//! by automatic Tier 1 detection from `mods/`). Speaks only Glowberry's domain
+//! concepts (players, dimensions, blocks, items, loot, commands, chat, sounds
+//! and particles) with zero external class names.
 
 #![allow(unsafe_code)]
 
 use std::{
     collections::HashMap,
-    ffi::{CStr, CString, c_char, c_int, c_void},
+    ffi::{CStr, CString, c_char, c_double, c_int, c_void},
+    path::Path,
     ptr,
     time::Instant,
 };
 
-use glowberry_protocol::{Text, packets::play};
+use glowberry_data::{BlockId, BlockState, ItemId, StaticRegistry, TagKey, block};
+use glowberry_nbt::{Compound, Tag};
+use glowberry_protocol::{
+    Text, encode,
+    item::ItemStack,
+    packets::{
+        block::{BlockPos, BlockUpdate, Hand},
+        commands::{CommandSuggestions, Suggestion},
+        play::{self, LevelParticles, Sound, SoundSource},
+    },
+};
+use serde_json::Value;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use super::{ConnId, Game};
+use crate::{
+    entity::item::BLOCK_DROP_DELAY,
+    loot::{self, Breaking},
+    world::Dimension,
+};
+
+pub(super) const EVENT_TICK_START: u64 = 1 << 0;
+pub(super) const EVENT_TICK_END: u64 = 1 << 1;
+pub(super) const EVENT_PLAYER_DEATH: u64 = 1 << 4;
+pub(super) const EVENT_USE_BLOCK: u64 = 1 << 5;
+
+const ABI_VERSION: c_int = 2;
+const VTABLE_LEN: usize = 29;
 
 #[cfg(unix)]
 const RTLD_NOW: c_int = 2;
@@ -34,38 +60,83 @@ type CreateIsolateFn =
 type TearDownIsolateFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 type GuestInitFn = unsafe extern "C" fn(
     *mut c_void,
+    c_int,
+    *const c_char,
+    c_int,
     *const c_char,
     c_int,
     *mut c_void,
-    *const c_void,
-    *const c_void,
-    *const c_void,
-    *const c_void,
-    *const c_void,
+    *const *const c_void,
+    c_int,
 ) -> c_int;
+type GuestMaskFn = unsafe extern "C" fn(*mut c_void) -> i64;
+type GuestCtxFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
 type GuestJoinFn =
     unsafe extern "C" fn(*mut c_void, *mut c_void, i64, i64, i64, *const c_char, c_int) -> c_int;
-type GuestLeaveFn = unsafe extern "C" fn(*mut c_void, *mut c_void, i64) -> c_int;
+type GuestConnFn = unsafe extern "C" fn(*mut c_void, *mut c_void, i64) -> c_int;
+type GuestUseBlockFn = unsafe extern "C" fn(
+    *mut c_void,
+    *mut c_void,
+    i64,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+    c_int,
+) -> c_int;
+type GuestGetTreeFn = unsafe extern "C" fn(*mut c_void, *mut c_char, c_int) -> c_int;
+type GuestExecCmdFn =
+    unsafe extern "C" fn(*mut c_void, *mut c_void, i64, c_int, *const c_char, c_int) -> c_int;
+type GuestCompleteCmdFn = unsafe extern "C" fn(
+    *mut c_void,
+    *mut c_void,
+    i64,
+    c_int,
+    *const c_char,
+    c_int,
+    *mut c_char,
+    c_int,
+) -> c_int;
+type GuestHandleStatsFn = unsafe extern "C" fn(*mut c_void, *mut i64) -> c_int;
 
-enum GuestAction {
-    BroadcastPlain {
-        text: String,
-        overlay: bool,
-    },
-    BroadcastTranslated {
-        key: String,
-        arg0: String,
-        overlay: bool,
-    },
-    SendPlayerText {
-        conn: ConnId,
-        text: String,
-    },
+/// Context passed across a single C-ABI call while `Game.guest` is taken out
+/// of `Game` (eliminating aliasing and preventing re-entrant guest dispatch).
+struct CallCtx<'a> {
+    game: Option<&'a mut Game>,
+    known_names: &'a HashMap<Uuid, String>,
 }
 
-struct CallCtx<'a> {
-    known_names: &'a HashMap<Uuid, String>,
-    actions: Vec<GuestAction>,
+fn dim_from_id(id: c_int) -> Dimension {
+    match id {
+        1 => Dimension::Nether,
+        2 => Dimension::End,
+        _ => Dimension::Overworld,
+    }
+}
+
+fn dim_to_id(dim: Dimension) -> i64 {
+    match dim {
+        Dimension::Overworld => 0,
+        Dimension::Nether => 1,
+        Dimension::End => 2,
+    }
+}
+
+fn sound_source_from_ord(ord: c_int) -> SoundSource {
+    match ord {
+        0 => SoundSource::Master,
+        1 => SoundSource::Music,
+        2 => SoundSource::Records,
+        3 => SoundSource::Weather,
+        4 => SoundSource::Blocks,
+        5 => SoundSource::Hostile,
+        6 => SoundSource::Neutral,
+        7 => SoundSource::Players,
+        8 => SoundSource::Ambient,
+        9 => SoundSource::Voice,
+        _ => SoundSource::Players,
+    }
 }
 
 unsafe fn slice_str(ptr: *const c_char, len: c_int) -> String {
@@ -76,6 +147,92 @@ unsafe fn slice_str(ptr: *const c_char, len: c_int) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+unsafe fn write_str(s: &str, out_buf: *mut c_char, out_cap: c_int) -> c_int {
+    if out_buf.is_null() || out_cap <= 0 {
+        return 0;
+    }
+    let bytes = s.as_bytes();
+    let n = bytes.len().min(out_cap as usize);
+    unsafe {
+        ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf.cast::<u8>(), n);
+    }
+    n as c_int
+}
+
+fn json_value_to_nbt(v: &Value) -> Tag {
+    match v {
+        Value::Null => Tag::String(String::new().into_boxed_str()),
+        Value::Bool(b) => Tag::Byte(i8::from(*b)),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Tag::Int(i as i32)
+            } else {
+                Tag::Double(n.as_f64().unwrap_or(0.0))
+            }
+        }
+        Value::String(s) => Tag::String(s.clone().into_boxed_str()),
+        Value::Array(arr) => Tag::List(arr.iter().map(json_value_to_nbt).collect()),
+        Value::Object(map) => {
+            let mut c = Compound::new();
+            for (k, val) in map {
+                c.insert(k.as_str(), json_value_to_nbt(val));
+            }
+            Tag::Compound(Box::new(c))
+        }
+    }
+}
+
+fn text_from_json(json: &str) -> Text {
+    if let Ok(val) = serde_json::from_str::<Value>(json) {
+        Text::from_nbt(json_value_to_nbt(&val))
+    } else {
+        Text::plain(json.to_owned())
+    }
+}
+
+fn is_crop_block_name(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:wheat"
+            | "minecraft:carrots"
+            | "minecraft:potatoes"
+            | "minecraft:beetroots"
+            | "minecraft:torchflower_crop"
+            | "minecraft:pitcher_crop"
+    )
+}
+
+fn crop_max_age(name: &str) -> i32 {
+    match name {
+        "minecraft:wheat" | "minecraft:carrots" | "minecraft:potatoes" => 7,
+        "minecraft:beetroots" | "minecraft:nether_wart" => 3,
+        "minecraft:cocoa" => 2,
+        "minecraft:torchflower_crop" => 1,
+        "minecraft:pitcher_crop" => 4,
+        _ => 0,
+    }
+}
+
+fn clone_item_for_block(block_id: BlockId) -> i32 {
+    let name = block_id.name();
+    let mapped = match name {
+        "minecraft:wheat" => "minecraft:wheat_seeds",
+        "minecraft:carrots" => "minecraft:carrot",
+        "minecraft:potatoes" => "minecraft:potato",
+        "minecraft:beetroots" => "minecraft:beetroot_seeds",
+        "minecraft:nether_wart" => "minecraft:nether_wart",
+        "minecraft:cocoa" => "minecraft:cocoa_beans",
+        "minecraft:torchflower_crop" => "minecraft:torchflower_seeds",
+        "minecraft:pitcher_crop" => "minecraft:pitcher_pod",
+        _ => return i32::from(block_id.as_item().0),
+    };
+    ItemId::from_name(mapped).map_or_else(|| i32::from(block_id.as_item().0), |id| i32::from(id.0))
+}
+
+// =========================================================================
+// Vtable callbacks (0..28)
+// =========================================================================
+
 unsafe extern "C" fn cb_log(_ctx: *mut c_void, level: c_int, ptr: *const c_char, len: c_int) {
     let msg = unsafe { slice_str(ptr, len) };
     match level {
@@ -85,7 +242,15 @@ unsafe extern "C" fn cb_log(_ctx: *mut c_void, level: c_int, ptr: *const c_char,
     }
 }
 
-unsafe extern "C" fn cb_broadcast_plain(
+unsafe extern "C" fn cb_get_tick_count(ctx: *mut c_void) -> c_int {
+    if ctx.is_null() {
+        return 0;
+    }
+    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
+    call.game.as_ref().map_or(0, |g| g.ticks as c_int)
+}
+
+unsafe extern "C" fn cb_broadcast_text(
     ctx: *mut c_void,
     ptr: *const c_char,
     len: c_int,
@@ -95,29 +260,15 @@ unsafe extern "C" fn cb_broadcast_plain(
         return;
     }
     let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    call.actions.push(GuestAction::BroadcastPlain {
-        text: unsafe { slice_str(ptr, len) },
-        overlay: overlay != 0,
-    });
-}
-
-unsafe extern "C" fn cb_broadcast_translated(
-    ctx: *mut c_void,
-    key_ptr: *const c_char,
-    key_len: c_int,
-    arg_ptr: *const c_char,
-    arg_len: c_int,
-    overlay: c_int,
-) {
-    if ctx.is_null() {
-        return;
+    let json = unsafe { slice_str(ptr, len) };
+    if let Some(game) = call.game.as_deref() {
+        let text = text_from_json(&json);
+        info!(target: "glowberry::guest", broadcast = %json, "guest broadcast");
+        game.broadcast(&play::SystemChat {
+            text: &text,
+            overlay: overlay != 0,
+        });
     }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    call.actions.push(GuestAction::BroadcastTranslated {
-        key: unsafe { slice_str(key_ptr, key_len) },
-        arg0: unsafe { slice_str(arg_ptr, arg_len) },
-        overlay: overlay != 0,
-    });
 }
 
 unsafe extern "C" fn cb_send_player_text(
@@ -125,15 +276,22 @@ unsafe extern "C" fn cb_send_player_text(
     conn_id: i64,
     ptr: *const c_char,
     len: c_int,
+    overlay: c_int,
 ) {
     if ctx.is_null() {
         return;
     }
     let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    call.actions.push(GuestAction::SendPlayerText {
-        conn: conn_id as ConnId,
-        text: unsafe { slice_str(ptr, len) },
-    });
+    let json = unsafe { slice_str(ptr, len) };
+    if let Some(game) = call.game.as_deref() {
+        let text = text_from_json(&json);
+        if let Some(player) = game.all_players().find(|p| p.conn == conn_id as ConnId) {
+            player.send(&play::SystemChat {
+                text: &text,
+                overlay: overlay != 0,
+            });
+        }
+    }
 }
 
 unsafe extern "C" fn cb_lookup_cached_name(
@@ -143,7 +301,7 @@ unsafe extern "C" fn cb_lookup_cached_name(
     out_buf: *mut c_char,
     out_cap: c_int,
 ) -> c_int {
-    if ctx.is_null() || out_buf.is_null() || out_cap <= 0 {
+    if ctx.is_null() {
         return 0;
     }
     let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
@@ -152,34 +310,764 @@ unsafe extern "C" fn cb_lookup_cached_name(
     let Some(name) = call.known_names.get(&uuid) else {
         return 0;
     };
-    let bytes = name.as_bytes();
-    let copy_len = bytes.len().min(out_cap as usize);
-    unsafe {
-        ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf.cast::<u8>(), copy_len);
+    unsafe { write_str(name, out_buf, out_cap) }
+}
+
+unsafe extern "C" fn cb_get_player_state(
+    ctx: *mut c_void,
+    conn_id: i64,
+    out_i64: *mut i64,
+    out_f64: *mut c_double,
+    name_buf: *mut c_char,
+    name_cap: c_int,
+) -> c_int {
+    if ctx.is_null() || out_i64.is_null() || out_f64.is_null() {
+        return -1;
     }
-    copy_len as c_int
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return -1;
+    };
+    let prev = game.dimension();
+    let Some(idx) = game.locate(conn_id as ConnId) else {
+        return -1;
+    };
+    let dim_id = dim_to_id(game.dimension());
+    let perm = game
+        .commands
+        .permission(&game.shared, game.players[idx].uuid);
+    let p = &game.players[idx];
+    let raw_uuid = p.uuid.as_u128();
+    let hi = (raw_uuid >> 64) as u64 as i64;
+    let lo = raw_uuid as u64 as i64;
+    let gm = p.game_mode as i64;
+    let crouch = i64::from(p.sneaking);
+    let food = i64::from(p.vitals.food);
+    let xp_lvl = i64::from(p.experience.level);
+    let pos = p.position;
+    let yaw = f64::from(p.yaw);
+    let pitch = f64::from(p.pitch);
+    let vel = p.known_movement;
+    let name = p.name.clone();
+    game.enter(prev);
+
+    unsafe {
+        *out_i64.add(0) = hi;
+        *out_i64.add(1) = lo;
+        *out_i64.add(2) = dim_id;
+        *out_i64.add(3) = gm;
+        *out_i64.add(4) = crouch;
+        *out_i64.add(5) = food;
+        *out_i64.add(6) = xp_lvl;
+        *out_i64.add(7) = i64::from(perm);
+
+        *out_f64.add(0) = pos[0];
+        *out_f64.add(1) = pos[1];
+        *out_f64.add(2) = pos[2];
+        *out_f64.add(3) = yaw;
+        *out_f64.add(4) = pitch;
+        *out_f64.add(5) = vel[0];
+        *out_f64.add(6) = vel[1];
+        *out_f64.add(7) = vel[2];
+
+        write_str(&name, name_buf, name_cap)
+    }
+}
+
+unsafe extern "C" fn cb_find_player_by_name(
+    ctx: *mut c_void,
+    ptr: *const c_char,
+    len: c_int,
+) -> i64 {
+    if ctx.is_null() {
+        return -1;
+    }
+    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
+    let target = unsafe { slice_str(ptr, len) };
+    let Some(game) = call.game.as_deref() else {
+        return -1;
+    };
+    game.all_players()
+        .find(|p| p.name.eq_ignore_ascii_case(&target))
+        .map_or(-1, |p| p.conn as i64)
+}
+
+unsafe extern "C" fn cb_find_player_by_uuid(ctx: *mut c_void, hi: i64, lo: i64) -> i64 {
+    if ctx.is_null() {
+        return -1;
+    }
+    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
+    let raw = ((hi as u64 as u128) << 64) | (lo as u64 as u128);
+    let uuid = Uuid::from_u128(raw);
+    let Some(game) = call.game.as_deref() else {
+        return -1;
+    };
+    game.all_players()
+        .find(|p| p.uuid == uuid)
+        .map_or(-1, |p| p.conn as i64)
+}
+
+unsafe extern "C" fn cb_list_online_players(
+    ctx: *mut c_void,
+    out_conns: *mut i64,
+    cap: c_int,
+) -> c_int {
+    if ctx.is_null() || out_conns.is_null() || cap <= 0 {
+        return 0;
+    }
+    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref() else {
+        return 0;
+    };
+    let mut n = 0usize;
+    for p in game.all_players() {
+        if n >= cap as usize {
+            break;
+        }
+        unsafe {
+            *out_conns.add(n) = p.conn as i64;
+        }
+        n += 1;
+    }
+    n as c_int
+}
+
+unsafe extern "C" fn cb_get_player_hand(
+    ctx: *mut c_void,
+    conn_id: i64,
+    off_hand: c_int,
+    out_i32: *mut c_int,
+) -> c_int {
+    if ctx.is_null() || out_i32.is_null() {
+        return 0;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return 0;
+    };
+    let prev = game.dimension();
+    let Some(idx) = game.locate(conn_id as ConnId) else {
+        return 0;
+    };
+    let actor = game.players[idx].actor();
+    let stack = if off_hand != 0 {
+        actor.off_hand
+    } else {
+        actor.main_hand
+    };
+    let item_id = i32::from(stack.item().0);
+    let count = stack.count();
+    let max_dmg = i32::from(stack.item().max_damage().unwrap_or(0));
+    let is_hoe = TagKey::lookup("minecraft:item", "minecraft:hoes")
+        .is_some_and(|tag| tag.contains(u32::from(stack.item().0)));
+    game.enter(prev);
+    unsafe {
+        *out_i32.add(0) = item_id;
+        *out_i32.add(1) = count;
+        *out_i32.add(2) = 0;
+        *out_i32.add(3) = max_dmg;
+        *out_i32.add(4) = c_int::from(is_hoe);
+    }
+    1
+}
+
+unsafe extern "C" fn cb_set_player_hand_count(
+    ctx: *mut c_void,
+    conn_id: i64,
+    off_hand: c_int,
+    count: c_int,
+) {
+    if ctx.is_null() {
+        return;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return;
+    };
+    let prev = game.dimension();
+    if let Some(idx) = game.locate(conn_id as ConnId) {
+        let off = off_hand != 0;
+        let actor = game.players[idx].actor();
+        let cur = if off {
+            actor.off_hand.count()
+        } else {
+            actor.main_hand.count()
+        };
+        if count < cur {
+            game.players[idx].inventory.consume(off, cur - count.max(0));
+        }
+    }
+    game.enter(prev);
+}
+
+unsafe extern "C" fn cb_damage_held_item(
+    ctx: *mut c_void,
+    conn_id: i64,
+    off_hand: c_int,
+    amount: c_int,
+) {
+    if ctx.is_null() || amount <= 0 {
+        return;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return;
+    };
+    let prev = game.dimension();
+    if let Some(idx) = game.locate(conn_id as ConnId) {
+        game.damage_held_item(idx, off_hand != 0, amount.min(i32::from(u16::MAX)) as u16);
+    }
+    game.enter(prev);
+}
+
+unsafe extern "C" fn cb_add_exhaustion(ctx: *mut c_void, conn_id: i64, amount: c_double) {
+    if ctx.is_null() || amount <= 0.0 {
+        return;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return;
+    };
+    let prev = game.dimension();
+    if let Some(idx) = game.locate(conn_id as ConnId) {
+        game.players[idx].add_exhaustion(amount as f32);
+    }
+    game.enter(prev);
+}
+
+unsafe extern "C" fn cb_give_xp(ctx: *mut c_void, conn_id: i64, points: c_int) {
+    if ctx.is_null() || points == 0 {
+        return;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return;
+    };
+    let prev = game.dimension();
+    if let Some(idx) = game.locate(conn_id as ConnId) {
+        game.players[idx].experience.add(points);
+        let pkt = game.players[idx].experience.packet();
+        game.players[idx].send(&pkt);
+    }
+    game.enter(prev);
+}
+
+unsafe extern "C" fn cb_teleport_player(
+    ctx: *mut c_void,
+    conn_id: i64,
+    target_dim: c_int,
+    x: c_double,
+    y: c_double,
+    z: c_double,
+    yaw: c_double,
+    pitch: c_double,
+) -> c_int {
+    if ctx.is_null() {
+        return 0;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return 0;
+    };
+    let prev = game.dimension();
+    let Some(idx) = game.locate(conn_id as ConnId) else {
+        return 0;
+    };
+    let dest_dim = dim_from_id(target_dim);
+    let pos = [x, y, z];
+    let rot = [yaw as f32, pitch as f32];
+    if game.dimension() == dest_dim {
+        game.teleport_player(idx, pos, rot, [false; 5]);
+    } else {
+        let _ = game.change_dimension(idx, dest_dim, pos, rot, false);
+    }
+    game.enter(prev);
+    1
+}
+
+unsafe extern "C" fn cb_get_block_state(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    x: c_int,
+    y: c_int,
+    z: c_int,
+) -> c_int {
+    if ctx.is_null() {
+        return 0;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return 0;
+    };
+    let prev = game.dimension();
+    game.enter(dim_from_id(dim_id));
+    let state = game.world.block(BlockPos::new(x, y, z));
+    game.enter(prev);
+    state.0 as c_int
+}
+
+unsafe extern "C" fn cb_get_block_state_info(
+    _ctx: *mut c_void,
+    state_id: c_int,
+    out_i32: *mut c_int,
+    name_buf: *mut c_char,
+    name_cap: c_int,
+) -> c_int {
+    if out_i32.is_null() {
+        return 0;
+    }
+    let state = BlockState(state_id.max(0) as u16);
+    let block_id = state.block();
+    let name = block_id.name();
+    let is_crop = is_crop_block_name(name);
+    let age_val = state.get_str("age").and_then(|s| s.parse::<i32>().ok());
+    let has_age = age_val.is_some();
+    let age = age_val.unwrap_or(0);
+    let max_age = if has_age { crop_max_age(name) } else { 0 };
+    let clone_item = clone_item_for_block(block_id);
+    unsafe {
+        *out_i32.add(0) = i32::from(block_id.0);
+        *out_i32.add(1) = c_int::from(is_crop);
+        *out_i32.add(2) = c_int::from(has_age);
+        *out_i32.add(3) = age;
+        *out_i32.add(4) = max_age;
+        *out_i32.add(5) = clone_item;
+        write_str(name, name_buf, name_cap)
+    }
+}
+
+unsafe extern "C" fn cb_set_block_state_age(
+    _ctx: *mut c_void,
+    state_id: c_int,
+    new_age: c_int,
+) -> c_int {
+    let state = BlockState(state_id.max(0) as u16);
+    let age_str = new_age.to_string();
+    state
+        .with_str("age", &age_str)
+        .map_or(state_id, |s| s.0 as c_int)
+}
+
+unsafe extern "C" fn cb_set_block_and_update(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    x: c_int,
+    y: c_int,
+    z: c_int,
+    state_id: c_int,
+) -> c_int {
+    if ctx.is_null() {
+        return 0;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return 0;
+    };
+    let prev = game.dimension();
+    let target = dim_from_id(dim_id);
+    game.enter(target);
+    let pos = BlockPos::new(x, y, z);
+    let state = BlockState(state_id.max(0) as u16);
+    let changed = game.world.set_block(pos, state).is_some();
+    if changed {
+        game.broadcast_in(target, &BlockUpdate { pos, state });
+    }
+    game.enter(prev);
+    c_int::from(changed)
+}
+
+unsafe extern "C" fn cb_remove_block(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    x: c_int,
+    y: c_int,
+    z: c_int,
+    _is_moving: c_int,
+) -> c_int {
+    unsafe { cb_set_block_and_update(ctx, dim_id, x, y, z, block::AIR.0 as c_int) }
+}
+
+unsafe extern "C" fn cb_has_block_entity(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    x: c_int,
+    y: c_int,
+    z: c_int,
+) -> c_int {
+    if ctx.is_null() {
+        return 0;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return 0;
+    };
+    let prev = game.dimension();
+    game.enter(dim_from_id(dim_id));
+    let has = game.world.block_entity(BlockPos::new(x, y, z)).is_some();
+    game.enter(prev);
+    c_int::from(has)
+}
+
+unsafe extern "C" fn cb_may_interact(
+    ctx: *mut c_void,
+    conn_id: i64,
+    dim_id: c_int,
+    x: c_int,
+    y: c_int,
+    z: c_int,
+) -> c_int {
+    if ctx.is_null() {
+        return 1;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return 1;
+    };
+    let prev = game.dimension();
+    game.enter(dim_from_id(dim_id));
+    let allowed = if let Some(idx) = game
+        .players
+        .iter()
+        .position(|p| p.conn == conn_id as ConnId)
+    {
+        !game.spawn_protects(idx, BlockPos::new(x, y, z))
+    } else {
+        true
+    };
+    game.enter(prev);
+    c_int::from(allowed)
+}
+
+unsafe extern "C" fn cb_check_tag(
+    _ctx: *mut c_void,
+    is_item: c_int,
+    id: c_int,
+    ptr: *const c_char,
+    len: c_int,
+) -> c_int {
+    let tag_name = unsafe { slice_str(ptr, len) };
+    let registry = if is_item != 0 {
+        "minecraft:item"
+    } else {
+        "minecraft:block"
+    };
+    let ok = TagKey::lookup(registry, &tag_name).is_some_and(|tag| tag.contains(id.max(0) as u32));
+    c_int::from(ok)
+}
+
+unsafe extern "C" fn cb_lookup_registry(
+    _ctx: *mut c_void,
+    kind: c_int,
+    name_ptr: *const c_char,
+    name_len_or_id: c_int,
+    out_i32: *mut c_int,
+    out_name: *mut c_char,
+    out_name_cap: c_int,
+) -> c_int {
+    match kind {
+        0 => {
+            let name = unsafe { slice_str(name_ptr, name_len_or_id) };
+            BlockId::from_name(&name).map_or(-1, |id| i32::from(id.0))
+        }
+        1 => {
+            let name = unsafe { slice_str(name_ptr, name_len_or_id) };
+            ItemId::from_name(&name).map_or(-1, |id| i32::from(id.0))
+        }
+        2 => {
+            let id = name_len_or_id.max(0) as u16;
+            if StaticRegistry::get("minecraft:block")
+                .is_none_or(|r| usize::from(id) >= r.entries.len())
+            {
+                return -1;
+            }
+            i32::from(BlockId(id).as_item().0)
+        }
+        3 => {
+            let id = name_len_or_id.max(0) as u16;
+            if StaticRegistry::get("minecraft:item")
+                .is_none_or(|r| usize::from(id) >= r.entries.len())
+            {
+                return 0;
+            }
+            let iid = ItemId(id);
+            if !out_i32.is_null() {
+                unsafe {
+                    *out_i32 = i32::from(iid.max_damage().unwrap_or(0));
+                }
+            }
+            unsafe { write_str(iid.name(), out_name, out_name_cap) }
+        }
+        _ => -1,
+    }
+}
+
+unsafe extern "C" fn cb_get_block_drops(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    state_id: c_int,
+    x: c_int,
+    y: c_int,
+    z: c_int,
+    conn_id: i64,
+    off_hand: c_int,
+    out_pairs: *mut c_int,
+    max_pairs: c_int,
+) -> c_int {
+    if ctx.is_null() || out_pairs.is_null() || max_pairs <= 0 {
+        return 0;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return 0;
+    };
+    let prev = game.dimension();
+    game.enter(dim_from_id(dim_id));
+    let tool = game
+        .players
+        .iter()
+        .find(|p| p.conn == conn_id as ConnId)
+        .map(|p| {
+            let actor = p.actor();
+            if off_hand != 0 {
+                actor.off_hand.clone()
+            } else {
+                actor.main_hand.clone()
+            }
+        })
+        .unwrap_or_default();
+    let state = BlockState(state_id.max(0) as u16);
+    let pos = BlockPos::new(x, y, z);
+    let world = &game.world;
+    let block_at = |p: BlockPos| world.block(p);
+    let drops = loot::block_drops(
+        &Breaking {
+            state,
+            pos,
+            tool: &tool,
+            breaker: conn_id >= 0,
+            luck: 0.0,
+            explosion_radius: None,
+            block_at: &block_at,
+        },
+        &mut game.rng,
+    );
+    game.enter(prev);
+
+    let mut count = 0usize;
+    for stack in drops {
+        if stack.is_empty() || count >= max_pairs as usize {
+            break;
+        }
+        unsafe {
+            *out_pairs.add(count * 2) = i32::from(stack.item().0);
+            *out_pairs.add(count * 2 + 1) = stack.count();
+        }
+        count += 1;
+    }
+    count as c_int
+}
+
+unsafe extern "C" fn cb_pop_item_drop(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    x: c_int,
+    y: c_int,
+    z: c_int,
+    item_id: c_int,
+    count: c_int,
+) {
+    if ctx.is_null() || count <= 0 {
+        return;
+    }
+    let id = item_id.max(0) as u16;
+    if StaticRegistry::get("minecraft:item").is_none_or(|r| usize::from(id) >= r.entries.len()) {
+        return;
+    }
+    let iid = ItemId(id);
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return;
+    };
+    let prev = game.dimension();
+    game.enter(dim_from_id(dim_id));
+    let pos = [
+        f64::from(x) + 0.5 + game.rng.between_f64(-0.25, 0.25),
+        f64::from(y) + 0.5 + game.rng.between_f64(-0.25, 0.25),
+        f64::from(z) + 0.5 + game.rng.between_f64(-0.25, 0.25),
+    ];
+    let vel = [
+        game.rng.between_f64(-0.1, 0.1),
+        0.2,
+        game.rng.between_f64(-0.1, 0.1),
+    ];
+    let stack = ItemStack::new(iid, count, Default::default());
+    game.spawn_item(pos, vel, stack, BLOCK_DROP_DELAY, None);
+    game.enter(prev);
+}
+
+unsafe extern "C" fn cb_spawn_xp_orb(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    x: c_double,
+    y: c_double,
+    z: c_double,
+    amount: c_int,
+) {
+    if ctx.is_null() || amount <= 0 {
+        return;
+    }
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return;
+    };
+    let prev = game.dimension();
+    game.enter(dim_from_id(dim_id));
+    game.spawn_experience([x, y, z], amount);
+    game.enter(prev);
+}
+
+unsafe extern "C" fn cb_play_sound(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    x: c_double,
+    y: c_double,
+    z: c_double,
+    sound_ptr: *const c_char,
+    sound_len: c_int,
+    source_ord: c_int,
+    volume: c_double,
+    pitch: c_double,
+) {
+    if ctx.is_null() {
+        return;
+    }
+    let sound_id = unsafe { slice_str(sound_ptr, sound_len) };
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref_mut() else {
+        return;
+    };
+    let seed = game.rng.next_u64() as i64;
+    let packet = Sound {
+        id: &sound_id,
+        fixed_range: None,
+        source: sound_source_from_ord(source_ord),
+        position: [x, y, z],
+        volume: volume as f32,
+        pitch: pitch as f32,
+        seed,
+    };
+    game.broadcast_in(dim_from_id(dim_id), &packet);
+}
+
+unsafe extern "C" fn cb_send_particles(
+    ctx: *mut c_void,
+    dim_id: c_int,
+    part_ptr: *const c_char,
+    part_len: c_int,
+    x: c_double,
+    y: c_double,
+    z: c_double,
+    count: c_int,
+    dx: c_double,
+    dy: c_double,
+    dz: c_double,
+    speed: c_double,
+) {
+    if ctx.is_null() || count <= 0 {
+        return;
+    }
+    let name = unsafe { slice_str(part_ptr, part_len) };
+    let Some(particle_id) =
+        StaticRegistry::get("minecraft:particle_type").and_then(|reg| reg.id_of(&name))
+    else {
+        return;
+    };
+    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+    let Some(game) = call.game.as_deref() else {
+        return;
+    };
+    let packet = LevelParticles {
+        particle_id: particle_id as i32,
+        override_limiter: false,
+        always_show: false,
+        position: [x, y, z],
+        delta: [dx as f32, dy as f32, dz as f32],
+        speed: speed as f32,
+        count,
+    };
+    let body = encode(&packet);
+    let target = dim_from_id(dim_id);
+    if game.dimension() == target {
+        for p in &game.players {
+            p.send_bytes(body.clone());
+        }
+    } else {
+        game.broadcast_in(target, &packet);
+    }
+}
+
+fn build_vtable() -> [*const c_void; VTABLE_LEN] {
+    [
+        cb_log as *const c_void,
+        cb_get_tick_count as *const c_void,
+        cb_broadcast_text as *const c_void,
+        cb_send_player_text as *const c_void,
+        cb_lookup_cached_name as *const c_void,
+        cb_get_player_state as *const c_void,
+        cb_find_player_by_name as *const c_void,
+        cb_find_player_by_uuid as *const c_void,
+        cb_list_online_players as *const c_void,
+        cb_get_player_hand as *const c_void,
+        cb_set_player_hand_count as *const c_void,
+        cb_damage_held_item as *const c_void,
+        cb_add_exhaustion as *const c_void,
+        cb_give_xp as *const c_void,
+        cb_teleport_player as *const c_void,
+        cb_get_block_state as *const c_void,
+        cb_get_block_state_info as *const c_void,
+        cb_set_block_state_age as *const c_void,
+        cb_set_block_and_update as *const c_void,
+        cb_remove_block as *const c_void,
+        cb_has_block_entity as *const c_void,
+        cb_may_interact as *const c_void,
+        cb_check_tag as *const c_void,
+        cb_lookup_registry as *const c_void,
+        cb_get_block_drops as *const c_void,
+        cb_pop_item_drop as *const c_void,
+        cb_spawn_xp_orb as *const c_void,
+        cb_play_sound as *const c_void,
+        cb_send_particles as *const c_void,
+    ]
 }
 
 pub(super) struct Guest {
     _lib: *mut c_void,
     isolate_thread: *mut c_void,
     tear_down: Option<TearDownIsolateFn>,
+    event_mask: u64,
+    server_started: GuestCtxFn,
+    server_stopping: GuestCtxFn,
+    tick_start: GuestCtxFn,
+    tick_end: GuestCtxFn,
     on_join: GuestJoinFn,
-    on_leave: GuestLeaveFn,
+    on_leave: GuestConnFn,
+    on_death: GuestConnFn,
+    on_use_block: GuestUseBlockFn,
+    get_command_tree: GuestGetTreeFn,
+    execute_command: GuestExecCmdFn,
+    complete_command: GuestCompleteCmdFn,
+    handle_stats: Option<GuestHandleStatsFn>,
     known_names: HashMap<Uuid, String>,
 }
 
 impl Guest {
     #[cfg(unix)]
-    pub(super) fn load_from_env() -> Option<Box<Self>> {
-        let path = std::env::var("GLOWBERRY_GUEST_LIB").ok()?;
-        if path.is_empty() {
-            return None;
-        }
-        let cfg_dir =
-            std::env::var("GLOWBERRY_GUEST_CONFIG").unwrap_or_else(|_| "config".to_owned());
+    pub(super) fn load(lib_path: &Path, cfg_dir: &Path, world_dir: &Path) -> Option<Box<Self>> {
+        let path_str = lib_path.to_str()?;
+        let cfg_str = cfg_dir.to_str().unwrap_or("config");
+        let world_str = world_dir.to_str().unwrap_or("world");
         let started = Instant::now();
-        let c_path = CString::new(path.as_str()).ok()?;
+        let c_path = CString::new(path_str).ok()?;
         let lib = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };
         if lib.is_null() {
             let err = unsafe { dlerror() };
@@ -190,7 +1078,7 @@ impl Guest {
                     .to_string_lossy()
                     .into_owned()
             };
-            error!(path, error = %msg, "failed to open native guest library");
+            error!(path = path_str, error = %msg, "failed to open native guest library");
             return None;
         }
 
@@ -199,7 +1087,7 @@ impl Guest {
             let sym = unsafe { dlsym(lib, c_name.as_ptr()) };
             if sym.is_null() {
                 error!(
-                    path,
+                    path = path_str,
                     symbol = name,
                     "missing symbol in native guest library"
                 );
@@ -209,56 +1097,80 @@ impl Guest {
             }
         };
 
+        let load_opt_sym = |name: &str| -> Option<*mut c_void> {
+            let c_name = CString::new(name).ok()?;
+            let sym = unsafe { dlsym(lib, c_name.as_ptr()) };
+            (!sym.is_null()).then_some(sym)
+        };
+
         let create_iso: CreateIsolateFn =
             unsafe { std::mem::transmute(load_sym("graal_create_isolate")?) };
-        let tear_down: Option<TearDownIsolateFn> = unsafe {
-            let c_name = CString::new("graal_tear_down_isolate").ok()?;
-            let sym = dlsym(lib, c_name.as_ptr());
-            if sym.is_null() {
-                None
-            } else {
-                Some(std::mem::transmute::<*mut c_void, TearDownIsolateFn>(sym))
-            }
-        };
+        let tear_down: Option<TearDownIsolateFn> =
+            load_opt_sym("graal_tear_down_isolate").map(|s| unsafe { std::mem::transmute(s) });
         let init_fn: GuestInitFn = unsafe { std::mem::transmute(load_sym("gb_guest_init")?) };
+        let mask_fn: GuestMaskFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_get_event_mask")?) };
+        let server_started: GuestCtxFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_server_started")?) };
+        let server_stopping: GuestCtxFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_server_stopping")?) };
+        let tick_start: GuestCtxFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_tick_start")?) };
+        let tick_end: GuestCtxFn = unsafe { std::mem::transmute(load_sym("gb_guest_tick_end")?) };
         let on_join: GuestJoinFn =
             unsafe { std::mem::transmute(load_sym("gb_guest_on_player_join")?) };
-        let on_leave: GuestLeaveFn =
+        let on_leave: GuestConnFn =
             unsafe { std::mem::transmute(load_sym("gb_guest_on_player_leave")?) };
+        let on_death: GuestConnFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_on_player_death")?) };
+        let on_use_block: GuestUseBlockFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_on_use_block")?) };
+        let get_command_tree: GuestGetTreeFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_get_command_tree")?) };
+        let execute_command: GuestExecCmdFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_execute_command")?) };
+        let complete_command: GuestCompleteCmdFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_complete_command")?) };
+        let handle_stats: Option<GuestHandleStatsFn> =
+            load_opt_sym("gb_guest_handle_stats").map(|s| unsafe { std::mem::transmute(s) });
 
         let mut isolate: *mut c_void = ptr::null_mut();
         let mut thread: *mut c_void = ptr::null_mut();
         let rc = unsafe { create_iso(ptr::null_mut(), &mut isolate, &mut thread) };
         if rc != 0 || thread.is_null() {
-            error!(path, rc, "failed to create native guest isolate");
+            error!(path = path_str, rc, "failed to create native guest isolate");
             return None;
         }
 
+        let vtable = build_vtable();
         let known_names = HashMap::new();
         let mut call_ctx = CallCtx {
+            game: None,
             known_names: &known_names,
-            actions: Vec::new(),
         };
         let rc = unsafe {
             init_fn(
                 thread,
-                cfg_dir.as_ptr().cast::<c_char>(),
-                cfg_dir.len() as c_int,
+                ABI_VERSION,
+                cfg_str.as_ptr().cast::<c_char>(),
+                cfg_str.len() as c_int,
+                world_str.as_ptr().cast::<c_char>(),
+                world_str.len() as c_int,
                 (&mut call_ctx as *mut CallCtx<'_>).cast::<c_void>(),
-                cb_log as *const c_void,
-                cb_broadcast_plain as *const c_void,
-                cb_broadcast_translated as *const c_void,
-                cb_send_player_text as *const c_void,
-                cb_lookup_cached_name as *const c_void,
+                vtable.as_ptr(),
+                vtable.len() as c_int,
             )
         };
         if rc != 0 {
-            error!(path, rc, "native guest init failed");
+            error!(path = path_str, rc, "native guest init failed");
             return None;
         }
+        let event_mask = unsafe { mask_fn(thread) } as u64;
         info!(
-            path,
-            cfg_dir,
+            path = path_str,
+            cfg_dir = cfg_str,
+            world_dir = world_str,
+            event_mask = format_args!("0x{event_mask:x}"),
             elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
             "loaded Tier 1 native guest isolate"
         );
@@ -266,15 +1178,68 @@ impl Guest {
             _lib: lib,
             isolate_thread: thread,
             tear_down,
+            event_mask,
+            server_started,
+            server_stopping,
+            tick_start,
+            tick_end,
             on_join,
             on_leave,
+            on_death,
+            on_use_block,
+            get_command_tree,
+            execute_command,
+            complete_command,
+            handle_stats,
             known_names,
         }))
     }
 
     #[cfg(not(unix))]
-    pub(super) fn load_from_env() -> Option<Box<Self>> {
+    pub(super) fn load(_lib_path: &Path, _cfg_dir: &Path, _world_dir: &Path) -> Option<Box<Self>> {
         None
+    }
+
+    pub(super) fn event_mask(&self) -> u64 {
+        self.event_mask
+    }
+
+    pub(super) fn command_tree_json(&self) -> Option<String> {
+        let mut buf = vec![0u8; 65536];
+        let needed = unsafe {
+            (self.get_command_tree)(
+                self.isolate_thread,
+                buf.as_mut_ptr().cast::<c_char>(),
+                buf.len() as c_int,
+            )
+        };
+        if needed <= 0 {
+            return None;
+        }
+        if needed as usize > buf.len() {
+            buf.resize(needed as usize, 0);
+            let n2 = unsafe {
+                (self.get_command_tree)(
+                    self.isolate_thread,
+                    buf.as_mut_ptr().cast::<c_char>(),
+                    buf.len() as c_int,
+                )
+            };
+            if n2 <= 0 {
+                return None;
+            }
+            buf.truncate((n2 as usize).min(buf.len()));
+        } else {
+            buf.truncate(needed as usize);
+        }
+        String::from_utf8(buf).ok()
+    }
+
+    pub(super) fn handle_stats(&self) -> Option<(i64, i64, i64)> {
+        let f = self.handle_stats?;
+        let mut out = [0i64; 3];
+        let _ = unsafe { f(self.isolate_thread, out.as_mut_ptr()) };
+        Some((out[0], out[1], out[2]))
     }
 }
 
@@ -287,6 +1252,98 @@ impl Drop for Guest {
 }
 
 impl Game {
+    pub(super) fn init_guest(&mut self, guest: Box<Guest>) {
+        if let Some(tree_json) = guest.command_tree_json() {
+            self.commands.register_guest_tree(&tree_json);
+        }
+        self.guest = Some(guest);
+        self.guest_server_started();
+    }
+
+    pub(super) fn guest_mask(&self) -> u64 {
+        self.guest.as_ref().map_or(0, |g| g.event_mask())
+    }
+
+    pub(super) fn guest_server_started(&mut self) {
+        let Some(guest) = self.guest.take() else {
+            return;
+        };
+        let mut ctx = CallCtx {
+            game: Some(self),
+            known_names: &guest.known_names,
+        };
+        let rc = unsafe {
+            (guest.server_started)(
+                guest.isolate_thread,
+                (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+            )
+        };
+        if rc != 0 {
+            warn!(rc, "native guest server_started returned error");
+        }
+        self.guest = Some(guest);
+    }
+
+    pub(super) fn guest_server_stopping(&mut self) {
+        let Some(guest) = self.guest.take() else {
+            return;
+        };
+        let mut ctx = CallCtx {
+            game: Some(self),
+            known_names: &guest.known_names,
+        };
+        let rc = unsafe {
+            (guest.server_stopping)(
+                guest.isolate_thread,
+                (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+            )
+        };
+        if rc != 0 {
+            warn!(rc, "native guest server_stopping returned error");
+        }
+        self.guest = Some(guest);
+    }
+
+    pub(super) fn guest_tick_start(&mut self) {
+        if self.guest_mask() & EVENT_TICK_START == 0 {
+            return;
+        }
+        let Some(guest) = self.guest.take() else {
+            return;
+        };
+        let mut ctx = CallCtx {
+            game: Some(self),
+            known_names: &guest.known_names,
+        };
+        let _ = unsafe {
+            (guest.tick_start)(
+                guest.isolate_thread,
+                (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+            )
+        };
+        self.guest = Some(guest);
+    }
+
+    pub(super) fn guest_tick_end(&mut self) {
+        if self.guest_mask() & EVENT_TICK_END == 0 {
+            return;
+        }
+        let Some(guest) = self.guest.take() else {
+            return;
+        };
+        let mut ctx = CallCtx {
+            game: Some(self),
+            known_names: &guest.known_names,
+        };
+        let _ = unsafe {
+            (guest.tick_end)(
+                guest.isolate_thread,
+                (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+            )
+        };
+        self.guest = Some(guest);
+    }
+
     pub(super) fn guest_player_join(&mut self, conn: ConnId, uuid: Uuid, name: &str) {
         let Some(mut guest) = self.guest.take() else {
             return;
@@ -294,10 +1351,10 @@ impl Game {
         let raw = uuid.as_u128();
         let hi = (raw >> 64) as u64 as i64;
         let lo = raw as u64 as i64;
-        let actions = {
+        {
             let mut ctx = CallCtx {
+                game: Some(self),
                 known_names: &guest.known_names,
-                actions: Vec::new(),
             };
             let rc = unsafe {
                 (guest.on_join)(
@@ -313,21 +1370,19 @@ impl Game {
             if rc != 0 {
                 warn!(conn, rc, "native guest on_player_join returned error");
             }
-            ctx.actions
-        };
+        }
         guest.known_names.insert(uuid, name.to_owned());
         self.guest = Some(guest);
-        self.apply_guest_actions(actions);
     }
 
     pub(super) fn guest_player_leave(&mut self, conn: ConnId) {
         let Some(guest) = self.guest.take() else {
             return;
         };
-        let actions = {
+        {
             let mut ctx = CallCtx {
+                game: Some(self),
                 known_names: &guest.known_names,
-                actions: Vec::new(),
             };
             let rc = unsafe {
                 (guest.on_leave)(
@@ -339,45 +1394,171 @@ impl Game {
             if rc != 0 {
                 warn!(conn, rc, "native guest on_player_leave returned error");
             }
-            ctx.actions
-        };
+        }
         self.guest = Some(guest);
-        self.apply_guest_actions(actions);
     }
 
-    fn apply_guest_actions(&self, actions: Vec<GuestAction>) {
-        for action in actions {
-            match action {
-                GuestAction::BroadcastPlain { text, overlay } => {
-                    info!(target: "glowberry::guest", broadcast = %text, "guest broadcast");
-                    self.broadcast(&play::SystemChat {
-                        text: &Text::plain(text),
-                        overlay,
-                    });
-                }
-                GuestAction::BroadcastTranslated { key, arg0, overlay } => {
-                    let mut root = glowberry_nbt::Compound::new();
-                    root.insert("translate", key);
-                    root.insert("color", "yellow");
-                    if !arg0.is_empty() {
-                        root.insert("with", glowberry_nbt::Tag::List(vec![arg0.into()].into()));
-                    }
-                    let message = Text::from_nbt(glowberry_nbt::Tag::Compound(Box::new(root)));
-                    self.broadcast(&play::SystemChat {
-                        text: &message,
-                        overlay,
-                    });
-                }
-                GuestAction::SendPlayerText { conn, text } => {
-                    info!(target: "glowberry::guest", conn, pm = %text, "guest private message");
-                    if let Some(player) = self.all_players().find(|p| p.conn == conn) {
-                        player.send(&play::SystemChat {
-                            text: &Text::plain(text),
-                            overlay: false,
-                        });
-                    }
-                }
+    pub(super) fn guest_player_death(&mut self, conn: ConnId) {
+        if self.guest_mask() & EVENT_PLAYER_DEATH == 0 {
+            return;
+        }
+        let Some(guest) = self.guest.take() else {
+            return;
+        };
+        {
+            let mut ctx = CallCtx {
+                game: Some(self),
+                known_names: &guest.known_names,
+            };
+            let _ = unsafe {
+                (guest.on_death)(
+                    guest.isolate_thread,
+                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    conn as i64,
+                )
+            };
+        }
+        self.guest = Some(guest);
+    }
+
+    /// Returns true if the guest consumed or cancelled the block interaction.
+    pub(super) fn guest_use_block(
+        &mut self,
+        index: usize,
+        pos: BlockPos,
+        face: glowberry_data::property::Direction,
+        hand: Hand,
+    ) -> bool {
+        if self.guest_mask() & EVENT_USE_BLOCK == 0 {
+            return false;
+        }
+        let Some(guest) = self.guest.take() else {
+            return false;
+        };
+        let conn = self.players[index].conn;
+        let dim_id = dim_to_id(self.dimension()) as c_int;
+        let face_ord = match face {
+            glowberry_data::property::Direction::Down => 0,
+            glowberry_data::property::Direction::Up => 1,
+            glowberry_data::property::Direction::North => 2,
+            glowberry_data::property::Direction::South => 3,
+            glowberry_data::property::Direction::West => 4,
+            glowberry_data::property::Direction::East => 5,
+        };
+        let off_hand = c_int::from(hand == Hand::Off);
+        let result = {
+            let mut ctx = CallCtx {
+                game: Some(self),
+                known_names: &guest.known_names,
+            };
+            unsafe {
+                (guest.on_use_block)(
+                    guest.isolate_thread,
+                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    conn as i64,
+                    dim_id,
+                    pos.x,
+                    pos.y,
+                    pos.z,
+                    face_ord,
+                    off_hand,
+                )
             }
+        };
+        self.guest = Some(guest);
+        result != 0
+    }
+
+    pub(super) fn guest_execute_command(&mut self, source: usize, level: u8, input: &str) {
+        let Some(guest) = self.guest.take() else {
+            return;
+        };
+        let conn = self.players[source].conn;
+        {
+            let mut ctx = CallCtx {
+                game: Some(self),
+                known_names: &guest.known_names,
+            };
+            let _ = unsafe {
+                (guest.execute_command)(
+                    guest.isolate_thread,
+                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    conn as i64,
+                    c_int::from(level),
+                    input.as_ptr().cast::<c_char>(),
+                    input.len() as c_int,
+                )
+            };
+        }
+        self.guest = Some(guest);
+    }
+
+    pub(super) fn guest_complete_command(
+        &mut self,
+        source: usize,
+        level: u8,
+        id: i32,
+        input: &str,
+    ) {
+        let Some(guest) = self.guest.take() else {
+            return;
+        };
+        let conn = self.players[source].conn;
+        let mut buf = vec![0u8; 16384];
+        let written = {
+            let mut ctx = CallCtx {
+                game: Some(self),
+                known_names: &guest.known_names,
+            };
+            unsafe {
+                (guest.complete_command)(
+                    guest.isolate_thread,
+                    (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
+                    conn as i64,
+                    c_int::from(level),
+                    input.as_ptr().cast::<c_char>(),
+                    input.len() as c_int,
+                    buf.as_mut_ptr().cast::<c_char>(),
+                    buf.len() as c_int,
+                )
+            }
+        };
+        self.guest = Some(guest);
+
+        #[derive(serde::Deserialize)]
+        struct CompResp {
+            start: i32,
+            length: i32,
+            matches: Vec<String>,
+        }
+
+        let mut start = 0;
+        let mut length = 0;
+        let mut suggestions = Vec::new();
+        if written > 0 {
+            let n = (written as usize).min(buf.len());
+            if let Ok(json) = std::str::from_utf8(&buf[..n])
+                && let Ok(resp) = serde_json::from_str::<CompResp>(json)
+            {
+                start = resp.start;
+                length = resp.length;
+                suggestions = resp
+                    .matches
+                    .into_iter()
+                    .map(|text| Suggestion {
+                        text,
+                        tooltip: None,
+                    })
+                    .collect();
+            }
+        }
+        if let Some(player) = self.players.get(source) {
+            player.send(&CommandSuggestions {
+                id,
+                start,
+                length,
+                suggestions: &suggestions,
+            });
         }
     }
 }

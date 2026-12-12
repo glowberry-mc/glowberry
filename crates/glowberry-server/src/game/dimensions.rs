@@ -236,6 +236,9 @@ impl Game {
     /// Saves every dimension and waits for the writes, the overworld last:
     /// its IO thread also keeps `level.dat` and the player files.
     pub(super) fn shutdown(mut self) {
+        if self.guest.is_some() {
+            self.guest_server_stopping();
+        }
         for dimension in Dimension::ALL {
             if self.is_open(dimension) {
                 self.enter(dimension);

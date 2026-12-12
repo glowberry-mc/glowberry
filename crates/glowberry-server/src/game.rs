@@ -140,11 +140,21 @@ pub fn run(
     events: Receiver<Event>,
     world: World,
     after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
+    launch_plan: crate::guest_launcher::LaunchPlan,
 ) {
     let mut game = Game::new(shared, world);
     game.after_break = after_break;
     #[cfg(feature = "plugins")]
     game.load_plugins();
+    if let crate::guest_launcher::LaunchPlan::Tier1 {
+        lib_path,
+        config_dir,
+        world_dir,
+    } = launch_plan
+        && let Some(guest) = guest::Guest::load(&lib_path, &config_dir, &world_dir)
+    {
+        game.init_guest(guest);
+    }
     let mut next_tick = Instant::now();
     // Time spent on packets and other events since the last tick, which
     // counts towards the next one as it would in vanilla.
@@ -571,7 +581,7 @@ impl Game {
             plugin_events: 0,
             #[cfg(feature = "plugins")]
             plugin_reload: None,
-            guest: guest::Guest::load_from_env(),
+            guest: None,
             rules,
             changes: Changes::default(),
             autosave: true,
@@ -1875,6 +1885,38 @@ impl Game {
         }
         let protected = self.spawn_protects(index, packet.hit.pos);
         let (min_y, max_y) = (self.world.min_y(), self.world.max_y());
+        let hit = packet.hit;
+        let pos = hit.pos;
+        if self.guest.is_some() {
+            let can_guest_use = self.players.get(index).is_some_and(|player| {
+                let actor = player.actor();
+                let location = hit.location();
+                let centre = [pos.x, pos.y, pos.z].map(|c| f64::from(c) + 0.5);
+                actor.can_reach(pos)
+                    && (0..3).all(|i| (location[i] - centre[i]).abs() < 1.0000001)
+                    && pos.y <= max_y
+                    && pos.y >= min_y
+                    && !protected
+                    && player.awaiting_teleport.is_none()
+                    && player.game_mode != GameMode::Spectator
+            });
+            if can_guest_use && self.guest_use_block(index, pos, hit.face, packet.hand) {
+                let world_block = self.world.block(pos);
+                let adj = block::relative(pos, hit.face);
+                let adj_block = self.world.block(adj);
+                if let Some(player) = self.players.get(index) {
+                    player.send(&BlockUpdate {
+                        pos,
+                        state: world_block,
+                    });
+                    player.send(&BlockUpdate {
+                        pos: adj,
+                        state: adj_block,
+                    });
+                }
+                return;
+            }
+        }
         let Game {
             players,
             world,
@@ -1886,8 +1928,6 @@ impl Game {
             return;
         };
         let actor = player.actor();
-        let hit = packet.hit;
-        let pos = hit.pos;
         if !actor.can_reach(pos) {
             return;
         }
@@ -2185,6 +2225,9 @@ impl Game {
             self.finish_plugin_reload();
         }
         self.ticks += 1;
+        if self.guest.is_some() {
+            self.guest_tick_start();
+        }
         // Vanilla ticks its levels in this order, the overworld first.
         self.enter(Dimension::Overworld);
         self.world.tick();
@@ -2203,6 +2246,9 @@ impl Game {
             self.finish_dimension_tick();
         }
         self.run_travels();
+        if self.guest.is_some() {
+            self.guest_tick_end();
+        }
         if self.autosave && self.ticks.is_multiple_of(AUTOSAVE_TICKS) {
             self.save();
         }
@@ -2212,6 +2258,7 @@ impl Game {
             let (chunks, entities) = self.totals();
             // The minute before this tick.
             let times = self.tick_times.summary();
+            let guest_handles = self.guest.as_ref().and_then(|g| g.handle_stats());
             info!(
                 players = self.online(),
                 chunks,
@@ -2220,6 +2267,7 @@ impl Game {
                 mspt_mean = times.mean,
                 mspt_p95 = times.p95,
                 mspt_max = times.worst,
+                guest_handles = ?guest_handles,
                 "status"
             );
         }

@@ -107,7 +107,7 @@ impl CommandArgument {
 pub enum NodeKind<Name> {
     Root,
     Literal(Name),
-    Argument(&'static str, CommandArgument),
+    Argument(Name, CommandArgument),
 }
 
 /// The client's source for completions on an argument node.
