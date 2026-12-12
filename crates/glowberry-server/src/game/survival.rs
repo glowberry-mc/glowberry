@@ -536,9 +536,16 @@ impl Game {
     /// wears and the loot drops if the tool was right for it. Returns false
     /// if the block stayed.
     pub(super) fn destroy_block(&mut self, index: usize, pos: BlockPos) -> bool {
+        if self.guest.is_some() && !self.guest_break(index, pos, self.world.block(pos), None) {
+            return false;
+        }
+        let had_entity = self.guest.is_some() && self.world.block_entity(pos).is_some();
         let Some((state, removed)) = self.break_one(index, pos, true) else {
             return false;
         };
+        if removed && self.guest.is_some() {
+            self.guest_break(index, pos, state, Some(had_entity));
+        }
         if removed && !self.after_break.is_empty() {
             let handlers = std::mem::take(&mut self.after_break);
             let mut action = ModBreak { game: self, index };
@@ -1101,10 +1108,16 @@ impl Game {
     }
 
     fn die(&mut self, index: usize, attacker: Option<i32>) {
-        if self.guest.is_some() {
+        let index = if self.guest.is_some() {
             let conn = self.players[index].conn;
             self.guest_player_death(conn);
-        }
+            let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
+                return;
+            };
+            index
+        } else {
+            index
+        };
         let player = &self.players[index];
         let kind = player.vitals.last_damage.unwrap_or(DamageKind::OutOfWorld);
         let key = vitals::death_message_key(kind, player.vitals.last_fall_distance);

@@ -327,10 +327,10 @@ pub(super) fn execute(game: &mut Game, source: usize, input: &str) {
             game.plugin_command(source, slot, handler);
             Ok(())
         }
-        Some(Execute::Guest) => {
-            game.guest_execute_command(source, level, input);
-            Ok(())
-        }
+        // Direct guest commands have already gone to the guest dispatcher.
+        Some(Execute::Guest) => Err(CommandError::new(
+            "Fabric commands cannot run through execute",
+        )),
         _ => Err(parsed.error.unwrap_or_else(|| {
             let key = if parsed.cursor != input.len() && parsed.node != 0 {
                 "command.unknown.argument"

@@ -640,6 +640,9 @@ impl Game {
             } => {
                 if let Some(index) = self.locate(conn) {
                     self.handle_packet(index, packet);
+                    if self.guest.is_some() {
+                        self.finish_guest_transfers();
+                    }
                 }
             }
         }
@@ -1783,6 +1786,10 @@ impl Game {
             },
             play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => self.respawn(index),
             play::Serverbound::ClientCommand(_) => {}
+            play::Serverbound::CustomPayload { channel, data } => {
+                let conn = player.conn;
+                self.guest_payload(conn, &channel, &data);
+            }
             play::Serverbound::ModList => {}
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
         }
@@ -1920,9 +1927,16 @@ impl Game {
             messages.push(too_high());
         }
         let can_use = messages.is_empty() && player.game_mode != GameMode::Spectator;
-        let handled = can_use
-            && self.guest.is_some()
-            && self.guest_use_block(index, pos, hit.face, packet.hand);
+        let (index, handled) = if can_use && self.guest.is_some() {
+            let conn = player.conn;
+            let handled = self.guest_use_block(index, pos, hit.face, packet.hand);
+            let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
+                return;
+            };
+            (index, handled)
+        } else {
+            (index, false)
+        };
 
         let Game {
             players,
@@ -2227,6 +2241,9 @@ impl Game {
                 self.world.tick_at(time);
             }
             self.tick_dimension();
+            if self.guest.is_some() {
+                self.finish_guest_transfers();
+            }
             // A join can leave the game thread in the newcomer's dimension.
             self.enter(dimension);
             self.finish_dimension_tick();

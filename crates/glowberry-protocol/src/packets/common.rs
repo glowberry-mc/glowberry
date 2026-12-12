@@ -36,19 +36,28 @@ impl Clientbound for ConfigurationTransfer<'_> {
 
 /// Validates the mod list. Glowberry needs no client mod state.
 pub(super) fn read_mod_list(r: &mut Reader<'_>) -> Result<bool, DecodeError> {
+    Ok(matches!(read_payload(r)?, Payload::ModList))
+}
+
+pub(super) enum Payload<'a> {
+    ModList,
+    Brand,
+    Custom(&'a str, &'a [u8]),
+}
+
+pub(super) fn read_payload<'a>(r: &mut Reader<'a>) -> Result<Payload<'a>, DecodeError> {
     match r.identifier()? {
         "minecraft:mod_list" | ":mod_list" | "mod_list" => {}
         "minecraft:brand" | ":brand" | "brand" => {
             r.string(32_767)?;
             r.finish()?;
-            return Ok(false);
+            return Ok(Payload::Brand);
         }
-        _ => {
+        channel => {
             if r.remaining() > 32_767 {
                 return Err(DecodeError::Invalid("custom payload is too large"));
             }
-            r.bytes(r.remaining())?;
-            return Ok(false);
+            return Ok(Payload::Custom(channel, r.bytes(r.remaining())?));
         }
     }
     let mods = r.varint()?;
@@ -69,7 +78,7 @@ pub(super) fn read_mod_list(r: &mut Reader<'_>) -> Result<bool, DecodeError> {
     if r.remaining() != 0 {
         return Err(DecodeError::Invalid("trailing mod list payload"));
     }
-    Ok(true)
+    Ok(Payload::ModList)
 }
 
 #[cfg(test)]

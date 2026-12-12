@@ -179,9 +179,10 @@ impl PendingAddresses {
     }
 }
 
-/// What every login shares: the session lookup slots and the login timer.
+/// Session lookup slots, timeout and play packet settings shared by all connections.
 #[derive(Clone)]
 struct Logins {
+    guest_payloads: bool,
     lookups: Arc<Semaphore>,
     timeout: Duration,
 }
@@ -189,17 +190,25 @@ struct Logins {
 impl Default for Logins {
     fn default() -> Self {
         Self {
+            guest_payloads: false,
             lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
             timeout: LOGIN_TIMEOUT,
         }
     }
 }
 
-pub async fn serve(shared: Arc<Shared>, events: Sender<Event>) -> io::Result<()> {
+pub async fn serve(
+    shared: Arc<Shared>,
+    events: Sender<Event>,
+    guest_payloads: bool,
+) -> io::Result<()> {
     let listener = TcpListener::bind(shared.config.bind).await?;
     info!("listening on {}", shared.config.bind);
     let next_conn = AtomicU64::new(0);
-    let logins = Logins::default();
+    let logins = Logins {
+        guest_payloads,
+        ..Logins::default()
+    };
     let pending = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
     let mut addresses = PendingAddresses::default();
     let mut throttle = Throttle {
@@ -339,7 +348,18 @@ async fn handle(
     stream.set_nodelay(true)?;
     let mut conn = Conn::new(stream);
     match before_play(&mut conn, peer_ip, &shared, &logins).await? {
-        Some(profile) => play(conn, peer_ip, id, profile, events, Some(pending)).await,
+        Some(profile) => {
+            play(
+                conn,
+                peer_ip,
+                id,
+                profile,
+                events,
+                Some(pending),
+                logins.guest_payloads,
+            )
+            .await
+        }
         None => Ok(()),
     }
 }
@@ -759,6 +779,7 @@ async fn play(
     profile: Profile,
     events: Sender<Event>,
     pending: Option<PendingConnection>,
+    guest_payloads: bool,
 ) -> Result<(), ConnError> {
     let Conn {
         mut stream,
@@ -787,7 +808,7 @@ async fn play(
     }
 
     let result = tokio::select! {
-        result = read_play(&mut reader, &mut read_buf, &mut decoder, id, &events, &queue) => result,
+        result = read_play(&mut reader, &mut read_buf, &mut decoder, id, &events, &queue, guest_payloads) => result,
         result = write_play(&mut writer, &mut write_buf, &mut encoder, &queue) => result,
     };
     drop(queue);
@@ -847,6 +868,7 @@ async fn read_play(
     id: ConnId,
     events: &Sender<Event>,
     queue: &queue::OutboundReceiver,
+    guest_payloads: bool,
 ) -> Result<(), ConnError> {
     let mut packets = Instant::now();
     let mut bytes = packets;
@@ -881,7 +903,7 @@ async fn read_play(
         bytes = bytes.max(now) + byte_cost;
 
         let permit = queue.admit_packet(body_len).await;
-        let packet = play::Serverbound::decode(&frame.decode()?)?;
+        let packet = play::Serverbound::decode_play(&frame.decode()?, guest_payloads)?;
         if matches!(
             packet,
             play::Serverbound::Other(_) | play::Serverbound::ModList
@@ -963,6 +985,7 @@ mod tests {
 
     fn logins(lookups: usize, timeout: Duration) -> Logins {
         Logins {
+            guest_payloads: false,
             lookups: Arc::new(Semaphore::new(lookups)),
             timeout,
         }
@@ -1463,6 +1486,7 @@ mod tests {
             },
             send,
             None,
+            false,
         ));
 
         let mut client = Client {
@@ -1513,6 +1537,7 @@ mod tests {
                 1,
                 &send,
                 &queue,
+                false,
             )
             .await
         });

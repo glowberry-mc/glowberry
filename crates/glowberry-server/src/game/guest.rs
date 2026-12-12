@@ -1,4 +1,4 @@
-//! Clean-room C-ABI v2 host bridge for a Tier 1 native guest isolate.
+//! Clean-room C-ABI v3 host bridge for a Tier 1 native guest isolate.
 //!
 //! Completely dormant unless switched on (either by `GLOWBERRY_GUEST_LIB` or
 //! by automatic Tier 1 detection from `mods/`). Speaks only Glowberry's domain
@@ -19,7 +19,7 @@ use glowberry_data::{
 };
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
-    Text, encode,
+    Text,
     item::ItemStack,
     packets::{
         block::{BlockPos, Hand},
@@ -44,8 +44,8 @@ pub(super) const EVENT_TICK_END: u64 = 1 << 1;
 pub(super) const EVENT_PLAYER_DEATH: u64 = 1 << 4;
 pub(super) const EVENT_USE_BLOCK: u64 = 1 << 5;
 
-const ABI_VERSION: c_int = 2;
-const VTABLE_LEN: usize = 29;
+const ABI_VERSION: c_int = 3;
+const VTABLE_LEN: usize = 30;
 
 #[cfg(unix)]
 const RTLD_NOW: c_int = 2;
@@ -87,6 +87,15 @@ type GuestUseBlockFn = unsafe extern "C" fn(
     c_int,
     c_int,
 ) -> c_int;
+type GuestPayloadFn = unsafe extern "C" fn(
+    *mut c_void,
+    *mut c_void,
+    i64,
+    *const c_char,
+    c_int,
+    *const u8,
+    c_int,
+) -> c_int;
 type GuestGetTreeFn = unsafe extern "C" fn(*mut c_void, *mut c_char, c_int) -> c_int;
 type GuestExecCmdFn =
     unsafe extern "C" fn(*mut c_void, *mut c_void, i64, c_int, *const c_char, c_int) -> c_int;
@@ -106,16 +115,35 @@ type GuestHandleStatsFn = unsafe extern "C" fn(*mut c_void, *mut i64) -> c_int;
 /// of `Game` (eliminating aliasing and preventing re-entrant guest dispatch).
 struct CallCtx<'a> {
     game: Option<&'a mut Game>,
+    // Damage can run inside loops that still hold player indices.
+    deferred: Option<&'a mut Vec<Transfer>>,
     // A first-time player is already in the live list when their join hook runs.
     first_join: Option<Uuid>,
 }
 
-fn dim_from_id(id: c_int) -> Dimension {
+struct Transfer {
+    conn: ConnId,
+    target: Dimension,
+    pos: [f64; 3],
+    rot: [f32; 2],
+}
+
+fn dimension(game: &Game, id: c_int) -> Option<Dimension> {
     match id {
-        1 => Dimension::Nether,
-        2 => Dimension::End,
-        _ => Dimension::Overworld,
+        0 => Some(Dimension::Overworld),
+        1 => Some(Dimension::Nether),
+        2 if game.shared.config.experimental_end => Some(Dimension::End),
+        _ => None,
     }
+}
+
+// World access may borrow an existing dimension, only travel may open one.
+fn open_dimension(game: &Game, id: c_int) -> Option<Dimension> {
+    dimension(game, id).filter(|&d| game.is_open(d))
+}
+
+fn valid_block(x: i32, y: i32, z: i32) -> bool {
+    super::commands::valid_teleport_position([x, y, z].map(f64::from))
 }
 
 fn dim_to_id(dim: Dimension) -> i64 {
@@ -143,7 +171,7 @@ fn sound_source_from_ord(ord: c_int) -> SoundSource {
 }
 
 unsafe fn slice_str(ptr: *const c_char, len: c_int) -> String {
-    if ptr.is_null() || len <= 0 {
+    if ptr.is_null() || !(1..=1_048_576).contains(&len) {
         return String::new();
     }
     let bytes = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len as usize) };
@@ -233,24 +261,47 @@ fn clone_item_for_block(block_id: BlockId) -> i32 {
 }
 
 // =========================================================================
-// Vtable callbacks (0..28)
+// Vtable callbacks (0..29)
 // =========================================================================
 
-unsafe extern "C" fn cb_log(_ctx: *mut c_void, level: c_int, ptr: *const c_char, len: c_int) {
-    let msg = unsafe { slice_str(ptr, len) };
-    match level {
-        0 => tracing::debug!(target: "glowberry::guest", "{msg}"),
-        2 => error!(target: "glowberry::guest", "{msg}"),
-        _ => info!(target: "glowberry::guest", "{msg}"),
+// A panic must never unwind through a C function pointer into the isolate.
+fn guarded<R>(fallback: R, run: impl FnOnce() -> R) -> R {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or(fallback)
+}
+
+// A callback can temporarily switch to another open dimension. Restore the
+// caller's world on all exits, including a failed player or registry lookup.
+fn with_context<R>(
+    call: Option<&mut CallCtx<'_>>,
+    fallback: R,
+    run: impl FnOnce(&mut CallCtx<'_>) -> R,
+) -> R {
+    let Some(call) = call else {
+        return fallback;
+    };
+    let previous = call.game.as_deref().map(Game::dimension);
+    let result = guarded(fallback, || run(call));
+    if let (Some(game), Some(dim)) = (call.game.as_deref_mut(), previous) {
+        game.enter(dim);
     }
+    result
+}
+
+unsafe extern "C" fn cb_log(_ctx: *mut c_void, level: c_int, ptr: *const c_char, len: c_int) {
+    guarded((), || {
+        let msg = unsafe { slice_str(ptr, len) };
+        match level {
+            0 => tracing::debug!(target: "glowberry::guest", "{msg}"),
+            2 => error!(target: "glowberry::guest", "{msg}"),
+            _ => info!(target: "glowberry::guest", "{msg}"),
+        }
+    })
 }
 
 unsafe extern "C" fn cb_get_tick_count(ctx: *mut c_void) -> c_int {
-    if ctx.is_null() {
-        return 0;
-    }
-    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
-    call.game.as_ref().map_or(0, |g| g.ticks as c_int)
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        call.game.as_ref().map_or(0, |g| g.ticks as c_int)
+    })
 }
 
 unsafe extern "C" fn cb_broadcast_text(
@@ -259,18 +310,16 @@ unsafe extern "C" fn cb_broadcast_text(
     len: c_int,
     overlay: c_int,
 ) {
-    if ctx.is_null() {
-        return;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let json = unsafe { slice_str(ptr, len) };
-    if let Some(game) = call.game.as_deref() {
-        let text = text_from_json(&json);
-        game.broadcast(&play::SystemChat {
-            text: &text,
-            overlay: overlay != 0,
-        });
-    }
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        let json = unsafe { slice_str(ptr, len) };
+        if let Some(game) = call.game.as_deref() {
+            let text = text_from_json(&json);
+            game.broadcast(&play::SystemChat {
+                text: &text,
+                overlay: overlay != 0,
+            });
+        }
+    })
 }
 
 unsafe extern "C" fn cb_send_player_text(
@@ -280,20 +329,18 @@ unsafe extern "C" fn cb_send_player_text(
     len: c_int,
     overlay: c_int,
 ) {
-    if ctx.is_null() {
-        return;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let json = unsafe { slice_str(ptr, len) };
-    if let Some(game) = call.game.as_deref() {
-        let text = text_from_json(&json);
-        if let Some(player) = game.all_players().find(|p| p.conn == conn_id as ConnId) {
-            player.send(&play::SystemChat {
-                text: &text,
-                overlay: overlay != 0,
-            });
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        let json = unsafe { slice_str(ptr, len) };
+        if let Some(game) = call.game.as_deref() {
+            let text = text_from_json(&json);
+            if let Some(player) = game.all_players().find(|p| p.conn == conn_id as ConnId) {
+                player.send(&play::SystemChat {
+                    text: &text,
+                    overlay: overlay != 0,
+                });
+            }
         }
-    }
+    })
 }
 
 unsafe extern "C" fn cb_lookup_cached_name(
@@ -303,22 +350,20 @@ unsafe extern "C" fn cb_lookup_cached_name(
     out_buf: *mut c_char,
     out_cap: c_int,
 ) -> c_int {
-    if ctx.is_null() {
-        return 0;
-    }
-    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
-    let raw = ((uuid_hi as u64 as u128) << 64) | (uuid_lo as u64 as u128);
-    let uuid = Uuid::from_u128(raw);
-    let Some(game) = call.game.as_deref() else {
-        return 0;
-    };
-    if call.first_join == Some(uuid) {
-        return 0;
-    }
-    let Some(player) = game.all_players().find(|p| p.uuid == uuid) else {
-        return 0;
-    };
-    unsafe { write_str(&player.name, out_buf, out_cap) }
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        let raw = ((uuid_hi as u64 as u128) << 64) | (uuid_lo as u64 as u128);
+        let uuid = Uuid::from_u128(raw);
+        let Some(game) = call.game.as_deref() else {
+            return 0;
+        };
+        if call.first_join == Some(uuid) {
+            return 0;
+        }
+        let Some(player) = game.all_players().find(|p| p.uuid == uuid) else {
+            return 0;
+        };
+        unsafe { write_str(&player.name, out_buf, out_cap) }
+    })
 }
 
 unsafe extern "C" fn cb_get_player_state(
@@ -329,56 +374,54 @@ unsafe extern "C" fn cb_get_player_state(
     name_buf: *mut c_char,
     name_cap: c_int,
 ) -> c_int {
-    if ctx.is_null() || out_i64.is_null() || out_f64.is_null() {
-        return -1;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return -1;
-    };
-    let prev = game.dimension();
-    let Some(idx) = game.locate(conn_id as ConnId) else {
-        return -1;
-    };
-    let dim_id = dim_to_id(game.dimension());
-    let perm = game
-        .commands
-        .permission(&game.shared, game.players[idx].uuid);
-    let p = &game.players[idx];
-    let raw_uuid = p.uuid.as_u128();
-    let hi = (raw_uuid >> 64) as u64 as i64;
-    let lo = raw_uuid as u64 as i64;
-    let gm = p.game_mode as i64;
-    let crouch = i64::from(p.sneaking);
-    let food = i64::from(p.vitals.food);
-    let xp_lvl = i64::from(p.experience.level);
-    let pos = p.position;
-    let yaw = f64::from(p.yaw);
-    let pitch = f64::from(p.pitch);
-    let vel = p.known_movement;
-    let written = unsafe {
-        *out_i64.add(0) = hi;
-        *out_i64.add(1) = lo;
-        *out_i64.add(2) = dim_id;
-        *out_i64.add(3) = gm;
-        *out_i64.add(4) = crouch;
-        *out_i64.add(5) = food;
-        *out_i64.add(6) = xp_lvl;
-        *out_i64.add(7) = i64::from(perm);
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, -1, |call| {
+        if out_i64.is_null() || out_f64.is_null() {
+            return -1;
+        }
+        let Some(game) = call.game.as_deref_mut() else {
+            return -1;
+        };
+        let Some(idx) = game.locate(conn_id as ConnId) else {
+            return -1;
+        };
+        let dim_id = dim_to_id(game.dimension());
+        let perm = game
+            .commands
+            .permission(&game.shared, game.players[idx].uuid);
+        let p = &game.players[idx];
+        let raw_uuid = p.uuid.as_u128();
+        let hi = (raw_uuid >> 64) as u64 as i64;
+        let lo = raw_uuid as u64 as i64;
+        let gm = p.game_mode as i64;
+        let crouch = i64::from(p.sneaking);
+        let food = i64::from(p.vitals.food);
+        let xp_lvl = i64::from(p.experience.level);
+        let pos = p.position;
+        let yaw = f64::from(p.yaw);
+        let pitch = f64::from(p.pitch);
+        let vel = p.known_movement;
+        unsafe {
+            *out_i64.add(0) = hi;
+            *out_i64.add(1) = lo;
+            *out_i64.add(2) = dim_id;
+            *out_i64.add(3) = gm;
+            *out_i64.add(4) = crouch;
+            *out_i64.add(5) = food;
+            *out_i64.add(6) = xp_lvl;
+            *out_i64.add(7) = i64::from(perm);
 
-        *out_f64.add(0) = pos[0];
-        *out_f64.add(1) = pos[1];
-        *out_f64.add(2) = pos[2];
-        *out_f64.add(3) = yaw;
-        *out_f64.add(4) = pitch;
-        *out_f64.add(5) = vel[0];
-        *out_f64.add(6) = vel[1];
-        *out_f64.add(7) = vel[2];
+            *out_f64.add(0) = pos[0];
+            *out_f64.add(1) = pos[1];
+            *out_f64.add(2) = pos[2];
+            *out_f64.add(3) = yaw;
+            *out_f64.add(4) = pitch;
+            *out_f64.add(5) = vel[0];
+            *out_f64.add(6) = vel[1];
+            *out_f64.add(7) = vel[2];
 
-        write_str(&p.name, name_buf, name_cap)
-    };
-    game.enter(prev);
-    written
+            write_str(&p.name, name_buf, name_cap)
+        }
+    })
 }
 
 unsafe extern "C" fn cb_find_player_by_name(
@@ -386,32 +429,28 @@ unsafe extern "C" fn cb_find_player_by_name(
     ptr: *const c_char,
     len: c_int,
 ) -> i64 {
-    if ctx.is_null() {
-        return -1;
-    }
-    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
-    let target = unsafe { slice_str(ptr, len) };
-    let Some(game) = call.game.as_deref() else {
-        return -1;
-    };
-    game.all_players()
-        .find(|p| p.name.eq_ignore_ascii_case(&target))
-        .map_or(-1, |p| p.conn as i64)
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, -1, |call| {
+        let target = unsafe { slice_str(ptr, len) };
+        let Some(game) = call.game.as_deref() else {
+            return -1;
+        };
+        game.all_players()
+            .find(|p| p.name.eq_ignore_ascii_case(&target))
+            .map_or(-1, |p| p.conn as i64)
+    })
 }
 
 unsafe extern "C" fn cb_find_player_by_uuid(ctx: *mut c_void, hi: i64, lo: i64) -> i64 {
-    if ctx.is_null() {
-        return -1;
-    }
-    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
-    let raw = ((hi as u64 as u128) << 64) | (lo as u64 as u128);
-    let uuid = Uuid::from_u128(raw);
-    let Some(game) = call.game.as_deref() else {
-        return -1;
-    };
-    game.all_players()
-        .find(|p| p.uuid == uuid)
-        .map_or(-1, |p| p.conn as i64)
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, -1, |call| {
+        let raw = ((hi as u64 as u128) << 64) | (lo as u64 as u128);
+        let uuid = Uuid::from_u128(raw);
+        let Some(game) = call.game.as_deref() else {
+            return -1;
+        };
+        game.all_players()
+            .find(|p| p.uuid == uuid)
+            .map_or(-1, |p| p.conn as i64)
+    })
 }
 
 unsafe extern "C" fn cb_list_online_players(
@@ -419,24 +458,25 @@ unsafe extern "C" fn cb_list_online_players(
     out_conns: *mut i64,
     cap: c_int,
 ) -> c_int {
-    if ctx.is_null() || out_conns.is_null() || cap <= 0 {
-        return 0;
-    }
-    let call = unsafe { &*ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref() else {
-        return 0;
-    };
-    let mut n = 0usize;
-    for p in game.all_players() {
-        if n >= cap as usize {
-            break;
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        if out_conns.is_null() || cap <= 0 {
+            return 0;
         }
-        unsafe {
-            *out_conns.add(n) = p.conn as i64;
+        let Some(game) = call.game.as_deref() else {
+            return 0;
+        };
+        let mut n = 0usize;
+        for p in game.all_players() {
+            if n >= cap as usize {
+                break;
+            }
+            unsafe {
+                *out_conns.add(n) = p.conn as i64;
+            }
+            n += 1;
         }
-        n += 1;
-    }
-    n as c_int
+        n as c_int
+    })
 }
 
 unsafe extern "C" fn cb_get_player_hand(
@@ -445,36 +485,43 @@ unsafe extern "C" fn cb_get_player_hand(
     off_hand: c_int,
     out_i32: *mut c_int,
 ) -> c_int {
-    if ctx.is_null() || out_i32.is_null() {
-        return 0;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return 0;
-    };
-    let prev = game.dimension();
-    let Some(idx) = game.locate(conn_id as ConnId) else {
-        return 0;
-    };
-    let actor = game.players[idx].actor();
-    let stack = if off_hand != 0 {
-        actor.off_hand
-    } else {
-        actor.main_hand
-    };
-    let item_id = i32::from(stack.item().0);
-    let count = stack.count();
-    let max_dmg = i32::from(stack.item().max_damage().unwrap_or(0));
-    let is_hoe = tags::item::HOES.contains(u32::from(stack.item().0));
-    game.enter(prev);
-    unsafe {
-        *out_i32.add(0) = item_id;
-        *out_i32.add(1) = count;
-        *out_i32.add(2) = 0;
-        *out_i32.add(3) = max_dmg;
-        *out_i32.add(4) = c_int::from(is_hoe);
-    }
-    1
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        if out_i32.is_null() {
+            return 0;
+        }
+        let Some(game) = call.game.as_deref_mut() else {
+            return 0;
+        };
+        let Some(idx) = game.locate(conn_id as ConnId) else {
+            return 0;
+        };
+        let actor = game.players[idx].actor();
+        let stack = if off_hand != 0 {
+            actor.off_hand
+        } else {
+            actor.main_hand
+        };
+        let item_id = i32::from(stack.item().0);
+        let count = stack.count();
+        let damage = stack
+            .integer_component("minecraft:damage", Some(0))
+            .unwrap_or(0);
+        let max_dmg = stack
+            .integer_component(
+                "minecraft:max_damage",
+                stack.item().max_damage().map(i32::from),
+            )
+            .unwrap_or(0);
+        let is_hoe = tags::item::HOES.contains(u32::from(stack.item().0));
+        unsafe {
+            *out_i32.add(0) = item_id;
+            *out_i32.add(1) = count;
+            *out_i32.add(2) = damage;
+            *out_i32.add(3) = max_dmg;
+            *out_i32.add(4) = c_int::from(is_hoe);
+        }
+        1
+    })
 }
 
 unsafe extern "C" fn cb_set_player_hand_count(
@@ -483,27 +530,23 @@ unsafe extern "C" fn cb_set_player_hand_count(
     off_hand: c_int,
     count: c_int,
 ) {
-    if ctx.is_null() {
-        return;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return;
-    };
-    let prev = game.dimension();
-    if let Some(idx) = game.locate(conn_id as ConnId) {
-        let off = off_hand != 0;
-        let actor = game.players[idx].actor();
-        let cur = if off {
-            actor.off_hand.count()
-        } else {
-            actor.main_hand.count()
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        let Some(game) = call.game.as_deref_mut() else {
+            return;
         };
-        if count < cur {
-            game.players[idx].inventory.consume(off, cur - count.max(0));
+        if let Some(idx) = game.locate(conn_id as ConnId) {
+            let player = &mut game.players[idx];
+            let slot =
+                super::bows::hand_slot(player, if off_hand != 0 { Hand::Off } else { Hand::Main });
+            let held = player.inventory.slot(slot);
+            if !held.is_empty() {
+                let next = count.clamp(0, i32::from(held.max_stack_size()));
+                player
+                    .inventory
+                    .set_slot(slot, crate::inventory::with_count(held, next));
+            }
         }
-    }
-    game.enter(prev);
+    })
 }
 
 unsafe extern "C" fn cb_damage_held_item(
@@ -512,50 +555,47 @@ unsafe extern "C" fn cb_damage_held_item(
     off_hand: c_int,
     amount: c_int,
 ) {
-    if ctx.is_null() || amount <= 0 {
-        return;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return;
-    };
-    let prev = game.dimension();
-    if let Some(idx) = game.locate(conn_id as ConnId) {
-        game.damage_held_item(idx, off_hand != 0, amount.min(i32::from(u16::MAX)) as u16);
-    }
-    game.enter(prev);
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        if amount <= 0 {
+            return;
+        }
+        let Some(game) = call.game.as_deref_mut() else {
+            return;
+        };
+        if let Some(idx) = game.locate(conn_id as ConnId) {
+            game.damage_held_item(idx, off_hand != 0, amount.min(i32::from(u16::MAX)) as u16);
+        }
+    })
 }
 
 unsafe extern "C" fn cb_add_exhaustion(ctx: *mut c_void, conn_id: i64, amount: c_double) {
-    if ctx.is_null() || amount <= 0.0 {
-        return;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return;
-    };
-    let prev = game.dimension();
-    if let Some(idx) = game.locate(conn_id as ConnId) {
-        game.players[idx].add_exhaustion(amount as f32);
-    }
-    game.enter(prev);
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        if !(amount as f32).is_finite() || amount <= 0.0 {
+            return;
+        }
+        let Some(game) = call.game.as_deref_mut() else {
+            return;
+        };
+        if let Some(idx) = game.locate(conn_id as ConnId) {
+            game.players[idx].add_exhaustion(amount as f32);
+        }
+    })
 }
 
 unsafe extern "C" fn cb_give_xp(ctx: *mut c_void, conn_id: i64, points: c_int) {
-    if ctx.is_null() || points == 0 {
-        return;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return;
-    };
-    let prev = game.dimension();
-    if let Some(idx) = game.locate(conn_id as ConnId) {
-        game.players[idx].experience.add(points);
-        let pkt = game.players[idx].experience.packet();
-        game.players[idx].send(&pkt);
-    }
-    game.enter(prev);
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        if points <= 0 {
+            return;
+        }
+        let Some(game) = call.game.as_deref_mut() else {
+            return;
+        };
+        if let Some(idx) = game.locate(conn_id as ConnId) {
+            game.players[idx].experience.add(points);
+            let pkt = game.players[idx].experience.packet();
+            game.players[idx].send(&pkt);
+        }
+    })
 }
 
 unsafe extern "C" fn cb_teleport_player(
@@ -568,36 +608,42 @@ unsafe extern "C" fn cb_teleport_player(
     yaw: c_double,
     pitch: c_double,
 ) -> c_int {
-    if ctx.is_null() {
-        return 0;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return 0;
-    };
-    let pos = [x, y, z];
-    let rot = [yaw as f32, pitch as f32];
-    if !super::commands::valid_teleport_position(pos)
-        || !rot.iter().all(|angle| angle.is_finite())
-        || !(0..=2).contains(&target_dim)
-    {
-        return 0;
-    }
-    let dest_dim = dim_from_id(target_dim);
-    if dest_dim == Dimension::End && !game.shared.config.experimental_end {
-        return 0;
-    }
-    let prev = game.dimension();
-    let Some(idx) = game.locate(conn_id as ConnId) else {
-        return 0;
-    };
-    if game.dimension() == dest_dim {
-        game.teleport_player(idx, pos, rot, [false; 5]);
-    } else {
-        let _ = game.change_dimension(idx, dest_dim, pos, rot, false);
-    }
-    game.enter(prev);
-    1
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        let Some(game) = call.game.as_deref_mut() else {
+            return 0;
+        };
+        let pos = [x, y, z];
+        let rot = [yaw as f32, pitch as f32];
+        if !super::commands::valid_teleport_position(pos)
+            || !rot.iter().all(|angle| angle.is_finite())
+        {
+            return 0;
+        }
+        let Some(dest_dim) = dimension(game, target_dim) else {
+            return 0;
+        };
+        let Some(idx) = game.locate(conn_id as ConnId) else {
+            return 0;
+        };
+        if let Some(queue) = &mut call.deferred
+            && (game.dimension() != dest_dim || queue.iter().any(|t| t.conn == conn_id as ConnId))
+        {
+            if queue.len() >= 1024 {
+                return 0;
+            }
+            queue.push(Transfer {
+                conn: conn_id as ConnId,
+                target: dest_dim,
+                pos,
+                rot,
+            });
+        } else if game.dimension() == dest_dim {
+            game.teleport_player(idx, pos, rot, [false; 5]);
+        } else {
+            let _ = game.change_dimension(idx, dest_dim, pos, rot, false);
+        }
+        1
+    })
 }
 
 unsafe extern "C" fn cb_get_block_state(
@@ -607,18 +653,20 @@ unsafe extern "C" fn cb_get_block_state(
     y: c_int,
     z: c_int,
 ) -> c_int {
-    if ctx.is_null() {
-        return 0;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return 0;
-    };
-    let prev = game.dimension();
-    game.enter(dim_from_id(dim_id));
-    let state = game.world.block(BlockPos::new(x, y, z));
-    game.enter(prev);
-    state.0 as c_int
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        let Some(game) = call.game.as_deref_mut() else {
+            return 0;
+        };
+        let Some(target) = open_dimension(game, dim_id) else {
+            return 0;
+        };
+        if !valid_block(x, y, z) {
+            return 0;
+        }
+        game.enter(target);
+        let state = game.world.block(BlockPos::new(x, y, z));
+        state.0 as c_int
+    })
 }
 
 fn guest_state(id: c_int) -> Option<BlockState> {
@@ -633,29 +681,32 @@ unsafe extern "C" fn cb_get_block_state_info(
     name_buf: *mut c_char,
     name_cap: c_int,
 ) -> c_int {
-    if out_i32.is_null() {
-        return 0;
-    }
-    let Some(state) = guest_state(state_id) else {
-        return 0;
-    };
-    let block_id = state.block();
-    let name = block_id.name();
-    let is_crop = is_crop_block_name(name);
-    let age_val = state.get_str("age").and_then(|s| s.parse::<i32>().ok());
-    let has_age = age_val.is_some();
-    let age = age_val.unwrap_or(0);
-    let max_age = if has_age { crop_max_age(name) } else { 0 };
-    let clone_item = clone_item_for_block(block_id);
-    unsafe {
-        *out_i32.add(0) = i32::from(block_id.0);
-        *out_i32.add(1) = c_int::from(is_crop);
-        *out_i32.add(2) = c_int::from(has_age);
-        *out_i32.add(3) = age;
-        *out_i32.add(4) = max_age;
-        *out_i32.add(5) = clone_item;
-        write_str(name, name_buf, name_cap)
-    }
+    guarded(0, || {
+        if out_i32.is_null() {
+            return 0;
+        }
+        let Some(state) = guest_state(state_id) else {
+            unsafe { out_i32.write_bytes(0, 6) };
+            return 0;
+        };
+        let block_id = state.block();
+        let name = block_id.name();
+        let is_crop = is_crop_block_name(name);
+        let age_val = state.get_str("age").and_then(|s| s.parse::<i32>().ok());
+        let has_age = age_val.is_some();
+        let age = age_val.unwrap_or(0);
+        let max_age = if has_age { crop_max_age(name) } else { 0 };
+        let clone_item = clone_item_for_block(block_id);
+        unsafe {
+            *out_i32.add(0) = i32::from(block_id.0);
+            *out_i32.add(1) = c_int::from(is_crop);
+            *out_i32.add(2) = c_int::from(has_age);
+            *out_i32.add(3) = age;
+            *out_i32.add(4) = max_age;
+            *out_i32.add(5) = clone_item;
+            write_str(name, name_buf, name_cap)
+        }
+    })
 }
 
 unsafe extern "C" fn cb_set_block_state_age(
@@ -663,13 +714,15 @@ unsafe extern "C" fn cb_set_block_state_age(
     state_id: c_int,
     new_age: c_int,
 ) -> c_int {
-    let Some(state) = guest_state(state_id) else {
-        return 0;
-    };
-    let age_str = new_age.to_string();
-    state
-        .with_str("age", &age_str)
-        .map_or(state_id, |s| s.0 as c_int)
+    guarded(0, || {
+        let Some(state) = guest_state(state_id) else {
+            return 0;
+        };
+        let age_str = new_age.to_string();
+        state
+            .with_str("age", &age_str)
+            .map_or(state_id, |s| s.0 as c_int)
+    })
 }
 
 unsafe extern "C" fn cb_set_block_and_update(
@@ -680,24 +733,26 @@ unsafe extern "C" fn cb_set_block_and_update(
     z: c_int,
     state_id: c_int,
 ) -> c_int {
-    if ctx.is_null() {
-        return 0;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return 0;
-    };
-    let Some(state) = guest_state(state_id) else {
-        return 0;
-    };
-    let prev = game.dimension();
-    game.enter(dim_from_id(dim_id));
-    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-    let changed = level.set_block(BlockPos::new(x, y, z), state, flags::DEFAULT);
-    let effects = level.effects;
-    game.apply_effects(effects);
-    game.enter(prev);
-    c_int::from(changed)
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        let Some(game) = call.game.as_deref_mut() else {
+            return 0;
+        };
+        let Some(state) = guest_state(state_id) else {
+            return 0;
+        };
+        let Some(target) = open_dimension(game, dim_id) else {
+            return 0;
+        };
+        if !valid_block(x, y, z) {
+            return 0;
+        }
+        game.enter(target);
+        let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+        let changed = level.set_block(BlockPos::new(x, y, z), state, flags::DEFAULT);
+        let effects = level.effects;
+        game.apply_effects(effects);
+        c_int::from(changed)
+    })
 }
 
 unsafe extern "C" fn cb_remove_block(
@@ -718,18 +773,20 @@ unsafe extern "C" fn cb_has_block_entity(
     y: c_int,
     z: c_int,
 ) -> c_int {
-    if ctx.is_null() {
-        return 0;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return 0;
-    };
-    let prev = game.dimension();
-    game.enter(dim_from_id(dim_id));
-    let has = game.world.block_entity(BlockPos::new(x, y, z)).is_some();
-    game.enter(prev);
-    c_int::from(has)
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        let Some(game) = call.game.as_deref_mut() else {
+            return 0;
+        };
+        let Some(target) = open_dimension(game, dim_id) else {
+            return 0;
+        };
+        if !valid_block(x, y, z) {
+            return 0;
+        }
+        game.enter(target);
+        let has = game.world.block_entity(BlockPos::new(x, y, z)).is_some();
+        c_int::from(has)
+    })
 }
 
 unsafe extern "C" fn cb_may_interact(
@@ -740,26 +797,28 @@ unsafe extern "C" fn cb_may_interact(
     y: c_int,
     z: c_int,
 ) -> c_int {
-    if ctx.is_null() {
-        return 1;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return 1;
-    };
-    let prev = game.dimension();
-    game.enter(dim_from_id(dim_id));
-    let allowed = if let Some(idx) = game
-        .players
-        .iter()
-        .position(|p| p.conn == conn_id as ConnId)
-    {
-        !game.spawn_protects(idx, BlockPos::new(x, y, z))
-    } else {
-        true
-    };
-    game.enter(prev);
-    c_int::from(allowed)
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        let Some(game) = call.game.as_deref_mut() else {
+            return 0;
+        };
+        let Some(target) = open_dimension(game, dim_id) else {
+            return 0;
+        };
+        if !valid_block(x, y, z) {
+            return 0;
+        }
+        game.enter(target);
+        let allowed = if let Some(idx) = game
+            .players
+            .iter()
+            .position(|p| p.conn == conn_id as ConnId)
+        {
+            !game.spawn_protects(idx, BlockPos::new(x, y, z))
+        } else {
+            false
+        };
+        c_int::from(allowed)
+    })
 }
 
 unsafe extern "C" fn cb_check_tag(
@@ -769,15 +828,17 @@ unsafe extern "C" fn cb_check_tag(
     ptr: *const c_char,
     len: c_int,
 ) -> c_int {
-    let tag_name = unsafe { slice_str(ptr, len) };
-    let registry = if is_item != 0 {
-        "minecraft:item"
-    } else {
-        "minecraft:block"
-    };
-    let ok =
-        id >= 0 && TagKey::lookup(registry, &tag_name).is_some_and(|tag| tag.contains(id as u32));
-    c_int::from(ok)
+    guarded(0, || {
+        let tag_name = unsafe { slice_str(ptr, len) };
+        let registry = if is_item != 0 {
+            "minecraft:item"
+        } else {
+            "minecraft:block"
+        };
+        let ok = id >= 0
+            && TagKey::lookup(registry, &tag_name).is_some_and(|tag| tag.contains(id as u32));
+        c_int::from(ok)
+    })
 }
 
 unsafe extern "C" fn cb_lookup_registry(
@@ -789,7 +850,7 @@ unsafe extern "C" fn cb_lookup_registry(
     out_name: *mut c_char,
     out_name_cap: c_int,
 ) -> c_int {
-    match kind {
+    guarded(-1, || match kind {
         0 => {
             let name = unsafe { slice_str(name_ptr, name_len_or_id) };
             BlockId::from_name(&name).map_or(-1, |id| i32::from(id.0))
@@ -810,6 +871,11 @@ unsafe extern "C" fn cb_lookup_registry(
             i32::from(BlockId(id).as_item().0)
         }
         3 => {
+            if !out_i32.is_null() {
+                unsafe {
+                    *out_i32 = 0;
+                }
+            }
             let Ok(id) = u16::try_from(name_len_or_id) else {
                 return 0;
             };
@@ -827,7 +893,7 @@ unsafe extern "C" fn cb_lookup_registry(
             unsafe { write_str(iid.name(), out_name, out_name_cap) }
         }
         _ => -1,
-    }
+    })
 }
 
 unsafe extern "C" fn cb_get_block_drops(
@@ -842,60 +908,64 @@ unsafe extern "C" fn cb_get_block_drops(
     out_pairs: *mut c_int,
     max_pairs: c_int,
 ) -> c_int {
-    if ctx.is_null() || out_pairs.is_null() || max_pairs <= 0 {
-        return 0;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return 0;
-    };
-    let Some(state) = guest_state(state_id) else {
-        return 0;
-    };
-    let prev = game.dimension();
-    game.enter(dim_from_id(dim_id));
-    let tool = game
-        .players
-        .iter()
-        .find(|p| p.conn == conn_id as ConnId)
-        .map(|p| {
-            let actor = p.actor();
-            if off_hand != 0 {
-                actor.off_hand.clone()
-            } else {
-                actor.main_hand.clone()
-            }
-        })
-        .unwrap_or_default();
-    let pos = BlockPos::new(x, y, z);
-    let world = &game.world;
-    let block_at = |p: BlockPos| world.block(p);
-    let drops = loot::block_drops(
-        &Breaking {
-            state,
-            pos,
-            tool: &tool,
-            breaker: conn_id >= 0,
-            luck: 0.0,
-            explosion_radius: None,
-            block_at: &block_at,
-        },
-        &mut game.rng,
-    );
-    game.enter(prev);
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, 0, |call| {
+        if out_pairs.is_null() || max_pairs <= 0 {
+            return 0;
+        }
+        let Some(game) = call.game.as_deref_mut() else {
+            return 0;
+        };
+        let Some(state) = guest_state(state_id) else {
+            return 0;
+        };
+        let Some(target) = open_dimension(game, dim_id) else {
+            return 0;
+        };
+        if !valid_block(x, y, z) {
+            return 0;
+        }
+        game.enter(target);
+        let tool = game
+            .all_players()
+            .find(|p| p.conn == conn_id as ConnId)
+            .map(|p| {
+                let actor = p.actor();
+                if off_hand != 0 {
+                    actor.off_hand.clone()
+                } else {
+                    actor.main_hand.clone()
+                }
+            })
+            .unwrap_or_default();
+        let pos = BlockPos::new(x, y, z);
+        let world = &game.world;
+        let block_at = |p: BlockPos| world.block(p);
+        let drops = loot::block_drops(
+            &Breaking {
+                state,
+                pos,
+                tool: &tool,
+                breaker: conn_id >= 0,
+                luck: 0.0,
+                explosion_radius: None,
+                block_at: &block_at,
+            },
+            &mut game.rng,
+        );
 
-    let mut count = 0usize;
-    for stack in drops {
-        if stack.is_empty() || count >= max_pairs as usize {
-            break;
+        let mut count = 0usize;
+        for stack in drops {
+            if stack.is_empty() || count >= max_pairs as usize {
+                break;
+            }
+            unsafe {
+                *out_pairs.add(count * 2) = i32::from(stack.item().0);
+                *out_pairs.add(count * 2 + 1) = stack.count();
+            }
+            count += 1;
         }
-        unsafe {
-            *out_pairs.add(count * 2) = i32::from(stack.item().0);
-            *out_pairs.add(count * 2 + 1) = stack.count();
-        }
-        count += 1;
-    }
-    count as c_int
+        count as c_int
+    })
 }
 
 unsafe extern "C" fn cb_pop_item_drop(
@@ -907,35 +977,44 @@ unsafe extern "C" fn cb_pop_item_drop(
     item_id: c_int,
     count: c_int,
 ) {
-    if ctx.is_null() || count <= 0 {
-        return;
-    }
-    let Ok(id) = u16::try_from(item_id) else {
-        return;
-    };
-    if StaticRegistry::get("minecraft:item").is_none_or(|r| usize::from(id) >= r.entries.len()) {
-        return;
-    }
-    let iid = ItemId(id);
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return;
-    };
-    let prev = game.dimension();
-    game.enter(dim_from_id(dim_id));
-    let pos = [
-        f64::from(x) + 0.5 + game.rng.between_f64(-0.25, 0.25),
-        f64::from(y) + 0.5 + game.rng.between_f64(-0.25, 0.25),
-        f64::from(z) + 0.5 + game.rng.between_f64(-0.25, 0.25),
-    ];
-    let vel = [
-        game.rng.between_f64(-0.1, 0.1),
-        0.2,
-        game.rng.between_f64(-0.1, 0.1),
-    ];
-    let stack = ItemStack::new(iid, count, Default::default());
-    game.spawn_item(pos, vel, stack, BLOCK_DROP_DELAY, None);
-    game.enter(prev);
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        if count <= 0 {
+            return;
+        }
+        let Ok(id) = u16::try_from(item_id) else {
+            return;
+        };
+        if StaticRegistry::get("minecraft:item").is_none_or(|r| usize::from(id) >= r.entries.len())
+        {
+            return;
+        }
+        let iid = ItemId(id);
+        let stack = ItemStack::new(iid, count, None);
+        if stack.is_empty() || count > i32::from(stack.max_stack_size()) {
+            return;
+        }
+        let Some(game) = call.game.as_deref_mut() else {
+            return;
+        };
+        let Some(target) = open_dimension(game, dim_id) else {
+            return;
+        };
+        if !valid_block(x, y, z) {
+            return;
+        }
+        game.enter(target);
+        let pos = [
+            f64::from(x) + 0.5 + game.rng.between_f64(-0.25, 0.25),
+            f64::from(y) + 0.5 + game.rng.between_f64(-0.25, 0.25),
+            f64::from(z) + 0.5 + game.rng.between_f64(-0.25, 0.25),
+        ];
+        let vel = [
+            game.rng.between_f64(-0.1, 0.1),
+            0.2,
+            game.rng.between_f64(-0.1, 0.1),
+        ];
+        game.spawn_item(pos, vel, stack, BLOCK_DROP_DELAY, None);
+    })
 }
 
 unsafe extern "C" fn cb_spawn_xp_orb(
@@ -946,17 +1025,19 @@ unsafe extern "C" fn cb_spawn_xp_orb(
     z: c_double,
     amount: c_int,
 ) {
-    if ctx.is_null() || amount <= 0 {
-        return;
-    }
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return;
-    };
-    let prev = game.dimension();
-    game.enter(dim_from_id(dim_id));
-    game.spawn_experience([x, y, z], amount);
-    game.enter(prev);
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        if !(1..=65_535).contains(&amount) || !super::commands::valid_teleport_position([x, y, z]) {
+            return;
+        }
+        let Some(game) = call.game.as_deref_mut() else {
+            return;
+        };
+        let Some(target) = open_dimension(game, dim_id) else {
+            return;
+        };
+        game.enter(target);
+        game.spawn_experience([x, y, z], amount);
+    })
 }
 
 unsafe extern "C" fn cb_play_sound(
@@ -971,25 +1052,31 @@ unsafe extern "C" fn cb_play_sound(
     volume: c_double,
     pitch: c_double,
 ) {
-    if ctx.is_null() {
-        return;
-    }
-    let sound_id = unsafe { slice_str(sound_ptr, sound_len) };
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref_mut() else {
-        return;
-    };
-    let seed = game.rng.next_u64() as i64;
-    let packet = Sound {
-        id: &sound_id,
-        fixed_range: None,
-        source: sound_source_from_ord(source_ord),
-        position: [x, y, z],
-        volume: volume as f32,
-        pitch: pitch as f32,
-        seed,
-    };
-    game.broadcast_in(dim_from_id(dim_id), &packet);
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        if !super::commands::valid_teleport_position([x, y, z])
+            || ![volume, pitch].iter().all(|&x| (x as f32).is_finite())
+        {
+            return;
+        }
+        let sound_id = unsafe { slice_str(sound_ptr, sound_len) };
+        let Some(game) = call.game.as_deref_mut() else {
+            return;
+        };
+        let Some(target) = open_dimension(game, dim_id) else {
+            return;
+        };
+        let seed = game.rng.next_u64() as i64;
+        let packet = Sound {
+            id: &sound_id,
+            fixed_range: None,
+            source: sound_source_from_ord(source_ord),
+            position: [x, y, z],
+            volume: volume as f32,
+            pitch: pitch as f32,
+            seed,
+        };
+        game.broadcast_in(target, &packet);
+    })
 }
 
 unsafe extern "C" fn cb_send_particles(
@@ -1006,37 +1093,69 @@ unsafe extern "C" fn cb_send_particles(
     dz: c_double,
     speed: c_double,
 ) {
-    if ctx.is_null() || count <= 0 {
-        return;
-    }
-    let name = unsafe { slice_str(part_ptr, part_len) };
-    let Some(particle_id) =
-        StaticRegistry::get("minecraft:particle_type").and_then(|reg| reg.id_of(&name))
-    else {
-        return;
-    };
-    let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
-    let Some(game) = call.game.as_deref() else {
-        return;
-    };
-    let packet = LevelParticles {
-        particle_id: particle_id as i32,
-        override_limiter: false,
-        always_show: false,
-        position: [x, y, z],
-        delta: [dx as f32, dy as f32, dz as f32],
-        speed: speed as f32,
-        count,
-    };
-    let body = encode(&packet);
-    let target = dim_from_id(dim_id);
-    if game.dimension() == target {
-        for p in &game.players {
-            p.send_bytes(body.clone());
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        if !(1..=16_384).contains(&count)
+            || !super::commands::valid_teleport_position([x, y, z])
+            || ![dx, dy, dz, speed].iter().all(|&x| (x as f32).is_finite())
+        {
+            return;
         }
-    } else {
-        game.broadcast_in(target, &packet);
-    }
+        let name = unsafe { slice_str(part_ptr, part_len) };
+        let Some(particle_id) =
+            StaticRegistry::get("minecraft:particle_type").and_then(|reg| reg.id_of(&name))
+        else {
+            return;
+        };
+        let Some(game) = call.game.as_deref() else {
+            return;
+        };
+        let packet = LevelParticles {
+            particle_id: particle_id as i32,
+            override_limiter: false,
+            always_show: false,
+            position: [x, y, z],
+            delta: [dx as f32, dy as f32, dz as f32],
+            speed: speed as f32,
+            count,
+        };
+        if let Some(target) = open_dimension(game, dim_id) {
+            game.broadcast_in(target, &packet);
+        }
+    })
+}
+
+unsafe extern "C" fn cb_send_payload(
+    ctx: *mut c_void,
+    conn: i64,
+    channel: *const c_char,
+    len: c_int,
+    data: *const u8,
+    size: c_int,
+) {
+    with_context(unsafe { ctx.cast::<CallCtx<'_>>().as_mut() }, (), |call| {
+        if channel.is_null()
+            || !(1..=32767).contains(&len)
+            || !(0..=1_048_576).contains(&size)
+            || (size > 0 && data.is_null())
+        {
+            return;
+        }
+        let Some(game) = call.game.as_deref() else {
+            return;
+        };
+        if let Some(player) = game.all_players().find(|p| p.conn == conn as ConnId) {
+            let channel = unsafe { slice_str(channel, len) };
+            let data = if size == 0 {
+                &[]
+            } else {
+                unsafe { std::slice::from_raw_parts(data, size as usize) }
+            };
+            player.send(&play::CustomPayload {
+                channel: &channel,
+                data,
+            });
+        }
+    })
 }
 
 fn build_vtable() -> [*const c_void; VTABLE_LEN] {
@@ -1070,10 +1189,12 @@ fn build_vtable() -> [*const c_void; VTABLE_LEN] {
         cb_spawn_xp_orb as *const c_void,
         cb_play_sound as *const c_void,
         cb_send_particles as *const c_void,
+        cb_send_payload as *const c_void,
     ]
 }
 
 pub(super) struct Guest {
+    deferred: Vec<Transfer>,
     _lib: *mut c_void,
     isolate_thread: *mut c_void,
     tear_down: TearDownIsolateFn,
@@ -1086,6 +1207,8 @@ pub(super) struct Guest {
     on_leave: GuestConnFn,
     on_death: GuestConnFn,
     on_use_block: GuestUseBlockFn,
+    on_payload: GuestPayloadFn,
+    on_break: GuestUseBlockFn,
     get_command_tree: GuestGetTreeFn,
     execute_command: GuestExecCmdFn,
     complete_command: GuestCompleteCmdFn,
@@ -1157,6 +1280,10 @@ impl Guest {
             unsafe { std::mem::transmute(load_sym("gb_guest_on_player_death")?) };
         let on_use_block: GuestUseBlockFn =
             unsafe { std::mem::transmute(load_sym("gb_guest_on_use_block")?) };
+        let on_payload: GuestPayloadFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_on_payload")?) };
+        let on_break: GuestUseBlockFn =
+            unsafe { std::mem::transmute(load_sym("gb_guest_on_break")?) };
         let get_command_tree: GuestGetTreeFn =
             unsafe { std::mem::transmute(load_sym("gb_guest_get_command_tree")?) };
         let execute_command: GuestExecCmdFn =
@@ -1177,6 +1304,7 @@ impl Guest {
         let vtable = build_vtable();
         let mut call_ctx = CallCtx {
             game: None,
+            deferred: None,
             first_join: None,
         };
         let rc = unsafe {
@@ -1197,7 +1325,11 @@ impl Guest {
             unsafe { tear_down(thread) };
             return None;
         }
-        let event_mask = unsafe { mask_fn(thread) } as u64;
+        let Ok(event_mask) = u64::try_from(unsafe { mask_fn(thread) }) else {
+            error!("native guest failed to export its event mask");
+            unsafe { tear_down(thread) };
+            return None;
+        };
         info!(
             path = path_str,
             cfg_dir = cfg_str,
@@ -1207,6 +1339,7 @@ impl Guest {
             "loaded Tier 1 native guest isolate"
         );
         Some(Box::new(Self {
+            deferred: Vec::new(),
             _lib: lib,
             isolate_thread: thread,
             tear_down,
@@ -1219,6 +1352,8 @@ impl Guest {
             on_leave,
             on_death,
             on_use_block,
+            on_payload,
+            on_break,
             get_command_tree,
             execute_command,
             complete_command,
@@ -1228,6 +1363,7 @@ impl Guest {
 
     #[cfg(not(unix))]
     pub(super) fn load(_lib_path: &Path, _cfg_dir: &Path, _world_dir: &Path) -> Option<Box<Self>> {
+        error!("native Fabric guests require Unix");
         None
     }
 
@@ -1236,42 +1372,46 @@ impl Guest {
     }
 
     pub(super) fn command_tree_json(&self) -> Option<String> {
-        let mut buf = vec![0u8; 65536];
-        let needed = unsafe {
+        guest_json(65536, 1024 * 1024, |buf| unsafe {
             (self.get_command_tree)(
                 self.isolate_thread,
-                buf.as_mut_ptr().cast::<c_char>(),
+                buf.as_mut_ptr().cast(),
                 buf.len() as c_int,
             )
-        };
-        if needed <= 0 {
-            return None;
-        }
-        if needed as usize > buf.len() {
-            buf.resize(needed as usize, 0);
-            let n2 = unsafe {
-                (self.get_command_tree)(
-                    self.isolate_thread,
-                    buf.as_mut_ptr().cast::<c_char>(),
-                    buf.len() as c_int,
-                )
-            };
-            if n2 <= 0 {
-                return None;
-            }
-            buf.truncate((n2 as usize).min(buf.len()));
-        } else {
-            buf.truncate(needed as usize);
-        }
-        String::from_utf8(buf).ok()
+        })
     }
 
     pub(super) fn handle_stats(&self) -> Option<(i64, i64, i64)> {
         let f = self.handle_stats?;
         let mut out = [0i64; 3];
-        let _ = unsafe { f(self.isolate_thread, out.as_mut_ptr()) };
+        if unsafe { f(self.isolate_thread, out.as_mut_ptr()) } < 0 {
+            return None;
+        }
         Some((out[0], out[1], out[2]))
     }
+}
+
+// The guest returns the full UTF-8 length. Retry once, and never parse a prefix.
+fn guest_json(
+    initial: usize,
+    limit: usize,
+    mut write: impl FnMut(&mut [u8]) -> c_int,
+) -> Option<String> {
+    let mut buf = vec![0; initial];
+    let mut n = usize::try_from(write(&mut buf)).ok()?;
+    if n > limit {
+        warn!(n, limit, "guest command data too large");
+        return None;
+    }
+    if n > initial {
+        buf.resize(n, 0);
+        n = usize::try_from(write(&mut buf)).ok()?;
+    }
+    if n == 0 || n > buf.len() {
+        return None;
+    }
+    buf.truncate(n);
+    String::from_utf8(buf).ok()
 }
 
 impl Drop for Guest {
@@ -1292,6 +1432,7 @@ impl Game {
         }
         let mut ctx = CallCtx {
             game: Some(self),
+            deferred: None,
             first_join: None,
         };
         let rc =
@@ -1314,6 +1455,7 @@ impl Game {
         };
         let mut ctx = CallCtx {
             game: Some(self),
+            deferred: None,
             first_join: None,
         };
         let rc = unsafe {
@@ -1340,6 +1482,7 @@ impl Game {
         };
         let mut ctx = CallCtx {
             game: Some(self),
+            deferred: None,
             first_join: None,
         };
         let _ = unsafe { (guest.tick_start)(guest.isolate_thread, ptr::from_mut(&mut ctx).cast()) };
@@ -1371,6 +1514,7 @@ impl Game {
         };
         let mut ctx = CallCtx {
             game: Some(self),
+            deferred: None,
             first_join: None,
         };
         let _ = unsafe { (guest.tick_end)(guest.isolate_thread, ptr::from_mut(&mut ctx).cast()) };
@@ -1393,6 +1537,7 @@ impl Game {
         let rc = {
             let mut ctx = CallCtx {
                 game: Some(self),
+                deferred: None,
                 first_join: first_join.then_some(uuid),
             };
             unsafe {
@@ -1421,6 +1566,7 @@ impl Game {
         let rc = {
             let mut ctx = CallCtx {
                 game: Some(self),
+                deferred: None,
                 first_join: None,
             };
             unsafe {
@@ -1438,16 +1584,41 @@ impl Game {
         rc == 0
     }
 
+    // Finish the enclosing packet or dimension tick before moving anyone out
+    // of a player loop. A death can originate in combat, effects or starvation.
+    pub(super) fn finish_guest_transfers(&mut self) {
+        let Some(guest) = self.guest.as_mut() else {
+            return;
+        };
+        if guest.deferred.is_empty() {
+            return;
+        }
+        let transfers = std::mem::take(&mut guest.deferred);
+        let prev = self.dimension();
+        for transfer in transfers {
+            let Some(index) = self.locate(transfer.conn) else {
+                continue;
+            };
+            if self.dimension() == transfer.target {
+                self.teleport_player(index, transfer.pos, transfer.rot, [false; 5]);
+            } else {
+                self.change_dimension(index, transfer.target, transfer.pos, transfer.rot, false);
+            }
+        }
+        self.enter(prev);
+    }
+
     pub(super) fn guest_player_death(&mut self, conn: ConnId) {
         if self.guest_mask() & EVENT_PLAYER_DEATH == 0 {
             return;
         }
-        let Some(guest) = self.guest.take() else {
+        let Some(mut guest) = self.guest.take() else {
             return;
         };
         {
             let mut ctx = CallCtx {
                 game: Some(self),
+                deferred: Some(&mut guest.deferred),
                 first_join: None,
             };
             let _ = unsafe {
@@ -1489,6 +1660,7 @@ impl Game {
         let result = {
             let mut ctx = CallCtx {
                 game: Some(self),
+                deferred: None,
                 first_join: None,
             };
             unsafe {
@@ -1509,6 +1681,63 @@ impl Game {
         result > 0
     }
 
+    pub(super) fn guest_payload(&mut self, conn: ConnId, channel: &str, data: &[u8]) {
+        let Some(guest) = self.guest.take() else {
+            return;
+        };
+        let mut ctx = CallCtx {
+            game: Some(self),
+            deferred: None,
+            first_join: None,
+        };
+        unsafe {
+            (guest.on_payload)(
+                guest.isolate_thread,
+                ptr::from_mut(&mut ctx).cast(),
+                conn as i64,
+                channel.as_ptr().cast(),
+                channel.len() as c_int,
+                data.as_ptr(),
+                data.len() as c_int,
+            );
+        }
+        self.guest = Some(guest);
+    }
+
+    pub(super) fn guest_break(
+        &mut self,
+        index: usize,
+        pos: BlockPos,
+        state: BlockState,
+        removed_entity: Option<bool>,
+    ) -> bool {
+        let Some(mut guest) = self.guest.take() else {
+            return true;
+        };
+        let conn = self.players[index].conn;
+        let dim = dim_to_id(self.dimension());
+        let mut ctx = CallCtx {
+            game: Some(self),
+            deferred: Some(&mut guest.deferred),
+            first_join: None,
+        };
+        let result = unsafe {
+            (guest.on_break)(
+                guest.isolate_thread,
+                ptr::from_mut(&mut ctx).cast(),
+                conn as i64,
+                dim as c_int,
+                pos.x,
+                pos.y,
+                pos.z,
+                state.0 as c_int,
+                removed_entity.map_or(0, |present| 1 + c_int::from(present)),
+            )
+        };
+        self.guest = Some(guest);
+        result > 0
+    }
+
     pub(super) fn guest_execute_command(&mut self, source: usize, level: u8, input: &str) {
         let Some(guest) = self.guest.take() else {
             return;
@@ -1517,6 +1746,7 @@ impl Game {
         {
             let mut ctx = CallCtx {
                 game: Some(self),
+                deferred: None,
                 first_join: None,
             };
             let _ = unsafe {
@@ -1544,10 +1774,10 @@ impl Game {
             return;
         };
         let conn = self.players[source].conn;
-        let mut buf = vec![0u8; 16384];
-        let written = {
+        let json = guest_json(16384, 256 * 1024, |buf| {
             let mut ctx = CallCtx {
                 game: Some(self),
+                deferred: None,
                 first_join: None,
             };
             unsafe {
@@ -1562,7 +1792,7 @@ impl Game {
                     buf.len() as c_int,
                 )
             }
-        };
+        });
         self.guest = Some(guest);
 
         #[derive(serde::Deserialize)]
@@ -1575,24 +1805,21 @@ impl Game {
         let mut start = 0;
         let mut length = 0;
         let mut suggestions = Vec::new();
-        if written > 0 {
-            let n = (written as usize).min(buf.len());
-            if let Ok(json) = std::str::from_utf8(&buf[..n])
-                && let Ok(resp) = serde_json::from_str::<CompResp>(json)
-            {
-                start = resp.start;
-                length = resp.length;
-                suggestions = resp
-                    .matches
-                    .into_iter()
-                    .map(|text| Suggestion {
-                        text,
-                        tooltip: None,
-                    })
-                    .collect();
-            }
+        if let Some(json) = json
+            && let Ok(resp) = serde_json::from_str::<CompResp>(&json)
+        {
+            start = resp.start;
+            length = resp.length;
+            suggestions = resp
+                .matches
+                .into_iter()
+                .map(|text| Suggestion {
+                    text,
+                    tooltip: None,
+                })
+                .collect();
         }
-        if let Some(player) = self.players.get(source) {
+        if let Some(player) = self.all_players().find(|p| p.conn == conn) {
             player.send(&CommandSuggestions {
                 id,
                 start,
@@ -1602,3 +1829,6 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

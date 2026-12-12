@@ -159,6 +159,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
 
     let (events, receiver) = std::sync::mpsc::channel();
     let game_shared = shared.clone();
+    let guest_payloads = matches!(launch_plan, guest_launcher::LaunchPlan::Tier1 { .. });
     // A guest owns thread-local state. Wait for that thread to finish
     // initialisation before accepting connections to a modded server.
     let (started, ready) = std::sync::mpsc::sync_channel(1);
@@ -191,7 +192,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     let shutdown_shared = shared.clone();
     let result = runtime.block_on(async {
         tokio::select! {
-            result = net::serve(shared, events) => result,
+            result = net::serve(shared, events, guest_payloads) => result,
             () = shutdown_signal() => {
                 info!("stopping the server");
                 Ok(())

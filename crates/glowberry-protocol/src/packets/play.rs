@@ -13,7 +13,7 @@ use crate::{
             BlockPos, Hand, PickItemFromBlock, PickItemFromEntity, PlayerAction, PlayerInput,
             UseItem, UseItemOn,
         },
-        common::read_mod_list,
+        common::{Payload, read_payload},
         config::{ClientInformation, MainHand},
         inventory::{
             ContainerClick, ContainerClose, PlaceRecipe, RecipeBookChangeSettings,
@@ -82,6 +82,10 @@ pub enum Serverbound {
     /// by display id.
     RecipeBookSeenRecipe(i32),
     ModList,
+    CustomPayload {
+        channel: String,
+        data: Vec<u8>,
+    },
     Other(i32),
 }
 
@@ -96,6 +100,11 @@ pub struct MovePlayer {
 
 impl Serverbound {
     pub fn decode(body: &[u8]) -> Result<Self, DecodeError> {
+        Self::decode_play(body, false)
+    }
+
+    /// Keep bounded custom payloads only when the game has a consumer.
+    pub fn decode_play(body: &[u8], payloads: bool) -> Result<Self, DecodeError> {
         let (id, mut r) = split_id(body)?;
         let mut position = || Ok::<_, DecodeError>([r.f64()?, r.f64()?, r.f64()?]);
         let packet = match id {
@@ -237,13 +246,14 @@ impl Serverbound {
                 Self::RecipeBookChangeSettings(RecipeBookChangeSettings::read(&mut r)?)
             }
             serverbound::RECIPE_BOOK_SEEN_RECIPE => Self::RecipeBookSeenRecipe(r.varint()?),
-            serverbound::CUSTOM_PAYLOAD => {
-                if read_mod_list(&mut r)? {
-                    Self::ModList
-                } else {
-                    Self::Other(id)
-                }
-            }
+            serverbound::CUSTOM_PAYLOAD => match read_payload(&mut r)? {
+                Payload::ModList => Self::ModList,
+                Payload::Custom(channel, data) if payloads => Self::CustomPayload {
+                    channel: channel.to_owned(),
+                    data: data.to_vec(),
+                },
+                _ => Self::Other(id),
+            },
             // The packet table is contiguous. Unsupported vanilla packets are discarded.
             other if other <= serverbound::CUSTOM_CLICK_ACTION => return Ok(Self::Other(other)),
             _ => return Err(DecodeError::Invalid("unknown play packet")),
@@ -431,6 +441,19 @@ impl Clientbound for ChangeDifficulty {
     fn write(&self, out: &mut BytesMut) {
         out.put_u8(self.difficulty);
         out.put_bool(self.locked);
+    }
+}
+
+pub struct CustomPayload<'a> {
+    pub channel: &'a str,
+    pub data: &'a [u8],
+}
+
+impl Clientbound for CustomPayload<'_> {
+    const ID: i32 = clientbound::CUSTOM_PAYLOAD;
+    fn write(&self, out: &mut BytesMut) {
+        out.put_string(self.channel);
+        out.extend_from_slice(self.data);
     }
 }
 
@@ -1333,6 +1356,25 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn custom_channels_are_opt_in_and_bounded() {
+        let mut packet = BytesMut::new();
+        packet.put_varint(serverbound::CUSTOM_PAYLOAD);
+        CustomPayload {
+            channel: "example:echo",
+            data: &[0, 255],
+        }
+        .write(&mut packet);
+        assert!(matches!(
+            Serverbound::decode(&packet),
+            Ok(Serverbound::Other(_))
+        ));
+        assert!(matches!(Serverbound::decode_play(&packet, true),
+            Ok(Serverbound::CustomPayload {channel, data}) if channel == "example:echo" && data == [0, 255]));
+        packet.extend_from_slice(&[0; 32766]);
+        assert!(Serverbound::decode_play(&packet, true).is_err());
     }
 
     #[test]

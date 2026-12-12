@@ -19,11 +19,11 @@ Use the matching [Glowberry Fabric](https://github.com/glowberry-mc/glowberry-fa
 | RightClickHarvest | 4.7.2 | Using an item on a mature crop, replanting and loot |
 | JamLib | 2.3.3 | Dependency of RightClickHarvest |
 
-The launcher reads the installed files at startup. Restart after changing a mod. Config files go in `config/` unless `GLOWBERRY_GUEST_CONFIG` names another directory. The guest also receives the world path. Keep the guest build and cache on the operator's machine.
+The launcher reads the installed files at startup. Restart after changing a mod. Config files go in `config/` unless `GLOWBERRY_GUEST_CONFIG` names another directory. The guest also receives the world path. Keep the cache private to the operator.
 
 ## What happens at startup
 
-A top-level `.jar` must contain `fabric.mod.json`. The launcher hashes the Minecraft version, ABI revision, ordered mod filenames and contents, and the installed host and tool jars. It publishes a complete result by renaming a temporary directory into `cache/26.4/fabric/<hash>/`. `GLOWBERRY_CACHE` changes the cache root. The cache contains the verdict and tier, plus the library for Tier 1. The native compiler and its flags are outside the key. Remove the relevant cache entry when changing toolchain or target CPU.
+A top-level `.jar` must contain `fabric.mod.json`. The launcher hashes the Minecraft version, ABI revision, ordered mod filenames and contents, and the installed host and tool jars. It publishes a complete result by renaming a temporary directory into `cache/26.4/fabric/<hash>/`. `GLOWBERRY_CACHE` changes the cache root. The cache contains the verdict and tier, plus the library for Tier 1. The key also includes the host OS and architecture, C compiler command and version, and zlib path. Remove the relevant cache entry if the GraalVM version, compiler flags or target CPU changes.
 
 | Verdict | Server behaviour |
 | --- | --- |
@@ -31,19 +31,27 @@ A top-level `.jar` must contain `fabric.mod.json`. The launcher hashes the Minec
 | Tier 1 | Build or reuse one `libglowberry_mods.so` for the pack. Load it on the game thread and register its commands before accepting logins. |
 | Tier 2 | Print the blocking mod, class or member and stop. A larger runtime is still a design option. There is no automatic fallback. |
 
-A cache miss needs Java 25. The launcher uses `GRAALVM_HOME`, then `JAVA_HOME`, then Java on the path. Tier 1 compilation requires `GRAALVM_HOME`. On installations with non-standard tool paths, `GLOWBERRY_NATIVE_GCC` names the C compiler and `GLOWBERRY_NATIVE_ZLIB` names the library directory. For a trusted prebuilt guest, `GLOWBERRY_GUEST_LIB` bypasses discovery and the cache entirely. An invalid library, incompatible ABI or failed guest startup stops the server.
+Startup lists the jars and cache location. A cache miss needs Java 25. Only a Tier 1 verdict triggers the one-time native build. Before weaving, Glowberry checks Native Image, the C compiler and at least 4 GiB of available RAM, taking account of the Linux cgroup memory limit. That allowance covers the Java heap setting. The measured peak for the original pack was 1.24 GiB in about 90 seconds. The launcher uses `GRAALVM_HOME`, then `JAVA_HOME`, then Java on the path. Tier 1 compilation requires `GRAALVM_HOME`. On installations with non-standard tool paths, `GLOWBERRY_NATIVE_GCC` names the C compiler and `GLOWBERRY_NATIVE_ZLIB` names the library directory. For a trusted prebuilt guest, `GLOWBERRY_GUEST_LIB` bypasses discovery and the cache entirely. An invalid library, incompatible ABI or failed guest startup stops the server.
+
+## Building for a smaller machine
+
+1. On a Linux build host with a compatible CPU, architecture and system libraries, follow the tested pack instructions in a separate server directory. Stop the server after the first successful launch.
+2. Take `libglowberry_mods.so` from the cache directory printed at startup. Copy it privately to the smaller machine along with the matching Glowberry binary. Check that the destination has the shared libraries the guest links against, including zlib. Copy any mod configuration you want to keep to the destination server's `config/`.
+3. Start from the destination server directory with `GLOWBERRY_GUEST_LIB=/absolute/path/libglowberry_mods.so ./glowberry`. The prebuilt route needs no mod jars, JDK or GraalVM there. It bypasses discovery, so rebuild and replace the library when the pack, host or ABI changes.
 
 ## Keeping the boundary small
 
-The MIT server exposes version 2 of a C ABI in [game/guest.rs](../crates/glowberry-server/src/game/guest.rs). Minecraft class and member names belong in the Apache licensed Fabric repository. Its hand-written classes expose only the surface the mods need. The contract checker compares these declarations with a locally installed 26.4 server jar. It checks signatures and type relationships. Behaviour needs separate tests.
+The MIT server exposes version 3 of a C ABI in [game/guest.rs](../crates/glowberry-server/src/game/guest.rs). Minecraft class and member names belong in the Apache licensed Fabric repository. Its hand-written classes expose only the surface the mods need. The contract checker compares these declarations with a locally installed 26.4 server jar. It checks signatures and type relationships. Behaviour needs separate tests.
 
 * A single isolate lives on the game thread. Rust takes the guest out of the game during dispatch, so a callback cannot dispatch recursively through the same guest. World callbacks require the current call's context and thread. A guest cannot keep a pointer to a player or world between calls.
 * The Java side looks up players by connection and evicts them on leave. The host uses existing player data to recognise a returning player. It keeps no permanent list of names. Offline profile history and name changes are outside this implementation.
-* The guest exports Brigadier literals, argument types, permission levels and dynamic suggestion flags. Rust sends them with its own command tree. Java handles guest command execution and completions. Permission probes cover simple level checks. Redirects and unsupported argument types are rejected.
+* The guest exports Brigadier literals, argument types, permission levels and dynamic suggestion flags. Rust sends them with its own command tree. Java handles guest command execution and completions. Permission probes cover simple level checks. Guest commands behind `/execute` and unsupported argument types are rejected. The exported tree is limited to 1 MiB and a completion response to 256 KiB.
 * A block use reaches the guest only after the normal reach, position, height, spawn protection, teleport and spectator checks. Rust owns the resulting block changes, drops and client updates.
+* Player block breaks fire the before hook and either the cancellation hook on veto or the after hook on removal. Death and break hooks defer cross-dimension teleports until the current packet or dimension tick finishes. Other callbacks can move a player immediately. World queries and edits never open a closed dimension. Travel to the End still requires `GLOWBERRY_EXPERIMENTAL_END=true`.
+* The guest can register play payload codecs and global receivers. Rust forwards custom play payloads of up to 32,767 bytes on the game thread. The guest tracks channel registration per connection. Resource reload listeners are unsupported and select Tier 2.
 * `GLOWBERRY_GUEST_LOG_STATS=1` logs live, created and evicted player handles every 1,200 ticks. Mods can retain additional Java objects outside the handle table.
 
-The Java verifier follows server entrypoints and mixins without running the mod. Its checks include required mod IDs, supported transformations and class, field and method references. It does not implement general Loader dependency resolution, prove reflective links or guarantee that every branch behaves like the original game. A checked pack can still fail during weaving, native compilation or execution.
+The Java verifier follows server entrypoints and mixins without running the mod. It follows references across mod jars, checks descriptors against the actual runtime libraries and uses the same injection point checks as the weaver. Unsupported static mixin initialisers, local capture and invalid argument slots select Tier 2. It does not implement general Loader dependency resolution, prove reflective links or guarantee that every branch behaves like the original game. A checked pack can still fail during weaving, native compilation or execution.
 
 ## What the bots checked
 
@@ -64,7 +72,7 @@ To repeat the comparison, set distinct first join, private first join, returning
 
 ## Memory with the guest loaded
 
-[measured] Server RSS in MiB on Linux x86_64. Each cell is one fresh process using the same release build and a new peaceful flat world. The final column gives the native library's size on disk.
+[measured] The original ABI 2 measurements below give server RSS in MiB on Linux x86_64. Each cell is one fresh process using the same release build and a new peaceful flat world. The final column gives the native library's size on disk.
 
 | Pack | No bots | One bot | Five bots | Library |
 | --- | ---: | ---: | ---: | ---: |
@@ -92,7 +100,7 @@ At five bots the combined library added 12.56 MiB RSS over plain Glowberry and 2
 | 59.75 | 34.90 | 12.18 | 27 |
 | 61.00 | 34.91 | 12.19 | 27 |
 
-Across 62 samples, median RSS was 34.89 MiB and the highest sample was 35.35 MiB. Linux recorded a high water mark of 35.77 MiB. All 27 guest collections were incremental. Pauses totalled 26.72 ms, with a median of 0.858 ms, a 95th percentile of 1.605 ms and a maximum of 1.618 ms. This checks handle eviction for the tested players. Other mods can still retain objects themselves.
+Across 62 samples, median RSS was 34.89 MiB and the highest sample was 35.35 MiB. Linux recorded a high water mark of 35.77 MiB. All 27 guest collections were incremental. Pauses totalled 26.72 ms, with a median of 0.858 ms, a 95th percentile of 1.605 ms and a maximum of 1.618 ms. With 885 chunks loaded, the reported mean tick time ranged from 1.30 to 1.59 ms and the 95th percentile from 2.07 to 2.26 ms. JoinLeaveMessages logged `unable to find config key private_join_message` on reconnect because that optional key was unset. This checks handle eviction for the tested players. Other mods can still retain objects themselves.
 
 ## Scoped hooks and priority
 
