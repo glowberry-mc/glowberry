@@ -56,8 +56,8 @@ const CHILDREN: usize = 19;
 /// A box over the six climate dimensions and the offset.
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
-    min: [i32; DIMENSIONS],
-    max: [i32; DIMENSIONS],
+    min: [i16; DIMENSIONS],
+    max: [i16; DIMENSIONS],
 }
 
 impl Bounds {
@@ -67,12 +67,14 @@ impl Bounds {
             max: [0; DIMENSIONS],
         };
         for d in 0..6 {
-            b.min[d] = i32::from(entry[d * 2]);
+            b.min[d] = entry[d * 2];
             // Parameter ranges exclude their upper endpoint, including point ranges.
-            b.max[d] = i32::from(entry[d * 2 + 1]) - 1;
+            b.max[d] = entry[d * 2 + 1]
+                .checked_sub(1)
+                .expect("biome parameter upper bound fits in i16");
         }
-        b.min[6] = i32::from(entry[12]);
-        b.max[6] = i32::from(entry[12]);
+        b.min[6] = entry[12];
+        b.max[6] = entry[12];
         b
     }
 
@@ -85,17 +87,17 @@ impl Bounds {
 
     /// Twice the centre in dimension `d`, which keeps it whole.
     fn centre(&self, d: usize) -> i32 {
-        self.min[d] + self.max[d]
+        i32::from(self.min[d]) + i32::from(self.max[d])
     }
 
     fn extent(&self) -> i64 {
         (0..DIMENSIONS)
-            .map(|d| i64::from(self.max[d] - self.min[d]))
+            .map(|d| i64::from(self.max[d]) - i64::from(self.min[d]))
             .sum()
     }
 
     /// The squared distance from a target whose offset is zero.
-    #[inline]
+    #[inline(always)]
     fn distance(&self, target: &[i64; DIMENSIONS]) -> i64 {
         let mut total = 0;
         for d in 0..DIMENSIONS {
@@ -105,6 +107,184 @@ impl Bounds {
             total += out * out;
         }
         total
+    }
+}
+
+/// Six dimensions without depth: temperature, humidity, continentalness,
+/// erosion, weirdness and offset.
+const COLUMN_DIMS: usize = 6;
+const MAX_BANDS: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Bounds6 {
+    min: [i16; COLUMN_DIMS],
+    max: [i16; COLUMN_DIMS],
+}
+
+impl Bounds6 {
+    fn from_bounds(b: &Bounds) -> Self {
+        Self {
+            min: [b.min[0], b.min[1], b.min[2], b.min[3], b.min[5], b.min[6]],
+            max: [b.max[0], b.max[1], b.max[2], b.max[3], b.max[5], b.max[6]],
+        }
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            min: std::array::from_fn(|d| self.min[d].min(other.min[d])),
+            max: std::array::from_fn(|d| self.max[d].max(other.max[d])),
+        }
+    }
+
+    fn centre(&self, d: usize) -> i32 {
+        i32::from(self.min[d]) + i32::from(self.max[d])
+    }
+
+    fn extent(&self) -> i64 {
+        (0..COLUMN_DIMS)
+            .map(|d| i64::from(self.max[d]) - i64::from(self.min[d]))
+            .sum()
+    }
+
+    #[inline(always)]
+    fn overlaps(&self, other: &Self) -> bool {
+        (0..COLUMN_DIMS).all(|d| self.min[d] <= other.max[d] && other.min[d] <= self.max[d])
+    }
+
+    #[inline(always)]
+    fn distance(&self, target: &[i64; COLUMN_DIMS]) -> i64 {
+        let mut total = 0;
+        for d in 0..COLUMN_DIMS {
+            let out = (i64::from(self.min[d]) - target[d])
+                .max(target[d] - i64::from(self.max[d]))
+                .max(0);
+            total += out * out;
+        }
+        total
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Node6 {
+    bounds: Bounds6,
+    first: u16,
+    count: u8,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BandHit {
+    band: u8,
+    tied: bool,
+    entry: u16,
+    rank: u16,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SmallEntry {
+    bounds: Bounds6,
+    band: u8,
+    entry: u16,
+    rank: u16,
+}
+
+/// Depth-factored index for fast per-column lookups: a column fixes the five
+/// horizontal climate parameters and only varies `depth` with `y`.
+struct ColumnIndex {
+    bands: [(i16, i16); MAX_BANDS],
+    band_count: u8,
+    /// Bitmask of bands stored in the 6D tree (all others are in `small`).
+    large_mask: u8,
+    small: Box<[SmallEntry]>,
+    nodes: Box<[Node6]>,
+    boxes: Box<[Bounds6]>,
+    /// Range in `hits` for each unique 6D box.
+    hit_starts: Box<[u16]>,
+    hits: Box<[BandHit]>,
+    /// Whether another unique 6D box intersects this one.
+    has_overlap: Box<[bool]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ColumnBand {
+    depth_min: i16,
+    depth_max: i16,
+    d5: i64,
+    entry: u16,
+    rank: u16,
+    tied: bool,
+}
+
+/// Pre-solved 5D distances for one `(qx, qz)` column, answering any `depth`
+/// in four integer additions with exact vanilla tie-breaking.
+#[derive(Clone, Copy, Debug)]
+pub struct ColumnClimate {
+    bands: [ColumnBand; MAX_BANDS],
+    count: u8,
+}
+
+impl ColumnClimate {
+    #[inline(always)]
+    fn depth_dist(min: i16, max: i16, depth: i64) -> i64 {
+        let out = (i64::from(min) - depth).max(depth - i64::from(max)).max(0);
+        out * out
+    }
+
+    #[inline]
+    fn best_for_depth(&self, depth: i64) -> (i64, u16, bool) {
+        let mut best_dist = i64::MAX;
+        let mut best_rank = u16::MAX;
+        let mut best_entry = 0u16;
+        let mut best_tied = false;
+        let mut winners = 0u8;
+        for b in &self.bands[..usize::from(self.count)] {
+            if b.d5 == i64::MAX {
+                continue;
+            }
+            let d = b.d5 + Self::depth_dist(b.depth_min, b.depth_max, depth);
+            if d < best_dist {
+                best_dist = d;
+                best_rank = b.rank;
+                best_entry = b.entry;
+                best_tied = b.tied;
+                winners = 1;
+            } else if d == best_dist {
+                winners += 1;
+                if b.rank < best_rank {
+                    best_rank = b.rank;
+                    best_entry = b.entry;
+                }
+            }
+        }
+        (best_dist, best_entry, winners > 1 || best_tied)
+    }
+
+    /// Exact match for [`BiomeSearch::nearest_entry`] at `climate`, whose
+    /// five non-depth coordinates must match this column.
+    #[inline]
+    pub fn nearest_entry(
+        &self,
+        search: &BiomeSearch,
+        climate: &ClimatePoint,
+        last: &mut Option<u16>,
+    ) -> usize {
+        let (best_dist, winner, _) = self.best_for_depth(climate[4]);
+        if let Some(prev) = *last {
+            let mut target = [0; DIMENSIONS];
+            target[..6].copy_from_slice(climate);
+            let b = Bounds::of(&search.entries[usize::from(prev)]);
+            if b.distance(&target) == best_dist {
+                return usize::from(prev);
+            }
+        }
+        *last = Some(winner);
+        usize::from(winner)
+    }
+
+    /// Exact match for [`BiomeSearch::nearest_alone`] at `depth`.
+    #[inline]
+    pub fn nearest_alone(&self, depth: i64) -> (u16, bool) {
+        let (_, entry, tied) = self.best_for_depth(depth);
+        (entry, tied)
     }
 }
 
@@ -134,6 +314,7 @@ struct Ties {
 pub struct BiomeSearch {
     nodes: Box<[Node]>,
     entries: &'static [[i16; 14]],
+    column: Option<ColumnIndex>,
 }
 
 /// A node while building, before the tree is laid out flat.
@@ -183,10 +364,36 @@ impl BiomeSearch {
                 }
             }
         }
+        let nodes: Box<[Node]> = nodes.into();
+        let mut tree_rank = vec![0u16; entries.len()];
+        let mut next_rank = 0u16;
+        Self::assign_ranks(&nodes, 0, &mut tree_rank, &mut next_rank);
+        let column = ColumnIndex::build(&entries, &tree_rank);
         Self {
-            nodes: nodes.into(),
+            nodes,
             entries: table,
+            column,
         }
+    }
+
+    fn assign_ranks(nodes: &[Node], node: usize, ranks: &mut [u16], next: &mut u16) {
+        let n = nodes[node];
+        if n.count == 0 {
+            ranks[usize::from(n.first)] = *next;
+            *next += 1;
+            return;
+        }
+        for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
+            Self::assign_ranks(nodes, child, ranks, next);
+        }
+    }
+
+    /// Pre-solves the five non-depth dimensions for a column, when the table's
+    /// entries fall into a small number of depth bands. `hint` carries the last
+    /// matched 6D box between nearby columns.
+    #[inline]
+    pub fn column(&self, c5: [i64; 5], hint: &mut Option<u16>) -> Option<ColumnClimate> {
+        self.column.as_ref().map(|index| index.solve(c5, hint))
     }
 
     /// The index into the list's names of an entry's biome.
@@ -337,6 +544,344 @@ impl BiomeSearch {
     }
 }
 
+enum Built6 {
+    Box(u16),
+    Inner(Bounds6, Vec<Built6>),
+}
+
+fn centres6_from(b: &Bounds6, d: usize, f: impl Fn(i32) -> i32) -> [i32; COLUMN_DIMS] {
+    std::array::from_fn(|i| f(b.centre((d + i) % COLUMN_DIMS)))
+}
+
+impl ColumnIndex {
+    fn build(entries: &[Bounds], tree_rank: &[u16]) -> Option<Self> {
+        let mut band_defs: Vec<(i16, i16)> = Vec::new();
+        let mut band_counts = [0usize; MAX_BANDS];
+        let mut entry_band = Vec::with_capacity(entries.len());
+        for b in entries {
+            let key = (b.min[4], b.max[4]);
+            let idx = match band_defs.iter().position(|&k| k == key) {
+                Some(i) => i,
+                None => {
+                    if band_defs.len() == MAX_BANDS {
+                        return None;
+                    }
+                    band_defs.push(key);
+                    band_defs.len() - 1
+                }
+            };
+            band_counts[idx] += 1;
+            entry_band.push(idx as u8);
+        }
+
+        let mut bands = [(0i16, 0i16); MAX_BANDS];
+        for (slot, &def) in bands.iter_mut().zip(&band_defs) {
+            *slot = def;
+        }
+        let mut large_mask = 0u8;
+        let mut small = Vec::new();
+        let mut box_map: std::collections::HashMap<Bounds6, u16> = std::collections::HashMap::new();
+        let mut boxes: Vec<Bounds6> = Vec::new();
+        let mut per_box_hits: Vec<Vec<BandHit>> = Vec::new();
+
+        for (entry_idx, b) in entries.iter().enumerate() {
+            let band = entry_band[entry_idx];
+            let b6 = Bounds6::from_bounds(b);
+            let entry = entry_idx as u16;
+            let rank = tree_rank[entry_idx];
+            if band_counts[usize::from(band)] <= 16 {
+                small.push(SmallEntry {
+                    bounds: b6,
+                    band,
+                    entry,
+                    rank,
+                });
+            } else {
+                large_mask |= 1u8 << band;
+                let box_id = *box_map.entry(b6).or_insert_with(|| {
+                    let id = boxes.len() as u16;
+                    boxes.push(b6);
+                    per_box_hits.push(Vec::new());
+                    id
+                });
+                let hits = &mut per_box_hits[usize::from(box_id)];
+                if let Some(existing) = hits.iter_mut().find(|h| h.band == band) {
+                    existing.tied = true;
+                    if rank < existing.rank {
+                        existing.entry = entry;
+                        existing.rank = rank;
+                    }
+                } else {
+                    hits.push(BandHit {
+                        band,
+                        tied: false,
+                        entry,
+                        rank,
+                    });
+                }
+            }
+        }
+
+        let mut hit_starts = Vec::with_capacity(boxes.len() + 1);
+        let mut hits = Vec::new();
+        for group in per_box_hits {
+            hit_starts.push(hits.len() as u16);
+            hits.extend(group);
+        }
+        hit_starts.push(hits.len() as u16);
+
+        let nodes: Box<[Node6]> = if boxes.is_empty() {
+            Box::new([])
+        } else {
+            let all: Vec<u16> = (0..boxes.len() as u16).collect();
+            let root = Self::group(&boxes, all);
+            let mut nodes = vec![Node6 {
+                bounds: Self::bounds_of(&boxes, &root),
+                first: 0,
+                count: 0,
+            }];
+            let mut queue = std::collections::VecDeque::from([(0, root)]);
+            while let Some((at, built)) = queue.pop_front() {
+                match built {
+                    Built6::Box(id) => nodes[at].first = id,
+                    Built6::Inner(_, children) => {
+                        nodes[at].first = nodes.len() as u16;
+                        nodes[at].count = children.len() as u8;
+                        for child in children {
+                            let bounds = Self::bounds_of(&boxes, &child);
+                            queue.push_back((nodes.len(), child));
+                            nodes.push(Node6 {
+                                bounds,
+                                first: 0,
+                                count: 0,
+                            });
+                        }
+                    }
+                }
+            }
+            nodes.into()
+        };
+
+        let mut has_overlap = vec![false; boxes.len()].into_boxed_slice();
+        if !nodes.is_empty() {
+            for (idx, b) in boxes.iter().enumerate() {
+                let start = usize::from(hit_starts[idx]);
+                let end = usize::from(hit_starts[idx + 1]);
+                let mut mask = 0u8;
+                for h in &hits[start..end] {
+                    mask |= 1u8 << h.band;
+                }
+                // Only boxes covering all large bands can take the O(1) hint path.
+                if mask != large_mask || Self::tree_overlaps_other(&nodes, 0, b, idx as u16) {
+                    has_overlap[idx] = true;
+                }
+            }
+        }
+
+        Some(Self {
+            bands,
+            band_count: band_defs.len() as u8,
+            large_mask,
+            small: small.into(),
+            nodes,
+            boxes: boxes.into(),
+            hit_starts: hit_starts.into(),
+            hits: hits.into(),
+            has_overlap,
+        })
+    }
+
+    fn tree_overlaps_other(nodes: &[Node6], node: usize, target: &Bounds6, self_id: u16) -> bool {
+        let n = nodes[node];
+        if !n.bounds.overlaps(target) {
+            return false;
+        }
+        if n.count == 0 {
+            return n.first != self_id;
+        }
+        for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
+            if Self::tree_overlaps_other(nodes, child, target, self_id) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn bounds_of(boxes: &[Bounds6], built: &Built6) -> Bounds6 {
+        match built {
+            Built6::Box(id) => boxes[usize::from(*id)],
+            Built6::Inner(b, _) => *b,
+        }
+    }
+
+    fn group(boxes: &[Bounds6], mut list: Vec<u16>) -> Built6 {
+        let union = |list: &[u16]| {
+            list.iter()
+                .map(|&id| boxes[usize::from(id)])
+                .reduce(Bounds6::union)
+                .unwrap()
+        };
+        if list.len() == 1 {
+            return Built6::Box(list[0]);
+        }
+        if list.len() <= CHILDREN {
+            list.sort_by_key(|&id| {
+                let b = &boxes[usize::from(id)];
+                (0..COLUMN_DIMS).map(|d| b.centre(d).abs()).sum::<i32>()
+            });
+            return Built6::Inner(union(&list), list.into_iter().map(Built6::Box).collect());
+        }
+        let mut size = 1;
+        while size * CHILDREN < list.len() {
+            size *= CHILDREN;
+        }
+        let mut best: Option<(i64, usize, Vec<u16>)> = None;
+        for d in 0..COLUMN_DIMS {
+            let mut sorted = list.clone();
+            sorted.sort_by_key(|&id| centres6_from(&boxes[usize::from(id)], d, |c| c));
+            let cost = sorted.chunks(size).map(|c| union(c).extent()).sum();
+            if best.as_ref().is_none_or(|b| cost < b.0) {
+                best = Some((cost, d, sorted));
+            }
+        }
+        let (_, d, sorted) = best.unwrap();
+        let mut children: Vec<Built6> = sorted
+            .chunks(size)
+            .map(|c| Self::group(boxes, c.to_vec()))
+            .collect();
+        children.sort_by_cached_key(|c| centres6_from(&Self::bounds_of(boxes, c), d, i32::abs));
+        Built6::Inner(union(&list), children)
+    }
+
+    #[inline]
+    fn solve(&self, c5: [i64; 5], hint: &mut Option<u16>) -> ColumnClimate {
+        let target = [c5[0], c5[1], c5[2], c5[3], c5[4], 0];
+        let mut bands = [ColumnBand {
+            depth_min: 0,
+            depth_max: 0,
+            d5: i64::MAX,
+            entry: 0,
+            rank: u16::MAX,
+            tied: false,
+        }; MAX_BANDS];
+        for (slot, &(min, max)) in bands
+            .iter_mut()
+            .zip(&self.bands[..usize::from(self.band_count)])
+        {
+            slot.depth_min = min;
+            slot.depth_max = max;
+        }
+
+        for entry in &self.small {
+            let d = entry.bounds.distance(&target);
+            let b = &mut bands[usize::from(entry.band)];
+            if d < b.d5 {
+                b.d5 = d;
+                b.entry = entry.entry;
+                b.rank = entry.rank;
+                b.tied = false;
+            } else if d == b.d5 {
+                b.tied = true;
+                if entry.rank < b.rank {
+                    b.entry = entry.entry;
+                    b.rank = entry.rank;
+                }
+            }
+        }
+
+        if !self.nodes.is_empty() {
+            let mut prune = i64::MAX;
+            if let Some(h) = *hint {
+                let idx = usize::from(h);
+                let d = self.boxes[idx].distance(&target);
+                if d == 0 && !self.has_overlap[idx] {
+                    let start = usize::from(self.hit_starts[idx]);
+                    let end = usize::from(self.hit_starts[idx + 1]);
+                    for hit in &self.hits[start..end] {
+                        let b = &mut bands[usize::from(hit.band)];
+                        b.d5 = 0;
+                        b.entry = hit.entry;
+                        b.rank = hit.rank;
+                        b.tied = hit.tied;
+                    }
+                    return ColumnClimate {
+                        bands,
+                        count: self.band_count,
+                    };
+                }
+                // Only use the hint to tighten the bound when it covers every large band.
+                let start = usize::from(self.hit_starts[idx]);
+                let end = usize::from(self.hit_starts[idx + 1]);
+                let mut mask = 0u8;
+                for hit in &self.hits[start..end] {
+                    mask |= 1u8 << hit.band;
+                }
+                if mask == self.large_mask {
+                    prune = d;
+                }
+            }
+            let mut matched = *hint;
+            self.search6(0, &target, &mut bands, &mut prune, &mut matched);
+            *hint = matched;
+        }
+
+        ColumnClimate {
+            bands,
+            count: self.band_count,
+        }
+    }
+
+    fn search6(
+        &self,
+        node: usize,
+        target: &[i64; COLUMN_DIMS],
+        bands: &mut [ColumnBand; MAX_BANDS],
+        prune: &mut i64,
+        matched: &mut Option<u16>,
+    ) {
+        let n = self.nodes[node];
+        for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
+            let c = self.nodes[child];
+            let d = c.bounds.distance(target);
+            if d > *prune {
+                continue;
+            }
+            if c.count > 0 {
+                self.search6(child, target, bands, prune, matched);
+            } else {
+                let idx = usize::from(c.first);
+                let start = usize::from(self.hit_starts[idx]);
+                let end = usize::from(self.hit_starts[idx + 1]);
+                for hit in &self.hits[start..end] {
+                    let b = &mut bands[usize::from(hit.band)];
+                    if d < b.d5 {
+                        b.d5 = d;
+                        b.entry = hit.entry;
+                        b.rank = hit.rank;
+                        b.tied = hit.tied;
+                        *matched = Some(c.first);
+                    } else if d == b.d5 {
+                        b.tied = true;
+                        if hit.rank < b.rank {
+                            b.entry = hit.entry;
+                            b.rank = hit.rank;
+                        }
+                    }
+                }
+                let mut worst = 0i64;
+                for (band_idx, b) in bands[..usize::from(self.band_count)].iter().enumerate() {
+                    if self.large_mask & (1u8 << band_idx) != 0 {
+                        worst = worst.max(b.d5);
+                    }
+                }
+                if worst < *prune {
+                    *prune = worst;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,6 +917,52 @@ mod tests {
                 (found as u16, at_nearest > 1),
                 "{climate:?}"
             );
+        }
+    }
+
+    #[test]
+    fn column_matches_tree_searches() {
+        let search = BiomeSearch::get();
+        let mut state = 987654321u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) % 26000) as i64 - 13000
+        };
+        let mut box_hint = None;
+        let mut last_ref = None;
+        let mut last_col = None;
+        for i in 0..500 {
+            // Mix random columns with exact boundary values to exercise ties.
+            let c5 = if i % 4 == 0 {
+                let e = &table::ENTRIES[(i * 13) % table::ENTRIES.len()];
+                [
+                    i64::from(e[0]),
+                    i64::from(e[2]),
+                    i64::from(e[4]),
+                    i64::from(e[6]),
+                    i64::from(e[10]),
+                ]
+            } else {
+                std::array::from_fn(|_| next())
+            };
+            let col = search
+                .column(c5, &mut box_hint)
+                .expect("overworld column index");
+            for depth in [
+                -15000, -100, 0, 1, 1000, 2000, 5000, 9000, 9500, 10000, 10500, 11000, 15000,
+            ] {
+                let climate = [c5[0], c5[1], c5[2], c5[3], depth, c5[4]];
+                let expected_entry = search.nearest_entry(&climate, &mut last_ref);
+                let actual_entry = col.nearest_entry(search, &climate, &mut last_col);
+                assert_eq!(actual_entry, expected_entry, "nearest_entry {climate:?}");
+                assert_eq!(last_col, last_ref);
+
+                let expected_alone = search.nearest_alone(&climate, expected_entry as u16);
+                let actual_alone = col.nearest_alone(depth);
+                assert_eq!(actual_alone, expected_alone, "nearest_alone {climate:?}");
+            }
         }
     }
 }

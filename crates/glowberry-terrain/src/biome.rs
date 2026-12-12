@@ -7,7 +7,12 @@
 //! tied is worked out by stepping back through that chunk's order to the
 //! last cell whose answer can't depend on what came before.
 
-use crate::{climate::BiomeSearch, density::Memo, generator::Generator, random::hash};
+use crate::{
+    climate::BiomeSearch,
+    density::Memo,
+    generator::{ColumnClimateData, Generator},
+    random::hash,
+};
 
 /// Quart cells per chunk side, and the quart range of the world's height.
 const SIDE: i32 = 4;
@@ -27,6 +32,11 @@ pub struct ChunkBiomes {
     entries: Vec<u16>,
     /// The biome shared by all eight corners of each zoom cell, when known.
     shared: Box<[u16]>,
+    /// Pre-evaluated 2D climate and depth-band solver for each `(qx, qz)` column
+    /// in the 6 by 6 ring.
+    columns: [Option<ColumnClimateData>; (RING * RING) as usize],
+    /// Last matched 6D climate box across columns in this chunk.
+    box_hint: Option<u16>,
     /// Climate values per column, for one-block sampling.
     memo: Memo,
 }
@@ -39,15 +49,22 @@ impl ChunkBiomes {
             entries: vec![UNKNOWN; (RING * RING * QUARTS_Y) as usize],
             shared: vec![UNKNOWN; ((QUARTS_Y + 1) * (RING - 1) * (RING - 1)) as usize]
                 .into_boxed_slice(),
+            columns: [None; (RING * RING) as usize],
+            box_hint: None,
             memo: Memo::new(generator.graph()),
         };
+        let biomes = generator.biomes();
         let mut last = None;
         for section in 0..QUARTS_Y / SIDE {
             for x in 0..SIDE {
                 for y in 0..SIDE {
                     for z in 0..SIDE {
                         let q = [chunk_x * SIDE + x, section * SIDE + y, chunk_z * SIDE + z];
-                        let entry = generator.biome_entry(q, &mut last, &this.memo);
+                        let entry = if let Some(col) = this.column_data(generator, q[0], q[2]) {
+                            col.nearest_entry(biomes, q[1], &mut last)
+                        } else {
+                            generator.biome_entry(q, &mut last, &this.memo)
+                        };
                         let index = this.index(q);
                         this.entries[index] = entry;
                     }
@@ -55,6 +72,29 @@ impl ChunkBiomes {
             }
         }
         this
+    }
+
+    #[inline]
+    fn column_slot(&self, qx: i32, qz: i32) -> Option<usize> {
+        let dx = qx - self.origin[0];
+        let dz = qz - self.origin[1];
+        ((0..RING).contains(&dx) && (0..RING).contains(&dz)).then_some((dz * RING + dx) as usize)
+    }
+
+    #[inline]
+    fn column_data(
+        &mut self,
+        generator: &Generator,
+        qx: i32,
+        qz: i32,
+    ) -> Option<ColumnClimateData> {
+        let slot = self.column_slot(qx, qz)?;
+        if let Some(col) = self.columns[slot] {
+            return Some(col);
+        }
+        let col = generator.column_climate(qx, qz, &mut self.box_hint, &self.memo)?;
+        self.columns[slot] = Some(col);
+        Some(col)
     }
 
     fn index(&self, [qx, qyi, qz]: [i32; 3]) -> usize {
@@ -85,12 +125,16 @@ impl ChunkBiomes {
     fn neighbour_entry(&mut self, generator: &Generator, q: [i32; 3]) -> u16 {
         // Most neighbour cells have no climate tie, so check the requested cell
         // directly before allocating a back-step chain.
-        let hint = self.entries[self.index([
-            q[0].clamp(self.origin[0] + 1, self.origin[0] + SIDE),
-            q[1],
-            q[2].clamp(self.origin[1] + 1, self.origin[1] + SIDE),
-        ])];
-        let (entry, tied) = generator.biome_entry_alone(q, hint, &self.memo);
+        let (entry, tied) = if let Some(col) = self.column_data(generator, q[0], q[2]) {
+            col.nearest_alone(q[1])
+        } else {
+            let hint = self.entries[self.index([
+                q[0].clamp(self.origin[0] + 1, self.origin[0] + SIDE),
+                q[1],
+                q[2].clamp(self.origin[1] + 1, self.origin[1] + SIDE),
+            ])];
+            generator.biome_entry_alone(q, hint, &self.memo)
+        };
         if !tied {
             if let Some(i) = self.ring_index(q) {
                 self.entries[i] = entry;
@@ -102,7 +146,11 @@ impl ChunkBiomes {
             chain.push(before);
         } else {
             let mut last = None;
-            let entry = generator.biome_entry(q, &mut last, &self.memo);
+            let entry = if let Some(col) = self.column_data(generator, q[0], q[2]) {
+                col.nearest_entry(generator.biomes(), q[1], &mut last)
+            } else {
+                generator.biome_entry(q, &mut last, &self.memo)
+            };
             if let Some(i) = self.ring_index(q) {
                 self.entries[i] = entry;
             }
@@ -118,14 +166,18 @@ impl ChunkBiomes {
                 chain.pop();
                 break;
             }
-            // The chunk's own cell nearest this one is known, and likely
-            // near in climate too, which narrows the search.
-            let hint = self.entries[self.index([
-                cell[0].clamp(self.origin[0] + 1, self.origin[0] + SIDE),
-                cell[1],
-                cell[2].clamp(self.origin[1] + 1, self.origin[1] + SIDE),
-            ])];
-            let (entry, tied) = generator.biome_entry_alone(cell, hint, &self.memo);
+            let (entry, tied) = if let Some(col) = self.column_data(generator, cell[0], cell[2]) {
+                col.nearest_alone(cell[1])
+            } else {
+                // The chunk's own cell nearest this one is known, and likely
+                // near in climate too, which narrows the search.
+                let hint = self.entries[self.index([
+                    cell[0].clamp(self.origin[0] + 1, self.origin[0] + SIDE),
+                    cell[1],
+                    cell[2].clamp(self.origin[1] + 1, self.origin[1] + SIDE),
+                ])];
+                generator.biome_entry_alone(cell, hint, &self.memo)
+            };
             if !tied {
                 start = Some(entry);
                 chain.pop();
@@ -139,9 +191,14 @@ impl ChunkBiomes {
                 None => break,
             }
         }
+        let biomes = generator.biomes();
         let mut last = start;
         for &cell in chain.iter().rev() {
-            let entry = generator.biome_entry(cell, &mut last, &self.memo);
+            let entry = if let Some(col) = self.column_data(generator, cell[0], cell[2]) {
+                col.nearest_entry(biomes, cell[1], &mut last)
+            } else {
+                generator.biome_entry(cell, &mut last, &self.memo)
+            };
             if let Some(i) = self.ring_index(cell) {
                 self.entries[i] = entry;
             }
@@ -292,13 +349,13 @@ pub fn zoom_section(
     if biomes.iter().all(|&biome| biome == biomes[0]) {
         return crate::BlockBiomes::Uniform(biomes[0]);
     }
-    let jitters: Box<[[f64; 3]; 216]> = Box::new(std::array::from_fn(|i| {
+    let jitters: [[f64; 3]; 216] = std::array::from_fn(|i| {
         let (x, z, y) = (i % 6, i / 6 % 6, i / 36);
         jitter(
             seed,
             [low[0] + x as i32, low[1] + y as i32, low[2] + z as i32],
         )
-    }));
+    });
     let mut out = Box::new([0u16; 4096]);
     for (i, biome) in out.iter_mut().enumerate() {
         let (x, z, y) = (i & 15, i >> 4 & 15, i >> 8);

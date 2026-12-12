@@ -6,9 +6,9 @@ use crate::{
     Worldgen,
     aquifer::{AquiferFunctions, AquiferSampler, Substance},
     biome::{self, ChunkBiomes, zoom_seed},
-    climate::{self, BiomeSearch, ClimatePoint},
+    climate::{self, BiomeSearch, ClimatePoint, ColumnClimate},
     column,
-    density::{Builder, Graph, Lattices, Memo, Mode, NodeId},
+    density::{AXIS_Y, Axis, Binary, Builder, Gradient, Graph, Lattices, Memo, Mode, Node, NodeId},
     material::{BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands},
     pillars::{ColumnBlocks, PillarBlocks, PillarNoises},
     random::{PositionSeeder, Rng, WorldRandom, Xoroshiro, XoroshiroSeeder},
@@ -107,9 +107,49 @@ fn steep(heights: &[i32; 256], x: i32, z: i32) -> bool {
 /// The router functions the climate comes from, in climate order.
 struct Router {
     climate: [NodeId; 6],
+    /// When the five horizontal climate functions are Y-independent and `depth`
+    /// is `Gradient(Y) + offset(x, z)`, holds the gradient and offset node so
+    /// an entire `(qx, qz)` column evaluates climate once.
+    depth_column: Option<(Gradient, NodeId)>,
     final_density: NodeId,
     chunk_surface: NodeId,
     aquifer: AquiferFunctions,
+}
+
+/// Pre-evaluated 2D climate and depth-band biome solver for one `(qx, qz)` quart column.
+#[derive(Clone, Copy)]
+pub(crate) struct ColumnClimateData {
+    c5: [i64; 5],
+    depth_gradient: Gradient,
+    depth_offset: f32,
+    solver: ColumnClimate,
+}
+
+impl ColumnClimateData {
+    #[inline(always)]
+    fn depth(&self, qyi: i32) -> i64 {
+        let y = (qyi - 16) * 4;
+        climate::quantise(self.depth_gradient.at(y) + self.depth_offset)
+    }
+
+    #[inline(always)]
+    pub(crate) fn nearest_entry(
+        &self,
+        biomes: &BiomeSearch,
+        qyi: i32,
+        last: &mut Option<u16>,
+    ) -> u16 {
+        let d = self.depth(qyi);
+        let climate = [
+            self.c5[0], self.c5[1], self.c5[2], self.c5[3], d, self.c5[4],
+        ];
+        self.solver.nearest_entry(biomes, &climate, last) as u16
+    }
+
+    #[inline(always)]
+    pub(crate) fn nearest_alone(&self, qyi: i32) -> (u16, bool) {
+        self.solver.nearest_alone(self.depth(qyi))
+    }
 }
 
 /// Block state ids the fill places.
@@ -272,10 +312,28 @@ impl Generator {
             .collect();
         let biome = |name: &str| registry.id_of(name).expect("a known biome") as u16;
         let pillars = PillarNoises::new(&mut builder);
+        let graph = builder.finish();
+        let horiz_2d = [0, 1, 2, 3, 5]
+            .into_iter()
+            .all(|i| graph.axes[climate[i] as usize] & AXIS_Y == 0);
+        let depth_column = horiz_2d
+            .then(|| {
+                let Node::Binary(Binary::Add, left, right) = graph.nodes[climate[4] as usize]
+                else {
+                    return None;
+                };
+                let Node::Gradient(g) = graph.nodes[left as usize] else {
+                    return None;
+                };
+                (g.axis == Axis::Y && graph.axes[right as usize] & AXIS_Y == 0)
+                    .then_some((g, right))
+            })
+            .flatten();
         Self {
-            graph: builder.finish(),
+            graph,
             router: Router {
                 climate,
+                depth_column,
                 final_density,
                 chunk_surface,
                 aquifer,
@@ -342,6 +400,37 @@ impl Generator {
     ) -> (u16, bool) {
         let climate = self.climate_with([qx * 4, (qyi - 16) * 4, qz * 4], memo);
         self.biomes.nearest_alone(&climate, hint)
+    }
+
+    pub(crate) fn biomes(&self) -> &BiomeSearch {
+        self.biomes
+    }
+
+    /// Pre-evaluates the 2D climate parameters and depth-band biome solver for
+    /// one `(qx, qz)` quart column.
+    pub(crate) fn column_climate(
+        &self,
+        qx: i32,
+        qz: i32,
+        box_hint: &mut Option<u16>,
+        memo: &Memo,
+    ) -> Option<ColumnClimateData> {
+        let (depth_gradient, offset_node) = self.router.depth_column?;
+        let p = [qx * 4, 0, qz * 4];
+        let c5 = [0, 1, 2, 3, 5].map(|i| {
+            climate::quantise(
+                self.graph
+                    .sample_with(self.router.climate[i], p, Mode::Point, memo),
+            )
+        });
+        let depth_offset = self.graph.sample_with(offset_node, p, Mode::Point, memo);
+        let solver = self.biomes.column(c5, box_hint)?;
+        Some(ColumnClimateData {
+            c5,
+            depth_gradient,
+            depth_offset,
+            solver,
+        })
     }
 
     pub(crate) fn graph(&self) -> &Graph {
