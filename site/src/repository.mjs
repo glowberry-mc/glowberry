@@ -2,9 +2,10 @@ import { matchesGlob, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const root = new URL('../../', import.meta.url);
-export const github = 'https://github.com/tommyothen/glowberry';
-export const base = '/glowberry';
-export const origin = 'https://tommyothen.github.io';
+export const github = 'https://github.com/glowberry-mc/glowberry';
+// The docs live at the root of their own domain, so the base is empty.
+export const base = '';
+export const origin = 'https://docs.glowberry.dev';
 
 export const markdownPatterns = ['README.md', 'docs/*.md', 'crates/*/README.md', 'tools/*/README.md'];
 
