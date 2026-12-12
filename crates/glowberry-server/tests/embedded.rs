@@ -2,32 +2,41 @@
 //! reaches inside the game to edit a block or a player's inventory.
 #![cfg(feature = "embedded")]
 
-use std::{path::Path, time::Duration};
+use std::{cell::Cell, path::Path, rc::Rc, sync::OnceLock, time::Duration};
 
-use bytes::{BufMut, Bytes, BytesMut};
-use glowberry_bake::{DirSource, Source};
+use bytes::{BufMut, BytesMut};
+use glowberry_bake::DirSource;
 use glowberry_data::{
     block,
     packets::play::{clientbound, serverbound},
 };
-use glowberry_nbt::{Limits, read_disk_gzip, read_network_slice};
+use glowberry_nbt::{Limits, Tag, read_disk_gzip, read_network_slice, write_disk_gzip};
 use glowberry_protocol::{
     Reader, Text, WriteExt, encode,
+    frame::MAX_UNCOMPRESSED_LEN,
     packets::block::{BlockChangedAck, BlockPos, BlockUpdate},
     packets::play::SystemChat,
 };
 use glowberry_server::embedded::{
-    Content, Embedded, GameMode, LevelType, MemorySource, RuleValue, Settings,
+    Bytes, Content, Embedded, GameMode, LevelType, MemorySource, RuleValue, Settings, Source,
 };
 
 fn content() -> Content {
-    let dir = DirSource::new(Path::new(env!("GLOWBERRY_DATA_DIR"))).unwrap();
-    let resources = dir.list("data").unwrap().into_iter().map(|name| {
-        let path = format!("data/{name}");
-        let bytes = dir.read(&path).unwrap();
-        (path, bytes)
-    });
-    Content::open(&MemorySource::new(resources)).unwrap()
+    static CONTENT: OnceLock<Content> = OnceLock::new();
+    *CONTENT.get_or_init(|| {
+        let dir = DirSource::new(Path::new(env!("GLOWBERRY_DATA_DIR"))).unwrap();
+        let paths = dir
+            .list("data")
+            .unwrap()
+            .into_iter()
+            .map(|name| format!("data/{name}"))
+            .chain(["assets/minecraft/lang/en_us.json".to_owned()]);
+        let resources = paths.map(|path| {
+            let bytes = dir.read(&path).unwrap();
+            (path, bytes)
+        });
+        Content::open(&MemorySource::new(resources)).unwrap()
+    })
 }
 
 fn body(id: i32, write: impl FnOnce(&mut BytesMut)) -> Bytes {
@@ -44,20 +53,21 @@ fn packets(input: &[Bytes], id: i32) -> impl Iterator<Item = Reader<'_>> {
     })
 }
 
+fn settings() -> Settings {
+    let mut settings = Settings::new(42, 123, || Duration::from_secs(100));
+    settings.level_type = LevelType::Flat;
+    settings.view_distance = 2;
+    settings.simulation_distance = 2;
+    settings.game_mode = GameMode::Creative;
+    settings
+        .game_rules
+        .push(("spawn_mobs".into(), RuleValue::Bool(false)));
+    settings
+}
+
 #[test]
 fn play_packets_commands_and_anvil_round_trip() {
     let content = content();
-    let settings = || {
-        let mut settings = Settings::new(42, 123, || Duration::from_secs(100));
-        settings.level_type = LevelType::Flat;
-        settings.view_distance = 2;
-        settings.simulation_distance = 2;
-        settings.game_mode = GameMode::Creative;
-        settings
-            .game_rules
-            .push(("spawn_mobs".into(), RuleValue::Bool(false)));
-        settings
-    };
     let mut host = Embedded::open(content, settings()).unwrap();
     let player = host.join("Builder", true).unwrap();
     let login = host.drain(player).unwrap();
@@ -142,17 +152,12 @@ fn play_packets_commands_and_anvil_round_trip() {
     }
 
     let files = host.finish().unwrap();
-    let (_, level) = read_disk_gzip(
-        files[Path::new("level.dat")].as_slice(),
-        Limits::level_data(),
-    )
-    .unwrap();
+    let (_, level) = read_disk_gzip(files["level.dat"].as_slice(), Limits::level_data()).unwrap();
     let data = level.as_compound().unwrap().compound("Data").unwrap();
     assert_eq!(data.long("Time"), Some(104));
     assert_eq!(data.long("LastPlayed"), Some(100_000));
-    let world = Path::new("dimensions/minecraft/overworld");
-    assert!(files.contains_key(&world.join("region/r.0.0.mca")));
-    assert!(files.contains_key(&world.join("entities/r.0.0.mca")));
+    assert!(files.contains_key("dimensions/minecraft/overworld/region/r.0.0.mca"));
+    assert!(files.contains_key("dimensions/minecraft/overworld/entities/r.0.0.mca"));
     let mut reopened = Embedded::restore(content, settings(), files).unwrap();
     let player = reopened.join("Builder", true).unwrap();
     reopened.tick();
@@ -169,4 +174,155 @@ fn play_packets_commands_and_anvil_round_trip() {
     reopened.command(player, "/stop").unwrap();
     assert!(!reopened.tick());
     reopened.finish().unwrap();
+}
+
+#[test]
+fn admission_uses_the_role_for_this_login() {
+    let mut host = Embedded::open(content(), settings()).unwrap();
+    let admin = host.join("Admin", true).unwrap();
+    host.command(admin, "whitelist on").unwrap();
+    let guest = host.join("Guest", true).unwrap();
+    host.leave(guest);
+    assert!(
+        host.join("Guest", false)
+            .unwrap_err()
+            .contains("not_whitelisted")
+    );
+    host.command(admin, "whitelist add Guest").unwrap();
+    let guest = host.join("Guest", false).unwrap();
+    host.command(guest, "stop").unwrap();
+    assert!(host.tick(), "the visitor retained operator privileges");
+    host.command(admin, "ban Guest").unwrap();
+    host.tick();
+    assert!(host.join("Guest", true).unwrap_err().contains("banned"));
+    host.command(admin, "pardon Guest").unwrap();
+    host.command(admin, "op Guest").unwrap();
+    host.tick();
+    let replies = host.drain(admin).unwrap();
+    assert!(
+        packets(&replies, clientbound::SYSTEM_CHAT).any(|mut r| {
+            let mut input = r.bytes(r.remaining()).unwrap();
+            read_network_slice(&mut input, Limits::network())
+                .unwrap()
+                .as_compound()
+                .and_then(|text| text.str("translate"))
+                == Some("commands.op.success")
+        }),
+        "a banned login must not grant operator privileges"
+    );
+}
+
+#[test]
+fn local_packets_share_the_inbound_budget_and_closed_players_expire() {
+    let mut config = settings();
+    config.max_players = 2;
+    let mut host = Embedded::open(content(), config).unwrap();
+    assert!(host.join("Bad Name", false).is_err());
+    let admin = host.join("Admin", true).unwrap();
+    let guest = host.join("Guest", false).unwrap();
+    assert!(host.join("Full", true).unwrap_err().contains("server_full"));
+    assert!(host.packet(guest, &[]).is_err());
+    assert_eq!(
+        host.packet(guest, &vec![0; MAX_UNCOMPRESSED_LEN + 1])
+            .unwrap_err(),
+        "packet too large"
+    );
+    let loaded = body(serverbound::PLAYER_LOADED, |_| {});
+    for _ in 0..256 {
+        host.packet(guest, &loaded).unwrap();
+    }
+    assert_eq!(
+        host.packet(guest, &loaded).unwrap_err(),
+        "inbound queue full"
+    );
+    host.command(admin, "kick Guest").unwrap();
+    host.tick();
+    assert!(
+        packets(&host.drain(guest).unwrap(), clientbound::DISCONNECT)
+            .next()
+            .is_some()
+    );
+    assert!(host.drain(guest).is_err());
+    let guest = host.join("Guest", false).unwrap();
+    host.leave(guest);
+    assert!(host.packet(guest, &loaded).is_err());
+    assert!(host.join("Next", false).is_ok());
+}
+
+#[test]
+fn a_stalled_local_receiver_gets_five_seconds_on_the_host_clock() {
+    let clock = Rc::new(Cell::new(Duration::ZERO));
+    let mut config = settings();
+    let now = clock.clone();
+    config.clock = Box::new(move || now.get());
+    let mut host = Embedded::open(content(), config).unwrap();
+    let admin = host.join("Admin", true).unwrap();
+    for seconds in [4, 5] {
+        // One system chat reply per query. Cross the soft limit of 2,048
+        // packets without hitting the hard limit of 8,192.
+        for _ in 0..9 {
+            for _ in 0..256 {
+                host.command(admin, "time query daytime").unwrap();
+            }
+            host.tick();
+        }
+        clock.set(clock.get() + Duration::from_secs(seconds));
+        let result = host.drain(admin);
+        if seconds == 4 {
+            assert!(result.unwrap().len() > 2048);
+        } else {
+            assert_eq!(result.unwrap_err(), "outbound queue full");
+            assert!(host.drain(admin).is_err());
+        }
+    }
+}
+
+#[test]
+fn restore_defaults_optional_files_and_checks_the_saved_features() {
+    let mut files = Embedded::open(content(), settings())
+        .unwrap()
+        .finish()
+        .unwrap();
+    for name in ["game_rules", "world_clocks", "weather"] {
+        files.remove(&format!("data/minecraft/{name}.dat")).unwrap();
+    }
+    let mut server = Embedded::restore(content(), settings(), files).unwrap();
+    let mut files = server.snapshot().unwrap();
+    let bytes = files.get_mut("level.dat").unwrap();
+    let (_, mut level) = read_disk_gzip(bytes.as_slice(), Limits::level_data()).unwrap();
+    level
+        .as_compound_mut()
+        .unwrap()
+        .compound_mut("Data")
+        .unwrap()
+        .insert(
+            "enabled_features",
+            vec![Tag::string("minecraft:trade_rebalance")],
+        );
+    bytes.clear();
+    write_disk_gzip(bytes, "", &level).unwrap();
+    let error = Embedded::restore(content(), settings(), files)
+        .err()
+        .unwrap();
+    assert!(error.contains("minecraft:trade_rebalance"));
+}
+
+#[test]
+fn invalid_settings_and_incomplete_saves_are_rejected() {
+    let mut config = settings();
+    config.view_distance = 1;
+    assert!(Embedded::open(content(), config).is_err());
+    let mut config = settings();
+    config
+        .game_rules
+        .push(("spawn_mobs".into(), RuleValue::Int(1)));
+    assert!(Embedded::open(content(), config).is_err());
+    let mut files = Embedded::open(content(), settings())
+        .unwrap()
+        .finish()
+        .unwrap();
+    files
+        .remove("data/minecraft/world_gen_settings.dat")
+        .unwrap();
+    assert!(Embedded::restore(content(), settings(), files).is_err());
 }

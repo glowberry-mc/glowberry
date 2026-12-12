@@ -3,11 +3,11 @@
 //! refreshed once a second. Worldgen runs off the game thread, so a slow
 //! generator shows up as chunks waiting rather than as TPS.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use glowberry_protocol::Text;
 
-use crate::world::World;
+use crate::{host::Instant, world::World};
 
 pub(super) struct TabStats {
     since: Instant,

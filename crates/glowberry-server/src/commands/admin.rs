@@ -515,6 +515,7 @@ fn whitelist_on(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), C
     if !changed {
         return Err(CommandError::new("commands.whitelist.alreadyOn"));
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Err(error) = game.shared.config.save_property("white-list", "true") {
         tracing::warn!("{error}");
     }
@@ -536,6 +537,7 @@ fn whitelist_off(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), 
     if !changed {
         return Err(CommandError::new("commands.whitelist.alreadyOff"));
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Err(error) = game.shared.config.save_property("white-list", "false") {
         tracing::warn!("{error}");
     }
@@ -838,6 +840,7 @@ fn set_difficulty(game: &mut Game, source: usize, target: Difficulty) -> Result<
             None,
         ));
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if let Err(error) = game
         .shared
         .config

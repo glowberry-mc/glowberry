@@ -226,6 +226,38 @@ fn a_stalled_io_thread_never_holds_the_game_up() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "embedded")]
+#[test]
+fn embedded_flush_pumps_copies_past_the_byte_limit() {
+    use super::embedded::Files;
+    let mut world = World::embedded(
+        &Config {
+            seed: Some(42),
+            level_type: LevelType::Flat,
+            ..Config::local_defaults()
+        },
+        Files::default(),
+        GameRules::new(glowberry_data::WORLD_VERSION),
+    )
+    .unwrap();
+    let positions = row(96);
+    for &pos in &positions {
+        world.chunk(pos);
+    }
+    load_all(&mut world, &positions);
+    world.begin_save();
+    // Force an early copy for most chunks, leaving some marked. A flush
+    // that waits for another thread to free room here would never return.
+    for &pos in &positions[..80] {
+        world.set_block(here(pos), block::GLASS);
+    }
+    assert!(world.io.copy_bytes() > COPY_BYTES);
+    world.flush_save().try_recv().unwrap();
+    assert_eq!(world.io.copies(), 0);
+    assert!(!world.chunks.is_saving());
+    world.shutdown();
+}
+
 /// A flush stands still until the save is on disk, so it can wait for the
 /// IO thread, and copies the world a limit's worth at a time.
 #[test]

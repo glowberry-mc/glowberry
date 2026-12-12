@@ -24,19 +24,23 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel},
+        mpsc::{Receiver, Sender, channel},
     },
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{RecvTimeoutError, TryRecvError},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
-use glowberry_anvil::{
-    ChunkData, Compression, GameRules, LevelData, PlayerData, WeatherData, WorldClocks,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use glowberry_anvil::Compression;
+use glowberry_anvil::{ChunkData, GameRules, LevelData, PlayerData, WeatherData, WorldClocks};
 #[cfg(feature = "embedded")]
 mod inline;
 #[cfg(not(feature = "embedded"))]
@@ -44,7 +48,7 @@ pub(super) use glowberry_anvil::RegionStorage;
 use glowberry_light::Height;
 #[cfg(feature = "embedded")]
 pub(super) use inline::RegionStorage;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
 use crate::entity::mob::MobRegistry;
 
@@ -55,11 +59,11 @@ use super::{
     flat::FlatGenerator,
     generation::{Done, Pool, Terrain},
     pipeline::{Pipeline, Stage, Stored},
-    portals,
     storage::{self, Status},
 };
 
 /// Region files held open at once. A player's view spans at most four.
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_OPEN_REGIONS: usize = 32;
 
 pub enum Request {
@@ -88,12 +92,14 @@ pub enum Request {
     /// A worldgen job finished.
     Generated(Done),
     /// A corridor reaches into an already finished or unborrowed chunk.
+    #[cfg(not(target_arch = "wasm32"))]
     FindCaveSpider(Vec<[i32; 3]>, Option<[i32; 3]>, Sender<bool>),
     /// Writes every chunk waiting in the queue, then answers. Everything
     /// sent before this has reached the disk by then: the other files are
     /// written as they arrive, and every write is synced as it is made.
     Flush(Sender<()>),
     /// Save any replies still in the inbox, then flush the queued writes.
+    #[cfg(not(target_arch = "wasm32"))]
     Shutdown {
         inbox: Receiver<Loaded>,
         time: i64,
@@ -112,6 +118,7 @@ pub enum LevelFile {
     Weather(WeatherData),
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl LevelFile {
     /// Each file is synced to disk under a temporary name and renamed into
     /// place, which takes tens of milliseconds: never on the game thread.
@@ -237,6 +244,7 @@ impl Saves {
     /// Waits until the copies are under [`COPY_BYTES`], for a save that
     /// holds the game until it is on disk anyway: copying a whole world for
     /// it at once would hold a second one in memory.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn wait_for_room(&self) {
         let start = Instant::now();
         let mut warned = false;
@@ -245,7 +253,9 @@ impl Saves {
             std::thread::sleep(Duration::from_micros(200));
             if !warned && start.elapsed() >= Duration::from_secs(1) {
                 warned = true;
-                warn!("the game is waiting for the chunk IO thread to write a save's copies");
+                tracing::warn!(
+                    "the game is waiting for the chunk IO thread to write a save's copies"
+                );
             }
         }
     }
@@ -289,6 +299,7 @@ pub struct Io {
 }
 
 enum Driver {
+    #[cfg(not(target_arch = "wasm32"))]
     Thread(JoinHandle<()>),
     #[cfg(feature = "embedded")]
     Inline(Box<inline::Inline>),
@@ -297,6 +308,7 @@ enum Driver {
 impl Io {
     /// Starts the IO thread, and with it `threads` worldgen threads if the
     /// terrain needs them.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start(
         world: PathBuf,
         dimension: Dimension,
@@ -374,6 +386,7 @@ impl Io {
     }
 
     pub fn send(&self, request: Request) {
+        #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(!matches!(
             request,
             Request::Generated(_) | Request::FindCaveSpider(..) | Request::Shutdown { .. }
@@ -389,7 +402,7 @@ impl Io {
         let (done, flushed) = channel();
         self.send(Request::Flush(done));
         #[cfg(feature = "embedded")]
-        if let Driver::Inline(driver) = &mut self.driver {
+        if let Some(driver) = self.inline() {
             driver.flush();
         }
         flushed
@@ -403,6 +416,7 @@ impl Io {
     /// Gives the IO thread the remaining replies to save and waits for it.
     pub fn finish(self, time: i64) {
         match self.driver {
+            #[cfg(not(target_arch = "wasm32"))]
             Driver::Thread(thread) => {
                 let _ = self.requests.send(Request::Shutdown {
                     inbox: self.loaded,
@@ -441,7 +455,9 @@ impl Generation {
 type Pending = (Box<Chunk>, i64, Option<Stage>, Option<Reserved>);
 
 struct Worker {
+    #[cfg(not(target_arch = "wasm32"))]
     world: PathBuf,
+    #[cfg(not(target_arch = "wasm32"))]
     dimension: Dimension,
     /// The dimension's extent, which stored chunks are read with.
     height: Height,
@@ -465,7 +481,7 @@ struct Worker {
 
 impl Worker {
     fn new(
-        world: PathBuf,
+        #[cfg(not(target_arch = "wasm32"))] world: PathBuf,
         dimension: Dimension,
         storage: RegionStorage,
         entities: EntityStorage,
@@ -474,7 +490,9 @@ impl Worker {
         loaded: Sender<Loaded>,
     ) -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
             world,
+            #[cfg(not(target_arch = "wasm32"))]
             dimension,
             height: dimension.height(),
             storage,
@@ -490,6 +508,7 @@ impl Worker {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn run(mut self, requests: Receiver<Request>) {
         loop {
             let request = if self.copies_come_first() {
@@ -566,6 +585,7 @@ impl Worker {
         while !self.order.is_empty() {
             self.write_next();
         }
+        #[cfg(not(target_arch = "wasm32"))]
         self.storage.close_all();
         if queued > 0 {
             info!(chunks = queued, "finished saving chunks");
@@ -618,18 +638,32 @@ impl Worker {
                 copy,
             } => self.queue_write(pos, chunk, time, None, copy),
             Request::SaveEntities(pos, write) => self.entities.save(pos, *write),
+            #[cfg(not(target_arch = "wasm32"))]
             Request::File(file) => file.write(&self.world),
-            Request::SavePortals(blocks) => portals::write(&self.world, self.dimension, blocks),
+            #[cfg(not(target_arch = "wasm32"))]
+            Request::SavePortals(blocks) => {
+                super::portals::write(&self.world, self.dimension, blocks)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Request::LoadPlayer { conn, uuid } => {
                 let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
                 let _ = self.loaded.send(Loaded::Player(PlayerRead { conn, data }));
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Request::SavePlayer { uuid, data } => {
                 if let Err(e) = data.write(&self.world, uuid) {
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
                 }
             }
+            #[cfg(target_arch = "wasm32")]
+            Request::File(_)
+            | Request::SavePortals(_)
+            | Request::LoadPlayer { .. }
+            | Request::SavePlayer { .. } => {
+                unreachable!("file requests handled by in-memory storage")
+            }
             Request::Generated(done) => self.generated(done),
+            #[cfg(not(target_arch = "wasm32"))]
             Request::FindCaveSpider(spots, claim, reply) => {
                 self.find_cave_spider(spots, claim, reply)
             }
@@ -640,6 +674,7 @@ impl Worker {
                 // The game thread may have stopped waiting.
                 let _ = done.send(());
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Request::Shutdown { .. } => unreachable!("handled by run"),
             #[cfg(test)]
             Request::Pause(paused, resume) => {
@@ -668,6 +703,7 @@ impl Worker {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn find_cave_spider(
         &mut self,
         spots: Vec<[i32; 3]>,
@@ -763,6 +799,15 @@ impl Worker {
             return;
         };
         pipeline.abandon();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = requests;
+            assert!(
+                !self.is_generating(),
+                "inline generation has no jobs in flight"
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         while self.is_generating() {
             match requests.recv() {
                 Ok(Request::Generated(done)) => self.generated(done),
@@ -946,11 +991,14 @@ impl<'a> SavedRoomChunks<'a> {
 }
 
 /// How often the IO thread wakes while generating with nothing to do.
+#[cfg(not(target_arch = "wasm32"))]
 const SWEEP_WAKE: Duration = Duration::from_millis(500);
 
 /// A run of at least this many chunk writes ends with a heap trim, once
 /// nothing has been asked of the IO thread for `SAVE_SETTLE`.
+#[cfg(not(target_arch = "wasm32"))]
 const TRIM_AFTER_WRITES: usize = 64;
+#[cfg(not(target_arch = "wasm32"))]
 const SAVE_SETTLE: Duration = Duration::from_secs(2);
 
 /// A chunk from the write queue or from disk. A chunk that fails to load is

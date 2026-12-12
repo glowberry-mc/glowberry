@@ -29,11 +29,11 @@ use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{self, AtomicBool},
-        mpsc::{Sender, channel},
+        mpsc::Sender,
     },
-    thread::JoinHandle,
-    time::Duration,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::{sync::mpsc::channel, thread::JoinHandle, time::Duration};
 
 use glowberry_data::{
     BlockId, BlockState, FluidId, SyncedRegistry, block,
@@ -52,12 +52,12 @@ use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
 use glowberry_structures::{Bounds, LevelRandoms, Start, Structures};
 use glowberry_terrain::{Carving, Estimate, Generator, Scratch};
+#[cfg(not(target_arch = "wasm32"))]
 use tracing::error;
 
 use crate::{
     block::{BlockWorld, Changes, Effect, NEIGHBOUR_ORDER, NeighbourChange, relative},
     block_entity::{BlockEntityData, LocalPos},
-    memory,
 };
 
 use super::{
@@ -727,6 +727,7 @@ pub enum Done {
 }
 
 /// Each worker drops its scratch after this much time with no job.
+#[cfg(not(target_arch = "wasm32"))]
 const IDLE: Duration = Duration::from_secs(10);
 
 struct JobQueue {
@@ -801,6 +802,7 @@ impl PendingJobs {
         self.heap.pop().map(|queued| queued.job)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn is_empty(&self) -> bool {
         self.heap.is_empty()
     }
@@ -822,12 +824,14 @@ impl PendingJobs {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum NextJob {
     Run(Job),
     Idle,
     Closed,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl JobQueue {
     fn next(&self, warm: bool) -> NextJob {
         let pending = self.pending.lock().expect("worldgen job queue");
@@ -854,6 +858,7 @@ impl JobQueue {
 /// Worker threads that take the nearest job, favouring ready decoration at equal distance.
 pub struct Pool {
     jobs: Arc<JobQueue>,
+    #[cfg(not(target_arch = "wasm32"))]
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -863,6 +868,12 @@ impl Pool {
             pending: Mutex::new(Some(PendingJobs::default())),
             ready: Condvar::new(),
         });
+        #[cfg(target_arch = "wasm32")]
+        {
+            assert_eq!(threads, 0, "Wasm worldgen runs inline");
+            drop((generator, done));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         let threads = (0..threads)
             .map(|i| {
                 let (generator, jobs, done) = (generator.clone(), jobs.clone(), done.clone());
@@ -872,12 +883,17 @@ impl Pool {
                     .expect("spawning a worldgen thread")
             })
             .collect();
-        Self { jobs, threads }
+        Self {
+            jobs,
+            #[cfg(not(target_arch = "wasm32"))]
+            threads,
+        }
     }
 
     /// A threadless host takes the same next job a worker would claim.
     #[cfg(feature = "embedded")]
     pub(super) fn take(&self) -> Option<Job> {
+        #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(self.threads.is_empty());
         self.jobs
             .pending
@@ -910,6 +926,7 @@ impl Pool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Pool {
     fn drop(&mut self) {
         *self.jobs.pending.lock().expect("worldgen job queue") = None;
@@ -922,6 +939,7 @@ impl Drop for Pool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn work(generator: &dyn Staged, jobs: &JobQueue, done: &Sender<Request>) {
     let mut scratch = None;
     loop {
@@ -929,7 +947,7 @@ fn work(generator: &dyn Staged, jobs: &JobQueue, done: &Sender<Request>) {
             NextJob::Run(job) => job,
             NextJob::Idle => {
                 scratch = None;
-                memory::trim();
+                crate::memory::trim();
                 continue;
             }
             NextJob::Closed => return,

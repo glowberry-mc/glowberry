@@ -1,9 +1,8 @@
 //! The dimensions a world holds, and what differs between them.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
-};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 static EXPERIMENTAL_END: AtomicBool = AtomicBool::new(false);
 
@@ -50,6 +49,7 @@ impl Dimension {
     }
 
     /// Where vanilla keeps the dimension's regions under the world folder.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn folder(self, world: &Path) -> PathBuf {
         let (_, name) = self.id().split_once(':').unwrap();
         world.join("dimensions/minecraft").join(name)

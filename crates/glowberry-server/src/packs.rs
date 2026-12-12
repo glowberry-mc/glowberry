@@ -8,23 +8,27 @@
 //! design.
 
 mod meta;
+#[cfg(not(target_arch = "wasm32"))]
 mod policy;
+#[cfg(not(target_arch = "wasm32"))]
 mod report;
 #[cfg(test)]
 mod tests;
 
-use std::{
-    fs, io,
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, io, io::Read};
 
 use glowberry_anvil::LevelData;
+#[cfg(not(target_arch = "wasm32"))]
 use glowberry_bake::zip::Archive;
+#[cfg(not(target_arch = "wasm32"))]
 use glowberry_data::packs::experiment_packs;
+#[cfg(not(target_arch = "wasm32"))]
 use tracing::{info, warn};
 
 use meta::Meta;
+#[cfg(not(target_arch = "wasm32"))]
 use report::Report;
 
 /// Where packs for every world live, beside `plugins/`.
@@ -83,27 +87,32 @@ pub struct Lists {
     pub disabled: Vec<String>,
 }
 
+pub(crate) fn check_features(world: &Path, level: &LevelData) -> Result<(), String> {
+    if let Some(flag) = level.enabled_features().and_then(|flags| {
+        flags
+            .into_iter()
+            .find(|flag| meta::feature_id(flag) != Some(meta::VANILLA_FLAG))
+    }) {
+        return Err(format!(
+            "{} was made with the experimental feature {flag}, which Glowberry doesn't have",
+            world.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Finds the packs for a world, settles which are on and reports what each
 /// holds that Glowberry doesn't apply. `level` is `None` for a world about to
 /// be created. Returns the packs and, when the world has any of its own, the
 /// lists to save. An error means the world can't be opened as it is.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn open(
     mods: &Path,
     world: &Path,
     level: Option<&LevelData>,
 ) -> Result<(Packs, Option<Lists>), String> {
-    if let Some(flag) = level
-        .and_then(LevelData::enabled_features)
-        .and_then(|flags| {
-            flags
-                .into_iter()
-                .find(|flag| meta::feature_id(flag) != Some(meta::VANILLA_FLAG))
-        })
-    {
-        return Err(format!(
-            "{} was made with the experimental feature {flag}, which Glowberry doesn't have",
-            world.display()
-        ));
+    if let Some(level) = level {
+        check_features(world, level)?;
     }
     let saved = level.and_then(LevelData::data_packs);
     let global = discover(mods, "mods", false, &[])?;
@@ -164,6 +173,7 @@ pub fn open(
 /// The packs in one folder, by file name. A folder that doesn't exist has
 /// none. `strangers` says whether to mention entries that aren't packs:
 /// `mods/` also holds mod crates and build output.
+#[cfg(not(target_arch = "wasm32"))]
 fn discover(
     dir: &Path,
     prefix: &str,
@@ -272,6 +282,7 @@ fn discover(
     Ok(found)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn unreadable(id: &str, error: io::Error, explicitly_enabled: &[&str]) -> Result<(), String> {
     if explicitly_enabled.contains(&id) {
         return Err(format!(
@@ -282,6 +293,7 @@ fn unreadable(id: &str, error: io::Error, explicitly_enabled: &[&str]) -> Result
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn file_type(path: &Path) -> io::Result<Option<fs::FileType>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(meta.file_type())),
@@ -290,6 +302,7 @@ fn file_type(path: &Path) -> io::Result<Option<fs::FileType>> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_meta(path: &Path, zip: bool) -> io::Result<Option<Vec<u8>>> {
     if zip {
         return Archive::open(fs::File::open(path)?)?.read("pack.mcmeta", MAX_META);
@@ -317,6 +330,7 @@ fn read_meta(path: &Path, zip: bool) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn contains_links(path: &Path) -> io::Result<bool> {
     for entry in fs::read_dir(path)? {
         let entry = entry?;
@@ -340,6 +354,7 @@ struct Selection {
 
 /// Settles which of the world's packs are on, as vanilla does at startup: the
 /// saved order first, then packs seen for the first time, by id.
+#[cfg(not(target_arch = "wasm32"))]
 fn select(
     saved: Option<(Vec<&str>, Vec<&str>)>,
     found: Vec<Found>,

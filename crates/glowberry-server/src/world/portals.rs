@@ -8,20 +8,23 @@
 //! [`Portals::block_changed`], and a chunk coming in replaces its entries,
 //! which also picks up portals lit in vanilla.
 
+use std::{collections::HashMap, hash::BuildHasherDefault};
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
-    collections::HashMap,
     fs::{self, File},
-    hash::BuildHasherDefault,
     io::{BufReader, ErrorKind},
     path::{Path, PathBuf},
 };
 
 use glowberry_data::{BlockState, block};
+#[cfg(not(target_arch = "wasm32"))]
 use glowberry_nbt::{Compound, Limits, Tag};
 use glowberry_protocol::packets::block::BlockPos;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::Dimension;
 use super::{
-    ChunkHasher, Dimension,
+    ChunkHasher,
     chunk::{Chunk, ChunkPos},
 };
 
@@ -35,18 +38,21 @@ fn is_portal(state: BlockState) -> bool {
     state.block() == block::NETHER_PORTAL.block()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn path(world: &Path, dimension: Dimension) -> PathBuf {
     dimension.folder(world).join("data/glowberry/portals.dat")
 }
 
 /// Where worlds made before the rename kept the list. It is read when the
 /// new file is missing and never written.
+#[cfg(not(target_arch = "wasm32"))]
 fn legacy_path(world: &Path, dimension: Dimension) -> PathBuf {
     dimension.folder(world).join("data/patinamc/portals.dat")
 }
 
 /// Writes a dimension's list, synced under a temporary name and renamed
 /// into place. That waits for the disk: never on the game thread.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write(world: &Path, dimension: Dimension, blocks: Vec<i32>) {
     let root = Tag::compound(Compound::new().with("blocks", Tag::int_array(blocks)));
     let path = path(world, dimension);
@@ -68,6 +74,7 @@ impl Portals {
     /// empty one, which fills in again as chunks load. A world from before
     /// the rename has only the old file: that is read, and the next save
     /// writes the new one.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read(world: &Path, dimension: Dimension) -> Self {
         let mut path = path(world, dimension);
         let mut legacy = false;

@@ -98,13 +98,16 @@ jobs:
           cargo build --locked --target wasm32-unknown-unknown \
             -p glowberry-bake -p glowberry-terrain -p glowberry-features -p glowberry-structures \
             -p glowberry-anvil -p glowberry-protocol -p glowberry-light
+          cargo build --locked --target wasm32-unknown-unknown -p glowberry-server --lib --no-default-features --features embedded
 
       - name: Build the embedded server for WASI and test it natively
         run: |
           rustup target add wasm32-wasip1
+          cargo check --locked -p glowberry-server --all-features
+          cargo clippy --locked --target wasm32-wasip1 -p glowberry-server --lib --no-default-features --features embedded -- -D warnings
           cargo build --locked --target wasm32-wasip1 -p glowberry-server --lib --no-default-features --features embedded
           cargo test --locked -p glowberry-server --no-default-features --features embedded --test embedded
-          cargo test --locked -p glowberry-server --no-default-features --features embedded --lib game::embedded::
+          cargo test --locked -p glowberry-server --no-default-features --features embedded --lib embedded
 
       - name: Check the compiler helper and example plugin
         run: |

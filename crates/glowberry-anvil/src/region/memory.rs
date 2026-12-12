@@ -25,13 +25,16 @@ impl MemoryRegion {
                 continue;
             }
             let (start, count) = split(location);
-            let offset = usize::try_from(sector_offset(start)).ok();
-            let record = offset
-                .and_then(|start| bytes.get(start..start.checked_add(count * SECTOR)?))
-                .filter(|_| start >= HEADER_SECTORS && count != 0)
+            // An open region file gets its final sector padding only on close.
+            let record = usize::try_from(sector_offset(start))
+                .ok()
+                .and_then(|offset| bytes.get(offset..))
+                .filter(|tail| start >= HEADER_SECTORS && count != 0 && tail.len() >= 5)
                 .ok_or_else(|| Error::corrupt(format!("invalid region location at slot {slot}")))?;
             let length = u32::from_be_bytes(record[..4].try_into().unwrap()) as usize;
-            let len = length.saturating_add(4).clamp(5, record.len());
+            let len = length
+                .saturating_add(4)
+                .clamp(5, record.len().min(count * SECTOR));
             region
                 .slots
                 .insert(slot, (word(SECTOR + slot * 4), record[..len].to_vec()));
@@ -40,16 +43,16 @@ impl MemoryRegion {
     }
 
     /// Packs a fresh .mca file with the same slot and timestamp layout as disk.
-    pub fn into_bytes(self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = vec![0; HEADER_SECTORS * SECTOR];
-        for (slot, (time, record)) in self.slots {
+        for (&slot, (time, record)) in &self.slots {
             let start = bytes.len() / SECTOR;
             let count = record.len().div_ceil(SECTOR);
             let location = ((start << 8) | count) as u32;
             let at = slot * 4;
             bytes[at..at + 4].copy_from_slice(&location.to_be_bytes());
             bytes[SECTOR + at..SECTOR + at + 4].copy_from_slice(&time.to_be_bytes());
-            bytes.extend_from_slice(&record);
+            bytes.extend_from_slice(record);
             bytes.resize((start + count) * SECTOR, 0);
         }
         bytes

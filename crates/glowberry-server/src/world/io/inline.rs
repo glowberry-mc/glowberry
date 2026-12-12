@@ -9,6 +9,8 @@ use glowberry_terrain::Scratch;
 
 pub(super) struct Inline {
     requests: Receiver<Request>,
+    /// Requests skipped by a login, still ahead of the ordinary inbox.
+    deferred: VecDeque<Request>,
     worker: Worker,
     generator: Option<Arc<dyn Staged>>,
     scratch: Option<Scratch>,
@@ -31,6 +33,7 @@ impl Io {
             entities,
         };
         let worker = Worker::new(
+            #[cfg(not(target_arch = "wasm32"))]
             PathBuf::new(),
             dimension,
             regions(false),
@@ -45,6 +48,7 @@ impl Io {
             copies,
             driver: Driver::Inline(Box::new(Inline {
                 requests: inbox,
+                deferred: VecDeque::new(),
                 worker,
                 generator,
                 scratch: None,
@@ -52,14 +56,23 @@ impl Io {
         }
     }
 
+    pub(super) fn inline(&mut self) -> Option<&mut Inline> {
+        match &mut self.driver {
+            Driver::Inline(driver) => Some(driver),
+            #[cfg(not(target_arch = "wasm32"))]
+            Driver::Thread(_) => None,
+        }
+    }
+
     pub(in crate::world) fn files(&self) -> Option<Files> {
-        let Driver::Inline(driver) = &self.driver else {
-            return None;
-        };
-        let RegionStorage::Memory { files, .. } = &driver.worker.storage else {
-            unreachable!()
-        };
-        Some(files.clone())
+        match &self.driver {
+            Driver::Inline(driver) => {
+                let (files, _) = driver.worker.storage.memory().expect("inline storage");
+                Some(files.clone())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Driver::Thread(_) => None,
+        }
     }
 
     pub(in crate::world) fn is_inline(&self) -> bool {
@@ -67,27 +80,28 @@ impl Io {
     }
 
     /// Service the read requested by begin_join before the host can enqueue
-    /// play packets. Leave all chunk arrivals in place for the next tick.
+    /// play packets. Only prior player saves can affect the read. Keep chunk
+    /// requests in order for the next tick, within its usual pump limit.
     pub(in crate::world) fn joining_player(&mut self) -> PlayerRead {
         let files = self.files().expect("inline IO");
-        let Driver::Inline(driver) = &mut self.driver else {
-            unreachable!()
-        };
+        let driver = self.inline().expect("inline IO");
         loop {
             let request = driver.requests.try_recv().expect("queued player read");
-            if let Request::LoadPlayer { conn, uuid } = request {
-                return PlayerRead {
-                    conn,
-                    data: files.player(uuid),
-                };
+            match request {
+                Request::LoadPlayer { conn, uuid } => {
+                    return PlayerRead {
+                        conn,
+                        data: files.player(uuid),
+                    };
+                }
+                Request::SavePlayer { uuid, data } => files.save_player(uuid, *data),
+                other => driver.deferred.push_back(other),
             }
-            driver.worker.handle(request);
-            driver.worker.advance();
         }
     }
 
     pub(in crate::world) fn drive(&mut self) {
-        let Driver::Inline(driver) = &mut self.driver else {
+        let Some(driver) = self.inline() else {
             return;
         };
         driver.pump(64);
@@ -124,11 +138,18 @@ impl Inline {
                 self.worker.write_next();
                 continue;
             }
-            let Ok(request) = self.requests.try_recv() else {
+            let Some(request) = self
+                .deferred
+                .pop_front()
+                .or_else(|| self.requests.try_recv().ok())
+            else {
                 break;
             };
             self.worker.handle(request);
             self.worker.advance();
+        }
+        if self.deferred.is_empty() {
+            self.deferred = VecDeque::new();
         }
     }
 
@@ -148,6 +169,7 @@ impl Inline {
 }
 
 pub(in crate::world) enum RegionStorage {
+    #[cfg(not(target_arch = "wasm32"))]
     Disk(glowberry_anvil::RegionStorage),
     Memory {
         files: Files,
@@ -157,6 +179,7 @@ pub(in crate::world) enum RegionStorage {
 }
 
 impl RegionStorage {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::world) fn new(dir: PathBuf, compression: Compression, limit: usize) -> Self {
         Self::Disk(glowberry_anvil::RegionStorage::new(dir, compression, limit))
     }
@@ -167,6 +190,7 @@ impl RegionStorage {
         z: i32,
     ) -> glowberry_anvil::Result<Option<Vec<u8>>> {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Disk(disk) => disk.read(x, z),
             Self::Memory {
                 files,
@@ -183,6 +207,7 @@ impl RegionStorage {
         bytes: &[u8],
     ) -> glowberry_anvil::Result<()> {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Disk(disk) => disk.write(x, z, bytes),
             Self::Memory {
                 files,
@@ -194,6 +219,7 @@ impl RegionStorage {
 
     pub(in crate::world) fn clear(&mut self, x: i32, z: i32) -> glowberry_anvil::Result<()> {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Disk(disk) => disk.clear(x, z),
             Self::Memory {
                 files,
@@ -203,22 +229,30 @@ impl RegionStorage {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn close_all(&mut self) {
         if let Self::Disk(disk) = self {
             disk.close_all()
         }
     }
 
+    fn memory(&self) -> Option<(&Files, Dimension)> {
+        match self {
+            Self::Memory {
+                files, dimension, ..
+            } => Some((files, *dimension)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Disk(_) => None,
+        }
+    }
+
     pub(super) fn handle_file(&self, request: Request, loaded: &Sender<Loaded>) -> Option<Request> {
-        let Self::Memory {
-            files, dimension, ..
-        } = self
-        else {
+        let Some((files, dimension)) = self.memory() else {
             return Some(request);
         };
         match request {
             Request::File(file) => files.save_level(file),
-            Request::SavePortals(blocks) => files.save_portals(*dimension, blocks),
+            Request::SavePortals(blocks) => files.save_portals(dimension, blocks),
             Request::LoadPlayer { conn, uuid } => {
                 let data = files.player(uuid);
                 let _ = loaded.send(Loaded::Player(PlayerRead { conn, data }));

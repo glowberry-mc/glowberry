@@ -5,15 +5,16 @@
 //! thread. Every file is read and written in vanilla's JSON layout so servers
 //! can swap between Glowberry and vanilla without converting lists.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
     io::ErrorKind,
-    net::IpAddr,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
 };
+use std::{net::IpAddr, time::UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use tracing::warn;
 use uuid::Uuid;
 
@@ -78,6 +79,7 @@ pub struct IpBanEntry {
 
 #[derive(Default)]
 pub struct AdminLists {
+    #[cfg(not(target_arch = "wasm32"))]
     dir: Option<PathBuf>,
     ops: Vec<OpEntry>,
     whitelist: Vec<WhitelistEntry>,
@@ -87,11 +89,16 @@ pub struct AdminLists {
 }
 
 impl AdminLists {
+    #[cfg(not(target_arch = "wasm32"))]
     fn write_list<T: Serialize>(&self, name: &str, entries: &[T]) {
         if let Some(dir) = &self.dir {
             write_list(&dir.join(name), entries, name);
         }
     }
+
+    // Local lists live only for this session.
+    #[cfg(target_arch = "wasm32")]
+    fn write_list<T>(&self, _: &str, _: &[T]) {}
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: impl Into<PathBuf>, whitelist_enabled: bool) -> Self {
@@ -172,6 +179,7 @@ impl AdminLists {
     }
 
     pub fn reload_whitelist(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = &self.dir {
             self.whitelist = read_list(&dir.join(WHITELIST_FILE), WHITELIST_FILE);
         }
@@ -303,7 +311,14 @@ impl AdminLists {
 
     /// Checks player bans, whitelist and IP bans in vanilla's login order.
     /// Returns a JSON text component for `login_disconnect` if refused.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn check_login(&mut self, uuid: Uuid, ip: IpAddr) -> Result<(), String> {
+        self.check_login_as(uuid, ip, self.is_operator(uuid))
+    }
+
+    /// Local hosts choose the role for this login. Check it before changing
+    /// the operator list so a refused login never grants permissions.
+    pub fn check_login_as(&mut self, uuid: Uuid, ip: IpAddr, operator: bool) -> Result<(), String> {
         self.prune_expired_players();
         if let Some(ban) = self.banned_players.iter().find(|entry| entry.uuid == uuid) {
             return Err(ban_disconnect_json(
@@ -314,7 +329,7 @@ impl AdminLists {
             ));
         }
         if self.whitelist_enabled
-            && !self.is_operator(uuid)
+            && !operator
             && !self.whitelist.iter().any(|entry| entry.uuid == uuid)
         {
             return Err(
@@ -375,6 +390,7 @@ fn ban_disconnect_json(
     base.to_string()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_list<T: for<'de> Deserialize<'de>>(path: &Path, label: &str) -> Vec<T> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -393,6 +409,7 @@ fn read_list<T: for<'de> Deserialize<'de>>(path: &Path, label: &str) -> Vec<T> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn write_list<T: Serialize>(path: &Path, entries: &[T], label: &str) {
     let Ok(bytes) = serde_json::to_vec_pretty(entries) else {
         warn!("could not encode {label}");

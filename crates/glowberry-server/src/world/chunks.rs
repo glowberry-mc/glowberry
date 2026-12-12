@@ -233,6 +233,7 @@ impl Chunks {
     /// for a save that has to be on disk before the game goes on. The game
     /// thread waits for the IO thread whenever the copies pass
     /// `io::COPY_BYTES`, so this takes as long as the writes do.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn finish_save(&mut self) -> Option<Progress> {
         self.copy_waiting(|saves| {
             saves.wait_for_room();

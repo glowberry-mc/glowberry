@@ -218,6 +218,7 @@ struct Game {
     /// The other open dimensions.
     parked: Vec<dimensions::Parked>,
     /// Dimensions closed for being empty, until their last writes land.
+    #[cfg(not(target_arch = "wasm32"))]
     closing: Vec<(Dimension, std::thread::JoinHandle<()>)>,
     /// Players waiting for the far side of a portal.
     travels: Vec<portals::Travel>,
@@ -568,6 +569,7 @@ impl Game {
             views_changed: false,
             after_break: Vec::new(),
             parked: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             closing: Vec::new(),
             travels: Vec::new(),
             joining: Vec::new(),
@@ -2469,7 +2471,15 @@ impl Game {
         }
         self.enter(here);
         for flushed in flushed {
+            #[cfg(feature = "embedded")]
+            if self.world.is_embedded() {
+                flushed
+                    .try_recv()
+                    .expect("inline flush must finish before returning");
+                continue;
+            }
             // A stopped IO thread has logged what it lost.
+            #[cfg(not(target_arch = "wasm32"))]
             let _ = flushed.recv();
         }
     }

@@ -1,17 +1,18 @@
 //! A world folder owned entirely by the host. Only the IO workers see the
-//! working copy. The host can take the files back after the final save.
+//! working copy. The host can export a checkpoint or take the final save.
 
 use super::*;
 use glowberry_anvil::region::MemoryRegion;
 use glowberry_nbt::{Compound, Limits, Tag};
 use std::sync::{Mutex, MutexGuard};
 
-pub type WorldFiles = HashMap<PathBuf, Vec<u8>>;
+/// World-relative file names use forward slashes on every platform.
+pub type WorldFiles = HashMap<String, Vec<u8>>;
 
 #[derive(Default)]
 struct Store {
     files: WorldFiles,
-    regions: HashMap<PathBuf, MemoryRegion>,
+    regions: HashMap<String, MemoryRegion>,
     error: Option<String>,
 }
 
@@ -25,12 +26,13 @@ const CLOCKS: &str = "data/minecraft/world_clocks.dat";
 const WEATHER: &str = "data/minecraft/weather.dat";
 const RULES: &str = "data/minecraft/game_rules.dat";
 
-fn folder(dimension: Dimension) -> PathBuf {
-    dimension.folder(Path::new(""))
+fn dimension_path(dimension: Dimension, path: &str) -> String {
+    let (namespace, name) = dimension.id().split_once(':').unwrap();
+    format!("dimensions/{namespace}/{name}/{path}")
 }
 
-fn player_path(uuid: u128) -> PathBuf {
-    PathBuf::from(format!("players/data/{}.dat", uuid::Uuid::from_u128(uuid)))
+fn player_path(uuid: u128) -> String {
+    format!("players/data/{}.dat", uuid::Uuid::from_u128(uuid))
 }
 
 impl Files {
@@ -43,6 +45,18 @@ impl Files {
 
     fn store(&self) -> MutexGuard<'_, Store> {
         self.0.try_lock().expect("one owner of the embedded world")
+    }
+
+    pub(crate) fn snapshot(&self) -> Result<WorldFiles, String> {
+        let store = self.store();
+        if let Some(error) = &store.error {
+            return Err(error.clone());
+        }
+        let mut files = store.files.clone();
+        for (path, region) in &store.regions {
+            files.insert(path.clone(), region.to_bytes());
+        }
+        Ok(files)
     }
 
     pub(crate) fn finish(self) -> Result<WorldFiles, String> {
@@ -58,37 +72,38 @@ impl Files {
             return Err(error);
         }
         for (path, region) in regions {
-            files.insert(path, region.into_bytes());
+            files.insert(path, region.to_bytes());
         }
         Ok(files)
     }
 
-    fn root(&self, path: &Path) -> Result<Option<Compound>, String> {
+    fn root(&self, path: &str) -> Result<Option<Compound>, String> {
         let store = self.store();
         let Some(bytes) = store.files.get(path) else {
             return Ok(None);
         };
         glowberry_nbt::read_disk_gzip(bytes.as_slice(), Limits::level_data())
-            .map_err(|e| format!("{}: {e}", path.display()))?
+            .map_err(|e| format!("{path}: {e}"))?
             .1
             .into_compound()
             .map(Some)
-            .ok_or_else(|| format!("{} has no root compound", path.display()))
+            .ok_or_else(|| format!("{path} has no root compound"))
     }
 
-    fn data(&self, path: &str) -> Result<Compound, String> {
-        let mut root = self
-            .root(Path::new(path))?
-            .ok_or_else(|| format!("missing {path}"))?;
+    fn data(&self, path: &str) -> Result<Option<Compound>, String> {
+        let Some(mut root) = self.root(path)? else {
+            return Ok(None);
+        };
         if root.int("DataVersion") != Some(WORLD_VERSION) {
             return Err(format!("unsupported version of {path}"));
         }
         root.remove("data")
             .and_then(Tag::into_compound)
+            .map(Some)
             .ok_or_else(|| format!("missing data in {path}"))
     }
 
-    fn write(&self, path: impl Into<PathBuf>, root: Compound) {
+    fn write(&self, path: impl Into<String>, root: Compound) {
         let mut bytes = Vec::new();
         match glowberry_nbt::write_disk_gzip(&mut bytes, "", &Tag::compound(root)) {
             Ok(()) => {
@@ -120,7 +135,7 @@ impl Files {
 
     pub(super) fn save_portals(&self, dimension: Dimension, blocks: Vec<i32>) {
         self.write(
-            folder(dimension).join("data/glowberry/portals.dat"),
+            dimension_path(dimension, "data/glowberry/portals.dat"),
             Compound::new().with("blocks", Tag::int_array(blocks)),
         );
     }
@@ -148,7 +163,7 @@ impl Files {
         };
         region.read(x, z, || {
             files
-                .get(&dir.join(format!("c.{x}.{z}.mcc")))
+                .get(&format!("{dir}/c.{x}.{z}.mcc"))
                 .cloned()
                 .ok_or(std::io::ErrorKind::NotFound.into())
         })
@@ -171,7 +186,7 @@ impl Files {
         else {
             return Ok(());
         };
-        let external = dir.join(format!("c.{x}.{z}.mcc"));
+        let external = format!("{dir}/c.{x}.{z}.mcc");
         match region.replace(x, z, now, nbt) {
             Some(bytes) => files.insert(external, bytes),
             None => files.remove(&external),
@@ -188,9 +203,9 @@ impl Store {
         x: i32,
         z: i32,
         create: bool,
-    ) -> glowberry_anvil::Result<Option<(&mut MemoryRegion, &mut WorldFiles, PathBuf)>> {
-        let dir = folder(dimension).join(if entities { "entities" } else { "region" });
-        let path = dir.join(format!("r.{}.{}.mca", x >> 5, z >> 5));
+    ) -> glowberry_anvil::Result<Option<(&mut MemoryRegion, &mut WorldFiles, String)>> {
+        let dir = dimension_path(dimension, if entities { "entities" } else { "region" });
+        let path = format!("{dir}/r.{}.{}.mca", x >> 5, z >> 5);
         let region = match self.regions.entry(path) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -223,7 +238,7 @@ impl World {
         game_rules: GameRules,
     ) -> Result<Self, String> {
         let (level, terrain, seed, generate_structures, game_rules, clocks, weather) =
-            if let Some(mut root) = files.root(Path::new("level.dat"))? {
+            if let Some(mut root) = files.root("level.dat")? {
                 let data = root
                     .remove("Data")
                     .and_then(Tag::into_compound)
@@ -232,25 +247,38 @@ impl World {
                 if level.data_version() != Some(WORLD_VERSION) {
                     return Err("unsupported embedded world version".into());
                 }
+                let dir = Path::new("embedded world");
+                crate::packs::check_features(dir, &level)?;
                 let settings = WorldGenSettings {
-                    data: files.data(SETTINGS)?,
+                    data: files
+                        .data(SETTINGS)?
+                        .ok_or_else(|| format!("missing {SETTINGS}"))?,
                     data_version: WORLD_VERSION,
                 };
-                let (terrain, seed) = saved_terrain(Path::new("embedded world"), &settings)?;
+                let (terrain, seed) = saved_terrain(dir, &settings)?;
                 (
                     level,
                     terrain,
                     seed,
                     settings.generates_structures(),
-                    GameRules {
-                        data: files.data(RULES)?,
-                        data_version: WORLD_VERSION,
+                    match files.data(RULES)? {
+                        Some(data) => GameRules {
+                            data,
+                            data_version: WORLD_VERSION,
+                        },
+                        None => GameRules::new(WORLD_VERSION),
                     },
-                    WorldClocks {
-                        data: files.data(CLOCKS)?,
-                        data_version: WORLD_VERSION,
+                    match files.data(CLOCKS)? {
+                        Some(data) => WorldClocks {
+                            data,
+                            data_version: WORLD_VERSION,
+                        },
+                        None => WorldClocks::new(WORLD_VERSION),
                     },
-                    WeatherData::from_data(&files.data(WEATHER)?, WORLD_VERSION),
+                    match files.data(WEATHER)? {
+                        Some(data) => WeatherData::from_data(&data, WORLD_VERSION),
+                        None => WeatherData::new(WORLD_VERSION),
+                    },
                 )
             } else {
                 if !files.store().files.is_empty() {
@@ -287,6 +315,7 @@ impl World {
             spawn,
             flat: world.overworld.is_none(),
             generate_structures,
+            #[cfg(not(target_arch = "wasm32"))]
             worldgen_threads: 0,
             game_rules,
             sky_darken: sky::darken(clocks.overworld_ticks(), rain_level, thunder_level),
@@ -296,6 +325,7 @@ impl World {
             thunder_level,
             players_read: Vec::new(),
             files: world.io.requests(),
+            #[cfg(not(target_arch = "wasm32"))]
             _lock: None,
             level,
             packs: Default::default(),
@@ -317,13 +347,21 @@ impl World {
         };
         let staged = terrain.staged();
         let portals = files
-            .root(&folder(dimension).join("data/glowberry/portals.dat"))
+            .root(&dimension_path(dimension, "data/glowberry/portals.dat"))
             .ok()
             .flatten()
             .and_then(|data| data.int_array("blocks").map(portals::Portals::from_blocks))
             .unwrap_or_default();
         let io = Io::in_memory(files, dimension, terrain, mobs.clone());
-        let mut world = Self::empty(dimension, PathBuf::new(), io, mobs, rules, portals);
+        let mut world = Self::empty(
+            dimension,
+            #[cfg(not(target_arch = "wasm32"))]
+            PathBuf::new(),
+            io,
+            mobs,
+            rules,
+            portals,
+        );
         world.overworld = overworld;
         world.staged = staged;
         world

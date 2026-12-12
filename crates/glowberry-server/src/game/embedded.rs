@@ -19,13 +19,14 @@ use crate::{
     net::{self, OutboundReceiver},
     world::embedded::Files,
 };
-use bytes::{Bytes, BytesMut};
+use bytes::BytesMut;
 use glowberry_anvil::{GameRules, RuleKind, gamerules::find_rule};
 use glowberry_protocol::{WriteExt, frame::MAX_UNCOMPRESSED_LEN};
 
 pub use crate::{config::LevelType, world::embedded::WorldFiles};
+pub use bytes::Bytes;
 pub use glowberry_anvil::{Difficulty, RuleValue};
-pub use glowberry_bake::{JarSource, MemorySource};
+pub use glowberry_bake::{Error as ContentError, JarSource, MemorySource, Source};
 pub use glowberry_protocol::packets::play::GameMode;
 
 /// Proof that all four process-wide content images are open. Reuse this
@@ -35,7 +36,7 @@ pub struct Content(());
 
 impl Content {
     /// Call once after EULA acceptance. The source is borrowed only for baking.
-    pub fn open(source: &dyn glowberry_bake::Source) -> Result<Self, glowberry_bake::Error> {
+    pub fn open(source: &dyn Source) -> Result<Self, ContentError> {
         glowberry_bake::open_memory(
             &[
                 glowberry_data::IMAGE,
@@ -49,12 +50,15 @@ impl Content {
     }
 }
 
+#[non_exhaustive]
 pub struct Settings {
     pub seed: i64,
     pub level_type: LevelType,
     pub generate_structures: bool,
     pub difficulty: Difficulty,
     pub game_mode: GameMode,
+    pub max_players: u16,
+    pub spawn_protection: u32,
     pub view_distance: u8,
     pub simulation_distance: u8,
     pub game_rules: Vec<(String, RuleValue)>,
@@ -74,6 +78,8 @@ impl Settings {
             generate_structures: true,
             difficulty: Difficulty::Easy,
             game_mode: GameMode::Survival,
+            max_players: 20,
+            spawn_protection: 16,
             view_distance: 10,
             simulation_distance: 10,
             game_rules: Vec::new(),
@@ -103,6 +109,8 @@ impl Settings {
             view_distance: self.view_distance,
             simulation_distance: self.simulation_distance,
             game_mode: self.game_mode,
+            max_players: usize::from(self.max_players),
+            spawn_protection: self.spawn_protection,
             difficulty: self.difficulty,
             online_mode: false,
             whitelist_enabled: false,
@@ -116,6 +124,8 @@ impl Settings {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct PlayerId(ConnId);
 
+/// A server and its clock live on one thread. Construct the server on the
+/// thread that will drive it. Neither the clock nor the server needs to be Send.
 pub struct Embedded {
     host: Rc<Host>,
     game: Game,
@@ -131,8 +141,8 @@ impl Embedded {
         Self::restore(content, settings, WorldFiles::new())
     }
 
-    /// Reopen the bytes from [Self::finish]. An existing world supplies its
-    /// own seed, generator, difficulty and game rules.
+    /// Reopen the bytes from [Self::snapshot] or [Self::finish]. An existing
+    /// world supplies its own seed, generator, difficulty and game rules.
     pub fn restore(_: Content, settings: Settings, files: WorldFiles) -> Result<Self, String> {
         let (config, rules) = settings.config()?;
         let host = Host::new(settings.clock, settings.entropy_seed);
@@ -161,7 +171,8 @@ impl Embedded {
         })
     }
 
-    /// Offline login. The client still receives the complete play login
+    /// Offline login. The supplied role replaces any previous operator status
+    /// on successful admission. The client receives the complete play login
     /// sequence and must acknowledge teleports, chunk batches and keep-alives.
     pub fn join(&mut self, name: &str, operator: bool) -> Result<PlayerId, String> {
         if !net::is_valid_name(name) {
@@ -177,9 +188,14 @@ impl Embedded {
             let uuid = net::offline_uuid(name);
             {
                 let mut admin = game.shared.admin.write().expect("admin lock");
-                admin.check_login(uuid, ip)?;
+                admin.check_login_as(uuid, ip, operator)?;
+                if game.online() >= game.shared.config.max_players {
+                    return Err("multiplayer.disconnect.server_full".into());
+                }
                 if operator {
                     admin.op(uuid, name.to_owned());
+                } else {
+                    admin.deop(uuid);
                 }
             }
             let conn = self.next_conn;
@@ -283,6 +299,14 @@ impl Embedded {
                 Err("outbound queue full".into())
             }
         }
+    }
+
+    /// Export a save between ticks without disconnecting players. Queued
+    /// packets stay queued until the host drives the game again. As with
+    /// `save-all flush`, the work happens synchronously on the calling thread.
+    pub fn snapshot(&mut self) -> Result<WorldFiles, String> {
+        self.host.run(|| self.game.save_and_flush());
+        self.files.snapshot()
     }
 
     /// Shut down and take the world folder, including partial terrain.

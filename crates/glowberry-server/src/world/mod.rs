@@ -57,16 +57,16 @@ pub use view::View;
 use crate::host::Instant;
 use std::{
     collections::{HashMap, HashSet},
-    fs::File,
     hash::{BuildHasherDefault, Hasher},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, mpsc::Sender},
     time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::Write,
+    path::PathBuf,
 };
 
 use bytes::Bytes;
@@ -184,6 +184,7 @@ struct LevelState {
     spawn: Spawn,
     flat: bool,
     generate_structures: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     worldgen_threads: usize,
     game_rules: GameRules,
     clocks: WorldClocks,
@@ -198,6 +199,7 @@ struct LevelState {
     /// player files, so a save and the read after it stay in order.
     files: Sender<Request>,
     /// Held for as long as the world is open.
+    #[cfg(not(target_arch = "wasm32"))]
     _lock: Option<File>,
 }
 
@@ -219,6 +221,7 @@ const REMOVED_INVENTORY_TICKER: BlockPos = BlockPos::new(0, i32::MIN, 0);
 pub struct World {
     dimension: Dimension,
     height: Height,
+    #[cfg(not(target_arch = "wasm32"))]
     dir: PathBuf,
     chunks: Chunks,
     /// Furnaces and hoppers tick together in the order they joined the level.
@@ -427,7 +430,6 @@ impl World {
             }
             Dimension::End => Terrain::End(Arc::new(generation::End::new())),
         };
-        let staged = terrain.staged();
         info!(dimension = dimension.id(), "opening a dimension");
         #[cfg(feature = "embedded")]
         if let Some(files) = self.io.files() {
@@ -441,29 +443,35 @@ impl World {
             world.time = self.time;
             return world;
         }
-        let io = Io::start(
-            self.dir.clone(),
-            dimension,
-            terrain,
-            state.worldgen_threads,
-            self.mobs.clone(),
-        );
-        let mut world = Self::empty(
-            dimension,
-            self.dir.clone(),
-            io,
-            self.mobs.clone(),
-            self.block_rules.clone(),
-            portals::Portals::read(&self.dir, dimension),
-        );
-        world.staged = staged;
-        world.time = self.time;
-        world
+        #[cfg(target_arch = "wasm32")]
+        unreachable!("Wasm dimensions always have in-memory storage");
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let staged = terrain.staged();
+            let io = Io::start(
+                self.dir.clone(),
+                dimension,
+                terrain,
+                state.worldgen_threads,
+                self.mobs.clone(),
+            );
+            let mut world = Self::empty(
+                dimension,
+                self.dir.clone(),
+                io,
+                self.mobs.clone(),
+                self.block_rules.clone(),
+                portals::Portals::read(&self.dir, dimension),
+            );
+            world.staged = staged;
+            world.time = self.time;
+            world
+        }
     }
 
     fn empty(
         dimension: Dimension,
-        dir: PathBuf,
+        #[cfg(not(target_arch = "wasm32"))] dir: PathBuf,
         io: Io,
         mobs: Arc<MobRegistry>,
         block_rules: Arc<crate::block::Rules>,
@@ -472,6 +480,7 @@ impl World {
         Self {
             dimension,
             height: dimension.height(),
+            #[cfg(not(target_arch = "wasm32"))]
             dir,
             chunks: Chunks::new(io.saves()),
             inventory_tickers: Vec::new(),
@@ -1660,8 +1669,11 @@ impl World {
                 self.io.flush();
             }
         }
-        let progress = self.chunks.finish_save();
-        self.log_save(progress);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let progress = self.chunks.finish_save();
+            self.log_save(progress);
+        }
         self.io.flush()
     }
 

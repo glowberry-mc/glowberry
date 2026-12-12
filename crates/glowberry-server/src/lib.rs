@@ -25,6 +25,7 @@ mod guest_launcher;
 mod host;
 mod inventory;
 mod loot;
+#[cfg(not(target_arch = "wasm32"))]
 mod memory;
 #[cfg_attr(target_arch = "wasm32", path = "net/local.rs")]
 mod net;
@@ -247,6 +248,7 @@ async fn shutdown_signal() {
 }
 
 /// Resident set size, from `/proc/self/statm`. Linux only.
+#[cfg(target_os = "linux")]
 pub(crate) fn rss_bytes() -> Option<u64> {
     #[cfg(feature = "embedded")]
     if host::embedded() {
@@ -255,4 +257,9 @@ pub(crate) fn rss_bytes() -> Option<u64> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
     let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
     Some(pages * 4096)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn rss_bytes() -> Option<u64> {
+    None
 }

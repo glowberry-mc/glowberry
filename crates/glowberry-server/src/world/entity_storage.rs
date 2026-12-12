@@ -1,9 +1,13 @@
 //! The chunk IO thread's access to its dimension's separate entity regions.
 
-use std::{path::Path, sync::Arc};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::sync::Arc;
 
 use super::io::RegionStorage;
-use glowberry_anvil::{Compression, EntityChunk};
+#[cfg(not(target_arch = "wasm32"))]
+use glowberry_anvil::Compression;
+use glowberry_anvil::EntityChunk;
 use glowberry_data::{VERSION_NAME, WORLD_VERSION, spawns::Counts};
 use glowberry_nbt::Compound;
 use tracing::error;
@@ -33,6 +37,7 @@ pub struct EntityStorage {
 
 impl EntityStorage {
     /// Entity regions under a dimension's folder.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(dimension: &Path, mobs: Arc<MobRegistry>) -> Self {
         Self {
             regions: RegionStorage::new(dimension.join("entities"), Compression::default(), 4),

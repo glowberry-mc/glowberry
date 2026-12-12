@@ -39,6 +39,24 @@ fn bytes(len: usize, seed: u8) -> Vec<u8> {
 }
 
 #[test]
+fn open_region_without_final_padding_imports_into_memory() {
+    let dir = TempDir::new("unpadded");
+    let path = dir.0.join("r.0.0.mca");
+    let mut disk = RegionFile::open(&path, true).unwrap().unwrap();
+    disk.write(1, 2, Compression::Uncompressed, &bytes(SECTOR + 7, 3))
+        .unwrap();
+    let file = fs::read(path).unwrap();
+    assert!(!file.len().is_multiple_of(SECTOR));
+    let memory = MemoryRegion::from_bytes(&file).unwrap();
+    assert_eq!(
+        memory.read(1, 2, || unreachable!()).unwrap(),
+        disk.read(1, 2).unwrap()
+    );
+    let truncated = MemoryRegion::from_bytes(&file[..file.len() - 1]).unwrap();
+    assert!(truncated.read(1, 2, || unreachable!()).is_err());
+}
+
+#[test]
 fn disk_and_memory_share_region_files() {
     let dir = TempDir::new("memory");
     let path = dir.0.join("r.-1.0.mca");
@@ -61,7 +79,7 @@ fn disk_and_memory_share_region_files() {
     memory.replace(-2, 2, 0, None);
     memory.replace(-4, 2, 123, Some(b"new"));
 
-    fs::write(&path, memory.into_bytes()).unwrap();
+    fs::write(&path, memory.to_bytes()).unwrap();
     let disk = RegionFile::open(&path, false).unwrap().unwrap();
     assert_eq!(disk.read(-1, 2).unwrap().unwrap(), b"saved");
     assert!(disk.read(-2, 2).unwrap().is_none());

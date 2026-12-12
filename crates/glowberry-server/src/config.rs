@@ -2,14 +2,18 @@
 
 use std::{
     collections::BTreeMap,
-    env,
     ffi::OsString,
     fmt::Write as _,
-    fs,
-    io::{self, Write as _},
-    net::{Ipv4Addr, SocketAddr, ToSocketAddrs},
+    net::{Ipv4Addr, SocketAddr},
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    env, fs,
+    io::{self, Write as _},
+    net::ToSocketAddrs,
+    path::Path,
 };
 
 use glowberry_anvil::Difficulty;
@@ -125,6 +129,7 @@ pub fn parse_seed(value: &str) -> Option<i64> {
     Some(i64::from(hash))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for Config {
     fn default() -> Self {
         Self::read(
@@ -140,6 +145,7 @@ impl Default for Config {
 /// when players join or explore, and a shared machine has other work for the
 /// rest. Two workers finished about 19 chunks per second on a shared i7-6700K
 /// in the seed 42 pregeneration benchmark, including light and saves.
+#[cfg(not(target_arch = "wasm32"))]
 fn default_worldgen_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     (cores / 4).clamp(1, 4)
@@ -152,10 +158,12 @@ impl Config {
         Self::read(&mut Properties::default(), |_| None, || 0).expect("valid server defaults")
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(write_defaults: bool) -> Result<Self, String> {
         Self::load_at(Path::new(FILE), write_defaults, |key| env::var_os(key))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn load_at(
         path: &Path,
         write_defaults: bool,
@@ -198,6 +206,9 @@ impl Config {
             if address.is_empty() {
                 SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
             } else {
+                #[cfg(target_arch = "wasm32")]
+                return Err("server-ip cannot be resolved on an embedded host".into());
+                #[cfg(not(target_arch = "wasm32"))]
                 (address, port)
                     .to_socket_addrs()
                     .map_err(|e| format!("server-ip: {e}"))?
@@ -294,6 +305,7 @@ impl Config {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_property(&self, key: &str, value: &str) -> Result<(), String> {
         let Some(path) = &self.properties_path else {
             return Ok(());
@@ -349,6 +361,7 @@ struct Entry {
 }
 
 impl Properties {
+    #[cfg(not(target_arch = "wasm32"))]
     fn open(path: &Path) -> Result<Self, String> {
         let original = match fs::read(path) {
             Ok(bytes) => String::from_utf8(bytes).unwrap_or_else(|error| {
@@ -438,6 +451,7 @@ impl Properties {
         self.original.push_str(&self.missing);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn save(&self, path: &Path) -> Result<(), String> {
         // Opening follows symlinks and keeps the mode of an existing file.
         let mut options = fs::OpenOptions::new();

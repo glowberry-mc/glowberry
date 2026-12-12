@@ -23,7 +23,10 @@ pub fn system_time() -> SystemTime {
     if let Some(now) = local::now() {
         return SystemTime::UNIX_EPOCH + now;
     }
-    SystemTime::now()
+    #[cfg(not(target_arch = "wasm32"))]
+    return SystemTime::now();
+    #[cfg(target_arch = "wasm32")]
+    panic!("embedded clock used outside a host call")
 }
 
 pub fn uuid() -> Uuid {
@@ -31,7 +34,10 @@ pub fn uuid() -> Uuid {
     if let Some(bytes) = local::random_uuid() {
         return uuid::Builder::from_random_bytes(bytes).into_uuid();
     }
-    Uuid::new_v4()
+    #[cfg(not(target_arch = "wasm32"))]
+    return Uuid::new_v4();
+    #[cfg(target_arch = "wasm32")]
+    panic!("embedded UUID requested outside a host call")
 }
 
 #[cfg(feature = "embedded")]
@@ -83,6 +89,7 @@ mod local {
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn embedded() -> bool {
         ACTIVE.with_borrow(Option::is_some)
     }
@@ -91,10 +98,13 @@ mod local {
         ACTIVE.with_borrow(Clone::clone).map(|host| (host.clock)())
     }
 
-    pub fn entropy() -> Result<u64, getrandom::Error> {
+    pub fn entropy() -> Result<u64, &'static str> {
         ACTIVE.with_borrow(|active| match active {
             Some(host) => Ok(host.random.borrow_mut().next_u64()),
-            None => getrandom::u64(),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => getrandom::u64().map_err(|_| "OS entropy unavailable"),
+            #[cfg(target_arch = "wasm32")]
+            None => panic!("embedded entropy requested outside a host call"),
         })
     }
 
@@ -107,13 +117,17 @@ mod local {
 
     #[derive(Clone, Copy)]
     pub enum Instant {
+        #[cfg(not(target_arch = "wasm32"))]
         Native(std::time::Instant),
         Local(Duration),
     }
 
     impl Instant {
         pub fn now() -> Self {
-            now().map_or_else(|| Self::Native(std::time::Instant::now()), Self::Local)
+            #[cfg(not(target_arch = "wasm32"))]
+            return now().map_or_else(|| Self::Native(std::time::Instant::now()), Self::Local);
+            #[cfg(target_arch = "wasm32")]
+            Self::Local(now().expect("embedded clock used outside a host call"))
         }
 
         pub fn elapsed(self) -> Duration {
@@ -126,6 +140,7 @@ mod local {
         type Output = Self;
         fn sub(self, duration: Duration) -> Self {
             match self {
+                #[cfg(not(target_arch = "wasm32"))]
                 Self::Native(now) => Self::Native(now - duration),
                 Self::Local(now) => Self::Local(now.saturating_sub(duration)),
             }
@@ -137,8 +152,10 @@ mod local {
 
         fn sub(self, earlier: Self) -> Duration {
             match (self, earlier) {
+                #[cfg(not(target_arch = "wasm32"))]
                 (Self::Native(now), Self::Native(then)) => now - then,
                 (Self::Local(now), Self::Local(then)) => now.saturating_sub(then),
+                #[cfg(not(target_arch = "wasm32"))]
                 _ => unreachable!("a server keeps one clock"),
             }
         }

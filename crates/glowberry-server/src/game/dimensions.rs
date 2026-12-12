@@ -11,7 +11,7 @@
 //! or a command first needs them. They close, threads and all, once they
 //! have been empty for a while.
 
-use std::{collections::HashMap, thread::JoinHandle};
+use std::collections::HashMap;
 
 use glowberry_protocol::{
     Clientbound, encode,
@@ -71,6 +71,7 @@ impl Game {
             .unwrap_or_else(|| {
                 // Its last session must have finished writing before this
                 // one reads the same region files.
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(index) = self.closing.iter().position(|(d, _)| *d == dimension) {
                     let _ = self.closing.swap_remove(index).1.join();
                 }
@@ -214,6 +215,7 @@ impl Game {
     /// empty for a while: an empty dimension should cost nothing. Their
     /// last writes finish on a thread of their own.
     pub(super) fn close_idle_dimensions(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
         self.closing.retain(|(_, thread)| !thread.is_finished());
         let ticks = self.ticks;
         let mut index = 0;
@@ -238,14 +240,17 @@ impl Game {
                 parked.world.shutdown();
                 continue;
             }
-            let thread: JoinHandle<()> = std::thread::Builder::new()
-                .name("dimension-close".into())
-                .spawn(move || {
-                    parked.world.shutdown();
-                    crate::memory::trim();
-                })
-                .expect("spawning a thread to close a dimension");
-            self.closing.push((dimension, thread));
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let thread = std::thread::Builder::new()
+                    .name("dimension-close".into())
+                    .spawn(move || {
+                        parked.world.shutdown();
+                        crate::memory::trim();
+                    })
+                    .expect("spawning a thread to close a dimension");
+                self.closing.push((dimension, thread));
+            }
         }
     }
 
@@ -266,6 +271,7 @@ impl Game {
         for parked in self.parked.drain(..) {
             parked.world.shutdown();
         }
+        #[cfg(not(target_arch = "wasm32"))]
         for (_, thread) in self.closing.drain(..) {
             let _ = thread.join();
         }
