@@ -141,14 +141,12 @@ impl Default for Config {
     }
 }
 
-/// A quarter of the cores, from one to four. Generation comes in bursts
-/// when players join or explore, and a shared machine has other work for the
-/// rest. Two workers finished about 19 chunks per second on a shared i7-6700K
-/// in the seed 42 pregeneration benchmark, including light and saves.
+/// Limit each dimension's bursts to half the available parallelism,
+/// rounded down and clamped to two to four workers. Idle workers retire.
 #[cfg(not(target_arch = "wasm32"))]
 fn default_worldgen_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    (cores / 4).clamp(1, 4)
+    (cores / 2).clamp(2, 4)
 }
 
 impl Config {
@@ -674,6 +672,7 @@ mod tests {
                 "GLOWBERRY_SEED" => Some(""),
                 "GLOWBERRY_WHITELIST" => Some("false"),
                 "GLOWBERRY_CONNECTION_BURST" => Some("0"),
+                "GLOWBERRY_WORLDGEN_THREADS" => Some("1"),
                 _ => None,
             }
             .map(OsString::from)
@@ -689,11 +688,13 @@ mod tests {
         assert_eq!(config.simulation_distance, 7);
         assert_eq!(config.compression_threshold, None);
         assert_eq!(config.connection_burst, 0);
+        assert_eq!(config.worldgen_threads, 1);
 
         let saved = Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(saved.bind, "127.0.0.1:25570".parse().unwrap());
         assert_eq!(saved.seed, Some(42));
         assert_eq!(saved.connection_burst, 40);
+        assert!((2..=4).contains(&saved.worldgen_threads));
         assert!(saved.online_mode);
         assert!(saved.whitelist_enabled);
         assert!(fs::read_to_string(&path).unwrap().starts_with(original));
