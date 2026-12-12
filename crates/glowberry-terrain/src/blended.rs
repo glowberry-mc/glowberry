@@ -63,48 +63,116 @@ impl Blended {
         let (sx, sy, sz) = (bx * sxz, by * sy_scale, bz * sxz);
         let (x, y, z) = (bx * self.xz_scale, by * self.y_scale, bz * self.xz_scale);
         let selector_smear = self.smear / self.y_factor;
+        let no_wrap = x
+            .abs()
+            .max(y.abs())
+            .max(z.abs())
+            .max(sx.abs())
+            .max(sy.abs())
+            .max(sz.abs())
+            <= 8_388_608.0;
 
         // The selector folds each octave's weight, a twentieth of its
         // amplitude, into one rounded factor, and centres on a half.
         let mut select = 0.0f32;
         let mut frequency = 1.0;
+        let mut inv_freq = 1.0;
         for layer in &self.selector {
-            let v = layer.sample_smeared(
-                wrap(sx * frequency),
-                wrap(sy * frequency),
-                wrap(sz * frequency),
-                selector_smear * frequency,
-                sy * frequency,
-            );
-            select += v * (0.05 / frequency) as f32;
-            frequency /= 2.0;
+            let (px, py, pz) = if no_wrap {
+                (sx * frequency, sy * frequency, sz * frequency)
+            } else {
+                (
+                    wrap(sx * frequency),
+                    wrap(sy * frequency),
+                    wrap(sz * frequency),
+                )
+            };
+            let smear = selector_smear * frequency;
+            let v = if smear == 0.0 || smear >= 1.000_001 {
+                layer.sample_wrapped(px, py, pz)
+            } else {
+                layer.sample_smeared_wrapped(px, py, pz, smear, sy * frequency)
+            };
+            select += v * (0.05 * inv_freq) as f32;
+            frequency *= 0.5;
+            inv_freq *= 2.0;
         }
         let select = select + 0.5;
 
-        let (mut lower, mut upper) = (0.0f32, 0.0f32);
-        let mut frequency = 1.0;
-        for (low, high) in self.lower.iter().zip(&self.upper) {
-            let (px, py, pz) = (
-                wrap(x * frequency),
-                wrap(y * frequency),
-                wrap(z * frequency),
-            );
-            let (smear, cap) = (self.smear * frequency, y * frequency);
-            let weight = (1.0 / frequency) as f32;
-            if select < 1.0 {
-                lower += low.sample_smeared(px, py, pz, smear, cap) * weight;
+        let sample_limit = |layer: &Gradient, px: f64, py: f64, pz: f64, smear: f64, cap: f64| {
+            if smear == 0.0 || smear >= 1.000_001 {
+                layer.sample_wrapped(px, py, pz)
+            } else {
+                layer.sample_smeared_wrapped(px, py, pz, smear, cap)
             }
-            if select > 0.0 {
-                upper += high.sample_smeared(px, py, pz, smear, cap) * weight;
-            }
-            frequency /= 2.0;
-        }
-        let (lower, upper) = (lower / 512.0, upper / 512.0);
+        };
+
         let value = if select <= 0.0 {
-            lower
+            let mut lower = 0.0f32;
+            let mut frequency = 1.0;
+            let mut weight = 1.0f32;
+            for low in &self.lower {
+                let (px, py, pz) = if no_wrap {
+                    (x * frequency, y * frequency, z * frequency)
+                } else {
+                    (
+                        wrap(x * frequency),
+                        wrap(y * frequency),
+                        wrap(z * frequency),
+                    )
+                };
+                lower += sample_limit(low, px, py, pz, self.smear * frequency, y * frequency)
+                    * weight;
+                frequency *= 0.5;
+                weight *= 2.0;
+            }
+            lower / 512.0
         } else if select >= 1.0 {
-            upper
+            let mut upper = 0.0f32;
+            let mut frequency = 1.0;
+            let mut weight = 1.0f32;
+            for high in &self.upper {
+                let (px, py, pz) = if no_wrap {
+                    (x * frequency, y * frequency, z * frequency)
+                } else {
+                    (
+                        wrap(x * frequency),
+                        wrap(y * frequency),
+                        wrap(z * frequency),
+                    )
+                };
+                upper += sample_limit(high, px, py, pz, self.smear * frequency, y * frequency)
+                    * weight;
+                frequency *= 0.5;
+                weight *= 2.0;
+            }
+            upper / 512.0
         } else {
+            let (mut lower, mut upper) = (0.0f32, 0.0f32);
+            let mut frequency = 1.0;
+            let mut weight = 1.0f32;
+            for (low, high) in self.lower.iter().zip(&self.upper) {
+                let (px, py, pz) = if no_wrap {
+                    (x * frequency, y * frequency, z * frequency)
+                } else {
+                    (
+                        wrap(x * frequency),
+                        wrap(y * frequency),
+                        wrap(z * frequency),
+                    )
+                };
+                let (smear, cap) = (self.smear * frequency, y * frequency);
+                if smear == 0.0 || smear >= 1.000_001 {
+                    lower += low.sample_wrapped(px, py, pz) * weight;
+                    upper += high.sample_wrapped(px, py, pz) * weight;
+                } else {
+                    lower += low.sample_smeared_wrapped(px, py, pz, smear, cap) * weight;
+                    upper += high.sample_smeared_wrapped(px, py, pz, smear, cap) * weight;
+                }
+                frequency *= 0.5;
+                weight *= 2.0;
+            }
+            let (lower, upper) = (lower / 512.0, upper / 512.0);
             lower + select * (upper - lower)
         };
         value / 128.0

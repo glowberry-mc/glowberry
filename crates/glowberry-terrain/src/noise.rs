@@ -7,26 +7,30 @@
 
 use crate::random::{Legacy, Rng, Xoroshiro};
 
-/// The sixteen gradient directions, as `(x, y, z)` signs. The last four
-/// repeat earlier ones so a 4-bit hash picks one.
-const GRADIENTS: [[f32; 3]; 16] = [
-    [1.0, 1.0, 0.0],
-    [-1.0, 1.0, 0.0],
-    [1.0, -1.0, 0.0],
-    [-1.0, -1.0, 0.0],
-    [1.0, 0.0, 1.0],
-    [-1.0, 0.0, 1.0],
-    [1.0, 0.0, -1.0],
-    [-1.0, 0.0, -1.0],
-    [0.0, 1.0, 1.0],
-    [0.0, -1.0, 1.0],
-    [0.0, 1.0, -1.0],
-    [0.0, -1.0, -1.0],
-    [1.0, 1.0, 0.0],
-    [0.0, -1.0, 1.0],
-    [-1.0, 1.0, 0.0],
-    [0.0, -1.0, -1.0],
-];
+/// The sixteen gradient directions, padded to 16-byte lanes `[x, y, z, 0.0]` so
+/// four corners load and transpose into axis vectors in 11 SSE2 instructions.
+/// The last four repeat earlier ones so a 4-bit hash picks one.
+#[repr(align(16))]
+struct AlignedGradients([[f32; 4]; 16]);
+
+const GRADIENTS: AlignedGradients = AlignedGradients([
+    [1.0, 1.0, 0.0, 0.0],
+    [-1.0, 1.0, 0.0, 0.0],
+    [1.0, -1.0, 0.0, 0.0],
+    [-1.0, -1.0, 0.0, 0.0],
+    [1.0, 0.0, 1.0, 0.0],
+    [-1.0, 0.0, 1.0, 0.0],
+    [1.0, 0.0, -1.0, 0.0],
+    [-1.0, 0.0, -1.0, 0.0],
+    [0.0, 1.0, 1.0, 0.0],
+    [0.0, -1.0, 1.0, 0.0],
+    [0.0, 1.0, -1.0, 0.0],
+    [0.0, -1.0, -1.0, 0.0],
+    [1.0, 1.0, 0.0, 0.0],
+    [0.0, -1.0, 1.0, 0.0],
+    [-1.0, 1.0, 0.0, 0.0],
+    [0.0, -1.0, -1.0, 0.0],
+]);
 
 /// `v.floor()` without the library call baseline x86-64 makes for it. Exact
 /// for anything within `i64`'s range, which every noise coordinate is.
@@ -40,16 +44,22 @@ pub(crate) fn floor(v: f64) -> f64 {
     }
 }
 
+/// Split a coordinate into its lattice index and fraction when `|v| < 2^30`.
+#[inline(always)]
+fn split_coordinate_small(v: f64) -> (i32, f64) {
+    // Around 3 × 2^51 consecutive doubles are one unit apart.
+    // The bias has zero low bits, so these bits encode the rounded integer.
+    const BIAS: f64 = (3_u64 << 51) as f64;
+    let nearest = (v + BIAS).to_bits() as i32;
+    let index = nearest - i32::from(f64::from(nearest) > v);
+    (index, v - f64::from(index))
+}
+
 /// Split a coordinate into its lattice index and fraction.
 #[inline(always)]
 fn split_coordinate(v: f64) -> (i32, f64) {
     if v.abs() < 1_073_741_824.0 {
-        // Around 3 × 2^51 consecutive doubles are one unit apart.
-        // The bias has zero low bits, so these bits encode the rounded integer.
-        const BIAS: f64 = (3_u64 << 51) as f64;
-        let nearest = (v + BIAS).to_bits() as i32;
-        let index = nearest - i32::from(f64::from(nearest) > v);
-        (index, v - f64::from(index))
+        split_coordinate_small(v)
     } else {
         let base = floor(v);
         (base as i32, v - base)
@@ -57,6 +67,13 @@ fn split_coordinate(v: f64) -> (i32, f64) {
 }
 
 /// Perlin's quintic fade, `6t^5 - 15t^4 + 10t^3`, in vanilla's grouping.
+#[cfg_attr(
+    any(
+        all(target_arch = "x86_64", target_feature = "sse"),
+        all(target_arch = "wasm32", target_feature = "simd128")
+    ),
+    allow(dead_code)
+)]
 #[inline(always)]
 pub(crate) fn fade(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
@@ -68,30 +85,31 @@ pub(crate) fn lerp(t: f32, a: f32, b: f32) -> f32 {
 }
 
 /// One layer of Perlin's improved noise: a shuffled lattice and a random
-/// offset.
+/// offset. Element 256 duplicates element 0 so `(i & 255) + 1` reads the next
+/// entry without another mask.
 #[derive(Clone, Debug)]
 pub struct Gradient {
     offset: [f64; 3],
-    lattice: [u8; 256],
+    lattice: [u8; 257],
 }
 
 impl Gradient {
     pub fn new(random: &mut impl Rng) -> Self {
         let offset = std::array::from_fn(|_| random.next_double() * 256.0);
-        let mut lattice: [u8; 256] = std::array::from_fn(|i| i as u8);
+        let mut lattice = [0u8; 257];
+        for (i, slot) in lattice[..256].iter_mut().enumerate() {
+            *slot = i as u8;
+        }
         for i in 0..256 {
             let j = i + random.next_int_below(256 - i as i32) as usize;
             lattice.swap(i, j);
         }
+        lattice[256] = lattice[0];
         Self { offset, lattice }
     }
 
-    #[inline(always)]
-    fn hash(&self, i: i32) -> u8 {
-        self.lattice[(i & 255) as usize]
-    }
-
     /// The noise at a point.
+    #[inline]
     pub fn sample(&self, x: f64, y: f64, z: f64) -> f32 {
         let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
         let ((ix, tx), (iy, ty), (iz, tz)) = (
@@ -99,12 +117,25 @@ impl Gradient {
             split_coordinate(y),
             split_coordinate(z),
         );
-        self.sample_cell([ix, iy, iz], tx as f32, ty as f32, tz as f32, ty as f32)
+        self.sample_cell(ix, iy, iz, tx as f32, ty as f32, tz as f32, ty as f32)
+    }
+
+    /// The noise at a point already wrapped into `[-2^24, 2^24]`.
+    #[inline]
+    pub(crate) fn sample_wrapped(&self, x: f64, y: f64, z: f64) -> f32 {
+        let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
+        let ((ix, tx), (iy, ty), (iz, tz)) = (
+            split_coordinate_small(x),
+            split_coordinate_small(y),
+            split_coordinate_small(z),
+        );
+        self.sample_cell(ix, iy, iz, tx as f32, ty as f32, tz as f32, ty as f32)
     }
 
     /// The noise with its y axis smeared: the gradients see y snapped down
     /// to a multiple of `y_step` (after capping it at `y_cap` when that is
     /// non-negative), while the fade still follows the true y.
+    #[inline]
     pub fn sample_smeared(&self, x: f64, y: f64, z: f64, y_step: f64, y_cap: f64) -> f32 {
         let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
         let ((ix, tx), (iy, ty), (iz, tz)) = (
@@ -112,7 +143,7 @@ impl Gradient {
             split_coordinate(y),
             split_coordinate(z),
         );
-        let snap = if y_step == 0.0 {
+        let snap = if y_step == 0.0 || y_step >= 1.000_001 {
             0.0
         } else {
             let capped = if y_cap >= 0.0 && y_cap < ty {
@@ -123,7 +154,43 @@ impl Gradient {
             floor(capped / y_step + 1.0e-7) * y_step
         };
         self.sample_cell(
-            [ix, iy, iz],
+            ix,
+            iy,
+            iz,
+            tx as f32,
+            (ty - snap) as f32,
+            tz as f32,
+            ty as f32,
+        )
+    }
+
+    /// As [`Self::sample_smeared`] for coordinates already wrapped into `[-2^24, 2^24]`
+    /// and a positive `y_step < 1.000_001`.
+    #[inline]
+    pub(crate) fn sample_smeared_wrapped(
+        &self,
+        x: f64,
+        y: f64,
+        z: f64,
+        y_step: f64,
+        y_cap: f64,
+    ) -> f32 {
+        let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
+        let ((ix, tx), (iy, ty), (iz, tz)) = (
+            split_coordinate_small(x),
+            split_coordinate_small(y),
+            split_coordinate_small(z),
+        );
+        let capped = if y_cap >= 0.0 && y_cap < ty {
+            y_cap
+        } else {
+            ty
+        };
+        let snap = floor(capped / y_step + 1.0e-7) * y_step;
+        self.sample_cell(
+            ix,
+            iy,
+            iz,
             tx as f32,
             (ty - snap) as f32,
             tz as f32,
@@ -132,34 +199,183 @@ impl Gradient {
     }
 
     /// The noise within one cell, fading along y by the unsmeared fraction.
-    // Keeping one kernel gives the compiler the same four-lane loop for
-    // normal and blended noise.
-    #[inline(never)]
-    fn sample_cell(&self, [ix, iy, iz]: [i32; 3], x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
-        let a = i32::from(self.hash(ix));
-        let b = i32::from(self.hash(ix + 1));
-        let aa = i32::from(self.hash(a + iy));
-        let ab = i32::from(self.hash(a + iy + 1));
-        let ba = i32::from(self.hash(b + iy));
-        let bb = i32::from(self.hash(b + iy + 1));
-        let (x1, y1, z1) = (x - 1.0, y - 1.0, z - 1.0);
-        // Lanes are the four (y, z) pairs. Keep the dot product's addition
-        // order and interpolate along x before reducing along y and z.
-        let low = [aa + iz, ab + iz, aa + iz + 1, ab + iz + 1];
-        let high = [ba + iz, bb + iz, ba + iz + 1, bb + iz + 1];
-        let ys = [y, y1, y, y1];
-        let zs = [z, z, z1, z1];
-        let u = fade(x);
-        let d: [f32; 4] = std::array::from_fn(|i| {
-            let [lx, ly, lz] = GRADIENTS[usize::from(self.hash(low[i]) & 15)];
-            let [hx, hy, hz] = GRADIENTS[usize::from(self.hash(high[i]) & 15)];
-            let a = (lx * x + ly * ys[i]) + lz * zs[i];
-            let b = (hx * x1 + hy * ys[i]) + hz * zs[i];
-            lerp(u, a, b)
-        });
-        let v = fade(fade_y);
-        lerp(fade(z), lerp(v, d[0], d[1]), lerp(v, d[2], d[3]))
+    #[inline]
+    fn sample_cell(&self, ix: i32, iy: i32, iz: i32, x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
+        let lat = &self.lattice;
+        let ix = (ix & 255) as usize;
+        let a = i32::from(lat[ix]);
+        let b = i32::from(lat[ix + 1]);
+        let ay = ((a + iy) & 255) as usize;
+        let by = ((b + iy) & 255) as usize;
+        let aa = i32::from(lat[ay]);
+        let ab = i32::from(lat[ay + 1]);
+        let ba = i32::from(lat[by]);
+        let bb = i32::from(lat[by + 1]);
+        let aaz = ((aa + iz) & 255) as usize;
+        let abz = ((ab + iz) & 255) as usize;
+        let baz = ((ba + iz) & 255) as usize;
+        let bbz = ((bb + iz) & 255) as usize;
+
+        let hl = [
+            usize::from(lat[aaz] & 15),
+            usize::from(lat[abz] & 15),
+            usize::from(lat[aaz + 1] & 15),
+            usize::from(lat[abz + 1] & 15),
+        ];
+        let hh = [
+            usize::from(lat[baz] & 15),
+            usize::from(lat[bbz] & 15),
+            usize::from(lat[baz + 1] & 15),
+            usize::from(lat[bbz + 1] & 15),
+        ];
+
+        cell_interp(hl, hh, x, y, z, fade_y)
     }
+}
+
+/// Evaluates all eight gradient dot products and the trilinear fade in four-wide
+/// SIMD when available, keeping the exact scalar rounding order.
+#[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+#[inline]
+#[allow(unsafe_code)]
+fn cell_interp(hl: [usize; 4], hh: [usize; 4], x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
+    // SAFETY: This function is compiled only when `target_feature = "sse"` is
+    // enabled on x86_64 (baseline for the target), so SSE instructions are
+    // always supported.
+    unsafe { cell_interp_sse(hl, hh, x, y, z, fade_y) }
+}
+
+#[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+#[target_feature(enable = "sse")]
+#[inline]
+fn cell_interp_sse(hl: [usize; 4], hh: [usize; 4], x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
+    use std::arch::x86_64::*;
+
+    #[target_feature(enable = "sse")]
+    #[inline]
+    fn load4(h: usize) -> __m128 {
+        let g = GRADIENTS.0[h];
+        _mm_set_ps(g[3], g[2], g[1], g[0])
+    }
+
+    #[target_feature(enable = "sse")]
+    #[inline]
+    fn dots(h: [usize; 4], xs: __m128, ys: __m128, zs: __m128) -> __m128 {
+        let r0 = load4(h[0]);
+        let r1 = load4(h[1]);
+        let r2 = load4(h[2]);
+        let r3 = load4(h[3]);
+        let t0 = _mm_unpacklo_ps(r0, r1);
+        let t1 = _mm_unpacklo_ps(r2, r3);
+        let t2 = _mm_unpackhi_ps(r0, r1);
+        let t3 = _mm_unpackhi_ps(r2, r3);
+        let gx = _mm_movelh_ps(t0, t1);
+        let gy = _mm_movehl_ps(t1, t0);
+        let gz = _mm_movelh_ps(t2, t3);
+        let xy = _mm_add_ps(_mm_mul_ps(gx, xs), _mm_mul_ps(gy, ys));
+        _mm_add_ps(xy, _mm_mul_ps(gz, zs))
+    }
+
+    // Compute fade(x), fade(fade_y), fade(z) together in one 4-lane vector.
+    let t = _mm_set_ps(0.0, z, fade_y, x);
+    let t2 = _mm_mul_ps(t, t);
+    let t3 = _mm_mul_ps(t2, t);
+    let poly = _mm_add_ps(
+        _mm_mul_ps(
+            t,
+            _mm_sub_ps(_mm_mul_ps(t, _mm_set1_ps(6.0)), _mm_set1_ps(15.0)),
+        ),
+        _mm_set1_ps(10.0),
+    );
+    let f = _mm_mul_ps(t3, poly);
+    let u = _mm_shuffle_ps::<0x00>(f, f);
+    let v = _mm_shuffle_ps::<0x55>(f, f);
+    let w = _mm_cvtss_f32(_mm_shuffle_ps::<0xAA>(f, f));
+
+    let (x1, y1, z1) = (x - 1.0, y - 1.0, z - 1.0);
+    let ys = _mm_set_ps(y1, y, y1, y);
+    let zs = _mm_set_ps(z1, z1, z, z);
+    let low = dots(hl, _mm_set1_ps(x), ys, zs);
+    let high = dots(hh, _mm_set1_ps(x1), ys, zs);
+    let d = _mm_add_ps(low, _mm_mul_ps(u, _mm_sub_ps(high, low)));
+    // Reduce along y: lane 0 = lerp(v, d[0], d[1]), lane 1 = lerp(v, d[2], d[3]).
+    let even = _mm_shuffle_ps::<0x08>(d, d);
+    let odd = _mm_shuffle_ps::<0x0D>(d, d);
+    let yz = _mm_add_ps(even, _mm_mul_ps(v, _mm_sub_ps(odd, even)));
+    let y0 = _mm_cvtss_f32(yz);
+    let y1_val = _mm_cvtss_f32(_mm_shuffle_ps::<0x55>(yz, yz));
+    lerp(w, y0, y1_val)
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[inline]
+fn cell_interp(hl: [usize; 4], hh: [usize; 4], x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
+    use std::arch::wasm32::*;
+
+    #[inline]
+    fn dots(h: [usize; 4], xs: v128, ys: v128, zs: v128) -> v128 {
+        let g0 = GRADIENTS.0[h[0]];
+        let g1 = GRADIENTS.0[h[1]];
+        let g2 = GRADIENTS.0[h[2]];
+        let g3 = GRADIENTS.0[h[3]];
+        let gx = f32x4(g0[0], g1[0], g2[0], g3[0]);
+        let gy = f32x4(g0[1], g1[1], g2[1], g3[1]);
+        let gz = f32x4(g0[2], g1[2], g2[2], g3[2]);
+        let xy = f32x4_add(f32x4_mul(gx, xs), f32x4_mul(gy, ys));
+        f32x4_add(xy, f32x4_mul(gz, zs))
+    }
+
+    let t = f32x4(x, fade_y, z, 0.0);
+    let t2 = f32x4_mul(t, t);
+    let t3 = f32x4_mul(t2, t);
+    let poly = f32x4_add(
+        f32x4_mul(
+            t,
+            f32x4_sub(f32x4_mul(t, f32x4_splat(6.0)), f32x4_splat(15.0)),
+        ),
+        f32x4_splat(10.0),
+    );
+    let f = f32x4_mul(t3, poly);
+    let u = f32x4_splat(f32x4_extract_lane::<0>(f));
+    let v = f32x4_splat(f32x4_extract_lane::<1>(f));
+    let w = f32x4_extract_lane::<2>(f);
+
+    let (x1, y1, z1) = (x - 1.0, y - 1.0, z - 1.0);
+    let ys = f32x4(y, y1, y, y1);
+    let zs = f32x4(z, z, z1, z1);
+    let low = dots(hl, f32x4_splat(x), ys, zs);
+    let high = dots(hh, f32x4_splat(x1), ys, zs);
+    let d = f32x4_add(low, f32x4_mul(u, f32x4_sub(high, low)));
+    let even = i32x4_shuffle::<0, 2, 0, 2>(d, d);
+    let odd = i32x4_shuffle::<1, 3, 1, 3>(d, d);
+    let yz = f32x4_add(even, f32x4_mul(v, f32x4_sub(odd, even)));
+    lerp(
+        w,
+        f32x4_extract_lane::<0>(yz),
+        f32x4_extract_lane::<1>(yz),
+    )
+}
+
+#[cfg(not(any(
+    all(target_arch = "x86_64", target_feature = "sse"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+)))]
+#[inline]
+fn cell_interp(hl: [usize; 4], hh: [usize; 4], x: f32, y: f32, z: f32, fade_y: f32) -> f32 {
+    let (x1, y1, z1) = (x - 1.0, y - 1.0, z - 1.0);
+    let ys = [y, y1, y, y1];
+    let zs = [z, z, z1, z1];
+    let u = fade(x);
+    let mut d = [0.0f32; 4];
+    for i in 0..4 {
+        let [lx, ly, lz, _] = GRADIENTS.0[hl[i]];
+        let [hx, hy, hz, _] = GRADIENTS.0[hh[i]];
+        let low = (lx * x + ly * ys[i]) + lz * zs[i];
+        let high = (hx * x1 + hy * ys[i]) + hz * zs[i];
+        d[i] = lerp(u, low, high);
+    }
+    let v = fade(fade_y);
+    lerp(fade(z), lerp(v, d[0], d[1]), lerp(v, d[2], d[3]))
 }
 
 /// Two-dimensional gradient noise over equilateral triangles.
@@ -172,7 +388,9 @@ impl Simplex {
     pub fn new(random: &mut impl Rng) -> Self {
         // These samplers ignore their offsets, but still draw them before the shuffle.
         let Gradient { lattice, .. } = Gradient::new(random);
-        Self { lattice }
+        let mut copy = [0u8; 256];
+        copy.copy_from_slice(&lattice[..256]);
+        Self { lattice: copy }
     }
 
     pub fn sample(&self, x: f64, y: f64) -> f32 {
@@ -197,8 +415,8 @@ impl Simplex {
                 return 0.0;
             }
             let row = i32::from(self.lattice[((j + v) & 255) as usize]);
-            let hash = self.lattice[((i + u + row) & 255) as usize];
-            let [gx, gy, _] = GRADIENTS[usize::from(hash % 12)];
+            let hash = usize::from(self.lattice[((i + u + row) & 255) as usize] % 12);
+            let [gx, gy, _, _] = GRADIENTS.0[hash];
             let square = weight * weight;
             square * square * (f64::from(gx) * x + f64::from(gy) * y)
         });
@@ -427,29 +645,68 @@ impl PairedGradientNoise {
 
     fn sample_both(&self, [x, y, z]: [f64; 3], [sx, sy, sz]: [f64; 3]) -> f32 {
         let mut total = 0.0f32;
+        // Octaves are sorted lowest frequency first, so the last octave has the
+        // largest frequency. When its scaled coordinates stay within `wrap`'s
+        // no-op window (2^23), every octave skips both `wrap` and the large
+        // coordinate fallback in `split_coordinate`.
+        let max_freq = self.octaves.last().map_or(0.0, |o| o.frequency);
+        let max_coord = x
+            .abs()
+            .max(y.abs())
+            .max(z.abs())
+            .max(sx.abs())
+            .max(sy.abs())
+            .max(sz.abs());
+        let no_wrap = max_coord * max_freq <= 8_388_608.0;
         if self.stacked {
-            for octave in &self.octaves {
-                let f = octave.frequency;
-                total +=
-                    octave.amplitude * octave.first.sample(wrap(x * f), wrap(y * f), wrap(z * f));
-            }
-            for octave in &self.octaves {
-                let f = octave.frequency;
-                total += octave.amplitude
-                    * octave
-                        .second
-                        .sample(wrap(sx * f), wrap(sy * f), wrap(sz * f));
+            if no_wrap {
+                for octave in &self.octaves {
+                    let f = octave.frequency;
+                    total += octave.amplitude * octave.first.sample_wrapped(x * f, y * f, z * f);
+                }
+                for octave in &self.octaves {
+                    let f = octave.frequency;
+                    total +=
+                        octave.amplitude * octave.second.sample_wrapped(sx * f, sy * f, sz * f);
+                }
+            } else {
+                for octave in &self.octaves {
+                    let f = octave.frequency;
+                    total += octave.amplitude
+                        * octave
+                            .first
+                            .sample_wrapped(wrap(x * f), wrap(y * f), wrap(z * f));
+                }
+                for octave in &self.octaves {
+                    let f = octave.frequency;
+                    total += octave.amplitude
+                        * octave
+                            .second
+                            .sample_wrapped(wrap(sx * f), wrap(sy * f), wrap(sz * f));
+                }
             }
             return total;
         }
-        for octave in &self.octaves {
-            let f = octave.frequency;
-            let a = octave.first.sample(wrap(x * f), wrap(y * f), wrap(z * f));
-            total += octave.amplitude * a;
-            let b = octave
-                .second
-                .sample(wrap(sx * f), wrap(sy * f), wrap(sz * f));
-            total += octave.amplitude * b;
+        if no_wrap {
+            for octave in &self.octaves {
+                let f = octave.frequency;
+                let a = octave.first.sample_wrapped(x * f, y * f, z * f);
+                total += octave.amplitude * a;
+                let b = octave.second.sample_wrapped(sx * f, sy * f, sz * f);
+                total += octave.amplitude * b;
+            }
+        } else {
+            for octave in &self.octaves {
+                let f = octave.frequency;
+                let a = octave
+                    .first
+                    .sample_wrapped(wrap(x * f), wrap(y * f), wrap(z * f));
+                total += octave.amplitude * a;
+                let b = octave
+                    .second
+                    .sample_wrapped(wrap(sx * f), wrap(sy * f), wrap(sz * f));
+                total += octave.amplitude * b;
+            }
         }
         total
     }
