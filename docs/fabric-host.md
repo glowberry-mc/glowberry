@@ -72,7 +72,11 @@ To repeat the comparison, set distinct first join, private first join, returning
 
 ## Memory with the guest loaded
 
-[measured] The original ABI 2 measurements below give server RSS in MiB on Linux x86_64. Each cell is one fresh process using the same release build and a new peaceful flat world. The final column gives the native library's size on disk.
+[measured] With ABI 3 and five clients, settled RSS on Linux x86_64 was **20.83 MiB** plain and **32.98 MiB** with all four jars. The difference was 12.15 MiB. Anonymous memory rose from 10.07 to 11.15 MiB. Native Image built the 13.94 MiB library in 89 seconds with 1.27 GiB peak RSS. The second launch reused the cache. The two-client gameplay and restart checks above passed again on stock Fabric and the guest.
+
+### Original matrix with ABI 2
+
+[measured] Server RSS in MiB on Linux x86_64. Each cell is one fresh process using the same release build and a new peaceful flat world. The final column gives the native library's size on disk.
 
 | Pack | No bots | One bot | Five bots | Library |
 | --- | ---: | ---: | ---: | ---: |
@@ -86,7 +90,7 @@ The clients requested view distance 10 and stood 192 blocks apart on a grid. The
 
 At five bots the combined library added 12.56 MiB RSS over plain Glowberry and 2.08 MiB over RightClickHarvest with JamLib. Anonymous memory rose from 10.18 to 11.27 MiB between plain and combined. GraalVM CE 25 reported 90 seconds and 1.24 GiB peak RSS for the combined native compilation. The cached launch reused the library. These samples cover settled views. They do not measure tick throughput or CPU parity with stock Fabric.
 
-### Five clients over an hour
+### Five clients over an hour with ABI 2
 
 [measured] A separate 61-minute run used the combined guest with GC logging. Three clients held their views. Two more exercised commands, tab completion and harvesting, with one reconnecting roughly once a minute. The harness saw a replanted crop and a suggestion in each of 832 cycles. Across 59 reconnects the server recorded five live player handles at every minute check. After disconnecting all clients, the counters showed 64 created, 64 evicted and none live.
 
