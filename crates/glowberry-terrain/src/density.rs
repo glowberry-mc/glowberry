@@ -236,15 +236,29 @@ impl Lattices {
         let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
         let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
         let (tx, tz) = ((lx % 4) as f32 * 0.25, (lz % 4) as f32 * 0.25);
-        let layer = |j: usize| {
-            let c00 = self.get_corner(graph, slot, cx, cz, j);
-            let c10 = self.get_corner(graph, slot, cx + 1, cz, j);
-            let c01 = self.get_corner(graph, slot, cx, cz + 1, j);
-            let c11 = self.get_corner(graph, slot, cx + 1, cz + 1, j);
-            weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
-        };
+        let layers = self.layers;
+        let base_col = slot * Self::COLS;
+        let col00 = base_col + cz * Self::XZ + cx;
+        let col10 = col00 + 1;
+        let col01 = col00 + Self::XZ;
+        let col11 = col01 + 1;
+        let off00 = col00 * layers;
+        let off10 = col10 * layers;
+        let off01 = col01 * layers;
+        let off11 = col11 * layers;
+
         let (mut cell, mut skip) = (start / 8 - self.first_layer, start % 8);
+        let last_cell = (start + out.len() - 1) / 8 - self.first_layer;
+        let needed_bits = ((1u64 << (last_cell - cell + 2)) - 1) << cell;
+        let all_ready = (self.computed[col00].get()
+            & self.computed[col10].get()
+            & self.computed[col01].get()
+            & self.computed[col11].get())
+            & needed_bits
+            == needed_bits;
+
         let mut prev_floor: Option<(usize, f32)> = None;
+        let values = &self.values;
         while !out.is_empty() {
             let take = (8 - skip).min(out.len());
             let (blocks, rest_out) = out.split_at_mut(take);
@@ -252,12 +266,59 @@ impl Lattices {
             if cell_mask.iter().any(|&w| w) {
                 let floor = match prev_floor {
                     Some((j, val)) if j == cell => val,
-                    _ => layer(cell),
+                    _ => {
+                        let (c00, c10, c01, c11) = if all_ready {
+                            (
+                                values[off00 + cell].get(),
+                                values[off10 + cell].get(),
+                                values[off01 + cell].get(),
+                                values[off11 + cell].get(),
+                            )
+                        } else {
+                            (
+                                self.get_corner(graph, slot, cx, cz, cell),
+                                self.get_corner(graph, slot, cx + 1, cz, cell),
+                                self.get_corner(graph, slot, cx, cz + 1, cell),
+                                self.get_corner(graph, slot, cx + 1, cz + 1, cell),
+                            )
+                        };
+                        weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
+                    }
                 };
-                let ceiling = layer(cell + 1);
-                prev_floor = Some((cell + 1, ceiling));
-                for (i, value) in blocks.iter_mut().enumerate() {
-                    *value = crate::noise::lerp((skip + i) as f32 * 0.125, floor, ceiling);
+                let next = cell + 1;
+                let ceiling = {
+                    let (c00, c10, c01, c11) = if all_ready {
+                        (
+                            values[off00 + next].get(),
+                            values[off10 + next].get(),
+                            values[off01 + next].get(),
+                            values[off11 + next].get(),
+                        )
+                    } else {
+                        (
+                            self.get_corner(graph, slot, cx, cz, next),
+                            self.get_corner(graph, slot, cx + 1, cz, next),
+                            self.get_corner(graph, slot, cx, cz + 1, next),
+                            self.get_corner(graph, slot, cx + 1, cz + 1, next),
+                        )
+                    };
+                    weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
+                };
+                prev_floor = Some((next, ceiling));
+                let diff = ceiling - floor;
+                if skip == 0 && blocks.len() == 8 {
+                    blocks[0] = floor;
+                    blocks[1] = floor + 0.125 * diff;
+                    blocks[2] = floor + 0.25 * diff;
+                    blocks[3] = floor + 0.375 * diff;
+                    blocks[4] = floor + 0.5 * diff;
+                    blocks[5] = floor + 0.625 * diff;
+                    blocks[6] = floor + 0.75 * diff;
+                    blocks[7] = floor + 0.875 * diff;
+                } else {
+                    for (i, value) in blocks.iter_mut().enumerate() {
+                        *value = floor + ((skip + i) as f32 * 0.125) * diff;
+                    }
                 }
             }
             out = rest_out;

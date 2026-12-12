@@ -56,10 +56,32 @@ impl BiomeSet {
     pub fn contains_any(&self, ids: &[u16]) -> bool {
         ids.iter().any(|&id| self.contains(id))
     }
+
+    /// If the set contains exactly one biome id, returns it.
+    pub fn single(&self) -> Option<u16> {
+        let mut found = None;
+        for (w, &bits) in self.low.iter().enumerate() {
+            if bits != 0 {
+                if bits.count_ones() > 1 || found.is_some() {
+                    return None;
+                }
+                found = Some((w * 64 + bits.trailing_zeros() as usize) as u16);
+            }
+        }
+        for (w, &bits) in self.overflow.iter().enumerate() {
+            if bits != 0 {
+                if bits.count_ones() > 1 || found.is_some() {
+                    return None;
+                }
+                found = Some(((w + 4) * 64 + bits.trailing_zeros() as usize) as u16);
+            }
+        }
+        found
+    }
 }
 
 /// A rule: given a block, maybe a new state for it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Rule {
     Block(State),
     /// The first rule that gives a state.
@@ -70,7 +92,7 @@ pub enum Rule {
     OreVein(Box<OreVein>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct OreVein {
     density: NodeId,
     richness: NodeId,
@@ -84,7 +106,7 @@ pub struct OreVein {
     raw_ore_chance: f32,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Condition {
     /// Biome registry ids, sorted.
     Biome(Box<[u16]>),
@@ -420,6 +442,81 @@ impl Rule {
         }
     }
 
+    /// Returns an equivalent rule specialised to chunks whose block biomes are
+    /// a subset of `biomes`, and optionally with `AbovePreliminarySurface`
+    /// fixed to `above_preliminary`. Drops unreachable branches and flattens
+    /// sequences so each block visits only rules that can match this chunk.
+    pub(crate) fn specialise(
+        &self,
+        biomes: &BiomeSet,
+        above_preliminary: Option<bool>,
+    ) -> Option<Rule> {
+        let single = biomes.single();
+        self.specialise_inner(biomes, single, above_preliminary)
+    }
+
+    fn specialise_inner(
+        &self,
+        biomes: &BiomeSet,
+        single: Option<u16>,
+        above_preliminary: Option<bool>,
+    ) -> Option<Rule> {
+        match self {
+            Rule::Block(s) => Some(Rule::Block(*s)),
+            Rule::Bandlands => Some(Rule::Bandlands),
+            Rule::OreVein(v) => Some(Rule::OreVein(v.clone())),
+            Rule::Sequence(rules) => {
+                let mut out = Vec::new();
+                for r in rules {
+                    let Some(spec) = r.specialise_inner(biomes, single, above_preliminary) else {
+                        continue;
+                    };
+                    let unconditional = matches!(spec, Rule::Block(_) | Rule::Bandlands);
+                    match spec {
+                        Rule::Sequence(nested) => out.extend(nested),
+                        other => out.push(other),
+                    }
+                    if unconditional {
+                        break;
+                    }
+                }
+                match out.len() {
+                    0 => None,
+                    1 => out.pop(),
+                    _ => Some(Rule::Sequence(out.into_boxed_slice())),
+                }
+            }
+            Rule::If(cond, rule) => match cond.specialise(biomes, single, above_preliminary) {
+                SpecCond::Never => None,
+                SpecCond::Always => rule.specialise_inner(biomes, single, above_preliminary),
+                SpecCond::Test(c) => {
+                    let inner = rule.specialise_inner(biomes, single, above_preliminary)?;
+                    Some(Rule::If(Box::new(c), Box::new(inner)))
+                }
+            },
+        }
+    }
+
+    /// Drops a trailing unconditional `Rule::Block(default_block)` from a
+    /// top-level rule, since `run_rules` only runs on `default_block`.
+    pub(crate) fn strip_default_fallback(self, default_block: State) -> Option<Rule> {
+        match self {
+            Rule::Block(s) if s == default_block => None,
+            Rule::Sequence(rules) => {
+                let mut v = rules.into_vec();
+                if matches!(v.last(), Some(Rule::Block(s)) if *s == default_block) {
+                    v.pop();
+                }
+                match v.len() {
+                    0 => None,
+                    1 => v.pop(),
+                    _ => Some(Rule::Sequence(v.into_boxed_slice())),
+                }
+            }
+            other => Some(other),
+        }
+    }
+
     pub fn apply(&self, w: &mut impl World, c: &Column, h: &Here) -> Option<State> {
         match self {
             Rule::Block(s) => Some(*s),
@@ -512,7 +609,46 @@ fn positive_y_range(
     })
 }
 
+enum SpecCond {
+    Always,
+    Never,
+    Test(Condition),
+}
+
 impl Condition {
+    fn specialise(
+        &self,
+        biomes: &BiomeSet,
+        single: Option<u16>,
+        above_preliminary: Option<bool>,
+    ) -> SpecCond {
+        match self {
+            Condition::AbovePreliminarySurface => match above_preliminary {
+                Some(true) => SpecCond::Always,
+                Some(false) => SpecCond::Never,
+                None => SpecCond::Test(Condition::AbovePreliminarySurface),
+            },
+            Condition::Biome(ids) => {
+                if !biomes.contains_any(ids) {
+                    return SpecCond::Never;
+                }
+                if let Some(only) = single
+                    && ids.binary_search(&only).is_ok()
+                {
+                    return SpecCond::Always;
+                }
+                let kept: Vec<u16> = ids.iter().copied().filter(|&id| biomes.contains(id)).collect();
+                SpecCond::Test(Condition::Biome(kept.into_boxed_slice()))
+            }
+            Condition::Not(inner) => match inner.specialise(biomes, single, above_preliminary) {
+                SpecCond::Always => SpecCond::Never,
+                SpecCond::Never => SpecCond::Always,
+                SpecCond::Test(c) => SpecCond::Test(Condition::Not(Box::new(c))),
+            },
+            other => SpecCond::Test(other.clone()),
+        }
+    }
+
     fn test(&self, w: &mut impl World, c: &Column, h: &Here) -> bool {
         let stone = |add: bool| if add { h.stone_above } else { 0 };
         match self {

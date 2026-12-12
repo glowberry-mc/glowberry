@@ -628,7 +628,9 @@ impl Generator {
             let origin = [chunk_x * 16, MIN_Y + index as i32 * 16, chunk_z * 16];
             section.block_biomes = biome::zoom_section(self.zoom_seed, origin, |[qx, qy, qz]| {
                 let qyi = (qy - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);
-                self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, [qx, qyi, qz]))]
+                let id = self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, [qx, qyi, qz]))];
+                chunk_biomes.insert(id);
+                id
             });
         }
         let lattices = match &mut scratch.lattices {
@@ -671,7 +673,7 @@ impl Generator {
             chunk_x,
             chunk_z,
         );
-        let fluid_updates = self.fill(
+        let (fluid_updates, heights) = self.fill(
             &mut sections,
             [chunk_x, chunk_z],
             lattices,
@@ -683,8 +685,9 @@ impl Generator {
         if stage != Stage::Surface {
             return Chunk::new(sections, fluid_updates);
         }
-        let heights = self.surface(
+        self.surface(
             &mut sections,
+            &heights,
             &mut biomes,
             &chunk_biomes,
             [chunk_x, chunk_z],
@@ -698,6 +701,7 @@ impl Generator {
                 self,
                 &mut biomes,
                 &chunk_biomes,
+                None,
                 [chunk_x, chunk_z],
                 lattices,
                 &memos.chunk,
@@ -710,7 +714,8 @@ impl Generator {
     }
 
     /// Fills the chunk with stone, air, water and lava from the terrain's
-    /// density and the aquifers.
+    /// density and the aquifers. Also records each column's top height (one
+    /// above its highest non-air block, or `MIN_Y`).
     fn fill(
         &self,
         sections: &mut [Section],
@@ -720,11 +725,12 @@ impl Generator {
         buffers: &mut column::Buffers,
         aquifer: &mut AquiferSampler<'_>,
         density: Option<&crate::StructureDensity>,
-    ) -> Vec<u32> {
+    ) -> (Vec<u32>, [i32; 256]) {
         // Marked fluids run in terrain order: X, then Z, then down the column.
         // A flow can create a source for the next marked block.
         let mut densities = [0.0; column::LEN];
         let mut fluid_updates = Vec::new();
+        let mut heights = [MIN_Y; 256];
         for lx in 0..16 {
             for lz in 0..16 {
                 let column = (lz << 4) | lx;
@@ -742,6 +748,7 @@ impl Generator {
                 }
                 let mut blocks = SectionColumn::new(sections, lx, lz, 0);
                 let mut lookup = aquifer.column(x, z);
+                let mut top = MIN_Y;
                 for (y, &density) in (MIN_Y..MIN_Y + HEIGHT).zip(densities.iter()).rev() {
                     let (substance, update) = lookup(y, density);
                     let state = match substance {
@@ -750,84 +757,113 @@ impl Generator {
                         Substance::Fluid => self.blocks.default_fluid,
                         Substance::Lava => self.blocks.lava,
                     };
-                    blocks.set(y, state);
-                    if update && matches!(substance, Substance::Fluid | Substance::Lava) {
-                        fluid_updates.push(((y - MIN_Y) as u32) << 8 | column as u32);
+                    if state != 0 {
+                        if top == MIN_Y {
+                            top = y + 1;
+                        }
+                        blocks.set(y, state);
+                        if update && matches!(substance, Substance::Fluid | Substance::Lava) {
+                            fluid_updates.push(((y - MIN_Y) as u32) << 8 | column as u32);
+                        }
                     }
                 }
+                heights[column] = top;
             }
         }
-        fluid_updates
+        (fluid_updates, heights)
     }
 
     /// Runs the material rules down each column, turning stone into
     /// bedrock, deepslate, ores and each biome's surface, and raises
     /// badlands pillars and icebergs.
+    #[allow(clippy::too_many_arguments)]
     fn surface(
         &self,
         sections: &mut [Section],
+        heights: &[i32; 256],
         biomes: &mut ChunkBiomes,
         chunk_biomes: &BiomeSet,
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
         memos: &Memos,
-    ) -> [i32; 256] {
-        let mut world = Surface::new(
-            self,
-            biomes,
-            chunk_biomes,
-            [chunk_x, chunk_z],
-            lattices,
-            &memos.chunk,
-        );
+    ) {
+        let block_biomes: [BlockBiomes; SECTIONS] = std::array::from_fn(|i| {
+            std::mem::replace(&mut sections[i].block_biomes, BlockBiomes::Uniform(0))
+        });
+        let default_block = self.blocks.default_block;
+        let above_rule = self
+            .material
+            .specialise(chunk_biomes, Some(true))
+            .and_then(|r| r.strip_default_fallback(default_block));
+        let below_rule = self
+            .material
+            .specialise(chunk_biomes, Some(false))
+            .and_then(|r| r.strip_default_fallback(default_block));
+        let blocks = RuleBlocks {
+            default_block,
+            fluids: [self.blocks.default_fluid, self.blocks.lava],
+        };
         let noises = &self.graph.noises;
-        // The top of each column: one above its highest block that isn't air.
-        // The material rules use the slope of the original noise columns.
-        let mut heights = [MIN_Y; 256];
-        for (i, height) in heights.iter_mut().enumerate() {
-            let column = SectionColumn::new(sections, i & 15, i >> 4, 0);
-            if let Some(y) = (MIN_Y..MIN_Y + HEIGHT).rev().find(|&y| column.get(y) != 0) {
-                *height = y + 1;
+        {
+            let mut world = Surface::new(
+                self,
+                biomes,
+                chunk_biomes,
+                Some(&block_biomes),
+                [chunk_x, chunk_z],
+                lattices,
+                &memos.chunk,
+            );
+            for lz in 0..16 {
+                for lx in 0..16 {
+                    let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
+                    let index = lz * 16 + lx;
+                    let mut column = SectionColumn::new(sections, lx, lz, default_block);
+                    world.start_column(x, z);
+                    let mut height = heights[index];
+                    let biome = world.biome(x, height, z);
+                    if biome == self.eroded_badlands {
+                        height = self.pillars.badlands(
+                            noises,
+                            &self.blocks.pillars,
+                            &mut column,
+                            x,
+                            z,
+                            height,
+                        );
+                    }
+                    let steep = steep(heights, lx as i32, lz as i32);
+                    let info = self.column_info(x, z, steep, &memos.point);
+                    let range = MIN_Y..height.min(MIN_Y + HEIGHT);
+                    run_rules_split(
+                        above_rule.as_ref(),
+                        below_rule.as_ref(),
+                        &mut world,
+                        &mut column,
+                        &info,
+                        range,
+                        &blocks,
+                    );
+                    if self.frozen_oceans.contains(&biome) {
+                        let melts =
+                            Temperature::melts(self.temperature_of(biome, [x, self.sea_level, z]));
+                        self.pillars.iceberg(
+                            noises,
+                            &self.blocks.pillars,
+                            self.random,
+                            &mut column,
+                            [x, z],
+                            info.min_surface,
+                            self.sea_level,
+                            melts,
+                        );
+                    }
+                }
             }
         }
-        for lz in 0..16 {
-            for lx in 0..16 {
-                let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
-                let index = lz * 16 + lx;
-                let mut column = SectionColumn::new(sections, lx, lz, self.blocks.default_block);
-                world.start_column(x, z);
-                let mut height = heights[index];
-                let biome = world.biome(x, height, z);
-                if biome == self.eroded_badlands {
-                    height = self.pillars.badlands(
-                        noises,
-                        &self.blocks.pillars,
-                        &mut column,
-                        x,
-                        z,
-                        height,
-                    );
-                }
-                let steep = steep(&heights, lx as i32, lz as i32);
-                let info = self.column_info(x, z, steep, &memos.point);
-                self.apply_rules(&mut world, &mut column, &info, height);
-                if self.frozen_oceans.contains(&biome) {
-                    let melts =
-                        Temperature::melts(self.temperature_of(biome, [x, self.sea_level, z]));
-                    self.pillars.iceberg(
-                        noises,
-                        &self.blocks.pillars,
-                        self.random,
-                        &mut column,
-                        [x, z],
-                        info.min_surface,
-                        self.sea_level,
-                        melts,
-                    );
-                }
-            }
+        for (section, biomes) in sections.iter_mut().zip(block_biomes) {
+            section.block_biomes = biomes;
         }
-        heights
     }
 
     /// What the material rules know of the column at `x`, `z`.
@@ -855,21 +891,6 @@ impl Generator {
         }
     }
 
-    /// Runs the material rules down one column, top to bottom.
-    fn apply_rules(
-        &self,
-        world: &mut Surface<'_>,
-        column: &mut SectionColumn,
-        info: &Column,
-        top: i32,
-    ) {
-        let blocks = RuleBlocks {
-            default_block: self.blocks.default_block,
-            fluids: [self.blocks.default_fluid, self.blocks.lava],
-        };
-        let heights = MIN_Y..top.min(MIN_Y + HEIGHT);
-        run_rules(&self.material, world, column, info, heights, &blocks);
-    }
 }
 
 /// The blocks the material rules tell apart in a filled column.
@@ -882,6 +903,28 @@ pub(crate) struct RuleBlocks {
 /// Runs material rules down the `heights` of one column, top to bottom.
 pub(crate) fn run_rules(
     material: &Rule,
+    world: &mut impl World,
+    column: &mut impl ColumnBlocks,
+    info: &Column,
+    heights: std::ops::Range<i32>,
+    blocks: &RuleBlocks,
+) {
+    run_rules_split(
+        Some(material),
+        Some(material),
+        world,
+        column,
+        info,
+        heights,
+        blocks,
+    );
+}
+
+/// Runs material rules down the `heights` of one column, selecting `above` for
+/// heights at or above `info.min_surface` and `below` underneath.
+fn run_rules_split(
+    above: Option<&Rule>,
+    below: Option<&Rule>,
     world: &mut impl World,
     column: &mut impl ColumnBlocks,
     info: &Column,
@@ -921,6 +964,9 @@ pub(crate) fn run_rules(
         if block != blocks.default_block {
             continue;
         }
+        let Some(rule) = (if y >= info.min_surface { above } else { below }) else {
+            continue;
+        };
         let here = Here {
             y,
             stone_above,
@@ -931,7 +977,9 @@ pub(crate) fn run_rules(
             },
             water,
         };
-        if let Some(state) = material.apply(world, info, &here) {
+        if let Some(state) = rule.apply(world, info, &here)
+            && state != blocks.default_block
+        {
             column.set(y, state);
         }
     }
@@ -946,6 +994,7 @@ struct SectionColumn<'a> {
 }
 
 impl<'a> SectionColumn<'a> {
+    #[inline(always)]
     fn new(sections: &'a mut [Section], lx: usize, lz: usize, outside: State) -> Self {
         Self {
             sections,
@@ -954,6 +1003,7 @@ impl<'a> SectionColumn<'a> {
         }
     }
 
+    #[inline(always)]
     fn slot(&self, y: i32) -> Option<(usize, usize)> {
         let i = usize::try_from(y - MIN_Y)
             .ok()
@@ -963,11 +1013,13 @@ impl<'a> SectionColumn<'a> {
 }
 
 impl ColumnBlocks for SectionColumn<'_> {
+    #[inline(always)]
     fn get(&self, y: i32) -> State {
         self.slot(y)
             .map_or(self.outside, |(s, i)| self.sections[s].blocks[i])
     }
 
+    #[inline(always)]
     fn set(&mut self, y: i32, state: State) {
         if let Some((s, i)) = self.slot(y) {
             self.sections[s].blocks[i] = state;
@@ -1044,15 +1096,17 @@ struct Surface<'a> {
     generator: &'a Generator,
     biomes: &'a mut ChunkBiomes,
     chunk_biomes: &'a BiomeSet,
+    /// Pre-zoomed block biomes for every section in this chunk, borrowed during
+    /// `Generator::surface` so biome lookups avoid re-zooming.
+    block_biomes: Option<&'a [BlockBiomes; SECTIONS]>,
     chunk: [i32; 2],
     lattices: &'a Lattices,
     memo: &'a Memo,
     /// The column the rules are working down, and what has been worked out
     /// for it so far.
     column: [i32; 2],
-    /// Whether `column` lies far enough inside `chunk` that biome zoom never
-    /// reads a neighbouring chunk's quart cells.
-    column_interior: bool,
+    /// Whether `column` lies inside `chunk` (covered by `chunk_biomes`).
+    column_in_chunk: bool,
     /// Cached biome for the last queried height in `column`.
     last_biome: (i32, u16),
     /// Two dimensional noise values, by noise.
@@ -1067,10 +1121,12 @@ struct Surface<'a> {
 }
 
 impl<'a> Surface<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         generator: &'a Generator,
         biomes: &'a mut ChunkBiomes,
         chunk_biomes: &'a BiomeSet,
+        block_biomes: Option<&'a [BlockBiomes; SECTIONS]>,
         chunk: [i32; 2],
         lattices: &'a Lattices,
         memo: &'a Memo,
@@ -1079,11 +1135,12 @@ impl<'a> Surface<'a> {
             generator,
             biomes,
             chunk_biomes,
+            block_biomes,
             chunk,
             lattices,
             memo,
             column: [i32::MIN; 2],
-            column_interior: false,
+            column_in_chunk: false,
             last_biome: (i32::MIN, 0),
             noises: Vec::new(),
             biomes_ready: 0,
@@ -1096,10 +1153,7 @@ impl<'a> Surface<'a> {
     /// Moves on to the column at `x`, `z`.
     fn start_column(&mut self, x: i32, z: i32) {
         self.column = [x, z];
-        self.column_interior = (x >> 4) == self.chunk[0]
-            && (z >> 4) == self.chunk[1]
-            && (2..14).contains(&(x & 15))
-            && (2..14).contains(&(z & 15));
+        self.column_in_chunk = (x >> 4) == self.chunk[0] && (z >> 4) == self.chunk[1];
         self.last_biome = (i32::MIN, 0);
         self.noises.clear();
         self.biomes_ready = 0;
@@ -1137,7 +1191,9 @@ impl World for Surface<'_> {
     }
 
     fn may_have_any_biome(&self, ids: &[u16], x: i32, z: i32) -> bool {
-        if self.column == [x, z] && self.column_interior {
+        // When `block_biomes` is set, the active rules are already specialised
+        // to `chunk_biomes`, so every remaining biome condition can match.
+        if self.block_biomes.is_none() && self.column == [x, z] && self.column_in_chunk {
             self.chunk_biomes.contains_any(ids)
         } else {
             true
@@ -1145,6 +1201,19 @@ impl World for Surface<'_> {
     }
 
     fn biome(&mut self, x: i32, y: i32, z: i32) -> u16 {
+        if let Some(block_biomes) = self.block_biomes
+            && self.column == [x, z]
+            && self.column_in_chunk
+            && (MIN_Y..MIN_Y + HEIGHT).contains(&y)
+        {
+            let i = (y - MIN_Y) as usize;
+            return match &block_biomes[i >> 4] {
+                BlockBiomes::Uniform(id) => *id,
+                BlockBiomes::Mixed(blocks) => {
+                    blocks[((i & 15) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize]
+                }
+            };
+        }
         let g = self.generator;
         if self.column != [x, z] || !(MIN_Y..MIN_Y + HEIGHT).contains(&y) {
             return g.biome_ids[self.biomes.at_block(g, x, y, z)];

@@ -149,6 +149,13 @@ impl Column<'_> {
                     }
                     Binary::Min => {
                         let b_min = graph.bounds[*b as usize].0;
+                        if !b_min.is_finite() {
+                            let mut right = buffers.take();
+                            self.eval_span(*b, start, &mut right[..out.len()], mask, buffers);
+                            combine(out, &right[..], f32::min);
+                            buffers.give(right);
+                            return;
+                        }
                         let mut wanted = [false; LEN];
                         let wanted = &mut wanted[..out.len()];
                         let mut first = usize::MAX;
@@ -186,6 +193,13 @@ impl Column<'_> {
                     }
                     Binary::Max => {
                         let b_max = graph.bounds[*b as usize].1;
+                        if !b_max.is_finite() {
+                            let mut right = buffers.take();
+                            self.eval_span(*b, start, &mut right[..out.len()], mask, buffers);
+                            combine(out, &right[..], f32::max);
+                            buffers.give(right);
+                            return;
+                        }
                         let mut wanted = [false; LEN];
                         let wanted = &mut wanted[..out.len()];
                         let mut first = usize::MAX;
