@@ -1,8 +1,6 @@
 //! Automatic discovery and tier selection for Java mod jars dropped in `mods/`.
 //!
-//! Stays completely dormant when `mods/` has no Java mod jars and
-//! `GLOWBERRY_GUEST_LIB` is unset, adding zero memory and zero startup delay to
-//! plain Glowberry.
+//! With no guest or jars installed there is no Java dependency.
 
 use std::{
     env,
@@ -14,7 +12,7 @@ use std::{
 
 use glowberry_data::VERSION_NAME;
 use sha2::{Digest, Sha256};
-use tracing::{info, warn};
+use tracing::info;
 
 /// Result of inspecting `mods/` at server startup.
 #[derive(Debug, Clone)]
@@ -59,198 +57,140 @@ pub(crate) fn resolve(world_dir: &Path) -> Result<LaunchPlan, String> {
         return Ok(LaunchPlan::PureRust);
     }
 
-    let key = pack_cache_key(&mod_jars)?;
-    let cache_dir = PathBuf::from("cache").join("fabric").join(&key);
-    let tier_file = cache_dir.join("tier.txt");
-    let lib_file = cache_dir.join("libglowberry_mods.so");
-
-    if tier_file.is_file() {
-        let tier = fs::read_to_string(&tier_file)
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        if tier == "TIER_0" {
-            info!(
-                mods = mod_jars.len(),
-                cache = %key,
-                "Fabric mods: Tier 0 (pure Rust, data-only or subsumed jars, 0 MiB Java)"
-            );
-            return Ok(LaunchPlan::PureRust);
-        }
-        if tier == "TIER_1" && lib_file.is_file() {
-            info!(
-                mods = mod_jars.len(),
-                cache = %key,
-                lib = %lib_file.display(),
-                "Fabric mode: Tier 1 (Glowberry Rust base + cached native guest isolate)"
-            );
-            return Ok(LaunchPlan::Tier1 {
-                lib_path: lib_file,
-                config_dir,
-                world_dir: world_dir.to_path_buf(),
-            });
+    let home = env::var_os("GLOWBERRY_FABRIC_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("glowberry-fabric"));
+    let libs = home.join("tier1-host/build/guest");
+    let sdk = libs.join("tier1-host-0.1.0.jar");
+    if !sdk.is_file() {
+        return Err(format!(
+            "Found {} Fabric jar(s). Set GLOWBERRY_FABRIC_HOME to a glowberry-fabric checkout built with ./gradlew :tier1-host:installGuest (missing {}).",
+            mod_jars.len(),
+            sdk.display()
+        ));
+    }
+    let classpath = jar_files(&libs)?;
+    // The verifier and weaver run only during the build. The SDK itself
+    // is replaced by its woven copy on the native compiler's classpath.
+    let mut runtime = Vec::new();
+    for jar in &classpath {
+        if !jar
+            .file_name()
+            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"tier1-"))
+        {
+            runtime.push(jar.clone());
         }
     }
-
-    // Cache miss: locate the external tier1 builder (glowberry-fabric).
-    let fabric_home = find_fabric_home().ok_or_else(|| {
-        format!(
-            "Found {} Fabric jar(s) in mods/, but glowberry-fabric is not configured. \
-             Set GLOWBERRY_FABRIC_HOME to a built glowberry-fabric checkout (or GLOWBERRY_GUEST_LIB to a pre-built library).",
-            mod_jars.len()
-        )
-    })?;
-
-    let java_bin = find_java_bin().ok_or_else(|| {
-        "Cannot verify or build Fabric mods: Java 25 (`java`) not found in PATH or GRAALVM_HOME."
-            .to_owned()
-    })?;
-
-    let host_jar = fabric_home.join("tier1-host/build/libs/tier1-host-0.1.0.jar");
-    let verifier_jar = fabric_home.join("tier1-verifier/build/libs/tier1-verifier-0.1.0.jar");
-    let weaver_jar = fabric_home.join("tier1-weaver/build/libs/tier1-weaver-0.1.0.jar");
-    for jar in [&host_jar, &verifier_jar, &weaver_jar] {
-        if !jar.is_file() {
-            return Err(format!(
-                "glowberry-fabric build artefact missing: {}. Build glowberry-fabric first.",
-                jar.display()
-            ));
+    let key = pack_cache_key(&mod_jars, &classpath)?;
+    let cache = crate::content::cache_dir().join("fabric");
+    let cached = cache.join(&key);
+    let lib_path = cached.join("libglowberry_mods.so");
+    if !cached.is_dir() {
+        fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+        let work = tempfile::tempdir_in(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+        let graal = env::var_os("GRAALVM_HOME").map(PathBuf::from);
+        let java = graal
+            .clone()
+            .or_else(|| env::var_os("JAVA_HOME").map(PathBuf::from))
+            .map_or_else(|| PathBuf::from("java"), |dir| dir.join("bin/java"));
+        let mut cmd = Command::new(&java);
+        cmd.arg("-cp")
+            .arg(env::join_paths(&classpath).map_err(|e| e.to_string())?)
+            .arg("dev.glowberry.tier1.host.Tier1Builder")
+            .arg("--sdk")
+            .arg(&sdk)
+            .arg("--out")
+            .arg(work.path());
+        for jar in &mod_jars {
+            cmd.arg("--jar").arg(jar);
         }
-    }
-
-    let graal_home = env::var("GRAALVM_HOME").ok().map(PathBuf::from);
-    if let Some(ref g) = graal_home {
-        if !g.join("bin/native-image").is_file() {
-            return Err(format!(
-                "GRAALVM_HOME={} does not contain bin/native-image; cannot build Tier 1 native library.",
-                g.display()
-            ));
+        for jar in &runtime {
+            cmd.arg("--lib").arg(jar);
         }
-    } else {
-        warn!(
-            "GRAALVM_HOME is unset; running static tier verifier only (set GRAALVM_HOME to build Tier 1 native libraries)"
-        );
-    }
-
-    info!(
-        mods = mod_jars.len(),
-        cache = %cache_dir.display(),
-        "Found Fabric jar(s) in mods/; verifying tier and building one-time Tier 1 cache (~1 to 2 min, ~1.1 GiB builder RAM)"
-    );
-    fs::create_dir_all(&cache_dir)
-        .map_err(|e| format!("failed to create {}: {e}", cache_dir.display()))?;
-
-    let mut cp_parts = vec![
-        host_jar.display().to_string(),
-        verifier_jar.display().to_string(),
-        weaver_jar.display().to_string(),
-    ];
-    let mut extra_libs = Vec::new();
-    if let Ok(libs) = env::var("GLOWBERRY_FABRIC_LIBS") {
-        for part in libs.split(':').filter(|p| !p.is_empty()) {
-            cp_parts.push(part.to_owned());
-            extra_libs.push(part.to_owned());
+        if let Some(dir) = &graal {
+            cmd.arg("--graal").arg(dir);
         }
-    }
-
-    let mut cmd = Command::new(java_bin);
-    cmd.arg("-cp")
-        .arg(cp_parts.join(":"))
-        .arg("dev.glowberry.tier1.host.Tier1Builder")
-        .arg("--sdk")
-        .arg(&host_jar)
-        .arg("--mods")
-        .arg(mods_dir)
-        .arg("--out")
-        .arg(&cache_dir);
-    for lib in &extra_libs {
-        cmd.arg("--lib").arg(lib);
-    }
-    if let Some(ref g) = graal_home {
-        cmd.arg("--graal").arg(g);
-    } else {
-        cmd.arg("--skip-native");
-    }
-    if let Ok(gcc) = env::var("GLOWBERRY_NATIVE_GCC")
-        && !gcc.is_empty()
-    {
-        cmd.arg("--gcc").arg(gcc);
-    }
-    if let Ok(zlib) = env::var("GLOWBERRY_NATIVE_ZLIB")
-        && !zlib.is_empty()
-    {
-        cmd.arg("--zlib-lib").arg(zlib);
-    }
-
-    let output = cmd
-        .output()
-        .map_err(|e| format!("failed to run Tier 1 builder: {e}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    for line in stdout.lines() {
-        info!(target: "glowberry::fabric", "{line}");
-    }
-    for line in stderr.lines() {
-        warn!(target: "glowberry::fabric", "{line}");
-    }
-
-    match output.status.code() {
-        Some(0) => {
-            let tier = fs::read_to_string(&tier_file)
-                .unwrap_or_default()
-                .trim()
-                .to_owned();
-            if tier == "TIER_0" {
-                info!(
-                    mods = mod_jars.len(),
-                    "Fabric mods: Tier 0 (pure Rust, 0 MiB Java)"
-                );
-                Ok(LaunchPlan::PureRust)
-            } else if lib_file.is_file() {
-                info!(
-                    mods = mod_jars.len(),
-                    lib = %lib_file.display(),
-                    "Fabric mode: Tier 1 (Glowberry Rust base + native guest isolate)"
-                );
-                Ok(LaunchPlan::Tier1 {
-                    lib_path: lib_file,
-                    config_dir,
-                    world_dir: world_dir.to_path_buf(),
-                })
-            } else {
-                Err("Tier 1 verification succeeded, but GRAALVM_HOME was not set to build libglowberry_mods.so.".to_owned())
+        for (key, flag) in [
+            ("GLOWBERRY_NATIVE_GCC", "--gcc"),
+            ("GLOWBERRY_NATIVE_ZLIB", "--zlib-lib"),
+        ] {
+            if let Some(value) = env::var_os(key) {
+                cmd.arg(flag).arg(value);
             }
         }
-        Some(20) => Err(format!(
-            "Tier 1 unavailable for this mod pack (automatically promoted to Tier 2).\n{stdout}\
-             Build a Tier 2 frozen guest image with glowberry-fabric to run these mods."
-        )),
-        code => Err(format!(
-            "Tier 1 builder failed (exit {code:?}):\n{stdout}\n{stderr}"
-        )),
+        info!(mods = mod_jars.len(), cache = %key, "checking Fabric mods");
+        // Inherit the builder's output so a long build shows progress and
+        // an unsupported pack reports its blocking members immediately.
+        let status = cmd.status().map_err(|e| {
+            format!(
+                "Cannot start {} for Fabric verification: {e}",
+                java.display()
+            )
+        })?;
+        match status.code() {
+            Some(0) => {}
+            Some(20) => {
+                return Err(
+                    "This pack requires Tier 2. Glowberry cannot run that tier yet.".into(),
+                );
+            }
+            _ => return Err(format!("Fabric guest build failed ({status})")),
+        }
+        let tier = read_tier(work.path())?;
+        if tier == "TIER_1" && !work.path().join("libglowberry_mods.so").is_file() {
+            return Err("Tier 1 needs a native guest. Set GRAALVM_HOME to GraalVM 25 with native-image installed.".into());
+        }
+        if tier != "TIER_0" && tier != "TIER_1" {
+            return Err(format!("Unexpected tier from Fabric builder: {tier}"));
+        }
+        // A failed or concurrent build cannot expose a partially linked library.
+        let publish = tempfile::tempdir_in(&cache).map_err(|e| e.to_string())?;
+        for name in ["tier.txt", "verdict.json", "libglowberry_mods.so"] {
+            let source = work.path().join(name);
+            if source.is_file() {
+                fs::rename(&source, publish.path().join(name)).map_err(|e| e.to_string())?;
+            }
+        }
+        if let Err(e) = fs::rename(publish.path(), &cached)
+            && !cached.is_dir()
+        {
+            return Err(format!("publishing {}: {e}", cached.display()));
+        }
+    }
+    match read_tier(&cached)?.as_str() {
+        "TIER_0" => {
+            info!(cache = %key, "Fabric Tier 0, no server entrypoints");
+            Ok(LaunchPlan::PureRust)
+        }
+        "TIER_1" if lib_path.is_file() => {
+            info!(cache = %key, mods = mod_jars.len(), "Fabric Tier 1, Rust gameplay with one native guest");
+            Ok(LaunchPlan::Tier1 {
+                lib_path,
+                config_dir,
+                world_dir: world_dir.to_owned(),
+            })
+        }
+        _ => Err(format!("Incomplete Fabric cache at {}", cached.display())),
     }
 }
 
-fn find_fabric_jars(mods_dir: &Path) -> Result<Vec<PathBuf>, String> {
-    if !mods_dir.is_dir() {
-        return Ok(Vec::new());
-    }
+fn read_tier(dir: &Path) -> Result<String, String> {
+    let path = dir.join("tier.txt");
+    fs::read_to_string(&path)
+        .map(|s| s.trim().to_owned())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn jar_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut jars = Vec::new();
-    let entries = fs::read_dir(mods_dir)
-        .map_err(|e| format!("failed to read {}: {e}", mods_dir.display()))?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(jars),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
     for entry in entries {
-        let entry = entry.map_err(|e| format!("failed to read mods/ entry: {e}"))?;
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("jar") || !path.is_file() {
-            continue;
-        }
-        let Ok(file) = File::open(&path) else {
-            continue;
-        };
-        let Ok(mut archive) = zip::ZipArchive::new(file) else {
-            continue;
-        };
-        if archive.by_name("fabric.mod.json").is_ok() {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().is_some_and(|e| e == "jar") && path.is_file() {
             jars.push(path);
         }
     }
@@ -258,75 +198,53 @@ fn find_fabric_jars(mods_dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(jars)
 }
 
-fn pack_cache_key(jars: &[PathBuf]) -> Result<String, String> {
-    let mut hasher = Sha256::new();
-    hasher.update(b"glowberry-tier1-v2\0");
-    hasher.update(VERSION_NAME.as_bytes());
-    hasher.update(b"\0");
-    let mut buf = [0u8; 16384];
-    for jar in jars {
-        let name = jar
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("mod.jar");
-        hasher.update(name.as_bytes());
-        hasher.update(b"\0");
-        let mut f =
-            File::open(jar).map_err(|e| format!("failed to open {}: {e}", jar.display()))?;
-        loop {
-            let n = f
-                .read(&mut buf)
-                .map_err(|e| format!("failed to read {}: {e}", jar.display()))?;
-            if n == 0 {
-                break;
+fn find_fabric_jars(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let jars = jar_files(dir)?;
+    for jar in &jars {
+        let file = File::open(jar).map_err(|e| format!("{}: {e}", jar.display()))?;
+        let archive = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", jar.display()))?;
+        // Only inspect the central directory. A compressed manifest does not
+        // require linking a second ZIP decompressor into the server.
+        if !archive.file_names().any(|name| name == "fabric.mod.json") {
+            return Err(format!(
+                "{} has no fabric.mod.json. Only Fabric jars are supported.",
+                jar.display()
+            ));
+        }
+    }
+    Ok(jars)
+}
+
+fn pack_cache_key(mods: &[PathBuf], tools: &[PathBuf]) -> Result<String, String> {
+    let mut hash = Sha256::new();
+    hash.update(b"glowberry-tier1-v2\0");
+    hash.update(VERSION_NAME.as_bytes());
+    let mut buf = [0; 16 * 1024];
+    for group in [mods, tools] {
+        hash.update((group.len() as u64).to_le_bytes());
+        for jar in group {
+            let mut f = File::open(jar).map_err(|e| format!("{}: {e}", jar.display()))?;
+            let name = jar.file_name().unwrap_or_default().as_encoded_bytes();
+            hash.update((name.len() as u64).to_le_bytes());
+            hash.update(name);
+            hash.update(f.metadata().map_err(|e| e.to_string())?.len().to_le_bytes());
+            loop {
+                let n = f
+                    .read(&mut buf)
+                    .map_err(|e| format!("{}: {e}", jar.display()))?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buf[..n]);
             }
-            hasher.update(&buf[..n]);
         }
     }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(16);
-    for b in &digest[..8] {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{b:02x}");
+    use std::fmt::Write;
+    let mut key = String::with_capacity(64);
+    for byte in hash.finalize() {
+        write!(key, "{byte:02x}").unwrap();
     }
-    Ok(hex)
-}
-
-fn find_fabric_home() -> Option<PathBuf> {
-    if let Ok(v) = env::var("GLOWBERRY_FABRIC_HOME")
-        && !v.is_empty()
-    {
-        let p = PathBuf::from(v);
-        if p.is_dir() {
-            return Some(p);
-        }
-    }
-    [
-        PathBuf::from("glowberry-fabric"),
-        PathBuf::from("../glowberry-fabric"),
-    ]
-    .into_iter()
-    .find(|candidate| candidate.join("tier1-host").is_dir())
-}
-
-fn find_java_bin() -> Option<PathBuf> {
-    if let Ok(g) = env::var("GRAALVM_HOME")
-        && !g.is_empty()
-    {
-        let p = PathBuf::from(g).join("bin/java");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if let Ok(j) = env::var("JAVA_HOME")
-        && !j.is_empty()
-    {
-        let p = PathBuf::from(j).join("bin/java");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    Some(PathBuf::from("java"))
+    Ok(key)
 }
 
 #[cfg(test)]
@@ -365,6 +283,12 @@ mod tests {
         );
         fs::write(dir.path().join("notes.txt"), b"ignored").unwrap();
 
+        assert!(
+            find_fabric_jars(dir.path())
+                .unwrap_err()
+                .contains("plain-lib.jar")
+        );
+        fs::remove_file(plain_jar).unwrap();
         let found = find_fabric_jars(dir.path()).unwrap();
         assert_eq!(found, vec![mod_a, mod_b]);
     }
@@ -377,16 +301,22 @@ mod tests {
             &jar,
             &[("fabric.mod.json", br#"{"id":"demo","version":"1.0"}"#)],
         );
-        let k1 = pack_cache_key(std::slice::from_ref(&jar)).unwrap();
-        let k2 = pack_cache_key(std::slice::from_ref(&jar)).unwrap();
+        let k1 = pack_cache_key(std::slice::from_ref(&jar), &[]).unwrap();
+        let k2 = pack_cache_key(std::slice::from_ref(&jar), &[]).unwrap();
         assert_eq!(k1, k2);
-        assert_eq!(k1.len(), 16);
+        let host = dir.path().join("host.jar");
+        fs::write(&host, "sdk-1").unwrap();
+        let with_host =
+            || pack_cache_key(std::slice::from_ref(&jar), std::slice::from_ref(&host)).unwrap();
+        let first = with_host();
+        fs::write(&host, "sdk-2").unwrap();
+        assert_ne!(first, with_host());
 
         write_zip(
             &jar,
             &[("fabric.mod.json", br#"{"id":"demo","version":"1.1"}"#)],
         );
-        let k3 = pack_cache_key(&[jar]).unwrap();
+        let k3 = pack_cache_key(&[jar], &[]).unwrap();
         assert_ne!(k1, k3);
     }
 }

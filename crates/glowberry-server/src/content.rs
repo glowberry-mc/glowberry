@@ -45,7 +45,7 @@ pub fn bake(
 
 type ModZip = JarSource<Cursor<&'static [u8]>>;
 
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     env::var_os("GLOWBERRY_CACHE")
         .map_or_else(|| PathBuf::from("cache"), PathBuf::from)
         .join(VERSION_NAME)

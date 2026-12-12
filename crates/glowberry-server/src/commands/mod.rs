@@ -143,7 +143,7 @@ impl Commands {
         }
     }
 
-    pub(super) fn register_guest_tree(&mut self, tree_json: &str) {
+    pub(super) fn register_guest_tree(&mut self, tree_json: &str) -> Result<(), String> {
         #[derive(serde::Deserialize)]
         struct GuestTree {
             nodes: Vec<GuestNode>,
@@ -208,12 +208,12 @@ impl Commands {
             Some(builder)
         }
 
-        let Ok(tree) = serde_json::from_str::<GuestTree>(tree_json) else {
-            return;
-        };
-        let Some(root) = tree.nodes.first() else {
-            return;
-        };
+        let tree: GuestTree = serde_json::from_str(tree_json).map_err(|e| e.to_string())?;
+        let root = tree
+            .nodes
+            .first()
+            .filter(|node| node.kind == "root")
+            .ok_or("missing command root")?;
         for &child_idx in &root.children {
             let Some(child) = tree.nodes.get(child_idx) else {
                 continue;
@@ -231,6 +231,12 @@ impl Commands {
                 self.dispatcher.register(builder);
             }
         }
+        // Reloading a plugin replaces just the commands registered after these.
+        #[cfg(feature = "plugins")]
+        {
+            self.native_nodes = self.dispatcher.nodes.len();
+        }
+        Ok(())
     }
 
     pub(super) fn is_guest_command(&self, input: &str) -> bool {
@@ -1175,7 +1181,7 @@ mod tests {
                 }
             ]
         }"#;
-        commands.register_guest_tree(tree_json);
+        commands.register_guest_tree(tree_json).unwrap();
 
         let nodes = commands.dispatcher.visible_nodes(0);
         let home = nodes

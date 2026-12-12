@@ -141,20 +141,27 @@ pub fn run(
     world: World,
     after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
     launch_plan: crate::guest_launcher::LaunchPlan,
+    started: std::sync::mpsc::SyncSender<()>,
 ) {
     let mut game = Game::new(shared, world);
     game.after_break = after_break;
-    #[cfg(feature = "plugins")]
-    game.load_plugins();
     if let crate::guest_launcher::LaunchPlan::Tier1 {
         lib_path,
         config_dir,
         world_dir,
     } = launch_plan
-        && let Some(guest) = guest::Guest::load(&lib_path, &config_dir, &world_dir)
     {
-        game.init_guest(guest);
+        let Some(guest) = guest::Guest::load(&lib_path, &config_dir, &world_dir) else {
+            return;
+        };
+        if !game.init_guest(guest) {
+            return;
+        }
     }
+    #[cfg(feature = "plugins")]
+    game.load_plugins();
+    let _ = started.send(());
+    drop(started);
     let mut next_tick = Instant::now();
     // Time spent on packets and other events since the last tick, which
     // counts towards the next one as it would in vanilla.
@@ -235,7 +242,7 @@ struct Game {
     plugin_events: u8,
     #[cfg(feature = "plugins")]
     plugin_reload: Option<Box<plugins::Reload>>,
-    /// Optional Tier 1 native guest isolate loaded when `GLOWBERRY_GUEST_LIB` is set.
+    /// One native guest for the whole mod pack, owned by this thread.
     guest: Option<Box<guest::Guest>>,
     /// What every block and block item does.
     rules: Arc<Rules>,
@@ -946,9 +953,10 @@ impl Game {
         }
 
         info!(name = %player.name, entity_id, "spawned");
-        let join_conn = player.conn;
-        let join_uuid = player.uuid;
-        let join_name = player.name.clone();
+        let guest_join = self
+            .guest
+            .as_ref()
+            .map(|_| (player.conn, player.uuid, player.name.clone()));
         let message = Text::translate(
             "multiplayer.player.joined",
             [commands::display_name(&player).into()],
@@ -958,9 +966,7 @@ impl Game {
         self.players.push(player);
         self.views_changed = true;
         self.shared.online.store(self.online(), Ordering::Relaxed);
-        if self.guest.is_some() {
-            self.guest_player_join(join_conn, join_uuid, &join_name);
-        } else {
+        if !guest_join.is_some_and(|(conn, uuid, name)| self.guest_player_join(conn, uuid, &name)) {
             self.broadcast(&play::SystemChat {
                 text: &message,
                 overlay: false,
@@ -1381,9 +1387,7 @@ impl Game {
             [commands::display_name(&player).into()],
         )
         .color("yellow");
-        if self.guest.is_some() {
-            self.guest_player_leave(player.conn);
-        } else {
+        if self.guest.is_none() || !self.guest_player_leave(player.conn) {
             self.broadcast(&play::SystemChat {
                 text: &message,
                 overlay: false,
@@ -2258,7 +2262,6 @@ impl Game {
             let (chunks, entities) = self.totals();
             // The minute before this tick.
             let times = self.tick_times.summary();
-            let guest_handles = self.guest.as_ref().and_then(|g| g.handle_stats());
             info!(
                 players = self.online(),
                 chunks,
@@ -2267,7 +2270,6 @@ impl Game {
                 mspt_mean = times.mean,
                 mspt_p95 = times.p95,
                 mspt_max = times.worst,
-                guest_handles = ?guest_handles,
                 "status"
             );
         }

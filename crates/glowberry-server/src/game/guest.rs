@@ -1043,7 +1043,7 @@ fn build_vtable() -> [*const c_void; VTABLE_LEN] {
 pub(super) struct Guest {
     _lib: *mut c_void,
     isolate_thread: *mut c_void,
-    tear_down: Option<TearDownIsolateFn>,
+    tear_down: TearDownIsolateFn,
     event_mask: u64,
     server_started: GuestCtxFn,
     server_stopping: GuestCtxFn,
@@ -1105,8 +1105,8 @@ impl Guest {
 
         let create_iso: CreateIsolateFn =
             unsafe { std::mem::transmute(load_sym("graal_create_isolate")?) };
-        let tear_down: Option<TearDownIsolateFn> =
-            load_opt_sym("graal_tear_down_isolate").map(|s| unsafe { std::mem::transmute(s) });
+        let tear_down: TearDownIsolateFn =
+            unsafe { std::mem::transmute(load_sym("graal_tear_down_isolate")?) };
         let init_fn: GuestInitFn = unsafe { std::mem::transmute(load_sym("gb_guest_init")?) };
         let mask_fn: GuestMaskFn =
             unsafe { std::mem::transmute(load_sym("gb_guest_get_event_mask")?) };
@@ -1163,6 +1163,7 @@ impl Guest {
         };
         if rc != 0 {
             error!(path = path_str, rc, "native guest init failed");
+            unsafe { tear_down(thread) };
             return None;
         }
         let event_mask = unsafe { mask_fn(thread) } as u64;
@@ -1245,43 +1246,36 @@ impl Guest {
 
 impl Drop for Guest {
     fn drop(&mut self) {
-        if let Some(tear_down) = self.tear_down {
-            let _ = unsafe { tear_down(self.isolate_thread) };
-        }
+        unsafe { (self.tear_down)(self.isolate_thread) };
     }
 }
 
 impl Game {
-    pub(super) fn init_guest(&mut self, guest: Box<Guest>) {
-        if let Some(tree_json) = guest.command_tree_json() {
-            self.commands.register_guest_tree(&tree_json);
-        }
-        self.guest = Some(guest);
-        self.guest_server_started();
-    }
-
-    pub(super) fn guest_mask(&self) -> u64 {
-        self.guest.as_ref().map_or(0, |g| g.event_mask())
-    }
-
-    pub(super) fn guest_server_started(&mut self) {
-        let Some(guest) = self.guest.take() else {
-            return;
+    pub(super) fn init_guest(&mut self, guest: Box<Guest>) -> bool {
+        let Some(tree) = guest.command_tree_json() else {
+            error!("guest did not export its command tree");
+            return false;
         };
+        if let Err(message) = self.commands.register_guest_tree(&tree) {
+            error!(%message, "invalid guest command tree");
+            return false;
+        }
         let mut ctx = CallCtx {
             game: Some(self),
             known_names: &guest.known_names,
         };
-        let rc = unsafe {
-            (guest.server_started)(
-                guest.isolate_thread,
-                (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
-            )
-        };
+        let rc =
+            unsafe { (guest.server_started)(guest.isolate_thread, ptr::from_mut(&mut ctx).cast()) };
         if rc != 0 {
-            warn!(rc, "native guest server_started returned error");
+            error!(rc, "guest failed to start");
+            return false;
         }
         self.guest = Some(guest);
+        true
+    }
+
+    pub(super) fn guest_mask(&self) -> u64 {
+        self.guest.as_ref().map_or(0, |g| g.event_mask())
     }
 
     pub(super) fn guest_server_stopping(&mut self) {
@@ -1366,19 +1360,19 @@ impl Game {
         self.guest = Some(guest);
     }
 
-    pub(super) fn guest_player_join(&mut self, conn: ConnId, uuid: Uuid, name: &str) {
+    pub(super) fn guest_player_join(&mut self, conn: ConnId, uuid: Uuid, name: &str) -> bool {
         let Some(mut guest) = self.guest.take() else {
-            return;
+            return false;
         };
         let raw = uuid.as_u128();
         let hi = (raw >> 64) as u64 as i64;
         let lo = raw as u64 as i64;
-        {
+        let rc = {
             let mut ctx = CallCtx {
                 game: Some(self),
                 known_names: &guest.known_names,
             };
-            let rc = unsafe {
+            unsafe {
                 (guest.on_join)(
                     guest.isolate_thread,
                     (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
@@ -1388,36 +1382,38 @@ impl Game {
                     name.as_ptr().cast::<c_char>(),
                     name.len() as c_int,
                 )
-            };
-            if rc != 0 {
-                warn!(conn, rc, "native guest on_player_join returned error");
             }
+        };
+        if rc != 0 {
+            warn!(conn, rc, "native guest on_player_join returned error");
         }
         guest.known_names.insert(uuid, name.to_owned());
         self.guest = Some(guest);
+        rc == 0
     }
 
-    pub(super) fn guest_player_leave(&mut self, conn: ConnId) {
+    pub(super) fn guest_player_leave(&mut self, conn: ConnId) -> bool {
         let Some(guest) = self.guest.take() else {
-            return;
+            return false;
         };
-        {
+        let rc = {
             let mut ctx = CallCtx {
                 game: Some(self),
                 known_names: &guest.known_names,
             };
-            let rc = unsafe {
+            unsafe {
                 (guest.on_leave)(
                     guest.isolate_thread,
                     (&mut ctx as *mut CallCtx<'_>).cast::<c_void>(),
                     conn as i64,
                 )
-            };
-            if rc != 0 {
-                warn!(conn, rc, "native guest on_player_leave returned error");
             }
+        };
+        if rc != 0 {
+            warn!(conn, rc, "native guest on_player_leave returned error");
         }
         self.guest = Some(guest);
+        rc == 0
     }
 
     pub(super) fn guest_player_death(&mut self, conn: ConnId) {

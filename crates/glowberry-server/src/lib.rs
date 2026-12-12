@@ -159,10 +159,28 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
 
     let (events, receiver) = std::sync::mpsc::channel();
     let game_shared = shared.clone();
+    // A guest owns thread-local state. Wait for that thread to finish
+    // initialisation before accepting connections to a modded server.
+    let (started, ready) = std::sync::mpsc::sync_channel(1);
     let game = std::thread::Builder::new()
         .name("game".into())
-        .spawn(move || game::run(game_shared, receiver, world, registrations.0, launch_plan))
+        .spawn(move || {
+            game::run(
+                game_shared,
+                receiver,
+                world,
+                registrations.0,
+                launch_plan,
+                started,
+            )
+        })
         .expect("spawning the game thread");
+
+    if ready.recv().is_err() {
+        let _ = game.join();
+        error!("game thread failed to start");
+        return ExitCode::FAILURE;
+    }
 
     // Networking is light next to the game thread; a couple of workers is plenty.
     let runtime = tokio::runtime::Builder::new_multi_thread()

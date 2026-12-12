@@ -198,13 +198,6 @@ fn installed(directory: &Path) -> Result<Vec<Installed>> {
             continue;
         }
         let file = path.join("Cargo.toml");
-        if path.extension().is_some_and(|ext| ext == "jar") && !path.is_dir() {
-            return Err(format!(
-                "{} is a Java mod and needs a Glowberry port",
-                path.display()
-            )
-            .into());
-        }
         // A link to the crate itself is fine. Snapshotting still refuses links inside it.
         if !file.is_file() {
             continue;
