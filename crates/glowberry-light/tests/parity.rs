@@ -237,6 +237,11 @@ fn open_air_sources() {
         world.run();
         check.step(&mut world);
     }
+    for block in ["brown_mushroom", AIR] {
+        world.edit(8, 8, 8, state(block));
+        world.run();
+        check.step(&mut world);
+    }
     check.done();
 }
 
