@@ -183,11 +183,8 @@ impl super::Game {
                 .split([',', ']'])
                 .map(|part| part.trim_end_matches('d').parse::<f64>().unwrap());
             let velocity = std::array::from_fn(|_| motion.next().unwrap());
-            let mut arrow = crate::entity::arrow::Arrow::new(
-                uuid::Uuid::new_v4().as_u128(),
-                position,
-                velocity,
-            );
+            let mut arrow =
+                crate::entity::arrow::Arrow::new(crate::host::uuid().as_u128(), position, velocity);
             arrow.id = self.next_entity_id;
             self.next_entity_id += 1;
             self.entities.add_arrow(arrow);

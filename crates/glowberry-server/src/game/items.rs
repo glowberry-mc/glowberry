@@ -283,7 +283,7 @@ impl Game {
                 && let Some(ty) = self.world.mob_registry().get(mob.type_id)
             {
                 for index in 0..(split.count)(mob, &mut self.rng) {
-                    let mut piece = Mob::new(ty, Uuid::new_v4().as_u128(), mob.pos);
+                    let mut piece = Mob::new(ty, crate::host::uuid().as_u128(), mob.pos);
                     (split.child)(mob, &mut piece, index, &mut self.rng);
                     pieces.push(piece);
                 }

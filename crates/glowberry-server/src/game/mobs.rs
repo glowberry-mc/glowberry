@@ -26,7 +26,6 @@ use glowberry_protocol::{
     },
 };
 use smallvec::SmallVec;
-use uuid::Uuid;
 
 use super::{Game, Player, projectiles::HitSource};
 use crate::{
@@ -82,7 +81,7 @@ impl Game {
         let entry = saved::summoned(
             kind,
             pos,
-            Uuid::new_v4().as_u128(),
+            crate::host::uuid().as_u128(),
             &mut nbt,
             self.world.mob_registry(),
         )

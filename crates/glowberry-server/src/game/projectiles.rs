@@ -71,7 +71,7 @@ impl Game {
                     projectile::launch(shot.direction, shot.speed, shot.spread, &mut self.rng);
                 let id = self.next_entity_id;
                 self.next_entity_id += 1;
-                let mut arrow = Arrow::new(Uuid::new_v4().as_u128(), shot.position, velocity);
+                let mut arrow = Arrow::new(crate::host::uuid().as_u128(), shot.position, velocity);
                 arrow.velocity = std::array::from_fn(|axis| velocity[axis] + shot.inherited[axis]);
                 arrow.id = id;
                 (arrow.owner_id, arrow.owner) = shot.owner;
@@ -87,7 +87,7 @@ impl Game {
                 let velocity =
                     projectile::launch(shot.direction, shot.speed, shot.spread, &mut self.rng);
                 let mut ball = crate::entity::fireball::Fireball::new(
-                    Uuid::new_v4().as_u128(),
+                    crate::host::uuid().as_u128(),
                     shot.position,
                     shot.direction,
                 );

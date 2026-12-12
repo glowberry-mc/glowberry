@@ -45,6 +45,7 @@ enum Execute {
         slot: usize,
         handler: i32,
     },
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Guest,
 }
 type Suggest = fn(&Game, usize, &str) -> Vec<Suggestion>;
@@ -130,13 +131,13 @@ impl Commands {
         let mut dispatcher = Dispatcher::new();
         vanilla::register(&mut dispatcher);
         #[cfg(feature = "plugins")]
-        dispatcher.register(
-            Builder::literal("glowberry").requires(4).then(
+        if !crate::host::embedded() {
+            dispatcher.register(Builder::literal("glowberry").requires(4).then(
                 Builder::literal("reload").then(
                     Builder::argument("plugin", CommandArgument::Word).executes(reload_plugin),
                 ),
-            ),
-        );
+            ));
+        }
         Self {
             #[cfg(feature = "plugins")]
             native_nodes: dispatcher.nodes.len(),
@@ -145,6 +146,7 @@ impl Commands {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn register_guest_tree(&mut self, tree_json: &str) -> Result<(), String> {
         #[derive(serde::Deserialize)]
         struct GuestTree {

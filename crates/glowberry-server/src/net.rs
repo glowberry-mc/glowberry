@@ -5,8 +5,8 @@
 
 mod queue;
 
-pub(crate) use queue::{InboundPermit, Outbound};
-#[cfg(test)]
+pub(crate) use queue::{InboundPermit, Outbound, is_valid_name, offline_uuid};
+#[cfg(any(test, feature = "embedded"))]
 pub(crate) use queue::{OutboundReceiver, play_channel};
 
 use std::{
@@ -38,7 +38,6 @@ use glowberry_protocol::{
         play, status,
     },
 };
-use md5::{Digest, Md5};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -502,11 +501,6 @@ async fn refuse_login(conn: &mut Conn, reason_json: &str) -> io::Result<()> {
     conn.send(&login::LoginDisconnect { reason_json }).await
 }
 
-/// Vanilla's player name check: up to 16 characters from `!` to `~`.
-fn is_valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 16 && name.bytes().all(|b| (b'!'..=b'~').contains(&b))
-}
-
 async fn login(
     conn: &mut Conn,
     peer_ip: IpAddr,
@@ -718,12 +712,6 @@ async fn unexpected(conn: &mut Conn, packet: login::Serverbound) -> ConnError {
         }
     };
     internal_error(conn, ILLEGAL_STATE, message).await
-}
-
-/// Vanilla's offline UUID: a version 3 UUID of `OfflinePlayer:<name>`.
-pub fn offline_uuid(name: &str) -> Uuid {
-    let hash = Md5::digest(format!("OfflinePlayer:{name}"));
-    uuid::Builder::from_md5_bytes(hash.into()).into_uuid()
 }
 
 /// Offers vanilla's data pack, sends registries (in full if the client lacks

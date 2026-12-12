@@ -21,6 +21,8 @@
 pub mod chunk;
 mod chunks;
 mod dimension;
+#[cfg(feature = "embedded")]
+pub(crate) mod embedded;
 pub(crate) mod entity_storage;
 pub mod flat;
 pub(crate) mod fluid;
@@ -36,6 +38,7 @@ mod parity_test;
 mod pipeline;
 mod population;
 mod portals;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod pregen;
 #[cfg(test)]
 mod save_test;
@@ -46,17 +49,24 @@ mod storage;
 pub(crate) use storage::{block_entry, block_state};
 mod view;
 
-pub use dimension::{Dimension, enable_experimental_end};
+pub use dimension::Dimension;
+#[cfg(not(target_arch = "wasm32"))]
+pub use dimension::enable_experimental_end;
 pub use view::View;
 
+use crate::host::Instant;
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File, OpenOptions},
+    fs::File,
     hash::{BuildHasherDefault, Hasher},
-    io::Write,
     path::{Path, PathBuf},
     sync::{Arc, mpsc::Sender},
-    time::{Duration, Instant},
+    time::Duration,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
 };
 
 use bytes::Bytes;
@@ -188,7 +198,7 @@ struct LevelState {
     /// player files, so a save and the read after it stay in order.
     files: Sender<Request>,
     /// Held for as long as the world is open.
-    _lock: File,
+    _lock: Option<File>,
 }
 
 pub enum InventoryTick {
@@ -274,10 +284,12 @@ pub struct World {
 impl World {
     /// Opens the world folder `config.world`, creating a world of
     /// `config.level_type` if there is none there.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(config: &Config) -> Result<Self, String> {
         Self::open_with_mobs(config, MobRegistry::vanilla())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_with_mobs(config: &Config, mobs: MobRegistry) -> Result<Self, String> {
         let mobs = Arc::new(mobs);
         let dir = &config.world;
@@ -385,14 +397,82 @@ impl World {
             thunder_level,
             players_read: Vec::new(),
             files: io.requests(),
-            _lock: lock,
+            _lock: Some(lock),
             level,
             packs,
         };
-        Ok(Self {
+        let mut world = Self::empty(
+            dimension,
+            dir.to_owned(),
+            io,
+            mobs,
+            Arc::new(crate::block::Rules::vanilla()),
+            portals::Portals::read(dir, dimension),
+        );
+        world.overworld = overworld;
+        world.staged = staged;
+        world.time = state.level.time();
+        world.state = Some(Box::new(state));
+        Ok(world)
+    }
+
+    /// Opens another dimension of this world, which starts its own IO and
+    /// worldgen threads. Call it on the dimension the game thread is in.
+    pub fn open_dimension(&self, dimension: Dimension) -> Self {
+        let state = self.state();
+        let terrain = match dimension {
+            Dimension::Overworld => unreachable!("the overworld opens with the world"),
+            Dimension::Nether => {
+                Terrain::Nether(Arc::new(Nether::new(state.seed, state.generate_structures)))
+            }
+            Dimension::End => Terrain::End(Arc::new(generation::End::new())),
+        };
+        let staged = terrain.staged();
+        info!(dimension = dimension.id(), "opening a dimension");
+        #[cfg(feature = "embedded")]
+        if let Some(files) = self.io.files() {
+            let mut world = Self::in_memory(
+                files,
+                dimension,
+                terrain,
+                self.mobs.clone(),
+                self.block_rules.clone(),
+            );
+            world.time = self.time;
+            return world;
+        }
+        let io = Io::start(
+            self.dir.clone(),
+            dimension,
+            terrain,
+            state.worldgen_threads,
+            self.mobs.clone(),
+        );
+        let mut world = Self::empty(
+            dimension,
+            self.dir.clone(),
+            io,
+            self.mobs.clone(),
+            self.block_rules.clone(),
+            portals::Portals::read(&self.dir, dimension),
+        );
+        world.staged = staged;
+        world.time = self.time;
+        world
+    }
+
+    fn empty(
+        dimension: Dimension,
+        dir: PathBuf,
+        io: Io,
+        mobs: Arc<MobRegistry>,
+        block_rules: Arc<crate::block::Rules>,
+        portals: portals::Portals,
+    ) -> Self {
+        Self {
             dimension,
             height: dimension.height(),
-            dir: dir.to_owned(),
+            dir,
             chunks: Chunks::new(io.saves()),
             inventory_tickers: Vec::new(),
             ticking_inventories: false,
@@ -411,70 +491,10 @@ impl World {
             surface_changes: Default::default(),
             io,
             mobs,
-            block_rules: Arc::new(crate::block::Rules::vanilla()),
-            overworld,
-            staged,
-            time: state.level.time(),
-            next_tick_order: 0,
-            ticking: HashSet::new(),
-            tick_run: Default::default(),
-            block_events: Default::default(),
-            torch_toggles: Vec::new(),
-            #[cfg(test)]
-            trace: None,
-            daylight_detectors: Vec::new(),
-            portals: portals::Portals::read(dir, dimension),
-            entities_read: Vec::new(),
-            state: Some(Box::new(state)),
-        })
-    }
-
-    /// Opens another dimension of this world, which starts its own IO and
-    /// worldgen threads. Call it on the dimension the game thread is in.
-    pub fn open_dimension(&self, dimension: Dimension) -> Self {
-        let state = self.state();
-        let terrain = match dimension {
-            Dimension::Overworld => unreachable!("the overworld opens with the world"),
-            Dimension::Nether => {
-                Terrain::Nether(Arc::new(Nether::new(state.seed, state.generate_structures)))
-            }
-            Dimension::End => Terrain::End(Arc::new(generation::End::new())),
-        };
-        let staged = terrain.staged();
-        info!(dimension = dimension.id(), "opening a dimension");
-        let io = Io::start(
-            self.dir.clone(),
-            dimension,
-            terrain,
-            state.worldgen_threads,
-            self.mobs.clone(),
-        );
-        Self {
-            dimension,
-            height: dimension.height(),
-            dir: self.dir.clone(),
-            chunks: Chunks::new(io.saves()),
-            inventory_tickers: Vec::new(),
-            ticking_inventories: false,
-            inventories_pending: false,
-            spawner_tickers: Vec::new(),
-            moving_blocks: Vec::new(),
-            handling_tick: false,
-            chest_viewers: HashMap::new(),
-            container_changes: Vec::new(),
-            rng: crate::rng::Rng::new(),
-            light: Relighter::new(dimension.height()),
-            loading: HashSet::new(),
-            arrived: 0,
-            block_revision: 0,
-            path_changes: Default::default(),
-            surface_changes: Default::default(),
-            io,
-            mobs: self.mobs.clone(),
-            block_rules: self.block_rules.clone(),
+            block_rules,
             overworld: None,
-            staged,
-            time: self.time,
+            staged: None,
+            time: 0,
             next_tick_order: 0,
             ticking: HashSet::new(),
             tick_run: Default::default(),
@@ -483,7 +503,7 @@ impl World {
             #[cfg(test)]
             trace: None,
             daylight_detectors: Vec::new(),
-            portals: portals::Portals::read(&self.dir, dimension),
+            portals,
             entities_read: Vec::new(),
             state: None,
         }
@@ -737,6 +757,8 @@ impl World {
         self.time = time;
         self.handling_tick = true;
         self.inventories_pending = true;
+        #[cfg(feature = "embedded")]
+        self.io.drive();
         let start = Instant::now();
         loop {
             let mut entity_chunks = smallvec::SmallVec::<[_; LIGHT_BATCH_SIZE]>::new();
@@ -1631,6 +1653,13 @@ impl World {
     /// level's files too. Until then the game stands still, as vanilla's
     /// does for `save-all flush`.
     pub fn flush_save(&mut self) -> std::sync::mpsc::Receiver<()> {
+        #[cfg(feature = "embedded")]
+        if self.io.is_inline() {
+            while self.chunks.is_saving() {
+                self.continue_save();
+                self.io.flush();
+            }
+        }
         let progress = self.chunks.finish_save();
         self.log_save(progress);
         self.io.flush()
@@ -1673,7 +1702,9 @@ impl World {
     fn save_level(&mut self) {
         let time = self.time;
         let state = self.state_mut();
-        state.level.mark_saved(time, BRAND);
+        state
+            .level
+            .mark_saved_at(time, BRAND, crate::host::system_time());
         let level = Box::new(state.level.clone());
         self.save_file(LevelFile::Level(level));
     }
@@ -1715,7 +1746,7 @@ const BRAND: &str = "glowberry";
 
 fn random_range(min: i32, max: i32) -> i32 {
     let span = (max - min).max(1) as u64;
-    let rand = getrandom::u64().unwrap_or(0) % span;
+    let rand = crate::host::entropy().unwrap_or(0) % span;
     min + rand as i32
 }
 
@@ -1723,6 +1754,7 @@ fn random_range(min: i32, max: i32) -> i32 {
 ///
 /// This doesn't keep vanilla out: Java takes POSIX record locks and std takes
 /// `flock` locks, which Linux keeps apart.
+#[cfg(not(target_arch = "wasm32"))]
 fn lock(dir: &Path) -> Result<File, String> {
     let path = dir.join("session.lock");
     let mut file = OpenOptions::new()
@@ -1742,11 +1774,30 @@ fn lock(dir: &Path) -> Result<File, String> {
 
 /// Creates a world in `dir`: its generator settings first, so a world with a
 /// `level.dat` always has them, then `level.dat` with the spawn.
+#[cfg(not(target_arch = "wasm32"))]
 fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), String> {
     // Vanilla chooses a seed across the full signed 64-bit range.
     let seed = config
         .seed
-        .unwrap_or_else(|| getrandom::u64().expect("the OS has no random numbers") as i64);
+        .unwrap_or_else(|| crate::host::entropy().expect("the OS has no random numbers") as i64);
+    let (terrain, settings, spawn) = new_terrain(config, seed);
+    settings
+        .write(dir)
+        .map_err(|e| format!("writing world_gen_settings.dat: {e}"))?;
+    let name = dir
+        .file_name()
+        .map_or("world".into(), |n| n.to_string_lossy());
+    let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
+    level.set_difficulty(config.difficulty);
+    level.mark_saved(0, BRAND);
+    level
+        .write(dir)
+        .map_err(|e| format!("writing level.dat: {e}"))?;
+    info!(path = %dir.display(), kind = ?config.level_type, seed, "created a new world");
+    Ok((level, terrain, seed))
+}
+
+fn new_terrain(config: &Config, seed: i64) -> (Terrain, WorldGenSettings, Spawn) {
     let (terrain, overworld, spawn) = match config.level_type {
         LevelType::Flat => {
             let flat = FlatGenerator::classic();
@@ -1760,37 +1811,33 @@ fn create(dir: &Path, config: &Config) -> Result<(LevelData, Terrain, i64), Stri
             (Terrain::Normal(generator), overworld, spawn)
         }
     };
-    WorldGenSettings::new(seed, overworld, WORLD_VERSION)
-        .with_structures(config.generate_structures)
-        .write(dir)
-        .map_err(|e| format!("writing world_gen_settings.dat: {e}"))?;
-    let name = dir
-        .file_name()
-        .map_or("world".into(), |n| n.to_string_lossy());
-    let spawn = Spawn {
-        pos: spawn,
-        yaw: 0.0,
-        pitch: 0.0,
-    };
-    let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
-    level.set_difficulty(config.difficulty);
-    level.mark_saved(0, BRAND);
-    level
-        .write(dir)
-        .map_err(|e| format!("writing level.dat: {e}"))?;
-    info!(path = %dir.display(), kind = ?config.level_type, seed, "created a new world");
-    Ok((level, terrain, seed))
+    let settings = WorldGenSettings::new(seed, overworld, WORLD_VERSION)
+        .with_structures(config.generate_structures);
+    (
+        terrain,
+        settings,
+        Spawn {
+            pos: spawn,
+            yaw: 0.0,
+            pitch: 0.0,
+        },
+    )
 }
 
 /// The terrain an existing world was made with. A world without
 /// `world_gen_settings.dat` is one Glowberry made before it wrote one, which
 /// is classic flat.
+#[cfg(not(target_arch = "wasm32"))]
 fn existing_terrain(dir: &Path) -> Result<(Terrain, i64), String> {
     let settings = match WorldGenSettings::read(dir) {
         Ok(Some(settings)) => settings,
         Ok(None) => return Ok((Terrain::Flat(FlatGenerator::classic()), 0)),
         Err(e) => return Err(format!("reading world_gen_settings.dat: {e}")),
     };
+    saved_terrain(dir, &settings)
+}
+
+fn saved_terrain(dir: &Path, settings: &WorldGenSettings) -> Result<(Terrain, i64), String> {
     let seed = settings.seed().unwrap_or(0);
     let unsupported = || {
         format!(

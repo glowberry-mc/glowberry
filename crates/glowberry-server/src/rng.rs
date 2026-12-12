@@ -2,13 +2,13 @@
 //! like. Vanilla's exact sequences can't be matched (its random sources are
 //! per level and per loot table), so only the distributions follow vanilla.
 
-/// xoshiro256++, seeded from the operating system.
+/// xoshiro256++, seeded by the operating system or the embedded host.
 #[derive(Clone, Debug)]
 pub struct Rng([u64; 4]);
 
 impl Rng {
     pub fn new() -> Self {
-        Self::seeded(getrandom::u64().unwrap_or(0x9E37_79B9_7F4A_7C15))
+        Self::seeded(crate::host::entropy().unwrap_or(0x9E37_79B9_7F4A_7C15))
     }
 
     /// The same seed gives the same sequence, for tests.

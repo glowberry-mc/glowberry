@@ -120,7 +120,7 @@ impl Game {
         direction: [f64; 3],
         power: Option<i8>,
     ) {
-        let mut fireball = Fireball::new(Uuid::new_v4().as_u128(), position, direction);
+        let mut fireball = Fireball::new(crate::host::uuid().as_u128(), position, direction);
         fireball.explosion_power = power;
         fireball.id = self.next_entity_id;
         self.next_entity_id += 1;

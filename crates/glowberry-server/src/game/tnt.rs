@@ -46,7 +46,7 @@ impl Game {
             f64::from(pos.y),
             f64::from(pos.z) + 0.5,
         ];
-        let mut entity = PrimedTnt::new(Uuid::new_v4().as_u128(), position, fuse);
+        let mut entity = PrimedTnt::new(crate::host::uuid().as_u128(), position, fuse);
         // A small hop in a random direction.
         let angle = self.rng.next_f64() * std::f64::consts::TAU;
         entity.velocity = [-angle.sin() * 0.02, f64::from(0.2_f32), -angle.cos() * 0.02];

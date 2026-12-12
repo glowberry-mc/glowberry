@@ -1,0 +1,300 @@
+//! Drive a local Glowberry server from a host's event loop. Packet bodies
+//! include the packet id, with no length prefix, compression or encryption.
+
+use std::{
+    net::Ipv4Addr,
+    rc::Rc,
+    sync::mpsc::{self, Sender},
+    time::Duration,
+};
+
+use super::{
+    Arc, ClientInformation, ConnId, Dimension, Event, Game, Joining, Receiver, Shared,
+    WORLD_VERSION, World, play,
+};
+use crate::{
+    Config,
+    admin::AdminLists,
+    host::Host,
+    net::{self, OutboundReceiver},
+    world::embedded::Files,
+};
+use bytes::{Bytes, BytesMut};
+use glowberry_anvil::{GameRules, RuleKind, gamerules::find_rule};
+use glowberry_protocol::{WriteExt, frame::MAX_UNCOMPRESSED_LEN};
+
+pub use crate::{config::LevelType, world::embedded::WorldFiles};
+pub use glowberry_anvil::{Difficulty, RuleValue};
+pub use glowberry_bake::{JarSource, MemorySource};
+pub use glowberry_protocol::packets::play::GameMode;
+
+/// Proof that all four process-wide content images are open. Reuse this
+/// value for subsequent worlds in the same process or WASM instance.
+#[derive(Clone, Copy)]
+pub struct Content(());
+
+impl Content {
+    /// Call once after EULA acceptance. The source is borrowed only for baking.
+    pub fn open(source: &dyn glowberry_bake::Source) -> Result<Self, glowberry_bake::Error> {
+        glowberry_bake::open_memory(
+            &[
+                glowberry_data::IMAGE,
+                glowberry_terrain::IMAGE,
+                glowberry_features::IMAGE,
+                glowberry_structures::IMAGE,
+            ],
+            source,
+        )?;
+        Ok(Self(()))
+    }
+}
+
+pub struct Settings {
+    pub seed: i64,
+    pub level_type: LevelType,
+    pub generate_structures: bool,
+    pub difficulty: Difficulty,
+    pub game_mode: GameMode,
+    pub view_distance: u8,
+    pub simulation_distance: u8,
+    pub game_rules: Vec<(String, RuleValue)>,
+    pub entropy_seed: u64,
+    /// Non-decreasing time since the Unix epoch. Used for keep-alives,
+    /// packet timestamps, save times and time budgets, never to schedule ticks.
+    pub clock: Box<dyn Fn() -> Duration>,
+}
+
+impl Settings {
+    pub fn new(seed: i64, entropy_seed: u64, clock: impl Fn() -> Duration + 'static) -> Self {
+        Self {
+            seed,
+            entropy_seed,
+            clock: Box::new(clock),
+            level_type: LevelType::Normal,
+            generate_structures: true,
+            difficulty: Difficulty::Easy,
+            game_mode: GameMode::Survival,
+            view_distance: 10,
+            simulation_distance: 10,
+            game_rules: Vec::new(),
+        }
+    }
+
+    fn config(&self) -> Result<(Config, GameRules), String> {
+        if !(2..=32).contains(&self.view_distance) || !(2..=32).contains(&self.simulation_distance)
+        {
+            return Err("view and simulation distances must be 2 to 32".into());
+        }
+        let mut rules = GameRules::new(WORLD_VERSION);
+        for (name, value) in &self.game_rules {
+            let rule = find_rule(name).ok_or_else(|| format!("unknown game rule {name}"))?;
+            match (rule.kind, *value) {
+                (RuleKind::Bool(_), RuleValue::Bool(_)) => {}
+                (RuleKind::Int { min, max, .. }, RuleValue::Int(n))
+                    if n >= min && max.is_none_or(|max| n <= max) => {}
+                _ => return Err(format!("invalid value for {name}")),
+            }
+            rules.set(rule, *value);
+        }
+        let config = Config {
+            seed: Some(self.seed),
+            level_type: self.level_type,
+            generate_structures: self.generate_structures,
+            view_distance: self.view_distance,
+            simulation_distance: self.simulation_distance,
+            game_mode: self.game_mode,
+            difficulty: self.difficulty,
+            online_mode: false,
+            whitelist_enabled: false,
+            ..Config::local_defaults()
+        };
+        Ok((config, rules))
+    }
+}
+
+/// One connection, valid until its final packets have been drained.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct PlayerId(ConnId);
+
+pub struct Embedded {
+    host: Rc<Host>,
+    game: Game,
+    files: Files,
+    next_conn: ConnId,
+    players: std::collections::HashMap<PlayerId, OutboundReceiver>,
+    send: Sender<Event>,
+    events: Receiver<Event>,
+}
+
+impl Embedded {
+    pub fn open(content: Content, settings: Settings) -> Result<Self, String> {
+        Self::restore(content, settings, WorldFiles::new())
+    }
+
+    /// Reopen the bytes from [Self::finish]. An existing world supplies its
+    /// own seed, generator, difficulty and game rules.
+    pub fn restore(_: Content, settings: Settings, files: WorldFiles) -> Result<Self, String> {
+        let (config, rules) = settings.config()?;
+        let host = Host::new(settings.clock, settings.entropy_seed);
+        let files = Files::new(files);
+        let game = host.run(|| {
+            let world = World::embedded(&config, files.clone(), rules)?;
+            let shared = Arc::new(Shared {
+                config,
+                online: 0.into(),
+                #[cfg(not(target_arch = "wasm32"))]
+                session_id: uuid::Uuid::nil(),
+                admin: AdminLists::default().into(),
+                shutdown: tokio::sync::Notify::new(),
+            });
+            Ok::<_, String>(Game::new(shared, world))
+        })?;
+        let (send, events) = mpsc::channel();
+        Ok(Self {
+            host,
+            game,
+            files,
+            next_conn: 1,
+            players: Default::default(),
+            send,
+            events,
+        })
+    }
+
+    /// Offline login. The client still receives the complete play login
+    /// sequence and must acknowledge teleports, chunk batches and keep-alives.
+    pub fn join(&mut self, name: &str, operator: bool) -> Result<PlayerId, String> {
+        if !net::is_valid_name(name) {
+            return Err("invalid player name".into());
+        }
+        self.host.run(|| {
+            let game = &mut self.game;
+            game.handle_queued(&self.events);
+            if self.host.stopped() {
+                return Err("server stopped".into());
+            }
+            let ip = Ipv4Addr::LOCALHOST.into();
+            let uuid = net::offline_uuid(name);
+            {
+                let mut admin = game.shared.admin.write().expect("admin lock");
+                admin.check_login(uuid, ip)?;
+                if operator {
+                    admin.op(uuid, name.to_owned());
+                }
+            }
+            let conn = self.next_conn;
+            self.next_conn += 1;
+            let (out, receiver) = net::play_channel();
+            game.handle(Event::Join(Joining {
+                conn,
+                ip,
+                uuid,
+                name: name.to_owned(),
+                properties: Vec::new(),
+                client: ClientInformation {
+                    view_distance: game.shared.config.view_distance,
+                    ..Default::default()
+                },
+                out,
+            }));
+            game.enter(Dimension::Overworld);
+            game.world.complete_login();
+            game.finish_joins();
+            self.players.insert(PlayerId(conn), receiver);
+            Ok(PlayerId(conn))
+        })
+    }
+
+    /// Queue one unframed serverbound play packet, subject to the same
+    /// per-connection inbound budget as the network reader.
+    pub fn packet(&mut self, player: PlayerId, body: &[u8]) -> Result<(), String> {
+        let receiver = self.players.get(&player).ok_or("unknown player")?;
+        if self.host.stopped() {
+            return Err("server stopped".into());
+        }
+        if body.len() > MAX_UNCOMPRESSED_LEN {
+            return Err("packet too large".into());
+        }
+        let permit = receiver.try_admit(body.len()).ok_or("inbound queue full")?;
+        let packet = play::Serverbound::decode_play(body, false).map_err(|e| e.to_string())?;
+        if !matches!(
+            packet,
+            play::Serverbound::Other(_) | play::Serverbound::ModList
+        ) {
+            self.send
+                .send(Event::Packet {
+                    conn: player.0,
+                    packet,
+                    permit,
+                })
+                .expect("owns receiver");
+        }
+        Ok(())
+    }
+
+    /// Convenience for sending a chat command, with or without the slash.
+    pub fn command(&mut self, player: PlayerId, command: &str) -> Result<(), String> {
+        let command = command.strip_prefix('/').unwrap_or(command);
+        if command.len() > 32767 * 3 {
+            return Err("command too long".into());
+        }
+        let mut body = BytesMut::new();
+        body.put_varint(glowberry_data::packets::play::serverbound::CHAT_COMMAND);
+        body.put_string(command);
+        self.packet(player, &body)
+    }
+
+    pub fn leave(&mut self, player: PlayerId) {
+        if self.players.remove(&player).is_none() {
+            return;
+        }
+        self.send
+            .send(Event::Leave { conn: player.0 })
+            .expect("owns receiver");
+    }
+
+    /// Process queued events and run one complete tick. False means a stop
+    /// command has requested shutdown. Call [Self::finish] to retain the save.
+    pub fn tick(&mut self) -> bool {
+        self.host.run(|| {
+            if self.host.stopped() {
+                return false;
+            }
+            let start = crate::host::Instant::now();
+            self.game.handle_queued(&self.events);
+            self.game.tick();
+            self.game.record_tick(start.elapsed());
+            !self.host.stopped()
+        })
+    }
+
+    /// Take the encoded clientbound play bodies in send order.
+    pub fn drain(&mut self, player: PlayerId) -> Result<Vec<Bytes>, String> {
+        let receiver = self.players.get(&player).ok_or("unknown player")?;
+        match self.host.run(|| receiver.drain()) {
+            Ok((packets, closed)) => {
+                if closed {
+                    self.players.remove(&player);
+                }
+                Ok(packets)
+            }
+            Err(()) => {
+                self.leave(player);
+                Err("outbound queue full".into())
+            }
+        }
+    }
+
+    /// Shut down and take the world folder, including partial terrain.
+    pub fn finish(mut self) -> Result<WorldFiles, String> {
+        self.host.run(|| {
+            drop(self.send);
+            while self.game.handle_queued(&self.events) {}
+            self.game.shutdown();
+        });
+        self.files.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests;

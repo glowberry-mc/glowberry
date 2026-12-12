@@ -118,24 +118,31 @@ impl WeatherData {
         let Some((data, data_version)) = read_saved_data(&Self::path(world))? else {
             return Ok(None);
         };
-        Ok(Some(Self {
+        Ok(Some(Self::from_data(&data, data_version)))
+    }
+
+    pub fn from_data(data: &Compound, data_version: i32) -> Self {
+        Self {
             clear_weather_time: data.int("clear_weather_time").unwrap_or(0),
             rain_time: data.int("rain_time").unwrap_or(12_000),
             raining: data.bool("raining").unwrap_or(false),
             thunder_time: data.int("thunder_time").unwrap_or(12_000),
             thundering: data.bool("thundering").unwrap_or(false),
             data_version,
-        }))
+        }
     }
 
     pub fn write(&self, world: &Path) -> Result<()> {
-        let data = Compound::new()
+        write_saved_data(&Self::path(world), &self.to_data(), self.data_version)
+    }
+
+    pub fn to_data(&self) -> Compound {
+        Compound::new()
             .with("clear_weather_time", self.clear_weather_time)
             .with("rain_time", self.rain_time)
             .with("raining", self.raining)
             .with("thunder_time", self.thunder_time)
-            .with("thundering", self.thundering);
-        write_saved_data(&Self::path(world), &data, self.data_version)
+            .with("thundering", self.thundering)
     }
 }
 

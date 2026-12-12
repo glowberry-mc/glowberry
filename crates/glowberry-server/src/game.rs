@@ -7,9 +7,9 @@ use std::{
     sync::{
         Arc,
         atomic::Ordering,
-        mpsc::{Receiver, RecvTimeoutError, TryRecvError},
+        mpsc::{Receiver, TryRecvError},
     },
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use bytes::Bytes;
@@ -46,6 +46,7 @@ use crate::{
     },
     entity::Entities,
     experience::Experience,
+    host::Instant,
     inventory::Inventory,
     net::{InboundPermit, Outbound},
     player_data,
@@ -66,6 +67,8 @@ mod cauldrons;
 mod commands;
 mod dimensions;
 mod effects;
+#[cfg(feature = "embedded")]
+pub mod embedded;
 mod enchantment_effects;
 mod entity_chunks;
 mod explosion;
@@ -74,6 +77,8 @@ mod falling_blocks;
 mod fireballs;
 mod food;
 mod furnaces;
+// The ABI callbacks have no native loader on WASI.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod guest;
 mod hoppers;
 mod items;
@@ -123,6 +128,7 @@ pub struct Joining {
     pub out: Outbound,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const TICK: Duration = Duration::from_millis(50);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_EVENTS_BEFORE_TICK: usize = 4096;
@@ -135,6 +141,7 @@ const MAX_BATCHES_IN_FLIGHT: u32 = 10;
 /// Vanilla saves the world every five minutes.
 const AUTOSAVE_TICKS: u64 = 6000;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run(
     shared: Arc<Shared>,
     events: Receiver<Event>,
@@ -143,6 +150,7 @@ pub fn run(
     launch_plan: crate::guest_launcher::LaunchPlan,
     started: std::sync::mpsc::SyncSender<()>,
 ) {
+    use std::time::Instant;
     let mut game = Game::new(shared, world);
     game.after_break = after_break;
     if let crate::guest_launcher::LaunchPlan::Tier1 {
@@ -169,17 +177,9 @@ pub fn run(
     loop {
         let now = Instant::now();
         if now >= next_tick {
-            // Service the queue even when the previous tick ran long. Bound
-            // this pass so active connections cannot keep the next tick out.
-            for _ in 0..MAX_EVENTS_BEFORE_TICK {
-                match events.try_recv() {
-                    Ok(event) => game.handle(event),
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        game.shutdown();
-                        return;
-                    }
-                }
+            if !game.handle_queued(&events) {
+                game.shutdown();
+                return;
             }
             let began_tick = Instant::now();
             game.tick();
@@ -197,9 +197,9 @@ pub fn run(
                 game.handle(event);
                 handling += began.elapsed();
             }
-            Err(RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             // The network side has stopped: save and stop too.
-            Err(RecvTimeoutError::Disconnected) => {
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 game.shutdown();
                 return;
             }
@@ -624,6 +624,19 @@ impl Game {
             portal_cooldown: player.portal_cooldown as i32,
             sea_level: self.world.sea_level(),
         }
+    }
+
+    /// Bound this pass so active connections cannot keep the next tick out.
+    /// Returns false once the last sender has gone away.
+    fn handle_queued(&mut self, events: &Receiver<Event>) -> bool {
+        for _ in 0..MAX_EVENTS_BEFORE_TICK {
+            match events.try_recv() {
+                Ok(event) => self.handle(event),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+        true
     }
 
     fn handle(&mut self, event: Event) {
@@ -1451,7 +1464,7 @@ impl Game {
         let sender = &self.players[sender];
         info!("<{}> {message}", sender.name);
         let (uuid, name) = (sender.uuid, Text::plain(sender.name.clone()));
-        let timestamp = SystemTime::now()
+        let timestamp = crate::host::system_time()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as i64);
         let chat_type = self.chat_type;

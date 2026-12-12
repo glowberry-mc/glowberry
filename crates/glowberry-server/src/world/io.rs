@@ -35,10 +35,15 @@ use std::{
 };
 
 use glowberry_anvil::{
-    ChunkData, Compression, GameRules, LevelData, PlayerData, RegionStorage, WeatherData,
-    WorldClocks,
+    ChunkData, Compression, GameRules, LevelData, PlayerData, WeatherData, WorldClocks,
 };
+#[cfg(feature = "embedded")]
+mod inline;
+#[cfg(not(feature = "embedded"))]
+pub(super) use glowberry_anvil::RegionStorage;
 use glowberry_light::Height;
+#[cfg(feature = "embedded")]
+pub(super) use inline::RegionStorage;
 use tracing::{debug, error, info, warn};
 
 use crate::entity::mob::MobRegistry;
@@ -280,7 +285,13 @@ pub struct Io {
     requests: Sender<Request>,
     loaded: Receiver<Loaded>,
     copies: Copies,
-    thread: JoinHandle<()>,
+    driver: Driver,
+}
+
+enum Driver {
+    Thread(JoinHandle<()>),
+    #[cfg(feature = "embedded")]
+    Inline(Box<inline::Inline>),
 }
 
 impl Io {
@@ -303,29 +314,15 @@ impl Io {
             .spawn(move || {
                 let folder = dimension.folder(&world);
                 let regions = folder.join("region");
-                let height = dimension.height();
-                let generation = match (terrain.staged(), terrain) {
-                    (Some(staged), _) => Generation::Staged(Box::new(Pipeline::new(Pool::start(
-                        staged, threads, done,
-                    )))),
-                    (None, Terrain::Flat(flat)) => Generation::Flat(flat),
-                    (None, _) => unreachable!("every other terrain is staged"),
-                };
-                let worker = Worker {
-                    entities: EntityStorage::new(&folder, mobs),
-                    height,
+                let worker = Worker::new(
                     world,
                     dimension,
-                    storage: RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
-                    generation,
-                    pending: HashMap::new(),
-                    placed_rooms: HashMap::new(),
-                    cave_spawners: HashMap::new(),
-                    order: VecDeque::new(),
-                    copies: waiting,
-                    written: 0,
-                    loaded: loaded_tx,
-                };
+                    RegionStorage::new(regions, Compression::default(), MAX_OPEN_REGIONS),
+                    EntityStorage::new(&folder, mobs),
+                    Generation::new(terrain, threads, done),
+                    waiting,
+                    loaded_tx,
+                );
                 worker.run(requests_rx);
             })
             .expect("spawning the chunk IO thread");
@@ -333,7 +330,7 @@ impl Io {
             requests,
             loaded,
             copies,
-            thread,
+            driver: Driver::Thread(thread),
         }
     }
 
@@ -388,9 +385,13 @@ impl Io {
 
     /// Asks the IO thread to write everything it has been sent so far. The
     /// returned channel hears from it, or closes, once that is on disk.
-    pub fn flush(&self) -> Receiver<()> {
+    pub fn flush(&mut self) -> Receiver<()> {
         let (done, flushed) = channel();
         self.send(Request::Flush(done));
+        #[cfg(feature = "embedded")]
+        if let Driver::Inline(driver) = &mut self.driver {
+            driver.flush();
+        }
         flushed
     }
 
@@ -401,12 +402,18 @@ impl Io {
 
     /// Gives the IO thread the remaining replies to save and waits for it.
     pub fn finish(self, time: i64) {
-        let _ = self.requests.send(Request::Shutdown {
-            inbox: self.loaded,
-            time,
-        });
-        if self.thread.join().is_err() {
-            error!("the chunk IO thread panicked; recent changes may not be saved");
+        match self.driver {
+            Driver::Thread(thread) => {
+                let _ = self.requests.send(Request::Shutdown {
+                    inbox: self.loaded,
+                    time,
+                });
+                if thread.join().is_err() {
+                    error!("the chunk IO thread panicked; recent changes may not be saved");
+                }
+            }
+            #[cfg(feature = "embedded")]
+            Driver::Inline(driver) => driver.finish(self.loaded, time),
         }
     }
 }
@@ -415,6 +422,18 @@ impl Io {
 enum Generation {
     Flat(FlatGenerator),
     Staged(Box<Pipeline>),
+}
+
+impl Generation {
+    fn new(terrain: Terrain, threads: usize, done: Sender<Request>) -> Self {
+        match (terrain.staged(), terrain) {
+            (Some(staged), _) => {
+                Self::Staged(Box::new(Pipeline::new(Pool::start(staged, threads, done))))
+            }
+            (None, Terrain::Flat(flat)) => Self::Flat(flat),
+            (None, _) => unreachable!("every other terrain is staged"),
+        }
+    }
 }
 
 /// A chunk waiting to be written, its stage if it isn't finished, and its
@@ -445,6 +464,32 @@ struct Worker {
 }
 
 impl Worker {
+    fn new(
+        world: PathBuf,
+        dimension: Dimension,
+        storage: RegionStorage,
+        entities: EntityStorage,
+        generation: Generation,
+        copies: Copies,
+        loaded: Sender<Loaded>,
+    ) -> Self {
+        Self {
+            world,
+            dimension,
+            height: dimension.height(),
+            storage,
+            entities,
+            generation,
+            pending: HashMap::new(),
+            placed_rooms: HashMap::new(),
+            cave_spawners: HashMap::new(),
+            order: VecDeque::new(),
+            copies,
+            written: 0,
+            loaded,
+        }
+    }
+
     fn run(mut self, requests: Receiver<Request>) {
         loop {
             let request = if self.copies_come_first() {
@@ -490,25 +535,33 @@ impl Worker {
                 }
             };
             if let Request::Shutdown { inbox, time } = request {
-                self.stop_generating(&requests);
-                for loaded in inbox.try_iter() {
-                    if let Loaded::Chunk {
-                        pos,
-                        mut chunk,
-                        promote,
-                        ..
-                    } = loaded
-                        && chunk.needs_saving(time)
-                    {
-                        let stage = promote.then_some(Stage::Decorated);
-                        self.queue_write(pos, chunk, time, stage, None);
-                    }
-                }
+                self.save_unclaimed(&requests, inbox, time);
                 break;
             }
             self.handle(request);
             self.advance();
         }
+        self.finish_writes();
+    }
+
+    fn save_unclaimed(&mut self, requests: &Receiver<Request>, inbox: Receiver<Loaded>, time: i64) {
+        self.stop_generating(requests);
+        for loaded in inbox.try_iter() {
+            if let Loaded::Chunk {
+                pos,
+                mut chunk,
+                promote,
+                ..
+            } = loaded
+                && chunk.needs_saving(time)
+            {
+                let stage = promote.then_some(Stage::Decorated);
+                self.queue_write(pos, chunk, time, stage, None);
+            }
+        }
+    }
+
+    fn finish_writes(&mut self) {
         let queued = self.order.len();
         while !self.order.is_empty() {
             self.write_next();
@@ -539,6 +592,11 @@ impl Worker {
     }
 
     fn handle(&mut self, request: Request) {
+        #[cfg(feature = "embedded")]
+        let request = match self.storage.handle_file(request, &self.loaded) {
+            Some(request) => request,
+            None => return,
+        };
         match request {
             Request::Load(pos) => {
                 if let Some(loaded) = self.load(pos) {
@@ -616,6 +674,10 @@ impl Worker {
         claim: Option<[i32; 3]>,
         reply: Sender<bool>,
     ) {
+        let _ = reply.send(self.claim_spawner(spots, claim));
+    }
+
+    fn claim_spawner(&mut self, spots: Vec<[i32; 3]>, claim: Option<[i32; 3]>) -> bool {
         let mut chunks = SavedRoomChunks::new(&mut self.storage);
         let found = spots.into_iter().any(|at| {
             let pos = storage::spawner_chunk(at);
@@ -636,7 +698,7 @@ impl Worker {
                 .or_default()
                 .push(at);
         }
-        let _ = reply.send(found);
+        found
     }
 
     /// Queues a chunk to write. A chunk already waiting at `pos` is older

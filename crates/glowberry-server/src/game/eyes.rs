@@ -52,7 +52,7 @@ impl Game {
         pos[1] = (body.min[1] + body.max[1]) / 2.0;
         let mut eye = Eye {
             id: self.next_entity_id,
-            uuid: Uuid::new_v4().as_u128(),
+            uuid: crate::host::uuid().as_u128(),
             pos,
             velocity: [0.0; 3],
             rotation: [0.0; 2],

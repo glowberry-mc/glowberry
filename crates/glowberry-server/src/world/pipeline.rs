@@ -14,10 +14,11 @@
 //! partial leaves the cache, any feature writes or stage changes are
 //! saved as vanilla saves them, at status `terrain` or `features`.
 
+use crate::host::Instant;
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use super::{
@@ -171,6 +172,11 @@ impl Pipeline {
     /// Whether the pipeline has work under way.
     pub fn is_busy(&self) -> bool {
         !self.wanted.is_empty() || self.jobs > 0
+    }
+
+    #[cfg(feature = "embedded")]
+    pub(super) fn take_job(&self) -> Option<Job> {
+        self.pool.take()
     }
 
     pub fn has_partial(&self, pos: ChunkPos) -> bool {

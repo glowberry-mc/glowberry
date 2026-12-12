@@ -90,13 +90,20 @@ impl Portals {
         match glowberry_nbt::read_disk_gzip(BufReader::new(file), Limits::level_data()) {
             Ok((_, root)) => {
                 let blocks = root.as_compound().and_then(|root| root.int_array("blocks"));
-                for &[x, y, z] in blocks.unwrap_or_default().as_chunks().0 {
-                    portals.insert(BlockPos::new(x, y, z));
-                }
+                portals = Self::from_blocks(blocks.unwrap_or_default());
                 portals.unsaved = legacy;
             }
             Err(e) => tracing::warn!("can't read {}: {e}", path.display()),
         }
+        portals
+    }
+
+    pub(super) fn from_blocks(blocks: &[i32]) -> Self {
+        let mut portals = Self::default();
+        for &[x, y, z] in blocks.as_chunks().0 {
+            portals.insert(BlockPos::new(x, y, z));
+        }
+        portals.unsaved = false;
         portals
     }
 

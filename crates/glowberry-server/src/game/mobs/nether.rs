@@ -8,6 +8,7 @@ use glowberry_protocol::{
     },
 };
 use smallvec::SmallVec;
+#[cfg(test)]
 use uuid::Uuid;
 
 use super::{
@@ -244,7 +245,7 @@ impl Game {
             .get(EntityTypeId::from_name(kind).unwrap())
             .unwrap();
         let mob = self.entities.mob_mut(slot);
-        let mut replacement = Mob::new(ty, Uuid::new_v4().as_u128(), mob.pos);
+        let mut replacement = Mob::new(ty, crate::host::uuid().as_u128(), mob.pos);
         replacement.id = self.next_entity_id;
         self.next_entity_id += 1;
         replacement.vel = mob.vel;

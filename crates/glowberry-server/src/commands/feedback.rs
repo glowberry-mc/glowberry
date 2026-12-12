@@ -323,7 +323,7 @@ fn playsound(game: &mut Game, source: usize, context: &Context<'_>) -> Result<()
         _ => 0.0,
     };
     let max_dist = f64::from(if volume > 1.0 { volume * 16.0 } else { 16.0 });
-    let seed = getrandom::u64().unwrap_or(0) as i64;
+    let seed = crate::host::entropy().unwrap_or(0) as i64;
 
     let mut heard = 0usize;
     let mut single_target = None;

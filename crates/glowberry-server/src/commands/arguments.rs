@@ -696,7 +696,9 @@ impl Query {
             Order::Furthest => candidates.sort_by(|a, b| b.1.total_cmp(&a.1)),
             Order::Random => {
                 for i in (1..candidates.len()).rev() {
-                    let Ok(random) = getrandom::u64() else { break };
+                    let Ok(random) = crate::host::entropy() else {
+                        break;
+                    };
                     candidates.swap(i, (random % (i as u64 + 1)) as usize);
                 }
             }

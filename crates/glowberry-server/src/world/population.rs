@@ -3,6 +3,7 @@
 use glowberry_data::{Aabb, EntityTypeId, TagKey, spawns, tags};
 use glowberry_features::random::{CarverRandom, FeatureRandom};
 use glowberry_protocol::packets::block::BlockPos;
+#[cfg(test)]
 use uuid::Uuid;
 
 use super::chunk::{Chunk, ChunkPos, HEIGHT, MIN_Y};
@@ -33,7 +34,7 @@ pub(super) fn populate(
         || biome([x, TOP, z]),
         |id, at, yaw, ordinal| {
             let Some(ty) = mobs.get(id) else { return };
-            let uuid = Uuid::new_v4().as_u128();
+            let uuid = crate::host::uuid().as_u128();
             let random = individual.get_or_insert_with(|| FeatureRandom::new(uuid as i64));
             let mut mob = Mob::new(ty, uuid, at);
             mob.yaw = yaw;

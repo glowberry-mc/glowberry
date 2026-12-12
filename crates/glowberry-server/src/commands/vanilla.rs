@@ -478,7 +478,7 @@ impl<'a> CommandChat<'a> {
             name: display_name(player),
             raw: message.raw,
             decorated: message.decorated(game, source),
-            timestamp: SystemTime::now()
+            timestamp: crate::host::system_time()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64),
         }

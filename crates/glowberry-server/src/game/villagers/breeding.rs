@@ -1,6 +1,5 @@
 use glowberry_data::{Aabb, villagers::Activity};
 use glowberry_protocol::{encode, item::ItemStack, packets::play};
-use uuid::Uuid;
 
 use crate::{
     entity::{
@@ -395,7 +394,7 @@ impl Game {
         let pos = parent.pos;
         let registry = self.world.mob_registry();
         let kind = registry.get(parent.type_id).expect("registered parents");
-        let mut child = Mob::new(kind, Uuid::new_v4().as_u128(), pos);
+        let mut child = Mob::new(kind, crate::host::uuid().as_u128(), pos);
         let villager = child.villager_mut().expect("villager");
         match self.rng.below(4) {
             0 | 1 => {

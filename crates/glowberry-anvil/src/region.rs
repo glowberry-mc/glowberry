@@ -11,6 +11,9 @@
 //! at half-written data: new sectors first, then the header, and only then are
 //! the old sectors released for reuse.
 
+mod memory;
+pub use memory::MemoryRegion;
+
 #[cfg(unix)]
 use std::os::unix::fs::FileExt;
 use std::{
@@ -134,29 +137,7 @@ impl RegionFile {
             read_at_most(&self.file, &mut data, sector_offset(start))?
         };
         data.truncate(read);
-        let Some((&[a, b, c, d, id], rest)) = data.split_first_chunk::<5>() else {
-            return Err(Error::corrupt(format!(
-                "chunk {x} {z}: header is truncated"
-            )));
-        };
-        let length = u32::from_be_bytes([a, b, c, d]) as usize;
-        if length == 0 {
-            return Err(Error::corrupt(format!("chunk {x} {z}: stream is missing")));
-        }
-        let compression = Compression::from_id(id & !EXTERNAL_FLAG)
-            .ok_or(Error::UnknownCompression(id & !EXTERNAL_FLAG))?;
-        if id & EXTERNAL_FLAG != 0 {
-            let external = fs::read(self.external_path(x, z)).map_err(|e| {
-                Error::corrupt(format!("chunk {x} {z}: external file can't be read: {e}"))
-            })?;
-            return compression.decompress(&external).map(Some);
-        }
-        let Some(stream) = rest.get(..length - 1) else {
-            return Err(Error::corrupt(format!(
-                "chunk {x} {z}: stream is truncated"
-            )));
-        };
-        compression.decompress(stream).map(Some)
+        decode(x, z, &data, || fs::read(self.external_path(x, z)))
     }
 
     /// Stores already compressed chunk data.
@@ -297,6 +278,37 @@ impl Drop for RegionFile {
             warn!(path = %self.path.display(), "closing region file: {e}");
         }
     }
+}
+
+fn decode(
+    x: i32,
+    z: i32,
+    data: &[u8],
+    external: impl FnOnce() -> std::io::Result<Vec<u8>>,
+) -> Result<Option<Vec<u8>>> {
+    let Some((&[a, b, c, d, id], rest)) = data.split_first_chunk::<5>() else {
+        return Err(Error::corrupt(format!(
+            "chunk {x} {z}: header is truncated"
+        )));
+    };
+    let length = u32::from_be_bytes([a, b, c, d]) as usize;
+    if length == 0 {
+        return Err(Error::corrupt(format!("chunk {x} {z}: stream is missing")));
+    }
+    let compression = Compression::from_id(id & !EXTERNAL_FLAG)
+        .ok_or(Error::UnknownCompression(id & !EXTERNAL_FLAG))?;
+    if id & EXTERNAL_FLAG != 0 {
+        let external = external().map_err(|e| {
+            Error::corrupt(format!("chunk {x} {z}: external file can't be read: {e}"))
+        })?;
+        return compression.decompress(&external).map(Some);
+    }
+    let Some(stream) = rest.get(..length - 1) else {
+        return Err(Error::corrupt(format!(
+            "chunk {x} {z}: stream is truncated"
+        )));
+    };
+    compression.decompress(stream).map(Some)
 }
 
 fn split(location: u32) -> (usize, usize) {

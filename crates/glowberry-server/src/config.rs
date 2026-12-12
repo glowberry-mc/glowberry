@@ -9,7 +9,6 @@ use std::{
     io::{self, Write as _},
     net::{Ipv4Addr, SocketAddr, ToSocketAddrs},
     ops::Range,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -128,7 +127,12 @@ pub fn parse_seed(value: &str) -> Option<i64> {
 
 impl Default for Config {
     fn default() -> Self {
-        Self::read(&mut Properties::default(), |_| None).expect("valid server defaults")
+        Self::read(
+            &mut Properties::default(),
+            |_| None,
+            default_worldgen_threads,
+        )
+        .expect("valid server defaults")
     }
 }
 
@@ -142,6 +146,12 @@ fn default_worldgen_threads() -> usize {
 }
 
 impl Config {
+    /// No host environment, address lookup or CPU count probe.
+    #[cfg(feature = "embedded")]
+    pub fn local_defaults() -> Self {
+        Self::read(&mut Properties::default(), |_| None, || 0).expect("valid server defaults")
+    }
+
     pub fn load(write_defaults: bool) -> Result<Self, String> {
         Self::load_at(Path::new(FILE), write_defaults, |key| env::var_os(key))
     }
@@ -152,7 +162,7 @@ impl Config {
         env: impl Fn(&str) -> Option<OsString>,
     ) -> Result<Self, String> {
         let mut properties = Properties::open(path)?;
-        let mut config = Self::read(&mut properties, env)?;
+        let mut config = Self::read(&mut properties, env, default_worldgen_threads)?;
         for key in properties.entries.keys() {
             tracing::warn!(property = ?key, "unknown server property");
         }
@@ -168,7 +178,11 @@ impl Config {
         Ok(config)
     }
 
-    fn read(file: &mut Properties, env: impl Fn(&str) -> Option<OsString>) -> Result<Self, String> {
+    fn read(
+        file: &mut Properties,
+        env: impl Fn(&str) -> Option<OsString>,
+        default_threads: fn() -> usize,
+    ) -> Result<Self, String> {
         let env_text = |key| env(key).and_then(|value| value.into_string().ok());
         let address = file.take("server-ip", "");
         let port = file.take("server-port", "25565");
@@ -269,7 +283,7 @@ impl Config {
                     .ok()
                     .filter(|t| (1..=64).contains(t))
                     .ok_or("GLOWBERRY_WORLDGEN_THREADS must be 1 to 64")?,
-                None => default_worldgen_threads(),
+                None => default_threads(),
             },
             game_mode: parse_game_mode(&game_mode),
             tab_stats: env_text("GLOWBERRY_TAB_STATS")
@@ -426,11 +440,13 @@ impl Properties {
 
     fn save(&self, path: &Path) -> Result<(), String> {
         // Opening follows symlinks and keeps the mode of an existing file.
-        fs::OpenOptions::new()
+        let mut options = fs::OpenOptions::new();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
             .open(path)
             .and_then(|mut file| file.write_all(self.original.as_bytes()))
             .map_err(|e| format!("writing {}: {e}", path.display()))

@@ -12,6 +12,7 @@ use glowberry_data::{
 use glowberry_features::random::{CarverRandom, FeatureRandom};
 use glowberry_light::{Channel, LitChunk};
 use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
+#[cfg(test)]
 use uuid::Uuid;
 
 use super::{Game, Player, entity_chunks::EntityChunkState};
@@ -68,7 +69,7 @@ impl Cycle {
             centres: Vec::new(),
             cap_chunks: HashSet::default(),
             candidates: Vec::new(),
-            random: CarverRandom::new(getrandom::u64().unwrap_or(42) as i64),
+            random: CarverRandom::new(crate::host::entropy().unwrap_or(42) as i64),
         }
     }
 
@@ -359,7 +360,7 @@ impl Cycle {
                     continue;
                 }
 
-                let uuid = Uuid::new_v4().as_u128();
+                let uuid = crate::host::uuid().as_u128();
                 let mut mob = Mob::new(ty, uuid, at);
                 mob.yaw = self.random.next_f32() * 360.0;
                 mob.head_yaw = mob.yaw;

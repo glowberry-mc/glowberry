@@ -651,7 +651,7 @@ fn weather(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), 
     };
     let rand_ticks = |min: i32, max: i32| {
         let span = (max - min).max(1) as u64;
-        min + (getrandom::u64().unwrap_or(0) % span) as i32
+        min + (crate::host::entropy().unwrap_or(0) % span) as i32
     };
     let (step, key) = if context.has_literal("rain") {
         let duration = explicit.unwrap_or_else(|| rand_ticks(12_000, 24_000));

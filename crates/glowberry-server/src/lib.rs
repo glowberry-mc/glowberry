@@ -1,12 +1,16 @@
 //! Glowberry: a Minecraft Java Edition server.
 
 mod admin;
+#[cfg(not(target_arch = "wasm32"))]
 mod auth;
 mod block;
 mod block_entity;
+#[cfg(not(target_arch = "wasm32"))]
 mod compiled_mods;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod config;
 mod container;
+#[cfg(not(target_arch = "wasm32"))]
 mod content;
 mod crafting;
 mod effects;
@@ -14,11 +18,18 @@ mod enchantments;
 mod entity;
 mod experience;
 mod game;
+#[cfg(feature = "embedded")]
+pub use game::embedded;
+#[cfg(not(target_arch = "wasm32"))]
 mod guest_launcher;
+mod host;
 mod inventory;
 mod loot;
 mod memory;
+#[cfg_attr(target_arch = "wasm32", path = "net/local.rs")]
 mod net;
+// Only the list of enabled packs is needed without the disk loader.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod packs;
 mod player_data;
 mod recipe_book;
@@ -26,17 +37,19 @@ mod rng;
 mod vitals;
 mod world;
 
-use std::{
-    process::ExitCode,
-    sync::{Arc, RwLock, atomic::AtomicUsize},
-};
+use std::sync::{RwLock, atomic::AtomicUsize};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{process::ExitCode, sync::Arc};
 
 use config::Config;
 #[cfg(feature = "plugins")]
 static PLUGIN_COMPILER_STOCK: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
 use tokio::sync::Notify;
+#[cfg(not(target_arch = "wasm32"))]
 use tracing::{error, info, warn};
+#[cfg(not(target_arch = "wasm32"))]
 use tracing_subscriber::EnvFilter;
+#[cfg(not(target_arch = "wasm32"))]
 use uuid::Uuid;
 
 /// State the network tasks and the game thread both read.
@@ -45,6 +58,7 @@ pub(crate) struct Shared {
     /// Players in the play phase, for the server list.
     pub online: AtomicUsize,
     /// Identifies this server run to clients.
+    #[cfg(not(target_arch = "wasm32"))]
     pub session_id: Uuid,
     /// Operators, whitelist and ban lists shared with the login path.
     pub admin: RwLock<admin::AdminLists>,
@@ -52,8 +66,10 @@ pub(crate) struct Shared {
     pub shutdown: Notify,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use compiled_mods::LinkedBuild;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> ExitCode {
     memory::configure_allocator();
     tracing_subscriber::fmt()
@@ -219,6 +235,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Ctrl-C, or SIGTERM from a service manager.
 async fn shutdown_signal() {
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -231,6 +248,10 @@ async fn shutdown_signal() {
 
 /// Resident set size, from `/proc/self/statm`. Linux only.
 pub(crate) fn rss_bytes() -> Option<u64> {
+    #[cfg(feature = "embedded")]
+    if host::embedded() {
+        return None;
+    }
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
     let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
     Some(pages * 4096)

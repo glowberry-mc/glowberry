@@ -875,6 +875,18 @@ impl Pool {
         Self { jobs, threads }
     }
 
+    /// A threadless host takes the same next job a worker would claim.
+    #[cfg(feature = "embedded")]
+    pub(super) fn take(&self) -> Option<Job> {
+        debug_assert!(self.threads.is_empty());
+        self.jobs
+            .pending
+            .lock()
+            .expect("worldgen job queue")
+            .as_mut()?
+            .pop()
+    }
+
     pub fn submit(&self, job: Job, distance: u32) {
         self.jobs
             .pending
@@ -922,7 +934,26 @@ fn work(generator: &dyn Staged, jobs: &JobQueue, done: &Sender<Request>) {
             }
             NextJob::Closed => return,
         };
-        let result = match job {
+        let result = job.run(generator, &mut scratch, &|spots, claim| {
+            let (reply, found) = channel();
+            done.send(Request::FindCaveSpider(spots, claim, reply))
+                .is_ok()
+                && found.recv().unwrap_or(false)
+        });
+        if done.send(Request::Generated(result)).is_err() {
+            return;
+        }
+    }
+}
+
+impl Job {
+    pub(super) fn run(
+        self,
+        generator: &dyn Staged,
+        scratch: &mut Option<Scratch>,
+        read_spawner: &dyn Fn(Vec<[i32; 3]>, Option<[i32; 3]>) -> bool,
+    ) -> Done {
+        match self {
             Job::Terrain(pos, saved) => {
                 let mut chunk =
                     generator.terrain(scratch.get_or_insert_with(Scratch::default), pos);
@@ -934,21 +965,13 @@ fn work(generator: &dyn Staged, jobs: &JobQueue, done: &Sender<Request>) {
                 Done::Terrain(pos, Box::new(chunk))
             }
             Job::Decorate(centre, mut region) => {
-                let decoration = generator.decorate(centre, &mut region, &|spots, claim| {
-                    let (reply, found) = channel();
-                    done.send(Request::FindCaveSpider(spots, claim, reply))
-                        .is_ok()
-                        && found.recv().unwrap_or(false)
-                });
+                let decoration = generator.decorate(centre, &mut region, read_spawner);
                 Done::Decorated {
                     centre,
                     region,
                     decoration,
                 }
             }
-        };
-        if done.send(Request::Generated(result)).is_err() {
-            return;
         }
     }
 }
@@ -1193,7 +1216,7 @@ impl glowberry_structures::World for Region<'_> {
             && let Some(chunk) = &mut self.chunks[slot]
         {
             // A template's entities all carry the identity they were saved with.
-            let id = uuid::Uuid::new_v4().as_u128();
+            let id = crate::host::uuid().as_u128();
             let words: Vec<i32> = [96, 64, 32, 0].map(|shift| (id >> shift) as i32).to_vec();
             data.insert("UUID", Tag::int_array(words));
             storage::add_proto_entity(chunk, data);

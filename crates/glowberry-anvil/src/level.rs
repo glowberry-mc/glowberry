@@ -250,8 +250,13 @@ impl LevelData {
     /// Records a save: game time, the wall clock, and this server's brand,
     /// which vanilla also notes for modded servers.
     pub fn mark_saved(&mut self, time: i64, brand: &str) {
+        self.mark_saved_at(time, brand, SystemTime::now());
+    }
+
+    /// Records a save using the host's wall clock.
+    pub fn mark_saved_at(&mut self, time: i64, brand: &str, at: SystemTime) {
         self.data.insert("Time", time);
-        let now = SystemTime::now()
+        let now = at
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as i64);
         self.data.insert("LastPlayed", now);

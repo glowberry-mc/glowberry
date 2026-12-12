@@ -1,19 +1,35 @@
 //! Play queues share one allocation. The game thread holds the lock only
 //! while appending a packet, and the network task releases it before encoding.
 
+use crate::host::Instant;
 use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use bytes::Bytes;
+use md5::{Digest, Md5};
 use tokio::sync::Notify;
+use uuid::Uuid;
 
-use super::{ConnError, PendingConnection};
+#[cfg(not(target_arch = "wasm32"))]
+use super::ConnError;
+use super::PendingConnection;
+
+/// Vanilla's player name check: up to 16 characters from `!` to `~`.
+pub(crate) fn is_valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 16 && name.bytes().all(|b| (b'!'..=b'~').contains(&b))
+}
+
+/// Vanilla's offline UUID: a version 3 UUID of `OfflinePlayer:<name>`.
+pub fn offline_uuid(name: &str) -> Uuid {
+    let hash = Md5::digest(format!("OfflinePlayer:{name}"));
+    uuid::Builder::from_md5_bytes(hash.into()).into_uuid()
+}
 
 const OUTBOUND_BYTES: usize = 16 * 1024 * 1024;
 const OUTBOUND_PACKETS: usize = 2048;
@@ -47,6 +63,7 @@ impl Pending {
                 .is_some_and(|since| since.elapsed() >= OUTBOUND_GRACE)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn pop(&mut self) -> Result<Option<Bytes>, ConnError> {
         if self.failed() {
             return Err(ConnError::OutboundFull);
@@ -137,6 +154,7 @@ impl Drop for Outbound {
 }
 
 impl OutboundReceiver {
+    #[cfg(not(target_arch = "wasm32"))]
     /// Renew the grace period only when bytes reach the socket.
     pub(super) fn wrote(&self) -> Result<(), ConnError> {
         let mut out = self.0.outbound.lock().unwrap();
@@ -149,6 +167,7 @@ impl OutboundReceiver {
         Ok(())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn pop(&self) -> Result<Option<Bytes>, ConnError> {
         self.0.outbound.lock().unwrap().pop()
     }
@@ -158,6 +177,7 @@ impl OutboundReceiver {
         self.pop().ok().flatten().ok_or(())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) async fn recv(&self) -> Result<Option<Bytes>, ConnError> {
         loop {
             // Read closure and queue contents under the same lock so the
@@ -175,24 +195,41 @@ impl OutboundReceiver {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) async fn admit_packet(&self, body_len: usize) -> InboundPermit {
+        loop {
+            if let Some(permit) = self.try_admit(body_len) {
+                return permit;
+            }
+            self.0.wake_reader.notified().await;
+        }
+    }
+
+    pub(crate) fn try_admit(&self, body_len: usize) -> Option<InboundPermit> {
         // Charge for decoded values as well as the event. A large packet can
         // take the entire budget, but cannot queue behind any other packets.
         let cost = (body_len * 32).clamp(MIN_PACKET_CHARGE, INBOUND_BUDGET);
-        while self
-            .0
+        self.0
             .inbound_cost
             .try_update(Relaxed, Relaxed, |used| {
                 (used + cost <= INBOUND_BUDGET).then_some(used + cost)
             })
-            .is_err()
-        {
-            self.0.wake_reader.notified().await;
-        }
-        InboundPermit {
+            .ok()?;
+        Some(InboundPermit {
             queue: self.0.clone(),
             cost,
+        })
+    }
+
+    #[cfg(feature = "embedded")]
+    pub(crate) fn drain(&self) -> Result<(Vec<Bytes>, bool), ()> {
+        let mut out = self.0.outbound.lock().unwrap();
+        if out.failed() {
+            return Err(());
         }
+        out.bytes = 0;
+        out.stalled_since = None;
+        Ok((std::mem::take(&mut out.packets).into(), out.sender_closed))
     }
 }
 

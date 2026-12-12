@@ -649,6 +649,8 @@ fn stop(game: &mut Game, source: usize, _: &Context<'_>) -> Result<(), CommandEr
         }
         game.leave(conn, None);
     }
+    #[cfg(feature = "embedded")]
+    crate::host::stop();
     game.shared.shutdown.notify_one();
     Ok(())
 }

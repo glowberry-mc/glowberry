@@ -21,6 +21,7 @@ pub fn configure_allocator() {
 }
 
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn configure_allocator() {}
 
 /// Returns free heap pages to the OS.

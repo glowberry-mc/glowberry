@@ -233,6 +233,11 @@ impl Game {
             }
             let parked = self.parked.swap_remove(index);
             info!(dimension = dimension.id(), "closing an empty dimension");
+            #[cfg(feature = "embedded")]
+            if parked.world.is_embedded() {
+                parked.world.shutdown();
+                continue;
+            }
             let thread: JoinHandle<()> = std::thread::Builder::new()
                 .name("dimension-close".into())
                 .spawn(move || {

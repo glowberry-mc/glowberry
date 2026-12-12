@@ -8,6 +8,7 @@ use std::{
 static EXPERIMENTAL_END: AtomicBool = AtomicBool::new(false);
 
 /// Called at startup, before pregen or the game thread can open a world.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn enable_experimental_end() {
     EXPERIMENTAL_END.store(true, Ordering::Relaxed);
 }

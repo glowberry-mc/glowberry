@@ -2,7 +2,8 @@
 
 use std::{path::Path, sync::Arc};
 
-use glowberry_anvil::{Compression, EntityChunk, RegionStorage};
+use super::io::RegionStorage;
+use glowberry_anvil::{Compression, EntityChunk};
 use glowberry_data::{VERSION_NAME, WORLD_VERSION, spawns::Counts};
 use glowberry_nbt::Compound;
 use tracing::error;
@@ -37,6 +38,11 @@ impl EntityStorage {
             regions: RegionStorage::new(dimension.join("entities"), Compression::default(), 4),
             mobs,
         }
+    }
+
+    #[cfg(feature = "embedded")]
+    pub(super) fn in_memory(regions: RegionStorage, mobs: Arc<MobRegistry>) -> Self {
+        Self { regions, mobs }
     }
 
     fn read_chunk(&mut self, pos: ChunkPos) -> Result<Option<EntityChunk>, String> {

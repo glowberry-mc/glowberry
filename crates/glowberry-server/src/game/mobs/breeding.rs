@@ -200,7 +200,7 @@ impl Game {
         let (pos, id) = (parent.pos, parent.id);
         let registry = self.world.mob_registry();
         let kind = registry.get(parent.type_id).expect("registered parents");
-        let mut child = Mob::new(kind, Uuid::new_v4().as_u128(), pos);
+        let mut child = Mob::new(kind, crate::host::uuid().as_u128(), pos);
         let initialise = parent
             .ty
             .breeding

@@ -2,7 +2,10 @@
 
 use std::{fs, path::PathBuf};
 
-use glowberry_anvil::{Compression, RegionFile, region::SECTOR};
+use glowberry_anvil::{
+    Compression, RegionFile,
+    region::{MemoryRegion, SECTOR},
+};
 
 struct TempDir(PathBuf);
 
@@ -33,6 +36,37 @@ fn bytes(len: usize, seed: u8) -> Vec<u8> {
     (0..len)
         .map(|i| (i as u8).wrapping_mul(31) ^ seed)
         .collect()
+}
+
+#[test]
+fn disk_and_memory_share_region_files() {
+    let dir = TempDir::new("memory");
+    let path = dir.0.join("r.-1.0.mca");
+    let mut disk = RegionFile::open(&path, true).unwrap().unwrap();
+    disk.write(-1, 2, Compression::Uncompressed, b"saved")
+        .unwrap();
+    disk.write(-2, 2, Compression::Uncompressed, b"removed")
+        .unwrap();
+    let big = bytes(SECTOR * 256, 9);
+    disk.write(-3, 2, Compression::Uncompressed, &big).unwrap();
+    drop(disk);
+
+    let mut memory = MemoryRegion::from_bytes(&fs::read(&path).unwrap()).unwrap();
+    let external = || fs::read(dir.0.join("c.-3.2.mcc"));
+    assert_eq!(memory.read(-3, 2, external).unwrap().unwrap(), big);
+    assert_eq!(
+        memory.read(-1, 2, || unreachable!()).unwrap().unwrap(),
+        b"saved"
+    );
+    memory.replace(-2, 2, 0, None);
+    memory.replace(-4, 2, 123, Some(b"new"));
+
+    fs::write(&path, memory.into_bytes()).unwrap();
+    let disk = RegionFile::open(&path, false).unwrap().unwrap();
+    assert_eq!(disk.read(-1, 2).unwrap().unwrap(), b"saved");
+    assert!(disk.read(-2, 2).unwrap().is_none());
+    assert_eq!(disk.read(-3, 2).unwrap().unwrap(), big);
+    assert_eq!(disk.read(-4, 2).unwrap().unwrap(), b"new");
 }
 
 #[test]

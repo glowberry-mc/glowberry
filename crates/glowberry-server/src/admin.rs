@@ -10,7 +10,7 @@ use std::{
     io::ErrorKind,
     net::IpAddr,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::UNIX_EPOCH,
 };
 
 use serde::{Deserialize, Serialize};
@@ -76,8 +76,9 @@ pub struct IpBanEntry {
     pub reason: String,
 }
 
+#[derive(Default)]
 pub struct AdminLists {
-    dir: PathBuf,
+    dir: Option<PathBuf>,
     ops: Vec<OpEntry>,
     whitelist: Vec<WhitelistEntry>,
     whitelist_enabled: bool,
@@ -86,6 +87,13 @@ pub struct AdminLists {
 }
 
 impl AdminLists {
+    fn write_list<T: Serialize>(&self, name: &str, entries: &[T]) {
+        if let Some(dir) = &self.dir {
+            write_list(&dir.join(name), entries, name);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: impl Into<PathBuf>, whitelist_enabled: bool) -> Self {
         let dir = dir.into();
         let mut ops: Vec<OpEntry> = read_list(&dir.join(OPS_FILE), OPS_FILE);
@@ -96,7 +104,7 @@ impl AdminLists {
         let banned_players = read_list(&dir.join(BANNED_PLAYERS_FILE), BANNED_PLAYERS_FILE);
         let banned_ips = read_list(&dir.join(BANNED_IPS_FILE), BANNED_IPS_FILE);
         Self {
-            dir,
+            dir: Some(dir),
             ops,
             whitelist,
             whitelist_enabled,
@@ -137,7 +145,7 @@ impl AdminLists {
             level: 4,
             bypasses_player_limit: false,
         });
-        write_list(&self.dir.join(OPS_FILE), &self.ops, OPS_FILE);
+        self.write_list(OPS_FILE, &self.ops);
         true
     }
 
@@ -147,7 +155,7 @@ impl AdminLists {
         if self.ops.len() == before {
             return false;
         }
-        write_list(&self.dir.join(OPS_FILE), &self.ops, OPS_FILE);
+        self.write_list(OPS_FILE, &self.ops);
         true
     }
 
@@ -164,7 +172,9 @@ impl AdminLists {
     }
 
     pub fn reload_whitelist(&mut self) {
-        self.whitelist = read_list(&self.dir.join(WHITELIST_FILE), WHITELIST_FILE);
+        if let Some(dir) = &self.dir {
+            self.whitelist = read_list(&dir.join(WHITELIST_FILE), WHITELIST_FILE);
+        }
     }
 
     pub fn whitelist_add(&mut self, uuid: Uuid, name: String) -> bool {
@@ -172,11 +182,7 @@ impl AdminLists {
             return false;
         }
         self.whitelist.push(WhitelistEntry { uuid, name });
-        write_list(
-            &self.dir.join(WHITELIST_FILE),
-            &self.whitelist,
-            WHITELIST_FILE,
-        );
+        self.write_list(WHITELIST_FILE, &self.whitelist);
         true
     }
 
@@ -186,11 +192,7 @@ impl AdminLists {
         if self.whitelist.len() == before {
             return false;
         }
-        write_list(
-            &self.dir.join(WHITELIST_FILE),
-            &self.whitelist,
-            WHITELIST_FILE,
-        );
+        self.write_list(WHITELIST_FILE, &self.whitelist);
         true
     }
 
@@ -221,11 +223,7 @@ impl AdminLists {
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
         };
         self.banned_players.push(entry.clone());
-        write_list(
-            &self.dir.join(BANNED_PLAYERS_FILE),
-            &self.banned_players,
-            BANNED_PLAYERS_FILE,
-        );
+        self.write_list(BANNED_PLAYERS_FILE, &self.banned_players);
         Some(entry)
     }
 
@@ -236,11 +234,7 @@ impl AdminLists {
         if self.banned_players.len() == before {
             return false;
         }
-        write_list(
-            &self.dir.join(BANNED_PLAYERS_FILE),
-            &self.banned_players,
-            BANNED_PLAYERS_FILE,
-        );
+        self.write_list(BANNED_PLAYERS_FILE, &self.banned_players);
         true
     }
 
@@ -262,11 +256,7 @@ impl AdminLists {
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
         };
         self.banned_ips.push(entry.clone());
-        write_list(
-            &self.dir.join(BANNED_IPS_FILE),
-            &self.banned_ips,
-            BANNED_IPS_FILE,
-        );
+        self.write_list(BANNED_IPS_FILE, &self.banned_ips);
         Some(entry)
     }
 
@@ -277,11 +267,7 @@ impl AdminLists {
         if self.banned_ips.len() == before {
             return false;
         }
-        write_list(
-            &self.dir.join(BANNED_IPS_FILE),
-            &self.banned_ips,
-            BANNED_IPS_FILE,
-        );
+        self.write_list(BANNED_IPS_FILE, &self.banned_ips);
         true
     }
 
@@ -355,11 +341,7 @@ impl AdminLists {
         self.banned_players
             .retain(|entry| !is_expired(&entry.expires, now));
         if self.banned_players.len() != before {
-            write_list(
-                &self.dir.join(BANNED_PLAYERS_FILE),
-                &self.banned_players,
-                BANNED_PLAYERS_FILE,
-            );
+            self.write_list(BANNED_PLAYERS_FILE, &self.banned_players);
         }
     }
 
@@ -369,11 +351,7 @@ impl AdminLists {
         self.banned_ips
             .retain(|entry| !is_expired(&entry.expires, now));
         if self.banned_ips.len() != before {
-            write_list(
-                &self.dir.join(BANNED_IPS_FILE),
-                &self.banned_ips,
-                BANNED_IPS_FILE,
-            );
+            self.write_list(BANNED_IPS_FILE, &self.banned_ips);
         }
     }
 }
@@ -427,7 +405,7 @@ fn write_list<T: Serialize>(path: &Path, entries: &[T], label: &str) {
 }
 
 fn now_unix_secs() -> i64 {
-    SystemTime::now()
+    crate::host::system_time()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
 }

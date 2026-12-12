@@ -43,7 +43,7 @@ impl Game {
             f64::from(pos.y),
             f64::from(pos.z) + 0.5,
         ];
-        let mut entity = FallingBlock::new(Uuid::new_v4().as_u128(), position, state);
+        let mut entity = FallingBlock::new(crate::host::uuid().as_u128(), position, state);
         entity.id = self.next_entity_id;
         self.next_entity_id += 1;
         entity.damage_per_block = damage_per_block;

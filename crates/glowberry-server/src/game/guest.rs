@@ -8,10 +8,9 @@
 #![allow(unsafe_code)]
 
 use std::{
-    ffi::{CStr, CString, c_char, c_double, c_int, c_void},
+    ffi::{c_char, c_double, c_int, c_void},
     path::Path,
     ptr,
-    time::Instant,
 };
 
 use glowberry_data::{
@@ -28,6 +27,11 @@ use glowberry_protocol::{
     },
 };
 use serde_json::Value;
+#[cfg(unix)]
+use std::{
+    ffi::{CStr, CString},
+    time::Instant,
+};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -1421,6 +1425,7 @@ impl Drop for Guest {
 }
 
 impl Game {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn init_guest(&mut self, guest: Box<Guest>) -> bool {
         let Some(tree) = guest.command_tree_json() else {
             error!("guest did not export its command tree");

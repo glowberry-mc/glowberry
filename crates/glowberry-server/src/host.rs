@@ -1,0 +1,146 @@
+//! Sources of time and randomness used by gameplay. The standalone server
+//! still uses the OS directly. A local server lends its own sources to the
+//! game only while processing a call, including inline generation jobs.
+
+use std::time::SystemTime;
+use uuid::Uuid;
+
+#[cfg(not(feature = "embedded"))]
+pub use getrandom::u64 as entropy;
+#[cfg(not(feature = "embedded"))]
+pub use std::time::Instant;
+
+#[cfg(feature = "embedded")]
+pub use local::*;
+
+#[cfg(all(feature = "plugins", not(feature = "embedded")))]
+pub const fn embedded() -> bool {
+    false
+}
+
+pub fn system_time() -> SystemTime {
+    #[cfg(feature = "embedded")]
+    if let Some(now) = local::now() {
+        return SystemTime::UNIX_EPOCH + now;
+    }
+    SystemTime::now()
+}
+
+pub fn uuid() -> Uuid {
+    #[cfg(feature = "embedded")]
+    if let Some(bytes) = local::random_uuid() {
+        return uuid::Builder::from_random_bytes(bytes).into_uuid();
+    }
+    Uuid::new_v4()
+}
+
+#[cfg(feature = "embedded")]
+mod local {
+    use std::{cell::RefCell, ops::Sub, rc::Rc, time::Duration};
+
+    use crate::rng::Rng;
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Rc<Host>>> = const { RefCell::new(None) };
+    }
+
+    pub struct Host {
+        clock: Box<dyn Fn() -> Duration>,
+        random: RefCell<Rng>,
+        stopped: std::cell::Cell<bool>,
+    }
+
+    impl Host {
+        pub fn new(clock: Box<dyn Fn() -> Duration>, seed: u64) -> Rc<Self> {
+            Rc::new(Self {
+                clock,
+                stopped: false.into(),
+                random: RefCell::new(Rng::seeded(seed)),
+            })
+        }
+
+        pub fn stopped(&self) -> bool {
+            self.stopped.get()
+        }
+
+        pub fn run<T>(self: &Rc<Self>, run: impl FnOnce() -> T) -> T {
+            struct Restore(Option<Rc<Host>>);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    ACTIVE.set(self.0.take());
+                }
+            }
+            let _restore = Restore(ACTIVE.replace(Some(self.clone())));
+            run()
+        }
+    }
+
+    pub fn stop() {
+        ACTIVE.with_borrow(|active| {
+            if let Some(host) = active {
+                host.stopped.set(true);
+            }
+        });
+    }
+
+    pub fn embedded() -> bool {
+        ACTIVE.with_borrow(Option::is_some)
+    }
+
+    pub(super) fn now() -> Option<Duration> {
+        ACTIVE.with_borrow(Clone::clone).map(|host| (host.clock)())
+    }
+
+    pub fn entropy() -> Result<u64, getrandom::Error> {
+        ACTIVE.with_borrow(|active| match active {
+            Some(host) => Ok(host.random.borrow_mut().next_u64()),
+            None => getrandom::u64(),
+        })
+    }
+
+    pub(super) fn random_uuid() -> Option<[u8; 16]> {
+        ACTIVE.with_borrow(|active| {
+            let mut rng = active.as_ref()?.random.borrow_mut();
+            Some(((u128::from(rng.next_u64()) << 64) | u128::from(rng.next_u64())).to_be_bytes())
+        })
+    }
+
+    #[derive(Clone, Copy)]
+    pub enum Instant {
+        Native(std::time::Instant),
+        Local(Duration),
+    }
+
+    impl Instant {
+        pub fn now() -> Self {
+            now().map_or_else(|| Self::Native(std::time::Instant::now()), Self::Local)
+        }
+
+        pub fn elapsed(self) -> Duration {
+            Self::now() - self
+        }
+    }
+
+    #[cfg(test)]
+    impl Sub<Duration> for Instant {
+        type Output = Self;
+        fn sub(self, duration: Duration) -> Self {
+            match self {
+                Self::Native(now) => Self::Native(now - duration),
+                Self::Local(now) => Self::Local(now.saturating_sub(duration)),
+            }
+        }
+    }
+
+    impl Sub for Instant {
+        type Output = Duration;
+
+        fn sub(self, earlier: Self) -> Duration {
+            match (self, earlier) {
+                (Self::Native(now), Self::Native(then)) => now - then,
+                (Self::Local(now), Self::Local(then)) => now.saturating_sub(then),
+                _ => unreachable!("a server keeps one clock"),
+            }
+        }
+    }
+}
