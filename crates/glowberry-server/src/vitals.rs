@@ -162,9 +162,11 @@ impl Vitals {
         self.exhaustion = (self.exhaustion + amount).min(40.0);
     }
 
-    /// One tick of the food clock: exhaustion eats saturation then food,
-    /// a full stomach heals, an empty one starves. Returns starvation
-    /// damage to deal, if any.
+    /// One tick of the food clock. On Peaceful with natural regeneration,
+    /// `peaceful_ticks` first refills a food point every 10 ticks and a
+    /// health and saturation point every 20. Then exhaustion eats
+    /// saturation then food, a full stomach heals and an empty one starves.
+    /// Returns starvation damage to deal, if any. Callers skip dead players.
     pub fn tick_food(&mut self, difficulty: Difficulty, natural_regeneration: bool) -> Option<f32> {
         // The hunger timer sees the refill and any health regained this tick.
         self.peaceful_ticks = (self.peaceful_ticks + 1) % 20;
