@@ -1,0 +1,16 @@
+name: Feature request
+description: Something Glowberry doesn't do yet.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you'd like
+      description: The problem it solves, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: vanilla
+    attributes:
+      label: Is it vanilla behaviour?
+      description: If vanilla has it, say so. If not, say whether it should be optional.

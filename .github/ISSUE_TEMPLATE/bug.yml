@@ -1,0 +1,39 @@
+name: Bug
+description: Something crashes, errors or doesn't work.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start a fresh flat world
+        2. Run `/...`
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Glowberry version or commit
+      description: The release you downloaded, or the commit you built (`git rev-parse --short HEAD`).
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and architecture
+      placeholder: Linux x86_64
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The server log around the problem. Remove anything private.
+      render: text

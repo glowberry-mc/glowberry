@@ -1,0 +1,40 @@
+name: Differs from vanilla
+description: Glowberry behaves differently from a vanilla server of the same version.
+labels: [parity]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe what you see in game or on the wire. Please don't paste or link decompiled Minecraft code: Glowberry is written without copying it (see CONTRIBUTING.md).
+  - type: textarea
+    id: vanilla
+    attributes:
+      label: What vanilla does
+    validations:
+      required: true
+  - type: textarea
+    id: glowberry
+    attributes:
+      label: What Glowberry does
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The same steps on both servers. A seed, coordinates and commands help most.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Glowberry version or commit
+    validations:
+      required: true
+  - type: input
+    id: minecraft
+    attributes:
+      label: Minecraft version
+      placeholder: "26.4"
+    validations:
+      required: true

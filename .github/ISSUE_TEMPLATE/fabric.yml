@@ -1,0 +1,44 @@
+name: Fabric mod problem
+description: A Fabric mod fails to load, is refused at startup or misbehaves.
+labels: [fabric]
+body:
+  - type: input
+    id: mod
+    attributes:
+      label: Mod and version
+      description: A link to the exact file you used (Modrinth or CurseForge).
+    validations:
+      required: true
+  - type: textarea
+    id: others
+    attributes:
+      label: Other mods installed
+      description: Everything else in `mods/`, with versions.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the startup message listing what Glowberry found and how it will run each mod.
+    validations:
+      required: true
+  - type: dropdown
+    id: stock
+    attributes:
+      label: Does it work on a normal Fabric server of the same version?
+      options:
+        - "Yes"
+        - "No"
+        - Not tried
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Glowberry version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: text
