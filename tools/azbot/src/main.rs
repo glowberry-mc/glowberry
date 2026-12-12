@@ -15,7 +15,7 @@
 //! With `--suffocate` it checks in-wall damage inside stone and safety inside glass.
 //! With `--bucket` it places and collects water, then makes obsidian with lava.
 //! With `--cauldron` it fills and drains cauldrons, uses bottles and washes dye.
-//! With `--mob` it summons a pig, attacks it twice and picks up its drops.
+//! With `--mob` it kills a pig with a sword, collects its drops and kills another with `/kill`.
 //! With `--breed` it breeds two cows and checks the calf and experience.
 //! With `--path` it leads a cow around a wall with wheat.
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
@@ -654,16 +654,7 @@ async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
             let result = async {
                 bot.write_command_packet("gamerule spawn_mobs false");
                 bot.write_command_packet("give @s iron_sword 1");
-                bot.write_command_packet("summon pig ~ ~ ~1.5");
-                let mut pig = None;
-                for _ in 0..60 {
-                    pig = bot.nearest_entity_by::<(), With<Pig>>(|_| true)?;
-                    if pig.is_some() {
-                        break;
-                    }
-                    bot.wait_ticks(1).await;
-                }
-                let pig = pig.ok_or_else(|| eyre::eyre!("summoned pig was never tracked"))?;
+                let pig = spider::summoned::<Pig>(&bot, "summon pig ~ ~ ~1.5").await?;
                 let id = pig.minecraft_id()?;
                 bot.wait_ticks(15).await;
                 eyre::ensure!(pig.health()? == 10.0, "pig did not start with 10 health");
@@ -711,6 +702,17 @@ async fn mob(bot: Client, event: Event) -> eyre::Result<()> {
                     .map_or(0, |stack| stack.count());
                 eyre::ensure!((1..=3).contains(&pork), "expected porkchop x1 to x3, got {pork}");
                 println!("[{}] pig health 10 -> 4 -> 0, moved then removed, collected minecraft:porkchop x{pork}", bot.username());
+                let second = spider::summoned::<Pig>(&bot, "summon pig ~ ~ ~3").await?;
+                let id = second.minecraft_id()?;
+                bot.write_command_packet("kill @e[type=pig]");
+                for _ in 0..40 {
+                    bot.wait_ticks(1).await;
+                    if bot.entity_by_minecraft_id(id)?.is_none() {
+                        break;
+                    }
+                }
+                eyre::ensure!(bot.entity_by_minecraft_id(id)?.is_none(), "/kill left the second pig tracked");
+                println!("[{}] /kill removed the second pig", bot.username());
                 Ok::<(), eyre::Report>(())
             }.await;
             if let Err(error) = result {

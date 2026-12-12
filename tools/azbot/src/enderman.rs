@@ -74,8 +74,6 @@ async fn stare(bot: &Client) -> eyre::Result<()> {
         bot.username(),
         health - bot.health()?
     );
-    // Glowberry's `kill` only takes players. A creative player is forgiven,
-    // and stays safe from the endermen still about for the rest of the test.
     bot.write_command_packet("gamemode creative");
     for _ in 0..40 {
         bot.wait_ticks(1).await;

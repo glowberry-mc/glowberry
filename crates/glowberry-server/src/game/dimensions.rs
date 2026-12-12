@@ -120,9 +120,20 @@ impl Game {
 
     /// Every player online, whichever dimension they are in.
     pub(super) fn all_players(&self) -> impl Iterator<Item = &Player> {
-        self.players
-            .iter()
-            .chain(self.parked.iter().flat_map(|parked| &parked.players))
+        self.entity_sets().flat_map(|(_, players, _)| players)
+    }
+
+    /// A selector can inspect every open dimension without swapping worlds.
+    pub(super) fn entity_sets(&self) -> impl Iterator<Item = (Dimension, &[Player], &Entities)> {
+        std::iter::once((self.dimension(), self.players.as_slice(), &self.entities)).chain(
+            self.parked.iter().map(|parked| {
+                (
+                    parked.world.dimension(),
+                    parked.players.as_slice(),
+                    &parked.entities,
+                )
+            }),
+        )
     }
 
     pub(super) fn all_players_mut(&mut self) -> impl Iterator<Item = &mut Player> {

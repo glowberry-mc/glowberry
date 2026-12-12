@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use glowberry_data::{BlockId, BlockState, ItemId, StaticRegistry, TagKey};
+use glowberry_data::{BlockId, BlockState, EntityTypeId, ItemId, StaticRegistry, TagKey};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     Text,
@@ -9,7 +9,11 @@ use glowberry_protocol::{
 };
 use uuid::Uuid;
 
-use super::{CommandError, Game};
+use super::{CommandError, ConnId, Dimension, Game, Player};
+use crate::{
+    entity::{Entities, Slot},
+    game::effects::Living,
+};
 
 pub(super) struct Cursor<'a> {
     pub input: &'a str,
@@ -277,16 +281,24 @@ pub(super) enum Selector {
     Query(Box<Query>),
 }
 
+/// Slots belong to one dimension. A player can move during a command,
+/// so keep the connection rather than an index into the player list.
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    Player(ConnId),
+    Entity(Dimension, Slot),
+}
+
 pub(super) struct Query {
+    alive_only: bool,
     only_players: bool,
     source_only: bool,
     limit: usize,
     order: Order,
     name: Option<(String, bool)>,
-    entity_type: Option<(String, bool)>,
+    entity_type: Option<(&'static str, bool)>,
     origin: [Option<f64>; 3],
-    min_distance: f64,
-    max_distance: f64,
+    distance: Option<(f64, f64)>,
 }
 
 pub(super) const SELECTORS: [(&str, &str); 6] = [
@@ -338,39 +350,71 @@ impl Selector {
     }
 
     pub fn select(&self, game: &Game, source: usize) -> Vec<usize> {
-        let players = &game.players;
+        self.resolve(
+            &game.players[source],
+            game.players.iter().enumerate(),
+            std::iter::empty(),
+        )
+    }
+
+    pub fn select_living(&self, game: &Game, source: usize) -> Vec<Living> {
+        self.resolve(
+            &game.players[source],
+            game.players
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (Living::Player(i), p)),
+            game.entities
+                .mob_slots()
+                .map(|slot| (Living::Mob(slot), &game.entities, slot)),
+        )
+    }
+
+    pub fn select_entities(&self, game: &Game, source: usize) -> Vec<Target> {
+        // An explicit origin or distance (even 0..) limits the search to this dimension.
+        let local = matches!(self, Self::Query(q) if q.source_only || q.distance.is_some()
+            || q.origin.iter().any(Option::is_some));
+        let worlds = || {
+            game.entity_sets()
+                .filter(|(dim, _, _)| !local || *dim == game.dimension())
+        };
+        let players = worlds()
+            .flat_map(|(_, players, _)| players.iter().map(|p| (Target::Player(p.conn), p)));
+        let entities = worlds().flat_map(|(dim, _, entities)| {
+            entities
+                .all_slots()
+                .map(move |slot| (Target::Entity(dim, slot), entities, slot))
+        });
+        self.resolve(&game.players[source], players, entities)
+    }
+
+    /// Each command supplies just the kinds of target it can act on.
+    fn resolve<'a, T>(
+        &self,
+        source: &Player,
+        mut players: impl Iterator<Item = (T, &'a Player)>,
+        entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
+    ) -> Vec<T> {
+        let mut entities = entities.filter(|&(_, pool, slot)| {
+            !pool.removed(slot) && (!slot.is_mob() || pool.mob(slot).health > 0.0)
+        });
         match self {
             Self::Name(name) => players
-                .iter()
-                .position(|p| p.name.eq_ignore_ascii_case(name))
+                .find(|(_, p)| p.name.eq_ignore_ascii_case(name))
+                .map(|(target, _)| target)
                 .into_iter()
                 .collect(),
             Self::Id(uuid) => players
-                .iter()
-                .position(|p| p.uuid == *uuid)
+                .find(|(_, p)| p.uuid == *uuid)
+                .map(|(target, _)| target)
+                .or_else(|| {
+                    entities
+                        .find(|&(_, pool, slot)| pool.identity(slot).1 == uuid.as_u128())
+                        .map(|(target, _, _)| target)
+                })
                 .into_iter()
                 .collect(),
-            Self::Query(query) => query.select(game, source),
-        }
-    }
-}
-
-impl Selector {
-    pub fn select_living(&self, game: &Game, source: usize) -> Vec<super::super::effects::Living> {
-        use super::super::effects::Living;
-        match self {
-            Self::Query(query) => query.select_living(game, source, !query.only_players),
-            Self::Id(uuid) if !game.players.iter().any(|player| player.uuid == *uuid) => game
-                .entities
-                .find_mob_by_uuid(uuid.as_u128())
-                .map(Living::Mob)
-                .into_iter()
-                .collect(),
-            _ => self
-                .select(game, source)
-                .into_iter()
-                .map(Living::Player)
-                .collect(),
+            Self::Query(query) => query.select(source, players, entities),
         }
     }
 }
@@ -398,6 +442,7 @@ impl Query {
             }
         };
         let mut query = Self {
+            alive_only: matches!(kind, 'e' | 'n'),
             only_players,
             source_only,
             limit,
@@ -405,8 +450,7 @@ impl Query {
             name: None,
             entity_type: None,
             origin: [None; 3],
-            min_distance: 0.0,
-            max_distance: f64::INFINITY,
+            distance: None,
         };
         if reader.eat('[') {
             query.options(reader)?;
@@ -469,7 +513,7 @@ impl Query {
                 }
                 1..=3 => self.origin[option - 1] = Some(reader.number()?),
                 4 => {
-                    (self.min_distance, self.max_distance) = distance_range(reader)?;
+                    self.distance = Some(distance_range(reader)?);
                 }
                 5 => {
                     let start = reader.pos;
@@ -518,13 +562,15 @@ impl Query {
                     let inverted = reader.eat('!');
                     reader.skip_whitespace();
                     let kind = parse_resource_location(reader)?;
-                    let kind = if kind.contains(':') {
-                        kind.to_owned()
-                    } else {
-                        format!("minecraft:{kind}")
-                    };
-                    self.only_players |= !inverted && kind == "minecraft:player";
-                    self.entity_type = Some((kind, inverted));
+                    let id = EntityTypeId::from_name(kind).ok_or_else(|| {
+                        CommandError::with_args(
+                            "argument.entity.options.type.invalid",
+                            [normalise_id(kind).into_owned().into()],
+                            Some(value_start),
+                        )
+                    })?;
+                    self.only_players |= !inverted && id.name() == "minecraft:player";
+                    self.entity_type = Some((id.name(), inverted));
                 }
                 _ => unreachable!(),
             }
@@ -538,26 +584,14 @@ impl Query {
         }
     }
 
-    fn select(&self, game: &Game, source: usize) -> Vec<usize> {
-        use super::super::effects::Living;
-        self.select_living(game, source, false)
-            .into_iter()
-            .filter_map(|target| match target {
-                Living::Player(index) => Some(index),
-                Living::Mob(_) => None,
-            })
-            .collect()
-    }
-
-    fn select_living(
+    fn select<'a, T>(
         &self,
-        game: &Game,
-        source: usize,
-        mobs: bool,
-    ) -> Vec<super::super::effects::Living> {
-        use super::super::effects::Living;
+        source: &Player,
+        players: impl Iterator<Item = (T, &'a Player)>,
+        entities: impl Iterator<Item = (T, &'a Entities, Slot)>,
+    ) -> Vec<T> {
         let origin: [f64; 3] =
-            std::array::from_fn(|i| self.origin[i].unwrap_or(game.players[source].position[i]));
+            std::array::from_fn(|i| self.origin[i].unwrap_or(source.position[i]));
         let distance = |position: [f64; 3]| {
             position
                 .into_iter()
@@ -565,44 +599,39 @@ impl Query {
                 .map(|(a, b)| (a - b).powi(2))
                 .sum::<f64>()
         };
-        let range = self.min_distance.powi(2)..=self.max_distance.powi(2);
-        let matches = |kind: &str, name: &str, dist: f64| {
+        let (min, max) = self.distance.unwrap_or((0.0, f64::INFINITY));
+        let range = min.powi(2)..=max.powi(2);
+        let matches = |kind: &str, name: Option<&str>, dist: f64| {
             range.contains(&dist)
                 && self
-                    .name
-                    .as_ref()
-                    .is_none_or(|(filter, inverted)| (name == filter) != *inverted)
-                && self
                     .entity_type
-                    .as_ref()
-                    .is_none_or(|(filter, inverted)| (kind == filter) != *inverted)
+                    .is_none_or(|(filter, inverted)| (kind == filter) != inverted)
+                && self.name.as_ref().is_none_or(|(filter, inverted)| {
+                    let equal = match name {
+                        Some(name) => name == filter,
+                        None => default_name_matches(kind, filter),
+                    };
+                    equal != *inverted
+                })
         };
-        if self.source_only {
-            let player = &game.players[source];
-            return matches("minecraft:player", &player.name, distance(player.position))
-                .then_some(Living::Player(source))
-                .into_iter()
-                .collect();
-        }
-        let mut candidates: Vec<_> = game
-            .players
-            .iter()
-            .enumerate()
-            .filter_map(|(index, player)| {
+        let mut candidates: Vec<_> = players
+            .filter_map(|(target, player)| {
+                if self.source_only && player.conn != source.conn
+                    || self.alive_only && player.vitals.is_dead()
+                {
+                    return None;
+                }
                 let dist = distance(player.position);
-                matches("minecraft:player", &player.name, dist)
-                    .then_some((Living::Player(index), dist))
+                matches("minecraft:player", Some(&player.name), dist).then_some((target, dist))
             })
             .collect();
-        if mobs {
-            candidates.extend(game.entities.mob_slots().filter_map(|slot| {
-                let mob = game.entities.mob(slot);
-                let dist = distance(mob.pos);
-                let kind = mob.type_id.name();
-                let custom_name = mob.extra.as_ref().and_then(|extra| extra.str("CustomName"));
+        if !self.only_players && !self.source_only {
+            candidates.extend(entities.filter_map(|(target, pool, slot)| {
+                let dist = distance(pool.identity(slot).2);
+                let (kind, custom) = pool.description(slot);
                 let name =
-                    custom_name.unwrap_or_else(|| kind.strip_prefix("minecraft:").unwrap_or(kind));
-                (mob.health > 0.0 && matches(kind, name, dist)).then_some((Living::Mob(slot), dist))
+                    custom.and_then(|tag| tag.as_str().or_else(|| tag.as_compound()?.str("text")));
+                matches(kind, name, dist).then_some((target, dist))
             }));
         }
         match self.order {
@@ -619,6 +648,21 @@ impl Query {
         candidates.truncate(self.limit);
         candidates.into_iter().map(|(target, _)| target).collect()
     }
+}
+
+/// Unnamed mobs use their display name in selectors, e.g. "Pig" or "Magma Cube".
+fn default_name_matches(kind: &str, filter: &str) -> bool {
+    let path = kind.strip_prefix("minecraft:").unwrap_or(kind);
+    let mut initial = true;
+    filter.bytes().eq(path.bytes().map(|byte| {
+        let letter = if initial {
+            byte.to_ascii_uppercase()
+        } else {
+            byte
+        };
+        initial = byte == b'_';
+        if initial { b' ' } else { letter }
+    }))
 }
 
 fn distance_range(reader: &mut Cursor<'_>) -> Result<(f64, f64), CommandError> {
@@ -1463,6 +1507,13 @@ mod tests {
             ("@a", true, false, 0, "argument.entity.toomany"),
             ("@e", false, true, 0, "argument.player.entities"),
             ("@", false, true, 1, "argument.entity.selector.missing"),
+            (
+                "@e[type=!pgi]",
+                false,
+                false,
+                8,
+                "argument.entity.options.type.invalid",
+            ),
             (
                 "12345678901234567",
                 false,

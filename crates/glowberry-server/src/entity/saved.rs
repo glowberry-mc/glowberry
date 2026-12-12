@@ -27,7 +27,7 @@ pub struct SavedFields {
     health: i16,
     pub fire: i16,
     pub no_gravity: bool,
-    extra: Option<Arc<Compound>>,
+    pub(super) extra: Option<Arc<Compound>>,
 }
 
 impl Default for SavedFields {

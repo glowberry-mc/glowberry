@@ -221,46 +221,112 @@ fn give(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), Com
 
 /// Vanilla's `[Item Name]` display text used in `/give` feedback and errors.
 pub(crate) fn item_display_name(stack: &ItemStack) -> Text {
+    Text::translate("chat.square_brackets", [item_name(stack).into()])
+}
+
+fn item_name(stack: &ItemStack) -> Text {
     let item = stack.item();
-    let path = item
-        .name()
-        .strip_prefix("minecraft:")
-        .unwrap_or(item.name());
-    let key = if item.placed_block().is_some() {
-        format!("block.minecraft.{path}")
+    let kind = if item.placed_block().is_some() {
+        "block"
     } else {
-        format!("item.minecraft.{path}")
+        "item"
     };
-    let item_text = Text::from_nbt(glowberry_nbt::Tag::compound(
+    translated_name(kind, item.name())
+}
+
+fn translated_name(kind: &str, id: &str) -> Text {
+    let key = format!("{kind}.{}", id.replace(':', "."));
+    Text::from_nbt(glowberry_nbt::Tag::compound(
         glowberry_nbt::Compound::new().with("translate", key),
-    ));
-    Text::translate("chat.square_brackets", [item_text.into()])
+    ))
+}
+
+fn entity_name(entities: &crate::entity::Entities, slot: crate::entity::Slot) -> Text {
+    use crate::entity::{FALLING_BLOCKS, ITEMS};
+
+    let (kind, custom) = entities.description(slot);
+    if let Some(name) = custom {
+        return Text::from_nbt(name.clone());
+    }
+    match slot.pool() {
+        ITEMS => item_name(&entities.item(slot).stack),
+        FALLING_BLOCKS => {
+            let block = entities.falling_block(slot).state.block();
+            Text::translate(
+                "entity.minecraft.falling_block_type",
+                [translated_name("block", block.name()).into()],
+            )
+        }
+        _ if slot.is_mob() => Text::translate(entities.mob(slot).ty.translation, []),
+        _ => translated_name("entity", kind),
+    }
 }
 
 fn kill(game: &mut Game, source: usize, context: &Context<'_>) -> Result<(), CommandError> {
-    let targets: Vec<_> = select(game, source, context, "targets")?
-        .into_iter()
-        .map(|index| game.players[index].conn)
-        .collect();
-    for &conn in &targets {
-        if let Some(index) = game.players.iter().position(|p| p.conn == conn) {
-            game.kill(index);
+    use crate::vitals::DamageKind;
+    use arguments::Target;
+
+    // Take the whole selection before any of the deaths can add drops.
+    let sender = game.players[source].conn;
+    let targets = match context.get("targets") {
+        Some(Argument::Entity(selector, _)) => selector.select_entities(game, source),
+        _ => vec![Target::Player(sender)],
+    };
+    let count = targets.len();
+    if count == 0 {
+        return Err(CommandError::new("argument.entity.notfound.entity"));
+    }
+
+    let mut name = None;
+    let mut discard = std::collections::HashSet::new();
+    for target in targets {
+        match target {
+            Target::Player(conn) => {
+                if let Some(index) = game.locate(conn) {
+                    if count == 1 {
+                        name = Some(display_name(&game.players[index]));
+                    }
+                    game.kill(index);
+                }
+            }
+            Target::Entity(dimension, slot) => {
+                game.enter(dimension);
+                if count == 1 {
+                    name = Some(entity_name(&game.entities, slot));
+                }
+                if slot.is_mob() {
+                    game.damage_mob(
+                        slot,
+                        f32::MAX,
+                        DamageKind::GenericKill.registry_name(),
+                        None,
+                        0,
+                        true,
+                    );
+                } else {
+                    discard.insert((dimension, slot));
+                }
+            }
         }
     }
-    let response = match targets[..] {
-        [conn] => match game.players.iter().find(|p| p.conn == conn) {
-            Some(target) => Text::translate(
-                "commands.kill.success.single",
-                [display_name(target).into()],
-            ),
-            None => return Ok(()),
-        },
-        _ => Text::translate(
-            "commands.kill.success.multiple",
-            [(targets.len() as i32).into()],
-        ),
-    };
-    feedback(game, source, response);
+    // Remove non-living entities in one pass per dimension, before a
+    // falling block can land or primed TNT can explode.
+    for dimension in Dimension::ALL {
+        if !discard.is_empty() && game.is_open(dimension) {
+            game.enter(dimension);
+            let gone = game
+                .entities
+                .remove_where(|_, slot| discard.remove(&(dimension, slot)));
+            game.untrack_entities(&gone);
+        }
+    }
+    if let Some(source) = game.locate(sender) {
+        let response = match name {
+            Some(name) => Text::translate("commands.kill.success.single", [name.into()]),
+            None => Text::translate("commands.kill.success.multiple", [(count as i32).into()]),
+        };
+        feedback(game, source, response);
+    }
     Ok(())
 }
 
@@ -652,3 +718,6 @@ impl Facing {
         player.send(&play::PlayerLookAt { position, entity });
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -51,7 +51,7 @@ fn section_key([x, y, z]: [i64; 3]) -> SectionKey {
 }
 
 /// Pool and index are packed into four bytes in the tick and section lists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Slot(u32);
 
 impl Slot {
@@ -273,7 +273,6 @@ impl Entities {
             .filter(|slot| slot.pool() == ITEMS)
     }
 
-    #[cfg(test)]
     pub fn all_slots(&self) -> impl Iterator<Item = Slot> + '_ {
         self.order.iter().copied()
     }
@@ -483,17 +482,53 @@ impl Entities {
         }
     }
 
+    /// Registry id and optional custom name used by selectors and command feedback.
+    pub fn description(&self, slot: Slot) -> (&'static str, Option<&glowberry_nbt::Tag>) {
+        use glowberry_protocol::item::{Component, ComponentType};
+
+        let (kind, extra) = match slot.pool() {
+            ITEMS => (saved::ITEM, &self.item(slot).saved.extra),
+            ORBS => (saved::ORB, &self.orb(slot).saved.extra),
+            ARROWS => (arrow::NAME, &self.arrow(slot).extra),
+            FALLING_BLOCKS => (falling_block::NAME, &self.falling_block(slot).extra),
+            TNT => (tnt::NAME, &self.tnt(slot).extra),
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => {
+                let ball = self.fireball(slot);
+                (ball.name(), &ball.extra)
+            }
+            EYES => (eye::NAME, &self.eye(slot).saved.extra),
+            _ => {
+                let mob = self.mob(slot);
+                (mob.type_id.name(), &mob.extra)
+            }
+        };
+        let custom = extra.as_ref().and_then(|nbt| nbt.get("CustomName"));
+        if custom.is_none()
+            && slot.pool() == ITEMS
+            && let Some(patch) = self.item(slot).stack.patch()
+            && let Some(key) = ComponentType::from_name("minecraft:custom_name")
+            && let Some(Some(Component::Text(name))) = patch.get(key)
+        {
+            return (kind, Some(name));
+        }
+        (kind, custom)
+    }
+
+    pub fn removed(&self, slot: Slot) -> bool {
+        match slot.pool() {
+            ITEMS => self.item(slot).removed,
+            ORBS => self.orb(slot).count <= 0,
+            ARROWS => self.arrow(slot).removed,
+            FALLING_BLOCKS => self.falling_block(slot).removed,
+            TNT => self.tnt(slot).removed,
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => self.fireball(slot).removed,
+            EYES => self.eye(slot).expired(),
+            _ => self.mob(slot).death_ticks >= 20,
+        }
+    }
+
     pub fn sweep(&mut self) -> Vec<i32> {
-        self.remove_where(|entities, slot| match slot.pool() {
-            ITEMS => entities.item(slot).removed,
-            ORBS => entities.orb(slot).count <= 0,
-            ARROWS => entities.arrow(slot).removed,
-            FALLING_BLOCKS => entities.falling_block(slot).removed,
-            TNT => entities.tnt(slot).removed,
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS => entities.fireball(slot).removed,
-            EYES => entities.eye(slot).expired(),
-            _ => entities.mob(slot).death_ticks >= 20,
-        })
+        self.remove_where(|entities, slot| entities.removed(slot))
     }
 
     /// Removes matching entities without disturbing the order of survivors.
