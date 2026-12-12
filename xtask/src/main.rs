@@ -41,10 +41,11 @@ fn main() -> ExitCode {
         Some("ram") => ram::run(env::args().skip(2)),
         Some("worlddiff") => worlddiff::run(env::args().skip(2)),
         Some("worldgen-bench") => worldgen_bench::run(env::args().skip(2)),
+        Some("pregen-bench") => worldgen_bench::run_pregen(env::args().skip(2)),
         Some("redstone-bench") => redstone_bench::run(env::args().skip(2)),
         _ => {
             eprintln!(
-                "usage: cargo xtask datagen | client <address> [username] | ram [options] | worlddiff [options] | worldgen-bench [options] | redstone-bench [options]"
+                "usage: cargo xtask datagen | client <address> [username] | ram [options] | worlddiff [options] | worldgen-bench [options] | pregen-bench [options] | redstone-bench [options]"
             );
             return ExitCode::FAILURE;
         }

@@ -55,6 +55,12 @@ struct StageTimers {
     shapes_ns: u64,
     light_ns: u64,
     populate_ns: u64,
+    worker_idle_ns: u64,
+    lock_wait_ns: u64,
+    coord_ns: u64,
+    max_active_terrain: usize,
+    max_active_decorate: usize,
+    max_slots: usize,
 }
 
 struct Hashes {
@@ -139,6 +145,7 @@ pub fn run(config: &Config, mut args: impl Iterator<Item = String>) -> Result<()
     let mut world = World::in_memory_overworld(overworld.clone(), opts.seed, opts.structures);
     let init_ms = init_started.elapsed().as_secs_f64() * 1e3;
 
+    let cpu_before_ms = process_cpu_ms().unwrap_or(0.0);
     let (first_ms, all_ms, stages, partial_heap_bytes) = match opts.mode {
         Mode::Single => run_single(&overworld, &mut world, &order, first_count),
         Mode::Multi => run_multi(
@@ -150,10 +157,13 @@ pub fn run(config: &Config, mut args: impl Iterator<Item = String>) -> Result<()
             opts.threads,
         ),
     };
+    let cpu_ms = (process_cpu_ms().unwrap_or(cpu_before_ms) - cpu_before_ms).max(0.0);
 
     let chunk_heap_bytes: usize = order.iter().map(|pos| world.chunks[pos].heap_bytes()).sum();
     let rss_bytes = crate::rss_bytes().unwrap_or(0);
     let peak_rss_bytes = peak_rss_bytes().unwrap_or(rss_bytes);
+    crate::memory::trim();
+    let settled_rss_bytes = crate::rss_bytes().unwrap_or(rss_bytes);
 
     let hashes = opts.hash.then(|| hash_world(&world, opts.radius));
     if let (Some(expected), Some(actual)) = (&opts.verify_hash, &hashes)
@@ -182,8 +192,10 @@ pub fn run(config: &Config, mut args: impl Iterator<Item = String>) -> Result<()
             "init_ms": init_ms,
             "first_ms": first_ms,
             "all_ms": all_ms,
+            "cpu_ms": cpu_ms,
             "rss_bytes": rss_bytes,
             "peak_rss_bytes": peak_rss_bytes,
+            "settled_rss_bytes": settled_rss_bytes,
             "chunk_heap_bytes": chunk_heap_bytes,
             "partial_heap_bytes": partial_heap_bytes,
         });
@@ -197,6 +209,12 @@ pub fn run(config: &Config, mut args: impl Iterator<Item = String>) -> Result<()
                 "shapes_ms": stages.shapes_ns as f64 / 1e6,
                 "light_ms": stages.light_ns as f64 / 1e6,
                 "populate_ms": stages.populate_ns as f64 / 1e6,
+                "worker_idle_ms": stages.worker_idle_ns as f64 / 1e6,
+                "lock_wait_ms": stages.lock_wait_ns as f64 / 1e6,
+                "coord_ms": stages.coord_ns as f64 / 1e6,
+                "max_active_terrain": stages.max_active_terrain,
+                "max_active_decorate": stages.max_active_decorate,
+                "max_slots": stages.max_slots,
             });
         }
         if let Some(hashes) = &hashes {
@@ -212,7 +230,7 @@ pub fn run(config: &Config, mut args: impl Iterator<Item = String>) -> Result<()
         println!("{out}");
     } else {
         println!(
-            "mode={} threads={} seed={} chunks={} init={init_ms:.2}ms first_{first_count}={first_ms:.2}ms all_{}={all_ms:.2}ms rss={:.1}MiB peak_rss={:.1}MiB chunk_heap={:.1}MiB",
+            "mode={} threads={} seed={} chunks={} init={init_ms:.2}ms first_{first_count}={first_ms:.2}ms all_{}={all_ms:.2}ms cpu={cpu_ms:.1}ms rss={:.1}MiB peak_rss={:.1}MiB settled_rss={:.1}MiB chunk_heap={:.1}MiB",
             match opts.mode {
                 Mode::Single => "single",
                 Mode::Multi => "multi",
@@ -226,11 +244,12 @@ pub fn run(config: &Config, mut args: impl Iterator<Item = String>) -> Result<()
             order.len(),
             rss_bytes as f64 / (1024.0 * 1024.0),
             peak_rss_bytes as f64 / (1024.0 * 1024.0),
+            settled_rss_bytes as f64 / (1024.0 * 1024.0),
             chunk_heap_bytes as f64 / (1024.0 * 1024.0),
         );
         if opts.stages {
             println!(
-                "stages: terrain={:.2}ms ({} chunks) begin_structures={:.2}ms decorate={:.2}ms ({} chunks) shapes={:.2}ms light={:.2}ms populate={:.2}ms",
+                "stages: terrain={:.2}ms ({} chunks) begin_structures={:.2}ms decorate={:.2}ms ({} chunks) shapes={:.2}ms light={:.2}ms populate={:.2}ms idle={:.2}ms lock={:.2}ms coord={:.2}ms max_active=({}t,{}d) max_slots={}",
                 stages.terrain_ns as f64 / 1e6,
                 stages.terrain_chunks,
                 stages.begin_structures_ns as f64 / 1e6,
@@ -239,6 +258,12 @@ pub fn run(config: &Config, mut args: impl Iterator<Item = String>) -> Result<()
                 stages.shapes_ns as f64 / 1e6,
                 stages.light_ns as f64 / 1e6,
                 stages.populate_ns as f64 / 1e6,
+                stages.worker_idle_ns as f64 / 1e6,
+                stages.lock_wait_ns as f64 / 1e6,
+                stages.coord_ns as f64 / 1e6,
+                stages.max_active_terrain,
+                stages.max_active_decorate,
+                stages.max_slots,
             );
         }
         if let Some(hashes) = &hashes {
@@ -350,32 +375,123 @@ fn run_multi(
     threads: usize,
 ) -> (f64, f64, StageTimers, usize) {
     let first_target = ((2 * first_radius + 1) * (2 * first_radius + 1)) as usize;
+    let total_target = order.len();
+    let order_vec = order.to_vec();
     let staged: Arc<dyn Staged> = overworld.clone();
-    let (tx, rx) = channel();
-    let pool = Pool::start(staged, threads, tx);
-    let mut pipeline = Pipeline::new(pool);
-    pipeline.set_views(
-        vec![View {
-            center: ChunkPos { x: 0, z: 0 },
-            radius,
-        }],
-        |_| {},
-    );
+    let (ready_tx, ready_rx) = channel::<(ChunkPos, Box<Chunk>)>();
 
-    let mut cave_spawners: HashMap<ChunkPos, Vec<[i32; 3]>> = HashMap::new();
+    // Run Pipeline on its own coordinator thread (mirroring the server's
+    // chunk-io thread) so promotion and lighting on the game thread don't
+    // stall job dispatch.
+    let started = Instant::now();
+    let coord = std::thread::Builder::new()
+        .name("bench-coord".into())
+        .spawn(move || {
+            let (tx, rx) = channel();
+            let pool = Pool::start(staged, threads, tx);
+            let mut pipeline = Pipeline::new(pool);
+            // Circle radius big enough to enclose the full square so corner
+            // chunks keep true radial distance instead of falling back to 0.
+            pipeline.set_views(
+                vec![View {
+                    center: ChunkPos { x: 0, z: 0 },
+                    radius: radius * 2,
+                }],
+                |_| {},
+            );
+            let mut cave_spawners: HashMap<ChunkPos, Vec<[i32; 3]>> = HashMap::new();
+            let mut finished_set: HashSet<ChunkPos> = HashSet::with_capacity(total_target);
+            let mut sent = 0usize;
+            let mut coord_ns = 0u64;
+            let mut max_slots = 0usize;
+
+            let t0 = Instant::now();
+            for &pos in &order_vec {
+                pipeline.want(pos, Stored::Absent);
+            }
+            for item in pipeline.pump(&mut |pos| {
+                if finished_set.contains(&pos) {
+                    Stored::Full
+                } else {
+                    Stored::Absent
+                }
+            }) {
+                finished_set.insert(item.0);
+                pipeline.full_saved(item.0);
+                sent += 1;
+                let _ = ready_tx.send(item);
+            }
+            max_slots = max_slots.max(pipeline.slots_len());
+            coord_ns += t0.elapsed().as_nanos() as u64;
+
+            while sent < total_target {
+                let request = rx.recv().expect("worldgen pool stayed open");
+                let t = Instant::now();
+                let mut handle = |req: Request| match req {
+                    Request::Generated(done) => {
+                        if let super::generation::Done::Decorated {
+                            centre,
+                            ref decoration,
+                            ..
+                        } = done
+                            && !decoration.cave_spawners.is_empty()
+                        {
+                            cave_spawners.insert(centre, decoration.cave_spawners.clone());
+                        }
+                        pipeline.done(done);
+                    }
+                    Request::FindCaveSpider(spots, claim, reply) => {
+                        let found = spots.into_iter().any(|at| {
+                            let pos = storage::spawner_chunk(at);
+                            cave_spawners
+                                .get(&pos)
+                                .is_some_and(|list| list.contains(&at))
+                        });
+                        if !found && let Some(at) = claim {
+                            cave_spawners
+                                .entry(storage::spawner_chunk(at))
+                                .or_default()
+                                .push(at);
+                        }
+                        let _ = reply.send(found);
+                    }
+                    _ => {}
+                };
+                handle(request);
+                while let Ok(more) = rx.try_recv() {
+                    handle(more);
+                }
+                let ready = pipeline.pump(&mut |pos| {
+                    if finished_set.contains(&pos) {
+                        Stored::Full
+                    } else {
+                        Stored::Absent
+                    }
+                });
+                let _ = pipeline.sweep();
+                max_slots = max_slots.max(pipeline.slots_len());
+                for item in ready {
+                    finished_set.insert(item.0);
+                    pipeline.full_saved(item.0);
+                    sent += 1;
+                    let _ = ready_tx.send(item);
+                }
+                coord_ns += t.elapsed().as_nanos() as u64;
+            }
+            let metrics = pipeline.pool_metrics();
+            drop(pipeline);
+            (metrics, coord_ns, max_slots)
+        })
+        .expect("spawning coordinator thread");
+
     let mut stages = StageTimers::default();
     let mut finished_total = 0usize;
     let mut finished_first = 0usize;
     let mut first_ms = 0.0;
 
-    let started = Instant::now();
-    for &pos in order {
-        pipeline.want(pos, Stored::Absent);
-    }
-    let ready = pipeline.pump(&mut |_| Stored::Absent);
-    for (pos, chunk) in ready {
+    while finished_total < total_target {
+        let (pos, chunk) = ready_rx.recv().expect("coordinator stayed open");
         promote_chunk(world, pos, chunk, &mut stages);
-        pipeline.full_saved(pos);
         finished_total += 1;
         if pos.x.abs().max(pos.z.abs()) <= first_radius {
             finished_first += 1;
@@ -385,63 +501,18 @@ fn run_multi(
         }
     }
 
-    while finished_total < order.len() {
-        let request = rx.recv().expect("worldgen pool stayed open");
-        let mut handle = |req: Request| match req {
-            Request::Generated(done) => {
-                if let super::generation::Done::Decorated {
-                    centre,
-                    ref decoration,
-                    ..
-                } = done
-                    && !decoration.cave_spawners.is_empty()
-                {
-                    cave_spawners.insert(centre, decoration.cave_spawners.clone());
-                }
-                pipeline.done(done);
-            }
-            Request::FindCaveSpider(spots, claim, reply) => {
-                let found = spots.into_iter().any(|at| {
-                    let pos = storage::spawner_chunk(at);
-                    cave_spawners
-                        .get(&pos)
-                        .is_some_and(|list| list.contains(&at))
-                        || world
-                            .chunks
-                            .get(&pos)
-                            .is_some_and(|chunk| storage::cave_spider_spawner(chunk, at))
-                });
-                if !found && let Some(at) = claim {
-                    cave_spawners
-                        .entry(storage::spawner_chunk(at))
-                        .or_default()
-                        .push(at);
-                }
-                let _ = reply.send(found);
-            }
-            _ => {}
-        };
-        handle(request);
-        while let Ok(more) = rx.try_recv() {
-            handle(more);
-        }
-        let ready = pipeline.pump(&mut |_| Stored::Absent);
-        let _ = pipeline.sweep();
-        for (pos, chunk) in ready {
-            promote_chunk(world, pos, chunk, &mut stages);
-            pipeline.full_saved(pos);
-            finished_total += 1;
-            if pos.x.abs().max(pos.z.abs()) <= first_radius {
-                finished_first += 1;
-                if finished_first == first_target && first_ms == 0.0 {
-                    first_ms = started.elapsed().as_secs_f64() * 1e3;
-                }
-            }
-        }
-    }
-
     let all_ms = started.elapsed().as_secs_f64() * 1e3;
-    drop(pipeline);
+    let (metrics, coord_ns, max_slots) = coord.join().expect("coordinator finished");
+    stages.terrain_ns = metrics.terrain_ns;
+    stages.terrain_chunks = metrics.terrain_jobs as usize;
+    stages.decorate_ns = metrics.decorate_ns;
+    stages.decorate_chunks = metrics.decorate_jobs as usize;
+    stages.worker_idle_ns = metrics.idle_ns;
+    stages.lock_wait_ns = metrics.lock_wait_ns;
+    stages.coord_ns = coord_ns;
+    stages.max_active_terrain = metrics.max_active_terrain;
+    stages.max_active_decorate = metrics.max_active_decorate;
+    stages.max_slots = max_slots;
     (first_ms, all_ms, stages, 0)
 }
 
@@ -633,7 +704,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Peak resident set size from Linux `/proc/self/status` (`VmHWM`).
-fn peak_rss_bytes() -> Option<u64> {
+pub(super) fn peak_rss_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     for line in status.lines() {
         if let Some(rest) = line.strip_prefix("VmHWM:") {
@@ -642,4 +713,17 @@ fn peak_rss_bytes() -> Option<u64> {
         }
     }
     None
+}
+
+/// Process total CPU time (user + sys across all threads) in milliseconds from
+/// Linux `/proc/self/stat`.
+pub(super) fn process_cpu_ms() -> Option<f64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let after_comm = stat.rsplit_once(')')?.1;
+    let mut fields = after_comm.split_whitespace();
+    // After `comm`, field 0 is state (field 3 overall); utime is field 14 -> index 11.
+    let utime: u64 = fields.nth(11)?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    // Linux USER_HZ is 100 ticks/sec (10 ms per tick).
+    Some((utime + stime) as f64 * 10.0)
 }

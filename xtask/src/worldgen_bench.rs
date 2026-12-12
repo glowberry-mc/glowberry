@@ -469,3 +469,156 @@ fn print_summary(
         );
     }
 }
+
+const PREGEN_USAGE: &str = "usage: cargo xtask pregen-bench [--threads 1,2,4,8] [--runs N] [--seed N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N]";
+
+pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
+    let mut thread_counts: Vec<usize> = vec![1, 2, 4, 8];
+    let mut runs: usize = 3;
+    let mut seed: i64 = 114_862_964_781_274_189;
+    let mut warmup_blocks: i32 = 512;
+    let mut centre_x: i32 = 1_000_000;
+    let mut centre_z: i32 = 1_000_000;
+    let mut radius_blocks: i32 = 1024;
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--threads" => {
+                let list = args.next().ok_or("--threads needs a comma-separated list")?;
+                thread_counts = list
+                    .split(',')
+                    .map(|s| s.trim().parse::<usize>())
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                if thread_counts.is_empty() || thread_counts.contains(&0) {
+                    return Err("--threads must list positive counts".into());
+                }
+            }
+            "--runs" => {
+                runs = args.next().ok_or("--runs needs a count")?.parse()?;
+                if runs == 0 {
+                    return Err("--runs must be at least 1".into());
+                }
+            }
+            "--seed" => seed = args.next().ok_or("--seed needs an integer")?.parse()?,
+            "--warmup-blocks" => {
+                warmup_blocks = args
+                    .next()
+                    .ok_or("--warmup-blocks needs an integer")?
+                    .parse()?;
+            }
+            "--centre-x" => {
+                centre_x = args.next().ok_or("--centre-x needs an integer")?.parse()?;
+            }
+            "--centre-z" => {
+                centre_z = args.next().ok_or("--centre-z needs an integer")?.parse()?;
+            }
+            "--radius-blocks" => {
+                radius_blocks = args
+                    .next()
+                    .ok_or("--radius-blocks needs an integer")?
+                    .parse()?;
+            }
+            "-h" | "--help" => {
+                println!("{PREGEN_USAGE}");
+                return Ok(());
+            }
+            other => return Err(format!("unknown option {other}\n{PREGEN_USAGE}").into()),
+        }
+    }
+
+    let root = workspace_root();
+    let target = root.join("target");
+    let content = target.join("glowberry-content");
+    let data = generated_data_dir()?;
+    let binary = target.join("release/glowberry");
+
+    let status = Command::new("cargo")
+        .current_dir(&root)
+        .args(["build", "--release", "-p", "glowberry-server"])
+        .status()?;
+    if !status.success() {
+        return Err("building glowberry-server failed".into());
+    }
+
+    let status = Command::new(&binary)
+        .arg("bake")
+        .env("GLOWBERRY_CACHE", &content)
+        .env("GLOWBERRY_DATA_DIR", &data)
+        .env("GLOWBERRY_EULA", "true")
+        .status()?;
+    if !status.success() {
+        return Err("baking content images failed".into());
+    }
+
+    println!(
+        "Native pregen benchmark: seed={seed}, warmup={warmup_blocks}b at (0,0), timed={radius_blocks}b at ({centre_x},{centre_z}), runs={runs}"
+    );
+    println!(
+        "| Threads | Chunks/s (med [range]) | Elapsed (ms) | CPU (ms) | Peak RSS | Settled RSS | Written |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+
+    for threads in thread_counts {
+        let mut rates = Vec::with_capacity(runs);
+        let mut elapsed = Vec::with_capacity(runs);
+        let mut cpus = Vec::with_capacity(runs);
+        let mut peaks = Vec::with_capacity(runs);
+        let mut settled = Vec::with_capacity(runs);
+        let mut written = Vec::with_capacity(runs);
+
+        for _ in 0..runs {
+            let output = Command::new(&binary)
+                .args([
+                    "pregen-bench",
+                    "--seed",
+                    &seed.to_string(),
+                    "--threads",
+                    &threads.to_string(),
+                    "--warmup-blocks",
+                    &warmup_blocks.to_string(),
+                    "--centre-x",
+                    &centre_x.to_string(),
+                    "--centre-z",
+                    &centre_z.to_string(),
+                    "--radius-blocks",
+                    &radius_blocks.to_string(),
+                    "--json",
+                ])
+                .env("GLOWBERRY_CACHE", &content)
+                .env("GLOWBERRY_DATA_DIR", &data)
+                .env("GLOWBERRY_EULA", "true")
+                .output()?;
+            if !output.status.success() {
+                return Err(format!(
+                    "pregen-bench failed:\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                )
+                .into());
+            }
+            let stdout = String::from_utf8(output.stdout)?;
+            let line = stdout
+                .lines()
+                .rev()
+                .find(|l| l.starts_with('{'))
+                .ok_or("no JSON output from glowberry pregen-bench")?;
+            let json: Value = serde_json::from_str(line)?;
+            rates.push(json["chunks_per_sec"].as_f64().unwrap_or(0.0));
+            elapsed.push(json["elapsed_ms"].as_f64().unwrap_or(0.0));
+            cpus.push(json["cpu_ms"].as_f64().unwrap_or(0.0));
+            peaks.push(json["peak_rss_bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
+            settled.push(json["settled_rss_bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
+            written.push(json["bytes_written"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
+        }
+
+        let (rate_med, rate_min, rate_max) = stats(rates.into_iter());
+        let (el_med, _, _) = stats(elapsed.into_iter());
+        let (cpu_med, _, _) = stats(cpus.into_iter());
+        let (peak_med, _, _) = stats(peaks.into_iter());
+        let (set_med, _, _) = stats(settled.into_iter());
+        let (wr_med, _, _) = stats(written.into_iter());
+        println!(
+            "| {threads} | {rate_med:.1} [{rate_min:.1}..{rate_max:.1}] | {el_med:.1} | {cpu_med:.1} | {peak_med:.1} MiB | {set_med:.1} MiB | {wr_med:.2} MiB |"
+        );
+    }
+    Ok(())
+}

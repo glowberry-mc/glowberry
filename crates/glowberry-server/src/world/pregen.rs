@@ -3,13 +3,14 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{
-    ChunkPos, Dimension, Loaded, World, entity_storage::EntityWrite, pipeline::around, storage,
+    ChunkPos, Dimension, Loaded, World, bench, entity_storage::EntityWrite, pipeline::around,
+    storage,
 };
 use crate::config::Config;
 
@@ -219,4 +220,237 @@ fn save_entities(
             append: false,
         },
     );
+}
+
+const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--seed N] [--threads N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N] [--world DIR] [--keep-world] [--json]";
+
+/// Full-server pregeneration benchmark (terrain, decoration, light, entity
+/// saves, region compression and disk flush) following the published
+/// warm-up + off-origin square methodology.
+pub fn run_bench(base_config: &Config, mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    let mut seed: i64 = 114_862_964_781_274_189;
+    let mut threads: usize = base_config.worldgen_threads;
+    let mut warmup_blocks: i32 = 512;
+    let mut centre_x: i32 = 1_000_000;
+    let mut centre_z: i32 = 1_000_000;
+    let mut radius_blocks: i32 = 1024;
+    let mut world_dir: Option<PathBuf> = None;
+    let mut keep_world = false;
+    let mut json = false;
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--seed" => {
+                seed = args
+                    .next()
+                    .ok_or("--seed needs an integer")?
+                    .parse()
+                    .map_err(|e| format!("invalid --seed: {e}"))?;
+            }
+            "--threads" => {
+                threads = args
+                    .next()
+                    .ok_or("--threads needs an integer")?
+                    .parse()
+                    .map_err(|e| format!("invalid --threads: {e}"))?;
+                if threads == 0 {
+                    return Err("--threads must be at least 1".into());
+                }
+            }
+            "--warmup-blocks" => {
+                warmup_blocks = args
+                    .next()
+                    .ok_or("--warmup-blocks needs an integer")?
+                    .parse()
+                    .map_err(|e| format!("invalid --warmup-blocks: {e}"))?;
+                if warmup_blocks < 0 {
+                    return Err("--warmup-blocks must be >= 0".into());
+                }
+            }
+            "--centre-x" => {
+                centre_x = args
+                    .next()
+                    .ok_or("--centre-x needs an integer")?
+                    .parse()
+                    .map_err(|e| format!("invalid --centre-x: {e}"))?;
+            }
+            "--centre-z" => {
+                centre_z = args
+                    .next()
+                    .ok_or("--centre-z needs an integer")?
+                    .parse()
+                    .map_err(|e| format!("invalid --centre-z: {e}"))?;
+            }
+            "--radius-blocks" => {
+                radius_blocks = args
+                    .next()
+                    .ok_or("--radius-blocks needs an integer")?
+                    .parse()
+                    .map_err(|e| format!("invalid --radius-blocks: {e}"))?;
+                if radius_blocks <= 0 {
+                    return Err("--radius-blocks must be > 0".into());
+                }
+            }
+            "--world" => {
+                world_dir = Some(PathBuf::from(args.next().ok_or("--world needs a path")?));
+            }
+            "--keep-world" => keep_world = true,
+            "--json" => json = true,
+            "-h" | "--help" => {
+                println!("{PREGEN_BENCH_USAGE}");
+                return Ok(());
+            }
+            other => return Err(format!("unknown option {other}\n{PREGEN_BENCH_USAGE}")),
+        }
+    }
+
+    let temp_dir = world_dir.unwrap_or_else(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        std::env::temp_dir().join(format!(
+            "glowberry-pregen-bench-{}-{nanos}",
+            std::process::id()
+        ))
+    });
+    fs::create_dir(&temp_dir)
+        .map_err(|e| format!("creating fresh world {}: {e}", temp_dir.display()))?;
+
+    let mut config = base_config.clone();
+    config.world = temp_dir.clone();
+    config.seed = Some(seed);
+    config.worldgen_threads = threads;
+
+    let result = (|| -> Result<(), String> {
+        let mut world = World::open(&config)?;
+
+        let warmup_chunks = if warmup_blocks > 0 {
+            let r = warmup_blocks.div_euclid(16).max(1);
+            let count = pregen_square(&mut world, -r, -r, r, r)?;
+            world.unload_unless(|_| false);
+            let _ = world.flush_save().recv();
+            count
+        } else {
+            0
+        };
+
+        let bytes_before = dir_size(&temp_dir);
+        let cx = centre_x.div_euclid(16);
+        let cz = centre_z.div_euclid(16);
+        let r = radius_blocks.div_euclid(16).max(1);
+
+        let cpu_before = bench::process_cpu_ms().unwrap_or(0.0);
+        let started = Instant::now();
+        let chunks = pregen_square(&mut world, cx - r, cz - r, cx + r, cz + r)?;
+        world.unload_unless(|_| false);
+        let _ = world.flush_save().recv();
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
+        let cpu_ms = (bench::process_cpu_ms().unwrap_or(cpu_before) - cpu_before).max(0.0);
+
+        let failed = world.chunks.failed();
+        let rss_bytes = crate::rss_bytes().unwrap_or(0);
+        let peak_rss_bytes = bench::peak_rss_bytes().unwrap_or(rss_bytes);
+        world.shutdown();
+        crate::memory::trim();
+        let settled_rss_bytes = crate::rss_bytes().unwrap_or(rss_bytes);
+        let bytes_written = dir_size(&temp_dir).saturating_sub(bytes_before);
+
+        if failed > 0 {
+            return Err(format!("could not load {failed} chunks"));
+        }
+
+        let chunks_per_sec = chunks as f64 / (elapsed_ms / 1e3);
+        if json {
+            let out = serde_json::json!({
+                "seed": seed,
+                "threads": threads,
+                "warmup_blocks": warmup_blocks,
+                "warmup_chunks": warmup_chunks,
+                "centre_x": centre_x,
+                "centre_z": centre_z,
+                "radius_blocks": radius_blocks,
+                "chunks": chunks,
+                "elapsed_ms": elapsed_ms,
+                "chunks_per_sec": chunks_per_sec,
+                "cpu_ms": cpu_ms,
+                "rss_bytes": rss_bytes,
+                "peak_rss_bytes": peak_rss_bytes,
+                "settled_rss_bytes": settled_rss_bytes,
+                "bytes_written": bytes_written,
+            });
+            println!("{out}");
+        } else {
+            println!(
+                "pregen-bench threads={threads} seed={seed} warmup={warmup_chunks}ch chunks={chunks} elapsed={elapsed_ms:.1}ms rate={chunks_per_sec:.1}ch/s cpu={cpu_ms:.1}ms peak_rss={:.1}MiB settled_rss={:.1}MiB written={:.2}MiB",
+                peak_rss_bytes as f64 / (1024.0 * 1024.0),
+                settled_rss_bytes as f64 / (1024.0 * 1024.0),
+                bytes_written as f64 / (1024.0 * 1024.0),
+            );
+        }
+        Ok(())
+    })();
+
+    if !keep_world {
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+    result
+}
+
+/// Generates `[min_x..max_x) x [min_z..max_z)` in horizontal strips, unloading
+/// finished rows once their southern neighbours have arrived so large squares
+/// stay bounded in RAM while saving and compressing in parallel.
+fn pregen_square(
+    world: &mut World,
+    min_x: i32,
+    min_z: i32,
+    max_x: i32,
+    max_z: i32,
+) -> Result<usize, String> {
+    const STRIP_ROWS: i32 = 8;
+    let total = ((max_x - min_x) as usize) * ((max_z - min_z) as usize);
+    let mut z = min_z;
+    while z < max_z {
+        let z_end = (z + STRIP_ROWS).min(max_z);
+        for cz in z..z_end {
+            for cx in min_x..max_x {
+                world.chunk(ChunkPos { x: cx, z: cz });
+            }
+        }
+        while world.waiting_chunks() > 0 {
+            let before = world.arrived_chunks();
+            world.tick();
+            for (pos, read) in world.entity_reads() {
+                if let Ok(read) = read {
+                    save_entities(world, pos, read.entries, read.extra);
+                }
+            }
+            if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+        // Keep the last row of this strip loaded while the next strip lights
+        // across the shared border, and unload everything north of it to save.
+        let keep_from = z_end - 1;
+        world.unload_unless(|pos| pos.z >= keep_from);
+        z = z_end;
+    }
+    Ok(total)
+}
+
+fn dir_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_dir() {
+                total += dir_size(&p);
+            } else {
+                total += meta.len();
+            }
+        }
+    }
+    total
 }
