@@ -1,12 +1,15 @@
-# ![Glowberry](docs/banner.svg)
+# ![Glowberry](docs/banner.jpg)
+
+<sub>NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</sub>
 
 A Minecraft Java Edition 26.4 server written in Rust, built for low RAM and vanilla parity. It reads and writes vanilla 26.4 worlds directly, so you can move a world between Glowberry and vanilla.
 
-- **Low RAM.** About 6 MiB idle and 12 MiB with one player on a flat world, compared to vanilla's 651 MiB and 880 MiB. Starts accepting players in under a tenth of a second (about 10 seconds on vanilla) and fills a new player's view roughly five times faster, though vanilla still does more work per chunk today.
+- **Low RAM.** About 6 MiB idle and 12 MiB with one player on a flat world, compared to vanilla's 651 MiB and 880 MiB. It accepts players in under a tenth of a second, where vanilla takes about 10 seconds.
 - **Vanilla parity.** Lighting, terrain, structures, mobs, fluids, redstone and world saves are checked against black-box probes running Mojang's own server, comparing wire bytes, block states, light values and generated chunks.
-- **Mods and plugins.** Sandboxed WebAssembly plugins reload while the server runs, and trusted Rust crates in `mods/` compile straight into the server binary. An [experimental Fabric host](docs/fabric-host.md) runs a small set of trusted Java mods in one native library.
+- **Fabric mods, unmodified.** Three server-side Fabric mods already run together on Glowberry, adding about 12 MiB. See the [Fabric host](docs/fabric-host.md) for what works and its limits.
+- **Rust mods and plugins.** Trusted Rust crates in `mods/` compile straight into the server binary, and sandboxed WebAssembly plugins reload while the server runs.
 
-Glowberry is early. If you want a complete server to play on today, see [other servers](docs/comparison.md#other-servers).
+Glowberry is early. [Try it in your browser](https://glowberry.dev/demo) or read the [docs](https://docs.glowberry.dev). If you want a complete server to play on today, see [other servers](docs/comparison.md#other-servers).
 
 ## Quick start
 
@@ -35,9 +38,9 @@ For `server.properties`, environment overrides, compiled mods, WASM plugins and 
 | Accounts and worlds | Online Microsoft auth or offline mode, skins, chat, vanilla 26.4 Anvil saves (normal and flat worlds) |
 | Survival | Digging, drops, health, hunger, suffocation, crafting, recipe book, chests, barrels, furnaces, experience, status effects, enchanting, anvils, grindstones |
 | World generation | Overworld terrain, caves, biomes, structures, water, lava, cauldrons, gravity blocks, leaf decay; Nether terrain, biomes and structures (opened on demand); experimental void End |
-| Mobs | Farm animals (with breeding), villagers (trades, jobs, schedules, breeding), zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, endermen, blazes, wither skeletons, magma cubes, ghasts, striders, piglins, brutes, zombified piglins, hoglins, zoglins; natural spawning and spawners |
+| Mobs | Farm animals (with breeding), villagers (trades, jobs, schedules, breeding), zombies, frostbite, creepers, skeletons, strays, spiders, cave spiders, slimes, endermen, blazes, wither skeletons, magma cubes, ghasts, striders, piglins, brutes, zombified piglins, hoglins, zoglins; natural spawning and spawners |
 | Redstone | Vanilla tick order: wire, torches, repeaters, comparators, pistons with slime, honey and quasi-connectivity, observers, rails, dispensers, droppers, hoppers, doors, TNT |
-| Extensibility | Sandboxed ABI v1 WASM plugins with hot reload, compiled Rust mods in `mods/`, startup data pack inspection |
+| Extensibility | Unmodified Fabric server mods through the [Fabric host](docs/fabric-host.md), sandboxed ABI v1 WASM plugins with hot reload, compiled Rust mods in `mods/`, startup data pack inspection |
 
 Full details, `/summon` examples and known limits: [What works](docs/features.md).
 
@@ -62,3 +65,5 @@ If you spot anything that looks copied from vanilla or another project, please o
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+The banner is a render of a world Glowberry generated (seed 42), shown with Minecraft's block textures. It is not covered by the MIT licence: the textures belong to Mojang.
