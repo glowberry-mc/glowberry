@@ -14,13 +14,15 @@ use std::{
     time::Instant,
 };
 
-use glowberry_data::{BlockId, BlockState, ItemId, StaticRegistry, TagKey, block};
+use glowberry_data::{
+    BLOCK_STATE_COUNT, BlockId, BlockState, ItemId, StaticRegistry, TagKey, tags,
+};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     Text, encode,
     item::ItemStack,
     packets::{
-        block::{BlockPos, BlockUpdate, Hand},
+        block::{BlockPos, Hand},
         commands::{CommandSuggestions, Suggestion},
         play::{self, LevelParticles, Sound, SoundSource},
     },
@@ -31,6 +33,7 @@ use uuid::Uuid;
 
 use super::{ConnId, Game};
 use crate::{
+    block::{BlockWorld, flags},
     entity::item::BLOCK_DROP_DELAY,
     loot::{self, Breaking},
     world::Dimension,
@@ -353,10 +356,7 @@ unsafe extern "C" fn cb_get_player_state(
     let yaw = f64::from(p.yaw);
     let pitch = f64::from(p.pitch);
     let vel = p.known_movement;
-    let name = p.name.clone();
-    game.enter(prev);
-
-    unsafe {
+    let written = unsafe {
         *out_i64.add(0) = hi;
         *out_i64.add(1) = lo;
         *out_i64.add(2) = dim_id;
@@ -375,8 +375,10 @@ unsafe extern "C" fn cb_get_player_state(
         *out_f64.add(6) = vel[1];
         *out_f64.add(7) = vel[2];
 
-        write_str(&name, name_buf, name_cap)
-    }
+        write_str(&p.name, name_buf, name_cap)
+    };
+    game.enter(prev);
+    written
 }
 
 unsafe extern "C" fn cb_find_player_by_name(
@@ -463,8 +465,7 @@ unsafe extern "C" fn cb_get_player_hand(
     let item_id = i32::from(stack.item().0);
     let count = stack.count();
     let max_dmg = i32::from(stack.item().max_damage().unwrap_or(0));
-    let is_hoe = TagKey::lookup("minecraft:item", "minecraft:hoes")
-        .is_some_and(|tag| tag.contains(u32::from(stack.item().0)));
+    let is_hoe = tags::item::HOES.contains(u32::from(stack.item().0));
     game.enter(prev);
     unsafe {
         *out_i32.add(0) = item_id;
@@ -574,13 +575,22 @@ unsafe extern "C" fn cb_teleport_player(
     let Some(game) = call.game.as_deref_mut() else {
         return 0;
     };
+    let pos = [x, y, z];
+    let rot = [yaw as f32, pitch as f32];
+    if !super::commands::valid_teleport_position(pos)
+        || !rot.iter().all(|angle| angle.is_finite())
+        || !(0..=2).contains(&target_dim)
+    {
+        return 0;
+    }
+    let dest_dim = dim_from_id(target_dim);
+    if dest_dim == Dimension::End && !game.shared.config.experimental_end {
+        return 0;
+    }
     let prev = game.dimension();
     let Some(idx) = game.locate(conn_id as ConnId) else {
         return 0;
     };
-    let dest_dim = dim_from_id(target_dim);
-    let pos = [x, y, z];
-    let rot = [yaw as f32, pitch as f32];
     if game.dimension() == dest_dim {
         game.teleport_player(idx, pos, rot, [false; 5]);
     } else {
@@ -611,6 +621,11 @@ unsafe extern "C" fn cb_get_block_state(
     state.0 as c_int
 }
 
+fn guest_state(id: c_int) -> Option<BlockState> {
+    let id = u16::try_from(id).ok()?;
+    (u32::from(id) < BLOCK_STATE_COUNT).then_some(BlockState(id))
+}
+
 unsafe extern "C" fn cb_get_block_state_info(
     _ctx: *mut c_void,
     state_id: c_int,
@@ -621,7 +636,9 @@ unsafe extern "C" fn cb_get_block_state_info(
     if out_i32.is_null() {
         return 0;
     }
-    let state = BlockState(state_id.max(0) as u16);
+    let Some(state) = guest_state(state_id) else {
+        return 0;
+    };
     let block_id = state.block();
     let name = block_id.name();
     let is_crop = is_crop_block_name(name);
@@ -646,7 +663,9 @@ unsafe extern "C" fn cb_set_block_state_age(
     state_id: c_int,
     new_age: c_int,
 ) -> c_int {
-    let state = BlockState(state_id.max(0) as u16);
+    let Some(state) = guest_state(state_id) else {
+        return 0;
+    };
     let age_str = new_age.to_string();
     state
         .with_str("age", &age_str)
@@ -668,15 +687,15 @@ unsafe extern "C" fn cb_set_block_and_update(
     let Some(game) = call.game.as_deref_mut() else {
         return 0;
     };
+    let Some(state) = guest_state(state_id) else {
+        return 0;
+    };
     let prev = game.dimension();
-    let target = dim_from_id(dim_id);
-    game.enter(target);
-    let pos = BlockPos::new(x, y, z);
-    let state = BlockState(state_id.max(0) as u16);
-    let changed = game.world.set_block(pos, state).is_some();
-    if changed {
-        game.broadcast_in(target, &BlockUpdate { pos, state });
-    }
+    game.enter(dim_from_id(dim_id));
+    let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
+    let changed = level.set_block(BlockPos::new(x, y, z), state, flags::DEFAULT);
+    let effects = level.effects;
+    game.apply_effects(effects);
     game.enter(prev);
     c_int::from(changed)
 }
@@ -689,7 +708,7 @@ unsafe extern "C" fn cb_remove_block(
     z: c_int,
     _is_moving: c_int,
 ) -> c_int {
-    unsafe { cb_set_block_and_update(ctx, dim_id, x, y, z, block::AIR.0 as c_int) }
+    unsafe { cb_set_block_and_update(ctx, dim_id, x, y, z, BlockState::AIR.0 as c_int) }
 }
 
 unsafe extern "C" fn cb_has_block_entity(
@@ -756,7 +775,8 @@ unsafe extern "C" fn cb_check_tag(
     } else {
         "minecraft:block"
     };
-    let ok = TagKey::lookup(registry, &tag_name).is_some_and(|tag| tag.contains(id.max(0) as u32));
+    let ok =
+        id >= 0 && TagKey::lookup(registry, &tag_name).is_some_and(|tag| tag.contains(id as u32));
     c_int::from(ok)
 }
 
@@ -779,7 +799,9 @@ unsafe extern "C" fn cb_lookup_registry(
             ItemId::from_name(&name).map_or(-1, |id| i32::from(id.0))
         }
         2 => {
-            let id = name_len_or_id.max(0) as u16;
+            let Ok(id) = u16::try_from(name_len_or_id) else {
+                return -1;
+            };
             if StaticRegistry::get("minecraft:block")
                 .is_none_or(|r| usize::from(id) >= r.entries.len())
             {
@@ -788,7 +810,9 @@ unsafe extern "C" fn cb_lookup_registry(
             i32::from(BlockId(id).as_item().0)
         }
         3 => {
-            let id = name_len_or_id.max(0) as u16;
+            let Ok(id) = u16::try_from(name_len_or_id) else {
+                return 0;
+            };
             if StaticRegistry::get("minecraft:item")
                 .is_none_or(|r| usize::from(id) >= r.entries.len())
             {
@@ -825,6 +849,9 @@ unsafe extern "C" fn cb_get_block_drops(
     let Some(game) = call.game.as_deref_mut() else {
         return 0;
     };
+    let Some(state) = guest_state(state_id) else {
+        return 0;
+    };
     let prev = game.dimension();
     game.enter(dim_from_id(dim_id));
     let tool = game
@@ -840,7 +867,6 @@ unsafe extern "C" fn cb_get_block_drops(
             }
         })
         .unwrap_or_default();
-    let state = BlockState(state_id.max(0) as u16);
     let pos = BlockPos::new(x, y, z);
     let world = &game.world;
     let block_at = |p: BlockPos| world.block(p);
@@ -884,7 +910,9 @@ unsafe extern "C" fn cb_pop_item_drop(
     if ctx.is_null() || count <= 0 {
         return;
     }
-    let id = item_id.max(0) as u16;
+    let Ok(id) = u16::try_from(item_id) else {
+        return;
+    };
     if StaticRegistry::get("minecraft:item").is_none_or(|r| usize::from(id) >= r.entries.len()) {
         return;
     }
@@ -1068,8 +1096,8 @@ impl Guest {
     #[cfg(unix)]
     pub(super) fn load(lib_path: &Path, cfg_dir: &Path, world_dir: &Path) -> Option<Box<Self>> {
         let path_str = lib_path.to_str()?;
-        let cfg_str = cfg_dir.to_str().unwrap_or("config");
-        let world_str = world_dir.to_str().unwrap_or("world");
+        let cfg_str = cfg_dir.to_str()?;
+        let world_str = world_dir.to_str()?;
         let started = Instant::now();
         let c_path = CString::new(path_str).ok()?;
         let lib = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };

@@ -27,9 +27,9 @@ use uuid::Uuid;
 use super::{ConnId, Game, Player, play};
 use crate::{Shared, world::Dimension};
 
-pub(super) use vanilla::item_display_name;
 #[cfg(feature = "plugins")]
-pub(super) use vanilla::{teleport_location_response, valid_teleport_position};
+pub(super) use vanilla::teleport_location_response;
+pub(super) use vanilla::{item_display_name, valid_teleport_position};
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
 

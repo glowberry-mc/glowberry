@@ -145,7 +145,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         }
     };
 
-    // Opened before anything else so a world Glowberry can't use stops startup.
+    // Refuse an unusable world before initialising a guest or accepting logins.
     let world = match world::World::open(&shared.config) {
         Ok(world) => world,
         Err(message) => {

@@ -45,7 +45,9 @@ pub(crate) fn resolve(world_dir: &Path) -> Result<LaunchPlan, String> {
             ));
         }
         return Ok(LaunchPlan::Tier1 {
-            lib_path,
+            lib_path: lib_path
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", lib_path.display()))?,
             config_dir,
             world_dir: world_dir.to_path_buf(),
         });
