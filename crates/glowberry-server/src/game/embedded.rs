@@ -120,6 +120,19 @@ impl Settings {
     }
 }
 
+impl Shared {
+    pub(super) fn local(config: Config) -> Arc<Self> {
+        Arc::new(Self {
+            config,
+            online: 0.into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            session_id: uuid::Uuid::nil(),
+            admin: AdminLists::default().into(),
+            shutdown: tokio::sync::Notify::new(),
+        })
+    }
+}
+
 /// One connection, valid until its final packets have been drained.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct PlayerId(ConnId);
@@ -149,15 +162,7 @@ impl Embedded {
         let files = Files::new(files);
         let game = host.run(|| {
             let world = World::embedded(&config, files.clone(), rules)?;
-            let shared = Arc::new(Shared {
-                config,
-                online: 0.into(),
-                #[cfg(not(target_arch = "wasm32"))]
-                session_id: uuid::Uuid::nil(),
-                admin: AdminLists::default().into(),
-                shutdown: tokio::sync::Notify::new(),
-            });
-            Ok::<_, String>(Game::new(shared, world))
+            Ok::<_, String>(Game::new(Shared::local(config), world))
         })?;
         let (send, events) = mpsc::channel();
         Ok(Self {

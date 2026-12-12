@@ -8,7 +8,7 @@ use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use uuid::Uuid;
 
 use crate::{
-    block::{Actor, BlockWorld, Effect, flags},
+    block::{BlockWorld, Effect, flags},
     block_entity::{
         BlockEntityData, StorageBlockEntity, StorageKind,
         furnace::{Furnace, FurnaceKind},
@@ -43,6 +43,16 @@ struct Action<'a> {
     kind: Kind<'a>,
 }
 
+impl Action<'_> {
+    fn due(&self, tick: i32) -> bool {
+        if self.period == 0 {
+            tick == self.tick
+        } else {
+            tick % self.period == self.tick
+        }
+    }
+}
+
 enum Kind<'a> {
     Set([i32; 3], [i32; 3], BlockState),
     /// Set, but shaped by the neighbours first, as a builder's block is.
@@ -67,6 +77,27 @@ impl Layout<'_> {
 
     fn at(&self, pos: BlockPos) -> String {
         format!("{},{},{}", pos.x, pos.y - self.y, pos.z)
+    }
+
+    fn snapshot(
+        &self,
+        previous: &mut BTreeMap<BlockPos, u32>,
+        state_id: impl Fn(BlockPos) -> u32,
+    ) -> String {
+        let [min_x, min_z, max_x, max_z] = self.bounds;
+        let mut out = String::new();
+        for y in self.bottom..=self.top {
+            for z in min_z..=max_z {
+                for x in min_x..=max_x {
+                    let pos = BlockPos::new(x, self.y + y, z);
+                    let id = state_id(pos);
+                    if previous.insert(pos, id).unwrap_or(0) != id {
+                        write!(out, " {x},{y},{z}={id}").unwrap();
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -171,7 +202,6 @@ fn step(game: &mut Game) {
 }
 
 fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
-    let hand = ItemStack::EMPTY;
     let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
     match action.kind {
         Kind::Set(min, max, state) => {
@@ -196,20 +226,7 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
         }
         Kind::Use([x, y, z]) => {
             let pos = BlockPos::new(x, layout.y + y, z);
-            let actor = Actor {
-                entity_id: 0,
-                position: [f64::from(x) + 0.5, f64::from(pos.y), f64::from(z) + 0.5],
-                yaw: 0.0,
-                pitch: 0.0,
-                sneaking: false,
-                crouching: false,
-                main_hand: &hand,
-                off_hand: &hand,
-                creative: true,
-                may_build: true,
-            };
-            let state = level.block(pos);
-            (level.rules.interact(state))(&mut level, pos, state, &actor);
+            level.use_empty_hand(pos);
         }
         Kind::Items([x, y, z], slot, item, count) => {
             let pos = BlockPos::new(x, layout.y + y, z);
@@ -296,7 +313,7 @@ pub(in crate::game) fn trace_effect(trace: &mut Vec<String>, effect: &Effect) {
     }
 }
 
-fn run(layouts: &str) -> String {
+fn run(layouts: &[Layout<'_>]) -> String {
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
     let mut game = open_game(&dir.0);
@@ -307,8 +324,7 @@ fn run(layouts: &str) -> String {
     }
     game.rng = Rng::seeded(42);
     let mut out = String::new();
-    for layout in parse(layouts) {
-        let [min_x, min_z, max_x, max_z] = layout.bounds;
+    for layout in layouts {
         let mut previous = BTreeMap::new();
         // Whatever counts game time starts each layout on the same beat, as
         // in the probe.
@@ -323,13 +339,8 @@ fn run(layouts: &str) -> String {
                 game.effect_trace = Some(Vec::new());
             }
             for action in &layout.actions {
-                let due = if action.period == 0 {
-                    tick == action.tick
-                } else {
-                    tick % action.period == action.tick
-                };
-                if due {
-                    apply(&mut game, &layout, action);
+                if action.due(tick) {
+                    apply(&mut game, layout, action);
                 }
             }
             if tick != 0 {
@@ -411,18 +422,8 @@ fn run(layouts: &str) -> String {
                     }
                 }
             }
-            write!(out, "{prefix}=").unwrap();
-            for y in layout.bottom..=layout.top {
-                for z in min_z..=max_z {
-                    for x in min_x..=max_x {
-                        let id = game.world.block(BlockPos::new(x, layout.y + y, z)).id();
-                        if previous.insert((y, z, x), id).unwrap_or(0) != id {
-                            write!(out, " {x},{y},{z}={id}").unwrap();
-                        }
-                    }
-                }
-            }
-            out.push('\n');
+            let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
+            writeln!(out, "{prefix}={snapshot}").unwrap();
             for line in game.moving_for_trace(&layout.bounds, layout.y, layout.bottom..=layout.top)
             {
                 writeln!(out, "{prefix}{line}").unwrap();
@@ -582,7 +583,7 @@ fn matches_vanilla_redstone_traces() {
         Some(path) => fs::read_to_string(path).unwrap(),
         None => LAYOUTS.to_owned(),
     };
-    let actual = run(&layouts);
+    let actual = run(&parse(&layouts));
     if let Some(path) = std::env::var_os("GLOWBERRY_REDSTONE_ACTUAL") {
         fs::write(Path::new(&path), &actual).unwrap();
     }
@@ -614,12 +615,7 @@ fn redstone_bench() {
         for tick in 0..=layout.ticks {
             let start = std::time::Instant::now();
             for action in &layout.actions {
-                let due = if action.period == 0 {
-                    tick == action.tick
-                } else {
-                    tick % action.period == action.tick
-                };
-                if due {
+                if action.due(tick) {
                     apply(&mut game, &layout, action);
                 }
             }
@@ -634,4 +630,97 @@ fn redstone_bench() {
     }
     let path = std::env::var_os("GLOWBERRY_REDSTONE_BENCH_OUT").expect("an output file");
     fs::write(Path::new(&path), out).unwrap();
+}
+
+/// Drive only the public API, comparing every write, queued event and
+/// end-of-tick state delta with the server and, when available, the probe.
+#[cfg(feature = "block-updates")]
+#[test]
+fn standalone_matches_redstone_traces() {
+    use crate::block_updates::{Pos, Sim};
+
+    let names = ["repeater_delays", "piston_qc", "observer_chain"];
+    let layouts: Vec<_> = parse(LAYOUTS)
+        .into_iter()
+        .filter(|layout| names.contains(&layout.name))
+        .collect();
+    assert_eq!(layouts.len(), names.len());
+    let server = run(&layouts);
+    let mut references = vec![("server", group(&server))];
+    let vanilla =
+        std::env::var_os("GLOWBERRY_REDSTONE_TRACE").map(|path| fs::read_to_string(path).unwrap());
+    if let Some(trace) = &vanilla {
+        references.push(("vanilla", group(trace)));
+    }
+    for layout in layouts {
+        let [x0, z0, x1, z1] = layout.bounds;
+        let at = |[x, y, z]: [i32; 3]| Pos::new(x, layout.y + y, z);
+        let mut sim = Sim::new(at([x0, layout.bottom, z0]), at([x1, layout.top, z1]));
+        let mut previous = BTreeMap::new();
+        for tick in 0..=layout.ticks {
+            for action in layout.actions.iter().filter(|a| a.due(tick)) {
+                match action.kind {
+                    Kind::Set(min, max, state) if min == max => {
+                        sim.set(at(min), &state.to_string()).unwrap()
+                    }
+                    Kind::Set(min, max, state) => {
+                        sim.fill(at(min), at(max), &state.to_string()).unwrap()
+                    }
+                    Kind::Place(min, max, state) => {
+                        for z in min[2]..=max[2] {
+                            for y in min[1]..=max[1] {
+                                for x in min[0]..=max[0] {
+                                    sim.place(at([x, y, z]), &state.to_string()).unwrap();
+                                }
+                            }
+                        }
+                    }
+                    Kind::Use(pos) => sim.use_block(at(pos)).unwrap(),
+                    _ => panic!("unsupported action in {}", layout.name),
+                }
+            }
+            // The probe groups edits just before a step with that step.
+            if tick == 0 {
+                sim.drain_changes();
+                sim.drain_events();
+            } else {
+                assert_eq!(sim.step(), tick as u64);
+            }
+            let changes: Vec<_> = sim
+                .drain_changes()
+                .into_iter()
+                .map(|change| {
+                    let id = change.state.parse::<BlockState>().unwrap().id();
+                    format!("{}={id}", layout.at(change.pos))
+                })
+                .collect();
+            let events: Vec<_> = sim
+                .drain_events()
+                .into_iter()
+                .map(|event| format!("{} {} {}", layout.at(event.pos), event.kind, event.data))
+                .collect();
+            let snapshot = layout.snapshot(&mut previous, |pos| sim.state_id(pos));
+            for (source, (trace, cases)) in &references {
+                let name = layout.name;
+                let index = cases.iter().position(|&case| case == name).unwrap();
+                let expected = &trace[&(index, name, tick)];
+                let lines = |key| expected.get(key).map_or(&[][..], Vec::as_slice);
+                assert_eq!(lines("s"), changes, "{source} {name} tick {tick}");
+                // Events expose position, kind and data. The probe also names the block.
+                let queued: Vec<_> = lines("e")
+                    .iter()
+                    .map(|line| {
+                        let (pos, rest) = line.split_once(' ').unwrap();
+                        format!("{pos} {}", rest.split_once(' ').unwrap().1)
+                    })
+                    .collect();
+                assert_eq!(queued, events, "{source} {name} tick {tick}");
+                assert_eq!(
+                    lines("="),
+                    [snapshot.trim_start()],
+                    "{source} {name} tick {tick}"
+                );
+            }
+        }
+    }
 }

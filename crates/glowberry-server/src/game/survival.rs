@@ -723,6 +723,10 @@ impl Game {
                     self.world
                         .schedule_tick(Kind::Fluid, pos, fluid.0, delay, 0);
                 }
+                // Sim has no players, entities or loot image. Only the
+                // scheduled work above can feed back into its blocks.
+                #[cfg(feature = "block-updates")]
+                _ if self.world.bounds.is_some() => {}
                 block::Effect::Drops { pos, state } => {
                     if !self
                         .world

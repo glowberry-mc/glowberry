@@ -1,5 +1,13 @@
 # Embedding Glowberry
 
+For a circuit or a bounded build, [glowberry-block-updates](../crates/glowberry-block-updates/README.md)
+provides `Sim`. It runs the server's neighbour updates, scheduled ticks,
+block events and moving pistons without players or runtime content.
+Call `step()` once per game tick and drain the ordered changes and events.
+The crate builds for bare Wasm and leaves the bindings to the host.
+
+## Embedding the full server
+
 Depend on `glowberry-server` with `default-features = false` and
 `features = ["embedded"]`. The library runs on native targets,
 `wasm32-wasip1` and `wasm32-unknown-unknown`. The host owns the event loop.

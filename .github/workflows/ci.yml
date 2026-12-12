@@ -100,6 +100,17 @@ jobs:
             -p glowberry-anvil -p glowberry-protocol -p glowberry-light
           cargo build --locked --target wasm32-unknown-unknown -p glowberry-server --lib --no-default-features --features embedded
 
+      - name: Run the standalone block simulator without host imports
+        run: |
+          cargo build --locked -p glowberry-block-updates --target wasm32-unknown-unknown --release
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const bytes = require('node:fs').readFileSync('target/wasm32-unknown-unknown/release/glowberry-block-updates.wasm');
+          const module = new WebAssembly.Module(bytes);
+          assert.deepEqual(WebAssembly.Module.imports(module), []);
+          assert.equal(new WebAssembly.Instance(module).exports.piston_qc(200), 2);
+          JS
+
       - name: Build the embedded server for WASI and test it natively
         run: |
           rustup target add wasm32-wasip1

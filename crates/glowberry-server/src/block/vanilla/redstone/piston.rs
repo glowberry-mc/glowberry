@@ -354,6 +354,12 @@ impl Structure {
             (offset(piston, facing, 2), facing.opposite())
         };
         self.motion = Some(motion);
+        #[cfg(feature = "block-updates")]
+        if let Some(bounds) = level.world().and_then(|world| world.bounds)
+            && !bounds.contains(start)
+        {
+            return false;
+        }
         let state = level.block(start);
         if !pushable(level, state, start, motion, false, facing) {
             // What the head would hit may give way instead.
@@ -373,6 +379,14 @@ impl Structure {
                 return false;
             }
             index += 1;
+        }
+        // Reject the whole stroke before taking up any block at the edge.
+        #[cfg(feature = "block-updates")]
+        if let Some(bounds) = level.world().and_then(|world| world.bounds) {
+            return self
+                .push
+                .iter()
+                .all(|&pos| bounds.contains(relative(pos, motion)));
         }
         true
     }

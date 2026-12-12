@@ -59,6 +59,8 @@ use crate::{
     },
 };
 
+#[cfg(feature = "block-updates")]
+pub mod block_updates;
 mod bows;
 mod bubbles;
 mod buckets;
@@ -542,6 +544,10 @@ impl ChunkSender {
 
 impl Game {
     fn new(shared: Arc<Shared>, world: World) -> Self {
+        Self::with_commands(shared, world, commands::Commands::load())
+    }
+
+    fn with_commands(shared: Arc<Shared>, world: World, commands: commands::Commands) -> Self {
         let spawning = spawning::Cycle::new(world.mob_registry().natural_categories());
         let [x, y, z] = world.spawn().pos;
         let spawn = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
@@ -583,7 +589,7 @@ impl Game {
             end_clock_id: clock_id("minecraft:the_end"),
             player_entity_type,
             chat_type,
-            commands: commands::Commands::load(),
+            commands,
             #[cfg(feature = "plugins")]
             plugins: None,
             #[cfg(feature = "plugins")]

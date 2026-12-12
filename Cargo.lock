@@ -790,6 +790,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "glowberry-block-updates"
+version = "0.1.0"
+dependencies = [
+ "glowberry-server",
+]
+
+[[package]]
 name = "glowberry-data"
 version = "0.1.0"
 dependencies = [

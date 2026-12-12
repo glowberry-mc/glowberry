@@ -74,7 +74,13 @@ impl RegisteredMob {
 
 impl MobRegistry {
     pub fn vanilla() -> Self {
-        let mut registry = Self {
+        let mut registry = Self::empty();
+        vanilla::register(&mut registry);
+        registry
+    }
+
+    pub fn empty() -> Self {
+        Self {
             by_id: vec![
                 None;
                 StaticRegistry::get("minecraft:entity_type")
@@ -83,9 +89,7 @@ impl MobRegistry {
                     .len()
             ],
             types: Vec::new(),
-        };
-        vanilla::register(&mut registry);
-        registry
+        }
     }
 
     pub fn register(&mut self, name: &str, definition: &'static MobType) {

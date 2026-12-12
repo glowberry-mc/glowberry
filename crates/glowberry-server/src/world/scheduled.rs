@@ -377,7 +377,7 @@ impl World {
     /// Queues a block event for this tick's block event phase. Asking twice
     /// for one that has yet to run is asking once.
     pub fn queue_block_event(&mut self, event: BlockEvent) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "block-updates"))]
         if let Some(trace) = &mut self.trace {
             trace.push(super::Traced::Event(event));
         }
@@ -476,6 +476,11 @@ impl World {
             .filter_map(|&at| {
                 let ticks = self.chunks.get(&at)?.ticks.as_deref()?;
                 let head = ready(ticks, kind, now, at)?;
+                // A bounded simulation has no more chunks to wait for.
+                #[cfg(feature = "block-updates")]
+                if self.bounds.is_some() {
+                    return Some(head);
+                }
                 // Glowberry loads only the player's view. Keep due work pending
                 // until its one-chunk neighbourhood is present, as at a vanilla
                 // ticking boundary. The flow search never reaches further.

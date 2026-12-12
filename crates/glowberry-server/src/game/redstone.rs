@@ -18,6 +18,32 @@ use crate::{
 #[cfg(test)]
 pub(super) use tests::trace_effect;
 
+#[cfg(any(test, feature = "block-updates"))]
+impl BlockWorld<'_> {
+    /// The redstone probe and the standalone simulator both use an empty hand.
+    pub(super) fn use_empty_hand(&mut self, pos: BlockPos) {
+        let hand = ItemStack::EMPTY;
+        let actor = crate::block::Actor {
+            entity_id: 0,
+            position: [
+                f64::from(pos.x) + 0.5,
+                f64::from(pos.y),
+                f64::from(pos.z) + 0.5,
+            ],
+            yaw: 0.0,
+            pitch: 0.0,
+            sneaking: false,
+            crouching: false,
+            main_hand: &hand,
+            off_hand: &hand,
+            creative: true,
+            may_build: true,
+        };
+        let state = self.block(pos);
+        (self.rules.interact(state))(self, pos, state, &actor);
+    }
+}
+
 /// The players and entities, as blocks see them.
 pub(super) struct Present<'a> {
     pub entities: &'a Entities,

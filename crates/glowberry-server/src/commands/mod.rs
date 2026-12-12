@@ -127,6 +127,11 @@ pub(super) struct Commands {
 }
 
 impl Commands {
+    #[cfg(feature = "block-updates")]
+    pub(super) fn empty() -> Self {
+        Self::from_dispatcher(Dispatcher::new())
+    }
+
     pub(super) fn load() -> Self {
         let mut dispatcher = Dispatcher::new();
         vanilla::register(&mut dispatcher);
@@ -138,6 +143,10 @@ impl Commands {
                 ),
             ));
         }
+        Self::from_dispatcher(dispatcher)
+    }
+
+    fn from_dispatcher(dispatcher: Dispatcher) -> Self {
         Self {
             #[cfg(feature = "plugins")]
             native_nodes: dispatcher.nodes.len(),

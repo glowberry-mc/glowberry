@@ -167,6 +167,22 @@ impl fmt::Display for ParseBlockStateError {
 
 impl std::error::Error for ParseBlockStateError {}
 
+/// A complete state in the same syntax accepted by setblock.
+impl fmt::Display for BlockState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.block().name())?;
+        let mut properties = self.properties();
+        if let Some((key, value)) = properties.next() {
+            write!(f, "[{key}={value}")?;
+            for (key, value) in properties {
+                write!(f, ",{key}={value}")?;
+            }
+            f.write_str("]")?;
+        }
+        Ok(())
+    }
+}
+
 impl FromStr for BlockState {
     type Err = ParseBlockStateError;
 

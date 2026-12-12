@@ -9,6 +9,22 @@ use std::sync::{Mutex, MutexGuard};
 /// World-relative file names use forward slashes on every platform.
 pub type WorldFiles = HashMap<String, Vec<u8>>;
 
+#[cfg(feature = "block-updates")]
+#[derive(Clone, Copy)]
+pub(crate) struct Bounds {
+    pub min: BlockPos,
+    pub max: BlockPos,
+}
+
+#[cfg(feature = "block-updates")]
+impl Bounds {
+    pub fn contains(self, pos: BlockPos) -> bool {
+        (self.min.x..=self.max.x).contains(&pos.x)
+            && (self.min.y..=self.max.y).contains(&pos.y)
+            && (self.min.z..=self.max.z).contains(&pos.z)
+    }
+}
+
 #[derive(Default)]
 struct Store {
     files: WorldFiles,
@@ -299,21 +315,69 @@ impl World {
                     WeatherData::new(WORLD_VERSION),
                 )
             };
-        let spawn = level.spawn().ok_or("missing spawn")?;
-        let mut world = Self::in_memory(
+        Self::in_memory(
             files,
             Dimension::Overworld,
             terrain,
             Arc::new(MobRegistry::vanilla()),
             Arc::new(crate::block::Rules::vanilla()),
-        );
+        )
+        .with_level(
+            level,
+            seed,
+            generate_structures,
+            game_rules,
+            clocks,
+            weather,
+        )
+    }
+
+    /// No saved files, terrain requests, mob registrations or spawn search.
+    #[cfg(feature = "block-updates")]
+    pub(crate) fn simulation(bounds: Bounds) -> Self {
+        let spawn = Spawn {
+            pos: [0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+        };
+        let mut world = Self::in_memory(
+            Files::default(),
+            Dimension::Overworld,
+            Terrain::Flat(FlatGenerator::classic()),
+            Arc::new(MobRegistry::empty()),
+            Arc::new(crate::block::Rules::vanilla()),
+        )
+        .with_level(
+            LevelData::new("sim", VERSION_NAME, WORLD_VERSION, spawn),
+            42,
+            false,
+            GameRules::new(WORLD_VERSION),
+            WorldClocks::new(WORLD_VERSION),
+            WeatherData::new(WORLD_VERSION),
+        )
+        .expect("fresh simulation has a spawn");
+        world.bounds = Some(bounds);
+        world.trace = Some(Vec::new());
+        world
+    }
+
+    fn with_level(
+        mut self,
+        level: LevelData,
+        seed: i64,
+        generate_structures: bool,
+        game_rules: GameRules,
+        clocks: WorldClocks,
+        weather: WeatherData,
+    ) -> Result<Self, String> {
+        let spawn = level.spawn().ok_or("missing spawn")?;
         let rain_level = if weather.raining { 1.0 } else { 0.0 };
         let thunder_level = if weather.thundering { 1.0 } else { 0.0 };
-        world.time = level.time();
-        world.state = Some(Box::new(LevelState {
+        self.time = level.time();
+        self.state = Some(Box::new(LevelState {
             seed,
             spawn,
-            flat: world.overworld.is_none(),
+            flat: self.overworld.is_none(),
             generate_structures,
             #[cfg(not(target_arch = "wasm32"))]
             worldgen_threads: 0,
@@ -324,14 +388,14 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
-            files: world.io.requests(),
+            files: self.io.requests(),
             #[cfg(not(target_arch = "wasm32"))]
             _lock: None,
             level,
             packs: Default::default(),
         }));
-        world.difficulty_changed(world.difficulty());
-        Ok(world)
+        self.difficulty_changed(self.difficulty());
+        Ok(self)
     }
 
     pub(super) fn in_memory(
