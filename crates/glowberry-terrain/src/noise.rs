@@ -613,14 +613,18 @@ impl PairedGradientNoise {
 
     /// Strict upper bound on `|self.sample(..)|` across all coordinates.
     pub(crate) fn max_abs(&self) -> f32 {
-        // Each unsmeared Perlin gradient layer is bounded in [-1, 1], with a
-        // small margin for rounding across octaves.
-        let sum: f64 = self
-            .octaves
-            .iter()
-            .map(|octave| f64::from(octave.amplitude.abs()) * 2.002)
-            .sum();
-        (sum as f32).next_up()
+        // Each corner sums two signed offsets of magnitude at most 1.
+        // Exact fade is in [0, 1]. Its seven f32 operations on [0, 1]
+        // have absolute error below 0.00001 (intermediates at most 15).
+        // Each of three lerps therefore adds less than 0.0001 to the
+        // magnitude bound, including rounding. Accumulate positive terms
+        // in sample_both's order so rounding also bounds arbitrary stacks.
+        let layers = self.octaves.iter().map(|o| 2.001 * o.amplitude.abs());
+        if self.stacked {
+            layers.clone().chain(layers).sum()
+        } else {
+            layers.flat_map(|v| [v, v]).sum()
+        }
     }
 
     pub fn sample(&self, x: f64, y: f64, z: f64) -> f32 {
@@ -714,6 +718,47 @@ pub(crate) mod tests {
     use super::*;
     use crate::random::Xoroshiro;
     use crate::test_util::reference;
+
+    #[test]
+    fn paired_noise_bounds_include_gradients_above_one() {
+        let mut lattice = std::array::from_fn(|i| i as u8);
+        // Choose the eight corner gradients with a valid permutation.
+        for (index, value) in [
+            (0, 10),
+            (1, 20),
+            (10, 30),
+            (11, 40),
+            (20, 50),
+            (21, 60),
+            (30, 0),
+            (31, 6),
+            (40, 2),
+            (41, 22),
+            (50, 1),
+            (51, 7),
+            (60, 3),
+            (61, 23),
+        ] {
+            let at = lattice[..256].iter().position(|&v| v == value).unwrap();
+            lattice.swap(index, at);
+        }
+        lattice[256] = lattice[0];
+        let first = Gradient {
+            offset: [0.5, 0.5, 0.25],
+            lattice,
+        };
+        let noise = PairedGradientNoise {
+            octaves: Box::new([Octave {
+                frequency: 1.0,
+                amplitude: 1.0,
+                second: first.clone(),
+                first,
+            }]),
+            stacked: false,
+        };
+        let value = noise.sample(0.0, 0.0, 0.0);
+        assert!(value > 2.01 && value <= noise.max_abs());
+    }
 
     #[test]
     fn simplex_matches_vanilla() {

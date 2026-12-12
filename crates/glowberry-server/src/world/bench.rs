@@ -185,6 +185,7 @@ pub fn run(config: &Config, mut args: impl Iterator<Item = String>) -> Result<()
             "mode": match opts.mode { Mode::Single => "single", Mode::Multi => "multi" },
             "threads": match opts.mode { Mode::Single => 1, Mode::Multi => opts.threads },
             "seed": opts.seed,
+            "level_type": "minecraft:normal",
             "radius": opts.radius,
             "chunks": order.len(),
             "first_chunks": first_count,
@@ -427,7 +428,7 @@ fn run_multi(
             while sent < total_target {
                 let request = rx.recv().expect("worldgen pool stayed open");
                 let t = Instant::now();
-                let mut handle = |req: Request| match req {
+                match request {
                     Request::Generated(done) => {
                         if let super::generation::Done::Decorated {
                             centre,
@@ -456,10 +457,6 @@ fn run_multi(
                         let _ = reply.send(found);
                     }
                     _ => {}
-                };
-                handle(request);
-                while let Ok(more) = rx.try_recv() {
-                    handle(more);
                 }
                 let ready = pipeline.pump(&mut |pos| {
                     if finished_set.contains(&pos) {

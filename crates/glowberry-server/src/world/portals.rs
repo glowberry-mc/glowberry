@@ -53,7 +53,7 @@ fn legacy_path(world: &Path, dimension: Dimension) -> PathBuf {
 /// Writes a dimension's list, synced under a temporary name and renamed
 /// into place. That waits for the disk: never on the game thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write(world: &Path, dimension: Dimension, blocks: Vec<i32>) {
+pub fn write(world: &Path, dimension: Dimension, blocks: Vec<i32>) -> bool {
     let root = Tag::compound(Compound::new().with("blocks", Tag::int_array(blocks)));
     let path = path(world, dimension);
     let temp = path.with_extension("dat.tmp");
@@ -64,9 +64,10 @@ pub fn write(world: &Path, dimension: Dimension, blocks: Vec<i32>) {
             file.sync_all()
         })
         .and_then(|()| fs::rename(&temp, &path));
-    if let Err(e) = written {
+    if let Err(e) = &written {
         tracing::warn!("can't write {}: {e}", path.display());
     }
+    written.is_ok()
 }
 
 impl Portals {

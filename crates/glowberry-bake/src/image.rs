@@ -376,12 +376,12 @@ impl Checked {
             hash.update(&bytes[HEADER_LEN..]);
             Self::check_hash(&header, hash)?;
             Self::check_end(file)?;
-            return Ok(Self {
+            Ok(Self {
                 bytes,
                 base: 0,
                 header,
                 deferred: None,
-            });
+            })
         }
         #[cfg(not(target_os = "wasi"))]
         {

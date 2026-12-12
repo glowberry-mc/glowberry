@@ -25,8 +25,8 @@ const QUIET: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(90);
 /// How long Glowberry gets after the workload settles before its settled
-/// reading. Idle worldgen workers drop their scratch and trim one after
-/// another, 10 seconds apart, and there are at most four.
+/// reading. Keep this window comparable with earlier runs. Each worker
+/// drops scratch before waiting and trims after ten seconds idle.
 const SETTLE: Duration = Duration::from_secs(45);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 

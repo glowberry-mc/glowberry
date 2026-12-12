@@ -179,10 +179,12 @@ impl Pipeline {
         self.pool.take()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn pool_metrics(&self) -> super::generation::PoolSnapshot {
         self.pool.metrics()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn slots_len(&self) -> usize {
         self.slots.len()
     }

@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{Result, generated_data_dir, workspace_root};
 
-const USAGE: &str = "usage: cargo xtask worldgen-bench [--runs N] [--seed N] [--radius N] [--threads N] [--native-only] [--wasm-only] [--wasm-runtime node|wasmtime] [--verify-hash HEX] [--stages]";
+const USAGE: &str = "usage: cargo xtask worldgen-bench [--runs N] [--seed N] [--radius N] [--threads N] [--native-only] [--wasm-only] [--wasm-runtime node|wasmtime] [--verify-hash HEX] [--verify-wasm-hash HEX] [--stages]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WasmRuntime {
@@ -40,6 +40,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut wasm_only = false;
     let mut wasm_runtime = WasmRuntime::Node;
     let mut verify_hash: Option<String> = None;
+    let mut verify_wasm_hash: Option<String> = None;
     let mut show_stages = true;
 
     while let Some(arg) = args.next() {
@@ -67,6 +68,10 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             "--verify-hash" => {
                 verify_hash = Some(args.next().ok_or("--verify-hash needs a hex string")?);
             }
+            "--verify-wasm-hash" => {
+                verify_wasm_hash =
+                    Some(args.next().ok_or("--verify-wasm-hash needs a hex string")?);
+            }
             "--stages" => show_stages = true,
             "--no-stages" => show_stages = false,
             "-h" | "--help" => {
@@ -79,6 +84,16 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
 
     if native_only && wasm_only {
         return Err("cannot combine --native-only and --wasm-only".into());
+    }
+
+    if native_only && verify_wasm_hash.is_some() {
+        return Err("--verify-wasm-hash requires a WASI run".into());
+    }
+    if wasm_only
+        && let Some(expected) = verify_hash.take()
+        && verify_wasm_hash.replace(expected).is_some()
+    {
+        return Err("supply only one expected WASI digest with --wasm-only".into());
     }
 
     let root = workspace_root();
@@ -98,6 +113,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
 
         // Pre-bake content images once before any timed run so trials exclude baking.
         let status = Command::new(&binary)
+            .current_dir(&target)
             .arg("bake")
             .env("GLOWBERRY_CACHE", &content)
             .env("GLOWBERRY_DATA_DIR", &data)
@@ -205,6 +221,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             .current_dir(&wasm_dir)
             .args([
                 "build",
+                "--locked",
                 "--release",
                 "--target",
                 "wasm32-wasip1",
@@ -217,19 +234,30 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             return Err("building tools/worldgen-wasm-bench for wasm32-wasip1 failed".into());
         }
         let wasm_bin = wasm_target.join("wasm32-wasip1/release/worldgen-wasm-bench.wasm");
-        bake_wasm(wasm_runtime, &wasm_bin, &content, &data)?;
+        std::fs::create_dir_all(&content)?;
+        println!(
+            "WASI uses flat chunk arrays and omits promotion, shape updates, population, scheduled ticks and structure entities."
+        );
 
         let mut wasm_samples = Vec::with_capacity(runs);
         let mut wasm_hash: Option<String> = None;
-        for run_idx in 0..runs {
-            let hash_flag = run_idx == 0;
-            let json = run_wasm(wasm_runtime, &wasm_bin, &content, seed, radius, hash_flag)?;
+        for _ in 0..runs {
+            let json = run_wasm(wasm_runtime, &wasm_bin, &content, &data, seed, radius)?;
             let sample = parse_wasm_sample(&json);
-            if let Some(h) = &sample.hash
-                && !h.is_empty()
+            let actual = sample
+                .hash
+                .as_deref()
+                .filter(|h| !h.is_empty())
+                .ok_or("missing WASI blocks and light digest")?;
+            if let Some(expected) = verify_wasm_hash.as_ref().or(wasm_hash.as_ref())
+                && actual != expected
             {
-                wasm_hash = Some(h.clone());
+                return Err(format!(
+                    "WASI blocks and light hash mismatch, expected {expected}, got {actual}"
+                )
+                .into());
             }
+            wasm_hash = Some(actual.to_owned());
             wasm_samples.push(sample);
         }
         let label = match wasm_runtime {
@@ -251,21 +279,15 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     Ok(())
 }
 
-fn bake_wasm(
+fn run_wasm(
     runtime: WasmRuntime,
     wasm_bin: &Path,
     cache_dir: &Path,
     data_dir: &Path,
-) -> Result<()> {
-    let wasm_args = [
-        "worldgen-wasm-bench",
-        "--bake",
-        "--cache",
-        "/cache",
-        "--data",
-        "/data",
-    ];
-    let status = match runtime {
+    seed: i64,
+    radius: i32,
+) -> Result<Value> {
+    let mut cmd = match runtime {
         WasmRuntime::Node => {
             let script = r#"
 import { readFileSync } from 'node:fs';
@@ -278,84 +300,35 @@ const wasi = new WASI({
 });
 const wasm = await WebAssembly.compile(readFileSync(wasmPath));
 const instance = await WebAssembly.instantiate(wasm, wasi.getImportObject());
-wasi.start(instance);
-"#;
-            Command::new("node")
-                .args(["--input-type=module", "-e", script])
-                .arg(wasm_bin)
-                .arg(cache_dir)
-                .arg(data_dir)
-                .args(wasm_args)
-                .status()?
-        }
-        WasmRuntime::Wasmtime => Command::new("wasmtime")
-            .arg("run")
-            .arg("--dir")
-            .arg(format!("{}::/cache", cache_dir.display()))
-            .arg("--dir")
-            .arg(format!("{}::/data", data_dir.display()))
-            .arg(wasm_bin)
-            .args(&wasm_args[1..])
-            .status()?,
-    };
-    if !status.success() {
-        return Err(format!("baking wasm content images exited with {status}").into());
-    }
-    Ok(())
-}
-
-fn run_wasm(
-    runtime: WasmRuntime,
-    wasm_bin: &Path,
-    cache_dir: &Path,
-    seed: i64,
-    radius: i32,
-    hash: bool,
-) -> Result<Value> {
-    let mut wasm_args = vec![
-        "worldgen-wasm-bench".to_owned(),
-        "--seed".to_owned(),
-        seed.to_string(),
-        "--radius".to_owned(),
-        radius.to_string(),
-        "--cache".to_owned(),
-        "/cache".to_owned(),
-    ];
-    if hash {
-        wasm_args.push("--hash".to_owned());
-    }
-    match runtime {
-        WasmRuntime::Node => {
-            let script = r#"
-import { readFileSync } from 'node:fs';
-import { WASI } from 'node:wasi';
-const [wasmPath, cacheDir, ...args] = process.argv.slice(1);
-const wasi = new WASI({
-  version: 'preview1',
-  args,
-  preopens: { '/cache': cacheDir },
-});
-const wasm = await WebAssembly.compile(readFileSync(wasmPath));
-const instance = await WebAssembly.instantiate(wasm, wasi.getImportObject());
-wasi.start(instance);
+process.exitCode = wasi.start(instance);
 "#;
             let mut cmd = Command::new("node");
             cmd.args(["--input-type=module", "-e", script])
                 .arg(wasm_bin)
                 .arg(cache_dir)
-                .args(&wasm_args);
-            run_json(&mut cmd)
+                .arg(data_dir)
+                .arg("worldgen-wasm-bench");
+            cmd
         }
         WasmRuntime::Wasmtime => {
             let mut cmd = Command::new("wasmtime");
             cmd.arg("run")
                 .arg("--dir")
                 .arg(format!("{}::/cache", cache_dir.display()))
-                .arg(wasm_bin)
-                .args(&wasm_args[1..]);
-            run_json(&mut cmd)
+                .arg("--dir")
+                .arg(format!("{}::/data", data_dir.display()))
+                .arg(wasm_bin);
+            cmd
         }
-    }
+    };
+    cmd.args([
+        "--seed",
+        &seed.to_string(),
+        "--radius",
+        &radius.to_string(),
+        "--hash",
+    ]);
+    run_json(&mut cmd)
 }
 
 fn run_json(cmd: &mut Command) -> Result<Value> {
@@ -461,12 +434,15 @@ fn print_summary(
         let (t, _, _) = stats(samples.iter().map(|s| s.terrain_ms));
         let (b, _, _) = stats(samples.iter().map(|s| s.begin_ms));
         let (d, _, _) = stats(samples.iter().map(|s| s.decorate_ms));
-        let (sh, _, _) = stats(samples.iter().map(|s| s.shapes_ms));
         let (l, _, _) = stats(samples.iter().map(|s| s.light_ms));
-        let (p, _, _) = stats(samples.iter().map(|s| s.populate_ms));
-        println!(
-            "  stages med: terrain={t:.1}ms  begin_struct={b:.1}ms  decorate={d:.1}ms  shapes={sh:.1}ms  light={l:.1}ms  populate={p:.1}ms"
-        );
+        print!("  stages med: terrain={t:.1}ms  begin_struct={b:.1}ms  decorate={d:.1}ms");
+        if heap_med > 0.0 {
+            let (sh, _, _) = stats(samples.iter().map(|s| s.shapes_ms));
+            let (p, _, _) = stats(samples.iter().map(|s| s.populate_ms));
+            println!("  shapes={sh:.1}ms  light={l:.1}ms  populate={p:.1}ms");
+        } else {
+            println!("  light={l:.1}ms");
+        }
     }
 }
 
@@ -543,6 +519,7 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     }
 
     let status = Command::new(&binary)
+        .current_dir(&target)
         .arg("bake")
         .env("GLOWBERRY_CACHE", &content)
         .env("GLOWBERRY_DATA_DIR", &data)
@@ -553,10 +530,10 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
     }
 
     println!(
-        "Native pregen benchmark: seed={seed}, warmup={warmup_blocks}b at (0,0), timed={radius_blocks}b at ({centre_x},{centre_z}), runs={runs}"
+        "Native pregen benchmark on minecraft:normal with structures, seed={seed}, warmup={warmup_blocks}b at (0,0), timed={radius_blocks}b at ({centre_x},{centre_z}), runs={runs}"
     );
     println!(
-        "| Threads | Chunks/s (med [range]) | Elapsed (ms) | CPU (ms) | Peak RSS | Settled RSS | Written |"
+        "| Threads | Chunks/s (med [range]) | Elapsed (ms) | Timed CPU (ms) | Peak RSS | Settled RSS | Directory growth through shutdown |"
     );
     println!("|---|---|---|---|---|---|---|");
 
@@ -569,57 +546,54 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
         let mut written = Vec::with_capacity(runs);
 
         for _ in 0..runs {
-            let output = Command::new(&binary)
-                .args([
-                    "pregen-bench",
-                    "--seed",
-                    &seed.to_string(),
-                    "--threads",
-                    &threads.to_string(),
-                    "--warmup-blocks",
-                    &warmup_blocks.to_string(),
-                    "--centre-x",
-                    &centre_x.to_string(),
-                    "--centre-z",
-                    &centre_z.to_string(),
-                    "--radius-blocks",
-                    &radius_blocks.to_string(),
-                    "--json",
-                ])
-                .env("GLOWBERRY_CACHE", &content)
-                .env("GLOWBERRY_DATA_DIR", &data)
-                .env("GLOWBERRY_EULA", "true")
-                .output()?;
-            if !output.status.success() {
-                return Err(format!(
-                    "pregen-bench failed:\n{}",
-                    String::from_utf8_lossy(&output.stderr)
-                )
-                .into());
+            let json = run_json(
+                Command::new(&binary)
+                    .args([
+                        "pregen-bench",
+                        "--seed",
+                        &seed.to_string(),
+                        "--threads",
+                        &threads.to_string(),
+                        "--warmup-blocks",
+                        &warmup_blocks.to_string(),
+                        "--centre-x",
+                        &centre_x.to_string(),
+                        "--centre-z",
+                        &centre_z.to_string(),
+                        "--radius-blocks",
+                        &radius_blocks.to_string(),
+                        "--json",
+                    ])
+                    .env("GLOWBERRY_CACHE", &content)
+                    .env("GLOWBERRY_DATA_DIR", &data)
+                    .env("GLOWBERRY_EULA", "true"),
+            )?;
+            if json["level_type"] != "minecraft:normal" || json["structures"] != true {
+                return Err("unexpected pregeneration world settings".into());
             }
-            let stdout = String::from_utf8(output.stdout)?;
-            let line = stdout
-                .lines()
-                .rev()
-                .find(|l| l.starts_with('{'))
-                .ok_or("no JSON output from glowberry pregen-bench")?;
-            let json: Value = serde_json::from_str(line)?;
             rates.push(json["chunks_per_sec"].as_f64().unwrap_or(0.0));
             elapsed.push(json["elapsed_ms"].as_f64().unwrap_or(0.0));
-            cpus.push(json["cpu_ms"].as_f64().unwrap_or(0.0));
+            if let Some(ms) = json["timed_cpu_ms"].as_f64() {
+                cpus.push(ms);
+            }
             peaks.push(json["peak_rss_bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
             settled.push(json["settled_rss_bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
-            written.push(json["bytes_written"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
+            written
+                .push(json["directory_growth_bytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
         }
 
         let (rate_med, rate_min, rate_max) = stats(rates.into_iter());
         let (el_med, _, _) = stats(elapsed.into_iter());
-        let (cpu_med, _, _) = stats(cpus.into_iter());
+        let cpu_med = if cpus.len() == runs {
+            format!("{:.1}", stats(cpus.into_iter()).0)
+        } else {
+            "n/a".into()
+        };
         let (peak_med, _, _) = stats(peaks.into_iter());
         let (set_med, _, _) = stats(settled.into_iter());
         let (wr_med, _, _) = stats(written.into_iter());
         println!(
-            "| {threads} | {rate_med:.1} [{rate_min:.1}..{rate_max:.1}] | {el_med:.1} | {cpu_med:.1} | {peak_med:.1} MiB | {set_med:.1} MiB | {wr_med:.2} MiB |"
+            "| {threads} | {rate_med:.1} [{rate_min:.1}..{rate_max:.1}] | {el_med:.1} | {cpu_med} | {peak_med:.1} MiB | {set_med:.1} MiB | {wr_med:.2} MiB |"
         );
     }
     Ok(())

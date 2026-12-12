@@ -10,7 +10,7 @@
 //! volume at once. They agree everywhere except inside `upscale`, where
 //! the volume path rounds the vertical interpolation differently, so [`Mode`] says which one to reproduce.
 
-use std::{cell::Cell, collections::HashMap};
+use std::{cell::Cell, collections::HashMap, sync::Arc};
 
 use serde_json::Value;
 
@@ -93,10 +93,9 @@ pub struct Lattices {
     origin: [i32; 2],
     /// The y of layer zero of this slice.
     min_y: i32,
-    /// Per graph node, its slot, or `NONE`.
-    slots: Box<[u8]>,
-    /// Per slot, the input node evaluated at each corner.
-    inputs: Box<[NodeId]>,
+    /// The generator owns one immutable plan per compiled graph. Keeping it
+    /// alive prevents address reuse from aliasing a different graph.
+    plan: Arc<LatticePlan>,
     /// Per `(slot, z, x)` corner column, bit `y` marks whether layer `y` has
     /// been computed. Overworld has 49 layers (<= 64).
     computed: Box<[Cell<u64>]>,
@@ -126,7 +125,7 @@ impl Lattices {
     /// As [`Self::new`], reusing a precomputed [`LatticePlan`].
     pub fn from_plan(
         graph: &Graph,
-        plan: &LatticePlan,
+        plan: &Arc<LatticePlan>,
         chunk_x: i32,
         chunk_z: i32,
         min_y: i32,
@@ -139,8 +138,7 @@ impl Lattices {
         Self {
             origin: [chunk_x * 16, chunk_z * 16],
             min_y,
-            slots: plan.slots.clone(),
-            inputs: plan.inputs.clone(),
+            plan: plan.clone(),
             computed: vec![Cell::new(0u64); slot_count * Self::COLS].into_boxed_slice(),
             values: vec![Cell::new(0.0f32); slot_count * Self::COLS * layers].into_boxed_slice(),
             memo: Memo::new(graph),
@@ -159,12 +157,9 @@ impl Lattices {
     }
 
     /// Whether this lattice storage matches `plan` and `layers`.
-    pub fn matches(&self, plan: &LatticePlan, min_y: i32, height: i32) -> bool {
+    pub fn matches(&self, plan: &Arc<LatticePlan>, min_y: i32, height: i32) -> bool {
         let layers = (height / 8 + 1) as usize;
-        self.min_y == min_y
-            && self.layers == layers
-            && self.slots.len() == plan.slots.len()
-            && self.inputs.len() == plan.inputs.len()
+        self.min_y == min_y && self.layers == layers && Arc::ptr_eq(&self.plan, plan)
     }
 
     /// As [`Self::new`], for the `height` blocks from `min_y` only: the
@@ -177,7 +172,7 @@ impl Lattices {
         min_y: i32,
         height: i32,
     ) -> Self {
-        let plan = LatticePlan::new(graph, roots);
+        let plan = Arc::new(LatticePlan::new(graph, roots));
         Self::from_plan(graph, &plan, chunk_x, chunk_z, min_y, height)
     }
 
@@ -196,7 +191,7 @@ impl Lattices {
             self.min_y + layer as i32 * 8,
             self.origin[1] + cz as i32 * 4,
         ];
-        let v = graph.sample_with(self.inputs[slot], p, Mode::Volume, &self.memo);
+        let v = graph.sample_with(self.plan.inputs[slot], p, Mode::Volume, &self.memo);
         self.values[idx].set(v);
         // Re-read in case evaluating `input` touched another corner in `col`.
         self.computed[col].set(self.computed[col].get() | bit);
@@ -207,7 +202,7 @@ impl Lattices {
     /// chunk, if this covers it.
     #[inline]
     fn corner(&self, graph: &Graph, id: NodeId, p: [i32; 3]) -> Option<f32> {
-        let slot = self.slots[id as usize];
+        let slot = self.plan.slots[id as usize];
         if slot == Self::NONE {
             return None;
         }
@@ -228,7 +223,7 @@ impl Lattices {
         mut out: &mut [f32],
         mut mask: &[bool],
     ) -> bool {
-        let slot = self.slots[id as usize];
+        let slot = self.plan.slots[id as usize];
         if slot == Self::NONE {
             return false;
         }
@@ -399,10 +394,6 @@ impl Memo {
     pub fn clear(&self) {
         self.slots.iter().for_each(|s| s.set(Self::EMPTY));
         self.points.iter().for_each(|s| s.set(Self::NO_POINT));
-    }
-
-    pub fn node_count(&self) -> usize {
-        self.first.len()
     }
 
     #[inline(always)]

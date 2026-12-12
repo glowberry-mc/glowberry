@@ -44,8 +44,7 @@ pub fn supports_seagrass(state: BlockState) -> bool {
     state.block() != glowberry_data::block::MAGMA_BLOCK.block() && supports_on(state, Direction::Up)
 }
 
-/// Compact membership table for a [`Blocks`] set so `contains` is O(1) without
-/// binary searching a tag's sorted member list.
+/// Compact membership table for a literal list of blocks.
 #[derive(Clone, Debug)]
 enum FastSet {
     Empty,
@@ -103,19 +102,15 @@ impl FastSet {
     }
 }
 
-/// Where a [`Blocks`] set's ordered member list comes from.
+/// Literal lists are immutable. Both operations on tags must resolve the
+/// key at the time of use, including after a data pack changes membership.
+#[derive(Clone, Debug)]
+pub struct Blocks(BlocksSource);
+
 #[derive(Clone, Debug)]
 enum BlocksSource {
     Tag(TagKey),
-    List(Box<[u16]>),
-}
-
-/// A set of blocks: a tag, or a list in the data. A tag keeps its key so
-/// `ids()` stays in vanilla order, paired with a compact O(1) membership table.
-#[derive(Clone, Debug)]
-pub struct Blocks {
-    source: BlocksSource,
-    fast: FastSet,
+    List(Box<[u16]>, FastSet),
 }
 
 impl Blocks {
@@ -123,11 +118,7 @@ impl Blocks {
         let name = name.trim_start_matches('#');
         let key = TagKey::lookup("minecraft:block", name)
             .unwrap_or_else(|| panic!("no block tag {name}"));
-        let fast = FastSet::from_ids(key.ids());
-        Self {
-            source: BlocksSource::Tag(key),
-            fast,
-        }
+        Self(BlocksSource::Tag(key))
     }
 
     /// A tag (`#name`), one block or a list of blocks.
@@ -136,10 +127,7 @@ impl Blocks {
             Value::String(name) if name.starts_with('#') => Self::tag(name),
             Value::String(name) => {
                 let id = block(name).0;
-                Self {
-                    source: BlocksSource::List(Box::new([id])),
-                    fast: FastSet::Small([id; 4]),
-                }
+                Self(BlocksSource::List(Box::new([id]), FastSet::Small([id; 4])))
             }
             Value::Array(names) => {
                 let ids: Box<[u16]> = names
@@ -147,10 +135,7 @@ impl Blocks {
                     .map(|name| block(name.as_str().expect("a block id")).0)
                     .collect();
                 let fast = FastSet::from_ids(&ids);
-                Self {
-                    source: BlocksSource::List(ids),
-                    fast,
-                }
+                Self(BlocksSource::List(ids, fast))
             }
             _ => panic!("not a block list: {json}"),
         }
@@ -158,15 +143,19 @@ impl Blocks {
 
     #[inline]
     pub fn contains(&self, state: BlockState) -> bool {
-        self.fast.contains(state.block().0)
+        let id = state.block().0;
+        match &self.0 {
+            BlocksSource::Tag(key) => key.contains(id),
+            BlocksSource::List(_, fast) => fast.contains(id),
+        }
     }
 
     /// The blocks in the data's order, a tag's as vanilla lists them:
     /// `random_block` picks one by its place.
     pub fn ids(&self) -> &[u16] {
-        match &self.source {
+        match &self.0 {
             BlocksSource::Tag(key) => key.ids(),
-            BlocksSource::List(ids) => ids,
+            BlocksSource::List(ids, _) => ids,
         }
     }
 }

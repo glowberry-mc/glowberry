@@ -312,9 +312,15 @@ struct Ties {
 
 /// A dimension's biome search, built once and shared.
 pub struct BiomeSearch {
-    nodes: Box<[Node]>,
     entries: &'static [[i16; 14]],
-    column: Option<ColumnIndex>,
+    index: Index,
+}
+
+// The column index also answers single-point queries. Once it has the
+// tree's traversal ranks for ties there is no need to retain both trees.
+enum Index {
+    Tree(Box<[Node]>),
+    Columns(ColumnIndex),
 }
 
 /// A node while building, before the tree is laid out flat.
@@ -338,11 +344,25 @@ impl BiomeSearch {
 
     fn build(table: &'static [[i16; 14]]) -> Self {
         let entries: Vec<Bounds> = table.iter().map(Bounds::of).collect();
+        let nodes = Self::tree(&entries);
+        let mut tree_rank = vec![0u16; entries.len()];
+        Self::assign_ranks(&nodes, 0, &mut tree_rank, &mut 0);
+        let index = match ColumnIndex::build(&entries, &tree_rank) {
+            Some(columns) => Index::Columns(columns),
+            None => Index::Tree(nodes),
+        };
+        Self {
+            entries: table,
+            index,
+        }
+    }
+
+    fn tree(entries: &[Bounds]) -> Box<[Node]> {
         let all: Vec<u16> = (0..entries.len() as u16).collect();
-        let root = Self::group(&entries, all);
+        let root = Self::group(entries, all);
         // Lay the tree out breadth first so each node's children are adjacent.
         let mut nodes = vec![Node {
-            bounds: Self::bounds_of(&entries, &root),
+            bounds: Self::bounds_of(entries, &root),
             first: 0,
             count: 0,
         }];
@@ -356,7 +376,7 @@ impl BiomeSearch {
                     for child in children {
                         queue.push_back((nodes.len(), child));
                         nodes.push(Node {
-                            bounds: Self::bounds_of(&entries, &queue.back().unwrap().1),
+                            bounds: Self::bounds_of(entries, &queue.back().unwrap().1),
                             first: 0,
                             count: 0,
                         });
@@ -364,16 +384,7 @@ impl BiomeSearch {
                 }
             }
         }
-        let nodes: Box<[Node]> = nodes.into();
-        let mut tree_rank = vec![0u16; entries.len()];
-        let mut next_rank = 0u16;
-        Self::assign_ranks(&nodes, 0, &mut tree_rank, &mut next_rank);
-        let column = ColumnIndex::build(&entries, &tree_rank);
-        Self {
-            nodes,
-            entries: table,
-            column,
-        }
+        nodes.into()
     }
 
     fn assign_ranks(nodes: &[Node], node: usize, ranks: &mut [u16], next: &mut u16) {
@@ -393,7 +404,10 @@ impl BiomeSearch {
     /// matched 6D box between nearby columns.
     #[inline]
     pub fn column(&self, c5: [i64; 5], hint: &mut Option<u16>) -> Option<ColumnClimate> {
-        self.column.as_ref().map(|index| index.solve(c5, hint))
+        match &self.index {
+            Index::Columns(index) => Some(index.solve(c5, hint)),
+            Index::Tree(_) => None,
+        }
     }
 
     /// The index into the list's names of an entry's biome.
@@ -451,6 +465,15 @@ impl BiomeSearch {
     /// The index of the nearest entry in the parameter table. `last` is the
     /// previous answer, which wins ties as it does in vanilla; it is updated.
     pub fn nearest_entry(&self, climate: &ClimatePoint, last: &mut Option<u16>) -> usize {
+        let nodes = match &self.index {
+            Index::Tree(nodes) => nodes,
+            Index::Columns(index) => {
+                let c5 = [0, 1, 2, 3, 5].map(|i| climate[i]);
+                return index
+                    .solve(c5, &mut None)
+                    .nearest_entry(self, climate, last);
+            }
+        };
         let mut target = [0; DIMENSIONS];
         target[..6].copy_from_slice(climate);
         let mut best = match *last {
@@ -463,22 +486,22 @@ impl BiomeSearch {
         // The previous entry wins ties, and zero is already the closest
         // possible distance.
         if best.0 != 0 {
-            self.search(0, &target, &mut best);
+            Self::search(nodes, 0, &target, &mut best);
         }
         *last = Some(best.1);
         usize::from(best.1)
     }
 
-    fn search(&self, node: usize, target: &[i64; DIMENSIONS], best: &mut (i64, u16)) {
-        let n = self.nodes[node];
+    fn search(nodes: &[Node], node: usize, target: &[i64; DIMENSIONS], best: &mut (i64, u16)) {
+        let n = nodes[node];
         for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
-            let c = self.nodes[child];
+            let c = nodes[child];
             let d = c.bounds.distance(target);
             if d < best.0 {
                 if c.count == 0 {
                     *best = (d, c.first);
                 } else {
-                    self.search(child, target, best);
+                    Self::search(nodes, child, target, best);
                 }
                 if best.0 == 0 {
                     return;
@@ -491,6 +514,13 @@ impl BiomeSearch {
     /// another entry is just as near, so a previous answer could change it.
     /// `hint` is any entry, ideally a near one: it only bounds the search.
     pub fn nearest_alone(&self, climate: &ClimatePoint, hint: u16) -> (u16, bool) {
+        let nodes = match &self.index {
+            Index::Tree(nodes) => nodes,
+            Index::Columns(index) => {
+                let c5 = [0, 1, 2, 3, 5].map(|i| climate[i]);
+                return index.solve(c5, &mut None).nearest_alone(climate[4]);
+            }
+        };
         let mut target = [0; DIMENSIONS];
         target[..6].copy_from_slice(climate);
         let bound = Bounds::of(&self.entries[usize::from(hint)]).distance(&target);
@@ -499,7 +529,7 @@ impl BiomeSearch {
             entry: None,
             tied: false,
         };
-        self.search_ties(0, &target, &mut best);
+        Self::search_ties(nodes, 0, &target, &mut best);
         (best.entry.expect("the hint is in the tree"), best.tied)
     }
 
@@ -507,16 +537,16 @@ impl BiomeSearch {
     /// near as the best, to notice a tie. The first nearest entry in tree
     /// order still wins, as the strict search finds it first. Starting from
     /// a bound rather than nothing is safe, as nodes at the bound are entered.
-    fn search_ties(&self, node: usize, target: &[i64; DIMENSIONS], best: &mut Ties) {
-        let n = self.nodes[node];
+    fn search_ties(nodes: &[Node], node: usize, target: &[i64; DIMENSIONS], best: &mut Ties) {
+        let n = nodes[node];
         for child in usize::from(n.first)..usize::from(n.first) + usize::from(n.count) {
-            let c = self.nodes[child];
+            let c = nodes[child];
             let d = c.bounds.distance(target);
             if d > best.distance || (d == best.distance && best.tied) {
                 continue;
             }
             if c.count > 0 {
-                self.search_ties(child, target, best);
+                Self::search_ties(nodes, child, target, best);
             } else if d < best.distance || best.entry.is_none() {
                 *best = Ties {
                     distance: d,
@@ -923,6 +953,11 @@ mod tests {
     #[test]
     fn column_matches_tree_searches() {
         let search = BiomeSearch::get();
+        let entries: Vec<_> = table::ENTRIES.iter().map(Bounds::of).collect();
+        let tree = BiomeSearch {
+            entries: table::ENTRIES,
+            index: Index::Tree(BiomeSearch::tree(&entries)),
+        };
         let mut state = 987654321u64;
         let mut next = || {
             state = state
@@ -954,12 +989,12 @@ mod tests {
                 -15000, -100, 0, 1, 1000, 2000, 5000, 9000, 9500, 10000, 10500, 11000, 15000,
             ] {
                 let climate = [c5[0], c5[1], c5[2], c5[3], depth, c5[4]];
-                let expected_entry = search.nearest_entry(&climate, &mut last_ref);
+                let expected_entry = tree.nearest_entry(&climate, &mut last_ref);
                 let actual_entry = col.nearest_entry(search, &climate, &mut last_col);
                 assert_eq!(actual_entry, expected_entry, "nearest_entry {climate:?}");
                 assert_eq!(last_col, last_ref);
 
-                let expected_alone = search.nearest_alone(&climate, expected_entry as u16);
+                let expected_alone = tree.nearest_alone(&climate, expected_entry as u16);
                 let actual_alone = col.nearest_alone(depth);
                 assert_eq!(actual_alone, expected_alone, "nearest_alone {climate:?}");
             }

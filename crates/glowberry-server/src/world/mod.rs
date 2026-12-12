@@ -296,6 +296,11 @@ impl World {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open_with_mobs(config: &Config, mobs: MobRegistry) -> Result<Self, String> {
+        Self::open_with_packs(config, mobs, Path::new(crate::packs::MODS_DIR))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_with_packs(config: &Config, mobs: MobRegistry, mods: &Path) -> Result<Self, String> {
         let mobs = Arc::new(mobs);
         let dir = &config.world;
         fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
@@ -315,8 +320,7 @@ impl World {
         }
         // Before a new world is created or any chunk is made: a pack that
         // changes world generation has to stop this here.
-        let (packs, pack_lists) =
-            crate::packs::open(Path::new(crate::packs::MODS_DIR), dir, saved.as_ref())?;
+        let (packs, pack_lists) = crate::packs::open(mods, dir, saved.as_ref())?;
         let (mut level, terrain, seed) = match saved {
             Some(mut level) => {
                 level.set_difficulty(config.difficulty);
@@ -1780,7 +1784,13 @@ impl World {
     }
 
     /// Saves everything and waits for it to reach the disk.
-    pub fn shutdown(mut self) {
+    pub fn shutdown(self) {
+        self.shutdown_checked();
+    }
+
+    /// Offline generation needs to know about errors even after unload
+    /// has removed the failed positions from the live chunk set.
+    fn shutdown_checked(mut self) -> bool {
         let saved = self.chunks.unload_all(self.time);
         self.save_portals();
         // The dimension holding the level's state stops last, and saves it.
@@ -1794,7 +1804,7 @@ impl World {
             chunks = saved,
             "saving the world before stopping"
         );
-        self.io.finish(self.time);
+        let saved_ok = self.io.finish(self.time);
         let failed = self.chunks.failed();
         if failed > 0 {
             error!(
@@ -1802,6 +1812,7 @@ impl World {
                 "some chunks failed to load this session and were left as they were on disk"
             );
         }
+        saved_ok && failed == 0
     }
 }
 

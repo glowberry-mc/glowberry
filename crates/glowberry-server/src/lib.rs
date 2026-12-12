@@ -86,6 +86,36 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     };
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    let pregen_bench = command.as_deref().is_some_and(|arg| arg == "pregen-bench");
+    let bench = command
+        .as_deref()
+        .is_some_and(|arg| arg == "worldgen-bench");
+    if pregen_bench || bench {
+        // Benchmark the stock binary without consulting local server
+        // properties, compiled mods or the operator's world.
+        if linked.is_some() || !mods.is_empty() {
+            error!("run generation benchmarks with the stock server");
+            return ExitCode::FAILURE;
+        }
+        if let Err(message) = content::open(eula, None, None) {
+            error!("{message}");
+            return ExitCode::FAILURE;
+        }
+        let config = Config::default();
+        let args = std::env::args().skip(2);
+        let result = if pregen_bench {
+            world::pregen::run_bench(&config, args)
+        } else {
+            world::bench::run(&config, args)
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                error!("{message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let build = command.as_deref().is_some_and(|arg| arg == "build");
     match compiled_mods::select(eula, linked.as_ref(), build) {
         Ok(false) => return ExitCode::SUCCESS,
@@ -109,11 +139,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         };
     }
     let pregen = command.as_deref().is_some_and(|arg| arg == "pregen");
-    let pregen_bench = command.as_deref().is_some_and(|arg| arg == "pregen-bench");
-    let bench = command
-        .as_deref()
-        .is_some_and(|arg| arg == "worldgen-bench");
-    let config = match Config::load(!pregen && !pregen_bench && !bench) {
+    let config = match Config::load(!pregen) {
         Ok(config) => config,
         Err(message) => {
             error!("{message}");
@@ -132,24 +158,6 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     }
     if pregen {
         return match world::pregen::run(&config, std::env::args().skip(2)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(message) => {
-                error!("{message}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if pregen_bench {
-        return match world::pregen::run_bench(&config, std::env::args().skip(2)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(message) => {
-                error!("{message}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if bench {
-        return match world::bench::run(&config, std::env::args().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 error!("{message}");

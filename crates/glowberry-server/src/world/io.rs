@@ -122,16 +122,17 @@ pub enum LevelFile {
 impl LevelFile {
     /// Each file is synced to disk under a temporary name and renamed into
     /// place, which takes tens of milliseconds: never on the game thread.
-    fn write(&self, world: &Path) {
+    fn write(&self, world: &Path) -> bool {
         let (name, written) = match self {
             Self::Level(level) => ("level.dat", level.write(world)),
             Self::GameRules(rules) => ("game_rules.dat", rules.write(world)),
             Self::Clocks(clocks) => ("world_clocks.dat", clocks.write(world)),
             Self::Weather(weather) => ("weather.dat", weather.write(world)),
         };
-        if let Err(e) = written {
+        if let Err(e) = &written {
             error!("saving {name}: {e}");
         }
+        written.is_ok()
     }
 }
 
@@ -302,7 +303,7 @@ enum Driver {
     #[cfg(not(target_arch = "wasm32"))]
     Benchmark,
     #[cfg(not(target_arch = "wasm32"))]
-    Thread(JoinHandle<()>),
+    Thread(JoinHandle<bool>),
     #[cfg(feature = "embedded")]
     Inline(Box<inline::Inline>),
 }
@@ -350,7 +351,7 @@ impl Io {
                     waiting,
                     loaded_tx,
                 );
-                worker.run(requests_rx);
+                worker.run(requests_rx)
             })
             .expect("spawning the chunk IO thread");
         Self {
@@ -429,19 +430,20 @@ impl Io {
     }
 
     /// Gives the IO thread the remaining replies to save and waits for it.
-    pub fn finish(self, time: i64) {
+    pub fn finish(self, time: i64) -> bool {
         match self.driver {
             #[cfg(not(target_arch = "wasm32"))]
-            Driver::Benchmark => (),
+            Driver::Benchmark => true,
             #[cfg(not(target_arch = "wasm32"))]
             Driver::Thread(thread) => {
                 let _ = self.requests.send(Request::Shutdown {
                     inbox: self.loaded,
                     time,
                 });
-                if thread.join().is_err() {
+                thread.join().unwrap_or_else(|_| {
                     error!("the chunk IO thread panicked; recent changes may not be saved");
-                }
+                    false
+                })
             }
             #[cfg(feature = "embedded")]
             Driver::Inline(driver) => driver.finish(self.loaded, time),
@@ -493,6 +495,8 @@ struct Worker {
     copies: Copies,
     /// Chunks written since the heap was last trimmed.
     written: usize,
+    /// Sticky through flush and shutdown, including writes of unloaded chunks.
+    failed: bool,
     loaded: Sender<Loaded>,
 }
 
@@ -521,17 +525,15 @@ impl Worker {
             order: VecDeque::new(),
             copies,
             written: 0,
+            failed: false,
             loaded,
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn run(mut self, requests: Receiver<Request>) {
-        let mut carried: Option<Request> = None;
+    fn run(mut self, requests: Receiver<Request>) -> bool {
         loop {
-            let request = if let Some(request) = carried.take() {
-                request
-            } else if self.copies_come_first() {
+            let request = if self.copies_come_first() {
                 self.write_next();
                 continue;
             } else if !self.order.is_empty() {
@@ -577,41 +579,13 @@ impl Worker {
                 self.save_unclaimed(&requests, inbox, time);
                 break;
             }
-            let batchable = matches!(
-                request,
-                Request::Load(_)
-                    | Request::Views(_)
-                    | Request::Generated(_)
-                    | Request::FindCaveSpider(..)
-            );
+            // Hand finished chunks to the game before a later view can cancel
+            // them or another completion can overtake them.
             self.handle(request);
-            // Drain any immediately ready pipeline requests before pumping so
-            // bursts of Load/Generated messages coalesce into one pump pass.
-            if batchable && !self.copies_come_first() {
-                for _ in 0..64 {
-                    match requests.try_recv() {
-                        Ok(next)
-                            if matches!(
-                                next,
-                                Request::Load(_)
-                                    | Request::Views(_)
-                                    | Request::Generated(_)
-                                    | Request::FindCaveSpider(..)
-                            ) =>
-                        {
-                            self.handle(next);
-                        }
-                        Ok(other) => {
-                            carried = Some(other);
-                            break;
-                        }
-                        Err(_) => break,
-                    }
-                }
-            }
             self.advance();
         }
         self.finish_writes();
+        !self.failed
     }
 
     fn save_unclaimed(&mut self, requests: &Receiver<Request>, inbox: Receiver<Loaded>, time: i64) {
@@ -671,6 +645,14 @@ impl Worker {
         match request {
             Request::Load(pos) => {
                 if let Some(loaded) = self.load(pos) {
+                    self.failed |= matches!(
+                        loaded,
+                        Loaded::Failed(_)
+                            | Loaded::Chunk {
+                                entities: Err(_),
+                                ..
+                            }
+                    );
                     // The game thread only goes away at shutdown.
                     let _ = self.loaded.send(loaded);
                 }
@@ -688,12 +670,17 @@ impl Worker {
                 time,
                 copy,
             } => self.queue_write(pos, chunk, time, None, copy),
-            Request::SaveEntities(pos, write) => self.entities.save(pos, *write),
+            Request::SaveEntities(pos, write) => {
+                if let Err(e) = self.entities.save(pos, *write) {
+                    self.failed = true;
+                    error!(x = pos.x, z = pos.z, "saving entity chunk: {e}");
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
-            Request::File(file) => file.write(&self.world),
+            Request::File(file) => self.failed |= !file.write(&self.world),
             #[cfg(not(target_arch = "wasm32"))]
             Request::SavePortals(blocks) => {
-                super::portals::write(&self.world, self.dimension, blocks)
+                self.failed |= !super::portals::write(&self.world, self.dimension, blocks);
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::LoadPlayer { conn, uuid } => {
@@ -703,6 +690,7 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             Request::SavePlayer { uuid, data } => {
                 if let Err(e) = data.write(&self.world, uuid) {
+                    self.failed = true;
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
                 }
             }
@@ -765,7 +753,7 @@ impl Worker {
     }
 
     fn claim_spawner(&mut self, spots: Vec<[i32; 3]>, claim: Option<[i32; 3]>) -> bool {
-        let mut chunks = SavedRoomChunks::new(&mut self.storage);
+        let mut chunks = SavedRoomChunks::new(&mut self.storage, &mut self.failed);
         let found = spots.into_iter().any(|at| {
             let pos = storage::spawner_chunk(at);
             self.cave_spawners
@@ -822,7 +810,12 @@ impl Worker {
             return;
         };
         let (storage, pending, height) = (&mut self.storage, &self.pending, self.height);
-        let finished = pipeline.pump(&mut |pos| stored(storage, pending, pos, height));
+        let finished = pipeline.pump(&mut |pos| {
+            stored(storage, pending, pos, height).unwrap_or_else(|()| {
+                self.failed = true;
+                Stored::Full
+            })
+        });
         let partials = pipeline.sweep();
         for (pos, mut chunk) in finished {
             // A partial may still be queued from before generation resumed.
@@ -830,10 +823,12 @@ impl Worker {
                 self.order.retain(|&queued| queued != pos);
             }
             chunk.dirty = true;
+            let entities = self.entities.load(pos);
+            self.failed |= entities.is_err();
             let loaded = Loaded::Chunk {
                 pos,
                 chunk,
-                entities: self.entities.load(pos),
+                entities,
                 promote: true,
             };
             let _ = self.loaded.send(loaded);
@@ -888,7 +883,10 @@ impl Worker {
         }
         let mut result = read(&mut self.storage, &self.pending, pos, self.height);
         if let Ok(Some(chunk)) = &mut result {
-            storage::finish_generated_rooms(chunk, saved_rooms(&mut self.storage));
+            storage::finish_generated_rooms(
+                chunk,
+                saved_rooms(&mut self.storage, &mut self.failed),
+            );
         }
         if let Generation::Staged(pipeline) = &mut self.generation {
             let stored = match result {
@@ -952,7 +950,7 @@ impl Worker {
             Some(stage) => storage::save_generating(pos, &chunk, stage, time),
         };
         // The game thread may have loaded the start before a distant room finished.
-        storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage));
+        storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage, &mut self.failed));
         let result = data
             .to_bytes()
             .and_then(|bytes| self.storage.write(pos.x, pos.z, &bytes));
@@ -968,6 +966,7 @@ impl Worker {
                         if root != pos
                             && let Err(e) = self.refresh_rooms(root)
                         {
+                            self.failed = true;
                             error!(x = root.x, z = root.z, "saving structure progress: {e}");
                         }
                     }
@@ -979,7 +978,10 @@ impl Worker {
                     pipeline.full_saved(pos);
                 }
             }
-            Err(e) => error!(x = pos.x, z = pos.z, "saving chunk: {e}"),
+            Err(e) => {
+                self.failed = true;
+                error!(x = pos.x, z = pos.z, "saving chunk: {e}");
+            }
         }
     }
 
@@ -996,7 +998,8 @@ impl Worker {
             return Ok(());
         };
         let mut data = storage::read_data(&bytes)?;
-        if storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage)) {
+        if storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage, &mut self.failed))
+        {
             data.to_bytes()
                 .and_then(|bytes| self.storage.write(root.x, root.z, &bytes))
                 .map_err(|e| e.to_string())?;
@@ -1005,8 +1008,11 @@ impl Worker {
     }
 }
 
-fn saved_rooms(storage: &mut RegionStorage) -> impl FnMut(storage::Room, ChunkPos) -> bool + '_ {
-    let mut chunks = SavedRoomChunks::new(storage);
+fn saved_rooms<'a>(
+    storage: &'a mut RegionStorage,
+    failed: &'a mut bool,
+) -> impl FnMut(storage::Room, ChunkPos) -> bool + 'a {
+    let mut chunks = SavedRoomChunks::new(storage, failed);
     move |room, root| {
         chunks
             .get(room.chunk())
@@ -1016,13 +1022,15 @@ fn saved_rooms(storage: &mut RegionStorage) -> impl FnMut(storage::Room, ChunkPo
 
 struct SavedRoomChunks<'a> {
     storage: &'a mut RegionStorage,
+    failed: &'a mut bool,
     cached: Option<(ChunkPos, Option<ChunkData>)>,
 }
 
 impl<'a> SavedRoomChunks<'a> {
-    fn new(storage: &'a mut RegionStorage) -> Self {
+    fn new(storage: &'a mut RegionStorage, failed: &'a mut bool) -> Self {
         Self {
             storage,
+            failed,
             cached: None,
         }
     }
@@ -1032,9 +1040,13 @@ impl<'a> SavedRoomChunks<'a> {
             let data = self
                 .storage
                 .read(pos.x, pos.z)
-                .ok()
-                .flatten()
-                .and_then(|bytes| storage::read_data(&bytes).ok());
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| bytes.map(|bytes| storage::read_data(&bytes)).transpose())
+                .unwrap_or_else(|e| {
+                    *self.failed = true;
+                    error!(x = pos.x, z = pos.z, "reading structure progress: {e}");
+                    None
+                });
             self.cached = Some((pos, data));
         }
         self.cached.as_ref().and_then(|(_, data)| data.as_ref())
@@ -1110,15 +1122,12 @@ fn stored(
     pending: &HashMap<ChunkPos, Pending>,
     pos: ChunkPos,
     height: Height,
-) -> Stored {
-    match read(storage, pending, pos, height) {
-        Ok(None) => Stored::Absent,
-        Err(()) => Stored::Full,
-        Ok(Some(chunk)) => {
-            let status = storage::status(&chunk);
-            for_generation(chunk, status)
-        }
-    }
+) -> Result<Stored, ()> {
+    let Some(chunk) = read(storage, pending, pos, height)? else {
+        return Ok(Stored::Absent);
+    };
+    let status = storage::status(&chunk);
+    Ok(for_generation(chunk, status))
 }
 
 fn for_generation(mut chunk: Box<Chunk>, status: Status) -> Stored {
@@ -1255,6 +1264,7 @@ mod tests {
                 order: VecDeque::new(),
                 copies: Copies::default(),
                 written: 0,
+                failed: false,
                 loaded,
             };
             (worker, requests, inbox)
@@ -1320,6 +1330,42 @@ mod tests {
         });
         worker.run(requests);
         assert_eq!(observer.join().unwrap(), 1);
+    }
+
+    #[test]
+    fn last_decoration_hands_off_before_the_next_view_cancels() {
+        let world = TestWorld::new();
+        let (mut worker, requests, inbox) = world.worker();
+        worker.handle(Request::Load(ORIGIN));
+        worker.advance();
+        // A single target needs nine decoration completions. Queue the last
+        // and the disappearing view together, as the IO thread would see them.
+        let mut remaining = 9;
+        let last = loop {
+            let request = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+            if matches!(request, Request::Generated(Done::Decorated { .. })) {
+                remaining -= 1;
+                if remaining == 0 {
+                    break request;
+                }
+            }
+            worker.handle(request);
+            worker.advance();
+        };
+        let (send, queued) = channel();
+        send.send(last).unwrap();
+        send.send(Request::Views(Vec::new())).unwrap();
+        drop(send);
+        worker.run(queued);
+        assert!(matches!(
+            inbox.try_recv(),
+            Ok(Loaded::Chunk {
+                pos: ORIGIN,
+                promote: true,
+                ..
+            })
+        ));
+        assert!(inbox.try_recv().is_err());
     }
 
     #[test]
@@ -1526,7 +1572,7 @@ mod tests {
         worker.queue_write(ORIGIN, Box::new(chunk), 0, Some(Stage::Terrain), None);
 
         let load = |worker: &mut Worker| {
-            let Stored::Partial(chunk, Stage::Terrain) = stored(
+            let Ok(Stored::Partial(chunk, Stage::Terrain)) = stored(
                 &mut worker.storage,
                 &worker.pending,
                 ORIGIN,
@@ -1562,7 +1608,7 @@ mod tests {
         flush(&mut worker);
 
         let (mut reopened, _, _) = world.worker();
-        let Stored::Partial(saved, Stage::Terrain) = stored(
+        let Ok(Stored::Partial(saved, Stage::Terrain)) = stored(
             &mut reopened.storage,
             &reopened.pending,
             pos,

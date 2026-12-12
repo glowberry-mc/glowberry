@@ -591,9 +591,19 @@ The plan is jemalloc as the global allocator. glibc malloc fragments under many 
 The server uses the system allocator. On glibc, it caps the allocator at two arenas and sets the mmap threshold to 16 KiB before starting any worker threads. This lets glibc release large allocations separately from the arenas that hold the block palettes. It calls `malloc_trim(0)` at two points where a burst of short-lived allocations ends. Other allocators use their built-in settings.
 
 - **After startup.** Building the terrain generator and finding spawn leave about 4 MB of freed heap in the main thread's arena, which chunks, allocated on worldgen threads in other arenas, never reuse.
-- **When a worldgen worker goes idle.** `glowberry-terrain` keeps nothing between chunks: a chunk's working memory, about 100 KiB on top of the 200 KiB chunk it returns, is freed when the chunk is done. A burst still leaves free heap in the worker's arena, so after 10 seconds with no job a worker drops its (empty) `Scratch` and trims. The job queue lets every worker wait with its own deadline.
+- **When a worldgen worker retires.** A worker reuses its terrain lattice, memos, aquifer, column buffers and cleared sections while jobs are queued. It drops the scratch before waiting. After ten seconds idle it releases its slot under the queue lock, trims and exits. The next burst starts workers on demand. The embedded driver drops scratch when its generation queue drains.
 
-The crate it replaced kept a 2.65 MiB scratch warm per worker, and the figures that follow were measured with it; they have not been re-run since. On normal terrain with seed 42 (median of three runs) the trims took an idle server from 12.1 to 8.4 MiB and a settled one-bot server with 385 chunks from 29.9 to 20.0 MiB, or from 47.6 to 30.8 KiB per chunk above idle. `cargo xtask ram --level normal --seed 42` reports both the reading as chunks settle and the settled one after the trims.
+### World generation benchmarks
+
+A counting allocator over 25 consecutive seed 42 terrain calls measured 288,692 bytes of warm scratch heap per worker on x86-64, including 200,064 bytes of recycled sections. Dropping scratch released all of it. The shared Overworld biome search retained 260,353 bytes and a seed 42 generator retained another 144,750 bytes. These are live allocations. Process RSS also includes free allocator pages, thread stacks and mapped code.
+
+- `cargo xtask ram` measures a running server with bots. Use normal terrain and a fixed seed to compare settled RSS after workers retire.
+- `cargo xtask worldgen-bench` measures fresh chunks in memory. The native runs cover the worker pipeline and a deterministic single-threaded traversal. Settled RSS includes the generated chunks after the workers or single-threaded scratch have gone. The WASI run uses flat arrays, omits promotion, shape updates, population, scheduled ticks and structure entities, and hashes only blocks and light. Its linear memory size cannot be compared directly with RSS.
+- `cargo xtask pregen-bench` measures a fresh normal world with structures, including lighting and saving. It verifies the saved full chunks after timing. CPU covers the timed square. Directory growth runs from the end of warm-up through shutdown.
+
+### Earlier allocator measurements
+
+The earlier terrain crate kept a 2.65 MiB scratch warm per worker. The figures that follow were measured with it. On normal terrain with seed 42 (median of three runs) the trims took an idle server from 12.1 to 8.4 MiB and a settled one-bot server with 385 chunks from 29.9 to 20.0 MiB, or from 47.6 to 30.8 KiB per chunk above idle. `cargo xtask ram --level normal --seed 42` reports both the reading as chunks settle and the settled one after the trims.
 
 Carvers and features raised that run from 22.9 to 32.7 MiB, settled from 19.9 to 29.6 MiB and peak from 26.4 to 43.4 MiB. Idle grows by 1.1 MiB, the parsed carver and feature tables. Block storage grows from 15.3 to 20.3 KiB per chunk, since ores and plants widen section palettes. A later heap profile attributed about 4.7 MiB of the increase to live allocations, including about 2.7 MiB of block palettes, and about 4.6 MiB to glibc arena fragmentation. The peak includes the partial chunks a burst holds.
 
@@ -618,7 +628,7 @@ The allocator trials all include the independent idle waits. The combination
 cut 3.0 MiB of settled RSS and 2.4 MiB of peak RSS against the idle waits
 alone. The confirmation run used the compiled startup settings and started
 at a one-minute load average of 8.34, compared with 3.51 for the tunable
-combination run. With the usual two worldgen workers, mean tick time fell from 1.48 to
+combination run. With the two worldgen workers used in that run, mean tick time fell from 1.48 to
 1.36 ms and p99 from 70.28 to 56.40 ms in the separate timing runs.
 The correctness fixes also cut the median terrain job count from 867 to 569
 in the one-worker run. The upper tail of tick times grew after the fixes,

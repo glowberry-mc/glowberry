@@ -121,6 +121,9 @@ impl Io {
             driver.worker.handle(Request::Generated(done));
             driver.worker.advance();
         }
+        if !driver.worker.is_generating() {
+            driver.scratch = None;
+        }
         for _ in 0..SAVE_BACKLOG {
             if driver.worker.order.is_empty() {
                 break;
@@ -159,12 +162,13 @@ impl Inline {
         self.pump(usize::MAX);
     }
 
-    pub(super) fn finish(mut self, inbox: Receiver<Loaded>, time: i64) {
+    pub(super) fn finish(mut self, inbox: Receiver<Loaded>, time: i64) -> bool {
         // No more requests can arrive. Abandon returns every queued loan
         // to the pipeline, so there are no outstanding jobs to wait for.
         self.pump(usize::MAX);
         self.worker.save_unclaimed(&self.requests, inbox, time);
         self.worker.finish_writes();
+        !self.worker.failed
     }
 }
 

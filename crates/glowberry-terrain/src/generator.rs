@@ -1,5 +1,7 @@
 //! Putting the pieces together into chunks.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::{
@@ -190,7 +192,7 @@ impl FillStates {
 pub struct Generator {
     graph: Graph,
     router: Router,
-    lattice_plan: LatticePlan,
+    lattice_plan: Arc<LatticePlan>,
     blocks: FillStates,
     sea_level: i32,
     /// The world's positional random.
@@ -229,14 +231,39 @@ pub enum Estimate {
 /// Per-thread working memory for generating chunks.
 #[derive(Default)]
 pub struct Scratch {
-    lattices: Option<Lattices>,
-    memos: Option<Memos>,
+    density: Option<(Lattices, Memos)>,
     buffers: column::Buffers,
     aquifer: AquiferScratch,
     sections: Option<Vec<Section>>,
 }
 
 impl Scratch {
+    fn density_for<'a>(
+        slot: &'a mut Option<(Lattices, Memos)>,
+        graph: &Graph,
+        plan: &Arc<LatticePlan>,
+        x: i32,
+        z: i32,
+    ) -> &'a (Lattices, Memos) {
+        // Lattice inputs and both memo layouts belong to the same graph.
+        if let Some((lattices, memos)) = slot
+            && lattices.matches(plan, MIN_Y, HEIGHT)
+        {
+            lattices.reset(x, z);
+            memos.point.clear();
+            memos.chunk.clear();
+        } else {
+            *slot = Some((
+                Lattices::from_plan(graph, plan, x, z, MIN_Y, HEIGHT),
+                Memos {
+                    point: Memo::new(graph),
+                    chunk: Memo::new(graph),
+                },
+            ));
+        }
+        slot.as_ref().unwrap()
+    }
+
     /// Returns a generated chunk's section buffer to `self` so the next chunk
     /// reuses the ~200 KiB allocation instead of triggering an `mmap`/`munmap`
     /// cycle per chunk.
@@ -356,7 +383,7 @@ impl Generator {
             .flatten();
         let mut lattice_roots = vec![final_density];
         material.for_each_function(&mut |f| lattice_roots.push(f));
-        let lattice_plan = LatticePlan::new(&graph, &lattice_roots);
+        let lattice_plan = Arc::new(LatticePlan::new(&graph, &lattice_roots));
         Self {
             graph,
             router: Router {
@@ -652,37 +679,13 @@ impl Generator {
                 id
             });
         }
-        let lattices = match &mut scratch.lattices {
-            Some(l) if l.matches(&self.lattice_plan, MIN_Y, HEIGHT) => {
-                l.reset(chunk_x, chunk_z);
-                &*l
-            }
-            slot => {
-                *slot = Some(Lattices::from_plan(
-                    &self.graph,
-                    &self.lattice_plan,
-                    chunk_x,
-                    chunk_z,
-                    MIN_Y,
-                    HEIGHT,
-                ));
-                slot.as_ref().unwrap()
-            }
-        };
-        let memos = match &mut scratch.memos {
-            Some(m) if m.point.node_count() == self.graph.nodes.len() => {
-                m.point.clear();
-                m.chunk.clear();
-                &*m
-            }
-            slot => {
-                *slot = Some(Memos {
-                    point: Memo::new(&self.graph),
-                    chunk: Memo::new(&self.graph),
-                });
-                slot.as_ref().unwrap()
-            }
-        };
+        let (lattices, memos) = Scratch::density_for(
+            &mut scratch.density,
+            &self.graph,
+            &self.lattice_plan,
+            chunk_x,
+            chunk_z,
+        );
         let mut aquifer = AquiferSampler::with_scratch(
             &self.graph,
             &memos.point,
@@ -1332,6 +1335,31 @@ mod tests {
 
     use super::*;
     use crate::test_util::ReferenceChunk;
+
+    #[test]
+    fn reusing_scratch_across_equal_sized_graphs_uses_the_new_input() {
+        let mut scratch = Scratch::default();
+        for (input, expected) in [(0, 11.0), (1, 22.0)] {
+            let graph = Graph {
+                nodes: vec![
+                    Node::Constant(11.0),
+                    Node::Constant(22.0),
+                    Node::Upscale {
+                        input,
+                        cells: [4, 8, 4],
+                    },
+                ],
+                axes: vec![0; 3],
+                bounds: vec![(11.0, 22.0); 3],
+                noises: Vec::new(),
+                blended: Vec::new(),
+            };
+            let plan = Arc::new(LatticePlan::new(&graph, &[2]));
+            let (lattices, memos) = Scratch::density_for(&mut scratch.density, &graph, &plan, 0, 0);
+            let value = graph.sample_with(2, [1, 2, 3], Mode::Chunk(lattices), &memos.chunk);
+            assert_eq!(value, expected);
+        }
+    }
 
     #[test]
     fn shared_worldgen_preserves_whole_chunks_in_both_dimensions() {

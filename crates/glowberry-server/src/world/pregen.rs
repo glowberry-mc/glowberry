@@ -12,7 +12,10 @@ use super::{
     ChunkPos, Dimension, Loaded, World, bench, entity_storage::EntityWrite, pipeline::around,
     storage,
 };
-use crate::config::Config;
+use crate::{
+    config::{Config, LevelType},
+    entity::mob::MobRegistry,
+};
 
 pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut args: Vec<_> = args.collect();
@@ -225,8 +228,8 @@ fn save_entities(
 const PREGEN_BENCH_USAGE: &str = "usage: glowberry pregen-bench [--seed N] [--threads N] [--warmup-blocks N] [--centre-x N] [--centre-z N] [--radius-blocks N] [--world DIR] [--keep-world] [--json]";
 
 /// Full-server pregeneration benchmark (terrain, decoration, light, entity
-/// saves, region compression and disk flush) following the published
-/// warm-up + off-origin square methodology.
+/// saves, region compression and disk flush). Verify both squares outside
+/// the timed interval, including writes deferred until shutdown.
 pub fn run_bench(
     base_config: &Config,
     mut args: impl Iterator<Item = String>,
@@ -323,50 +326,57 @@ pub fn run_bench(
     config.world = temp_dir.clone();
     config.seed = Some(seed);
     config.worldgen_threads = threads;
+    config.level_type = LevelType::Normal;
+    config.generate_structures = true;
 
     let result = (|| -> Result<(), String> {
-        let mut world = World::open(&config)?;
+        let mut world =
+            World::open_with_packs(&config, MobRegistry::vanilla(), &temp_dir.join("mods"))?;
+        let structures = world.state().generate_structures;
+        let warmup = (warmup_blocks > 0).then(|| Square::new(0, 0, warmup_blocks));
+        let timed = Square::new(centre_x, centre_z, radius_blocks);
 
-        let warmup_chunks = if warmup_blocks > 0 {
-            let r = warmup_blocks.div_euclid(16).max(1);
-            let count = pregen_square(&mut world, -r, -r, r, r)?;
-            world.unload_unless(|_| false);
-            let _ = world.flush_save().recv();
-            count
-        } else {
-            0
-        };
-
-        let bytes_before = dir_size(&temp_dir);
-        let cx = centre_x.div_euclid(16);
-        let cz = centre_z.div_euclid(16);
-        let r = radius_blocks.div_euclid(16).max(1);
-
-        let cpu_before = bench::process_cpu_ms().unwrap_or(0.0);
-        let started = Instant::now();
-        let chunks = pregen_square(&mut world, cx - r, cz - r, cx + r, cz + r)?;
-        world.unload_unless(|_| false);
-        let _ = world.flush_save().recv();
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
-        let cpu_ms = (bench::process_cpu_ms().unwrap_or(cpu_before) - cpu_before).max(0.0);
-
-        let failed = world.chunks.failed();
+        // Always join the worker, including on an early load or flush error.
+        // Otherwise it can keep writing while the trial directory is removed.
+        let measurement = (|| -> Result<_, String> {
+            if let Some(square) = warmup {
+                square.generate(&mut world)?;
+            }
+            let bytes_before = dir_size(&temp_dir).map_err(|e| e.to_string())?;
+            let cpu_before = bench::process_cpu_ms();
+            let started = Instant::now();
+            timed.generate(&mut world)?;
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1e3;
+            let cpu_ms = cpu_before
+                .zip(bench::process_cpu_ms())
+                .map(|(start, end)| (end - start).max(0.0));
+            Ok((bytes_before, elapsed_ms, cpu_ms))
+        })();
         let rss_bytes = crate::rss_bytes().unwrap_or(0);
         let peak_rss_bytes = bench::peak_rss_bytes().unwrap_or(rss_bytes);
-        world.shutdown();
+        let saved = world.shutdown_checked();
+        let (bytes_before, elapsed_ms, cpu_ms) = measurement?;
+        if !saved {
+            return Err("pregeneration IO failed, see the server log".into());
+        }
         crate::memory::trim();
         let settled_rss_bytes = crate::rss_bytes().unwrap_or(rss_bytes);
-        let bytes_written = dir_size(&temp_dir).saturating_sub(bytes_before);
-
-        if failed > 0 {
-            return Err(format!("could not load {failed} chunks"));
-        }
+        let growth = dir_size(&temp_dir)
+            .map_err(|e| e.to_string())?
+            .saturating_sub(bytes_before);
+        let warmup_chunks = warmup
+            .map(|square| square.verify(&temp_dir))
+            .transpose()?
+            .unwrap_or(0);
+        let chunks = timed.verify(&temp_dir)?;
 
         let chunks_per_sec = chunks as f64 / (elapsed_ms / 1e3);
         if json {
             let out = serde_json::json!({
                 "seed": seed,
                 "threads": threads,
+                "level_type": "minecraft:normal",
+                "structures": structures,
                 "warmup_blocks": warmup_blocks,
                 "warmup_chunks": warmup_chunks,
                 "centre_x": centre_x,
@@ -375,19 +385,20 @@ pub fn run_bench(
                 "chunks": chunks,
                 "elapsed_ms": elapsed_ms,
                 "chunks_per_sec": chunks_per_sec,
-                "cpu_ms": cpu_ms,
+                "timed_cpu_ms": cpu_ms,
                 "rss_bytes": rss_bytes,
                 "peak_rss_bytes": peak_rss_bytes,
                 "settled_rss_bytes": settled_rss_bytes,
-                "bytes_written": bytes_written,
+                "directory_growth_bytes": growth,
             });
             println!("{out}");
         } else {
+            let cpu = cpu_ms.map_or_else(|| "unavailable".to_string(), |ms| format!("{ms:.1}ms"));
             println!(
-                "pregen-bench threads={threads} seed={seed} warmup={warmup_chunks}ch chunks={chunks} elapsed={elapsed_ms:.1}ms rate={chunks_per_sec:.1}ch/s cpu={cpu_ms:.1}ms peak_rss={:.1}MiB settled_rss={:.1}MiB written={:.2}MiB",
+                "pregen-bench level=minecraft:normal structures={structures} threads={threads} seed={seed} warmup={warmup_chunks}ch chunks={chunks} elapsed={elapsed_ms:.1}ms rate={chunks_per_sec:.1}ch/s timed_cpu={cpu} peak_rss={:.1}MiB settled_rss={:.1}MiB directory_growth={:.2}MiB",
                 peak_rss_bytes as f64 / (1024.0 * 1024.0),
                 settled_rss_bytes as f64 / (1024.0 * 1024.0),
-                bytes_written as f64 / (1024.0 * 1024.0),
+                growth as f64 / (1024.0 * 1024.0),
             );
         }
         Ok(())
@@ -399,61 +410,140 @@ pub fn run_bench(
     result
 }
 
-/// Generates `[min_x..max_x) x [min_z..max_z)` in horizontal strips, unloading
-/// finished rows once their southern neighbours have arrived so large squares
-/// stay bounded in RAM while saving and compressing in parallel.
-fn pregen_square(
-    world: &mut World,
+#[derive(Clone, Copy)]
+struct Square {
     min_x: i32,
     min_z: i32,
     max_x: i32,
     max_z: i32,
-) -> Result<usize, String> {
-    const STRIP_ROWS: i32 = 8;
-    let total = ((max_x - min_x) as usize) * ((max_z - min_z) as usize);
-    let mut z = min_z;
-    while z < max_z {
-        let z_end = (z + STRIP_ROWS).min(max_z);
-        for cz in z..z_end {
-            for cx in min_x..max_x {
-                world.chunk(ChunkPos { x: cx, z: cz });
-            }
+}
+
+impl Square {
+    fn new(x: i32, z: i32, radius: i32) -> Self {
+        let (x, z, r) = (
+            x.div_euclid(16),
+            z.div_euclid(16),
+            radius.div_euclid(16).max(1),
+        );
+        Self {
+            min_x: x - r,
+            min_z: z - r,
+            max_x: x + r,
+            max_z: z + r,
         }
-        while world.waiting_chunks() > 0 {
-            let before = world.arrived_chunks();
-            world.tick();
-            for (pos, read) in world.entity_reads() {
-                if let Ok(read) = read {
-                    save_entities(world, pos, read.entries, read.extra);
+    }
+
+    /// Generate in strips. Retain the last row for the next lighting pass.
+    fn generate(self, world: &mut World) -> Result<(), String> {
+        const STRIP_ROWS: i32 = 8;
+        let Self {
+            min_x,
+            min_z,
+            max_x,
+            max_z,
+        } = self;
+        let mut z = min_z;
+        while z < max_z {
+            let z_end = (z + STRIP_ROWS).min(max_z);
+            for cz in z..z_end {
+                for cx in min_x..max_x {
+                    world.chunk(ChunkPos { x: cx, z: cz });
                 }
             }
-            if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
-                thread::sleep(Duration::from_millis(1));
+            while world.waiting_chunks() > 0 {
+                let before = world.arrived_chunks();
+                world.tick();
+                if world.chunks.failed() != 0 {
+                    return Err("could not load a pregeneration chunk".into());
+                }
+                for (pos, read) in world.entity_reads() {
+                    let read = read.map_err(|()| format!("could not load entities at {pos:?}"))?;
+                    save_entities(world, pos, read.entries, read.extra);
+                }
+                if world.waiting_chunks() > 0 && world.arrived_chunks() == before {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+            // Keep the last row of this strip loaded while the next strip lights
+            // across the shared border, and unload everything north of it to save.
+            let keep_from = z_end - 1;
+            world.unload_unless(|pos| pos.z >= keep_from);
+            z = z_end;
+        }
+        world.unload_unless(|_| false);
+        world
+            .flush_save()
+            .recv()
+            .map_err(|_| "chunk IO stopped before flush".to_string())
+    }
+
+    fn verify(self, world: &Path) -> Result<usize, String> {
+        let mut regions = glowberry_anvil::RegionStorage::new(
+            Dimension::Overworld.folder(world).join("region"),
+            glowberry_anvil::Compression::default(),
+            4,
+        );
+        let mut saved = 0;
+        for z in self.min_z..self.max_z {
+            for x in self.min_x..self.max_x {
+                let bytes = regions
+                    .read(x, z)
+                    .map_err(|e| format!("reading ({x}, {z}): {e}"))?
+                    .ok_or_else(|| format!("missing saved chunk ({x}, {z})"))?;
+                let data = storage::read_data(&bytes)?;
+                if (data.x, data.z) != (x, z) || &*data.status != "minecraft:full" {
+                    return Err(format!(
+                        "expected a full chunk at ({x}, {z}), got {} at ({}, {})",
+                        data.status, data.x, data.z
+                    ));
+                }
+                saved += 1;
             }
         }
-        // Keep the last row of this strip loaded while the next strip lights
-        // across the shared border, and unload everything north of it to save.
-        let keep_from = z_end - 1;
-        world.unload_unless(|pos| pos.z >= keep_from);
-        z = z_end;
+        Ok(saved)
+    }
+}
+
+fn dir_size(path: &Path) -> std::io::Result<u64> {
+    let mut total = 0;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        total += if meta.is_dir() {
+            dir_size(&entry.path())?
+        } else {
+            meta.len()
+        };
     }
     Ok(total)
 }
 
-fn dir_size(path: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-    let mut total = 0u64;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_dir() {
-                total += dir_size(&p);
-            } else {
-                total += meta.len();
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_region_write_survives_unload_and_flush() {
+        let root = std::env::temp_dir().join(format!("glowberry-pregen-{}", uuid::Uuid::new_v4()));
+        let config = Config {
+            level_type: LevelType::Flat,
+            world: root.clone(),
+            ..Config::default()
+        };
+        let mut world =
+            World::open_with_packs(&config, MobRegistry::vanilla(), &root.join("mods")).unwrap();
+        world.chunk(ChunkPos { x: 0, z: 0 });
+        while world.waiting_chunks() > 0 {
+            world.tick();
+            thread::yield_now();
         }
+        // The read succeeded. Block only the region file the save must create.
+        let region = Dimension::Overworld.folder(&root).join("region");
+        fs::create_dir_all(region.join("r.0.0.mca")).unwrap();
+        world.unload_unless(|_| false);
+        world.flush_save().recv().unwrap();
+        assert!(!world.shutdown_checked());
+        assert!(Square::new(0, 0, 16).verify(&root).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
-    total
 }

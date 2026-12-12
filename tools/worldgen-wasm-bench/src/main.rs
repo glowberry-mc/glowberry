@@ -2,7 +2,9 @@
 //!
 //! Runs terrain, carvers, structure starts, decoration (structures + features)
 //! and lighting for a centre-out square of chunks (default seed 42, radius 7 =
-//! 225 chunks, first 25 = 5x5) against pre-baked content images in `/cache`.
+//! 225 chunks, first 25 = 5x5). The flat arrays omit server promotion, shape
+//! updates, entity population, scheduled ticks and structure entities. The
+//! digest covers only block states and light, not a full embedded server join.
 
 use std::{
     cell::RefCell,
@@ -524,7 +526,11 @@ struct WasiDirSource(std::path::PathBuf);
 
 impl glowberry_bake::Source for WasiDirSource {
     fn id(&self) -> [u8; 20] {
-        *b"worldgen-wasm-bench!"
+        // WASI cannot canonicalise the host path. Identify the mounted
+        // directory and let check() replay every input against its contents.
+        Sha256::digest(self.0.as_os_str().as_encoded_bytes())[..20]
+            .try_into()
+            .unwrap()
     }
 
     fn describe(&self) -> String {
@@ -602,21 +608,11 @@ fn main() {
     let images = Path::new(&cache_dir)
         .join(glowberry_data::VERSION_NAME)
         .join(glowberry_bake::build_key(&specs));
-    const SOURCE_ID: [u8; 20] = *b"worldgen-wasm-bench!";
+    glowberry_bake::check(&images, &specs, &WasiDirSource(data_dir.into()))
+        .expect("checking wasm content against generated data");
     if bake_only {
-        let root = std::path::PathBuf::from(&data_dir);
-        glowberry_bake::check_pinned(&images, &specs, SOURCE_ID, move || {
-            Ok(Box::new(WasiDirSource(root)))
-        })
-        .expect("baking wasm content images");
         return;
     }
-    glowberry_bake::check_pinned(&images, &specs, SOURCE_ID, || {
-        Err(glowberry_bake::Error::new(
-            "pre-baked wasm content images missing; run with --bake first",
-        ))
-    })
-    .expect("opening pre-baked content images");
 
     let init_started = Instant::now();
     let generator = Generator::new(seed);
@@ -671,6 +667,7 @@ fn main() {
                         },
                     );
                     let mut chunk = Chunk::from_terrain(&generated);
+                    scratch.recycle(generated);
                     terrain_ns += t0.elapsed().as_nanos() as u64;
 
                     let t1 = Instant::now();
@@ -754,7 +751,7 @@ fn main() {
     };
 
     println!(
-        "{{\"mode\":\"wasm\",\"seed\":{seed},\"radius\":{radius},\"chunks\":{},\"first_chunks\":{first_count},\"init_ms\":{init_ms:.3},\"first_ms\":{first_ms:.3},\"all_ms\":{all_ms:.3},\"wasm_memory_bytes\":{mem_bytes},\"stages\":{{\"terrain_ms\":{:.3},\"begin_structures_ms\":{:.3},\"decorate_ms\":{:.3},\"light_ms\":{:.3}}},\"hash\":\"{hash_hex}\"}}",
+        "{{\"mode\":\"wasm\",\"level_type\":\"minecraft:normal\",\"structures\":true,\"hash_scope\":\"blocks_and_light\",\"seed\":{seed},\"radius\":{radius},\"chunks\":{},\"first_chunks\":{first_count},\"init_ms\":{init_ms:.3},\"first_ms\":{first_ms:.3},\"all_ms\":{all_ms:.3},\"wasm_memory_bytes\":{mem_bytes},\"stages\":{{\"terrain_ms\":{:.3},\"begin_structures_ms\":{:.3},\"decorate_ms\":{:.3},\"light_ms\":{:.3}}},\"hash\":\"{hash_hex}\"}}",
         order.len(),
         terrain_ns as f64 / 1e6,
         begin_ns as f64 / 1e6,

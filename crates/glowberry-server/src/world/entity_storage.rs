@@ -98,13 +98,7 @@ impl EntityStorage {
         })
     }
 
-    pub fn save(&mut self, pos: ChunkPos, write: EntityWrite) {
-        if let Err(e) = self.write(pos, write) {
-            error!(x = pos.x, z = pos.z, "saving entity chunk: {e}");
-        }
-    }
-
-    fn write(&mut self, pos: ChunkPos, mut write: EntityWrite) -> Result<(), String> {
+    pub fn save(&mut self, pos: ChunkPos, mut write: EntityWrite) -> Result<(), String> {
         let mut chunk = if write.append {
             self.read_chunk(pos)?
         } else {
