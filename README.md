@@ -4,7 +4,7 @@ A Minecraft Java Edition 26.4 server written in Rust, built for low RAM and vani
 
 - **Low RAM.** About 6 MiB idle and 12 MiB with one player on a flat world, compared to vanilla's 651 MiB and 880 MiB. Starts accepting players in under a tenth of a second (about 10 seconds on vanilla) and fills a new player's view roughly five times faster, though vanilla still does more work per chunk today.
 - **Vanilla parity.** Lighting, terrain, structures, mobs, fluids, redstone and world saves are checked against black-box probes running Mojang's own server, comparing wire bytes, block states, light values and generated chunks.
-- **Mods and plugins.** Sandboxed WebAssembly plugins reload while the server runs, and trusted Rust crates in `mods/` compile straight into the server binary. Support for Fabric Java mods is in progress.
+- **Mods and plugins.** Sandboxed WebAssembly plugins reload while the server runs, and trusted Rust crates in `mods/` compile straight into the server binary. An [experimental Fabric host](docs/fabric-host.md) runs a small set of trusted Java mods in one native library.
 
 Glowberry is early. If you want a complete server to play on today, see [other servers](docs/comparison.md#other-servers).
 

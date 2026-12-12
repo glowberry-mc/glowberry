@@ -115,7 +115,7 @@ Literal registration covers `/rtp`. Parsed arguments, custom suggestions, permis
 | --- | --- | --- |
 | Mod crate | A directory with a `Cargo.toml` that has `[package.metadata.glowberry]` | Compiled in. A symbolic link to the directory works too |
 | Data pack | A directory or `.zip` with `pack.mcmeta` at its root | Loaded at startup through the overlay. No build, no toolchain |
-| A Java mod (`.jar`) | Its extension | Refused by name: Java mods need a port |
+| Fabric mod (`.jar`) | `fabric.mod.json` | [Experimental native guest](fabric-host.md) for compatible packs. Unsupported packs stop startup. Only install trusted mods. |
 | `.build/` | | Generated workspaces, Cargo output and cached binaries |
 
 Other entries are ignored. Archive installation is planned after the mod API is published.
