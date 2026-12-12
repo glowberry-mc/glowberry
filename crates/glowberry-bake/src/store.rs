@@ -19,7 +19,7 @@ use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 
 use crate::{
     Error, Section, SectionData, Source, View, Writer,
-    image::{Checked, Image, OpenError, RootCheck},
+    image::{AlignedBytes, Checked, Image, OpenError, RootCheck},
     source::{Recorder, replay},
 };
 
@@ -139,8 +139,8 @@ pub fn open_memory(specs: &[Spec], source: &dyn Source) -> Result<(), Error> {
         specs,
         |spec| {
             let key = key(spec.name, id, spec.fingerprint);
-            let bytes = bake_bytes(spec, source, key)?;
-            Checked::from_bytes(&bytes, &key)
+            let bytes = bake_bytes(spec, source, key, Destination::Memory)?;
+            Checked::from_bytes(bytes, &key)
                 .map_err(|e| Error::new(format!("opening {} content: {e}", spec.name)))
         },
         |image| Opened::Kept(image.keep()),
@@ -185,13 +185,16 @@ fn open_all<T>(
     keep: impl Fn(T) -> Opened,
 ) -> Result<(), Error> {
     let mut images = images();
-    let mut checked = Vec::with_capacity(specs.len());
-    for spec in specs {
+    // Preparing even one image can download the jar and publish a cache file.
+    for (index, spec) in specs.iter().enumerate() {
         if images.iter().any(|(name, _)| *name == spec.name)
-            || checked.iter().any(|(name, _)| *name == spec.name)
+            || specs[..index].iter().any(|other| other.name == spec.name)
         {
             return Err(Error::new(format!("{} content is already open", spec.name)));
         }
+    }
+    let mut checked = Vec::with_capacity(specs.len());
+    for spec in specs {
         checked.push((spec.name, prepare(spec)?));
     }
     images.extend(checked.into_iter().map(|(name, image)| (name, keep(image))));
@@ -286,8 +289,11 @@ fn dev_image(spec: &Spec) -> Result<Opened, Error> {
 }
 
 #[cfg(not(feature = "dev-data"))]
-fn dev_image(_: &Spec) -> Result<Opened, Error> {
-    Err(Error::new("content was read before its images were opened"))
+fn dev_image(spec: &Spec) -> Result<Opened, Error> {
+    Err(Error::new(format!(
+        "{} content was read before it was opened",
+        spec.name
+    )))
 }
 
 fn open_cached(
@@ -416,7 +422,17 @@ fn file_name(name: &str, key: &[u8; 16]) -> String {
     format!("{name}-{hex}.bin")
 }
 
-fn bake_bytes(spec: &Spec, source: &dyn Source, key: [u8; 16]) -> Result<Vec<u8>, Error> {
+enum Destination {
+    Memory,
+    Cache,
+}
+
+fn bake_bytes(
+    spec: &Spec,
+    source: &dyn Source,
+    key: [u8; 16],
+    destination: Destination,
+) -> Result<AlignedBytes, Error> {
     let Spec { name, bake, .. } = *spec;
     let mut writer = Writer::new();
     let recorder = Recorder::new(source);
@@ -430,7 +446,12 @@ fn bake_bytes(spec: &Spec, source: &dyn Source, key: [u8; 16]) -> Result<Vec<u8>
             source.describe()
         ))
     })?;
-    writer.finish(key, source.id(), &inputs, inputs_hash)
+    // Both paths check for inconsistent reads. Only a cached image needs
+    // the list of reads for a later replay.
+    match destination {
+        Destination::Memory => writer.finish(key, source.id(), &[], [0; 16]),
+        Destination::Cache => writer.finish(key, source.id(), &inputs, inputs_hash),
+    }
 }
 
 /// Bakes the image, publishes it at `path` and returns the file written,
@@ -442,7 +463,7 @@ fn bake_into(
     path: &Path,
 ) -> Result<fs::File, Error> {
     let started = Instant::now();
-    let bytes = bake_bytes(spec, source, key)?;
+    let bytes = bake_bytes(spec, source, key, Destination::Cache)?;
     let file = publish(path.parent().expect("a cache directory"), path, &bytes)
         .map_err(|e| Error::new(format!("{}: {e}", path.display())))?;
     info!(
@@ -544,6 +565,7 @@ mod tests {
     #[test]
     fn memory_and_directory_bake_the_same_records_and_inputs() {
         let dir = std::env::temp_dir().join(format!("glowberry-memory-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         for (name, bytes) in files() {
             let path = dir.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -552,19 +574,70 @@ mod tests {
         fs::write(dir.join("version.json"), "{}").unwrap();
         let directory = DirSource::new(&dir).unwrap();
         let memory = MemorySource::new(files());
+        assert_eq!(
+            memory.id(),
+            MemorySource::new(files().into_iter().rev()).id()
+        );
         let image_key = |source: &dyn Source| key(EXAMPLE.name, source.id(), EXAMPLE.fingerprint);
         let path = dir.join("example.bin");
-        bake_into(&EXAMPLE, &directory, image_key(&directory), &path).unwrap();
-        let file = fs::read(path).unwrap();
-        let bytes = bake_bytes(&EXAMPLE, &memory, image_key(&memory)).unwrap();
+        let file = bake_into(&EXAMPLE, &directory, image_key(&directory), &path).unwrap();
+        let bake =
+            |destination| bake_bytes(&EXAMPLE, &memory, image_key(&memory), destination).unwrap();
+        let bytes = bake(Destination::Cache);
         // The header identifies the source by location or by contents.
-        assert_eq!(bytes[HEADER_LEN..], file[HEADER_LEN..]);
-        let checked = Checked::from_bytes(&bytes, &image_key(&memory)).unwrap();
+        let saved = fs::read(path).unwrap();
+        assert_eq!(bytes[HEADER_LEN..], saved[HEADER_LEN..]);
+        let checked = Checked::from_bytes(bytes, &image_key(&memory)).unwrap();
+        let disk = Checked::read(&file, &image_key(&directory)).ok().unwrap();
+        assert_eq!(checked.header.root, disk.header.root);
+        assert_eq!(checked.header.resident, disk.header.resident);
+        assert_eq!(checked.header.payload_len, disk.header.payload_len);
         assert_eq!(
             replay(&directory, checked.inputs().unwrap()),
             Some(checked.header.inputs_hash)
         );
+        // Hosts keep the same records and sections without the cache's input list.
+        let end = disk.header.inputs.0.raw().offset as usize;
+        assert_eq!(
+            bake(Destination::Memory)[HEADER_LEN..],
+            saved[HEADER_LEN..end]
+        );
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(not(feature = "dev-data"))]
+    #[test]
+    #[should_panic(expected = "unopened content was read before it was opened")]
+    fn read_before_open_names_the_missing_image() {
+        Content::<Section<Span<u64>>>::new(Spec {
+            name: "unopened",
+            ..EXAMPLE
+        })
+        .get();
+    }
+
+    #[test]
+    fn name_conflicts_are_rejected_before_baking_or_opening_the_jar() {
+        let first = Spec {
+            name: "first",
+            bake: |_, _| Err(Error::new("unexpected bake")),
+            ..EXAMPLE
+        };
+        let source = MemorySource::new(files());
+        let error = open_memory(&[first, first], &source).unwrap_err();
+        assert_eq!(error.to_string(), "first content is already open");
+
+        let taken = Spec {
+            name: "taken",
+            ..EXAMPLE
+        };
+        open_memory(&[taken], &source).unwrap();
+        let dir = std::env::temp_dir().join(format!("glowberry-conflict-{}", std::process::id()));
+        let error = check_pinned(&dir, &[first, taken], source.id(), || {
+            panic!("unexpected jar open")
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "taken content is already open");
     }
 
     #[test]
@@ -576,7 +649,6 @@ mod tests {
         };
         let source = MemorySource::new(files());
         assert!(open_memory(&[EXAMPLE, missing], &source).is_err());
-        assert!(open_memory(&[EXAMPLE, EXAMPLE], &source).is_err());
         open_memory(&[EXAMPLE], &source).unwrap();
         assert!(open_memory(&[EXAMPLE], &source).is_err());
         drop(source);

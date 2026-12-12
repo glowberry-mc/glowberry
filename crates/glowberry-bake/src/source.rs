@@ -94,8 +94,12 @@ pub struct MemorySource {
 }
 
 impl MemorySource {
+    /// Ignores directory entries from archives, whose paths end in `/`.
     pub fn new(files: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
-        let files: BTreeMap<_, _> = files.into_iter().collect();
+        let files: BTreeMap<_, _> = files
+            .into_iter()
+            .filter(|(path, _)| !path.ends_with('/'))
+            .collect();
         // Hash in path order so insertion order cannot change the image key.
         let mut hash = Xxh3::new();
         for (path, bytes) in &files {
@@ -569,6 +573,24 @@ mod tests {
     fn ids(source: &DirSource, kind: &str) -> Vec<String> {
         let resources = source.resources(kind).unwrap();
         resources.into_iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn memory_source_ignores_archive_directories() {
+        let file = ("data/minecraft/recipe/cake.json".to_owned(), b"{}".to_vec());
+        let dir = "data/minecraft/recipe/";
+        let source = MemorySource::new([
+            (dir.into(), vec![]),
+            ("data/minecraft/recipe/nested/".into(), vec![]),
+            file.clone(),
+        ]);
+        assert_eq!(source.list("data/minecraft").unwrap(), ["recipe/cake.json"]);
+        assert_eq!(source.list("data/minecraft/recipe").unwrap(), ["cake.json"]);
+        assert_eq!(
+            source.read(dir).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(source.id(), MemorySource::new([file]).id());
     }
 
     #[test]

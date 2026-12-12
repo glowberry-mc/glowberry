@@ -74,10 +74,14 @@ impl Worldgen {
 }
 
 impl Carvers {
+    /// Loads the overworld's carvers.
+    /// To share definitions, use [`Worldgen::overworld_carvers`].
     pub fn overworld() -> Self {
         Worldgen::load().overworld_carvers()
     }
 
+    /// Loads the Nether's carvers.
+    /// To share definitions, use [`Worldgen::nether_carvers`].
     pub fn nether() -> Self {
         Worldgen::load().nether_carvers()
     }

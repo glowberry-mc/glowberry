@@ -69,6 +69,7 @@ impl Worldgen {
 
 impl Placed {
     /// Loads named placed features used by structure pools.
+    /// To share definitions, use [`Worldgen::structure_features`].
     pub fn for_structures<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, Self)> {
         Worldgen::load().structure_features(ids)
     }

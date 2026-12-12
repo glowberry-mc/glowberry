@@ -260,10 +260,14 @@ impl Worldgen {
 }
 
 impl Features {
+    /// Loads overworld decoration for `seed`.
+    /// To share definitions, use [`Worldgen::overworld_features`].
     pub fn overworld(seed: i64) -> Self {
         Worldgen::load().overworld_features(seed)
     }
 
+    /// Loads Nether decoration for `seed`.
+    /// To share definitions, use [`Worldgen::nether_features`].
     pub fn nether(seed: i64) -> Self {
         Worldgen::load().nether_features(seed)
     }

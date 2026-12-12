@@ -32,7 +32,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom},
     marker::PhantomData,
     mem::offset_of,
-    ops::{Deref, Range},
+    ops::{Deref, DerefMut, Range},
     sync::{Mutex, PoisonError},
 };
 
@@ -219,11 +219,61 @@ pub(crate) enum OpenError {
     Io(io::Error),
 }
 
+/// The writer and reader use the same aligned storage so an embedded
+/// host can keep the writer's allocation. The last word may be partial.
+pub(crate) struct AlignedBytes {
+    words: Vec<u64>,
+    len: usize,
+}
+
+impl AlignedBytes {
+    pub fn zeroed(len: usize) -> Self {
+        Self {
+            words: vec![0; len.div_ceil(RECORD_ALIGN)],
+            len,
+        }
+    }
+
+    pub fn append(&mut self, bytes: &[u8], align: usize) -> u32 {
+        let start = self.len.next_multiple_of(align);
+        let end = start.checked_add(bytes.len()).expect("image size overflow");
+        assert!(
+            u32::try_from(end).is_ok(),
+            "a content image tops out at 4 GiB"
+        );
+        let words = end.div_ceil(RECORD_ALIGN);
+        // A large section can set an arbitrary capacity that Vec would
+        // then double for every growth. On Wasm those pages stay allocated.
+        if words > self.words.capacity() {
+            self.words
+                .reserve_exact(words.next_power_of_two() - self.words.len());
+        }
+        // Unwritten bytes in the last word are already zero padding.
+        self.words.resize(words, 0);
+        self.len = end;
+        self[start..].copy_from_slice(bytes);
+        start as u32
+    }
+}
+
+impl Deref for AlignedBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &bytemuck::cast_slice(&self.words)[..self.len]
+    }
+}
+
+impl DerefMut for AlignedBytes {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut bytemuck::cast_slice_mut(&mut self.words)[..self.len]
+    }
+}
+
 /// An image checked but not yet kept.
 pub(crate) struct Checked {
-    words: Vec<u64>,
+    bytes: AlignedBytes,
     base: usize,
-    len: usize,
     pub header: Header,
     deferred: Option<File>,
 }
@@ -316,10 +366,7 @@ impl Checked {
     pub fn read(file: &File, key: &[u8; 16]) -> Result<Self, OpenError> {
         let (header, end) = Self::read_header(file, key)?;
         let base = header.resident as usize;
-        let len = end - base;
-        // Words, so records are aligned however the allocator places them.
-        let mut words = vec![0u64; len.div_ceil(8)];
-        let bytes = &mut bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..len];
+        let mut bytes = AlignedBytes::zeroed(end - base);
         let mut hash = Self::hasher(&header);
         let deferred = if base > HEADER_LEN {
             Self::hash_bytes(file, base - HEADER_LEN, |bytes| hash.update(bytes))?;
@@ -327,14 +374,13 @@ impl Checked {
         } else {
             None
         };
-        Self::read_exact(file, bytes)?;
-        hash.update(bytes);
+        Self::read_exact(file, &mut bytes)?;
+        hash.update(&bytes);
         Self::check_hash(&header, hash)?;
         Self::check_end(file)?;
         Ok(Self {
-            words,
+            bytes,
             base,
-            len,
             header,
             deferred,
         })
@@ -342,26 +388,25 @@ impl Checked {
 
     pub fn root_check(&self) -> RootCheck {
         let offset = self.header.root.offset as usize - self.base;
-        let bytes = &self.bytes()[offset..][..self.header.root.len as usize];
+        let bytes = &self.bytes[offset..][..self.header.root.len as usize];
         RootCheck::new(&self.header, xxh3_64(bytes))
     }
 
     /// Keep the deferred region too, since there is no file to read it from.
-    pub fn from_bytes(bytes: &[u8], key: &[u8; 16]) -> Result<Self, String> {
+    pub fn from_bytes(mut bytes: AlignedBytes, key: &[u8; 16]) -> Result<Self, String> {
         let header: Header = bytes
             .get(..HEADER_LEN)
             .map(bytemuck::pod_read_unaligned)
             .ok_or("shorter than its header")?;
         Self::check_header(&header, key, bytes.len())?;
-        if checksum(bytes) != header.checksum {
+        if checksum(&bytes) != header.checksum {
             return Err("it fails its checksum".into());
         }
-        let mut words = vec![0u64; bytes.len().div_ceil(RECORD_ALIGN)];
-        bytemuck::cast_slice_mut::<u64, u8>(&mut words)[..bytes.len()].copy_from_slice(bytes);
+        // Release the writer's spare capacity before baking the next image.
+        bytes.words.shrink_to_fit();
         Ok(Self {
-            words,
+            bytes,
             base: 0,
-            len: bytes.len(),
             header,
             deferred: None,
         })
@@ -405,17 +450,13 @@ impl Checked {
         Ok(())
     }
 
-    pub fn bytes(&self) -> &[u8] {
-        &bytemuck::cast_slice(&self.words)[..self.len]
-    }
-
     /// What the baker read from its source, in order, or `None` if the
     /// list can't be read, which only a bad baker could cause.
     pub fn inputs(&self) -> Option<impl Iterator<Item = &str>> {
         let span = self.header.inputs.0.raw();
         let start = (span.offset as usize).checked_sub(self.base)?;
         let bytes = self
-            .bytes()
+            .bytes
             .get(start..start.checked_add(span.len as usize)?)?;
         let text = std::str::from_utf8(bytes).ok()?;
         Some(text.split_terminator('\0'))
@@ -425,18 +466,17 @@ impl Checked {
     /// list: the writer puts that last, and it only matters at startup.
     pub fn keep(self) -> &'static Image {
         let Self {
-            mut words,
+            bytes: AlignedBytes { mut words, mut len },
             base,
-            mut len,
             header,
             deferred,
         } = self;
         let inputs = header.inputs.0.raw();
         if let Some(start) = (inputs.offset as usize).checked_sub(base)
-            && start + inputs.len as usize == len
+            && start.checked_add(inputs.len as usize) == Some(len)
         {
             len = start;
-            words.truncate(len.div_ceil(8));
+            words.truncate(len.div_ceil(RECORD_ALIGN));
         }
         let words: &'static [u64] = Box::leak(words.into_boxed_slice());
         Box::leak(Box::new(Image {
@@ -489,7 +529,9 @@ impl Image {
     /// tests.
     pub fn from_bytes(bytes: &[u8]) -> &'static Self {
         let key = bytemuck::pod_read_unaligned::<Header>(&bytes[..HEADER_LEN]).key;
-        Checked::from_bytes(bytes, &key)
+        let mut copy = AlignedBytes::zeroed(bytes.len());
+        copy.copy_from_slice(bytes);
+        Checked::from_bytes(copy, &key)
             .unwrap_or_else(|e| panic!("an image: {e}"))
             .keep()
     }
@@ -688,8 +730,8 @@ mod tests {
         let words = writer.slice(&[1u64, 2, 3]);
         writer.root(&words);
         let bytes = writer.finish([7; 16], [0; 20], &[], [0; 16]).unwrap();
-        std::fs::write(path, &bytes).unwrap();
-        bytes
+        std::fs::write(path, &bytes[..]).unwrap();
+        bytes.to_vec()
     }
 
     fn damaged(path: &Path, key: &[u8; 16]) -> bool {
@@ -779,7 +821,7 @@ mod tests {
         writer.slice(&[5u64; 1024]);
         writer.root(&[first.0, second.0]);
         let bytes = writer.finish([7; 16], [0; 20], &[], [0; 16]).unwrap();
-        std::fs::write(&path, bytes).unwrap();
+        std::fs::write(&path, &bytes[..]).unwrap();
         let file = File::open(&path).unwrap();
         let checked = Checked::verify(&file, &[7; 16]).ok().unwrap();
         let early = checked

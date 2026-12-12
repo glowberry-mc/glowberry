@@ -15,7 +15,8 @@ use serde_json::Value;
 use crate::{
     Worldgen,
     block_entity::{default_data, with_metadata},
-    decoration::{FeatureWorld, Heightmap},
+    carving::Carvers,
+    decoration::{FeatureWorld, Features, Heightmap},
     feature::{Feature, Placed},
     provider::StateProvider,
     random::FeatureRandom,
@@ -385,6 +386,69 @@ fn placed_blocks(
 }
 
 const FOREST_FLOOR: &str = "bedrock,stone*124,dirt*3,grass_block";
+
+/// A dry chunk at (0, 0), where local and world coordinates coincide.
+impl crate::carving::Carvable for Layered {
+    fn block(&self, x: i32, y: i32, z: i32) -> u16 {
+        FeatureWorld::block(self, x, y, z).0
+    }
+
+    fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        FeatureWorld::set_block(self, x, y, z, BlockState(state));
+    }
+
+    fn opened(&mut self, _: i32, _: i32, _: i32) -> Option<u16> {
+        Some(glowberry_data::block::AIR.0)
+    }
+
+    fn floor_material(&mut self, _: [i32; 3], _: Option<i32>, _: i32) -> Option<u16> {
+        None
+    }
+}
+
+#[test]
+fn shared_worldgen_preserves_carving_decoration_and_structure_features() {
+    let data = Worldgen::load();
+    let overworld = (data.overworld_carvers(), data.overworld_features(42));
+    let nether = (data.nether_carvers(), data.nether_features(42));
+    let trees = data.structure_features(["minecraft:oak"]);
+    drop(data);
+
+    let generate = |mut level: Layered, (carvers, features): (Carvers, Features)| {
+        carvers.carve(42, (0, 0), level.generation, &mut level);
+        assert!(!level.changed.is_empty());
+        let carved = level.changed.len();
+        features.decorate((0, 0), &mut level);
+        assert!(level.changed.len() > carved);
+        level.changed
+    };
+    let plains = || Layered::new(FOREST_FLOOR, "minecraft:plains");
+    let wastes = || {
+        let mut level = Layered::new("air*64,netherrack*128", "minecraft:nether_wastes");
+        level.generation = Bounds {
+            min_y: 0,
+            max_y: 127,
+        };
+        level.sea_level = 32;
+        level
+    };
+    assert_eq!(
+        generate(plains(), overworld),
+        generate(plains(), (Carvers::overworld(), Features::overworld(42)))
+    );
+    assert_eq!(
+        generate(wastes(), nether),
+        generate(wastes(), (Carvers::nether(), Features::nether(42)))
+    );
+    let mut level = plains();
+    let mut random = FeatureRandom::new(1);
+    assert!(
+        trees[0]
+            .1
+            .place(&mut level, &mut random, [0, 65, 0], &|_, _| false)
+    );
+    assert_eq!(level.block(0, 65, 0).block().name(), "minecraft:oak_log");
+}
 
 #[test]
 fn leaf_litter_uses_the_trunk_footprint_on_a_slope() {
