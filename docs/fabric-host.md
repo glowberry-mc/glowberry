@@ -47,7 +47,9 @@ The Java verifier follows server entrypoints and mixins without running the mod.
 
 ## What the bots checked
 
-[measured] Two protocol 778 clients ran the same actions on Glowberry and on stock Fabric Loader 0.20.1 with Fabric API 0.169.3+26.4. Both servers used a fresh flat world and the same four mod jars. Both players were operators. The tests enabled `/back` and set teleport delay to zero.
+[measured] Two protocol 778 clients ran the same actions on Glowberry and on stock Fabric Loader 0.20.1 with Fabric API 0.169.3+26.4. Both servers used a fresh flat world and the same four mod jars. Both players were operators.
+
+To repeat the comparison, set distinct first join, private first join, returning join and leave messages in `config/joinleavemessages.properties` on both servers. Connect Alice, then Bob. As Alice, run `/swthbconfig backEnabled true` and `/swthbconfig teleportDelay 0`. Use `/sethome base` and `/setwarp hub` at different positions, then move away before trying the suggestions. For the crop check, put Alice in survival with an iron hoe and use it on mature wheat above moist farmland. Restart each server with its original world before testing the returning welcome and home.
 
 | Action | Observed on both |
 | --- | --- |
