@@ -138,8 +138,18 @@ impl Mob {
         }
     }
 
+    pub fn base_attribute(&self, name: &str, fallback: f64) -> f64 {
+        self.ty
+            .hooks
+            .scaled_attributes
+            .iter()
+            .find(|(id, _)| *id == name)
+            .map_or(fallback, |(_, value)| value(self))
+    }
+
     /// Unusual saved attributes stay sparse alongside the rest of the entity NBT.
     pub fn attribute(&self, name: &str, fallback: f64) -> f64 {
+        let fallback = self.base_attribute(name, fallback);
         let Some(attribute) = self
             .extra
             .as_ref()

@@ -298,9 +298,9 @@ impl Game {
                 mob.goals.set_hostile(state);
                 return self.fireball_goal(slot, target);
             }
-            Some(AttackGoal::Hop) => {
+            Some(AttackGoal::Hop(hop)) => {
                 mob.goals.set_hostile(state);
-                return self.hop_goal(slot, target);
+                return self.hop_goal(slot, target, hop);
             }
             Some(AttackGoal::IceBalls) | Some(AttackGoal::Gaze) | None => {}
         }
@@ -515,7 +515,7 @@ pub(super) fn visible_range(player: &Player, range: f64, disguise: Option<&str>)
 fn within_height(mob: &Mob, player: &Player) -> bool {
     !matches!(
         mob.ty.hooks.attack,
-        Some(AttackGoal::Hop | AttackGoal::LargeFireball)
+        Some(AttackGoal::Hop(_) | AttackGoal::LargeFireball)
     ) || (player.position[1] - mob.pos[1]).abs() <= 4.0
 }
 

@@ -11,6 +11,8 @@ tools/spawn-probe/run.sh surface-scan /tmp/spawn-surface
 tools/spawn-probe/run.sh surface-scan /tmp/spawn-flooded flooded
 tools/spawn-probe/run.sh placements minecraft:piglin minecraft:zombified_piglin minecraft:hoglin
 tools/spawn-probe/run.sh placements minecraft:ghast minecraft:strider
+tools/spawn-probe/run.sh slimes > /tmp/slimes.txt
+GLOWBERRY_SLIME_TRACE=/tmp/slimes.txt cargo test -p glowberry-server slime_placement_matches_vanilla_probe
 tools/spawn-probe/run.sh score 0,0 100,0 -0.12 0.5
                                          # the score of points under a climate
                                          # of continentalness -0.12, weirdness 0.5
@@ -54,6 +56,13 @@ flooded noise world's saved coordinates.
 the [mob probe](../mob-probe/README.md#spawn-rules). Its `rules nether` mode
 checks the ground, light and difficulty against vanilla in the Nether. The
 same probe's `strider` mode checks the lava columns that accept a strider.
+
+`slimes` runs vanilla's placement rule with seed 42. It samples the flat
+plains surface at y -60, distant chunks where coordinate products wrap,
+and swamp, mangrove swamp and plains columns at all eight moon phases.
+The replay checks how many of 256 attempts passed each case and the next
+random draw. For population counts on a real flat world use the
+[mob probe's day sample](../mob-probe/README.md#natural-spawning).
 
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
 `GLOWBERRY_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.

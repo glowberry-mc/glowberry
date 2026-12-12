@@ -120,6 +120,11 @@ pub fn overworld_sky_light() -> &'static [(i64, f32)] {
     light_data().sky
 }
 
+pub fn surface_slime_chance(day_time: i64) -> f32 {
+    let phases = &light_data().surface_slime;
+    phases[day_time.div_euclid(24_000).rem_euclid(phases.len() as i64) as usize]
+}
+
 pub fn overworld_spawn_targets() -> &'static [[Option<[f32; 2]>; 6]] {
     spawn_targets()
 }

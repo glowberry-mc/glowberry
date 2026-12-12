@@ -7,6 +7,7 @@ use glowberry_anvil::Difficulty;
 use glowberry_data::{
     Aabb, block,
     spawns::{self, Category, Counts},
+    tags,
 };
 use glowberry_features::random::{CarverRandom, FeatureRandom};
 use glowberry_light::{Channel, LitChunk};
@@ -17,7 +18,10 @@ use super::{Game, Player, entity_chunks::EntityChunkState};
 use crate::{
     entity::{
         intersects,
-        mob::{BABY_AGE, Mob, NaturalSpawn, RegisteredMob, vanilla::frostbite},
+        mob::{
+            AttackGoal, BABY_AGE, Mob, NaturalSpawn, RegisteredMob,
+            vanilla::{cube, frostbite},
+        },
         physics,
     },
     world::{ChunkHasher, chunk::ChunkPos},
@@ -365,6 +369,7 @@ impl Cycle {
                         mob.set_generated(biome, placed, &mut individual)
                     }
                     NaturalSpawn::AnyLightMonster
+                    | NaturalSpawn::Slime
                     | NaturalSpawn::Ghast
                     | NaturalSpawn::LavaCreature => mob.set_generated(biome, 0, &mut individual),
                     NaturalSpawn::Monster { baby_chance, .. }
@@ -379,6 +384,13 @@ impl Cycle {
                             mob.set_age(BABY_AGE);
                         }
                     }
+                }
+                if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
+                    cube::roll_size(
+                        &mut mob,
+                        world.terrain.spawn_equipment_factor(destination),
+                        &mut individual,
+                    );
                 }
                 if mob.type_id.name() == frostbite::NAME {
                     let chance = 0.55
@@ -449,6 +461,14 @@ impl SpawnWorld<'_> {
         match kind {
             NaturalSpawn::Animal { ground_tag } => ground_tag.contains(below.block().0),
             NaturalSpawn::AnyLightMonster => true,
+            NaturalSpawn::Slime => slime_spawn(
+                self.terrain.seed(),
+                pos,
+                self.terrain.biome([pos.x, pos.y, pos.z]),
+                self.terrain.day_time(),
+                || self.terrain.local_brightness(pos, shade),
+                random,
+            ),
             NaturalSpawn::Ghast => random.below(20) == 0,
             NaturalSpawn::LavaCreature => unreachable!("lava has its own placement"),
             NaturalSpawn::NetherMonster { .. } => below != block::NETHER_WART_BLOCK,
@@ -497,6 +517,35 @@ impl SpawnWorld<'_> {
         });
         obstructed
     }
+}
+
+/// The original seed mix overflows at 32 bits before widening, except for
+/// the multiplier on z squared. Keep it independent of the pack's random.
+fn slime_chunk(seed: i64, ChunkPos { x, z }: ChunkPos) -> bool {
+    let salt = seed
+        .wrapping_add(i64::from(x.wrapping_mul(x).wrapping_mul(4_987_142)))
+        .wrapping_add(i64::from(x.wrapping_mul(5_947_611)))
+        .wrapping_add(i64::from(z.wrapping_mul(z)) * 4_392_871)
+        .wrapping_add(i64::from(z.wrapping_mul(389_711)));
+    CarverRandom::new(salt ^ 987_234_911).below(10) == 0
+}
+
+fn slime_spawn(
+    seed: i64,
+    pos: BlockPos,
+    biome: u16,
+    day_time: i64,
+    light: impl FnOnce() -> u8,
+    random: &mut CarverRandom,
+) -> bool {
+    if (51..70).contains(&pos.y)
+        && tags::worldgen_biome::ALLOWS_SURFACE_SLIME_SPAWNS.contains(biome)
+        && random.next_f32() < spawns::surface_slime_chance(day_time)
+        && i32::from(light()) <= random.below(8)
+    {
+        return true;
+    }
+    random.below(10) == 0 && pos.y < 40 && slime_chunk(seed, ChunkPos::of_block(pos))
 }
 
 /// What the monster light test draws, so a spawner can use the game's own

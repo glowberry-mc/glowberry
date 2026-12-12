@@ -473,6 +473,49 @@ mod tests {
     }
 
     #[test]
+    fn slime_spawner_respects_difficulty_and_explicit_size_in_daylight() {
+        use crate::{
+            block_entity::BlockEntityData,
+            game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
+        };
+        use glowberry_anvil::Difficulty;
+        let dir = TestWorld(
+            std::env::temp_dir().join(format!("glowberry-spawner-{}", uuid::Uuid::new_v4())),
+        );
+        let mut game = open_game(&dir.0);
+        let pos = BlockPos::new(8, 64, 8);
+        load(&mut game, ChunkPos::of_block(pos));
+        let entity = Compound::new()
+            .with("id", "minecraft:slime")
+            .with("Size", 1)
+            .with("Pos", [4.5, 64.0, 8.5].map(Tag::Double).to_vec());
+        let nbt = Compound::new()
+            .with("id", "minecraft:mob_spawner")
+            .with("Delay", 0_i16)
+            .with("SpawnCount", 1_i16)
+            .with("SpawnData", Compound::new().with("entity", entity));
+        game.world.set_block(pos, block::SPAWNER);
+        game.world
+            .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
+        game.world.set_day_time(6000);
+        join_probe(&mut game, [8.5, 64.0, 14.5]);
+        game.world.set_difficulty(Difficulty::Peaceful);
+        game.tick_spawners();
+        assert_eq!(game.entities.mob_slots().count(), 0);
+        game.world.set_difficulty(Difficulty::Normal);
+        game.tick_spawners();
+        let slot = game
+            .entities
+            .mob_slots()
+            .next()
+            .expect("slime from spawner");
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.type_id.name(), "minecraft:slime");
+        assert_eq!(mob.health, 4.0);
+        game.world.shutdown();
+    }
+
+    #[test]
     fn settings_read_any_integer_width() {
         let nbt = Compound::new()
             .with("Delay", Tag::Short(7))

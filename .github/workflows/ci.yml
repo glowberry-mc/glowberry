@@ -196,7 +196,7 @@ jobs:
         # well under one, so the modes run in turn across five shards balanced
         # on their measured times (about 85 seconds each).
         shard:
-          - villager-breed end gravity craft timber
+          - villager-breed end gravity craft timber slime
           - fortress skeleton end-eye villager breed path
           - spawning piglin hopper zombie creeper mob bucket
           - enderman nether survival walk-seed-42 plants strider recipe

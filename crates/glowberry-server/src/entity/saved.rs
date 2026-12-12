@@ -723,20 +723,6 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     [mob.yaw, mob.pitch] = base.rotation;
     mob.head_yaw = mob.yaw;
     mob.on_ground = base.on_ground;
-    let max_health = nbt
-        .list("attributes")
-        .into_iter()
-        .flatten()
-        .filter_map(Tag::as_compound)
-        .find(|entry| entry.str("id") == Some("minecraft:max_health"))
-        .and_then(|entry| entry.double("base"))
-        .filter(|value| value.is_finite())
-        .map_or(mob.ty.max_health, |value| value.clamp(1.0, 1024.0) as f32);
-    mob.health = nbt
-        .float("Health")
-        .filter(|value| value.is_finite())
-        .unwrap_or(max_health)
-        .clamp(0.0, max_health);
     mob.hurt_ticks = nbt.short("HurtTime").unwrap_or(0).clamp(0, 10) as u8;
     mob.death_ticks = nbt.short("DeathTime").unwrap_or(0).clamp(0, 20) as u8;
     mob.air = nbt.short("Air").unwrap_or(300);
@@ -799,10 +785,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
                         true
                     })
             }
-            "attributes" => {
-                mob.follow_bonus = follow_bonus(value, mob.ty.follow_range).unwrap_or(f64::NAN);
-                !mob.follow_bonus.is_nan() || defaults.get(key) == Some(value)
-            }
+            "attributes" => true, // Read once the size is known.
             _ => {
                 mob.ty
                     .hooks
@@ -815,6 +798,27 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
             extra.insert(key, value.clone());
         }
     }
+    if let Some(attributes) = nbt.get("attributes")
+        && !inline_attributes(&mut mob, attributes)
+    {
+        extra.insert("attributes", attributes.clone());
+    }
+    // Size and other type-specific fields can determine the health limit.
+    let max_health = nbt
+        .list("attributes")
+        .into_iter()
+        .flatten()
+        .filter_map(Tag::as_compound)
+        .find(|entry| entry.str("id") == Some("minecraft:max_health"))
+        .and_then(|entry| entry.double("base"))
+        .filter(|value| value.is_finite())
+        .unwrap_or_else(|| mob.base_attribute("minecraft:max_health", f64::from(mob.ty.max_health)))
+        .clamp(1.0, 1024.0) as f32;
+    mob.health = nbt
+        .float("Health")
+        .filter(|value| value.is_finite())
+        .unwrap_or(max_health)
+        .clamp(0.0, max_health);
     mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
     mob.sync.base = mob.pos;
     mob.sync.velocity = mob.vel;
@@ -880,10 +884,28 @@ fn write_mob(mob: Mob) -> Compound {
     if let Some(voice) = mob.ty.variant_name(mob.voice, true) {
         nbt.insert("sound_variant", voice);
     }
-    if let Some(extra) = mob.extra {
+    if let Some(extra) = &mob.extra {
         for (key, value) in extra.iter() {
             nbt.insert(key, value.clone());
         }
+    }
+    // Derive ordinary size-based attributes only when saving. Preserve custom bases and modifiers.
+    let scaled = mob.ty.hooks.scaled_attributes;
+    if !scaled.is_empty()
+        && let Some(Tag::List(entries)) = nbt.get_mut("attributes")
+    {
+        let mut attrs = std::mem::take(entries).into_vec();
+        for &(name, base) in scaled {
+            if !attrs
+                .iter()
+                .any(|tag| tag.as_compound().and_then(|c| c.str("id")) == Some(name))
+            {
+                attrs.push(Tag::compound(
+                    Compound::new().with("id", name).with("base", base(&mob)),
+                ));
+            }
+        }
+        *entries = attrs.into_boxed_slice();
     }
     nbt
 }
@@ -923,17 +945,43 @@ fn mob_defaults() -> &'static Compound {
     &DEFAULTS
 }
 
-/// The usual vanilla spawn bonus fits in the mob. Other attribute layouts
-/// stay in the saved extras, including modded attributes we don't simulate.
-fn follow_bonus(value: &Tag, base: f64) -> Option<f64> {
-    let [attribute] = value.as_list()? else {
-        return None;
+/// The size and follow bonus already fit in the mob. Retain other attribute
+/// lists intact, including modifiers and modded attributes we don't simulate.
+fn inline_attributes(mob: &mut Mob, value: &Tag) -> bool {
+    let Some(mut entries) = value.as_list() else {
+        return false;
     };
-    let [modifier] = attribute.as_compound()?.list("modifiers")? else {
-        return None;
+    for &(name, base) in mob.ty.hooks.scaled_attributes.iter().rev() {
+        let Some((last, rest)) = entries.split_last() else {
+            break;
+        };
+        let Some(attr) = last.as_compound() else {
+            return false;
+        };
+        if attr.len() != 2 || attr.str("id") != Some(name) || attr.double("base") != Some(base(mob))
+        {
+            break;
+        }
+        entries = rest;
+    }
+    if entries.is_empty() {
+        return true;
+    }
+    let [entry] = entries else { return false };
+    let Some(amount) = entry
+        .as_compound()
+        .and_then(|attr| attr.list("modifiers"))
+        .and_then(|list| list.first())
+        .and_then(Tag::as_compound)
+        .and_then(|modifier| modifier.double("amount"))
+    else {
+        return false;
     };
-    let amount = modifier.as_compound()?.double("amount")?;
-    (*value == follow_attribute(base, amount)).then_some(amount)
+    if *entry != follow_entry(mob.ty.follow_range, amount) {
+        return false;
+    }
+    mob.follow_bonus = amount;
+    true
 }
 
 fn follow_attribute(base: f64, amount: f64) -> Tag {

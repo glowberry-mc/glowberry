@@ -24,7 +24,8 @@ pub(super) fn register(registry: &mut MobRegistry) {
     registry.register("minecraft:blaze", &blaze::BLAZE);
     registry.register(ghast::NAME, &ghast::GHAST);
     registry.register(strider::NAME, &strider::STRIDER);
-    registry.register("minecraft:magma_cube", &magma_cube::MAGMA_CUBE);
+    registry.register("minecraft:magma_cube", &cube::MAGMA_CUBE);
+    registry.register("minecraft:slime", &cube::SLIME);
     registry.register(
         "minecraft:wither_skeleton",
         &wither_skeleton::WITHER_SKELETON,
@@ -47,10 +48,10 @@ macro_rules! sounds {
 
 pub(crate) mod blaze;
 mod creeper;
+pub(crate) mod cube;
 pub(crate) mod enderman;
 pub(crate) mod frostbite;
 pub(crate) mod ghast;
-pub(crate) mod magma_cube;
 pub(crate) mod nether;
 mod skeleton;
 pub(crate) mod spider;

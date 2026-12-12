@@ -384,6 +384,82 @@ fn strays_need_direct_sky_to_spawn() {
 }
 
 #[test]
+fn slime_placement_matches_vanilla_probe() {
+    let Ok(path) = std::env::var("GLOWBERRY_SLIME_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let mut flat = 0;
+    let mut swamp = 0;
+    for line in trace.lines() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let [
+            "slime",
+            "NATURAL",
+            biome,
+            x,
+            y,
+            z,
+            light,
+            time,
+            expected,
+            next,
+        ] = fields.as_slice()
+        else {
+            continue;
+        };
+        let id = biomes.id_of(&format!("minecraft:{biome}")).unwrap() as u16;
+        let pos = BlockPos::new(x.parse().unwrap(), y.parse().unwrap(), z.parse().unwrap());
+        let light = light.parse().unwrap();
+        let time = time.parse().unwrap();
+        let mut random = CarverRandom::new(1);
+        let accepted = (0..256)
+            .filter(|_| slime_spawn(42, pos, id, time, || light, &mut random))
+            .count();
+        assert_eq!(accepted, expected.parse::<usize>().unwrap(), "{line}");
+        assert_eq!(random.next_i32(), next.parse::<i32>().unwrap(), "{line}");
+        if pos.y == -60 {
+            flat += accepted;
+        }
+        if *biome != "plains" && pos.y > 50 {
+            swamp += accepted;
+        }
+    }
+    assert!(flat > 0 && swamp > 0, "missing slime trace samples");
+}
+
+#[test]
+fn daylight_flat_world_spawns_slimes_in_slime_chunks() {
+    let (mut game, _dir) = flat_game();
+    add_flat_anchor(&mut game, 8);
+    game.world.set_difficulty(Difficulty::Normal);
+    game.world.set_day_time(6000);
+    for _ in 0..200 {
+        game.spawn_natural_mobs();
+    }
+    let mut sizes = [0; 5];
+    for mob in game
+        .entities
+        .mob_slots()
+        .map(|slot| game.entities.mob(slot))
+    {
+        if spawns::category(mob.type_id) != Some(Category::Monster) {
+            continue;
+        }
+        assert_eq!(mob.type_id.name(), "minecraft:slime");
+        let [x, y, z] = mob.pos;
+        assert_eq!(y, -60.0);
+        assert!(slime_chunk(42, ChunkPos::containing(x, z)));
+        let size = cube::size(mob);
+        assert_eq!(mob.health, (size * size) as f32);
+        sizes[size as usize] += 1;
+    }
+    assert!(sizes[1] > 0 && sizes[2] > 0 && sizes[4] > 0, "{sizes:?}");
+    game.world.shutdown();
+}
+
+#[test]
 fn ghast_ground_and_chance_match_the_vanilla_probe() {
     use glowberry_data::{EntityTypeId, block};
 
@@ -628,7 +704,10 @@ fn natural_distribution_sample() {
     while (game.world.game_time() % CREATURE_INTERVAL == 0) != day {
         game.world.tick();
     }
-    for tick in 0..120 {
+    let ticks = std::env::var("MOB_PROBE_TICKS")
+        .map(|value| value.parse::<u32>().unwrap())
+        .unwrap_or(120);
+    for tick in 0..ticks {
         game.spawn_natural_mobs();
         println!("sample {tick} {}", game.entities.mob_slots().count());
         for slot in game.entities.mob_slots() {

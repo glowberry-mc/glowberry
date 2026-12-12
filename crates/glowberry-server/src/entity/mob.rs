@@ -165,6 +165,8 @@ pub enum NaturalSpawn {
     },
     /// A monster that spawns in any light, such as a blaze.
     AnyLightMonster,
+    /// Slime chunks underground or moonlit swamps.
+    Slime,
     /// Ghasts attempt one ground spawn per cluster and ignore light.
     Ghast,
     /// A creature that starts inside an open lava column.
@@ -242,7 +244,13 @@ type HitEffect = fn(glowberry_anvil::Difficulty) -> Option<(&'static str, i32)>;
 /// Rolls a mob's drops from its looting level.
 type DropsFn = fn(&Mob, u8, &mut Rng) -> SmallVec<[ItemStack; 4]>;
 
+type ScaledAttribute = (&'static str, fn(&Mob) -> f64);
+
 pub struct MobHooks {
+    /// Attribute bases derived from inline state unless explicitly overridden.
+    pub scaled_attributes: &'static [ScaledAttribute],
+    /// A condition on the whole hostile loot table.
+    pub loot_condition: Option<fn(&Mob) -> bool>,
     /// State the type keeps beyond the shared fields, made with each mob.
     pub data: Option<fn() -> Box<dyn MobData>>,
     /// Width, height and eye height of a baby, when it isn't half the adult.
@@ -310,7 +318,7 @@ pub struct Split {
 }
 
 /// Attack goals that need the game thread: they fire projectiles or jump.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum AttackGoal {
     /// Throws a held ice ball at range and strikes in reach.
     IceBalls,
@@ -319,13 +327,27 @@ pub enum AttackGoal {
     /// Charge and launch a large, redirectable fireball.
     LargeFireball,
     /// Hop towards the target a jump at a time, as a cube does.
-    Hop,
+    Hop(&'static Hop),
     /// Turn on whoever stares at it, as an enderman does.
     Gaze,
 }
 
+/// Hopping and contact attacks. Sound pairs are small first, then large.
+#[derive(PartialEq)]
+pub struct Hop {
+    pub delay_factor: u8,
+    pub jump_per_size: f64,
+    pub lava_jump: Option<(f64, f64)>,
+    pub smallest_attacker: i32,
+    pub damage_bonus: f32,
+    pub jump: [&'static str; 2],
+    pub land: [&'static str; 2],
+}
+
 impl MobHooks {
     pub const DEFAULT: Self = Self {
+        scaled_attributes: &[],
+        loot_condition: None,
         data: None,
         baby_dimensions: None,
         stroll_speed: None,

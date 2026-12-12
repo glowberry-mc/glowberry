@@ -38,6 +38,7 @@
 //! With `--villager-breed` it feeds villagers and checks they need a bed to breed.
 //! With `--fortress` it fights a blaze, a wither skeleton and a magma cube, and
 //! checks a monster spawner.
+//! With `--slime` it checks hopping, bites, splitting and slimeball drops.
 //! With `--spider` it checks a spider's calm in daylight, its climb into a pen
 //! at night, its bite and drops, and a cave spider's poison.
 //! With `--enderman` it angers an enderman with a stare, waits for one to set
@@ -69,6 +70,7 @@ mod recipe;
 mod timber;
 mod redstone;
 mod skeleton;
+mod slime;
 mod spawning;
 mod spider;
 mod strider;
@@ -143,6 +145,7 @@ async fn main() -> AppExit {
                     .map(|(file, folder)| format!("{file}\n{folder}"));
             }
             "--spawning" => state.spawning = true,
+            "--slime" => state.slime = true,
             "--spider" => state.spider = true,
             "--enderman" => state.enderman = true,
             "--villager" => state.villager = true,
@@ -199,6 +202,7 @@ pub struct State {
     recipe_dump: Option<String>,
     book: recipe::Book,
     spawning: bool,
+    slime: bool,
     spider: bool,
     enderman: bool,
     villager: bool,
@@ -273,6 +277,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.spawning {
         return spawning::handle(bot, event).await;
+    }
+    if state.slime {
+        return slime::handle(bot, event).await;
     }
     if state.spider {
         return spider::handle(bot, event).await;

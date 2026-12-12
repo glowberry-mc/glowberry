@@ -34,7 +34,10 @@ use crate::{
         ARROWS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS, ITEMS, LARGE_FIREBALLS, ORBS,
         Slot, TNT, falling_block,
         item::BLOCK_DROP_DELAY,
-        mob::{Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target, vanilla::strider},
+        mob::{
+            AttackGoal, Hazard, Metadata, Mob, MobAction, MobSound, Pursuit, Target,
+            vanilla::{cube as cubes, strider},
+        },
         physics, projectile,
         saved::{self, StoredEntity},
         tnt,
@@ -107,6 +110,14 @@ impl Game {
         Ok(match entry {
             StoredEntity::Mob(mut mob) => {
                 mob.id = id;
+                if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) && !nbt.contains("Size")
+                {
+                    let difficulty = self
+                        .world
+                        .spawn_equipment_factor(ChunkPos::containing(pos[0], pos[2]));
+                    let mut random = glowberry_features::random::FeatureRandom::new(uuid as i64);
+                    cubes::roll_size(&mut mob, difficulty, &mut random);
+                }
                 if let Some(summoned) = mob.ty.hooks.summoned {
                     summoned(&mut mob, &nbt, &mut self.rng);
                 }
@@ -335,6 +346,9 @@ impl Game {
             )
         };
         let mut result = mob.tick(&self.world, target.as_ref(), step, &mut self.rng);
+        if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack {
+            self.cube_landing(slot, hop);
+        }
         self.entities.refile(slot, before);
         let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
@@ -900,8 +914,17 @@ impl Game {
             .hooks
             .sound
             .map_or_else(|| mob.ty.sounds.get(action), |select| select(mob, action));
-        let pitch =
-            (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + if mob.age < 0 { 1.5 } else { 1.0 };
+        let (volume, pitch) = if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
+            if sound.is_empty() {
+                return;
+            }
+            let size = cubes::size(mob);
+            (0.4 * size as f32, cubes::pitch(size, &mut self.rng))
+        } else {
+            let pitch = (self.rng.next_f32() - self.rng.next_f32()) * 0.2
+                + if mob.age < 0 { 1.5 } else { 1.0 };
+            (volume, pitch)
+        };
         let source = if mob.ty.hostile.is_some() { 5 } else { 6 };
         self.entity_sound_from(sound, pos, volume, pitch, source);
     }

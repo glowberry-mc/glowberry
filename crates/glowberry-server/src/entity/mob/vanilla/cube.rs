@@ -1,22 +1,63 @@
 use super::*;
-use crate::loot::farm_stack;
-use hostile::{Despawn, Hostile, PlayerTargeting};
+use hostile::{Despawn, Hostile, Loot, PlayerTargeting};
 
 /// The five state bytes: the size, ticks until the next jump, ticks until
 /// it picks a new heading to wander along, and that heading in whole
 /// degrees (a u16 whose top bit says whether it stood on the ground last
 /// tick, as vanilla saves it).
 const WAS_ON_GROUND: u16 = 0x8000;
-/// Jumps wait a random 10 to 29 ticks, four times that for magma cubes.
-const JUMP_DELAY_FACTOR: u32 = 4;
 const MAX_SIZE: i32 = 127;
-/// Attack damage it deals on top of its attribute.
-const BITE: f32 = 2.0;
 /// Each piece takes the next corner, a quarter of the parent's width out.
 const SPLIT_CORNERS: [[f32; 2]; 4] = [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]];
 
-pub(super) static MAGMA_CUBE: MobType = MobType {
-    translation: "entity.minecraft.magma_cube",
+const SLIME_LOOT: Loot = Loot {
+    common: "slime_ball",
+    count: (0, 2),
+    secondary: None,
+    player_bonus: None,
+    rare: &[],
+    cooked: None,
+};
+
+const STATS: [ScaledAttribute; 3] = [
+    ("minecraft:attack_damage", |mob| f64::from(size(mob))),
+    ("minecraft:movement_speed", |mob| {
+        f64::from(0.2_f32 + 0.1_f32 * size(mob) as f32)
+    }),
+    ("minecraft:max_health", |mob| f64::from(size(mob).pow(2))),
+];
+
+const SLIME_HOP: Hop = Hop {
+    delay_factor: 1,
+    jump_per_size: 0.0,
+    lava_jump: None,
+    smallest_attacker: 2,
+    damage_bonus: 0.0,
+    jump: [
+        "minecraft:entity.slime.jump_small",
+        "minecraft:entity.slime.jump",
+    ],
+    land: [
+        "minecraft:entity.slime.squish_small",
+        "minecraft:entity.slime.squish",
+    ],
+};
+
+const MAGMA_HOP: Hop = Hop {
+    delay_factor: 4,
+    jump_per_size: 0.1,
+    lava_jump: Some((0.22, 0.05)),
+    smallest_attacker: 1,
+    damage_bonus: 2.0,
+    jump: ["minecraft:entity.magma_cube.jump"; 2],
+    land: [
+        "minecraft:entity.magma_cube.squish_small",
+        "minecraft:entity.magma_cube.squish",
+    ],
+};
+
+pub(super) const SLIME: MobType = MobType {
+    translation: "entity.minecraft.slime",
     // These are the size 1 values. Other sizes save their own attributes.
     max_health: 1.0,
     width: 0.52_f32 as f64,
@@ -40,11 +81,11 @@ pub(super) static MAGMA_CUBE: MobType = MobType {
         burns_in_daylight: false,
         water_breathing: false,
         baby: None,
-        armour: 3.0,
+        armour: 0.0,
         experience: 1,
-        loot: None,
+        loot: Some(SLIME_LOOT),
     }),
-    natural_spawn: Some(NaturalSpawn::AnyLightMonster),
+    natural_spawn: Some(NaturalSpawn::Slime),
     food: None,
     tempt_item: None,
     tracking_range: 128.0,
@@ -54,13 +95,9 @@ pub(super) static MAGMA_CUBE: MobType = MobType {
     voice: None,
     initial_state: [1, 0, 0, 0, 0],
     loot: None,
-    sounds: &MobSounds {
-        ambient: "",
-        hurt: "minecraft:entity.magma_cube.hurt",
-        death: "minecraft:entity.magma_cube.death",
-        step: "",
-    },
+    sounds: &sounds!("slime"),
     hooks: MobHooks {
+        scaled_attributes: &STATS,
         metadata: Some(|mob, values| values.push((18, EntityData::VarInt(size(mob))))),
         read_field: Some(|mob, key, value| match key {
             "Size" => {
@@ -78,26 +115,14 @@ pub(super) static MAGMA_CUBE: MobType = MobType {
             nbt.insert("Size", size(mob) - 1);
             nbt.insert("wasOnGround", was_on_ground(mob));
         }),
-        summoned: Some(|mob, nbt, rng| {
-            if nbt.contains("Size") {
-                // A saved size without saved attributes still needs its stats.
-                if !nbt.contains("attributes") {
-                    set_size(mob, size(mob), !nbt.contains("Health"));
-                }
-            } else {
-                set_size(mob, random_size(rng), true);
-            }
-        }),
-        sound: Some(|mob, action| match (action, size(mob) <= 1) {
-            (MobSound::Hurt, false) => "minecraft:entity.magma_cube.hurt",
-            (MobSound::Hurt, true) => "minecraft:entity.magma_cube.hurt_small",
-            (MobSound::Death, false) => "minecraft:entity.magma_cube.death",
-            (MobSound::Death, true) => "minecraft:entity.magma_cube.death_small",
+        sound: Some(|mob, action| match action {
+            MobSound::Hurt if size(mob) == 1 => "minecraft:entity.slime.hurt_small",
+            MobSound::Death if size(mob) == 1 => "minecraft:entity.slime.death_small",
+            MobSound::Hurt | MobSound::Death => mob.ty.sounds.get(action),
             _ => "",
         }),
-        fire_immune: true,
-        attack: Some(AttackGoal::Hop),
-        drops: Some(drops),
+        attack: Some(AttackGoal::Hop(&SLIME_HOP)),
+        loot_condition: Some(|mob| size(mob) == 1),
         experience: Some(size),
         scale: Some(|mob| size(mob) as f32),
         // A cube is checked for room as if it were a size 4.
@@ -116,6 +141,40 @@ pub(super) static MAGMA_CUBE: MobType = MobType {
     },
 };
 
+pub(super) const MAGMA_CUBE: MobType = MobType {
+    translation: "entity.minecraft.magma_cube",
+    hostile: Some(Hostile {
+        armour: 3.0,
+        loot: Some(Loot {
+            common: "magma_cream",
+            count: (-2, 1),
+            ..SLIME_LOOT
+        }),
+        ..SLIME.hostile.unwrap()
+    }),
+    natural_spawn: Some(NaturalSpawn::AnyLightMonster),
+    sounds: &sounds!("magma_cube"),
+    hooks: MobHooks {
+        scaled_attributes: &[
+            STATS[0],
+            STATS[1],
+            STATS[2],
+            ("minecraft:armor", |mob| f64::from(size(mob) * 3)),
+        ],
+        sound: Some(|mob, action| match action {
+            MobSound::Hurt if size(mob) == 1 => "minecraft:entity.magma_cube.hurt_small",
+            MobSound::Death if size(mob) == 1 => "minecraft:entity.magma_cube.death_small",
+            MobSound::Hurt | MobSound::Death => mob.ty.sounds.get(action),
+            _ => "",
+        }),
+        attack: Some(AttackGoal::Hop(&MAGMA_HOP)),
+        loot_condition: Some(|mob| size(mob) > 1),
+        fire_immune: true,
+        ..SLIME.hooks
+    },
+    ..SLIME
+};
+
 pub fn size(mob: &Mob) -> i32 {
     i32::from(mob.state[0])
 }
@@ -125,37 +184,37 @@ fn set_size_byte(mob: &mut Mob, size: i32) {
     mob.sync.dirty = true;
 }
 
-/// Makes it `size` big, with the health, speed, bite and armour that go
-/// with it, saved as attributes the way vanilla does.
-pub fn set_size(mob: &mut Mob, size: i32, heal: bool) {
-    set_size_byte(mob, size);
-    let size = self::size(mob);
-    mob.set_attribute("minecraft:max_health", f64::from(size * size));
-    mob.set_attribute(
-        "minecraft:movement_speed",
-        f64::from(0.2_f32 + 0.1_f32 * size as f32),
-    );
-    mob.set_attribute("minecraft:attack_damage", f64::from(size));
-    mob.set_attribute("minecraft:armor", f64::from(size * 3));
-    if heal {
-        mob.health = (size * size) as f32;
+fn set_size(mob: &mut Mob, new_size: i32) {
+    set_size_byte(mob, new_size);
+    mob.health = mob
+        .attribute("minecraft:max_health", 1.0)
+        .clamp(1.0, 1024.0) as f32;
+}
+
+/// Each of 1, 2 and 4 has one ticket. Regional difficulty can promote a roll by one step.
+pub fn roll_size(mob: &mut Mob, difficulty: f32, random: &mut FeatureRandom) {
+    let mut exponent = random.below(3);
+    if exponent < 2 && random.next_f32() < 0.5 * difficulty {
+        exponent += 1;
+    }
+    set_size(mob, 1 << exponent);
+}
+
+impl Hop {
+    pub fn next_jump_delay(&self, rng: &mut Rng, aggressive: bool) -> u8 {
+        let delay = (rng.below(20) + 10) as u8 * self.delay_factor;
+        if aggressive { delay / 3 } else { delay }
+    }
+
+    pub fn bite(&self, mob: &Mob) -> Option<f32> {
+        (size(mob) >= self.smallest_attacker)
+            .then(|| mob.attribute("minecraft:attack_damage", 0.0) as f32 + self.damage_bonus)
     }
 }
 
-/// A size of 1, 2 or 4. Vanilla nudges it up for higher local difficulty,
-/// which Glowberry doesn't track, so this is its unnudged spread.
-pub fn random_size(rng: &mut Rng) -> i32 {
-    let scale = rng.below(3);
-    if scale < 2 {
-        rng.next_f32();
-    }
-    1 << scale
-}
-
-/// Ticks of waiting between jumps. Drawn when one starts.
-pub fn next_jump_delay(rng: &mut Rng, aggressive: bool) -> u8 {
-    let delay = (rng.below(20) + 10) * JUMP_DELAY_FACTOR;
-    (if aggressive { delay / 3 } else { delay }) as u8
+pub fn pitch(size: i32, rng: &mut Rng) -> f32 {
+    let scale = if size == 1 { 1.4 } else { 0.8 };
+    scale * (1.0 + (rng.next_f32() - rng.next_f32()) * 0.2)
 }
 
 pub fn jump_delay(mob: &Mob) -> u8 {
@@ -200,28 +259,12 @@ pub fn set_was_on_ground(mob: &mut Mob, grounded: bool) {
     set_heading_bits(mob, bits);
 }
 
-/// How hard it bites a player it touches.
-pub fn bite(mob: &Mob) -> f32 {
-    mob.attribute("minecraft:attack_damage", f64::from(size(mob))) as f32 + BITE
-}
-
-/// Magma cream from anything bigger than the smallest, between none and
-/// one, and up to one more per level of looting.
-fn drops(mob: &Mob, looting: u8, rng: &mut Rng) -> SmallVec<[ItemStack; 4]> {
-    let mut stacks = SmallVec::new();
-    if size(mob) >= 2 {
-        let bonus = (rng.next_f32() * f32::from(looting)).round() as i32;
-        stacks.push(farm_stack("magma_cream", rng.between(-2, 1) as i32 + bonus));
-    }
-    stacks
-}
-
 /// The pieces sit around the dead cube's middle and start at full health.
 fn split_child(parent: &Mob, child: &mut Mob, index: u8, rng: &mut Rng) {
     let width = parent.dimensions()[0] as f32;
     let [x, z] = SPLIT_CORNERS[usize::from(index)].map(|fraction| f64::from(fraction * width));
     child.pos = [parent.pos[0] + x, parent.pos[1] + 0.5, parent.pos[2] + z];
-    set_size(child, size(parent) / 2, true);
+    set_size(child, size(parent) / 2);
     child.yaw = rng.next_f32() * 360.0;
     child.head_yaw = child.yaw;
     child.no_ai = parent.no_ai;
@@ -244,8 +287,81 @@ mod tests {
 
     fn cube(size: i32) -> Mob {
         let mut mob = Mob::new(test_type("minecraft:magma_cube"), 1, [10.0, 70.0, 10.0]);
-        set_size(&mut mob, size, true);
+        set_size(&mut mob, size);
         mob
+    }
+
+    #[test]
+    fn slimes_split_twice_then_drop_slimeballs() {
+        use crate::loot::{mob_drops, mob_experience};
+
+        let ty = test_type("minecraft:slime");
+        let mut rng = Rng::seeded(42);
+        let mut parent = Mob::new(ty, 1, [0.0; 3]);
+        set_size(&mut parent, 4);
+        let split = parent.ty.hooks.split.as_ref().unwrap();
+        for expected in [4, 2, 1] {
+            parent.player_damage_ticks = 100;
+            assert_eq!(size(&parent), expected);
+            assert_eq!(parent.health, (expected * expected) as f32);
+            assert_eq!(parent.attribute("minecraft:armor", 0.0), 0.0);
+            assert_eq!(mob_experience(&parent, &mut rng), expected);
+            assert_eq!(
+                SLIME_HOP.bite(&parent),
+                (expected > 1).then_some(expected as f32)
+            );
+            if expected == 1 {
+                break;
+            }
+            let count = (split.count)(&parent, &mut rng);
+            assert!((2..=4).contains(&count));
+            assert_eq!(mob_drops(&parent, 3, &mut rng).count(), 0);
+            let mut child = Mob::new(ty, 2, parent.pos);
+            (split.child)(&parent, &mut child, count - 1, &mut rng);
+            parent = child;
+        }
+        assert_eq!((split.count)(&parent, &mut rng), 0);
+        for looting in [0, 3] {
+            let mut highest = 0;
+            for _ in 0..128 {
+                for stack in mob_drops(&parent, looting, &mut rng) {
+                    assert_eq!(stack.item().name(), "minecraft:slime_ball");
+                    highest = highest.max(stack.count());
+                }
+            }
+            assert_eq!(highest, 2 + i32::from(looting));
+        }
+    }
+
+    #[test]
+    fn slime_size_precedes_the_health_limit_when_loading() {
+        use saved::StoredEntity;
+
+        let registry = MobRegistry::vanilla();
+        let mut nbt = Compound::new()
+            .with("Size", 3)
+            .with("Health", 7.0_f32)
+            .with("wasOnGround", true);
+        let Some(StoredEntity::Mob(slime)) =
+            saved::summoned("minecraft:slime", [0.0; 3], 1, &mut nbt, &registry)
+        else {
+            panic!("slime was not registered")
+        };
+        assert_eq!(slime.health, 7.0);
+        assert!(slime.extra.is_none());
+        let saved = StoredEntity::Mob(slime).into_nbt().unwrap();
+        assert_eq!(saved.int("Size"), Some(3));
+        assert_eq!(saved.bool("wasOnGround"), Some(true));
+        let StoredEntity::Mob(loaded) =
+            StoredEntity::read_counting(saved, &registry, &mut Default::default()).unwrap()
+        else {
+            panic!("slime stayed dormant")
+        };
+        assert!(loaded.extra.is_none());
+        assert_eq!(size(&loaded), 4);
+        assert_eq!(loaded.health, 7.0);
+        assert_eq!(loaded.attribute("minecraft:max_health", 0.0), 16.0);
+        assert_eq!(SLIME_HOP.bite(&loaded), Some(4.0));
     }
 
     #[test]
@@ -254,7 +370,7 @@ mod tests {
         assert_eq!(mob.health, 16.0);
         assert_eq!(mob.attribute("minecraft:armor", 0.0), 12.0);
         assert_eq!(mob.attribute("minecraft:attack_damage", 0.0), 4.0);
-        assert_eq!(bite(&mob), 6.0);
+        assert_eq!(MAGMA_HOP.bite(&mob), Some(6.0));
         assert!((mob.speed() - f64::from(0.2_f32 + 0.1_f32 * 4.0)).abs() < 1.0e-9);
         // The box scales with the size, as the client draws it.
         assert!((mob.dimensions()[0] - f64::from(0.52_f32 * 4.0)).abs() < 1.0e-6);
@@ -307,9 +423,9 @@ mod tests {
         let mut rng = Rng::seeded(11);
         let (mut calm, mut chasing) = ((u8::MAX, 0), (u8::MAX, 0));
         for _ in 0..5000 {
-            let delay = next_jump_delay(&mut rng, false);
+            let delay = MAGMA_HOP.next_jump_delay(&mut rng, false);
             calm = (calm.0.min(delay), calm.1.max(delay));
-            let delay = next_jump_delay(&mut rng, true);
+            let delay = MAGMA_HOP.next_jump_delay(&mut rng, true);
             chasing = (chasing.0.min(delay), chasing.1.max(delay));
         }
         assert_eq!(calm, (40, 116));
@@ -322,11 +438,8 @@ mod tests {
         let (small, big) = (cube(1), cube(2));
         let mut creams = 0;
         for _ in 0..1000 {
-            assert!(drops(&small, 0, &mut rng).is_empty());
-            creams += drops(&big, 0, &mut rng)
-                .iter()
-                .filter(|stack| stack.count() > 0)
-                .count();
+            assert_eq!(crate::loot::mob_drops(&small, 0, &mut rng).count(), 0);
+            creams += crate::loot::mob_drops(&big, 0, &mut rng).count();
         }
         // Only a roll of 1 out of -2..=1 leaves any.
         assert!((150..=350).contains(&creams), "{creams} stacks");

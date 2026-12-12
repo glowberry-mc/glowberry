@@ -106,6 +106,7 @@ struct Rule {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct LightRoot {
     sky: Span<SkyFrame>,
+    surface_slime: [f32; 8],
     monster: [[u8; 3]; 3],
     padding: [u8; 3],
 }
@@ -141,6 +142,7 @@ type Variants = [(&'static str, &'static [VariantRule])];
 
 pub(crate) struct Light {
     pub sky: &'static [(i64, f32)],
+    pub surface_slime: [f32; 8],
     pub monster: [[u8; 3]; 3],
 }
 
@@ -263,6 +265,7 @@ pub(crate) fn light_data() -> &'static Light {
                 .map(|r| (r.time, r.level))
                 .collect::<Vec<_>>()
                 .leak(),
+            surface_slime: root.surface_slime,
             monster: root.monster,
         }
     })
@@ -485,8 +488,26 @@ fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {
     if sky.is_empty() {
         return Err(file.invalid("expected at least one sky light keyframe"));
     }
+    let file = File::resource("timeline", "moon");
+    let doc = file.read(source)?;
+    let track = &doc["tracks"]["minecraft:gameplay/surface_slime_spawn_chance"];
+    let frames = file.array(&track["keyframes"], "surface slime keyframes")?;
+    let mut surface_slime = [0.0; 8];
+    if doc["period_ticks"] != 192000
+        || track["ease"] != "constant"
+        || frames.len() != surface_slime.len()
+    {
+        return Err(file.invalid("expected a surface slime chance for each moon phase"));
+    }
+    for (day, frame) in frames.iter().enumerate() {
+        if frame["ticks"] != day * 24_000 {
+            return Err(file.invalid("expected daily surface slime keyframes"));
+        }
+        surface_slime[day] = file.float(&frame["value"], "surface slime chance")?;
+    }
     Ok(LightRoot {
         sky: out.slice(&sky),
+        surface_slime,
         monster,
         padding: [0; 3],
     })

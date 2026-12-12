@@ -1,13 +1,16 @@
 //! The goal of a hopping cube: wander on a random heading, or face a
 //! target, jump every so often and push forward while in the air. It
-//! hurts any player it touches, whether or not it has them as a target.
+//! can hurt any player it touches, even if it has another target.
 
 use super::{
     Game, Pursuit, Slot, Target, distance_squared,
     hostile::{attackable, melee_reach},
 };
 use crate::{
-    entity::mob::{approach_angle, heading, vanilla::magma_cube},
+    entity::{
+        mob::{Hop, approach_angle, block_at, heading, vanilla::cube},
+        physics,
+    },
     game::ray::Ray,
     vitals::DamageKind,
 };
@@ -20,18 +23,21 @@ const WET_PACE: f64 = 1.2;
 impl Game {
     /// One tick of the goal for the cube in `slot`, facing `target` (an
     /// index into the players) if it has one.
-    pub(super) fn hop_goal(&mut self, slot: Slot, target: Option<usize>) -> Option<Target> {
-        let wet = {
-            let [x, y, z] = self.entities.mob(slot).pos;
-            crate::entity::physics::in_water(&self.world, [x, y + 0.05, z])
-        };
+    pub(super) fn hop_goal(
+        &mut self,
+        slot: Slot,
+        target: Option<usize>,
+        hop: &Hop,
+    ) -> Option<Target> {
         let mob = self.entities.mob_mut(slot);
-        let size = magma_cube::size(mob);
-
-        // Landing squelches. It's noted a tick late, where vanilla does it as it lands.
+        let size = cube::size(mob);
+        let bite = hop.bite(mob);
         let grounded = mob.on_ground;
-        let landed = grounded && !magma_cube::was_on_ground(mob);
-        magma_cube::set_was_on_ground(mob, grounded);
+        let [x, y, z] = mob.pos;
+        let feet = [x, y + 0.05, z];
+        let fluid = physics::fluid_at(&self.world, block_at(feet))
+            .filter(|(surface, _)| *surface > feet[1]);
+        let wet = fluid.is_some();
 
         // Facing a target turns 10 degrees a tick. Otherwise a new random
         // heading is picked every 40 to 99 ticks, but only while it stands
@@ -44,17 +50,17 @@ impl Game {
                 player.position[2] - mob.pos[2],
             ];
             mob.yaw = approach_angle(mob.yaw, heading(dx, dz), 10.0);
-            magma_cube::set_heading_degrees(mob, mob.yaw.rem_euclid(360.0).round() as u16 % 360);
+            cube::set_heading_degrees(mob, mob.yaw.rem_euclid(360.0).round() as u16 % 360);
         } else if grounded || wet {
-            let timer = magma_cube::wander_timer(mob);
+            let timer = cube::wander_timer(mob);
             if timer <= 1 {
-                magma_cube::set_wander_timer(mob, 40 + self.rng.below(60) as u8);
-                magma_cube::set_heading_degrees(mob, self.rng.below(360) as u16);
+                cube::set_wander_timer(mob, 40 + self.rng.below(60) as u8);
+                cube::set_heading_degrees(mob, self.rng.below(360) as u16);
             } else {
-                magma_cube::set_wander_timer(mob, timer - 1);
+                cube::set_wander_timer(mob, timer - 1);
             }
         }
-        mob.yaw = approach_angle(mob.yaw, f32::from(magma_cube::heading_degrees(mob)), 90.0);
+        mob.yaw = approach_angle(mob.yaw, f32::from(cube::heading_degrees(mob)), 90.0);
         mob.head_yaw = mob.yaw;
 
         // The jump delay counts down on the ground, and a jump takes a
@@ -62,38 +68,43 @@ impl Game {
         let pace = if wet { WET_PACE } else { 1.0 };
         let mut speed = mob.speed() * pace;
         let mut jumped = false;
-        if grounded {
-            let delay = magma_cube::jump_delay(mob);
+        // Water uses the shared swimming impulse in Mob::steer. Only magma
+        // cubes have a stronger, size-dependent kick in lava.
+        if let Some((_, false)) = fluid {
+            if self.rng.below(5) != 0 {
+                mob.vel[1] = hop.lava_jump.map_or(mob.vel[1] + 0.04, |(base, step)| {
+                    base + f64::from(size) * step
+                });
+            }
+        } else if grounded && !wet {
+            let delay = cube::jump_delay(mob).saturating_sub(1);
             if delay == 0 {
-                let fresh = magma_cube::next_jump_delay(&mut self.rng, target.is_some());
-                magma_cube::set_jump_delay(mob, fresh);
+                let fresh = hop.next_jump_delay(&mut self.rng, target.is_some() && bite.is_some());
+                cube::set_jump_delay(mob, fresh);
                 let boost = f64::from(mob.effects.level("minecraft:jump_boost"));
-                mob.vel[1] = 0.42 + 0.1 * boost + f64::from(size) * 0.1;
+                mob.vel[1] = 0.42 + 0.1 * boost + f64::from(size) * hop.jump_per_size;
+                mob.sync.mark_urgent();
                 jumped = true;
             } else {
-                magma_cube::set_jump_delay(mob, delay - 1);
+                cube::set_jump_delay(mob, delay);
                 speed = 0.0;
             }
         }
         let pos = mob.pos;
         let yaw = mob.yaw;
-        let silent = mob.flags.silent();
-        if (landed || jumped) && !silent {
-            let volume = 0.4 * size as f32;
-            let jitter = self.rng.next_f32() - self.rng.next_f32();
-            if jumped {
-                let pitch = (jitter * 0.2 + 1.0) * if size <= 1 { 1.4 } else { 0.8 };
-                self.entity_sound_from("minecraft:entity.magma_cube.jump", pos, volume, pitch, 5);
-            } else {
-                let name = if size <= 1 {
-                    "minecraft:entity.magma_cube.squish_small"
-                } else {
-                    "minecraft:entity.magma_cube.squish"
-                };
-                self.entity_sound_from(name, pos, volume, (jitter * 0.2 + 1.0) / 0.8, 5);
-            }
+        if jumped && !mob.flags.silent() {
+            let pitch = cube::pitch(size, &mut self.rng);
+            self.entity_sound_from(
+                hop.jump[usize::from(size > 1)],
+                pos,
+                0.4 * size as f32,
+                pitch,
+                5,
+            );
         }
-        self.bite_touching_players(slot);
+        if let Some(damage) = bite {
+            self.bite_touching_players(slot, damage);
+        }
         Some(Target {
             feet: pos,
             eyes: None,
@@ -101,9 +112,35 @@ impl Game {
         })
     }
 
+    /// The client draws slime or flame particles from the synchronised
+    /// ground transition and size. Only the squish is a server sound.
+    pub(super) fn cube_landing(&mut self, slot: Slot, hop: &Hop) {
+        let mob = self.entities.mob_mut(slot);
+        if cube::was_on_ground(mob) == mob.on_ground {
+            return;
+        }
+        cube::set_was_on_ground(mob, mob.on_ground);
+        if !mob.on_ground {
+            return;
+        }
+        mob.sync.mark_urgent();
+        if !mob.flags.silent() {
+            let size = cube::size(mob);
+            let pos = mob.pos;
+            let pitch = ((self.rng.next_f32() - self.rng.next_f32()) * 0.2 + 1.0) / 0.8;
+            self.entity_sound_from(
+                hop.land[usize::from(size > 1)],
+                pos,
+                0.4 * size as f32,
+                pitch,
+                5,
+            );
+        }
+    }
+
     /// Every player within a hand of the cube, with nothing solid between,
     /// takes a bite. The player's own hurt cooldown spaces them out.
-    fn bite_touching_players(&mut self, slot: Slot) {
+    fn bite_touching_players(&mut self, slot: Slot, bite: f32) {
         let mob = self.entities.mob(slot);
         let [x, y, z] = mob.pos;
         let eyes = [x, y + mob.dimensions()[2], z];
@@ -123,10 +160,10 @@ impl Game {
         if touching.is_empty() {
             return;
         }
-        let (id, pos, bite) = (mob.id, mob.pos, magma_cube::bite(mob));
+        let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
         for index in touching {
             let damage = super::hostile::mob_damage(bite, self.world.difficulty());
-            if self.hurt_from(index, DamageKind::MobAttack, damage, Some((id, pos))) {
+            if self.hurt_from(index, DamageKind::MobAttack, damage, Some((id, pos))) && !silent {
                 let pitch = (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + 1.0;
                 self.entity_sound_from("minecraft:entity.slime.attack", pos, 1.0, pitch, 5);
             }

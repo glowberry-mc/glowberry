@@ -620,6 +620,7 @@ pub fn mob_drops(mob: &Mob, looting: u8, rng: &mut Rng) -> impl Iterator<Item = 
         .hostile
         .as_ref()
         .and_then(|hostile| hostile.loot.as_ref())
+        .filter(|_| mob.ty.hooks.loot_condition.is_none_or(|test| test(mob)))
     {
         let (min, max) = loot.count;
         let count = |rng: &mut Rng| {

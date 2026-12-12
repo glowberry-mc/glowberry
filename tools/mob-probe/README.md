@@ -108,7 +108,8 @@ before each pass. `MOB_PROBE_BIOME=minecraft:snowy_plains` sets the
 biome for a stray sample without changing the grass surface. The Rust
 sample uses the same flat terrain and prints the population before its
 first entity tick. Set `MOB_PROBE_DAY=1` for the day sample, or pass the
-same `MOB_PROBE_BIOME` for the snow sample.
+same `MOB_PROBE_BIOME` for the snow sample. Use `MOB_PROBE_TICKS` to change
+the Rust sample length from 120 passes.
 
 ```sh
 tools/mob-probe/run.sh "$(mktemp -d)" natural 1 0 120 10 sample-night
@@ -208,6 +209,13 @@ spiders spawned too. Spiders, creepers, skeletons and zombies made up 25.8%,
 22.9% in Glowberry. Vanilla placed 150 endermen in those passes; a Glowberry
 sample with endermen placed 144, among 69.6 mobs a pass.
 
+On flat plains at noon with seed 42, vanilla spawned 2,321 slimes in
+2,400 passes and Glowberry spawned 2,264. Both samples cleared the mobs
+between passes. Use `natural 1 0 2400 10 sample-day` for vanilla and
+`MOB_PROBE_DAY=1 MOB_PROBE_TICKS=2400` for the Rust sample. The
+[slime placement replay](../spawn-probe/README.md) checks the exact
+counts for fixed random draws.
+
 ### Spawn rules
 
 `tools/mob-probe/run.sh "$(mktemp -d)" rules` asks vanilla's placement check
@@ -247,7 +255,7 @@ exact locations are compared only with a scripted placement stream.
 Regional equipment rolls, chicken jockeys and collisions with dormant
 mobs remain outside this cycle.
 
-- Unsupported monsters include bogged, drowned, husk, parched, slime,
+- Unsupported monsters include bogged, drowned, husk, parched,
   sulphur cube, witch, zombie horse and zombie villager.
 - Unsupported creatures include armadillo, camel, donkey, fox, frog, goat,
   horse, llama, mooshroom, ocelot, panda, parrot, polar bear, rabbit, turtle

@@ -128,7 +128,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = List.of("natural", "suffocation", "peaceful", "path", "frostbite", "winter-data",
+            boolean live = List.of("natural", "slimes", "suffocation", "peaceful", "path", "frostbite", "winter-data",
                 "winter-review", "villager-restock").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -152,6 +152,7 @@ public final class MobProbe {
                         rules(level);
                         if (netherRules) netherSpawnGroups(level);
                     }
+                    case "slimes" -> slimes(server.overworld());
                     case "natural" -> natural(server.overworld(), args);
                     case "suffocation" -> suffocation(server.overworld());
                     case "peaceful" -> peaceful(server.overworld());
@@ -1048,6 +1049,80 @@ public final class MobProbe {
             }
             dump.println();
         }
+    }
+
+    static void slimes(ServerLevel world) {
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        for (int x = -8; x <= 8; x++) {
+            for (int z = -8; z <= 8; z++) {
+                slimeRolls(world, "plains", new BlockPos(x * 16 + 8, -60, z * 16 + 8), 15, 0, EntitySpawnReason.NATURAL);
+            }
+        }
+        for (int x : new int[] {-1700000, -150, 150, 1700000}) {
+            for (int z = -50; z <= 50; z++) {
+                slimeRolls(world, "plains", new BlockPos(x * 16 + 8, 39, z * 16 + 8), 15, 0, EntitySpawnReason.NATURAL);
+                slimeRolls(world, "plains", new BlockPos(z * 16 + 8, 39, x * 16 + 8), 15, 0, EntitySpawnReason.NATURAL);
+            }
+        }
+        for (int phase = 0; phase < 8; phase++) {
+            int time = 18000 + phase * 24000;
+            server.getCommands().performPrefixedCommand(source, "time set " + time);
+            world.environmentAttributes().invalidateTickCache();
+            dump.println("moon " + time + " " + world.environmentAttributes().getDimensionValue(
+                net.minecraft.world.attribute.EnvironmentAttributes.SURFACE_SLIME_SPAWN_CHANCE));
+            for (String biome : List.of("swamp", "mangrove_swamp", "plains")) {
+                for (int y : new int[] {39, 40, 50, 51, 64, 69, 70}) {
+                    for (int light : new int[] {0, 4, 7, 8, 15}) {
+                        slimeRolls(world, biome, new BlockPos(40, y, 8), light, time, EntitySpawnReason.NATURAL);
+                    }
+                }
+            }
+        }
+        for (int y : new int[] {-60, 64, 100}) {
+            slimeRolls(world, "plains", new BlockPos(8, y, 8), 15, 0, EntitySpawnReason.SPAWNER);
+        }
+        for (var difficulty : List.of(new net.minecraft.world.DifficultyInstance(Difficulty.NORMAL, 0, 0, 0),
+                                        new net.minecraft.world.DifficultyInstance(Difficulty.HARD, 2000000, 4000000, 1))) {
+            int[] sizes = new int[5];
+            for (int i = 0; i < 1024; i++) {
+                var mob = EntityTypes.SLIME.create(world, EntitySpawnReason.NATURAL);
+                mob.finalizeSpawn(world, difficulty, EntitySpawnReason.NATURAL, null);
+                sizes[mob.getSize()]++;
+            }
+            dump.printf("sizes %s %d %d %d%n", difficulty.getSpecialMultiplier(), sizes[1], sizes[2], sizes[4]);
+        }
+        for (int size : new int[] {1, 2, 4}) {
+            var mob = EntityTypes.SLIME.create(world, EntitySpawnReason.NATURAL);
+            mob.setSize(size, true);
+            var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+            mob.save(output);
+            dump.printf("stats %d %s %s %s %s%n", size, mob.getBbWidth(), mob.getEyeHeight(), mob.getMaxSpawnClusterSize(), output.buildResult());
+        }
+    }
+
+    // Hold the floor, biome and light fixed, while vanilla supplies the world seed and clock.
+    static void slimeRolls(ServerLevel world, String name, BlockPos point, int light, int time, EntitySpawnReason reason) {
+        var key = ResourceKey.create(Registries.BIOME, Identifier.parse(name));
+        var biome = world.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(key);
+        var probe = (ServerLevelAccessor) Proxy.newProxyInstance(ServerLevelAccessor.class.getClassLoader(),
+            new Class<?>[] {net.minecraft.world.level.WorldGenLevel.class}, (self, method, values) -> {
+                return switch (method.getName()) {
+                    case "getBlockState" -> point.below().equals(values[0])
+                        ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.AIR.defaultBlockState();
+                    case "getBiome" -> biome;
+                    case "getMaxLocalRawBrightness" -> light;
+                    default -> method.invoke(world, values);
+                };
+            });
+        var rng = new LegacyRandomSource(1);
+        int accepted = 0;
+        for (int i = 0; i < 256; i++) {
+            if (SpawnPlacements.checkSpawnRules(EntityTypes.SLIME, probe, reason, point, rng)) accepted++;
+        }
+        dump.printf("slime %s %s %d %d %d %d %d %d %d%n", reason, name, point.getX(), point.getY(),
+            point.getZ(), light, time, accepted, rng.nextInt());
     }
 
     static void natural(ServerLevel world, String[] args) throws Exception {
