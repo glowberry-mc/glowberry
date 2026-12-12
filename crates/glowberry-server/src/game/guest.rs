@@ -1,8 +1,8 @@
 //! Minimal opt-in C-ABI host bridge for a Tier 1 native guest isolate.
 //!
 //! Dormant unless `GLOWBERRY_GUEST_LIB` points to a compiled guest shared
-//! library. Names no Minecraft classes or mod identifiers; speaks only
-//! Glowberry's domain events (player join, player leave, system messages).
+//! library. Speaks only Glowberry's domain events (player join, player leave,
+//! system messages).
 
 #![allow(unsafe_code)]
 

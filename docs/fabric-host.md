@@ -12,19 +12,23 @@ Priorities follow Glowberry's own order: low RAM first, then speed, then vanilla
 **[reasoned]** The right architecture is a **Glowberry-first tiered host**, selected deterministically at build time by a static bytecode verifier:
 
 - **Tier 0 (Pure Rust, 0 MiB Java).** Data-only Fabric jars (21 of 250 non-optimiser mods in the corpus, 8.4%) and verified subsumed substrate optimisers load directly into Glowberry's Rust server with no Java runtime `[measured]`.
-- **Tier 1 (Glowberry Host + Thin Look-Alike Isolate).** Glowberry's Rust runs the game loop, world, chunks, light, entities, redstone, networking and persistence. Java runs **only** the installed mods, a compact Look-Alike SDK backed by Glowberry's Rust handles, and native Fabric API event modules, compiled ahead-of-time into a GraalVM Native Image shared library (`libglowberry_mods.so`) loaded on the game thread. Our prototype running an unmodified 26.4 Fabric mod (`joinleavemessages-fabric-26.4-2.1.0.jar`) adds only **+6.96 MiB RSS (+0.27 MiB anonymous RAM)**, starts in **1.78 ms**, crosses the C-ABI boundary in **15.3 ns** (25.9 ns full round-trip), and builds in **76.8 s at 1.08 GiB peak RAM** `[measured]`. The exact same Look-Alike SDK also runs in a zero-build instant-start mode on embedded HotSpot 25 JNI at **+39.7 MiB RSS** and **34.4 ms** startup `[measured]`. Tier 1 covers event-driven and small edge-mixin server-side mods (chat, commands, teleportation, simple gameplay tweaks), roughly 20 to 33% of all Fabric mods and 40% of strictly server-only mods `[measured]`.
+- **Tier 1 (Glowberry Host + Thin Look-Alike Isolate).** Glowberry's Rust runs the game loop, world, chunks, light, entities, redstone, networking and persistence. Java runs **only** the installed mods, a compact Look-Alike SDK backed by Glowberry's Rust handles, and native Fabric API event modules, compiled ahead-of-time into a GraalVM Native Image shared library (`libglowberry_mods.so`) loaded on the game thread.
+  - On a live Glowberry server serving five protocol 778 clients (`azbot`, flat world, view and simulation distance 10), running an unmodified 26.4 Fabric mod (`joinleavemessages-fabric-26.4-2.1.0.jar`) through woven look-alikes took **27.66 MiB total RSS (11.12 MiB anonymous, 28.05 MiB peak)** against **20.71 MiB (10.18 MiB anonymous, 21.65 MiB peak)** for plain Glowberry, a live delta of **+6.95 MiB RSS (+0.94 MiB anonymous)** `[measured]`.
+  - Isolate load inside Glowberry took **1.54 to 1.59 ms** (warm page cache), C-ABI crossings measured **15.28 ns** (entry) and **25.88 ns** (full round-trip), and the AOT build finished in **76.8 s at 1.08 GiB peak builder RSS** (10.50 MiB `.so`) `[measured]`.
+  - The exact same woven Look-Alike bytecode also runs in a zero-build instant-start mode on embedded HotSpot 25 JNI at **+39.66 MiB RSS** and **34.39 ms** startup `[measured]`.
+  - Tier 1 covers event-driven and small edge-mixin server-side mods (chat, commands, teleportation, simple tweaks), roughly 20 to 33% of all Fabric mods and 40% of strictly server-only mods `[measured]`.
 - **Tier 2 (Full Frozen Native Guest over Glowberry Rust Storage, Light, IO and Net).** Automatically selected at build time when any installed mod fails the Tier 1 static verifier (such as extending vanilla block, item, entity, menu or worldgen hierarchies like Farmer's Delight, or injecting dozens of mid-body mixins like Vanish or Carpet). Glowberry prints the exact blocking mod, class and reason at startup so the operator knows what drove the memory jump.
 - **Tier 3 (Stock Fabric Loader on HotSpot over Glowberry Rust Storage/Net, 480 to 544 MiB tuned G1 `[measured]`).** Compatibility fallback only for Tier 2 packs that break closed-world analysis (runtime class downloading, scripting engines, uncaptured reflection).
 
 ```mermaid
 flowchart TD
     Mods["mods/*.jar scanned at startup"] --> Verifier["Static Bytecode Verifier (glowberry-fabric, <2s)"]
-    Verifier -->|"Data-only or subsumed optimisers"| T0["Tier 0: Pure Rust Glowberry\n~13 to 26 MiB RSS, 0 MiB Java"]
+    Verifier -->|"Data-only or subsumed optimisers"| T0["Tier 0: Pure Rust Glowberry\n10.8 MiB idle / 20.7 MiB at 5 bots"]
     Verifier -->|"All mods fit Look-Alike SDK + seams"| T1Choice{"GraalVM native-image available?"}
-    T1Choice -->|"Yes (cached .so)"| T1AOT["Tier 1 Compact: Glowberry Rust Base\n+ GraalVM --shared isolate (+7 MiB RSS, 1.8 ms start)"]
+    T1Choice -->|"Yes (cached .so)"| T1AOT["Tier 1 Compact: Glowberry Rust Base\n+ GraalVM --shared isolate\n16.4 MiB idle / 27.7 MiB at 5 bots"]
     T1Choice -->|"No / instant dev mode"| T1JNI["Tier 1 Instant: Glowberry Rust Base\n+ HotSpot JNI (+40 MiB RSS, 34 ms start)"]
     Verifier -->|"Subclasses vanilla hierarchies or deep mid-body mixins"| T2{"Closed-world freeze succeeds?"}
-    T2 -->|"Yes"| T2Nat["Tier 2: Frozen Vanilla+Mod Native Guest\nover Rust storage/light/IO/net (150 to 220 MiB target)"]
+    T2 -->|"Yes"| T2Nat["Tier 2: Frozen Vanilla+Mod Native Guest\nover Rust storage/light/IO/net\n415 MiB today / 150 to 220 MiB target"]
     T2 -->|"No (runtime classloading / scripts)"| T3["Tier 3: HotSpot + Fabric Loader\nover Rust storage/light/IO/net (480 to 544 MiB)"]
 ```
 
@@ -152,8 +156,8 @@ Because every failure is caught statically before the server binds its socket, a
 
 **Key findings from the runtime benchmark:**
 
-1. **GraalVM Native Image `--shared` is the clear primary runtime for Tier 1.** It adds only **+6.96 MiB total RSS** (of which **5.46 MiB is clean file-backed code/image-heap** and only **+276 KiB is anonymous RAM**!), starts in **1.78 ms**, crosses the C-ABI boundary **5.5x to 6.0x faster** than JNI (`15.3 ns` vs `83 to 91 ns`), and avoids Tier 2's massive builder cost: compiling Tier 1 reached only **3,549 types / 16,278 methods** (versus 49,144 types / 107,347+ methods for Tier 2) and peaked at **1.08 GiB** builder RAM in **76.8 s** (small enough to build even on a 2 GiB VPS) `[measured]`.
-2. **Embedded HotSpot JNI is a genuinely useful zero-build Tier 1 option.** Without Mojang's server jar on the classpath, even HotSpot 25 JNI uses only **+39.7 MiB RSS** and starts in **34.4 ms** with zero AOT wait `[measured]`. Operators without GraalVM (or iterating on a modpack) can run Tier 1 immediately on HotSpot JNI at ~55 to 65 MiB total server RSS, then build the `.so` when they want ~20 to 35 MiB.
+1. **GraalVM Native Image `--shared` is the clear primary runtime for Tier 1.** It adds only **+6.96 MiB total RSS** (of which **5.46 MiB is clean file-backed code/image-heap** and only **+276 KiB is anonymous RAM**), starts in **1.78 ms**, crosses the C-ABI boundary **5.5x to 6.0x faster** than JNI (`15.3 ns` vs `83 to 91 ns`), and avoids Tier 2's massive builder cost: compiling Tier 1 reached only **3,549 types / 16,278 methods** (versus 49,144 types / 107,347+ methods for Tier 2) and peaked at **1.08 GiB** builder RAM in **76.8 s** (small enough to build on a 2 GiB VPS) `[measured]`.
+2. **Embedded HotSpot JNI is a useful zero-build Tier 1 option.** Without Mojang's server jar on the classpath, even HotSpot 25 JNI uses only **+39.66 MiB RSS** and starts in **34.39 ms** with zero AOT wait `[measured]`. Operators without GraalVM (or iterating on a modpack) can run Tier 1 immediately on HotSpot JNI at ~50 to 65 MiB total server RSS, then build the `.so` when they want ~16 to 28 MiB.
 3. **Why other Java runtimes were not selected `[reasoned]`:**
    - **OpenJ9:** Lower idle footprint than HotSpot, but still carries a full JIT/JVM (~100+ MiB under real packs) and JNI boundary overhead, offering neither GraalVM `--shared`'s +7 MiB / 15 ns floor nor HotSpot's universal pre-installed availability.
    - **Interpreter-only JVMs (Zero, JamVM):** Avoid JIT code cache RAM, but run hot loops 10x to 50x slower and lack mature Java 25 `invokedynamic` / lambda / hidden-class support required by Minecraft 26.4 mods.
@@ -175,29 +179,47 @@ Respecting Glowberry's MIT licence and Mojang's EULA (`AGENTS.md` and `DESIGN.md
 
 ## 5. Expected RAM and CPU by tier
 
-*Tier 1 live Glowberry 0/1/5-client rows will be updated directly from our pending live `azbot` run (`task-231`).*
-
 | Tier | Mode | Engine running gameplay | Idle RSS | 5-client flat RSS / peak | Startup | Build cost |
 | --- | --- | --- | ---: | ---: | ---: | --- |
-| Tier 0 | Pure Rust / data-only Fabric jars | Glowberry Rust | 6 to 13 MiB `[measured]` | 26 MiB `[measured]` | <0.1 s `[measured]` | 0 s |
-| Tier 1 (Compact) | Glowberry Rust + GraalVM `--shared` Look-Alike Isolate | Glowberry Rust + Java mod hooks | *Pending live run* (est. ~15 to 22 MiB `[reasoned from +7 MiB delta]`) | *Pending live run* (est. ~33 to 45 MiB `[reasoned]`) | <0.15 s (+1.8 ms isolate `[measured]`) | ~77 s, 1.08 GiB `[measured]` |
-| Tier 1 (Instant) | Glowberry Rust + HotSpot 25 JNI Look-Alike | Glowberry Rust + Java mod hooks | ~48 to 55 MiB `[reasoned from +40 MiB delta]` | ~66 to 80 MiB `[reasoned]` | <0.2 s (+34 ms JVM `[measured]`) | 0 s |
-| Tier 2 | Full Frozen Native Guest + Rust storage/light/IO/net | Frozen Java vanilla + mods | 155 to 212 MiB `[measured vanilla]` | 415 MiB today (no leaf/O3) `[measured]`; 150 to 220 MiB target `[reasoned]` | 0.6 to 1.4 s `[measured]` | 6 to 17 min, 6.9 to 9.2 GiB `[measured]` |
+| Tier 0 | Pure Rust / data-only Fabric jars | Glowberry Rust | 10.82 MiB (1.32 anon) `[measured]` | 20.71 MiB (10.18 anon, 21.65 HWM) `[measured]` | 0.40 s container `[measured]` | 0 s |
+| **Tier 1 (Compact)** | **Glowberry Rust + GraalVM `--shared` Look-Alike Isolate** | **Glowberry Rust + Java mod hooks** | **16.36 MiB (1.51 anon) `[measured]`** | **27.66 MiB (11.12 anon, 28.05 HWM) `[measured]`** | **0.40 s (+1.59 ms isolate) `[measured]`** | **76.8 s, 1.08 GiB `[measured]`** |
+| Tier 1 (Instant) | Glowberry Rust + HotSpot 25 JNI Look-Alike | Glowberry Rust + Java mod hooks | ~50.5 MiB `[reasoned from +39.7 MiB delta]` | ~60 to 70 MiB `[reasoned]` | ~0.44 s (+34.4 ms JVM `[measured]`) | 0 s |
+| Tier 2 | Full Frozen Native Guest + Rust storage/light/IO/net | Frozen Java vanilla + mods | 155 to 212 MiB `[measured vanilla]` | 414.5 to 418.2 MiB peak today (no leaf/O3) `[measured]`; 150 to 220 MiB target `[reasoned]` | 0.6 to 1.45 s `[measured]` | 6 to 17 min, 6.9 to 9.2 GiB `[measured]` |
 | Tier 3 | Tuned HotSpot G1 + Fabric Loader + Rust leaves | HotSpot Java vanilla + mods | 334 MiB `[measured vanilla]` | 480 to 544 MiB `[measured]` | ~12 s `[measured]` | 0 s |
-| Baseline | Stock Fabric JVM (defaults) | HotSpot Java vanilla + mods | ~651+ MiB `[measured vanilla]` | 921 to 931 MiB `[measured]` | ~12 s `[measured]` | 0 s |
+| Baseline | Stock Fabric JVM (defaults) | HotSpot Java vanilla + mods | ~651+ MiB `[measured vanilla]` | 921.1 to 931.1 MiB peak `[measured]` | 12.0 to 12.3 s `[measured]` | 0 s |
 
-On CPU, Tier 1 runs Glowberry's native Rust tick for every untouched subsystem and pays only 15.3 ns per host-to-Java hook crossing (25.9 ns round-trip) `[measured]`. Event-driven mods (chat, commands, join/leave, block interaction) fire rarely per tick (<1 microsecond total per tick). High-frequency seams (like XP orb merge or crop random ticks) stay behind a single integer bitmask test when unhooked and add <50 ns per triggered event when active `[reasoned]`.
+On CPU, Tier 1 runs Glowberry's native Rust tick for every untouched subsystem and pays 15.28 ns per host-to-Java hook crossing (25.88 ns round-trip) `[measured]`. Event-driven mods (chat, commands, join/leave, block interaction) fire rarely per tick (<1 microsecond total per tick). High-frequency seams (XP orb merge or crop random ticks) stay behind a single integer bitmask test when unhooked and add <50 ns per triggered event when active `[reasoned]`.
 
-## 6. Staged implementation plan
+## 6. Live Glowberry prototype results
 
-1. **Stage 1: Tier 1 Host ABI & Proof Slice (built and verified in this work).**
-   Minimal clean-room C-ABI hook (`crates/glowberry-server/src/game/guest.rs`, dormant unless `GLOWBERRY_GUEST_LIB` is set), Java 25 `EdgeMixinWeaver`, Look-Alike SDK for `joinleavemessages`, GraalVM `--shared` + HotSpot JNI benchmarks, and live Glowberry + `azbot` verification.
+To test the smallest viable Tier 1 slice end-to-end, we added a minimal, opt-in C-ABI hook (`crates/glowberry-server/src/game/guest.rs`, plus 23 lines in `crates/glowberry-server/src/game.rs`, zero Minecraft names, completely dormant unless `GLOWBERRY_GUEST_LIB` is set, passing `cargo clippy -- -D warnings` and `cargo test -p glowberry-server --lib`). All Java Look-Alike classes and `EdgeMixinWeaver.java` live outside the repository in `~/exp/room/neon/proto/`.
+
+
+| Configuration | 0 bots RSS (PSS / Anon) | 1 bot RSS (PSS / Anon / HWM) | 5 bots RSS (PSS / Anon / HWM) | Container ready |
+| --- | ---: | ---: | ---: | ---: |
+| Plain Glowberry (control) | 10.82 MiB (8.70 / 1.32) | 16.18 MiB (13.80 / 5.34 / 17.52) | 20.71 MiB (18.40 / 10.18 / 21.65) | 0.402 s |
+| **Glowberry + Tier 1 `libglowberry_jlm.so`** | **16.36 MiB (13.96 / 1.51)** | **22.19 MiB (19.55 / 5.66 / 23.33)** | **27.66 MiB (25.01 / 11.12 / 28.05)** | **0.402 to 0.503 s** |
+| **Delta (Tier 1 vs plain Glowberry)** | **+5.54 MiB (+0.19 Anon)** | **+6.01 MiB (+0.32 Anon)** | **+6.95 MiB (+0.94 Anon)** | **+1.59 ms isolate** |
+
+`[measured]` Wire-level functional verification on the 1-bot `chatprobe` client confirmed:
+- On plain Glowberry, the client received `"chat chatprobe joined the game"`.
+- On Glowberry + Tier 1 `libglowberry_jlm.so`, the client received `"chat [JLM-FIRST] Welcome chatprobe!"` and `"chat [JLM-PM] Hello chatprobe!"`, and vanilla's `"chatprobe joined the game"` was suppressed by the mod's woven `CallbackInfo.cancel()` hook.
+- In the 5-bot run, all five bots (`bot0` through `bot4`) received custom first-join broadcasts, private welcome messages and custom leave broadcasts on disconnect, while total server RSS stayed at **27.66 MiB** (15x below turn 5's native full-vanilla guest and 33x below stock Fabric JVM).
+
+## 7. Staged implementation plan
+
+1. **Stage 1: Tier 1 Host ABI & Proof Slice (done in this work).**
+   Clean-room C-ABI hook (`crates/glowberry-server/src/game/guest.rs`), Java 25 `EdgeMixinWeaver`, Look-Alike SDK for `joinleavemessages`, GraalVM `--shared` vs HotSpot 25 JNI benchmarks, and live 0/1/5-bot Glowberry + `azbot` verification.
 2. **Stage 2: Static Tier Verifier & Core Tier 1 Look-Alike SDK.**
 3. **Stage 3: Scoped Mid-Body Leaf Seams.**
    Add clean-room XP orb merge/pickup/mend seams (`game/orbs.rs`) and crop random-tick seams (`game/random_ticks.rs`) plus single-method Sponge Mixin delegation for self-contained leaf hooks whose outgoing references stay inside the Look-Alike SDK. Acceptance pack: add `clumps` and `cropsloverain` to Stage 2 and verify gameplay parity and RSS.
 4. **Stage 4: Automatic Tier 0 / 1 / 2 / 3 Selection & Operator UX.**
    Wire `glowberry`'s `mods/` discovery to `glowberry-fabric`, print clear startup diagnostics explaining the chosen tier, cache key, expected RAM and any mod that triggered promotion to Tier 2 (such as Farmer's Delight or Vanish), and fall back to Tier 3 on closed-world failures.
 
-## 7. Live Glowberry prototype results
+## 8. What remains unproven
 
-*Pending completion of `task-231` (release build + live 0, 1 and 5 `azbot` trials comparing plain Glowberry vs Glowberry + `libglowberry_jlm.so`).*
+1. **Multi-mod Tier 1 scaling.** Our live prototype ran one 10-class chat/join mod (`joinleavemessages`). Adding a 5-mod SMP pack (`joinleavemessages` + `simple-warp-tpa-home-back` + `rightclickharvest` + `clumps` + `cropsloverain`, 232 vanilla members + Brigadier + Fabric API event shims) will grow the Tier 1 `.so` and resident set; we expect total 5-client RSS to remain around 35 to 55 MiB, but this is `[reasoned]` until built and measured.
+2. **Brigadier command tree synchronisation across the C-ABI.** Converting Java Brigadier command nodes (literals, argument types, permission predicates, custom suggestions) into Glowberry's protocol 778 command tree (`crates/glowberry-server/src/commands/mod.rs`) is designed but not yet prototyped.
+3. **Scoped single-method mid-body delegation (`clumps`, `cropsloverain`).** Applying Sponge Mixin to one vanilla method from the operator's server jar and redirecting its outgoing calls to Look-Alike classes under GraalVM AOT has not yet been built end-to-end.
+4. **Multi-mod Mixin priority and reflection metadata.** Our Java 25 `EdgeMixinWeaver` handled one mixin cleanly; a production weaver needs priority ordering across multiple mods targeting the same look-alike method, `@ModifyVariable` / `@ModifyReturnValue` / `@Accessor` / `@Invoker` support, and automatic GraalVM reachability registration for mod config/Gson/reflection classes.
+5. **Long-running GC behaviour under high entity churn.** Our 5-bot flat-world trial ran for ~10 seconds per configuration with minimal Java heap allocation (+0.94 MiB anonymous). A multi-hour workload with active `LiveHandles` churn (thousands of XP orbs with `clumps`) must verify prompt handle eviction and zero memory leaks.
