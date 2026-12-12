@@ -158,6 +158,7 @@ impl Tag {
         &TAG_NAMES[start..start + usize::from(self.name_len)]
     }
 
+    #[inline]
     fn members(&self, start: u32) -> &'static [u16] {
         let start = start as usize;
         &TAG_MEMBERS[start..start + usize::from(self.len)]
@@ -202,6 +203,7 @@ impl TagKey {
         })
     }
 
+    #[inline]
     fn tag(self) -> &'static Tag {
         &TAGS[usize::from(self.registry)].tags[usize::from(self.index)]
     }
@@ -229,9 +231,23 @@ impl TagKey {
     }
 
     /// Whether the entry with this id is in the tag.
+    #[inline]
     pub fn contains(self, id: impl Into<u32>) -> bool {
+        let Ok(id) = u16::try_from(id.into()) else {
+            return false;
+        };
         let tag = self.tag();
-        u16::try_from(id.into()).is_ok_and(|id| tag.members(tag.sorted).binary_search(&id).is_ok())
+        // Ore targets often match the first member or miss the entire
+        // range. Only search the interior when the endpoints leave a gap.
+        match tag.members(tag.sorted) {
+            [] => false,
+            [only] => id == *only,
+            [first, rest @ .., last] => {
+                id == *first
+                    || id == *last
+                    || (*first < id && id < *last && rest.binary_search(&id).is_ok())
+            }
+        }
     }
 }
 
@@ -266,6 +282,25 @@ mod registry_tests {
 
         assert_eq!(block::AIR, BlockState(0));
         assert!(BLOCK_STATE_COUNT > u32::from(block::GRASS_BLOCK.0));
+    }
+
+    #[test]
+    fn block_tag_membership_matches_the_ordered_entries() {
+        let blocks = StaticRegistry::get("minecraft:block").unwrap();
+        let (_, keys) = TagKey::registries()
+            .find(|(name, _)| *name == "minecraft:block")
+            .unwrap();
+        let mut expected = vec![false; blocks.entries.len()];
+        for key in keys {
+            expected.fill(false);
+            for &id in key.ids() {
+                expected[usize::from(id)] = true;
+            }
+            for (id, &member) in expected.iter().enumerate() {
+                assert_eq!(key.contains(id as u32), member, "{} at {id}", key.name());
+            }
+            assert!(!key.contains(u32::MAX));
+        }
     }
 
     /// A tag lists its members as vanilla does: in the order its file names

@@ -1,9 +1,7 @@
 //! Block facts features ask about: states from JSON, tags, and what a
 //! state's shape supports.
 
-use std::sync::OnceLock;
-
-use glowberry_data::{Aabb, BlockId, BlockState, TagKey, property};
+use glowberry_data::{Aabb, BlockId, BlockState, TagKey, property, tags::block as tags};
 use serde_json::Value;
 
 /// A block state as the data writes one: a bare id, or an object with
@@ -233,20 +231,12 @@ impl Direction {
 /// cobwebs and bamboo shoots).
 pub fn is_solid(state: BlockState) -> bool {
     use glowberry_data::block::{BAMBOO_SAPLING, COBWEB};
-    static SIGNS: OnceLock<[Blocks; 2]> = OnceLock::new();
     let block = state.block();
     state.data().stops_movement()
         || block == COBWEB.block()
         || block == BAMBOO_SAPLING.block()
-        || SIGNS
-            .get_or_init(|| {
-                [
-                    Blocks::tag("minecraft:standing_signs"),
-                    Blocks::tag("minecraft:wall_signs"),
-                ]
-            })
-            .iter()
-            .any(|signs| signs.contains(state))
+        || tags::STANDING_SIGNS.contains(block.0)
+        || tags::WALL_SIGNS.contains(block.0)
 }
 
 pub(crate) fn is_full_occluder(state: BlockState) -> bool {
@@ -260,7 +250,6 @@ pub(crate) fn is_full_occluder(state: BlockState) -> bool {
 /// apart from the few blocks whose support shape differs.
 pub fn supports_on(state: BlockState, direction: Direction) -> bool {
     use glowberry_data::block::{CHORUS_FLOWER, HONEY_BLOCK, MUD, SNOW, SOUL_SAND};
-    static LEAVES: OnceLock<Blocks> = OnceLock::new();
     let block = state.block();
     if [SOUL_SAND.block(), MUD.block(), HONEY_BLOCK.block()].contains(&block) {
         return true;
@@ -268,11 +257,7 @@ pub fn supports_on(state: BlockState, direction: Direction) -> bool {
     if block == SNOW.block() {
         return direction == Direction::Down || state.get(property::LAYERS) == Some(8);
     }
-    if block == CHORUS_FLOWER.block()
-        || LEAVES
-            .get_or_init(|| Blocks::tag("minecraft:leaves"))
-            .contains(state)
-    {
+    if block == CHORUS_FLOWER.block() || tags::LEAVES.contains(block.0) {
         return false;
     }
     covers_face(state.data().collision.boxes(), direction)
@@ -287,23 +272,15 @@ pub fn fence_side(
     if matches!(side, Direction::Up | Direction::Down) {
         return None;
     }
-    static TAGS: OnceLock<[Blocks; 4]> = OnceLock::new();
-    let [fences, wooden, gates, shulkers] = TAGS.get_or_init(|| {
-        [
-            "minecraft:fences",
-            "minecraft:wooden_fences",
-            "minecraft:fence_gates",
-            "minecraft:shulker_boxes",
-        ]
-        .map(Blocks::tag)
-    });
-    if !fences.contains(state) {
+    let id = state.block().0;
+    if !tags::FENCES.contains(id) {
         return None;
     }
     let neighbour = neighbour();
-    let joined = if fences.contains(neighbour) {
-        wooden.contains(state) == wooden.contains(neighbour)
-    } else if gates.contains(neighbour) {
+    let other = neighbour.block().0;
+    let joined = if tags::FENCES.contains(other) {
+        tags::WOODEN_FENCES.contains(id) == tags::WOODEN_FENCES.contains(other)
+    } else if tags::FENCE_GATES.contains(other) {
         let along_z = matches!(
             neighbour.get(property::FACING),
             Some(property::Direction::North | property::Direction::South)
@@ -315,7 +292,7 @@ pub fn fence_side(
         !refused
             .iter()
             .any(|state| state.block() == neighbour.block())
-            && !shulkers.contains(neighbour)
+            && !tags::SHULKER_BOXES.contains(other)
             && supports_on(neighbour, side.opposite())
     };
     let prop = match side {

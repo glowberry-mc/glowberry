@@ -22,12 +22,12 @@ use decorators::ExtraDecorator;
 use roots::MangroveRoots;
 use shapes::{ExtraFoliage, ExtraTrunk};
 
-use glowberry_data::BlockState;
+use glowberry_data::{BlockState, tags::block as tags};
 use glowberry_nbt::{Compound, Tag};
 use serde_json::Value;
 
 use crate::{
-    block::{Blocks, Direction, is_water},
+    block::{Direction, is_water},
     decoration::{FeatureWorld, Heightmap},
     feature::Registries,
     provider::StateProvider,
@@ -159,17 +159,11 @@ impl Tree {
 
 /// Blocks a growing tree may overwrite.
 fn replaceable(state: BlockState) -> bool {
-    static TAG: OnceLock<Blocks> = OnceLock::new();
-    state.data().is_air()
-        || TAG
-            .get_or_init(|| Blocks::tag("minecraft:replaceable_by_trees"))
-            .contains(state)
+    state.data().is_air() || tags::REPLACEABLE_BY_TREES.contains(state.block().0)
 }
 
 fn is_log(state: BlockState) -> bool {
-    static TAG: OnceLock<Blocks> = OnceLock::new();
-    TAG.get_or_init(|| Blocks::tag("minecraft:logs"))
-        .contains(state)
+    tags::LOGS.contains(state.block().0)
 }
 
 /// A tree being placed: the level, and what the distance pass needs.
@@ -516,7 +510,6 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                 state
             }
         } else if block == COCOA.block() {
-            static JUNGLE_LOGS: OnceLock<Blocks> = OnceLock::new();
             let facing = match state.get(property::FACING) {
                 Some(property::Direction::South) => Direction::South,
                 Some(property::Direction::West) => Direction::West,
@@ -526,10 +519,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
             if from == facing {
                 let [dx, dy, dz] = facing.offset();
                 let support = self.get([pos[0] + dx, pos[1] + dy, pos[2] + dz]);
-                if JUNGLE_LOGS
-                    .get_or_init(|| Blocks::tag("minecraft:jungle_logs"))
-                    .contains(support)
-                {
+                if tags::JUNGLE_LOGS.contains(support.block().0) {
                     state
                 } else {
                     AIR
@@ -538,10 +528,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                 state
             }
         } else if is_crop(state) && state.get(property::DOUBLE_BLOCK_HALF).is_none() {
-            static SOIL: OnceLock<Blocks> = OnceLock::new();
-            let supported = SOIL
-                .get_or_init(|| Blocks::tag("minecraft:supports_crops"))
-                .contains(self.get([x, y - 1, z]));
+            let supported = tags::SUPPORTS_CROPS.contains(self.get([x, y - 1, z]).block().0);
             let keeps_in_dark = block == MELON_STEM.block() || block == PUMPKIN_STEM.block();
             if supported && (keeps_in_dark || self.level.light_level(pos) >= 8) {
                 state
@@ -584,11 +571,8 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
                 _ => state,
             }
         } else if from == Direction::Up && state.get(property::SNOWY).is_some() {
-            static SNOW: OnceLock<Blocks> = OnceLock::new();
             let above = self.get([pos[0], pos[1] + 1, pos[2]]);
-            let snowy = SNOW
-                .get_or_init(|| Blocks::tag("minecraft:snow"))
-                .contains(above);
+            let snowy = tags::SNOW.contains(above.block().0);
             state.with(property::SNOWY, snowy).unwrap_or(state)
         } else {
             return;
@@ -600,10 +584,7 @@ impl<'a, L: FeatureWorld> Growth<'a, L> {
 }
 
 fn is_crop(state: BlockState) -> bool {
-    static CROPS: OnceLock<Blocks> = OnceLock::new();
-    CROPS
-        .get_or_init(|| Blocks::tag("minecraft:crops"))
-        .contains(state)
+    tags::CROPS.contains(state.block().0)
 }
 
 fn vine_supports(state: BlockState, face: Direction) -> bool {
@@ -1101,11 +1082,7 @@ fn line(from: [i32; 3], to: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
 const HORIZONTAL: [[i32; 2]; 4] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
 pub(crate) fn air_or_leaves(state: BlockState) -> bool {
-    static TAG: OnceLock<Blocks> = OnceLock::new();
-    state.data().is_air()
-        || TAG
-            .get_or_init(|| Blocks::tag("minecraft:leaves"))
-            .contains(state)
+    state.data().is_air() || tags::LEAVES.contains(state.block().0)
 }
 
 #[derive(Debug)]
