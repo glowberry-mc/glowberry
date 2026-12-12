@@ -179,6 +179,14 @@ impl Pipeline {
         self.pool.take()
     }
 
+    pub fn pool_metrics(&self) -> super::generation::PoolSnapshot {
+        self.pool.metrics()
+    }
+
+    pub fn slots_len(&self) -> usize {
+        self.slots.len()
+    }
+
     pub fn has_partial(&self, pos: ChunkPos) -> bool {
         self.slots.contains_key(&pos) || self.queued.contains(&pos)
     }

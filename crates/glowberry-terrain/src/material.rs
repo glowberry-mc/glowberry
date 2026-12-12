@@ -397,7 +397,7 @@ pub trait World {
     /// down, as [`Self::mode`] gives it.
     fn column_value(&mut self, id: NodeId, y: i32) -> f32;
     /// As [`Self::column_value`], when the caller only ever reads heights
-    /// within `range`.
+    /// within `range` and treats any non-positive value the same as `0.0`.
     fn column_value_in(&mut self, id: NodeId, y: i32, _range: Option<std::ops::Range<i32>>) -> f32 {
         self.column_value(id, y)
     }
@@ -514,6 +514,33 @@ impl Rule {
                 }
             }
             other => Some(other),
+        }
+    }
+
+    /// Conservative exclusive upper y bound above which this rule always
+    /// returns `None`, or `None` if it may match at any height.
+    pub(crate) fn max_y_exclusive(&self) -> Option<i32> {
+        match self {
+            Rule::Block(_) | Rule::Bandlands => None,
+            Rule::OreVein(vein) => vein.y_range.as_ref().map(|r| r.end),
+            Rule::If(cond, inner) => {
+                let cond_max = match cond.as_ref() {
+                    Condition::Gradient { false_at, .. } => Some(*false_at),
+                    _ => None,
+                };
+                match (cond_max, inner.max_y_exclusive()) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (None, None) => None,
+                }
+            }
+            Rule::Sequence(rules) => {
+                let mut best = i32::MIN;
+                for r in rules {
+                    best = best.max(r.max_y_exclusive()?);
+                }
+                Some(best)
+            }
         }
     }
 

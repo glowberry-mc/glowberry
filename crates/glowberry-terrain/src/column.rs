@@ -404,6 +404,16 @@ impl Column<'_> {
                 inside,
                 outside,
             } => {
+                // Fast path when `input` is a Y gradient (e.g. ore veins, noodle
+                // caves): classify directly without evaluating `input` into `out`.
+                if let Node::Gradient(g) = graph.nodes[*input as usize]
+                    && g.axis == crate::density::Axis::Y
+                {
+                    self.choose_range_gradient(
+                        start, out, mask, g, *min, *max, *inside, *outside, buffers,
+                    );
+                    return;
+                }
                 self.eval_span(*input, start, out, mask, buffers);
                 self.choose_range(start, out, mask, *min, *max, *inside, *outside, buffers);
             }
@@ -426,9 +436,76 @@ impl Column<'_> {
         }
     }
 
+    /// Specialisation of [`Self::choose_range`] when the selector is a Y
+    /// gradient: avoids writing `input` to `out` and avoids allocating masks
+    /// when the entire requested span falls on one side of `[min, max)`.
+    #[allow(clippy::too_many_arguments)]
+    fn choose_range_gradient(
+        &self,
+        start: usize,
+        out: &mut [f32],
+        mask: &[bool],
+        g: crate::density::Gradient,
+        min: f32,
+        max: f32,
+        inside: NodeId,
+        outside: NodeId,
+        buffers: &mut Buffers,
+    ) {
+        let bottom = MIN_Y + start as i32;
+        let len = out.len();
+        let mut in_first = usize::MAX;
+        let mut in_end = 0;
+        let mut out_first = usize::MAX;
+        let mut out_end = 0;
+        for (i, &req) in mask.iter().enumerate() {
+            if !req {
+                continue;
+            }
+            let v = g.at(bottom + i as i32);
+            if v >= min && v < max {
+                in_first = in_first.min(i);
+                in_end = i + 1;
+            } else {
+                out_first = out_first.min(i);
+                out_end = i + 1;
+            }
+        }
+        let has_in = in_first < in_end;
+        let has_out = out_first < out_end;
+        if !has_in && !has_out {
+            return;
+        }
+        if has_in && !has_out {
+            self.eval_span(
+                inside,
+                start + in_first,
+                &mut out[in_first..in_end],
+                &mask[in_first..in_end],
+                buffers,
+            );
+            return;
+        }
+        if has_out && !has_in {
+            self.eval_span(
+                outside,
+                start + out_first,
+                &mut out[out_first..out_end],
+                &mask[out_first..out_end],
+                buffers,
+            );
+            return;
+        }
+        // Both branches are active; write `g.at` into `out` and reuse `choose_range`.
+        for (i, v) in out[..len].iter_mut().enumerate() {
+            *v = g.at(bottom + i as i32);
+        }
+        self.choose_range(start, out, mask, min, max, inside, outside, buffers);
+    }
+
     /// Two-way specialisation of [`Self::choose`] for `RangeChoice`: classifies
-    /// the column in one pass and evaluates directly into `out` when only one
-    /// branch is taken.
+    /// the column in one pass, avoiding a second stack mask when `outside` is a
+    /// constant or inactive.
     #[allow(clippy::too_many_arguments)]
     fn choose_range(
         &self,
@@ -443,7 +520,6 @@ impl Column<'_> {
     ) {
         let len = out.len();
         let mut in_mask = [false; LEN];
-        let mut out_mask = [false; LEN];
         let mut in_first = usize::MAX;
         let mut in_end = 0;
         let mut out_first = usize::MAX;
@@ -457,7 +533,6 @@ impl Column<'_> {
                 in_first = in_first.min(i);
                 in_end = i + 1;
             } else {
-                out_mask[i] = true;
                 out_first = out_first.min(i);
                 out_end = i + 1;
             }
@@ -482,32 +557,36 @@ impl Column<'_> {
                 outside,
                 start + out_first,
                 &mut out[out_first..out_end],
-                &out_mask[out_first..out_end],
+                &mask[out_first..out_end],
                 buffers,
             );
             return;
         }
         // Both branches are active. Handle constant branches in place without a
-        // scratch buffer, and reuse a single buffer for any non-constant ones.
+        // scratch buffer, and only build `out_mask` when `outside` needs eval.
         let mut values = None;
-        for (id, first, end, branch_mask) in [
-            (inside, in_first, in_end, &in_mask[..len]),
-            (outside, out_first, out_end, &out_mask[..len]),
-        ] {
-            if let Node::Constant(value) = self.graph.nodes[id as usize] {
-                for (v, &wanted) in out[first..end].iter_mut().zip(&branch_mask[first..end]) {
-                    if wanted {
-                        *v = value;
-                    }
-                }
-                continue;
-            }
-            let buf = values.get_or_insert_with(|| buffers.take());
-            let slice = &mut buf[..end - first];
-            self.eval_span(id, start + first, slice, &branch_mask[first..end], buffers);
-            for ((v, &wanted), &value) in out[first..end]
+        if let Node::Constant(value) = self.graph.nodes[inside as usize] {
+            for (v, &wanted) in out[in_first..in_end]
                 .iter_mut()
-                .zip(&branch_mask[first..end])
+                .zip(&in_mask[in_first..in_end])
+            {
+                if wanted {
+                    *v = value;
+                }
+            }
+        } else {
+            let buf = values.get_or_insert_with(|| buffers.take());
+            let slice = &mut buf[..in_end - in_first];
+            self.eval_span(
+                inside,
+                start + in_first,
+                slice,
+                &in_mask[in_first..in_end],
+                buffers,
+            );
+            for ((v, &wanted), &value) in out[in_first..in_end]
+                .iter_mut()
+                .zip(&in_mask[in_first..in_end])
                 .zip(slice.iter())
             {
                 if wanted {
@@ -515,6 +594,44 @@ impl Column<'_> {
                 }
             }
         }
+        if let Node::Constant(value) = self.graph.nodes[outside as usize] {
+            for ((v, &req), &is_in) in out[out_first..out_end]
+                .iter_mut()
+                .zip(&mask[out_first..out_end])
+                .zip(&in_mask[out_first..out_end])
+            {
+                if req && !is_in {
+                    *v = value;
+                }
+            }
+        } else {
+            // Reuse `in_mask` in place as `out_mask` for `out_first..out_end`!
+            for (slot, &req) in in_mask[out_first..out_end]
+                .iter_mut()
+                .zip(&mask[out_first..out_end])
+            {
+                *slot = req && !*slot;
+            }
+            let buf = values.get_or_insert_with(|| buffers.take());
+            let slice = &mut buf[..out_end - out_first];
+            self.eval_span(
+                outside,
+                start + out_first,
+                slice,
+                &in_mask[out_first..out_end],
+                buffers,
+            );
+            for ((v, &wanted), &value) in out[out_first..out_end]
+                .iter_mut()
+                .zip(&in_mask[out_first..out_end])
+                .zip(slice.iter())
+            {
+                if wanted {
+                    *v = value;
+                }
+            }
+        }
+        let _ = len;
         if let Some(buf) = values {
             buffers.give(buf);
         }

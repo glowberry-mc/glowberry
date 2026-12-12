@@ -233,6 +233,22 @@ pub struct Scratch {
     memos: Option<Memos>,
     buffers: column::Buffers,
     aquifer: AquiferScratch,
+    sections: Option<Vec<Section>>,
+}
+
+impl Scratch {
+    /// Returns a generated chunk's section buffer to `self` so the next chunk
+    /// reuses the ~200 KiB allocation instead of triggering an `mmap`/`munmap`
+    /// cycle per chunk.
+    pub fn recycle(&mut self, mut chunk: Chunk) {
+        if chunk.sections.len() == SECTIONS {
+            for section in &mut chunk.sections {
+                section.blocks.fill(0);
+                section.block_biomes = BlockBiomes::Uniform(0);
+            }
+            self.sections = Some(chunk.sections);
+        }
+    }
 }
 
 /// How far [`Generator::generate_until`] goes.
@@ -603,14 +619,16 @@ impl Generator {
         carve: impl FnOnce(&mut Chunk, &mut Carving<'_>),
     ) -> Chunk {
         let mut biomes = ChunkBiomes::new(self, chunk_x, chunk_z);
-        let mut sections = vec![
-            Section {
-                blocks: [0; 4096],
-                biomes: [0; 64],
-                block_biomes: BlockBiomes::Uniform(0),
-            };
-            SECTIONS
-        ];
+        let mut sections = scratch.sections.take().unwrap_or_else(|| {
+            vec![
+                Section {
+                    blocks: [0; 4096],
+                    biomes: [0; 64],
+                    block_biomes: BlockBiomes::Uniform(0),
+                };
+                SECTIONS
+            ]
+        });
         let mut chunk_biomes = BiomeSet::default();
         for (index, section) in sections.iter_mut().enumerate() {
             for (i, biome) in section.biomes.iter_mut().enumerate() {
@@ -935,6 +953,7 @@ fn run_rules_split(
     heights: std::ops::Range<i32>,
     blocks: &RuleBlocks,
 ) {
+    let below_max_y = below.and_then(Rule::max_y_exclusive);
     let fluid = |b: u16| blocks.fluids.contains(&b);
     let min_y = heights.start;
     let mut stone_above = 0;
@@ -968,7 +987,13 @@ fn run_rules_split(
         if block != blocks.default_block {
             continue;
         }
-        let Some(rule) = (if y >= info.min_surface { above } else { below }) else {
+        let Some(rule) = (if y >= info.min_surface {
+            above
+        } else if below_max_y.is_some_and(|max_y| y >= max_y) {
+            continue;
+        } else {
+            below
+        }) else {
             continue;
         };
         let here = Here {
@@ -1120,7 +1145,9 @@ struct Surface<'a> {
     biomes_ready: u32,
     column_biomes: [u16; column::LEN],
     /// Density functions' values up the column, by `(node, min_y, max_y)`.
-    values: Vec<(NodeId, i32, i32, Box<column::Values>)>,
+    /// `None` means every height in `min_y..max_y` evaluated `<= 0.0`, so the
+    /// buffer was returned immediately to `buffers`.
+    values: Vec<(NodeId, i32, i32, Option<Box<column::Values>>)>,
     buffers: column::Buffers,
 }
 
@@ -1162,7 +1189,9 @@ impl<'a> Surface<'a> {
         self.noises.clear();
         self.biomes_ready = 0;
         while let Some((_, _, _, buffer)) = self.values.pop() {
-            self.buffers.give(buffer);
+            if let Some(buffer) = buffer {
+                self.buffers.give(buffer);
+            }
         }
     }
 }
@@ -1253,7 +1282,7 @@ impl World for Surface<'_> {
             .iter()
             .find(|&&(entry_id, lo, hi, _)| entry_id == id && y >= lo && y < hi)
         {
-            return values[i];
+            return values.as_deref().map_or(0.0, |v| v[i]);
         }
         let (lo, hi) = match range {
             Some(r) => (r.start.max(MIN_Y), r.end.min(MIN_Y + HEIGHT)),
@@ -1271,7 +1300,12 @@ impl World for Surface<'_> {
         let hi_idx = (hi - MIN_Y) as usize;
         pass.eval_from(id, lo, &mut values[lo_idx..hi_idx], &mut self.buffers);
         let v = values[i];
-        self.values.push((id, lo, hi, values));
+        if values[lo_idx..hi_idx].iter().all(|&val| val <= 0.0) {
+            self.buffers.give(values);
+            self.values.push((id, lo, hi, None));
+            return 0.0;
+        }
+        self.values.push((id, lo, hi, Some(values)));
         v
     }
 

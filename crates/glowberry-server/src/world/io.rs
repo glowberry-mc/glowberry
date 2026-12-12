@@ -527,8 +527,11 @@ impl Worker {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn run(mut self, requests: Receiver<Request>) {
+        let mut carried: Option<Request> = None;
         loop {
-            let request = if self.copies_come_first() {
+            let request = if let Some(request) = carried.take() {
+                request
+            } else if self.copies_come_first() {
                 self.write_next();
                 continue;
             } else if !self.order.is_empty() {
@@ -574,7 +577,38 @@ impl Worker {
                 self.save_unclaimed(&requests, inbox, time);
                 break;
             }
+            let batchable = matches!(
+                request,
+                Request::Load(_)
+                    | Request::Views(_)
+                    | Request::Generated(_)
+                    | Request::FindCaveSpider(..)
+            );
             self.handle(request);
+            // Drain any immediately ready pipeline requests before pumping so
+            // bursts of Load/Generated messages coalesce into one pump pass.
+            if batchable && !self.copies_come_first() {
+                for _ in 0..64 {
+                    match requests.try_recv() {
+                        Ok(next)
+                            if matches!(
+                                next,
+                                Request::Load(_)
+                                    | Request::Views(_)
+                                    | Request::Generated(_)
+                                    | Request::FindCaveSpider(..)
+                            ) =>
+                        {
+                            self.handle(next);
+                        }
+                        Ok(other) => {
+                            carried = Some(other);
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
             self.advance();
         }
         self.finish_writes();
