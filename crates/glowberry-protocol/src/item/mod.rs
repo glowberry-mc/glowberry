@@ -96,14 +96,22 @@ impl ItemStack {
     pub fn with_component(&self, kind: ComponentType, value: Option<Component>) -> Self {
         // The existing patch is already checked. Re-reading all its values
         // would decode a book's entire custom data just to change its pages.
-        let Ok(value) = value.map(|v| kind.check(&v)).transpose() else {
+        let Ok(mut value) = value.map(|v| kind.check(&v)).transpose() else {
             return self.clone();
         };
         let mut added = Vec::new();
         let mut removed = Vec::new();
         let mut kept = Compound::new();
         if let Some(patch) = &self.patch {
-            added.extend(patch.added.iter().filter(|(ty, _)| *ty != kind).cloned());
+            // Keep the position of a replacement. An unchanged value must
+            // intern to the same patch even when it isn't the last entry.
+            for (ty, old) in &patch.added {
+                if *ty != kind {
+                    added.push((*ty, old.clone()));
+                } else if let Some(new) = value.take() {
+                    added.push((kind, new));
+                }
+            }
             removed.extend(patch.removed.iter().copied().filter(|ty| *ty != kind));
             kept = patch.kept.clone();
         }

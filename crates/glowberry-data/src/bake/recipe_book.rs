@@ -123,7 +123,7 @@ pub(super) fn bake(
     let mut first_display = 0u16;
     for (id, doc) in files {
         stations.add(&ids, learned.len(), id, doc)?;
-        let Some(recipe) = book::learnable(&ids, id, doc) else {
+        let Some(recipe) = book::learnable(&ids, id, doc)? else {
             other.push(out.str(id));
             continue;
         };
@@ -272,4 +272,26 @@ fn unlock_triggers(
         in_water: out.slice(&in_water),
         occupied: out.slice(&occupied),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsupported_cooking_display_reports_the_recipe() {
+        let recipe = serde_json::json!({
+            "type": "minecraft:smelting",
+            "ingredient": "minecraft:cobblestone",
+            "result": {"id": "minecraft:stone", "components": {"minecraft:lore": ["Test"]}}
+        });
+        let error = bake(
+            &glowberry_bake::MemorySource::new([]),
+            &[("test:bad_display".to_owned(), recipe)],
+            &mut Writer::new(),
+        )
+        .err()
+        .unwrap();
+        assert!(error.to_string().contains("test:bad_display"));
+    }
 }

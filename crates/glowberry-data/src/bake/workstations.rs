@@ -100,7 +100,8 @@ impl Builder {
             let input = &doc["ingredient"];
             items(input).ok_or_else(invalid)?;
             ids.write_ingredient_selection(&mut self.displays, input);
-            ids.result_display(&mut self.displays, result);
+            ids.result_display(&mut self.displays, result)
+                .ok_or_else(invalid)?;
             self.cuts.push(output);
         } else {
             for (slot, key) in ["template", "base", "addition"].into_iter().enumerate() {

@@ -150,7 +150,8 @@ fn registry_nbt(source: &dyn Source, out: &mut Writer) -> Result<Span<Span<u8>>,
         for entry in registry.entries {
             let json = source.json(&resource_path(&kind, entry))?;
             nbt.clear();
-            nbt::write_root(&json, &mut nbt);
+            nbt::write_root(&json, &mut nbt)
+                .ok_or_else(|| Error::new(format!("invalid network NBT for {entry}")))?;
             spans.push(out.slice(&nbt));
         }
     }
