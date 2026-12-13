@@ -179,16 +179,30 @@ enum Support {
     UpperHalf,
 }
 
+struct SupportTable {
+    saplings: Blocks,
+    small_flowers: Blocks,
+    vegetation: Support,
+    corals: Blocks,
+    wall_corals: Blocks,
+    corals_support: Support,
+    wall_corals_support: Support,
+    /// Literal rules split at `mid_count`: indices `< mid_count` sit before
+    /// `corals`/`wall_corals`, indices `>= mid_count` sit after.
+    literal_rules: Vec<Support>,
+    mid_count: u8,
+    /// Direct lookup by `BlockId` for literal rules (`u8::MAX` if absent).
+    by_block: Box<[u8]>,
+}
+
 /// The survival rules features rely on, by block. Blocks not listed
 /// survive anywhere. Matched against the probe's `survival` dump.
 fn support(state: BlockState) -> Option<&'static Support> {
-    static RULES: OnceLock<Vec<(Blocks, Support)>> = OnceLock::new();
-    let rules = RULES.get_or_init(|| {
+    static TABLE: OnceLock<SupportTable> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
         let tag = Blocks::tag;
         let vegetation = || Support::On(tag("minecraft:supports_vegetation"));
-        vec![
-            (tag("minecraft:saplings"), vegetation()),
-            (tag("minecraft:small_flowers"), vegetation()),
+        let mid: Vec<(Blocks, Support)> = vec![
             (
                 Blocks::parse(&serde_json::json!([
                     "minecraft:short_grass",
@@ -271,8 +285,8 @@ fn support(state: BlockState) -> Option<&'static Support> {
                 Blocks::parse(&serde_json::json!("minecraft:soul_fire")),
                 Support::On(tag("minecraft:soul_fire_base_blocks")),
             ),
-            (tag("minecraft:corals"), Support::SturdyTop),
-            (tag("minecraft:wall_corals"), Support::WallCoral),
+        ];
+        let late: Vec<(Blocks, Support)> = vec![
             (
                 Blocks::parse(&serde_json::json!("minecraft:sea_pickle")),
                 Support::SeaPickle,
@@ -299,12 +313,56 @@ fn support(state: BlockState) -> Option<&'static Support> {
                 ])),
                 Support::UpperHalf,
             ),
-        ]
+        ];
+        let mid_count = u8::try_from(mid.len()).expect("rule count fits u8");
+        let all: Vec<(Blocks, Support)> = mid.into_iter().chain(late).collect();
+        let max_id = all
+            .iter()
+            .flat_map(|(blocks, _)| blocks.ids().iter().copied())
+            .max()
+            .map_or(0, |id| usize::from(id) + 1);
+        let mut by_block = vec![u8::MAX; max_id];
+        let mut literal_rules = Vec::with_capacity(all.len());
+        for (rule_idx, (blocks, support)) in all.into_iter().enumerate() {
+            let slot = u8::try_from(rule_idx).expect("rule index fits u8");
+            for &id in blocks.ids() {
+                if by_block[usize::from(id)] == u8::MAX {
+                    by_block[usize::from(id)] = slot;
+                }
+            }
+            literal_rules.push(support);
+        }
+        SupportTable {
+            saplings: tag("minecraft:saplings"),
+            small_flowers: tag("minecraft:small_flowers"),
+            vegetation: vegetation(),
+            corals: tag("minecraft:corals"),
+            wall_corals: tag("minecraft:wall_corals"),
+            corals_support: Support::SturdyTop,
+            wall_corals_support: Support::WallCoral,
+            literal_rules,
+            mid_count,
+            by_block: by_block.into_boxed_slice(),
+        }
     });
-    rules
-        .iter()
-        .find(|(blocks, _)| blocks.contains(state))
-        .map(|(_, support)| support)
+    if table.saplings.contains(state) || table.small_flowers.contains(state) {
+        return Some(&table.vegetation);
+    }
+    let slot = table
+        .by_block
+        .get(usize::from(state.block().0))
+        .copied()
+        .unwrap_or(u8::MAX);
+    if slot < table.mid_count {
+        return Some(&table.literal_rules[usize::from(slot)]);
+    }
+    if table.corals.contains(state) {
+        return Some(&table.corals_support);
+    }
+    if table.wall_corals.contains(state) {
+        return Some(&table.wall_corals_support);
+    }
+    (slot != u8::MAX).then(|| &table.literal_rules[usize::from(slot)])
 }
 
 /// Whether `state` would stay put at `pos`.
@@ -312,16 +370,18 @@ pub fn survives(state: BlockState, level: &impl FeatureWorld, [x, y, z]: [i32; 3
     if state.block() == glowberry_data::block::SMALL_DRIPLEAF.block() {
         return crate::cave::small_dripleaf_survives(state, level, [x, y, z]);
     }
+    let Some(rule) = support(state) else {
+        return true;
+    };
     let below = level.block(x, y - 1, z);
-    match support(state) {
-        None => true,
-        Some(Support::On(ground)) => ground.contains(below),
-        Some(Support::LilyPad(ground)) => {
+    match rule {
+        Support::On(ground) => ground.contains(below),
+        Support::LilyPad(ground) => {
             let fluid = below.data().fluid;
             ((fluid.is_source() && block::is_water(below)) || ground.contains(below))
                 && level.block(x, y, z).data().fluid.is_empty()
         }
-        Some(Support::SugarCane { ground, neighbours }) => {
+        Support::SugarCane { ground, neighbours } => {
             below.block() == SUGAR_CANE.block()
                 || ground.contains(below)
                     && [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dz)| {
@@ -329,7 +389,7 @@ pub fn survives(state: BlockState, level: &impl FeatureWorld, [x, y, z]: [i32; 3
                         block::is_water(side) || neighbours.contains(side)
                     })
         }
-        Some(Support::Cactus(ground)) => {
+        Support::Cactus(ground) => {
             (below.block() == CACTUS.block() || ground.contains(below))
                 && level.block(x, y + 1, z).data().fluid.is_empty()
                 && Direction::HORIZONTAL.into_iter().all(|side| {
@@ -338,13 +398,13 @@ pub fn survives(state: BlockState, level: &impl FeatureWorld, [x, y, z]: [i32; 3
                     !block::is_solid(neighbour) && !neighbour.data().fluid.is_lava()
                 })
         }
-        Some(Support::SturdyTop) => block::supports_on(below, Direction::Up),
-        Some(Support::WallCoral) => {
+        Support::SturdyTop => block::supports_on(below, Direction::Up),
+        Support::WallCoral => {
             let facing = Direction::parse(state.get_str("facing").unwrap_or("north"));
             let [dx, dy, dz] = facing.opposite().offset();
             block::supports_on(level.block(x + dx, y + dy, z + dz), facing)
         }
-        Some(Support::SeaPickle) => {
+        Support::SeaPickle => {
             block::supports_on(below, Direction::Up)
                 || below
                     .data()
@@ -353,20 +413,24 @@ pub fn survives(state: BlockState, level: &impl FeatureWorld, [x, y, z]: [i32; 3
                     .iter()
                     .any(|shape| shape.min[1] <= 1.0 && shape.max[1] >= 1.0)
         }
-        Some(Support::Seagrass) => match state.get_str("half") {
-            Some("upper") => below == TALL_SEAGRASS,
+        Support::Seagrass => match state.get(glowberry_data::property::DOUBLE_BLOCK_HALF) {
+            Some(glowberry_data::property::TallHalf::Upper) => below == TALL_SEAGRASS,
             half => {
                 block::supports_seagrass(below)
                     && (half.is_none() || level.block(x, y, z).data().fluid == WATER.data().fluid)
             }
         },
-        Some(Support::SporeBlossom) => {
+        Support::SporeBlossom => {
             block::supports_on(level.block(x, y + 1, z), Direction::Down)
                 && !block::is_water(level.block(x, y, z))
         }
-        Some(Support::UpperHalf) => {
-            if state.get_str("half") == Some("upper") {
-                below.block() == state.block() && below.get_str("half") == Some("lower")
+        Support::UpperHalf => {
+            if state.get(glowberry_data::property::DOUBLE_BLOCK_HALF)
+                == Some(glowberry_data::property::TallHalf::Upper)
+            {
+                below.block() == state.block()
+                    && below.get(glowberry_data::property::DOUBLE_BLOCK_HALF)
+                        == Some(glowberry_data::property::TallHalf::Lower)
             } else {
                 static VEGETATION: OnceLock<Blocks> = OnceLock::new();
                 VEGETATION

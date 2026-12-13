@@ -745,8 +745,10 @@ impl Generator {
     }
 
     /// Whether this biome is cold enough to freeze water at the given position.
+    #[inline]
     pub fn is_cold(&self, biome: u16, pos: [i32; 3]) -> bool {
-        Temperature::cold(self.temperature_of(biome, pos))
+        let (base, frozen) = self.climates[usize::from(biome)];
+        self.temperature.is_cold(base, frozen, pos, self.sea_level)
     }
 
     pub fn sea_level(&self) -> i32 {
