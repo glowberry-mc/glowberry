@@ -82,6 +82,26 @@ pub struct Sign {
 const SIDES: [&str; 2] = ["back_text", "front_text"];
 
 impl Sign {
+    pub fn blank_face() -> Compound {
+        Self::face_with_defaults(Compound::new())
+    }
+
+    fn face_with_defaults(mut face: Compound) -> Compound {
+        if face.list("messages").is_none_or(|lines| lines.len() != 4) {
+            face.insert(
+                "messages",
+                Tag::list(std::array::from_fn::<_, 4, _>(|_| Tag::string(""))),
+            );
+        }
+        if !face.contains("color") {
+            face.insert("color", "black");
+        }
+        if !face.contains("has_glowing_text") {
+            face.insert("has_glowing_text", false);
+        }
+        face
+    }
+
     pub fn load(mut nbt: Compound) -> Self {
         let hanging = nbt.str("id") == Some("minecraft:hanging_sign");
         strip_metadata(&mut nbt);
@@ -92,23 +112,11 @@ impl Sign {
             nbt.remove("allow_op_features");
         }
         let faces = SIDES.map(|name| {
-            let mut face = nbt
+            let face = nbt
                 .remove(name)
                 .and_then(Tag::into_compound)
                 .unwrap_or_default();
-            if face.list("messages").is_none_or(|lines| lines.len() != 4) {
-                face.insert(
-                    "messages",
-                    Tag::list(std::array::from_fn::<_, 4, _>(|_| Tag::string(""))),
-                );
-            }
-            if !face.contains("color") {
-                face.insert("color", "black");
-            }
-            if !face.contains("has_glowing_text") {
-                face.insert("has_glowing_text", false);
-            }
-            face
+            Self::face_with_defaults(face)
         });
         Self {
             hanging,

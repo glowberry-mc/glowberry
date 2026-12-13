@@ -70,6 +70,30 @@ fn writing_matches_vanilla() {
             })
             .collect::<Vec<_>>()
     };
+    let loads = rows("load");
+    assert_eq!(loads.len(), 4);
+    for row in loads {
+        let (dir, mut game, _) = readers();
+        let data = commands::probe_tag(row[1]);
+        if data.str("id") == Some("minecraft:lectern") {
+            game.world
+                .set_block(POS, block::LECTERN.with_str("has_book", "true").unwrap());
+        }
+        game.world
+            .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(data)));
+        game.world.shutdown();
+        let mut game = open_game(&dir.0);
+        let _reader = match row[0] {
+            "empty" => None,
+            "online" => Some(join_reader(&mut game, 2, "Reader")),
+            stage => panic!("unexpected load stage {stage}"),
+        };
+        entity_chunks::tests::load(&mut game, ChunkPos::of_block(POS));
+        assert_eq!(unsaved(&game), row[3].parse::<bool>().unwrap(), "{row:?}");
+        game.tick_dimension();
+        assert_eq!(round_trip(&game), commands::probe_tag(row[2]), "{row:?}");
+    }
+
     let (dir, mut game, [mut packets, mut reader]) = readers();
     for (i, front) in [false, true].into_iter().enumerate() {
         game.open_sign(0, POS, front);
@@ -168,12 +192,7 @@ fn writing_matches_vanilla() {
             player.inventory.set_slot(HOTBAR.start, custom.clone());
         }
         if level > 0 {
-            let ops = format!(
-                r#"[{{"name":"Reader","uuid":"{}","level":{level}}}]"#,
-                player.uuid
-            );
-            std::fs::write(dir.0.join("ops.json"), ops).unwrap();
-            *game.shared.admin.write().unwrap() = crate::admin::AdminLists::load(&dir.0, false);
+            reader_level(&dir, &game, level);
         }
         game.open_book(index, HOTBAR.start, Hand::Main);
         let mut expected = BytesMut::new();

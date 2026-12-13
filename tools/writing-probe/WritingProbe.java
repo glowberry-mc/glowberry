@@ -313,14 +313,21 @@ public final class WritingProbe {
             "{nbt:'SelectedItem.components.\"minecraft:written_book_content\".title',entity:'@p'}");
         text("nbt", "{nbt:'Pos[2]',entity:'@a',extra:['.']},{selector:'@a',separator:' and ',extra:['!']}," +
             "{nbt:'Pos[2]',entity:'Reader'},{nbt:'Pos[2]',entity:'00000000-0000-0000-0000-000000000001'}");
+        text("nbt", "{selector:'@p garbage'},'tail','',''");
+        text("nbt", "{nbt:'Pos',entity:'@p[limit=1]junk'},'tail','',''");
         var sample = ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE),
             net.minecraft.nbt.TagParser.parseCompoundFully("{id:'minecraft:stone',components:{'minecraft:custom_data':{" +
                 "literal:'{selector:\"@p\"}',name:{selector:'@p'},numbers:[1b,2s,3L,4.5f]," +
                 "bytes:[B;1b,2b],ints:[I;1,2],longs:[L;1L,2L],pair:{z:2,a:1}," +
+                "mixed:['hi',42],bad:[{a:1}],nested_list:[['a','b'],'c'],later:['a',['b','c'],'d']," +
+                "bad_text:[{text:42}],bad_extra:[{text:'hi',extra:[42]}],empty:[]," +
                 "nested:['hi',{selector:'@p'},'!'],json:'{\"selector\":\"@p\"}'}}}")).getOrThrow();
         item("sample", sample);
         player.setItemInHand(InteractionHand.MAIN_HAND, sample);
         customData(true, "literal", "name", "json", "nested");
+        customData(true, "numbers", "mixed", "bad", "empty");
+        customData(true, "nested_list", "later", "bad_text", "bad_extra");
+        text("custom", "{nbt:'Pos',entity:'@p',interpret:true},'tail','',''");
         customData(false, "numbers", "bytes", "ints", "longs");
         customData(false, "pair", "name", "literal", "nested");
         for (int value : new int[] {0, 4, 8, 12}) {

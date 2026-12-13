@@ -3,14 +3,19 @@
 
 use glowberry_nbt::{Compound, Tag};
 
-// Leave room for modified UTF-8 expansion, as in the data command.
-const LIMIT: usize = 32_000;
+use super::{Failure::Limit, Resolved, budget::Budget};
 
-pub(super) fn styled(value: &Tag) -> Option<Tag> {
-    let mut parts = Vec::new();
-    append(&mut parts, value, 0)?;
-    Some(Tag::compound(
-        Compound::new().with("text", "").with("extra", parts),
+pub(super) fn styled(value: &Tag, budget: &mut Budget) -> Resolved<Tag> {
+    // Bound the source before sorting keys or escaping strings. Charge the
+    // emitted tags too, including punctuation and the escaped form of keys.
+    budget.charge(value)?;
+    let mut out = Tokens {
+        parts: Vec::new(),
+        budget,
+    };
+    out.append(value, 0)?;
+    Ok(Tag::compound(
+        Compound::new().with("text", "").with("extra", out.parts),
     ))
 }
 
@@ -49,79 +54,90 @@ fn key(text: &str) -> Tag {
     )
 }
 
-fn number(out: &mut Vec<Tag>, digits: String, suffix: &str) {
-    out.push(coloured(digits, "gold"));
-    if !suffix.is_empty() {
-        out.push(coloured(suffix, "red"));
-    }
+struct Tokens<'a> {
+    parts: Vec<Tag>,
+    budget: &'a mut Budget,
 }
 
-fn separate(out: &mut Vec<Tag>, index: usize) {
-    if index != 0 {
-        out.extend([Tag::string(","), Tag::string(" ")]);
-    }
-}
-
-fn array(out: &mut Vec<Tag>, kind: &str, values: &[impl ToString], suffix: &str) -> Option<()> {
-    if out.len() + values.len() * 4 > LIMIT {
-        return None;
-    }
-    out.extend([Tag::string("["), coloured(kind, "red"), Tag::string(";")]);
-    for (i, value) in values.iter().enumerate() {
-        if i != 0 {
-            out.push(Tag::string(","));
+impl Tokens<'_> {
+    fn add(&mut self, tokens: impl IntoIterator<Item = Tag>) -> Resolved<()> {
+        for token in tokens {
+            self.budget.charge(&token)?;
+            self.parts.push(token);
         }
-        out.push(Tag::string(" "));
-        number(out, value.to_string(), suffix);
+        Ok(())
     }
-    out.push(Tag::string("]"));
-    Some(())
-}
 
-fn append(out: &mut Vec<Tag>, value: &Tag, depth: u8) -> Option<()> {
-    if depth >= 64 || out.len() > LIMIT {
-        return None;
+    fn number(&mut self, digits: String, suffix: &str) -> Resolved<()> {
+        self.add([coloured(digits, "gold")])?;
+        if !suffix.is_empty() {
+            self.add([coloured(suffix, "red")])?;
+        }
+        Ok(())
     }
-    match value {
-        Tag::Byte(n) => number(out, n.to_string(), "b"),
-        Tag::Short(n) => number(out, n.to_string(), "s"),
-        Tag::Int(n) => number(out, n.to_string(), ""),
-        Tag::Long(n) => number(out, n.to_string(), "L"),
-        Tag::Float(n) => number(out, format!("{n:?}"), "f"),
-        Tag::Double(n) => number(out, format!("{n:?}"), "d"),
-        Tag::String(s) if s.len() > LIMIT => return None,
-        Tag::String(s) => out.extend(quoted(s, "green")),
-        Tag::ByteArray(values) => array(out, "B", values, "b")?,
-        Tag::IntArray(values) => array(out, "I", values, "")?,
-        Tag::LongArray(values) => array(out, "L", values, "L")?,
-        Tag::List(items) => {
-            out.push(Tag::string("["));
-            let numeric = items.iter().all(|v| v.as_double().is_some());
-            for (i, item) in items.iter().enumerate() {
-                separate(out, i);
-                if !numeric {
-                    out.push(Tag::string(""));
+
+    fn separate(&mut self, index: usize) -> Resolved<()> {
+        if index != 0 {
+            self.add([Tag::string(","), Tag::string(" ")])?;
+        }
+        Ok(())
+    }
+
+    fn array(&mut self, kind: &str, values: &[impl ToString], suffix: &str) -> Resolved<()> {
+        self.add([Tag::string("["), coloured(kind, "red"), Tag::string(";")])?;
+        for (i, value) in values.iter().enumerate() {
+            if i != 0 {
+                self.add([Tag::string(",")])?;
+            }
+            self.add([Tag::string(" ")])?;
+            self.number(value.to_string(), suffix)?;
+        }
+        self.add([Tag::string("]")])
+    }
+
+    fn append(&mut self, value: &Tag, depth: u8) -> Resolved<()> {
+        if depth >= 64 {
+            return Err(Limit);
+        }
+        match value {
+            Tag::Byte(n) => self.number(n.to_string(), "b"),
+            Tag::Short(n) => self.number(n.to_string(), "s"),
+            Tag::Int(n) => self.number(n.to_string(), ""),
+            Tag::Long(n) => self.number(n.to_string(), "L"),
+            Tag::Float(n) => self.number(format!("{n:?}"), "f"),
+            Tag::Double(n) => self.number(format!("{n:?}"), "d"),
+            Tag::String(s) => self.add(quoted(s, "green")),
+            Tag::ByteArray(values) => self.array("B", values, "b"),
+            Tag::IntArray(values) => self.array("I", values, ""),
+            Tag::LongArray(values) => self.array("L", values, "L"),
+            Tag::List(items) => {
+                self.add([Tag::string("[")])?;
+                let numeric = items.iter().all(|v| v.as_double().is_some());
+                for (i, item) in items.iter().enumerate() {
+                    self.separate(i)?;
+                    if !numeric {
+                        self.add([Tag::string("")])?;
+                    }
+                    self.append(item, depth + 1)?;
                 }
-                append(out, item, depth + 1)?;
+                self.add([Tag::string("]")])
             }
-            out.push(Tag::string("]"));
-        }
-        Tag::Compound(fields) => {
-            out.push(Tag::string("{"));
-            let mut entries: Vec<_> = fields.iter().collect();
-            entries.sort_unstable_by_key(|&(name, _)| name);
-            for (i, (name, field)) in entries.into_iter().enumerate() {
-                separate(out, i);
-                out.extend([
-                    Tag::string(""),
-                    key(name),
-                    Tag::string(":"),
-                    Tag::string(" "),
-                ]);
-                append(out, field, depth + 1)?;
+            Tag::Compound(fields) => {
+                self.add([Tag::string("{")])?;
+                let mut entries: Vec<_> = fields.iter().collect();
+                entries.sort_unstable_by_key(|&(name, _)| name);
+                for (i, (name, field)) in entries.into_iter().enumerate() {
+                    self.separate(i)?;
+                    self.add([
+                        Tag::string(""),
+                        key(name),
+                        Tag::string(":"),
+                        Tag::string(" "),
+                    ])?;
+                    self.append(field, depth + 1)?;
+                }
+                self.add([Tag::string("}")])
             }
-            out.push(Tag::string("}"));
         }
     }
-    Some(())
 }

@@ -261,7 +261,6 @@ impl Game {
             .map(str::to_owned)
             .collect();
         let allowed = sign.allows_commands();
-        let conn = player.conn;
         let held = player.inventory.slot(bows::hand_slot(player, hand));
         if !busy
             && !sign.waxed
@@ -292,21 +291,12 @@ impl Game {
                 let effects = level.effects;
                 self.apply_effects(effects);
                 self.send_sign(pos);
-                if allowed {
-                    self.run_sign_commands(conn, pos, actions);
-                }
+                self.run_sign_commands(index, pos, actions, allowed);
                 return;
             }
         }
         if !actions.is_empty() {
-            if !allowed {
-                player.send(&play::SystemChat {
-                    text: &Text::translate("sign.click_actions_disabled", []).color("red"),
-                    overlay: true,
-                });
-                return;
-            }
-            self.run_sign_commands(conn, pos, actions);
+            self.run_sign_commands(index, pos, actions, allowed);
         } else if sign.waxed {
             let sound = if sign.id() == "minecraft:hanging_sign" {
                 "minecraft:block.hanging_sign.waxed_interact_fail"
@@ -322,7 +312,25 @@ impl Game {
         }
     }
 
-    fn run_sign_commands(&mut self, conn: ConnId, pos: BlockPos, actions: Vec<String>) {
+    fn run_sign_commands(
+        &mut self,
+        index: usize,
+        pos: BlockPos,
+        actions: Vec<String>,
+        allowed: bool,
+    ) {
+        if actions.is_empty() {
+            return;
+        }
+        let player = &self.players[index];
+        if !allowed {
+            player.send(&play::SystemChat {
+                text: &Text::translate("sign.click_actions_disabled", []).color("red"),
+                overlay: true,
+            });
+            return;
+        }
+        let conn = player.conn;
         for action in actions {
             let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
                 break;
@@ -363,12 +371,11 @@ impl Game {
         {
             return;
         }
-        let allowed = self.commands.permission(&self.shared, player.uuid) >= 2;
-        let book = books::resolve(player.inventory.slot(slot), |tag| {
-            if allowed {
-                commands::resolve_text(self, commands::Origin::Player(player), tag);
-            }
-        });
+        let book = commands::resolve_book(
+            self,
+            commands::Origin::Player(player),
+            player.inventory.slot(slot),
+        );
         let player = &mut self.players[index];
         if let Some(book) = book {
             player.inventory.set_slot(slot, book);
@@ -385,10 +392,8 @@ impl Game {
         if !tags::item::LECTERN_BOOKS.contains(held.item().0) {
             return;
         }
-        let book = books::resolve(held, |tag| {
-            commands::resolve_text(self, commands::Origin::Block(pos), tag)
-        })
-        .unwrap_or_else(|| held.clone());
+        let book = commands::resolve_book(self, commands::Origin::Block(pos), held)
+            .unwrap_or_else(|| held.clone());
         let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
         if block::lectern::insert(&mut level, pos, book.with_count(1)) {
             self.players[index].inventory.consume(hand == Hand::Off, 1);

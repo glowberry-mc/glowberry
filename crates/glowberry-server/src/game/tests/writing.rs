@@ -17,19 +17,7 @@ fn readers() -> (TestWorld, Game, [OutboundReceiver; 2]) {
     entity_chunks::tests::load(&mut game, ChunkPos::of_block(POS));
     game.players[0].name = "Author".into();
     game.players[0].uuid = Uuid::from_u128(1);
-    let (out, reader) = play_channel();
-    game.join(
-        Joining {
-            conn: 2,
-            ip: std::net::Ipv4Addr::LOCALHOST.into(),
-            uuid: Uuid::from_u128(2),
-            name: "Reader".into(),
-            properties: Vec::new(),
-            client: ClientInformation::default(),
-            out,
-        },
-        Ok(None),
-    );
+    let reader = join_reader(&mut game, 2, "Reader");
     for i in 0..2 {
         game.set_game_mode(i, GameMode::Survival);
         let player = &mut game.players[i];
@@ -41,6 +29,32 @@ fn readers() -> (TestWorld, Game, [OutboundReceiver; 2]) {
     game.world
         .set_block(POS, block::OAK_SIGN.with_str("rotation", "0").unwrap());
     (dir, game, [author, reader])
+}
+
+fn join_reader(game: &mut Game, conn: ConnId, name: &str) -> OutboundReceiver {
+    let (out, reader) = play_channel();
+    game.join(
+        Joining {
+            conn,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: Uuid::from_u128(conn.into()),
+            name: name.into(),
+            properties: Vec::new(),
+            client: ClientInformation::default(),
+            out,
+        },
+        Ok(None),
+    );
+    reader
+}
+
+fn reader_level(dir: &TestWorld, game: &Game, level: u8) {
+    let ops = format!(
+        r#"[{{"name":"Reader","uuid":"{}","level":{level}}}]"#,
+        game.players[1].uuid
+    );
+    std::fs::write(dir.0.join("ops.json"), ops).unwrap();
+    *game.shared.admin.write().unwrap() = crate::admin::AdminLists::load(&dir.0, false);
 }
 
 fn stack(name: &str) -> ItemStack {
@@ -141,21 +155,36 @@ fn only_the_active_editor_can_change_a_sign() {
 
 #[test]
 fn sign_actions_follow_the_visible_lines_and_the_signs_permission() {
-    let (_dir, mut game, _) = readers();
+    let (_dir, mut game, [mut packets, _]) = readers();
     let target = BlockPos::new(4, 140, 0);
-    for allowed in [false, true] {
+    for (allowed, waxed) in [(false, true), (false, false), (true, true)] {
         let mut tag = commands::probe_tag(
-            r#"{id:"minecraft:sign",is_waxed:1b,front_text:{messages:[{text:"go",click_event:{action:"run_command",command:"/setblock ~4 ~ ~ stone"}},"","",""],filtered_messages:["","","",""]}}"#,
+            r#"{id:"minecraft:sign",front_text:{messages:[{text:"go",click_event:{action:"run_command",command:"/setblock ~4 ~ ~ stone"}},"","",""],filtered_messages:["","","",""]}}"#,
         );
         tag.insert("allow_op_features", allowed);
+        tag.insert("is_waxed", waxed);
         game.world
             .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(tag)));
         game.players[0].client.text_filtering = true;
         game.use_sign(0, POS, Hand::Main);
         assert_eq!(game.world.block(target), block::AIR);
         game.players[0].client.text_filtering = false;
+        if !waxed {
+            while packets.try_recv().is_ok() {}
+            game.players[0]
+                .inventory
+                .set_slot(HOTBAR.start, stack("red_dye"));
+        }
         game.use_sign(0, POS, Hand::Main);
         assert_eq!(game.world.block(target) == block::STONE, allowed);
+        if !waxed {
+            assert_eq!(sign(&game).faces[1].str("color"), Some("red"));
+            let overlay = encode(&play::SystemChat {
+                text: &Text::translate("sign.click_actions_disabled", []).color("red"),
+                overlay: true,
+            });
+            assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|body| body == overlay));
+        }
         round_trip(&game);
     }
 }
@@ -397,3 +426,4 @@ fn loading_a_chunk_does_not_evaluate_saved_text() {
 }
 
 mod probe;
+mod resolution;

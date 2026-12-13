@@ -13,7 +13,7 @@ mod vanilla;
 mod world;
 mod writing;
 pub(super) use arguments::Origin;
-pub(super) use writing::resolve_text;
+pub(super) use writing::resolve_book;
 
 use std::borrow::Cow;
 
