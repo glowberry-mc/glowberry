@@ -142,9 +142,14 @@ jobs:
 
   # Pushes to main only run the checks: the pull request already ran the rest
   # on the same code, and main's cache keeps the Cargo downloads warm for PRs.
+  # Pull requests labelled `experiment` collect work to cherry-pick and are
+  # never merged, so they skip the build and the bot shards too. Labels are
+  # read when a run starts: after removing the label, push or rerun.
   build:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: >-
+      github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+      && !contains(github.event.pull_request.labels.*.name, 'experiment')
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     steps:
       - uses: actions/checkout@v4
@@ -303,10 +308,16 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
+          EXPERIMENT: ${{ contains(github.event.pull_request.labels.*.name, 'experiment') }}
         run: |
           test "$CHANGES_RESULT" = success
           if [[ $CODE == true ]]; then
             test "$CHECK_RESULT" = success
+            # Stays red so an experiment can't be merged without its bot run.
+            if [[ $EXPERIMENT == true ]]; then
+              echo "::error::Experiment: checks passed, the build and bot modes were skipped"
+              exit 1
+            fi
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
               test "$BUILD_RESULT" = success
               test "$E2E_RESULT" = success
