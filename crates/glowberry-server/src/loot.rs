@@ -1,12 +1,12 @@
-//! Evaluates the block and chest loot tables `glowberry-data` compiles in.
+//! Evaluates the block, chest and fishing loot tables `glowberry-data` compiles in.
 //!
 //! Covered: item, alternatives and dynamic entries (dynamic drops nothing
 //! until block entities exist); conditions `survives_explosion`, `any_of`,
 //! `all_of`, `inverted`, `random_chance`, `table_bonus`, `match_block`,
-//! `location_check` on a block, `entity_properties` asking only for a
-//! breaker, and `match_tool` on items, item tags and enchantment levels;
-//! functions `set_count`, `limit_count`, `apply_bonus` (all three formulas),
-//! `copy_state` and `explosion_decay`.
+//! `location_check` on a block or biome, `entity_properties` for a breaker
+//! or open water, and `match_tool` on items, item tags and enchantments.
+//! Functions include `set_count`, `limit_count`, `apply_bonus`, `copy_state`,
+//! `explosion_decay`, `set_damage`, `set_potion` and `enchant_with_levels`.
 //! `copy_components` is still ignored. Chest tables also support empty and
 //! nested entries and random enchantments. Unsupported entries and conditions
 //! report a build warning, as do modifiers the evaluator skips.
@@ -19,7 +19,7 @@ use glowberry_data::{
     loot::{
         BlockMatch, BonusFormula, ConditionRecord, EntryRecord, FunctionRecord, ItemSet,
         LootCondition, LootEntry, LootFunctionKind, LootList, LootNumber, LootPool, LootRecord,
-        LootTable, ToolMatch, chest_table, piglin_bartering,
+        LootTable, ToolMatch, named_table, piglin_bartering,
     },
 };
 use glowberry_features::random::CarverRandom;
@@ -31,12 +31,13 @@ use glowberry_protocol::{
 
 use smallvec::SmallVec;
 
-use crate::{entity::mob::Mob, rng::Rng};
+use crate::{
+    container::enchanting::{EnchantRandom, enchant_with_levels},
+    entity::mob::Mob,
+    rng::Rng,
+};
 
-trait LootRandom {
-    fn below(&mut self, bound: u32) -> u32;
-    fn next_f32(&mut self) -> f32;
-
+trait LootRandom: EnchantRandom {
     fn between(&mut self, min: i64, max: i64) -> i64 {
         if max <= min {
             return min;
@@ -49,29 +50,19 @@ trait LootRandom {
     }
 }
 
-impl LootRandom for Rng {
-    fn below(&mut self, bound: u32) -> u32 {
-        Rng::below(self, bound)
-    }
+impl LootRandom for Rng {}
 
-    fn between(&mut self, min: i64, max: i64) -> i64 {
-        Rng::between(self, min, max)
-    }
-
-    fn next_f32(&mut self) -> f32 {
-        Rng::next_f32(self)
-    }
-}
-
-impl LootRandom for CarverRandom {
+impl EnchantRandom for CarverRandom {
     fn below(&mut self, bound: u32) -> u32 {
         CarverRandom::below(self, bound as i32) as u32
     }
 
-    fn next_f32(&mut self) -> f32 {
-        CarverRandom::next_f32(self)
+    fn fraction(&mut self) -> f32 {
+        self.next_f32()
     }
 }
+
+impl LootRandom for CarverRandom {}
 
 /// What a loot table can ask about the block being broken.
 pub struct Breaking<'a> {
@@ -132,7 +123,9 @@ pub fn carried_block_drops(state: BlockState, pos: BlockPos, rng: &mut Rng) -> V
 
 pub fn for_block_drop(context: &Breaking<'_>, rng: &mut Rng, mut drop: impl FnMut(ItemStack)) {
     if let Some(table) = context.state.block().loot_table() {
-        roll_table(table, context, rng, &mut |stack| split(stack, &mut drop));
+        roll_table(table, &Context::block(context), rng, &mut |stack| {
+            split(stack, &mut drop)
+        });
     }
 }
 
@@ -144,7 +137,7 @@ pub fn fill_container(
     fallback: &mut Rng,
     items: &mut [ItemStack],
 ) {
-    let Some(table) = chest_table(table) else {
+    let Some(table) = named_table(table) else {
         return;
     };
     if seed == 0 {
@@ -155,16 +148,63 @@ pub fn fill_container(
     }
 }
 
+enum Origin<'a> {
+    Block(&'a Breaking<'a>),
+    Fishing { open: bool, biome: &'static str },
+    Barter,
+}
+
+struct Context<'a> {
+    tool: &'a ItemStack,
+    luck: f32,
+    origin: Origin<'a>,
+}
+
+impl<'a> Context<'a> {
+    fn block(block: &'a Breaking<'a>) -> Self {
+        Self {
+            tool: block.tool,
+            luck: block.luck,
+            origin: Origin::Block(block),
+        }
+    }
+
+    fn explosion_radius(&self) -> Option<f32> {
+        match self.origin {
+            Origin::Block(block) => block.explosion_radius,
+            _ => None,
+        }
+    }
+}
+
+pub fn fishing(
+    rod: &ItemStack,
+    luck: f32,
+    open: bool,
+    biome: u16,
+    seed: i64,
+) -> SmallVec<[ItemStack; 1]> {
+    let table = named_table("minecraft:gameplay/fishing").expect("baked fishing table");
+    let biome = SyncedRegistry::get("minecraft:worldgen/biome")
+        .expect("biome registry")
+        .entries[usize::from(biome)];
+    let context = Context {
+        tool: rod,
+        luck,
+        origin: Origin::Fishing { open, biome },
+    };
+    let mut stacks = SmallVec::new();
+    roll_table(table, &context, &mut CarverRandom::new(seed), &mut |drop| {
+        split(drop, &mut |stack| stacks.push(stack))
+    });
+    stacks
+}
+
 pub fn piglin_barter(rng: &mut Rng) -> SmallVec<[ItemStack; 1]> {
-    let state = glowberry_data::block::AIR;
-    let context = Breaking {
-        state,
-        pos: BlockPos::new(0, 0, 0),
+    let context = Context {
         tool: &ItemStack::EMPTY,
-        breaker: false,
         luck: 0.0,
-        explosion_radius: None,
-        block_at: &|_| state,
+        origin: Origin::Barter,
     };
     let mut stacks = SmallVec::new();
     roll_table(piglin_bartering(), &context, rng, &mut |drop| {
@@ -186,7 +226,7 @@ fn fill(
     items: &mut [ItemStack],
 ) {
     let mut rolled = Vec::new();
-    roll_table(table, context, rng, &mut |drop| {
+    roll_table(table, &Context::block(context), rng, &mut |drop| {
         split(drop, &mut |stack| rolled.push(stack))
     });
 
@@ -224,7 +264,8 @@ struct Drop {
     item: ItemId,
     count: i64,
     block_state: Option<Vec<BlockStateProperty>>,
-    enchantment: Option<Enchantment>,
+    enchantments: Option<Box<[Enchantment]>>,
+    damage: Option<i32>,
     potion: Option<&'static str>,
 }
 
@@ -233,17 +274,14 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
         let kind = ComponentType::from_name("minecraft:block_state").unwrap();
         (kind, Some(Component::BlockState(properties.into())))
     });
-    let enchantment = drop.enchantment.map(|enchantment| {
+    let enchantment = drop.enchantments.map(|values| {
         let key = if drop.item.name() == "minecraft:enchanted_book" {
             "minecraft:stored_enchantments"
         } else {
             "minecraft:enchantments"
         };
         let kind = ComponentType::from_name(key).unwrap();
-        (
-            kind,
-            Some(Component::Enchantments(vec![enchantment].into())),
-        )
+        (kind, Some(Component::Enchantments(values)))
     });
     // The protocol codec resolves the named potion in the vanilla registry.
     let potion = drop.potion.and_then(|name| {
@@ -260,9 +298,21 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
         .ok()?;
         Some((kind, stack.patch()?.get(kind)?.cloned()))
     });
-    let patch = ComponentPatch::from_changes(state.into_iter().chain(enchantment).chain(potion))
-        .ok()
-        .flatten();
+    let damage = drop.damage.map(|damage| {
+        (
+            ComponentType::from_name("minecraft:damage").unwrap(),
+            Some(Component::Integer(damage)),
+        )
+    });
+    let patch = ComponentPatch::from_changes(
+        state
+            .into_iter()
+            .chain(enchantment)
+            .chain(potion)
+            .chain(damage),
+    )
+    .ok()
+    .flatten();
     let max = i64::from(drop.item.max_stack_size().max(1));
     let mut left = drop.count;
     while left > 0 {
@@ -277,7 +327,7 @@ fn split(drop: Drop, out: &mut impl FnMut(ItemStack)) {
 
 fn roll_table<R: LootRandom>(
     table: LootTable,
-    context: &Breaking<'_>,
+    context: &Context<'_>,
     rng: &mut R,
     out: &mut dyn FnMut(Drop),
 ) {
@@ -292,7 +342,7 @@ fn roll_table<R: LootRandom>(
 
 fn roll_pool<R: LootRandom>(
     pool: LootPool,
-    context: &Breaking<'_>,
+    context: &Context<'_>,
     rng: &mut R,
     out: &mut dyn FnMut(Drop, &mut R),
 ) {
@@ -338,7 +388,8 @@ fn roll_pool<R: LootRandom>(
                     item,
                     count: 1,
                     block_state: None,
-                    enchantment: None,
+                    enchantments: None,
+                    damage: None,
                     potion: None,
                 };
                 modify(&mut drop, modifiers, context, rng);
@@ -350,7 +401,7 @@ fn roll_pool<R: LootRandom>(
                 modifiers,
                 ..
             } => {
-                if let Some(table) = chest_table(name) {
+                if let Some(table) = named_table(name) {
                     for nested_pool in table.pools.iter() {
                         roll_pool(nested_pool, context, rng, &mut |mut drop, rng| {
                             modify(&mut drop, table.modifiers, context, rng);
@@ -378,7 +429,7 @@ fn weight(entry: &EntryRecord, luck: f32) -> u32 {
 /// its conditions passed, which alternatives use to pick the first.
 fn expand<R: LootRandom>(
     entry: View<EntryRecord>,
-    context: &Breaking<'_>,
+    context: &Context<'_>,
     rng: &mut R,
     candidates: &mut SmallVec<[View<EntryRecord>; 8]>,
 ) -> bool {
@@ -407,36 +458,51 @@ fn expand<R: LootRandom>(
 
 fn all<R: LootRandom>(
     conditions: LootList<ConditionRecord>,
-    context: &Breaking<'_>,
+    context: &Context<'_>,
     rng: &mut R,
 ) -> bool {
     conditions.iter().all(|c| test(c, context, rng))
 }
 
-fn test<R: LootRandom>(condition: LootCondition, context: &Breaking<'_>, rng: &mut R) -> bool {
+fn test<R: LootRandom>(condition: LootCondition, context: &Context<'_>, rng: &mut R) -> bool {
     match condition {
         LootCondition::SurvivesExplosion => context
-            .explosion_radius
-            .is_none_or(|radius| rng.next_f32() <= radius.recip()),
+            .explosion_radius()
+            .is_none_or(|radius| rng.fraction() <= radius.recip()),
         LootCondition::AnyOf(terms) => terms.iter().any(|c| test(c, context, rng)),
         LootCondition::AllOf(terms) => all(terms, context, rng),
         LootCondition::Inverted(term) => !test(term.term(), context, rng),
-        LootCondition::RandomChance(chance) => rng.next_f32() < chance,
+        LootCondition::RandomChance(chance) => rng.fraction() < chance,
         LootCondition::TableBonus {
             enchantment,
             chances,
         } => {
             let level = usize::from(enchantment_level(context.tool, enchantment));
             let chance = chances[level.min(chances.len() - 1)];
-            rng.next_f32() < chance
+            rng.fraction() < chance
         }
-        LootCondition::MatchBlock(matcher) => matches_block(&matcher, context.state),
+        LootCondition::OpenWater(wanted) => {
+            matches!(context.origin, Origin::Fishing { open, .. } if open == wanted)
+        }
+        LootCondition::Biome(name) => {
+            matches!(context.origin, Origin::Fishing { biome, .. } if biome == name)
+        }
+        LootCondition::MatchBlock(matcher) => {
+            matches!(context.origin, Origin::Block(b) if matches_block(&matcher, b.state))
+        }
         LootCondition::LocationCheck { offset, block } => {
+            let Origin::Block(context) = context.origin else {
+                return false;
+            };
             let [dx, dy, dz] = offset.map(|d| d as i32);
             let pos = BlockPos::new(context.pos.x + dx, context.pos.y + dy, context.pos.z + dz);
             matches_block(&block, (context.block_at)(pos))
         }
-        LootCondition::EntityPresent => context.breaker,
+        LootCondition::EntityPresent => match context.origin {
+            Origin::Block(b) => b.breaker,
+            Origin::Fishing { .. } => true,
+            Origin::Barter => false,
+        },
         LootCondition::MatchTool(matcher) => matches_tool(&matcher, context.tool),
         LootCondition::Unsupported => false,
     }
@@ -486,7 +552,7 @@ pub fn enchantment_level(stack: &ItemStack, name: &str) -> u8 {
 fn modify<R: LootRandom>(
     drop: &mut Drop,
     functions: LootList<FunctionRecord>,
-    context: &Breaking<'_>,
+    context: &Context<'_>,
     rng: &mut R,
 ) {
     for function in functions.iter() {
@@ -494,6 +560,25 @@ fn modify<R: LootRandom>(
             continue;
         }
         match function.kind {
+            LootFunctionKind::SetDamage(fraction) => {
+                if let Some(max) = drop.item.max_damage() {
+                    let remaining = float(fraction, rng).clamp(0.0, 1.0);
+                    drop.damage = Some(((1.0 - remaining) * f32::from(max)).floor() as i32);
+                }
+            }
+            LootFunctionKind::EnchantWithLevels { levels, options } => {
+                let ids: SmallVec<[u32; 64]> =
+                    options.ids().iter().copied().map(u32::from).collect();
+                let stack = ItemStack::new(drop.item, 1, None);
+                let cost = int(levels, rng) as i32;
+                let enchanted = enchant_with_levels(rng, &stack, cost, &ids);
+                drop.item = enchanted.item();
+                let stored = drop.item.name() == "minecraft:enchanted_book";
+                let values = crate::enchantments::list(&enchanted, stored);
+                if !values.is_empty() {
+                    drop.enchantments = Some(values.into());
+                }
+            }
             LootFunctionKind::EnchantRandomly {
                 options,
                 only_compatible,
@@ -512,10 +597,10 @@ fn modify<R: LootRandom>(
                         .id_of(selected.name)
                         .unwrap();
                     let level = rng.between(1, i64::from(selected.max_level)) as u8;
-                    drop.enchantment = Some(Enchantment {
+                    drop.enchantments = Some(Box::new([Enchantment {
                         id: id as i32,
                         level,
-                    });
+                    }]));
                     if book {
                         drop.item = ItemId::from_name("minecraft:enchanted_book").unwrap();
                         drop.count = 1;
@@ -543,7 +628,9 @@ fn modify<R: LootRandom>(
                 drop.count = bonus(formula, drop.count, level, rng);
             }
             LootFunctionKind::CopyState { block, properties } => {
-                if context.state.block() == block {
+                if let Origin::Block(context) = context.origin
+                    && context.state.block() == block
+                {
                     let copied = properties.iter().filter_map(|name| {
                         Some(BlockStateProperty {
                             name: name.into(),
@@ -554,10 +641,10 @@ fn modify<R: LootRandom>(
                 }
             }
             LootFunctionKind::ExplosionDecay => {
-                if let Some(radius) = context.explosion_radius {
+                if let Some(radius) = context.explosion_radius() {
                     let chance = radius.recip();
                     drop.count =
-                        (0..drop.count).filter(|_| rng.next_f32() <= chance).count() as i64;
+                        (0..drop.count).filter(|_| rng.fraction() <= chance).count() as i64;
                 }
             }
             LootFunctionKind::CopyBlockEntityComponents | LootFunctionKind::Unsupported => {}
@@ -579,7 +666,7 @@ fn bonus<R: LootRandom>(formula: BonusFormula, count: i64, level: i64, rng: &mut
         BonusFormula::BinomialWithBonusCount { extra, probability } => {
             count
                 + (0..level + extra)
-                    .filter(|_| rng.next_f32() < probability)
+                    .filter(|_| rng.fraction() < probability)
                     .count() as i64
         }
     }
@@ -589,8 +676,8 @@ fn bonus<R: LootRandom>(formula: BonusFormula, count: i64, level: i64, rng: &mut
 fn float<R: LootRandom>(number: LootNumber, rng: &mut R) -> f32 {
     match number {
         LootNumber::Constant(value) => value,
-        LootNumber::Uniform(min, max) => min + rng.next_f32() * (max - min),
-        LootNumber::Binomial(n, p) => (0..n).filter(|_| rng.next_f32() < p).count() as f32,
+        LootNumber::Uniform(min, max) => min + rng.fraction() * (max - min),
+        LootNumber::Binomial(n, p) => (0..n).filter(|_| rng.fraction() < p).count() as f32,
     }
 }
 
@@ -598,7 +685,7 @@ fn int<R: LootRandom>(number: LootNumber, rng: &mut R) -> i64 {
     match number {
         LootNumber::Constant(value) => value.round() as i64,
         LootNumber::Uniform(min, max) => rng.between(min.round() as i64, max.round() as i64),
-        LootNumber::Binomial(n, p) => (0..n).filter(|_| rng.next_f32() < p).count() as i64,
+        LootNumber::Binomial(n, p) => (0..n).filter(|_| rng.fraction() < p).count() as i64,
     }
 }
 

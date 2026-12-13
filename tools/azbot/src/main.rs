@@ -26,6 +26,7 @@
 //! With `--breed` it breeds two cows and checks the calf and experience.
 //! With `--path` it leads a cow around a wall with wheat.
 //! With `--zombie` it checks pursuit, melee, experience and daylight burning.
+//! With `--fish` it hooks a pig, swaps off the rod and reels in a catch.
 //! With `--throw` it checks snowballs, eggs, experience bottles, pearls and wind charges.
 //! With `--creeper` it checks swelling, blast damage, the crater and defusing.
 //! With `--skeleton` it takes an arrow hit and kills a skeleton with a bow.
@@ -71,6 +72,7 @@ mod enchant;
 mod end;
 mod enderman;
 mod farm;
+mod fish;
 mod fortress;
 mod ghast;
 mod gravity;
@@ -152,6 +154,8 @@ async fn main() -> AppExit {
             "--workstations" => state.workstations = Some(Default::default()),
             "--enchant" => state.enchant = true,
             "--sleep" => state.sleep = true,
+            "--fish" => state.fish = Some(fish::Role::Angler),
+            "--fish-watch" => state.fish = Some(fish::Role::Observer),
             "--throw" => state.throw = true,
             "--nether" => state.nether = true,
             "--end" => state.end = true,
@@ -223,6 +227,7 @@ pub struct State {
     enchant: bool,
     enchant_wire: enchant::Wire,
     sleep: bool,
+    fish: Option<fish::Role>,
     throw: bool,
     nether: bool,
     end: bool,
@@ -321,6 +326,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.enderman {
         return enderman::handle(bot, event).await;
+    }
+    if let Some(role) = state.fish {
+        return fish::handle(bot, event, role).await;
     }
     if state.throw {
         return throw::handle(bot, event).await;

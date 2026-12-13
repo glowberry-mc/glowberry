@@ -1241,6 +1241,9 @@ pub const ENTITY_TICKS_FROZEN: u8 = 7;
 pub const ITEM_ENTITY_ITEM: u8 = 8;
 pub const EYE_OF_ENDER_ITEM: u8 = 8;
 pub const THROWN_ITEM: u8 = 8;
+/// Zero for a free hook, otherwise the hooked entity's network id plus one.
+pub const BOBBER_TARGET: u8 = 8;
+pub const BOBBER_BITING: u8 = 9;
 
 /// Original block position of a falling block.
 pub const FALLING_BLOCK_ORIGIN: u8 = 8;

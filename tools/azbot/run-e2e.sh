@@ -21,7 +21,7 @@ level=flat
 structures=true
 args=("--$mode")
 case "$mode" in
-    sleep|throw) ;;
+    sleep|throw|fish) ;;
     walk-flat) args=() ;;
     walk-seed-42) level=normal; args=() ;;
     nether) level=normal; structures=false ;;
@@ -32,8 +32,13 @@ esac
 
 work=$(mktemp -d)
 pid=
+observer=
 cleanup() {
     local status=$?
+    if [[ -n $observer ]]; then
+        kill -TERM "$observer" 2>/dev/null || true
+        wait "$observer" || true
+    fi
     if [[ -n $pid ]]; then
         kill -TERM "$pid" 2>/dev/null || true
         wait "$pid" || true
@@ -83,7 +88,24 @@ JSON
             sleep 1
         done
 
+        if [[ $mode == fish ]]; then
+            timeout 90 "$bot" observer "$address" --fish-watch > observer.log 2>&1 &
+            observer=$!
+            until grep -Fq 'Watching for a fishing line' observer.log; do
+                if ! kill -0 "$observer" 2>/dev/null; then
+                    cat observer.log >&2
+                    exit 1
+                fi
+                sleep 0.1
+            done
+        fi
         timeout 300 "$bot" alice "$address" "$@" >> bot.log 2>&1 || status=$?
+        if [[ -n $observer ]]; then
+            if (( status != 0 )); then kill -TERM "$observer" 2>/dev/null || true; fi
+            wait "$observer" || status=1
+            observer=
+            cat observer.log >> bot.log
+        fi
         if ! kill -TERM "$pid" 2>/dev/null || ! wait "$pid"; then
             echo 'Glowberry exited unexpectedly' >&2
             status=1

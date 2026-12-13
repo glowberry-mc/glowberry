@@ -75,6 +75,7 @@ mod farm_tests;
 #[cfg(test)]
 mod fire_tests;
 mod fireballs;
+mod fishing;
 mod food;
 mod furnaces;
 // The ABI callbacks have no native loader on WASI.
@@ -332,6 +333,7 @@ struct Player {
     last_attack: Option<u64>,
     attack_item: glowberry_data::ItemId,
     draw: Option<bows::Draw>,
+    bobber: Option<std::num::NonZeroI32>,
     sent_hands: [ItemStack; 2],
     sent_enchantment_attributes: [f32; 4],
     last_tick_position: [f64; 3],
@@ -912,6 +914,7 @@ impl Game {
             last_attack: None,
             attack_item: glowberry_data::ItemId(0),
             draw: None,
+            bobber: None,
             sent_hands: [ItemStack::EMPTY; 2],
             sent_enchantment_attributes: [0.0, 0.2, 0.0, 0.0],
             last_tick_position: position,

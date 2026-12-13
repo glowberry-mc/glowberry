@@ -90,6 +90,8 @@ pub enum ValueKind {
     AmmoUse,
     BlockExperience,
     EquipmentDrops,
+    FishingTimeReduction,
+    FishingLuckBonus,
 }
 
 #[derive(Clone, Copy, Debug)]

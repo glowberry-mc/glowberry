@@ -15,7 +15,7 @@ pub(crate) struct LootRoot {
     /// One-based index into blocks, zero for no table.
     pub by_block: Span<u16>,
     pub blocks: Span<TableRecord>,
-    pub chests: Span<NamedTable>,
+    pub named: Span<NamedTable>,
     pub piglin: TableRecord,
 }
 
@@ -163,7 +163,7 @@ pub struct ConditionRecord {
     chance: f32,
     block: BlockId,
     kind: u8,
-    _padding: u8,
+    expected: u8,
 }
 
 impl ConditionRecord {
@@ -178,6 +178,8 @@ impl ConditionRecord {
     const LOCATION_CHECK: u8 = 8;
     const ENTITY_PRESENT: u8 = 9;
     const MATCH_TOOL: u8 = 10;
+    const OPEN_WATER: u8 = 11;
+    const BIOME: u8 = 12;
 }
 
 impl LootRecord for ConditionRecord {
@@ -204,6 +206,8 @@ impl LootRecord for ConditionRecord {
                 offset: image.slice(self.offset)[0],
                 block: block(),
             },
+            Self::OPEN_WATER => LootCondition::OpenWater(self.expected != 0),
+            Self::BIOME => LootCondition::Biome(image.str(self.name)),
             Self::ENTITY_PRESENT => LootCondition::EntityPresent,
             Self::MATCH_TOOL => LootCondition::MatchTool(ToolMatch {
                 items: self.items.decode(image),
@@ -297,6 +301,8 @@ impl FunctionRecord {
     const BINOMIAL_BONUS: u8 = 8;
     const COPY_STATE: u8 = 9;
     const COPY_COMPONENTS: u8 = 10;
+    const SET_DAMAGE: u8 = 11;
+    const ENCHANT_WITH_LEVELS: u8 = 12;
 }
 
 impl LootRecord for FunctionRecord {
@@ -308,6 +314,12 @@ impl LootRecord for FunctionRecord {
             formula,
         };
         let kind = match self.kind {
+            Self::SET_DAMAGE => LootFunctionKind::SetDamage(self.count.decode()),
+            Self::ENCHANT_WITH_LEVELS => LootFunctionKind::EnchantWithLevels {
+                levels: self.count.decode(),
+                options: TagKey::lookup("minecraft:enchantment", image.str(self.name))
+                    .expect("validated enchantment tag"),
+            },
             Self::ENCHANT_RANDOMLY => LootFunctionKind::EnchantRandomly {
                 options: LootList::new(image, self.options),
                 only_compatible: self.flags != 0,
@@ -419,12 +431,21 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
         };
         by_block.push(index);
     }
-    let mut chests = Vec::new();
-    for file in source.resources("loot_table/chests")? {
-        let (namespace, path) = file.id.split_once(':').unwrap();
-        chests.push(NamedTable {
-            name: baker.text(&format!("{namespace}:chests/{path}")),
-            table: baker.table(&source.json(&file.path)?)?,
+    let mut tables = Vec::new();
+    for dir in ["chests", "gameplay"] {
+        for file in source.resources(&format!("loot_table/{dir}"))? {
+            let (namespace, path) = file.id.split_once(':').unwrap();
+            if dir == "chests" || path == "fishing" || path.starts_with("fishing/") {
+                tables.push((format!("{namespace}:{dir}/{path}"), file.path));
+            }
+        }
+    }
+    tables.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut named = Vec::with_capacity(tables.len());
+    for (name, path) in tables {
+        named.push(NamedTable {
+            name: baker.text(&name),
+            table: baker.table(&source.json(&path)?)?,
         });
     }
     let piglin = baker.table(&source.json(&resource_path(
@@ -437,7 +458,7 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Er
     Ok(LootRoot {
         by_block: baker.out.slice(&by_block),
         blocks: baker.out.slice(&blocks),
-        chests: baker.out.slice(&chests),
+        named: baker.out.slice(&named),
         piglin,
     })
 }
@@ -584,6 +605,22 @@ impl Baker<'_> {
             }
             "minecraft:location_check" => {
                 let predicate = &condition["predicate"];
+                if predicate.as_object().is_some_and(|p| p.len() == 1)
+                    && let Some(biomes) = predicate.get("biomes")
+                {
+                    let terms: Vec<_> = many(Some(biomes))
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|name| ConditionRecord {
+                            kind: ConditionRecord::BIOME,
+                            name: self.text(name),
+                            ..ConditionRecord::zeroed()
+                        })
+                        .collect();
+                    raw.kind = ConditionRecord::ANY_OF;
+                    raw.terms = self.out.slice_shared(&terms);
+                    return Ok(raw);
+                }
                 let block = &predicate["block"];
                 let only_block = predicate.as_object().is_some_and(|p| p.len() == 1)
                     && block["blocks"].is_string()
@@ -603,10 +640,18 @@ impl Baker<'_> {
                 ConditionRecord::LOCATION_CHECK
             }
             "minecraft:entity_properties" => {
-                let empty = condition["predicate"]
-                    .as_object()
-                    .is_some_and(|p| p.is_empty());
-                if condition["entity"] == "this" && empty {
+                let predicate = &condition["predicate"];
+                let hook = &predicate["minecraft:type_specific/fishing_hook"];
+                if condition["entity"] == "this"
+                    && predicate.as_object().is_some_and(|p| p.len() == 1)
+                    && hook.as_object().is_some_and(|p| p.len() == 1)
+                    && let Some(open) = hook["in_open_water"].as_bool()
+                {
+                    raw.expected = u8::from(open);
+                    ConditionRecord::OPEN_WATER
+                } else if condition["entity"] == "this"
+                    && predicate.as_object().is_some_and(|p| p.is_empty())
+                {
                     ConditionRecord::ENTITY_PRESENT
                 } else {
                     self.unsupported
@@ -780,6 +825,24 @@ impl Baker<'_> {
             "minecraft:set_potion" => {
                 raw.name = self.text(modifier["id"].as_str().unwrap());
                 FunctionRecord::SET_POTION
+            }
+            "minecraft:set_damage" => {
+                raw.count = self.number(&modifier["damage"]);
+                FunctionRecord::SET_DAMAGE
+            }
+            "minecraft:enchant_with_levels" => {
+                let Some(tag) = modifier["options"]
+                    .as_str()
+                    .and_then(|name| name.strip_prefix('#'))
+                    .and_then(|name| TagKey::lookup("minecraft:enchantment", name))
+                else {
+                    self.unsupported
+                        .insert("enchant_with_levels without a known tag".to_owned());
+                    return Ok(raw);
+                };
+                raw.name = self.text(tag.name());
+                raw.count = self.number(&modifier["levels"]);
+                FunctionRecord::ENCHANT_WITH_LEVELS
             }
             "minecraft:enchant_randomly" => {
                 raw.options = self.enchantment_options(&modifier["options"])?;

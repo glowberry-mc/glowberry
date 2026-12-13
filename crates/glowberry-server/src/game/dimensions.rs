@@ -387,6 +387,7 @@ impl Game {
     }
 
     pub(super) fn remove_player(&mut self, index: usize, was_sleeping: bool) -> Player {
+        self.cut_line(index);
         let player = self.players.remove(index);
         self.world
             .sign_editors

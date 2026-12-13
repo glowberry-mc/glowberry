@@ -1,0 +1,390 @@
+//! Casting, hooking and reeling on the game thread. Network ids never
+//! repeat, so a reused pool slot cannot inherit another entity's line.
+
+use bytes::Bytes;
+use glowberry_data::{Aabb, EntityTypeId, StaticRegistry, enchantments::ValueKind};
+use glowberry_protocol::{
+    encode,
+    packets::{
+        block::{BlockPos, Hand, UseItem},
+        play::{self, EntityData, GameMode},
+    },
+};
+use uuid::Uuid;
+
+use super::{Game, Player, items::position_sync, ray::Ray};
+use crate::{
+    block::Precipitation,
+    enchantments,
+    entity::{
+        ITEMS, Slot,
+        bobber::{self, Bobber, Ripple},
+        mob::block_at,
+        projectile::{angles, length_squared},
+    },
+    loot,
+    world::chunk::ChunkPos,
+};
+
+const ROD: &str = "minecraft:fishing_rod";
+
+impl Player {
+    fn holds_rod(&self) -> bool {
+        self.inventory.main_hand().item().name() == ROD
+            || self.inventory.off_hand().item().name() == ROD
+    }
+}
+
+impl Game {
+    pub(super) fn cut_line(&mut self, index: usize) {
+        if let Some(id) = self.players[index].bobber.take()
+            && let Some(slot) = self.entities.by_id(id.get())
+        {
+            self.entities.bobber_mut(slot).removed = true;
+        }
+    }
+
+    pub(super) fn use_rod(&mut self, index: usize, packet: UseItem, hand_slot: usize) {
+        self.acknowledge(index, packet.sequence);
+        let player = &mut self.players[index];
+        if player.game_mode == GameMode::Spectator
+            || player.vitals.is_dead()
+            || player.awaiting_teleport.is_some()
+            || !packet.yaw.is_finite()
+            || !packet.pitch.is_finite()
+        {
+            return;
+        }
+        player.yaw = packet.yaw % 360.0;
+        player.pitch = packet.pitch.clamp(-90.0, 90.0);
+        let pos = player.position;
+        let pitch = 0.4 / (0.8 + self.rng.next_f32() * 0.4);
+        if let Some(id) = player.bobber.take()
+            && let Some(slot) = self.entities.by_id(id.get())
+        {
+            let cost = self.reel(index, slot, hand_slot);
+            self.entities.bobber_mut(slot).removed = true;
+            self.damage_held_item(index, packet.hand == Hand::Off, cost);
+            self.entity_sound_from(
+                "minecraft:entity.fishing_bobber.retrieve",
+                pos,
+                1.0,
+                pitch,
+                7,
+            );
+            return;
+        }
+
+        let rod = player.inventory.slot(hand_slot);
+        let mut hook = Bobber::cast(
+            self.next_entity_id,
+            player.entity_id,
+            player.actor().eye_position(),
+            player.yaw,
+            player.pitch,
+            &mut self.rng,
+        );
+        let mut bonus = |kind| {
+            enchantments::modify(
+                rod,
+                enchantments::ANY,
+                kind,
+                0.0,
+                Default::default(),
+                Some(&mut self.rng),
+            )
+        };
+        hook.lure = (bonus(ValueKind::FishingTimeReduction) * 20.0).max(0.0) as i32;
+        hook.luck = bonus(ValueKind::FishingLuckBonus).max(0.0).floor();
+        player.bobber = std::num::NonZeroI32::new(hook.id);
+        self.next_entity_id += 1;
+        self.entities.add_bobber(hook);
+        self.entity_sound_from("minecraft:entity.fishing_bobber.throw", pos, 0.5, pitch, 7);
+    }
+
+    fn reel(&mut self, index: usize, slot: Slot, hand_slot: usize) -> u16 {
+        let hook = self.entities.bobber(slot);
+        let player = &self.players[index];
+        let [x, y, z] = player.position;
+        if hook.removed || !hook.in_range(player.position) {
+            return 0;
+        }
+        let pos = hook.pos;
+        let mut pull = [x - pos[0], y - pos[1], z - pos[2]].map(|v| v * 0.1);
+        if let Some(target) = hook.target() {
+            let id = hook.id;
+            let cost = self.pull_target(target, pull);
+            if cost != 0 {
+                self.broadcast_entity(
+                    id,
+                    encode(&play::EntityEvent {
+                        entity_id: id,
+                        event: 31,
+                    }),
+                );
+            }
+            return cost;
+        }
+        if hook.grounded() {
+            return 2;
+        }
+        if !hook.biting() {
+            return 0;
+        }
+
+        let at = block_at(pos);
+        let stacks = loot::fishing(
+            player.inventory.slot(hand_slot),
+            hook.luck + player.effects.luck(),
+            hook.open,
+            self.world.biome([at.x, at.y, at.z]),
+            self.rng.next_u64() as i64,
+        );
+        let distance = length_squared([x - pos[0], y - pos[1], z - pos[2]]).sqrt();
+        pull[1] += 0.08 * distance.sqrt();
+        for stack in stacks {
+            self.spawn_item(pos, pull, stack, 0, None);
+            let xp = self.entities.bobber_mut(slot).random.between(1, 6);
+            self.add_experience_orb([x, y + 0.5, z + 0.5], xp);
+        }
+        1
+    }
+
+    fn pull_target(&mut self, id: i32, pull: [f64; 3]) -> u16 {
+        if self
+            .players
+            .iter()
+            .any(|p| p.entity_id == id && hookable(p))
+        {
+            // The hooked player's client applies the pull on bobber event 31.
+            // Sending a motion packet as well would pull them twice.
+            return 5;
+        }
+        let Some(slot) = self
+            .entities
+            .by_id(id)
+            .filter(|&s| self.entities.bounds(s).is_some())
+        else {
+            return 0;
+        };
+        let (velocity, cost) = if slot.is_mob() {
+            let mob = self.entities.mob_mut(slot);
+            mob.sync.mark_urgent();
+            (&mut mob.vel, 5)
+        } else if slot.pool() == ITEMS {
+            let item = self.entities.item_mut(slot);
+            item.sync.urgent = true;
+            (&mut item.vel, 3)
+        } else {
+            return 0;
+        };
+        for (speed, delta) in velocity.iter_mut().zip(pull) {
+            *speed += delta;
+        }
+        cost
+    }
+
+    pub(super) fn tick_bobber(&mut self, slot: Slot) {
+        let hook = self.entities.bobber(slot);
+        if hook.removed {
+            return;
+        }
+        let before = hook.pos;
+        let id = hook.id;
+        let old = (hook.target(), hook.biting());
+        let Some(owner) = self.players.iter().position(|p| {
+            p.entity_id == hook.owner && p.bobber.is_some_and(|line| line.get() == id)
+        }) else {
+            self.entities.bobber_mut(slot).removed = true;
+            return;
+        };
+        let player = &self.players[owner];
+        if !hookable(player)
+            || !player.holds_rod()
+            || !hook.in_range(player.position)
+            || !self
+                .world
+                .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
+        {
+            self.cut_line(owner);
+            return;
+        }
+        if let Some(target) = hook.target() {
+            let body = self
+                .entities
+                .by_id(target)
+                .and_then(|at| self.entities.bounds(at))
+                .or_else(|| {
+                    self.players
+                        .iter()
+                        .find(|p| p.entity_id == target && hookable(p))
+                        .map(Player::hitbox)
+                });
+            self.entities.bobber_mut(slot).follow(body);
+        } else {
+            let at = block_at(before);
+            let above = BlockPos::new(at.x, at.y + 1, at.z);
+            let target = if hook.flying() {
+                self.hook_target(hook)
+            } else {
+                None
+            };
+            let rain = self.world.rains_at(above)
+                && self.world.precipitation_at_surface(at) == Some(Precipitation::Rain);
+            let sky = self.world.sees_sky(above);
+            if let Some(ripple) =
+                self.entities
+                    .bobber_mut(slot)
+                    .step(&self.world, target, rain, sky)
+            {
+                self.fishing_ripple(id, before, ripple);
+            }
+        }
+        self.entities.refile(slot, before);
+        let hook = self.entities.bobber(slot);
+        if hook.removed {
+            self.cut_line(owner);
+        } else if old != (hook.target(), hook.biting()) {
+            self.broadcast_entity(id, metadata(hook));
+        }
+    }
+
+    /// Clip against blocks first, then pick the closest body along the remaining segment.
+    fn hook_target(&self, hook: &Bobber) -> Option<i32> {
+        let end = std::array::from_fn(|i| hook.pos[i] + hook.velocity[i]);
+        let ray = Ray::between(hook.pos, end);
+        let mut stop = ray.collision(&self.world).map_or(1.0, |(_, t)| t);
+        let mut result = None;
+        let margin = f64::from((f32::from(hook.ticks.saturating_sub(2)) / 20.0).min(0.3));
+        let mut consider = |id: i32, bounds: Aabb| {
+            if id == hook.owner {
+                return;
+            }
+            let area = Aabb {
+                min: bounds.min.map(|v| v - margin),
+                max: bounds.max.map(|v| v + margin),
+            };
+            if let Some(t) = ray.entry(&area)
+                && t <= stop
+            {
+                stop = t;
+                result = Some(id);
+            }
+        };
+        for player in self.players.iter().filter(|p| hookable(p)) {
+            consider(player.entity_id, player.hitbox());
+        }
+        let area = Aabb {
+            min: std::array::from_fn(|i| hook.pos[i].min(end[i]) - 1.0),
+            max: std::array::from_fn(|i| hook.pos[i].max(end[i]) + 1.0),
+        };
+        self.entities.visit_sections(&area, |slot| {
+            if (slot.is_mob() || slot.pool() == ITEMS)
+                && let Some(bounds) = self.entities.bounds(slot)
+            {
+                consider(self.entities.identity(slot).0, bounds);
+            }
+        });
+        result
+    }
+
+    fn fishing_ripple(&mut self, id: i32, pos: [f64; 3], ripple: Ripple) {
+        let send = |name, position, count, speed| {
+            let particle_id = StaticRegistry::get("minecraft:particle_type")
+                .unwrap()
+                .id_of(name)
+                .unwrap() as i32;
+            self.broadcast_entity(
+                id,
+                encode(&play::LevelParticles {
+                    particle_id,
+                    override_limiter: false,
+                    always_show: false,
+                    position,
+                    delta: [0.1, 0.0, 0.1],
+                    speed,
+                    count,
+                }),
+            );
+        };
+        match ripple {
+            Ripple::Splash(point, count) => send("minecraft:splash", point, count, 0.0),
+            Ripple::Wake(point, bubble) => {
+                send("minecraft:fishing", point, 2, 0.01);
+                if bubble {
+                    send("minecraft:bubble", point, 1, 0.0);
+                }
+            }
+            Ripple::Bite(pitch) => {
+                send("minecraft:bubble", pos, 6, 0.2);
+                send("minecraft:fishing", pos, 6, 0.2);
+                self.entity_sound_from(
+                    "minecraft:entity.fishing_bobber.splash",
+                    pos,
+                    0.25,
+                    pitch,
+                    8,
+                );
+            }
+        }
+    }
+
+    pub(super) fn sync_bobber(&self, slot: Slot, viewers: bool) {
+        let hook = self.entities.bobber(slot);
+        if viewers && !hook.removed && hook.target().is_none() && hook.ticks.is_multiple_of(5) {
+            self.broadcast_entity(
+                hook.id,
+                position_sync(hook.id, hook.pos, angles(hook.velocity), hook.grounded()),
+            );
+            self.broadcast_entity(
+                hook.id,
+                encode(&play::SetEntityMotion {
+                    entity_id: hook.id,
+                    velocity: hook.velocity,
+                }),
+            );
+        }
+    }
+}
+
+fn hookable(player: &Player) -> bool {
+    !player.vitals.is_dead() && player.game_mode != GameMode::Spectator
+}
+
+pub(super) fn visible(hook: &Bobber, player: &Player, range: f64) -> bool {
+    let [x, _, z] = hook.pos;
+    let [px, _, pz] = player.position;
+    !hook.removed && (x - px).abs() <= range.min(64.0) && (z - pz).abs() <= range.min(64.0)
+}
+
+fn metadata(hook: &Bobber) -> Bytes {
+    encode(&play::SetEntityData {
+        entity_id: hook.id,
+        values: &[
+            (
+                play::BOBBER_TARGET,
+                EntityData::VarInt(hook.target().map_or(0, |id| id + 1)),
+            ),
+            (play::BOBBER_BITING, EntityData::Bool(hook.biting())),
+        ],
+    })
+}
+
+pub(super) fn pairing(hook: &Bobber) -> [Bytes; 2] {
+    let [yaw, pitch] = angles(hook.velocity);
+    let add = encode(&play::AddEntity {
+        entity_id: hook.id,
+        uuid: Uuid::from_u128(hook.uuid),
+        kind: i32::from(EntityTypeId::from_name(bobber::NAME).unwrap().0),
+        position: hook.pos,
+        yaw,
+        pitch,
+        head_yaw: yaw,
+        data: hook.owner,
+        velocity: hook.velocity,
+    });
+    [add, metadata(hook)]
+}
+
+#[cfg(test)]
+mod tests;

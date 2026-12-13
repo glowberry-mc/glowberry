@@ -39,3 +39,32 @@ dispenser launches because the servers draw from independent random streams.
 The combined replay also reads `mobs.txt`, `spawns.txt`, `wind.txt` and
 `pearls.txt`. See the [redstone probe](../redstone-probe/README.md#wind-charges)
 for the ordered changes within each tick.
+
+## Fishing
+
+After data generation, run the Java 25 probe in a fresh directory outside
+the checkout. The Rust tests skip the replay unless the variable points at
+the recording.
+
+```sh
+work="$(mktemp -d)"
+tools/run-java.sh tools/velocity-probe/FishingProbe.java "$work"
+GLOWBERRY_FISH_TRACE="$work/fishing.txt" cargo test -p glowberry-server --lib game::fishing
+```
+
+The probe samples 512 launches at each of four pitches. For the flight
+comparison it fixes the angler's position, the launch velocity and both
+random seeds, then ticks only the hook. Each row records position, velocity,
+open water and the bite flag. The cases cover clear weather, rain, a shallow
+spot, a wall, a lily pad, flowing water, seagrass and Lure III. The last
+cast misses a bite before reeling in the next one.
+
+Retrieval checks rod wear, item velocity and the position and value of
+the experience orb. Separate casts check hooking a pig and a dropped
+item, the line's distance limit and reeling in over land.
+
+The loot replay uses the actual hook during a bite in open and shallow
+water, in plains and jungle biomes. It gives the fishing table 2,048 seeds
+at each of three luck values and checks the item, stack size, damage,
+potion and every enchantment, including stored book enchantments. The loot
+and flight rolls are independent.

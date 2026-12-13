@@ -112,6 +112,10 @@ impl Game {
             self.open_book(index, slot, packet.hand);
             return;
         }
+        if bow.item().name() == "minecraft:fishing_rod" {
+            self.use_rod(index, packet, slot);
+            return;
+        }
         if bow.item().name() == "minecraft:ender_eye" {
             self.use_ender_eye(index, packet, slot);
             return;
