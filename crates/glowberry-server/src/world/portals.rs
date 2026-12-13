@@ -157,6 +157,14 @@ impl Portals {
         }
     }
 
+    /// Fast path when the caller already verified no section in `pos` contains
+    /// a portal block.
+    pub fn chunk_loaded_without_portals(&mut self, pos: ChunkPos) {
+        if self.chunks.remove(&pos).is_some() {
+            self.unsaved = true;
+        }
+    }
+
     /// A chunk came in: its blocks say which portals it holds.
     pub fn chunk_loaded(&mut self, pos: ChunkPos, chunk: &Chunk) {
         let mut found = Vec::new();
