@@ -551,6 +551,7 @@ struct Pending {
     time: i64,
     stage: Option<Stage>,
     copy: Option<Reserved>,
+    #[cfg(not(target_arch = "wasm32"))]
     generation: u64,
     dispatched: bool,
 }
@@ -573,6 +574,7 @@ struct Worker {
     /// Pending writes not yet dispatched to workers, the next one first.
     order: VecDeque<ChunkPos>,
     /// Monotonic generation tag to discard superseded encoded saves.
+    #[cfg(not(target_arch = "wasm32"))]
     next_write_gen: u64,
     /// Save jobs currently being serialised/compressed on worker threads.
     #[cfg(not(target_arch = "wasm32"))]
@@ -620,6 +622,7 @@ impl Worker {
             placed_rooms: HashMap::new(),
             cave_spawners: HashMap::new(),
             order: VecDeque::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             next_write_gen: 0,
             #[cfg(not(target_arch = "wasm32"))]
             in_flight_writes: 0,
@@ -1016,13 +1019,18 @@ impl Worker {
         copy: Option<Reserved>,
     ) {
         let is_copy = copy.is_some();
-        let generation = self.next_write_gen;
-        self.next_write_gen += 1;
+        #[cfg(not(target_arch = "wasm32"))]
+        let generation = {
+            let current = self.next_write_gen;
+            self.next_write_gen += 1;
+            current
+        };
         let entry = Pending {
             chunk: Arc::from(chunk),
             time,
             stage,
             copy,
+            #[cfg(not(target_arch = "wasm32"))]
             generation,
             dispatched: false,
         };
