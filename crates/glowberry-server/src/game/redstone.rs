@@ -57,7 +57,9 @@ impl EntityView for Present<'_> {
     fn player_near(&self, pos: BlockPos, radius: i32) -> bool {
         self.players.iter().any(|player| {
             let [x, y, z] = player.position;
+            // Only living, non-spectating players keep fire spreading.
             player.game_mode != GameMode::Spectator
+                && !player.vitals.is_dead()
                 && (x - f64::from(pos.x)).powi(2)
                     + (y - f64::from(pos.y)).powi(2)
                     + (z - f64::from(pos.z)).powi(2)

@@ -54,6 +54,9 @@ impl Game {
             }
             self.tick_precipitation(pos, speed);
         }
+        if speed <= 0 {
+            return;
+        }
         let Some(chunk) = self.world.loaded(pos) else {
             return;
         };
