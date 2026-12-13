@@ -540,7 +540,8 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
         thread_counts.unwrap_or_else(|| if far { vec![28] } else { vec![1, 2, 4, 8] });
     if let (Some(reference), Some(output)) = (fingerprint.get(1), &json_out)
         && (Path::new(reference) == Path::new(output)
-            || (Path::new(output).exists()
+            || (Path::new(reference).exists()
+                && Path::new(output).exists()
                 && std::fs::canonicalize(reference)? == std::fs::canonicalize(output)?))
     {
         return Err("use different files for the reference and JSON results".into());
@@ -610,6 +611,9 @@ pub fn run_pregen(mut args: impl Iterator<Item = String>) -> Result<()> {
                 || sample["centre_z"] != centre_z
             {
                 return Err("unexpected pregeneration world settings".into());
+            }
+            if !fingerprint.is_empty() && sample["correct"] != true {
+                return Err("benchmark did not confirm the fingerprint".into());
             }
             if fingerprint
                 .first()
