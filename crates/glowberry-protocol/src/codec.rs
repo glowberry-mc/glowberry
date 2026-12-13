@@ -219,7 +219,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-pub(crate) fn valid_identifier(id: &str) -> bool {
+pub fn valid_identifier(id: &str) -> bool {
     let (namespace, path) = id.split_once(':').unwrap_or(("", id));
     let common = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-".contains(&c);
     namespace != ".."

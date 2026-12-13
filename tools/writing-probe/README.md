@@ -16,8 +16,11 @@ after resolved components and the colours of NBT values. With `interpret`
 enabled, strings stay literal and structured components resolve recursively.
 An invalid list, including a player's numeric position, produces empty text.
 In a valid list the remaining components follow the first component's
-existing siblings. A selector with trailing characters invalidates the
-whole sign face. Vanilla logs warnings for these malformed inputs.
+existing siblings. An interpreted component with a malformed style,
+click event or hover event becomes empty text. Trailing characters after
+a selector or block position invalidate the whole sign face in `messages`.
+An invalid `filtered_messages` list is dropped on its own. Vanilla logs
+warnings for these malformed inputs.
 
 The `load` rows show the saved tags unpacked by a chunk before and after
 players join. The last column records whether unpacking marked the chunk
@@ -46,9 +49,14 @@ tick. Both faces, all pages and their filtered variants share one allowance.
 There are 128 lookups, counting each selector search and each block or
 player read, even for plain NBT or a missing path. The size allowance is
 1 MiB. Each tag costs 96 bytes plus its strings, keys and array data.
-This counts the input, styled NBT tokens, interpreted values, selector
-results and every copy of a separator. Resolution stops at 64 component
-levels or 128 levels of nested NBT.
+This counts the input, source snapshots, styled NBT tokens, interpreted
+values, selector results and every copy of a separator. Before copying a
+block entity or held item, the resolver checks its live data against the
+remaining allowance. It charges the larger of the live and saved sizes
+once per source, even if the path is missing. Later lookups in the same
+book or sign reuse that snapshot. Reading a player's position does not
+copy their held item. Resolution stops at 64 component levels or 128
+levels of nested NBT.
 
 If a limit is exceeded, Glowberry replaces the current line or page variant
 and all remaining entries with empty text. Completed entries are kept.

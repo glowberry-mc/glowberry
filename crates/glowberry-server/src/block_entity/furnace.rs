@@ -95,8 +95,8 @@ pub struct Furnace {
     duration: i32,
     speed: f32,
     recipe: Option<&'static CookingRecipe>,
-    recipes_used: Compound,
-    extra: Compound,
+    pub(crate) recipes_used: Compound,
+    pub(crate) extra: Compound,
 }
 
 #[derive(Default)]

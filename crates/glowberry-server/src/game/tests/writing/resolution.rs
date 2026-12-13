@@ -66,44 +66,52 @@ fn opening_in_hand_requires_level_two_to_expand_selectors() {
     }
 }
 
-#[test]
-fn interpreted_lists_must_be_components_all_the_way_down() {
+fn interpret(data: &str, keys: &[&str]) -> Box<[Tag]> {
     let (_dir, mut game, _) = readers();
-    let data = commands::probe_tag(
-        r#"{id:"minecraft:stone",components:{"minecraft:custom_data":{
-        mixed:["hi",42],bad:[{a:1}],bad_text:[{text:1}],bad_extra:[{text:"hi",extra:[42]}],
-        nested:[["a","b"],"c"],later:["a",["b","c"],"d"]
-    }}}"#,
+    let data = Compound::new().with("id", "minecraft:stone").with(
+        "components",
+        Compound::new().with("minecraft:custom_data", commands::probe_tag(data)),
     );
     game.players[1]
         .inventory
         .set_slot(HOTBAR.start, ItemStack::from_nbt(&data).unwrap());
-    let input = [
-        "Pos",
-        "mixed",
-        "bad",
-        "bad_text",
-        "bad_extra",
-        "nested",
-        "later",
-    ]
-    .map(|key| {
-        let path = if key == "Pos" {
-            key.to_owned()
-        } else {
-            format!(r#"SelectedItem.components."minecraft:custom_data".{key}"#)
-        };
-        Tag::compound(
-            Compound::new().with(
-                "raw",
-                Compound::new()
-                    .with("nbt", path)
-                    .with("entity", "Reader")
-                    .with("interpret", true),
-            ),
-        )
-    });
-    let result = place(&mut game, book(input));
+    let input = keys
+        .iter()
+        .map(|&key| {
+            let path = if key == "Pos" {
+                key.to_owned()
+            } else {
+                format!(r#"SelectedItem.components."minecraft:custom_data".{key}"#)
+            };
+            Tag::compound(
+                Compound::new().with(
+                    "raw",
+                    Compound::new()
+                        .with("nbt", path)
+                        .with("entity", "Reader")
+                        .with("interpret", true),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    place(&mut game, book(input))
+}
+
+#[test]
+fn interpreted_lists_must_be_components_all_the_way_down() {
+    let result = interpret(
+        r#"{mixed:["hi",42],bad:[{a:1}],bad_text:[{text:1}],bad_extra:[{text:"hi",extra:[42]}],
+        nested:[["a","b"],"c"],later:["a",["b","c"],"d"]}"#,
+        &[
+            "Pos",
+            "mixed",
+            "bad",
+            "bad_text",
+            "bad_extra",
+            "nested",
+            "later",
+        ],
+    );
     for page in &result[..5] {
         assert_eq!(page.as_compound().unwrap().str("raw"), Some(""));
     }
@@ -117,6 +125,74 @@ fn interpreted_lists_must_be_components_all_the_way_down() {
             "{raw:{text:'a',extra:[{text:'b',extra:['c']},'d']}}"
         ))
     );
+}
+
+#[test]
+fn invalid_interpreted_styles_and_events_only_blank_the_bad_component() {
+    let result = interpret(
+        r#"{color:{text:"hi",color:123},bold:{text:"hi",bold:"nope"},
+        hover:{text:"hi",hover_event:{action:"show_text"}},
+        click:{text:"hi",click_event:{action:"bogus"}},
+        command:{text:"hi",click_event:{action:"run_command",command:42}},
+        nested:{text:"hi",hover_event:{action:"show_text",value:{text:"x",italic:"no"}}},
+        valid:{text:"hi",bold:true,color:"red",hover_event:{action:"show_text",value:"ok"}}}"#,
+        &[
+            "color", "bold", "hover", "click", "command", "nested", "valid",
+        ],
+    );
+    for page in &result[..6] {
+        assert_eq!(page.as_compound().unwrap().str("raw"), Some(""), "{page:?}");
+    }
+    assert_eq!(
+        result[6],
+        Tag::compound(commands::probe_tag(
+            "{raw:{text:'hi',bold:true,color:'red',hover_event:{action:'show_text',value:'ok'}}}"
+        ))
+    );
+}
+
+#[test]
+fn chest_sources_count_once_even_when_the_path_is_missing() {
+    use crate::block_entity::{StorageBlockEntity, StorageKind};
+
+    let (_dir, mut game, _) = readers();
+    let pos = BlockPos::new(1, 140, 0);
+    game.world.set_block(pos, block::CHEST);
+    // One stack fits the allowance, two exceed it on the strings alone.
+    let pad = Tag::list(vec![Tag::string("a"); 6_000]);
+    let item = ItemStack::from_nbt(&Compound::new().with("id", "minecraft:stone").with(
+        "components",
+        Compound::new().with("minecraft:custom_data", Compound::new().with("pad", pad)),
+    ))
+    .unwrap();
+    let mut chest = StorageBlockEntity::new(StorageKind::Chest);
+    chest.items[0] = item.clone();
+    game.world
+        .set_block_entity(pos, BlockEntityData::Storage(chest.clone()));
+    let miss = Tag::compound(commands::probe_tag(
+        "{raw:{nbt:'missing',block:'~1 ~ ~'},filtered:'keep'}",
+    ));
+    let id = Tag::compound(commands::probe_tag(
+        "{raw:{nbt:'id',block:'1 140 0'},filtered:'tail'}",
+    ));
+    let mut pages = vec![miss; 127];
+    pages.push(id);
+    let input = book(pages);
+    let result = place(&mut game, input.clone());
+    assert_eq!(
+        result[0].as_compound().unwrap().str("filtered"),
+        Some("keep")
+    );
+    let last = result[127].as_compound().unwrap();
+    assert!(last.compound("raw").is_some());
+    assert_eq!(last.str("filtered"), Some("tail"));
+
+    chest.items[1] = item;
+    game.world
+        .set_block_entity(pos, BlockEntityData::Storage(chest));
+    let result = place(&mut game, input);
+    let empty = Tag::compound(commands::probe_tag("{raw:'',filtered:''}"));
+    assert!(result.iter().all(|page| page == &empty));
 }
 
 #[test]
