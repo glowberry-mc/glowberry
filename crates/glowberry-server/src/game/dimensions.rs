@@ -264,7 +264,7 @@ impl Game {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 for index in 0..self.players.len() {
-                    self.wake_player(index);
+                    self.wake_without_progress(index);
                 }
                 self.save_players();
                 self.shutdown_entities();
@@ -359,20 +359,39 @@ impl Game {
         player.send(&player.experience.packet());
 
         self.pair_with_others(&player);
+        self.add_player(player)
+    }
+
+    /// Joins and dimension transfers change both the chunk views and the
+    /// number of players needed to skip the night.
+    pub(super) fn add_player(&mut self, player: Player) -> usize {
+        let active = player.game_mode != play::GameMode::Spectator;
         self.players.push(player);
+        if active {
+            self.sleep_progress(false);
+        }
         self.views_changed = true;
         self.players.len() - 1
+    }
+
+    pub(super) fn remove_player(&mut self, index: usize, was_sleeping: bool) -> Player {
+        let player = self.players.remove(index);
+        self.views_changed = true;
+        if player.game_mode != play::GameMode::Spectator {
+            self.sleep_progress(was_sleeping);
+        }
+        player
     }
 
     /// Takes player `index` out of this dimension and enters `dimension`,
     /// where the caller adds them.
     pub(super) fn take_player(&mut self, index: usize, dimension: Dimension) -> Player {
         debug_assert_ne!(dimension, self.dimension());
+        let was_sleeping = self.players[index].sleep.bed.is_some();
         self.leave_bed(index);
         self.close_open_container(index, false);
         self.cancel_bow(index);
-        let player = self.players.remove(index);
-        self.views_changed = true;
+        let player = self.remove_player(index, was_sleeping);
         // Those left behind see the player go.
         let gone = encode(&play::RemoveEntities(&[player.entity_id]));
         self.players.iter().for_each(|p| p.send_bytes(gone.clone()));

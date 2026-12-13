@@ -1119,6 +1119,11 @@ impl World {
         std::mem::take(&mut self.state_mut().players_read)
     }
 
+    /// Retry the join next tick without reading the file again.
+    pub fn defer_join(&mut self, read: PlayerRead) {
+        self.state_mut().players_read.push(read);
+    }
+
     /// Queues a player's file to be written on the IO thread.
     pub fn save_player(&self, uuid: u128, data: PlayerData, rest: crate::player_data::Rest) {
         self.send_file_request(Request::SavePlayer {

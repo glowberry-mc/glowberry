@@ -84,5 +84,18 @@ ordinary and straw beds. `group.txt` records a thunderstorm with one sleeper,
 one other player, a spectator and a player in the Nether. The level ticks
 without advancing the server clock so the jump to dawn is visible on its own.
 
+`conditions.txt` checks both halves of the bed under different blocks and
+the bounds of the nearby monster check. `hits.txt` distinguishes zero damage,
+immunity and the cooldown on a previous hit. `villager.txt` records the
+effect of breaking and replacing the bed before or after the villager ticks.
+`progress.txt` follows the overlay through waking, joining, leaving, game
+mode changes and dawn.
+
+`packets.txt` records the view, clock, rain and nearby player after a death
+32 chunks from a bed or anchor in the same dimension. The probe then saves
+a sleeping player with the bed head, foot and exit in three different chunks
+and exits without logging out. The script starts a second server on the
+saved world to record the bed and player before and after login in `reload.txt`.
+
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
 `GLOWBERRY_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.
