@@ -576,6 +576,17 @@ unsafe fn zoom_section_aligned_avx2(
                 let jz_lo = unsafe { _mm256_loadu_pd(jz.as_ptr()) };
                 let jz_hi = unsafe { _mm256_loadu_pd(jz.as_ptr().add(4)) };
 
+                let x_count = x_hi - x_lo;
+                let mut dx2_lo = [_mm256_setzero_pd(); 4];
+                let mut dx2_hi = [_mm256_setzero_pd(); 4];
+                for k in 0..x_count {
+                    let fx = _mm256_set1_pd(((wx0 + k) as f64) * 0.25);
+                    let dx_lo = _mm256_add_pd(fx, jx_lo);
+                    let dx_hi = _mm256_add_pd(_mm256_sub_pd(fx, one), jx_hi);
+                    dx2_lo[k] = _mm256_mul_pd(dx_lo, dx_lo);
+                    dx2_hi[k] = _mm256_mul_pd(dx_hi, dx_hi);
+                }
+
                 for y in y_lo..y_hi {
                     let fy = _mm256_set1_pd(((wy0 + (y - y_lo)) as f64) * 0.25);
                     let fy_off = _mm256_sub_pd(fy, cby);
@@ -593,12 +604,9 @@ unsafe fn zoom_section_aligned_avx2(
                         let dz2_dy2_lo = _mm256_add_pd(_mm256_mul_pd(dz_lo, dz_lo), dy2_lo);
                         let dz2_dy2_hi = _mm256_add_pd(_mm256_mul_pd(dz_hi, dz_hi), dy2_hi);
                         let row = y_off | (z << 4);
-                        for x in x_lo..x_hi {
-                            let fx = _mm256_set1_pd(((wx0 + (x - x_lo)) as f64) * 0.25);
-                            let dx_lo = _mm256_add_pd(fx, jx_lo);
-                            let dx_hi = _mm256_add_pd(_mm256_sub_pd(fx, one), jx_hi);
-                            let d_lo = _mm256_add_pd(dz2_dy2_lo, _mm256_mul_pd(dx_lo, dx_lo));
-                            let d_hi = _mm256_add_pd(dz2_dy2_hi, _mm256_mul_pd(dx_hi, dx_hi));
+                        for k in 0..x_count {
+                            let d_lo = _mm256_add_pd(dz2_dy2_lo, dx2_lo[k]);
+                            let d_hi = _mm256_add_pd(dz2_dy2_hi, dx2_hi[k]);
 
                             let m4 = _mm256_min_pd(d_lo, d_hi);
                             let m2 = _mm_min_pd(
@@ -612,7 +620,7 @@ unsafe fn zoom_section_aligned_avx2(
                             let mask_hi =
                                 _mm256_movemask_pd(_mm256_cmp_pd::<_CMP_EQ_OQ>(d_hi, min_v));
                             let mask = (mask_lo | (mask_hi << 4)) as u32;
-                            out[row + x] = cb[mask.trailing_zeros() as usize];
+                            out[row + x_lo + k] = cb[mask.trailing_zeros() as usize];
                         }
                     }
                 }
