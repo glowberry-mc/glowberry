@@ -726,7 +726,13 @@ impl Game {
                 // Sim has no players, entities or loot image. Only the
                 // scheduled work above can feed back into its blocks.
                 #[cfg(feature = "block-updates")]
-                _ if self.world.bounds.is_some() => {}
+                _ if self.world.bounds.is_some() => {
+                    if let block::Effect::BlockEvent(event) = effect
+                        && let Some(trace) = &mut self.world.trace
+                    {
+                        trace.push(crate::world::Traced::Executed(event));
+                    }
+                }
                 block::Effect::Drops { pos, state } => {
                     if !self
                         .world

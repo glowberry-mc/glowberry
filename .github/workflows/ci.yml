@@ -89,8 +89,19 @@ jobs:
             javac -nowarn -cp "$classpath" -d "target/tools-check/$(basename "$source" .java)" "$source"
           done
 
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      # Cargo unifies features across selected packages. Keep the simulator's
+      # embedded server out of the default server checks.
+      - name: Check the server's default features and run Clippy
+        run: |
+          cargo tree --locked --workspace --exclude glowberry-block-updates \
+            --invert glowberry-server --depth 0 --format '{f}' | grep -Fx 'default,plugins'
+          cargo clippy --locked --workspace --exclude glowberry-block-updates --all-targets -- -D warnings
+
+      - name: Check the standalone block simulator
+        run: |
+          cargo clippy --locked -p glowberry-block-updates -p glowberry-server --no-default-features --all-targets -- -D warnings
+          cargo test --locked -p glowberry-block-updates
+          cargo test --locked -p glowberry-server --no-default-features --features block-updates --lib standalone
 
       # Bare wasm also catches accidental dependencies on a host RNG.
       - name: Build the embedded libraries
@@ -127,7 +138,7 @@ jobs:
           cargo check --locked -p glowberry-server --no-default-features
 
       - name: Run tests
-        run: cargo test --workspace
+        run: cargo test --locked --workspace --exclude glowberry-block-updates
 
   # Pushes to main only run the checks: the pull request already ran the rest
   # on the same code, and main's cache keeps the Cargo downloads warm for PRs.

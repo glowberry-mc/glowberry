@@ -377,7 +377,7 @@ impl World {
     /// Queues a block event for this tick's block event phase. Asking twice
     /// for one that has yet to run is asking once.
     pub fn queue_block_event(&mut self, event: BlockEvent) {
-        #[cfg(any(test, feature = "block-updates"))]
+        #[cfg(test)]
         if let Some(trace) = &mut self.trace {
             trace.push(super::Traced::Event(event));
         }

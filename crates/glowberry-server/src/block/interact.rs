@@ -167,7 +167,53 @@ fn place(
             _ => UseResult::Refused,
         };
     };
+    place_chosen(level, item, placement, pos, state)
+}
 
+#[cfg(feature = "block-updates")]
+impl BlockWorld<'_> {
+    /// The simulator supplies the exact target and block (including wall
+    /// variants). A refused click must never redirect to the next position.
+    pub(crate) fn place_at(
+        &mut self,
+        actor: &Actor<'_>,
+        pos: BlockPos,
+        block: BlockId,
+        configure: impl FnOnce(BlockState) -> Option<BlockState>,
+    ) -> Option<()> {
+        let item = actor.main_hand;
+        let placement = match self.rules.item(item.item()) {
+            ItemPlacement::None | ItemPlacement::OperatorOnly(_) => return None,
+            ItemPlacement::TwoTall(_) => ItemPlacement::TwoTall(block),
+            _ => ItemPlacement::Block(block),
+        };
+        let hit = BlockHit {
+            pos,
+            face: Direction::Up,
+            cursor: [0.5, 0.0, 0.5],
+            inside: false,
+            world_border: false,
+        };
+        let (target, chosen) = choose_state(self, actor, item, hit, placement, &[])?;
+        if target != pos {
+            return None;
+        }
+        let state = configure(chosen)?;
+        if state != chosen && !(self.rules.behaviour(state).supported)(self, pos, state) {
+            return None;
+        }
+        (place_chosen(self, item, placement, pos, state) == UseResult::Placed).then_some(())
+    }
+}
+
+/// Complete a placement once the target and its supported state are known.
+fn place_chosen(
+    level: &mut BlockWorld<'_>,
+    item: &ItemStack,
+    placement: ItemPlacement,
+    pos: BlockPos,
+    state: BlockState,
+) -> UseResult {
     if let ItemPlacement::TwoTall(_) = placement {
         // Make room for the upper half without disturbing the neighbours.
         let above = relative(pos, Direction::Up);

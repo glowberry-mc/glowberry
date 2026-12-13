@@ -162,7 +162,11 @@ impl LightWorld for Loaded<'_> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Traced {
     Set(BlockPos, BlockState),
+    // The vanilla probe observes requests, even those that never run.
+    #[cfg(test)]
     Event(scheduled::BlockEvent),
+    #[cfg(feature = "block-updates")]
+    Executed(scheduled::BlockEvent),
 }
 
 /// Changes produced by ticking world time and weather for one game tick.
@@ -830,7 +834,14 @@ impl World {
     #[cfg(feature = "block-updates")]
     pub(crate) fn tick_simulation(&mut self) {
         self.begin_tick(self.time + 1);
+        self.settle_simulation_light();
+    }
+
+    #[cfg(feature = "block-updates")]
+    pub(crate) fn settle_simulation_light(&mut self) {
         self.light.drain(&mut Loaded(&mut self.chunks));
+        // Clear both the changed chunk list and its section masks. No viewers.
+        self.light_updates(|_| false);
     }
 
     /// As [`Self::tick`], at the game time another dimension has reached.
@@ -1345,6 +1356,9 @@ impl World {
             }
             // The simulation starts as air. Allocate a column on its first edit.
             if !self.chunks.contains_key(&at) {
+                if state == block::AIR {
+                    return Some(block::AIR);
+                }
                 self.chunks
                     .insert(at, Box::new(Chunk::empty_in(self.height)));
                 self.light.chunk_loaded(at.x, at.z);

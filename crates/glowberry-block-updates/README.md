@@ -31,17 +31,27 @@ fn main() -> Result<(), Error> {
 
 - `Sim::new(min, max)` starts at tick zero with air throughout. Supply ordered,
   inclusive corners in overworld coordinates (y from -64 to 319). Chunks
-  allocate on first write. A piston stops if the stroke would move a block
+  allocate on the first change. Filling untouched air with air costs no
+  chunks. A piston stops if the stroke would move a block
   outside the box.
-- `set(pos, state)` writes a state and notifies its neighbours. `place` first
-  shapes it against its neighbours, for example to connect dust. `fill(min,
-  max, state)` checks both corners before writing in x, then y, then z order.
+- `set(pos, state)` writes a state and notifies its neighbours. `fill(min,
+  max, state)` accepts any two opposite corners, checks both and orders each
+  axis independently. It includes both ends and writes in ascending order,
+  with x changing fastest, then y, then z.
+- `place(pos, state)` uses the server's player placement rules at that exact
+  position. It returns `Error::BadState` without writing if the target cannot
+  be replaced or the block cannot stay there. Isolated dust starts as a
+  cross. Repeaters and comparators placed against power react on the next tick.
 - `use_block(pos)` uses an empty hand to switch a lever, press a button,
-  change a repeater's delay or tune a note block.
+  change a repeater's delay, toggle a comparator's mode, invert a daylight
+  detector or tune a note block. It also opens and closes doors, trapdoors
+  and fence gates that can be operated by hand.
 - State strings accept either `stone` or `minecraft:stone` and optional
-  properties such as `repeater[delay=2,facing=west]`. Unspecified properties
-  keep their defaults. Edits return `Error::UnknownBlock`, `Error::BadState`
-  or `Error::OutOfBounds` on failure.
+  properties such as `repeater[delay=2,facing=west]`. Omitted properties
+  come from the default state for `set` and `fill`, or from placement for
+  `place`. Placed wire always takes its connections and power from the circuit.
+  Edits return `Error::UnknownBlock`, `Error::BadState` or `Error::OutOfBounds`
+  on failure.
 - `get(pos)` returns the namespaced id and all properties. `state_id(pos)`
   returns the numeric state id for this build's Minecraft version. Outside
   the box both read as `minecraft:void_air`.
@@ -49,10 +59,13 @@ fn main() -> Result<(), Error> {
   a second for normal speed. Immediate edits carry the current tick. Changes
   during a step carry the new tick.
 - `drain_changes()` returns every write in order as `Change { tick, pos,
-  state }`, including intermediate `moving_piston` states. `drain_events()`
-  returns `Event { tick, pos, kind, data }` in queue order, including piston
-  strokes and notes. As in the probe, events are recorded when requested,
-  before deduplication. Drain both regularly. Each clears only its own history.
+  state }`, including intermediate `moving_piston` states.
+- `drain_events()` returns accepted block events such as piston strokes and
+  notes in execution order as `Event { tick, pos, kind, data }`. Duplicate
+  pending requests count once. Cancelled and rejected requests produce no
+  event. An event queued by an edit appears when `step()` runs it and carries
+  that step's tick, the same as any `moving_piston` writes it causes.
+  Drain both histories regularly. Each drain clears only its own history.
 
 There are no players or other entities. Plates and tripwires sense nothing.
 Primed TNT and falling blocks leave the grid without an entity, so TNT never
@@ -72,10 +85,13 @@ cargo test -p glowberry-server --no-default-features --features block-updates --
 cargo build -p glowberry-block-updates --target wasm32-unknown-unknown --release
 ```
 
-The replay compares the simulator with the server on `repeater_delays`,
+The replay checks edit and step timestamps and compares the simulator with
+the server on `repeater_delays`,
 `piston_qc` and `observer_chain`. Set `GLOWBERRY_REDSTONE_TRACE` to the
 [probe's](../../tools/redstone-probe/README.md) `vanilla.txt` to check the
-same changes, block events and tick snapshots against vanilla too.
+same changes, block events and tick snapshots against vanilla too. The probe
+records event requests. In these three layouts every request runs once in
+the tick the probe records it.
 
 The build also links a measurement binary at
 `target/wasm32-unknown-unknown/release/glowberry-block-updates.wasm`.

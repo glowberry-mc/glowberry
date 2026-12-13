@@ -3,12 +3,15 @@
 
 use std::{rc::Rc, time::Duration};
 
-use glowberry_data::{BlockState, ParseBlockStateError};
+use glowberry_data::{BlockState, ParseBlockStateError, block, property::FACING};
+use glowberry_light::Height;
+use glowberry_protocol::item::ItemStack;
 pub use glowberry_protocol::packets::block::BlockPos as Pos;
 
 use super::{BlockWorld, Game, Shared, World, commands::Commands, flags};
 use crate::{
     Config,
+    block::{HORIZONTAL, is_daylight_detector},
     host::Host,
     world::{Traced, embedded::Bounds},
 };
@@ -57,11 +60,15 @@ pub struct Sim {
 impl Sim {
     /// Both corners are inclusive. Heights must fit in the overworld.
     pub fn new(min: Pos, max: Pos) -> Self {
+        let bounds = Bounds { min, max };
+        let height = Height::OVERWORLD;
+        assert!(
+            bounds.contains(min) && min.y >= height.min_y && max.y < height.max_y(),
+            "simulation corners must be ordered and within overworld height: {min:?} to {max:?}"
+        );
         let host = Host::new(Box::new(|| Duration::ZERO), 42);
         let game = host.run(|| {
-            let bounds = Bounds { min, max };
             let world = World::simulation(bounds);
-            assert!(bounds.contains(min) && min.y >= world.min_y() && max.y <= world.max_y());
             Game::with_commands(
                 Shared::local(Config::local_defaults()),
                 world,
@@ -84,15 +91,17 @@ impl Sim {
         }
     }
 
-    fn edit(&mut self, apply: impl FnOnce(&mut BlockWorld<'_>)) {
+    fn edit<T>(&mut self, apply: impl FnOnce(&mut BlockWorld<'_>) -> T) -> T {
         let game = &mut self.game;
-        self.host.run(|| {
+        let result = self.host.run(|| {
             let mut level = BlockWorld::new(&mut game.world, &game.rules, &mut game.changes);
-            apply(&mut level);
+            let result = apply(&mut level);
             let effects = level.effects;
             game.apply_effects(effects);
+            result
         });
         self.record();
+        result
     }
 
     /// Write a state as setblock does, notifying neighbours.
@@ -100,26 +109,50 @@ impl Sim {
         self.fill(pos, pos, state)
     }
 
-    /// Shape a state against neighbouring blocks before writing it.
+    /// Place at this exact position, using the block's player placement rules.
+    /// A blocked or unsupported placement returns `BadState` without writing.
     pub fn place(&mut self, pos: Pos, state: &str) -> Result<(), Error> {
         self.check(pos)?;
-        let state = parse(state)?;
+        let requested = parse(state)?;
+        let item = ItemStack::new(requested.block().as_item(), 1, None);
+        let mut actor = super::redstone::builder(pos, &item);
+        // Keep just the explicit keys. The parser has checked their values.
+        let keys = state
+            .split_once('[')
+            .into_iter()
+            .flat_map(|(_, properties)| properties.split(','))
+            .filter_map(|pair| pair.split_once('=').map(|(key, _)| key.trim()));
+        // Face along the requested axis so a repeater checks the right sides for locking.
+        if keys.clone().any(|key| key == "facing")
+            && let Some(facing) = requested.get(FACING)
+            && let Some(turn) = HORIZONTAL.iter().position(|&dir| dir == facing)
+        {
+            actor.yaw = turn as f32 * 90.0;
+        }
         self.edit(|level| {
-            let shaped = level.shaped_by_neighbours(pos, state);
-            level.set_block(pos, shaped, flags::DEFAULT);
-        });
-        Ok(())
+            level.place_at(&actor, pos, requested.block(), |mut placed| {
+                // Dust always takes its shape and power from the circuit.
+                if requested.block() != block::REDSTONE_WIRE.block() {
+                    for key in keys {
+                        placed = placed.with_str(key, requested.get_str(key)?)?;
+                    }
+                }
+                Some(placed)
+            })
+        })
+        .ok_or_else(|| Error::BadState(state.into()))
     }
 
-    /// Write an inclusive region in probe order, with x changing fastest.
+    /// Fill between any two opposite corners, inclusive, with x changing fastest.
     pub fn fill(&mut self, min: Pos, max: Pos, state: &str) -> Result<(), Error> {
         self.check(min)?;
         self.check(max)?;
         let state = parse(state)?;
         self.edit(|level| {
-            for z in min.z..=max.z {
-                for y in min.y..=max.y {
-                    for x in min.x..=max.x {
+            let range = |a: i32, b: i32| a.min(b)..=a.max(b);
+            for z in range(min.z, max.z) {
+                for y in range(min.y, max.y) {
+                    for x in range(min.x, max.x) {
                         level.set_block(Pos::new(x, y, z), state, flags::DEFAULT);
                     }
                 }
@@ -131,6 +164,9 @@ impl Sim {
     /// Use the block as a player with an empty hand.
     pub fn use_block(&mut self, pos: Pos) -> Result<(), Error> {
         self.check(pos)?;
+        if is_daylight_detector(self.game.world.block(pos)) {
+            self.game.world.settle_simulation_light();
+        }
         self.edit(|level| level.use_empty_hand(pos));
         Ok(())
     }
@@ -168,7 +204,9 @@ impl Sim {
         for entry in self.game.world.trace.as_mut().unwrap().drain(..) {
             match entry {
                 Traced::Set(pos, state) => self.changes.push((tick, pos, state)),
-                Traced::Event(event) => self.events.push(Event {
+                #[cfg(test)]
+                Traced::Event(_) => {}
+                Traced::Executed(event) => self.events.push(Event {
                     tick,
                     pos: event.pos,
                     kind: event.kind,
@@ -191,8 +229,23 @@ impl Sim {
             .collect()
     }
 
-    /// Block events in queue order, as recorded by the redstone probe.
+    /// Events accepted by their blocks, in execution order. The tick is the
+    /// step that ran the event, even if an earlier edit queued it.
     pub fn drain_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
     }
+}
+
+#[test]
+fn standalone_air_fill_keeps_untouched_chunks_sparse() {
+    let min = Pos::new(0, 0, 0);
+    let max = Pos::new(159, 0, 159);
+    let mut sim = Sim::new(min, max);
+    sim.fill(min, max, "air").unwrap();
+    assert_eq!(sim.game.world.loaded_chunks(), 0);
+
+    sim.set(min, "stone").unwrap();
+    sim.fill(min, max, "air").unwrap();
+    assert_eq!(sim.game.world.loaded_chunks(), 1);
+    assert_eq!(sim.get(min), "minecraft:air");
 }

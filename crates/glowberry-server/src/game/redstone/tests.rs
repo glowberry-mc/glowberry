@@ -632,7 +632,7 @@ fn redstone_bench() {
     fs::write(Path::new(&path), out).unwrap();
 }
 
-/// Drive only the public API, comparing every write, queued event and
+/// Drive only the public API, comparing every write, executed event and
 /// end-of-tick state delta with the server and, when available, the probe.
 #[cfg(feature = "block-updates")]
 #[test]
@@ -679,15 +679,23 @@ fn standalone_matches_redstone_traces() {
                     _ => panic!("unsupported action in {}", layout.name),
                 }
             }
-            // The probe groups edits just before a step with that step.
+            // The probe groups edits with the following step. Check their
+            // timestamps separately before combining the two sets of writes.
+            let mut writes = sim.drain_changes();
+            assert!(sim.drain_events().is_empty());
             if tick == 0 {
-                sim.drain_changes();
-                sim.drain_events();
+                writes.clear();
             } else {
+                for change in &writes {
+                    assert_eq!(change.tick, (tick - 1) as u64, "{} {change:?}", layout.name);
+                }
                 assert_eq!(sim.step(), tick as u64);
+                for change in sim.drain_changes() {
+                    assert_eq!(change.tick, tick as u64, "{} {change:?}", layout.name);
+                    writes.push(change);
+                }
             }
-            let changes: Vec<_> = sim
-                .drain_changes()
+            let changes: Vec<_> = writes
                 .into_iter()
                 .map(|change| {
                     let id = change.state.parse::<BlockState>().unwrap().id();
@@ -697,7 +705,10 @@ fn standalone_matches_redstone_traces() {
             let events: Vec<_> = sim
                 .drain_events()
                 .into_iter()
-                .map(|event| format!("{} {} {}", layout.at(event.pos), event.kind, event.data))
+                .map(|event| {
+                    assert_eq!(event.tick, tick as u64, "{} {event:?}", layout.name);
+                    format!("{} {} {}", layout.at(event.pos), event.kind, event.data)
+                })
                 .collect();
             let snapshot = layout.snapshot(&mut previous, |pos| sim.state_id(pos));
             for (source, (trace, cases)) in &references {
@@ -706,7 +717,8 @@ fn standalone_matches_redstone_traces() {
                 let expected = &trace[&(index, name, tick)];
                 let lines = |key| expected.get(key).map_or(&[][..], Vec::as_slice);
                 assert_eq!(lines("s"), changes, "{source} {name} tick {tick}");
-                // Events expose position, kind and data. The probe also names the block.
+                // All requests in these three layouts run in the same tick.
+                // The probe also names the block.
                 let queued: Vec<_> = lines("e")
                     .iter()
                     .map(|line| {
