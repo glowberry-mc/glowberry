@@ -38,9 +38,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use glowberry_anvil::Compression;
 use glowberry_anvil::{ChunkData, GameRules, LevelData, PlayerData, WeatherData, WorldClocks};
+#[cfg(not(target_arch = "wasm32"))]
+use glowberry_anvil::{Compression, Compressor};
 #[cfg(feature = "embedded")]
 mod inline;
 #[cfg(not(feature = "embedded"))]
@@ -52,6 +52,8 @@ use tracing::{debug, error, info};
 
 use crate::entity::mob::MobRegistry;
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::generation::{EncodedSave, SaveJob};
 use super::{
     Dimension, View,
     chunk::{Chunk, ChunkPos},
@@ -85,6 +87,43 @@ pub(super) fn write_region(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn write_region_with(
+    storage: &mut RegionStorage,
+    compressor: &mut Compressor,
+    pos: ChunkPos,
+    bytes: &[u8],
+) -> glowberry_anvil::Result<()> {
+    #[cfg(feature = "embedded")]
+    let RegionStorage::Disk(storage) = storage else {
+        return storage.write(pos.x, pos.z, bytes);
+    };
+    let compressed = timing::COMPRESS.measure(|| compressor.compress(bytes));
+    timing::WRITE.measure(|| storage.write_compressed(pos.x, pos.z, &compressed))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_compressed_region(
+    storage: &mut RegionStorage,
+    pos: ChunkPos,
+    compressed: &[u8],
+) -> glowberry_anvil::Result<()> {
+    #[cfg(feature = "embedded")]
+    let RegionStorage::Disk(storage) = storage else {
+        unreachable!("compressed writes only run for disk storage");
+    };
+    timing::WRITE.measure(|| storage.write_compressed(pos.x, pos.z, compressed))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn disk_compression(storage: &RegionStorage) -> Option<Compression> {
+    #[cfg(feature = "embedded")]
+    let RegionStorage::Disk(storage) = storage else {
+        return None;
+    };
+    Some(storage.compression())
+}
+
 pub enum Request {
     Load(ChunkPos),
     #[cfg(not(target_arch = "wasm32"))]
@@ -112,6 +151,9 @@ pub enum Request {
     },
     /// A worldgen job finished.
     Generated(Done),
+    /// A chunk save finished serialising and compressing on a worker thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    EncodedSave(EncodedSave),
     /// A corridor reaches into an already finished or unborrowed chunk.
     #[cfg(not(target_arch = "wasm32"))]
     FindCaveSpider(Vec<[i32; 3]>, Option<[i32; 3]>, Sender<bool>),
@@ -427,7 +469,10 @@ impl Io {
         #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(!matches!(
             request,
-            Request::Generated(_) | Request::FindCaveSpider(..) | Request::Shutdown { .. }
+            Request::Generated(_)
+                | Request::EncodedSave(_)
+                | Request::FindCaveSpider(..)
+                | Request::Shutdown { .. }
         ));
         if self.requests.send(request).is_err() {
             error!("the chunk IO thread has stopped; a request was lost");
@@ -501,7 +546,14 @@ impl Generation {
 
 /// A chunk waiting to be written, its stage if it isn't finished, and its
 /// place among the copies if it is one.
-type Pending = (Box<Chunk>, i64, Option<Stage>, Option<Reserved>);
+struct Pending {
+    chunk: Arc<Chunk>,
+    time: i64,
+    stage: Option<Stage>,
+    copy: Option<Reserved>,
+    generation: u64,
+    dispatched: bool,
+}
 
 struct Worker {
     #[cfg(not(target_arch = "wasm32"))]
@@ -518,8 +570,21 @@ struct Worker {
     placed_rooms: HashMap<ChunkPos, Vec<ChunkPos>>,
     /// Spawners whose chunks are still waiting to be written.
     cave_spawners: HashMap<ChunkPos, Vec<[i32; 3]>>,
-    /// Pending writes, the next one first.
+    /// Pending writes not yet dispatched to workers, the next one first.
     order: VecDeque<ChunkPos>,
+    /// Monotonic generation tag to discard superseded encoded saves.
+    next_write_gen: u64,
+    /// Save jobs currently being serialised/compressed on worker threads.
+    #[cfg(not(target_arch = "wasm32"))]
+    in_flight_writes: usize,
+    /// Requests received while waiting for in-flight saves during a flush.
+    #[cfg(not(target_arch = "wasm32"))]
+    deferred: VecDeque<Request>,
+    /// Reusable buffer and compressor for inline chunk writes.
+    #[cfg(not(target_arch = "wasm32"))]
+    encode_buf: Vec<u8>,
+    #[cfg(not(target_arch = "wasm32"))]
+    compressor: Compressor,
     /// The copies of loaded chunks the game thread is waiting to see
     /// written, here and in the request channel.
     copies: Copies,
@@ -540,6 +605,8 @@ impl Worker {
         copies: Copies,
         loaded: Sender<Loaded>,
     ) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        let compression = disk_compression(&storage).unwrap_or_default();
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             world,
@@ -553,6 +620,15 @@ impl Worker {
             placed_rooms: HashMap::new(),
             cave_spawners: HashMap::new(),
             order: VecDeque::new(),
+            next_write_gen: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            in_flight_writes: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            deferred: VecDeque::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            encode_buf: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            compressor: Compressor::new(compression),
             copies,
             written: 0,
             failed: false,
@@ -563,18 +639,29 @@ impl Worker {
     #[cfg(not(target_arch = "wasm32"))]
     fn run(mut self, requests: Receiver<Request>) -> bool {
         loop {
-            let request = if self.copies_come_first() {
+            if self.copies_come_first() {
                 self.write_next();
                 continue;
+            }
+            let request = if let Some(request) = self.deferred.pop_front() {
+                request
             } else if !self.order.is_empty() {
                 match requests.try_recv() {
                     Ok(request) => request,
                     Err(TryRecvError::Empty) => {
-                        self.write_next();
-                        self.advance();
+                        self.dispatch_writes();
+                        if self.in_flight_writes == 0 {
+                            self.write_next();
+                            self.advance();
+                        }
                         continue;
                     }
                     Err(TryRecvError::Disconnected) => break,
+                }
+            } else if self.in_flight_writes > 0 {
+                match requests.recv() {
+                    Ok(request) => request,
+                    Err(_) => break,
                 }
             } else if self.is_generating() {
                 // Wake now and then to let go of partial chunks.
@@ -605,17 +692,111 @@ impl Worker {
                     Err(_) => break,
                 }
             };
-            if let Request::Shutdown { inbox, time } = request {
-                self.save_unclaimed(&requests, inbox, time);
-                break;
+            match request {
+                Request::Shutdown { inbox, time } => {
+                    self.save_unclaimed(&requests, inbox, time);
+                    break;
+                }
+                Request::Flush(done) => {
+                    self.flush_writes(&requests);
+                    let _ = done.send(());
+                    continue;
+                }
+                other => {
+                    // Hand finished chunks to the game before a later view can cancel
+                    // them or another completion can overtake them.
+                    self.handle(other);
+                    self.advance();
+                    self.dispatch_writes();
+                }
             }
-            // Hand finished chunks to the game before a later view can cancel
-            // them or another completion can overtake them.
-            self.handle(request);
-            self.advance();
         }
+        self.drain_in_flight(&requests);
         self.finish_writes();
         !self.failed
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn drain_in_flight(&mut self, requests: &Receiver<Request>) {
+        while self.in_flight_writes > 0 {
+            match requests.recv() {
+                Ok(Request::EncodedSave(done)) => self.finish_encoded(done),
+                Ok(Request::FindCaveSpider(spots, claim, reply)) => {
+                    self.find_cave_spider(spots, claim, reply);
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn dispatch_writes(&mut self) {
+        let Some(compression) = disk_compression(&self.storage) else {
+            return;
+        };
+        let Generation::Staged(pipeline) = &self.generation else {
+            return;
+        };
+        let threads = pipeline.max_threads();
+        if threads == 0 {
+            return;
+        }
+        let max_in_flight = (threads * 2).clamp(1, 64);
+        while self.in_flight_writes < max_in_flight {
+            let Some(&pos) = self.order.front() else {
+                break;
+            };
+            let has_rooms = self
+                .pending
+                .get(&pos)
+                .is_some_and(|entry| storage::has_room_start(&entry.chunk));
+            if has_rooms {
+                // Rare stronghold/fortress/mineshaft roots check disk room progress.
+                self.write_next();
+                continue;
+            }
+            self.order.pop_front();
+            let entry = self
+                .pending
+                .get_mut(&pos)
+                .expect("queued writes are pending");
+            entry.dispatched = true;
+            self.in_flight_writes += 1;
+            let job = SaveJob {
+                pos,
+                generation: entry.generation,
+                chunk: Arc::clone(&entry.chunk),
+                time: entry.time,
+                stage: entry.stage,
+                compression,
+            };
+            if let Generation::Staged(pipeline) = &self.generation {
+                pipeline.submit_save(job);
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn flush_writes(&mut self, requests: &Receiver<Request>) {
+        loop {
+            self.dispatch_writes();
+            if self.in_flight_writes == 0 {
+                if self.order.is_empty() {
+                    break;
+                }
+                self.write_next();
+                continue;
+            }
+            match requests.recv() {
+                Ok(Request::EncodedSave(done)) => self.finish_encoded(done),
+                Ok(Request::FindCaveSpider(spots, claim, reply)) => {
+                    self.find_cave_spider(spots, claim, reply);
+                }
+                Ok(other) => self.deferred.push_back(other),
+                Err(_) => break,
+            }
+        }
     }
 
     fn save_unclaimed(&mut self, requests: &Receiver<Request>, inbox: Receiver<Loaded>, time: i64) {
@@ -663,7 +844,7 @@ impl Worker {
                 .order
                 .front()
                 .and_then(|pos| self.pending.get(pos))
-                .is_some_and(|(.., copy)| copy.is_some())
+                .is_some_and(|entry| entry.copy.is_some())
     }
 
     fn handle(&mut self, request: Request) {
@@ -746,6 +927,8 @@ impl Worker {
             }
             Request::Generated(done) => self.generated(done),
             #[cfg(not(target_arch = "wasm32"))]
+            Request::EncodedSave(done) => self.finish_encoded(done),
+            #[cfg(not(target_arch = "wasm32"))]
             Request::FindCaveSpider(spots, claim, reply) => {
                 self.find_cave_spider(spots, claim, reply)
             }
@@ -803,8 +986,8 @@ impl Worker {
             self.cave_spawners
                 .get(&pos)
                 .is_some_and(|spawners| spawners.contains(&at))
-                || if let Some((chunk, ..)) = self.pending.get(&pos) {
-                    storage::cave_spider_spawner(chunk, at)
+                || if let Some(entry) = self.pending.get(&pos) {
+                    storage::cave_spider_spawner(&entry.chunk, at)
                 } else {
                     chunks
                         .get(pos)
@@ -833,17 +1016,35 @@ impl Worker {
         copy: Option<Reserved>,
     ) {
         let is_copy = copy.is_some();
-        if self
-            .pending
-            .insert(pos, (chunk, time, stage, copy))
-            .is_none()
-        {
-            timing::WRITES.enter();
-            if is_copy {
-                self.order.push_front(pos);
-            } else {
-                self.order.push_back(pos);
+        let generation = self.next_write_gen;
+        self.next_write_gen += 1;
+        let entry = Pending {
+            chunk: Arc::from(chunk),
+            time,
+            stage,
+            copy,
+            generation,
+            dispatched: false,
+        };
+        match self.pending.insert(pos, entry) {
+            None => {
+                timing::WRITES.enter();
+                if is_copy {
+                    self.order.push_front(pos);
+                } else {
+                    self.order.push_back(pos);
+                }
             }
+            Some(old) if old.dispatched => {
+                // Previous generation was already popped from `order` and sent to a worker;
+                // enqueue the new generation while the stale worker result will be discarded.
+                if is_copy {
+                    self.order.push_front(pos);
+                } else {
+                    self.order.push_back(pos);
+                }
+            }
+            Some(_) => {}
         }
     }
 
@@ -866,9 +1067,11 @@ impl Worker {
         });
         for (pos, mut chunk) in finished {
             // A partial may still be queued from before generation resumed.
-            if self.pending.remove(&pos).is_some() {
+            if let Some(old) = self.pending.remove(&pos) {
                 timing::WRITES.leave();
-                self.order.retain(|&queued| queued != pos);
+                if !old.dispatched {
+                    self.order.retain(|&queued| queued != pos);
+                }
             }
             chunk.dirty = true;
             let entities = timing::READS.measure(|| self.entities.load(pos));
@@ -903,14 +1106,28 @@ impl Worker {
             );
         }
         #[cfg(not(target_arch = "wasm32"))]
-        while self.is_generating() {
-            match requests.recv() {
-                Ok(Request::Generated(done)) => self.generated(done),
-                Ok(Request::FindCaveSpider(spots, claim, reply)) => {
-                    self.find_cave_spider(spots, claim, reply)
+        {
+            let deferred = std::mem::take(&mut self.deferred);
+            for request in deferred {
+                match request {
+                    Request::Generated(done) => self.generated(done),
+                    Request::EncodedSave(done) => self.finish_encoded(done),
+                    Request::FindCaveSpider(spots, claim, reply) => {
+                        self.find_cave_spider(spots, claim, reply)
+                    }
+                    _ => {}
                 }
-                Ok(_) => {}
-                Err(_) => break,
+            }
+            while self.is_generating() {
+                match requests.recv() {
+                    Ok(Request::Generated(done)) => self.generated(done),
+                    Ok(Request::EncodedSave(done)) => self.finish_encoded(done),
+                    Ok(Request::FindCaveSpider(spots, claim, reply)) => {
+                        self.find_cave_spider(spots, claim, reply)
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
             }
         }
         let Generation::Staged(pipeline) = &mut self.generation else {
@@ -989,27 +1206,108 @@ impl Worker {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_encoded(&mut self, done: EncodedSave) {
+        self.in_flight_writes -= 1;
+        let is_current = self
+            .pending
+            .get(&done.pos)
+            .is_some_and(|entry| entry.generation == done.generation);
+        if !is_current {
+            return;
+        }
+        let entry = self
+            .pending
+            .remove(&done.pos)
+            .expect("checked pending above");
+        timing::WRITES.leave();
+        debug!(partial = entry.stage.is_some(), "chunk write");
+        self.written += 1;
+        let result = done.result.and_then(|bytes| {
+            write_compressed_region(&mut self.storage, done.pos, &bytes).map_err(|e| e.to_string())
+        });
+        self.after_write(done.pos, &entry.chunk, entry.stage, result);
+    }
+
     fn write_next(&mut self) {
         let Some(pos) = self.order.pop_front() else {
             return;
         };
         timing::WRITES.leave();
         // A copy keeps its place until it is on disk.
-        let (chunk, time, stage, _copy) = self
+        let entry = self
             .pending
             .remove(&pos)
             .expect("queued writes are pending");
-        debug!(partial = stage.is_some(), "chunk write");
+        debug!(partial = entry.stage.is_some(), "chunk write");
         self.written += 1;
-        let mut data = timing::SERIALISE.measure(|| match stage {
-            None => storage::save(pos, &chunk, time),
-            Some(stage) => storage::save_generating(pos, &chunk, stage, time),
-        });
-        // The game thread may have loaded the start before a distant room finished.
-        storage::finish_saved_rooms(&mut data, saved_rooms(&mut self.storage, &mut self.failed));
-        let result = timing::SERIALISE
-            .measure(|| data.to_bytes())
-            .and_then(|bytes| write_region(&mut self.storage, pos, &bytes));
+        let result = if storage::has_room_start(&entry.chunk) {
+            let mut data = timing::SERIALISE.measure(|| match entry.stage {
+                None => storage::save(pos, &entry.chunk, entry.time),
+                Some(stage) => storage::save_generating(pos, &entry.chunk, stage, entry.time),
+            });
+            // The game thread may have loaded the start before a distant room finished.
+            storage::finish_saved_rooms(
+                &mut data,
+                saved_rooms(&mut self.storage, &mut self.failed),
+            );
+            timing::SERIALISE
+                .measure(|| data.to_bytes())
+                .and_then(|bytes| {
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        write_region(&mut self.storage, pos, &bytes)
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        write_region_with(&mut self.storage, &mut self.compressor, pos, &bytes)
+                    }
+                })
+                .map_err(|e| e.to_string())
+        } else {
+            #[cfg(target_arch = "wasm32")]
+            {
+                let mut buf = Vec::new();
+                timing::SERIALISE
+                    .measure(|| {
+                        storage::save_bytes(pos, &entry.chunk, entry.stage, entry.time, &mut buf)
+                    })
+                    .and_then(|()| write_region(&mut self.storage, pos, &buf))
+                    .map_err(|e| e.to_string())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                timing::SERIALISE
+                    .measure(|| {
+                        storage::save_bytes(
+                            pos,
+                            &entry.chunk,
+                            entry.stage,
+                            entry.time,
+                            &mut self.encode_buf,
+                        )
+                    })
+                    .and_then(|()| {
+                        write_region_with(
+                            &mut self.storage,
+                            &mut self.compressor,
+                            pos,
+                            &self.encode_buf,
+                        )
+                    })
+                    .map_err(|e| e.to_string())
+            }
+        };
+        self.after_write(pos, &entry.chunk, entry.stage, result);
+    }
+
+    fn after_write(
+        &mut self,
+        pos: ChunkPos,
+        chunk: &Chunk,
+        stage: Option<Stage>,
+        result: Result<(), String>,
+    ) {
         match result {
             Ok(()) => {
                 if stage != Some(Stage::Terrain) {
@@ -1028,7 +1326,7 @@ impl Worker {
                     }
                 }
                 if stage.is_none()
-                    && matches!(storage::status(&chunk), Status::Full)
+                    && matches!(storage::status(chunk), Status::Full)
                     && let Generation::Staged(pipeline) = &mut self.generation
                 {
                     pipeline.full_saved(pos);
@@ -1134,10 +1432,10 @@ fn read(
     height: Height,
     reads: &timing::Counter,
 ) -> Result<Option<Box<Chunk>>, ()> {
-    if let Some((chunk, time, stage, _)) = pending.get(&pos) {
-        let mut chunk = chunk.clone();
+    if let Some(entry) = pending.get(&pos) {
+        let mut chunk = Box::new((*entry.chunk).clone());
         if let Some(ticks) = &mut chunk.ticks {
-            ticks.freeze_at(*time);
+            ticks.freeze_at(entry.time);
         }
         for storage in chunk
             .block_entities
@@ -1145,16 +1443,16 @@ fn read(
             .filter_map(|entry| entry.as_storage_mut())
         {
             if storage.kind == crate::block_entity::StorageKind::Hopper {
-                storage.freeze_cooldown(*time);
+                storage.freeze_cooldown(entry.time);
             }
         }
         // The queued write hasn't landed on disk yet, so keep full chunks
         // marked dirty in case that write fails before the next save.
-        chunk.dirty = stage.is_none() && chunk.retained.as_ref().is_none_or(|r| r.is_full());
+        chunk.dirty = entry.stage.is_none() && chunk.retained.as_ref().is_none_or(|r| r.is_full());
         chunk.light.take_unsaved();
         chunk.light.clear_settled_faces();
-        if let Some(stage) = stage {
-            storage::mark_generating(&mut chunk, *stage);
+        if let Some(stage) = entry.stage {
+            storage::mark_generating(&mut chunk, stage);
         }
         return Ok(Some(chunk));
     }
@@ -1316,22 +1614,15 @@ mod tests {
             let (done, requests) = channel();
             let (loaded, inbox) = channel();
             let pool = Pool::start(Arc::new(Overworld::new(42, true)), 1, done);
-            let worker = Worker {
-                world: self.0.clone(),
-                dimension: Dimension::Overworld,
-                height: Height::OVERWORLD,
-                storage: self.storage(),
-                entities: EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla())),
-                generation: Generation::Staged(Box::new(Pipeline::new(pool))),
-                pending: HashMap::new(),
-                placed_rooms: HashMap::new(),
-                cave_spawners: HashMap::new(),
-                order: VecDeque::new(),
-                copies: Copies::default(),
-                written: 0,
-                failed: false,
+            let worker = Worker::new(
+                self.0.clone(),
+                Dimension::Overworld,
+                self.storage(),
+                EntityStorage::new(&self.0, Arc::new(MobRegistry::vanilla())),
+                Generation::Staged(Box::new(Pipeline::new(pool))),
+                Copies::default(),
                 loaded,
-            };
+            );
             (worker, requests, inbox)
         }
     }
@@ -1665,7 +1956,12 @@ mod tests {
         let (mut worker, requests, _) = world.worker();
         generate(&mut worker, &requests, ORIGIN);
         let pos = ChunkPos { x: 2, z: -2 };
-        let Some((pending, _, Some(Stage::Terrain), _)) = worker.pending.get(&pos) else {
+        let Some(Pending {
+            chunk: pending,
+            stage: Some(Stage::Terrain),
+            ..
+        }) = worker.pending.get(&pos)
+        else {
             panic!("expected a partially decorated neighbour");
         };
         // This canopy grew from the west before its neighbour decorated.

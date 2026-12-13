@@ -26,7 +26,7 @@ pub mod region;
 pub mod world_state;
 
 pub use chunk::{BlockStateEntry, ChunkData, Paletted, SectionData};
-pub use compression::Compression;
+pub use compression::{Compression, Compressor};
 pub use entities::EntityChunk;
 pub use gamerules::{GameRules, RuleDef, RuleKind, RuleValue, VANILLA_RULES};
 pub use gen_settings::WorldGenSettings;

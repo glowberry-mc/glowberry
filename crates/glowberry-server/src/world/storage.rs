@@ -277,6 +277,25 @@ fn finish_rooms(extra: &mut Compound, mut completed: impl FnMut(Room, ChunkPos) 
     changed
 }
 
+pub fn has_room_start(chunk: &Chunk) -> bool {
+    let Some(starts) = chunk
+        .retained
+        .as_ref()
+        .and_then(|retained| retained.extra.compound("structures"))
+        .and_then(|structures| structures.compound("starts"))
+    else {
+        return false;
+    };
+    [
+        STRONGHOLD,
+        FORTRESS,
+        "minecraft:mineshaft",
+        "minecraft:mineshaft_mesa",
+    ]
+    .iter()
+    .any(|id| starts.compound(id).is_some())
+}
+
 pub fn finish_saved_rooms(
     data: &mut ChunkData,
     completed: impl FnMut(Room, ChunkPos) -> bool,
@@ -861,6 +880,422 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
     }
 }
 
+/// Encodes a chunk directly into uncompressed disk NBT bytes in `out`,
+/// bypassing intermediate [`ChunkData`] and [`Compound`] allocations while
+/// producing the same NBT as [`save`] / [`save_generating`].
+pub fn save_bytes(
+    pos: ChunkPos,
+    chunk: &Chunk,
+    stage: Option<Stage>,
+    time: i64,
+    out: &mut Vec<u8>,
+) -> glowberry_anvil::Result<()> {
+    out.clear();
+    let retained = chunk.retained.as_deref();
+    if retained.is_some_and(|r| !r.outside.is_empty()) {
+        let data = match stage {
+            None => save(pos, chunk, time),
+            Some(stage) => save_generating(pos, chunk, stage, time),
+        };
+        out.extend_from_slice(&data.to_bytes()?);
+        return Ok(());
+    }
+
+    let cells = chunk
+        .generation
+        .as_ref()
+        .and_then(|proto| proto.noise_biomes.as_deref())
+        .or_else(|| retained.and_then(|r| r.noise_biomes.as_deref()));
+    let height = chunk.light.height();
+    let biome_names = biomes().entries;
+
+    // Root compound with empty name: TAG_Compound(10), name_len(0).
+    out.extend_from_slice(&[10, 0, 0]);
+    nbt_int(out, "DataVersion", WORLD_VERSION);
+    nbt_int(out, "xPos", pos.x);
+    nbt_int(out, "yPos", height.min_y >> 4);
+    nbt_int(out, "zPos", pos.z);
+    nbt_long(out, "LastUpdate", time);
+    nbt_long(out, "InhabitedTime", chunk.inhabited_time);
+    let status = match stage {
+        Some(stage) if !has_spawned(chunk) => stage_status(stage),
+        _ => retained.map_or(FULL, |r| &*r.status),
+    };
+    nbt_str(out, "status", status);
+
+    // Count non-empty sections first so we can write the list header in place.
+    let mut section_count = 0i32;
+    for light_index in 0..height.light_sections() {
+        let has_section = light_index
+            .checked_sub(1)
+            .is_some_and(|i| i < chunk.sections.len());
+        let has_sky = chunk.light.saved_layer(Channel::Sky, light_index).is_some();
+        let has_block = chunk
+            .light
+            .saved_layer(Channel::Block, light_index)
+            .is_some();
+        if has_section || has_sky || has_block {
+            section_count += 1;
+        }
+    }
+    nbt_header(out, 9, "sections");
+    out.push(if section_count == 0 { 0 } else { 10 });
+    out.extend_from_slice(&section_count.to_be_bytes());
+
+    let mut light_buf = [0u8; 2048];
+    for light_index in 0..height.light_sections() {
+        let y = (light_index as i32 + lowest_light_y(height)) as i8;
+        let section = light_index
+            .checked_sub(1)
+            .and_then(|index| chunk.sections.get(index));
+        let sky_light = chunk.light.saved_layer(Channel::Sky, light_index);
+        let block_light = chunk.light.saved_layer(Channel::Block, light_index);
+        if section.is_none() && sky_light.is_none() && block_light.is_none() {
+            continue;
+        }
+        if let Some(s) = section {
+            // block_states
+            nbt_header(out, 10, "block_states");
+            s.blocks.for_disk(|palette, data| {
+                nbt_header(out, 9, "palette");
+                let all_default = palette.iter().all(|&st| st == st.block().default_state());
+                if all_default {
+                    out.push(8);
+                    out.extend_from_slice(&(palette.len() as i32).to_be_bytes());
+                    for &st in palette {
+                        nbt_str_payload(out, st.block().name());
+                    }
+                } else {
+                    out.push(10);
+                    out.extend_from_slice(&(palette.len() as i32).to_be_bytes());
+                    for &st in palette {
+                        let block = st.block();
+                        if st == block.default_state() {
+                            // Heterogeneous string inside a compound list: wrapped under "".
+                            out.extend_from_slice(&[8, 0, 0]);
+                            nbt_str_payload(out, block.name());
+                            out.push(0);
+                        } else {
+                            nbt_str(out, "id", block.name());
+                            let mut props = st.properties().peekable();
+                            if props.peek().is_some() {
+                                nbt_header(out, 10, "properties");
+                                for (k, v) in props {
+                                    nbt_str(out, k, v);
+                                }
+                                out.push(0);
+                            }
+                            out.push(0);
+                        }
+                    }
+                }
+                if let Some(words) = data {
+                    nbt_u64_long_array(out, "data", words);
+                }
+            });
+            out.push(0);
+
+            // noise_biomes (only while generating)
+            if let Some(cells) = cells {
+                let disk = palette::cells_to_disk(&cells[light_index - 1]);
+                write_biome_container(
+                    out,
+                    "noise_biomes",
+                    &disk.palette,
+                    disk.data.as_deref(),
+                    biome_names,
+                );
+            }
+
+            // biomes
+            s.biomes.for_disk(|palette, data| {
+                write_biome_container(out, "biomes", palette, data, biome_names);
+            });
+        }
+        if let Some(light) = block_light {
+            light.write_nibbles(&mut light_buf);
+            nbt_byte_array(out, "BlockLight", &light_buf);
+        }
+        if let Some(light) = sky_light {
+            light.write_nibbles(&mut light_buf);
+            nbt_byte_array(out, "SkyLight", &light_buf);
+        }
+        nbt_byte(out, "Y", y);
+        if let Some((_, extra)) =
+            retained.and_then(|r| r.section_extra.iter().find(|(sy, _)| *sy == y))
+        {
+            for (k, v) in extra.entries() {
+                glowberry_nbt::write_disk_buf(out, k, v)?;
+            }
+        }
+        out.push(0);
+    }
+
+    if chunk.light.is_lit() {
+        nbt_byte(out, "isLightOn", 1);
+    }
+
+    // Heightmaps
+    nbt_header(out, 10, "Heightmaps");
+    let full = retained.is_none_or(Retained::is_full);
+    if stage.is_some() {
+        let has_proto = chunk.generation.is_some();
+        if let Some(r) = retained {
+            for (name, longs) in &r.heightmaps {
+                let skip_known = HEIGHTMAPS.iter().any(|(known, _)| *known == &**name);
+                let skip_wg = has_proto && WORLDGEN_HEIGHTMAPS.contains(&&**name);
+                if !skip_known && !skip_wg {
+                    nbt_i64_long_array(out, name, longs);
+                }
+            }
+        }
+        for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
+            nbt_u64_long_array(out, name, &map.0);
+        }
+        if let Some(proto) = &chunk.generation {
+            for (name, map) in WORLDGEN_HEIGHTMAPS.iter().zip(&proto.heightmaps) {
+                nbt_u64_long_array(out, name, &map.0);
+            }
+        }
+    } else {
+        if full {
+            for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
+                nbt_u64_long_array(out, name, &map.0);
+            }
+        }
+        if let Some(r) = retained {
+            for (name, longs) in &r.heightmaps {
+                nbt_i64_long_array(out, name, longs);
+            }
+        }
+    }
+    out.push(0);
+
+    let override_post_processing = stage.is_some()
+        && chunk
+            .generation
+            .as_ref()
+            .is_some_and(|p| !p.post_processing.is_empty());
+
+    // Extra keys from retained, or defaults for a fresh chunk.
+    if let Some(r) = retained {
+        for (k, v) in r.extra.entries() {
+            if matches!(&**k, "block_entities" | "block_ticks" | "fluid_ticks") {
+                continue;
+            }
+            if override_post_processing && &**k == "PostProcessing" {
+                continue;
+            }
+            glowberry_nbt::write_disk_buf(out, k, v)?;
+        }
+    } else {
+        if !override_post_processing {
+            nbt_header(out, 9, "PostProcessing");
+            out.push(9);
+            out.extend_from_slice(&(chunk.sections.len() as i32).to_be_bytes());
+            for _ in 0..chunk.sections.len() {
+                out.extend_from_slice(&[0, 0, 0, 0, 0]);
+            }
+        }
+        nbt_header(out, 10, "structures");
+        nbt_header(out, 10, "starts");
+        out.push(0);
+        nbt_header(out, 10, "References");
+        out.push(0);
+        out.push(0);
+    }
+
+    if override_post_processing && let Some(proto) = &chunk.generation {
+        let mut sections: smallvec::SmallVec<[smallvec::SmallVec<[i16; 8]>; 24]> =
+            smallvec::smallvec![smallvec::SmallVec::new(); chunk.sections.len()];
+        for local in &proto.post_processing {
+            let y = local.y() - chunk.min_y();
+            let packed = (local.z() << 8) | ((y as usize & 15) << 4) | local.x();
+            sections[y as usize >> 4].push(packed as i16);
+        }
+        nbt_header(out, 9, "PostProcessing");
+        out.push(9);
+        out.extend_from_slice(&(sections.len() as i32).to_be_bytes());
+        for list in &sections {
+            if list.is_empty() {
+                out.extend_from_slice(&[0, 0, 0, 0, 0]);
+            } else {
+                out.push(2);
+                out.extend_from_slice(&(list.len() as i32).to_be_bytes());
+                for &packed in list {
+                    out.extend_from_slice(&packed.to_be_bytes());
+                }
+            }
+        }
+    }
+
+    // block_entities
+    nbt_header(out, 9, "block_entities");
+    if chunk.block_entities.is_empty() {
+        out.extend_from_slice(&[0, 0, 0, 0, 0]);
+    } else {
+        out.push(10);
+        out.extend_from_slice(&(chunk.block_entities.len() as i32).to_be_bytes());
+        for be in &chunk.block_entities {
+            let compound = be.data.save_nbt(be.pos.world_pos(pos), time);
+            for (k, v) in compound.entries() {
+                glowberry_nbt::write_disk_buf(out, k, v)?;
+            }
+            out.push(0);
+        }
+    }
+
+    // block_ticks and fluid_ticks
+    for kind in super::scheduled::Kind::ALL {
+        let key = kind.key();
+        let extra_ticks = retained
+            .and_then(|r| r.extra.list(key))
+            .filter(|list| !list.is_empty());
+        if let Some(extra_list) = extra_ticks {
+            let mut entries: Vec<Tag> = extra_list.to_vec();
+            if let Some(ticks) = chunk.ticks.as_deref() {
+                ticks.for_each_saved(kind, pos, time, |name, at, delay, priority| {
+                    entries.push(Tag::from(
+                        Compound::new()
+                            .with("i", name)
+                            .with("x", at.x)
+                            .with("y", at.y)
+                            .with("z", at.z)
+                            .with("t", delay)
+                            .with("p", priority),
+                    ));
+                });
+            }
+            glowberry_nbt::write_disk_buf(out, key, &Tag::list(entries))?;
+        } else {
+            let count = chunk.ticks.as_deref().map_or(0, |t| t.saved_len(kind));
+            nbt_header(out, 9, key);
+            if count == 0 {
+                out.extend_from_slice(&[0, 0, 0, 0, 0]);
+            } else {
+                out.push(10);
+                out.extend_from_slice(&(count as i32).to_be_bytes());
+                chunk.ticks.as_deref().unwrap().for_each_saved(
+                    kind,
+                    pos,
+                    time,
+                    |name, at, delay, priority| {
+                        nbt_str(out, "i", name);
+                        nbt_int(out, "x", at.x);
+                        nbt_int(out, "y", at.y);
+                        nbt_int(out, "z", at.z);
+                        nbt_int(out, "t", delay);
+                        nbt_int(out, "p", priority);
+                        out.push(0);
+                    },
+                );
+            }
+        }
+    }
+
+    // Root TAG_End.
+    out.push(0);
+    Ok(())
+}
+
+fn write_biome_container(
+    out: &mut Vec<u8>,
+    name: &str,
+    palette: &[u16],
+    data: Option<&[u64]>,
+    biome_names: &[&str],
+) {
+    nbt_header(out, 10, name);
+    nbt_header(out, 9, "palette");
+    out.push(8);
+    out.extend_from_slice(&(palette.len() as i32).to_be_bytes());
+    for &id in palette {
+        nbt_str_payload(out, biome_names[usize::from(id)]);
+    }
+    if let Some(words) = data {
+        nbt_u64_long_array(out, "data", words);
+    }
+    out.push(0);
+}
+
+#[inline]
+fn nbt_header(out: &mut Vec<u8>, tag_type: u8, name: &str) {
+    out.push(tag_type);
+    nbt_str_payload(out, name);
+}
+
+#[inline]
+fn nbt_str_payload(out: &mut Vec<u8>, text: &str) {
+    if text.bytes().all(|b| b != 0 && b < 0x80) {
+        if let Ok(len) = u16::try_from(text.len()) {
+            out.extend_from_slice(&len.to_be_bytes());
+            out.extend_from_slice(text.as_bytes());
+        } else {
+            out.extend_from_slice(&0u16.to_be_bytes());
+        }
+        return;
+    }
+    let mut encoded = Vec::new();
+    match glowberry_nbt::mutf8::encode_into(text, &mut encoded) {
+        Ok(len) => {
+            out.extend_from_slice(&len.to_be_bytes());
+            out.extend_from_slice(&encoded);
+        }
+        Err(_) => out.extend_from_slice(&0u16.to_be_bytes()),
+    }
+}
+
+#[inline]
+fn nbt_byte(out: &mut Vec<u8>, name: &str, value: i8) {
+    nbt_header(out, 1, name);
+    out.push(value as u8);
+}
+
+#[inline]
+fn nbt_int(out: &mut Vec<u8>, name: &str, value: i32) {
+    nbt_header(out, 3, name);
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+#[inline]
+fn nbt_long(out: &mut Vec<u8>, name: &str, value: i64) {
+    nbt_header(out, 4, name);
+    out.extend_from_slice(&value.to_be_bytes());
+}
+
+#[inline]
+fn nbt_str(out: &mut Vec<u8>, name: &str, value: &str) {
+    nbt_header(out, 8, name);
+    nbt_str_payload(out, value);
+}
+
+#[inline]
+fn nbt_byte_array(out: &mut Vec<u8>, name: &str, bytes: &[u8]) {
+    nbt_header(out, 7, name);
+    out.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
+    out.extend_from_slice(bytes);
+}
+
+#[inline]
+fn nbt_u64_long_array(out: &mut Vec<u8>, name: &str, words: &[u64]) {
+    nbt_header(out, 12, name);
+    out.extend_from_slice(&(words.len() as i32).to_be_bytes());
+    out.reserve(words.len() * 8);
+    for &w in words {
+        out.extend_from_slice(&w.to_be_bytes());
+    }
+}
+
+#[inline]
+fn nbt_i64_long_array(out: &mut Vec<u8>, name: &str, words: &[i64]) {
+    nbt_header(out, 12, name);
+    out.extend_from_slice(&(words.len() as i32).to_be_bytes());
+    out.reserve(words.len() * 8);
+    for &w in words {
+        out.extend_from_slice(&w.to_be_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use glowberry_data::block;
@@ -933,6 +1368,63 @@ mod tests {
         // only fills in for new chunks.
         let again = save(pos, &loaded, 99);
         assert!(again.into_nbt() == data.into_nbt());
+    }
+
+    #[test]
+    fn direct_save_bytes_matches_model_save() {
+        let mut chunk = FlatGenerator::classic().generate();
+        chunk.set_block(
+            3,
+            10,
+            4,
+            "minecraft:oak_stairs[facing=east,half=top]"
+                .parse()
+                .unwrap(),
+        );
+        chunk.set_block(1, 10, 2, block::CHEST);
+        chunk.set_block_entity(
+            LocalPos::from_block(BlockPos::new(1, 10, 2)).unwrap(),
+            BlockEntityData::Storage(crate::block_entity::StorageBlockEntity::new(
+                crate::block_entity::StorageKind::Chest,
+            )),
+        );
+        ChunkTicks::generated(
+            &mut chunk.ticks,
+            super::super::scheduled::Kind::Fluid,
+            LocalPos::from_block(BlockPos::new(2, 10, 2)).unwrap(),
+            glowberry_data::FluidId::from_name("minecraft:water")
+                .unwrap()
+                .0,
+        );
+        set_structure_references(&mut chunk, "minecraft:village_plains", &[(1, -2), (3, 4)]);
+        let pos = ChunkPos { x: -3, z: 7 };
+
+        let mut direct = Vec::new();
+        save_bytes(pos, &chunk, None, 99, &mut direct).unwrap();
+        let expected = save(pos, &chunk, 99).to_bytes().unwrap();
+        assert_eq!(
+            ChunkData::from_bytes(&direct).unwrap(),
+            ChunkData::from_bytes(&expected).unwrap()
+        );
+
+        // Partial generating chunk with worldgen heightmaps, noise biomes and post-processing.
+        chunk.freeze_worldgen_heightmaps();
+        let plains = biomes().id_of("minecraft:plains").unwrap() as u16;
+        chunk.generation.as_mut().unwrap().noise_biomes = Some(vec![[plains; 64]; SECTIONS].into());
+        chunk
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(LocalPos::from_block(BlockPos::new(5, 12, 6)).unwrap());
+        for stage in [Stage::Terrain, Stage::Decorated] {
+            save_bytes(pos, &chunk, Some(stage), 42, &mut direct).unwrap();
+            let expected = save_generating(pos, &chunk, stage, 42).to_bytes().unwrap();
+            assert_eq!(
+                ChunkData::from_bytes(&direct).unwrap(),
+                ChunkData::from_bytes(&expected).unwrap()
+            );
+        }
     }
 
     #[test]

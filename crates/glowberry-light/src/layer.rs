@@ -94,7 +94,7 @@ impl SectionLight {
     }
 
     /// Writes the 2,048 bytes vanilla stores and sends.
-    pub(crate) fn write_nibbles(&self, out: &mut [u8; BYTES]) {
+    pub fn write_nibbles(&self, out: &mut [u8; BYTES]) {
         match self {
             SectionLight::Uniform(level) => out.fill(level * 0x11),
             SectionLight::Nibbles(nibbles) => out.copy_from_slice(&nibbles[..]),

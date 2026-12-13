@@ -260,6 +260,9 @@ const SLOTS: [(u32, u64); 17] = {
 #[derive(Clone)]
 pub struct Packed<T> {
     bits: u8,
+    /// True when `palette` is already in first-appearance order with no unused
+    /// entries, so saving can borrow `palette` and `words` without scanning.
+    compacted: bool,
     /// Indexed by the stored values. Empty once the entries are global ids.
     palette: Vec<T>,
     words: Box<[u64]>,
@@ -270,6 +273,7 @@ impl<T: Entry> Packed<T> {
         let per_word = 64 / bits as usize;
         Self {
             bits,
+            compacted: false,
             palette,
             words: vec![0; ENTRIES.div_ceil(per_word)].into_boxed_slice(),
         }
@@ -411,6 +415,7 @@ impl<T: Entry> Container<T> {
         if old == entry {
             return old;
         }
+        packed.compacted = false;
         let value = packed.value_for(entry);
         if packed.bits == bits {
             let mask = ((1u64 << bits) - 1) << shift;
@@ -460,12 +465,14 @@ impl<T: Entry> Container<T> {
         let packed = if palette.len() > 1 << MAX_LOCAL_BITS {
             Packed {
                 bits,
+                compacted: false,
                 palette: Vec::new(),
                 words: pack(entries.iter().map(|entry| entry.id()), bits),
             }
         } else {
             Packed {
                 bits,
+                compacted: true,
                 palette,
                 words: pack(indices.into_iter(), bits),
             }
@@ -487,6 +494,7 @@ impl<T: Entry> Container<T> {
         if bits <= MAX_LOCAL_BITS {
             return Ok(Self::Packed(Box::new(Packed {
                 bits,
+                compacted: false,
                 palette,
                 words,
             })));
@@ -495,6 +503,7 @@ impl<T: Entry> Container<T> {
         let bits = T::global_bits();
         Ok(Self::Packed(Box::new(Packed {
             bits,
+            compacted: false,
             palette: Vec::new(),
             words: pack(ids, bits),
         })))
@@ -562,6 +571,54 @@ impl<T: Entry> Container<T> {
             Some(pack(indices.into_iter(), bits))
         };
         DiskContainer { palette, data }
+    }
+
+    /// Visits the compacted disk palette and packed words without cloning
+    /// `words` when the in-memory container is already compacted.
+    pub fn for_disk<R>(&self, f: impl FnOnce(&[T], Option<&[u64]>) -> R) -> R {
+        let packed = match self {
+            Self::Uniform(entry) => return f(&[*entry], None),
+            Self::Packed(packed) => packed,
+        };
+        if packed.is_global() {
+            let disk = self.to_disk();
+            return f(&disk.palette, disk.data.as_deref());
+        }
+        if packed.compacted {
+            return f(&packed.palette, Some(&packed.words));
+        }
+        let mut palette = smallvec::SmallVec::<[T; 32]>::new();
+        let mut remap = [u16::MAX; 1 << MAX_LOCAL_BITS];
+        for index in packed.indices() {
+            if remap[index] != u16::MAX {
+                continue;
+            }
+            let entry = packed.palette[index];
+            let compacted = palette
+                .iter()
+                .position(|&known| known == entry)
+                .unwrap_or_else(|| {
+                    palette.push(entry);
+                    palette.len() - 1
+                });
+            remap[index] = compacted as u16;
+            if palette.len() == packed.palette.len() {
+                break;
+            }
+        }
+        let bits = disk_bits(palette.len(), T::MIN_BITS);
+        if bits == 0 {
+            f(&palette, None)
+        } else if bits == packed.bits && palette.as_slice() == packed.palette.as_slice() {
+            f(&palette, Some(&packed.words))
+        } else {
+            let mut indices = [0u16; ENTRIES];
+            for (slot, index) in indices.iter_mut().zip(packed.indices()) {
+                *slot = remap[index];
+            }
+            let repacked = pack_slice(&indices, bits);
+            f(&palette, Some(&repacked))
+        }
     }
 
     /// The network form: bits per entry, palette, then the packed words.
@@ -661,12 +718,14 @@ impl Blocks {
         let packed = if bits == GLOBAL_BITS {
             Packed {
                 bits,
+                compacted: false,
                 palette: Vec::new(),
                 words: pack_slice(states, bits),
             }
         } else {
             Packed {
                 bits,
+                compacted: true,
                 palette,
                 words: pack_slice(&indices, bits),
             }

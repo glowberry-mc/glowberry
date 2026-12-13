@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 
 use flate2::{
+    Compress, FlushCompress, Status,
     read::{GzDecoder, ZlibDecoder},
     write::{GzEncoder, ZlibEncoder},
 };
@@ -83,9 +84,70 @@ impl Compression {
     }
 }
 
+/// Reusable chunk compressor that keeps its deflate state across consecutive
+/// chunk saves instead of allocating a fresh ~256 KiB compressor per chunk.
+pub struct Compressor {
+    scheme: Compression,
+    zlib: Option<Compress>,
+}
+
+impl Compressor {
+    pub fn new(scheme: Compression) -> Self {
+        let zlib = matches!(scheme, Compression::Deflate)
+            .then(|| Compress::new(flate2::Compression::default(), true));
+        Self { scheme, zlib }
+    }
+
+    pub fn scheme(&self) -> Compression {
+        self.scheme
+    }
+
+    pub fn compress(&mut self, data: &[u8]) -> Vec<u8> {
+        let Some(zlib) = &mut self.zlib else {
+            return self.scheme.compress(data);
+        };
+        zlib.reset();
+        let mut out = Vec::with_capacity((data.len() / 2).max(64));
+        let mut consumed = 0;
+        loop {
+            if out.len() == out.capacity() {
+                out.reserve(out.capacity().max(4096));
+            }
+            let before_in = zlib.total_in();
+            let status = zlib
+                .compress_vec(&data[consumed..], &mut out, FlushCompress::Finish)
+                .expect("zlib deflate into Vec");
+            consumed += (zlib.total_in() - before_in) as usize;
+            match status {
+                Status::StreamEnd => return out,
+                Status::Ok | Status::BufError => {}
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reusable_compressor_matches_one_shot() {
+        let small = b"hello world".repeat(16);
+        let large: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 13) as u8).collect();
+        for scheme in [
+            Compression::Gzip,
+            Compression::Deflate,
+            Compression::Uncompressed,
+            Compression::Lz4,
+        ] {
+            let mut compressor = Compressor::new(scheme);
+            for input in [&b""[..], &small[..], &large[..]] {
+                let packed = compressor.compress(input);
+                assert_eq!(packed, scheme.compress(input), "{scheme:?}");
+                assert_eq!(scheme.decompress(&packed).unwrap(), input, "{scheme:?}");
+            }
+        }
+    }
 
     #[test]
     fn every_scheme_round_trips() {

@@ -7,10 +7,7 @@
 //! `LootTable`) in an optional boxed `Compound` so loading and saving a vanilla
 //! world is lossless. Furnaces box their three slots, timers and recipe tally.
 
-use std::{
-    cell::Cell,
-    ops::{Deref, DerefMut},
-};
+use std::ops::{Deref, DerefMut};
 
 use bytes::{BufMut, BytesMut};
 use glowberry_data::{BlockId, BlockState, StaticRegistry, property::Direction};
@@ -132,12 +129,37 @@ impl StorageKind {
     }
 }
 
+/// Scratch transfer-tick slot that keeps [`StorageBlockEntity`] `Sync` so
+/// saved chunks can be shared read-only with save encoding workers.
+#[derive(Debug)]
+pub struct TransferTick(std::sync::atomic::AtomicU16);
+
+impl TransferTick {
+    pub fn new(value: u16) -> Self {
+        Self(std::sync::atomic::AtomicU16::new(value))
+    }
+
+    pub fn get(&self) -> u16 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set(&self, value: u16) {
+        self.0.store(value, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for TransferTick {
+    fn clone(&self) -> Self {
+        Self::new(self.get())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct StorageBlockEntity {
     pub kind: StorageKind,
     cooldown: Cooldown,
     /// Tick order for hopper transfers. This scratch value is never saved.
-    pub last_transfer_tick: Cell<u16>,
+    pub last_transfer_tick: TransferTick,
     pub items: Box<StorageItems>,
     /// Unmodelled keys (CustomName, lock, LootTable, components, ...) kept for lossless saving.
     pub extra: Option<Box<Compound>>,
@@ -181,7 +203,7 @@ impl StorageBlockEntity {
             }),
             extra: None,
             cooldown: Cooldown::Saved,
-            last_transfer_tick: Cell::new(0),
+            last_transfer_tick: TransferTick::new(0),
         }
     }
 

@@ -56,6 +56,9 @@ pub struct RegionFile {
     timestamps: Box<[u32; CHUNKS]>,
     /// One bit per sector in use, the header included.
     used: Vec<u64>,
+    /// Whether the on-disk 8 KiB header needs a full rewrite (e.g. truncated
+    /// or invalid locations cleared on open).
+    header_dirty: bool,
 }
 
 impl RegionFile {
@@ -78,6 +81,7 @@ impl RegionFile {
         if read != 0 && read != header.len() {
             warn!(path = %path.display(), read, "region file has a truncated header");
         }
+        let mut header_dirty = read != 0 && read != header.len();
         let word = |at: usize| u32::from_be_bytes(header[at..at + 4].try_into().expect("4 bytes"));
         let mut region = Self {
             file,
@@ -87,6 +91,7 @@ impl RegionFile {
             locations: Box::new(std::array::from_fn(|i| word(i * 4))),
             timestamps: Box::new(std::array::from_fn(|i| word(SECTOR + i * 4))),
             used: Vec::new(),
+            header_dirty: false,
         };
         region.mark(0, HEADER_SECTORS, true);
         for i in 0..CHUNKS {
@@ -110,10 +115,12 @@ impl RegionFile {
                 Some(problem) => {
                     warn!(path = %path.display(), slot = i, "region location {problem}, ignoring it");
                     region.locations[i] = 0;
+                    header_dirty = true;
                 }
                 None => region.mark(start, count, true),
             }
         }
+        region.header_dirty = header_dirty;
         Ok(Some(region))
     }
 
@@ -147,20 +154,21 @@ impl RegionFile {
         let length = data.len() + 1;
         let needed = (length + 4).div_ceil(SECTOR);
         let external = needed >= EXTERNAL_SECTORS;
-        let external_path = self.external_path(x, z);
-        let temp = external_path.with_extension("mcc.tmp");
 
-        let (start, count) = if external {
+        let (start, count, external_paths) = if external {
             // The data goes to a temporary file first and is renamed into
             // place once the header points at the stub.
+            let external_path = self.external_path(x, z);
+            let temp = external_path.with_extension("mcc.tmp");
             let mut file = File::create(&temp)?;
             file.write_all(data)?;
             file.sync_all()?;
             let start = self.allocate(1);
-            let mut stub = 1u32.to_be_bytes().to_vec();
-            stub.push(compression.id() | EXTERNAL_FLAG);
+            let mut stub = [0u8; 5];
+            stub[..4].copy_from_slice(&1u32.to_be_bytes());
+            stub[4] = compression.id() | EXTERNAL_FLAG;
             self.file.write_all_at(&stub, sector_offset(start))?;
-            (start, 1)
+            (start, 1, Some((temp, external_path)))
         } else {
             let start = self.allocate(needed);
             let mut sectors = Vec::with_capacity(length + 4);
@@ -168,23 +176,39 @@ impl RegionFile {
             sectors.push(compression.id());
             sectors.extend_from_slice(data);
             self.file.write_all_at(&sectors, sector_offset(start))?;
-            (start, needed)
+            (start, needed, None)
         };
         self.file.sync_data()?;
 
         self.locations[slot] = (start << 8 | count) as u32;
         self.timestamps[slot] = now();
-        self.write_header()?;
+        self.write_slot_header(slot)?;
 
-        if external {
+        if let Some((temp, external_path)) = external_paths {
             fs::rename(&temp, &external_path)?;
-        } else {
-            remove_if_present(&external_path)?;
+        } else if old != 0 && split(old).1 == 1 {
+            remove_if_present(&self.external_path(x, z))?;
         }
         if old != 0 {
             let (start, count) = split(old);
             self.mark(start, count, false);
         }
+        Ok(())
+    }
+
+    fn write_slot_header(&mut self, slot: usize) -> Result<()> {
+        if self.header_dirty {
+            self.write_header()?;
+            self.header_dirty = false;
+            return Ok(());
+        }
+        self.file
+            .write_all_at(&self.locations[slot].to_be_bytes(), (slot * 4) as u64)?;
+        self.file.write_all_at(
+            &self.timestamps[slot].to_be_bytes(),
+            (SECTOR + slot * 4) as u64,
+        )?;
+        self.file.sync_data()?;
         Ok(())
     }
 
@@ -208,14 +232,16 @@ impl RegionFile {
         let timestamp = self.timestamps[slot];
         self.locations[slot] = 0;
         self.timestamps[slot] = now();
-        if let Err(error) = self.write_header() {
+        if let Err(error) = self.write_slot_header(slot) {
             self.locations[slot] = old;
             self.timestamps[slot] = timestamp;
             return Err(error);
         }
         let (start, count) = split(old);
         self.mark(start, count, false);
-        remove_if_present(&self.external_path(x, z))?;
+        if count == 1 {
+            remove_if_present(&self.external_path(x, z))?;
+        }
         Ok(())
     }
 
@@ -248,8 +274,22 @@ impl RegionFile {
     fn allocate(&mut self, count: usize) -> usize {
         let mut start = 0;
         loop {
-            while self.is_used(start) {
-                start += 1;
+            let mut word_idx = start / 64;
+            let bit_off = start % 64;
+            if word_idx < self.used.len() {
+                let shifted = self.used[word_idx] >> bit_off;
+                if shifted == (u64::MAX >> bit_off) {
+                    word_idx += 1;
+                    while word_idx < self.used.len() && self.used[word_idx] == u64::MAX {
+                        word_idx += 1;
+                    }
+                    start = word_idx * 64;
+                    if word_idx < self.used.len() {
+                        start += (!self.used[word_idx]).trailing_zeros() as usize;
+                    }
+                } else {
+                    start += (!shifted).trailing_zeros() as usize;
+                }
             }
             let free = (start..start + count)
                 .take_while(|&s| !self.is_used(s))
@@ -383,6 +423,11 @@ impl RegionStorage {
             max_open: max_open.max(1),
             open: Vec::new(),
         }
+    }
+
+    /// The compression scheme used for writes.
+    pub fn compression(&self) -> Compression {
+        self.compression
     }
 
     /// The chunk's uncompressed NBT, or `None` if it was never saved.

@@ -21,9 +21,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 2] = [Self::Block, Self::Fluid];
+    pub(super) const ALL: [Self; 2] = [Self::Block, Self::Fluid];
 
-    fn key(self) -> &'static str {
+    pub(super) fn key(self) -> &'static str {
         match self {
             Self::Block => "block_ticks",
             Self::Fluid => "fluid_ticks",
@@ -245,6 +245,35 @@ impl ChunkTicks {
                 }));
             }
             extra.insert(kind.key(), Tag::list(entries));
+        }
+    }
+
+    pub(super) fn saved_len(&self, kind: Kind) -> usize {
+        self.queues[kind as usize].len()
+    }
+
+    /// Visits saved ticks for `kind` in insertion order without building NBT compounds.
+    pub(super) fn for_each_saved(
+        &self,
+        kind: Kind,
+        at: ChunkPos,
+        now: i64,
+        mut visit: impl FnMut(&'static str, BlockPos, i32, i32),
+    ) {
+        let queue = &self.queues[kind as usize];
+        if queue.is_empty() {
+            return;
+        }
+        let now = if self.live { now } else { 0 };
+        let mut sorted: smallvec::SmallVec<[&Tick; 16]> = queue.iter().collect();
+        sorted.sort_unstable_by_key(|tick| tick.order);
+        for tick in sorted {
+            let pos = tick.pos.world_pos(at);
+            let delay = tick
+                .due
+                .saturating_sub(now)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            visit(kind.name(tick.id), pos, delay, i32::from(tick.priority));
         }
     }
 }
