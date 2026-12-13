@@ -57,6 +57,30 @@ impl Temperature {
         temperature < 0.15
     }
 
+    /// Returns whether `at(...) < 0.15`, skipping the 2D altitude simplex sample
+    /// whenever the biome's base temperature and height place the result outside
+    /// the simplex variation band.
+    #[inline]
+    pub fn is_cold(&self, base: f32, frozen: bool, [x, y, z]: [i32; 3], sea_level: i32) -> bool {
+        let cooling_starts = sea_level + 17;
+        if !frozen {
+            if y <= cooling_starts {
+                return base < 0.15;
+            }
+            // Conservative bound on `altitude.sample(...) * 8.0` (2D simplex is
+            // strictly bounded within +/-2.75, so 22.0 leaves wide headroom).
+            const MAX_VARIATION: f32 = 22.0;
+            let dy = (y - cooling_starts) as f32;
+            if base - (dy + MAX_VARIATION) * 0.05 / 40.0 >= 0.15 {
+                return false;
+            }
+            if base - (dy - MAX_VARIATION) * 0.05 / 40.0 < 0.15 {
+                return true;
+            }
+        }
+        Self::cold(self.at(base, frozen, [x, y, z], sea_level))
+    }
+
     pub fn melts(temperature: f32) -> bool {
         temperature > 0.1
     }

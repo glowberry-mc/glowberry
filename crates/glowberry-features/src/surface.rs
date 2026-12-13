@@ -221,26 +221,30 @@ fn mark_above(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3]) {
 
 fn freeze(level: &mut impl FeatureWorld, x: i32, z: i32) -> bool {
     const WIDTH: i32 = 16;
+    let bounds = level.bounds();
     for x in x..x + WIDTH {
         for z in z..z + WIDTH {
             let y = level.height(Heightmap::MotionBlocking, x, z);
-            let below = [x, y - 1, z];
             let biome = level.biome(x, y, z);
+            let cold_below = level.is_cold(biome, [x, y - 1, z]);
+            let cold_at = bounds.contains(y) && level.is_cold(biome, [x, y, z]);
+            if !cold_below && !cold_at {
+                continue;
+            }
             let mut ground = level.block(x, y - 1, z);
-            if ground == WATER && level.is_cold(biome, below) {
+            if cold_below && ground == WATER {
                 level.set_block(x, y - 1, z, ICE);
                 ground = ICE;
             }
+            if !cold_at {
+                continue;
+            }
             let above = level.block(x, y, z);
-            if !level.bounds().contains(y)
-                || !(above.data().is_air() || above.block() == SNOW.block())
-                || !level.is_cold(biome, [x, y, z])
-                || !supports_snow(ground)
-            {
+            if !(above.data().is_air() || above.block() == SNOW.block()) || !supports_snow(ground) {
                 continue;
             }
             level.set_block(x, y, z, SNOW);
-            if let Some(snowy) = ground.with_str("snowy", "true") {
+            if let Some(snowy) = ground.with(glowberry_data::property::SNOWY, true) {
                 level.set_block(x, y - 1, z, snowy);
             }
         }

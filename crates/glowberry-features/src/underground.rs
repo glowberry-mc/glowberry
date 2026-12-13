@@ -1108,17 +1108,43 @@ impl Geode {
         let mut crystal_hosts = Vec::new();
         let lo = self.min_gen_offset.min(self.max_gen_offset);
         let hi = self.min_gen_offset.max(self.max_gen_offset);
+        // Each `Gradient3::sample` is bounded by 2.0, so `GeodeNoise::sample` is
+        // bounded by `4.0 * (5/6) < 3.35`. Skipping voxels that cannot reach
+        // `outer_limit` even under the maximum possible noise bump avoids
+        // >90% of `GeodeNoise::sample` calls while preserving exact sum order.
+        let max_bump_total = 3.35 * self.noise_multiplier.abs() * (centres.len() as f64) + 1.0e-9;
+        let can_prune = centres.len() <= 8;
+        let mut terms = [0.0f64; 8];
 
         for dz in lo..=hi {
             for dy in lo..=hi {
                 for dx in lo..=hi {
                     let pos = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
-                    let bump = noise.sample(pos[0], pos[1], pos[2]) * self.noise_multiplier;
-
-                    let mut shell_field = 0.0;
-                    for &(centre, spread) in &centres {
-                        shell_field += inv_sqrt(dist_sq(pos, centre) + f64::from(spread)) + bump;
-                    }
+                    let (bump, shell_field) = if can_prune {
+                        let mut base_field = 0.0;
+                        for (slot, &(centre, spread)) in terms.iter_mut().zip(&centres) {
+                            let term = inv_sqrt(dist_sq(pos, centre) + f64::from(spread));
+                            *slot = term;
+                            base_field += term;
+                        }
+                        if base_field + max_bump_total < outer_limit {
+                            continue;
+                        }
+                        let bump = noise.sample(pos[0], pos[1], pos[2]) * self.noise_multiplier;
+                        let mut shell_field = 0.0;
+                        for &term in &terms[..centres.len()] {
+                            shell_field += term + bump;
+                        }
+                        (bump, shell_field)
+                    } else {
+                        let bump = noise.sample(pos[0], pos[1], pos[2]) * self.noise_multiplier;
+                        let mut shell_field = 0.0;
+                        for &(centre, spread) in &centres {
+                            shell_field +=
+                                inv_sqrt(dist_sq(pos, centre) + f64::from(spread)) + bump;
+                        }
+                        (bump, shell_field)
+                    };
                     if shell_field < outer_limit {
                         continue;
                     }
