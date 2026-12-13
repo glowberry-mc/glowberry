@@ -436,6 +436,57 @@ impl<T: Entry> Container<T> {
         }
     }
 
+    /// Calls `visit(local_index, value)` for every entry where `value = f(entry)`
+    /// is non-zero, evaluating `f` once per palette entry for paletted sections.
+    pub fn for_each_nonzero(&self, mut f: impl FnMut(T) -> u8, mut visit: impl FnMut(usize, u8)) {
+        match self {
+            Self::Uniform(entry) => {
+                let val = f(*entry);
+                if val != 0 {
+                    for local in 0..ENTRIES {
+                        visit(local, val);
+                    }
+                }
+            }
+            Self::Packed(packed) if packed.is_global() => {
+                for (local, id) in packed.indices().enumerate() {
+                    let val = f(T::from_id(id as u16));
+                    if val != 0 {
+                        visit(local, val);
+                    }
+                }
+            }
+            Self::Packed(packed) => {
+                let mut table = [0u8; 256];
+                let mut any = false;
+                for (slot, &entry) in table.iter_mut().zip(&packed.palette) {
+                    let val = f(entry);
+                    *slot = val;
+                    any |= val != 0;
+                }
+                if !any {
+                    return;
+                }
+                let bits = usize::from(packed.bits);
+                let mask = (1u64 << bits) - 1;
+                let per_word = 64 / bits;
+                let mut local = 0usize;
+                for &word in &packed.words {
+                    let mut w = word;
+                    let end = (local + per_word).min(ENTRIES);
+                    while local < end {
+                        let val = table[(w & mask) as usize];
+                        if val != 0 {
+                            visit(local, val);
+                        }
+                        w >>= bits;
+                        local += 1;
+                    }
+                }
+            }
+        }
+    }
+
     /// Calls `f` with each entry present and how many blocks hold it.
     pub fn count(&self, mut f: impl FnMut(T, u16)) {
         match self {

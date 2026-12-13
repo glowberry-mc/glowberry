@@ -115,6 +115,9 @@ impl World {
                 if refreshed != before {
                     let chunk = self.chunks.get_mut(&at).unwrap();
                     chunk.set_block(local.x(), local.y(), local.z(), refreshed);
+                    if !glowberry_light::lights_alike(before, refreshed) {
+                        self.light.block_changed(pos.x, pos.y, pos.z);
+                    }
                 }
                 continue;
             }
@@ -127,6 +130,9 @@ impl World {
                 if refreshed != before {
                     let chunk = self.chunks.get_mut(&at).unwrap();
                     chunk.set_block(local.x(), local.y(), local.z(), refreshed);
+                    if !glowberry_light::lights_alike(before, refreshed) {
+                        self.light.block_changed(pos.x, pos.y, pos.z);
+                    }
                 }
                 continue;
             }
@@ -170,6 +176,9 @@ impl World {
                 // The other marked blocks get their own turn in this pass.
                 let chunk = self.chunks.get_mut(&at).unwrap();
                 chunk.set_block(local.x(), local.y(), local.z(), state);
+                if !glowberry_light::lights_alike(before, state) {
+                    self.light.block_changed(pos.x, pos.y, pos.z);
+                }
                 if state.block() != before.block() {
                     chunk.remove_block_entity(local);
                 }
@@ -826,6 +835,9 @@ pub enum Job {
     /// Serialise and compress a chunk for the IO thread to write.
     #[cfg(not(target_arch = "wasm32"))]
     EncodeSave(SaveJob),
+    /// Pre-light a finished chunk's interior before handing it to the game thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    Prelight(ChunkPos, Box<Chunk>),
 }
 
 pub struct Decoration {
@@ -978,6 +990,8 @@ impl Job {
             Self::Decorate(pos, _) => (*pos, 1),
             #[cfg(not(target_arch = "wasm32"))]
             Self::EncodeSave(save) => (save.pos, 0),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Prelight(pos, _) => (*pos, 0),
         }
     }
 
@@ -996,7 +1010,7 @@ impl Queued {
     fn key(&self) -> Reverse<(u32, u8, u64)> {
         let stage = match &self.job {
             #[cfg(not(target_arch = "wasm32"))]
-            Job::EncodeSave(..) => 0,
+            Job::EncodeSave(..) | Job::Prelight(..) => 0,
             Job::Decorate(..) => 1,
             Job::Terrain(..) => 2,
         };
@@ -1092,6 +1106,7 @@ impl WorkerGuard {
         &mut self,
         scratch: &mut Option<Scratch>,
         save_scratch: &mut Option<SaveScratch>,
+        relighter: &mut Option<glowberry_light::Relighter>,
         timeout: Duration,
     ) -> Option<Job> {
         if let Some(job) = self
@@ -1107,6 +1122,7 @@ impl WorkerGuard {
         // catches jobs submitted while freeing them.
         *scratch = None;
         *save_scratch = None;
+        *relighter = None;
         let start = Instant::now();
         let mut state = self.queue.pending.lock().expect("worldgen job queue");
         state.workers.idle_workers += 1;
@@ -1256,6 +1272,11 @@ impl Pool {
         self.submit(Job::EncodeSave(job), 0);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn submit_prelight(&self, pos: ChunkPos, chunk: Box<Chunk>) {
+        self.submit(Job::Prelight(pos, chunk), 0);
+    }
+
     /// Updates pending jobs under the same lock workers use to claim them.
     pub fn reprioritise(&self, priority: impl FnMut(&Job) -> Option<u32>) -> Vec<Job> {
         let cancelled = self.jobs.dispatch(|state| {
@@ -1312,62 +1333,80 @@ impl SaveScratch {
 fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>) {
     let mut scratch = None;
     let mut save_scratch = None;
-    while let Some(job) = worker.next(&mut scratch, &mut save_scratch, IDLE) {
-        if let Job::EncodeSave(save) = job {
-            let ss = SaveScratch::for_scheme(&mut save_scratch, save.compression);
-            let encoded = timing::SERIALISE.measure(|| {
-                storage::save_bytes(save.pos, &save.chunk, save.stage, save.time, &mut ss.buf)
-            });
-            let result = encoded
-                .map_err(|e| e.to_string())
-                .map(|()| timing::COMPRESS.measure(|| ss.compressor.compress(&ss.buf)));
-            let msg = EncodedSave {
-                pos: save.pos,
-                generation: save.generation,
-                result,
-            };
-            if done.send(Request::EncodedSave(msg)).is_err() {
-                return;
+    let mut relighter: Option<glowberry_light::Relighter> = None;
+    while let Some(job) = worker.next(&mut scratch, &mut save_scratch, &mut relighter, IDLE) {
+        match job {
+            Job::EncodeSave(save) => {
+                let ss = SaveScratch::for_scheme(&mut save_scratch, save.compression);
+                let encoded = timing::SERIALISE.measure(|| {
+                    storage::save_bytes(save.pos, &save.chunk, save.stage, save.time, &mut ss.buf)
+                });
+                let result = encoded
+                    .map_err(|e| e.to_string())
+                    .map(|()| timing::COMPRESS.measure(|| ss.compressor.compress(&ss.buf)));
+                let msg = EncodedSave {
+                    pos: save.pos,
+                    generation: save.generation,
+                    result,
+                };
+                if done.send(Request::EncodedSave(msg)).is_err() {
+                    return;
+                }
+                continue;
             }
-            continue;
-        }
-        let metrics = &worker.queue.metrics;
-        let (active, peak, elapsed, count) = match &job {
-            Job::Terrain(..) => (
-                &metrics.active_terrain,
-                &metrics.max_active_terrain,
-                &metrics.terrain_ns,
-                &metrics.terrain_jobs,
-            ),
-            Job::Decorate(..) => (
-                &metrics.active_decorate,
-                &metrics.max_active_decorate,
-                &metrics.decorate_ns,
-                &metrics.decorate_jobs,
-            ),
-            Job::EncodeSave(..) => unreachable!("handled above"),
-        };
-        peak.fetch_max(
-            active.fetch_add(1, AtomicOrdering::Relaxed) + 1,
-            AtomicOrdering::Relaxed,
-        );
-        let started = Instant::now();
-        let result = job.run(generator, &mut scratch, &|spots, claim| {
-            let (reply, found) = channel();
-            done.send(Request::FindCaveSpider(spots, claim, reply))
-                .is_ok()
-                && found.recv().unwrap_or(false)
-        });
-        elapsed.fetch_add(started.elapsed().as_nanos() as u64, AtomicOrdering::Relaxed);
-        count.fetch_add(1, AtomicOrdering::Relaxed);
-        active.fetch_sub(1, AtomicOrdering::Relaxed);
-        timing::RESULTS.enter();
-        if done.send(Request::Generated(result)).is_err() {
-            return;
+            Job::Prelight(pos, mut chunk) => {
+                let height = chunk.light.height();
+                let engine = match &mut relighter {
+                    Some(engine) if engine.height() == height => engine,
+                    slot => slot.insert(glowberry_light::Relighter::new(height)),
+                };
+                timing::LIGHT.measure(|| engine.prelight(&mut *chunk));
+                if done.send(Request::Prelit(pos, chunk)).is_err() {
+                    return;
+                }
+                continue;
+            }
+            job => {
+                let metrics = &worker.queue.metrics;
+                let (active, peak, elapsed, count) = match &job {
+                    Job::Terrain(..) => (
+                        &metrics.active_terrain,
+                        &metrics.max_active_terrain,
+                        &metrics.terrain_ns,
+                        &metrics.terrain_jobs,
+                    ),
+                    Job::Decorate(..) => (
+                        &metrics.active_decorate,
+                        &metrics.max_active_decorate,
+                        &metrics.decorate_ns,
+                        &metrics.decorate_jobs,
+                    ),
+                    Job::EncodeSave(..) | Job::Prelight(..) => unreachable!("handled above"),
+                };
+                peak.fetch_max(
+                    active.fetch_add(1, AtomicOrdering::Relaxed) + 1,
+                    AtomicOrdering::Relaxed,
+                );
+                let started = Instant::now();
+                let result = job.run(generator, &mut scratch, &|spots, claim| {
+                    let (reply, found) = channel();
+                    done.send(Request::FindCaveSpider(spots, claim, reply))
+                        .is_ok()
+                        && found.recv().unwrap_or(false)
+                });
+                elapsed.fetch_add(started.elapsed().as_nanos() as u64, AtomicOrdering::Relaxed);
+                count.fetch_add(1, AtomicOrdering::Relaxed);
+                active.fetch_sub(1, AtomicOrdering::Relaxed);
+                timing::RESULTS.enter();
+                if done.send(Request::Generated(result)).is_err() {
+                    return;
+                }
+            }
         }
     }
     drop(scratch);
     drop(save_scratch);
+    drop(relighter);
     crate::memory::trim();
 }
 
@@ -1401,7 +1440,9 @@ impl Job {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Job::EncodeSave(..) => unreachable!("save jobs run directly on workers"),
+            Job::EncodeSave(..) | Job::Prelight(..) => {
+                unreachable!("non-worldgen jobs run directly on workers")
+            }
         }
     }
 }
@@ -1783,9 +1824,15 @@ mod tests {
         let mut worker = WorkerGuard::reserve(&pool.jobs, &mut pool.jobs.pending.lock().unwrap());
         let mut scratch = Some(Scratch::default());
         let mut save_scratch = None;
+        let mut relighter = None;
         assert!(
             worker
-                .next(&mut scratch, &mut save_scratch, Duration::ZERO)
+                .next(
+                    &mut scratch,
+                    &mut save_scratch,
+                    &mut relighter,
+                    Duration::ZERO
+                )
                 .is_none()
         );
         assert!(scratch.is_none());

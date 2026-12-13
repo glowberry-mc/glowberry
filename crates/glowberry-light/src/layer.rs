@@ -35,32 +35,50 @@ pub enum SectionLight {
     Implied,
 }
 
-/// Where the two bytes of each of a cube's 16 rows sit in a full layer.
-fn cube_rows(cube: usize) -> impl Iterator<Item = usize> {
-    let (y, z, x) = (cube >> 4, cube >> 2 & 3, cube & 3);
-    let first = y << 9 | z << 5 | x << 1;
-    (0..16).map(move |row| first + ((row >> 2) << 7) + ((row & 3) << 3))
-}
-
 /// The sparse form of a full layer, if few enough cubes are mixed.
 fn sparse(nibbles: &[u8; BYTES]) -> Option<Box<[u8]>> {
     let mut packed = [0; CUBES + MAX_STORED_CUBES * CUBE_BYTES];
     let mut len = CUBES;
-    for cube in 0..CUBES {
-        let first = nibbles[cube_rows(cube).next().expect("a cube has rows")];
-        let uniform = first >> 4 == first & 0xF
-            && cube_rows(cube).all(|at| nibbles[at] == first && nibbles[at + 1] == first);
-        if uniform {
-            packed[cube] = first & 0xF;
-            continue;
-        }
-        if len == packed.len() {
-            return None;
-        }
-        packed[cube] = STORED + ((len - CUBES) / CUBE_BYTES) as u8;
-        for at in cube_rows(cube) {
-            packed[len..len + 2].copy_from_slice(&nibbles[at..at + 2]);
-            len += 2;
+    for cy in 0..4 {
+        let y_base = cy << 9;
+        for cz in 0..4 {
+            let yz_base = y_base | (cz << 5);
+            for cx in 0..4 {
+                let cube = (cy << 4) | (cz << 2) | cx;
+                let base = yz_base | (cx << 1);
+                let first = nibbles[base];
+                let mut uniform = (first >> 4) == (first & 0xF);
+                if uniform {
+                    let pair = u16::from_ne_bytes([first, first]);
+                    'check: for dy in 0..4 {
+                        let y_off = base + (dy << 7);
+                        for dz in 0..4 {
+                            let at = y_off + (dz << 3);
+                            if u16::from_ne_bytes([nibbles[at], nibbles[at + 1]]) != pair {
+                                uniform = false;
+                                break 'check;
+                            }
+                        }
+                    }
+                }
+                if uniform {
+                    packed[cube] = first & 0xF;
+                    continue;
+                }
+                if len == packed.len() {
+                    return None;
+                }
+                packed[cube] = STORED + ((len - CUBES) / CUBE_BYTES) as u8;
+                for dy in 0..4 {
+                    let y_off = base + (dy << 7);
+                    for dz in 0..4 {
+                        let at = y_off + (dz << 3);
+                        packed[len] = nibbles[at];
+                        packed[len + 1] = nibbles[at + 1];
+                        len += 2;
+                    }
+                }
+            }
         }
     }
     Some(packed[..len].into())
@@ -99,17 +117,38 @@ impl SectionLight {
             SectionLight::Uniform(level) => out.fill(level * 0x11),
             SectionLight::Nibbles(nibbles) => out.copy_from_slice(&nibbles[..]),
             SectionLight::Sparse(packed) => {
-                for cube in 0..CUBES {
-                    let stored = packed[cube].checked_sub(STORED).map(|block| {
-                        let from = CUBES + usize::from(block) * CUBE_BYTES;
-                        &packed[from..from + CUBE_BYTES]
-                    });
-                    for (row, at) in cube_rows(cube).enumerate() {
-                        match stored {
-                            Some(levels) => {
-                                out[at..at + 2].copy_from_slice(&levels[row * 2..row * 2 + 2]);
+                for cy in 0..4 {
+                    let y_base = cy << 9;
+                    for cz in 0..4 {
+                        let yz_base = y_base | (cz << 5);
+                        for cx in 0..4 {
+                            let cube = (cy << 4) | (cz << 2) | cx;
+                            let base = yz_base | (cx << 1);
+                            let entry = packed[cube];
+                            if let Some(block) = entry.checked_sub(STORED) {
+                                let from = CUBES + usize::from(block) * CUBE_BYTES;
+                                let levels = &packed[from..from + CUBE_BYTES];
+                                let mut row = 0;
+                                for dy in 0..4 {
+                                    let y_off = base + (dy << 7);
+                                    for dz in 0..4 {
+                                        let at = y_off + (dz << 3);
+                                        out[at] = levels[row];
+                                        out[at + 1] = levels[row + 1];
+                                        row += 2;
+                                    }
+                                }
+                            } else {
+                                let fill = entry * 0x11;
+                                for dy in 0..4 {
+                                    let y_off = base + (dy << 7);
+                                    for dz in 0..4 {
+                                        let at = y_off + (dz << 3);
+                                        out[at] = fill;
+                                        out[at + 1] = fill;
+                                    }
+                                }
                             }
-                            None => out[at..at + 2].fill(packed[cube] * 0x11),
                         }
                     }
                 }
@@ -157,8 +196,16 @@ impl SectionLight {
     pub(crate) fn collapse(&mut self) {
         if let SectionLight::Nibbles(nibbles) = self {
             let first = nibbles[0];
-            if first >> 4 == first & 0xF && nibbles.iter().all(|&b| b == first) {
-                *self = SectionLight::Uniform(first & 0xF);
+            if first >> 4 == first & 0xF {
+                let word = u64::from_ne_bytes([first; 8]);
+                if nibbles
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .all(|chunk| u64::from_ne_bytes(*chunk) == word)
+                {
+                    *self = SectionLight::Uniform(first & 0xF);
+                }
             }
         }
     }
@@ -175,7 +222,11 @@ impl SectionLight {
     pub(crate) fn is_zero(&self) -> bool {
         match self {
             SectionLight::Uniform(level) => *level == 0,
-            SectionLight::Nibbles(nibbles) => nibbles.iter().all(|&b| b == 0),
+            SectionLight::Nibbles(nibbles) => nibbles
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .all(|chunk| u64::from_ne_bytes(*chunk) == 0),
             // Only cubes hold levels here, and a stored cube is never uniform.
             SectionLight::Sparse(packed) => packed[..CUBES].iter().all(|&cube| cube == 0),
             SectionLight::Implied => false,

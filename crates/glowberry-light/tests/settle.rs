@@ -149,3 +149,81 @@ fn arrivals_settle_to_the_same_light_in_separate_passes() {
         }
     }
 }
+
+#[test]
+fn prelit_chunks_match_fresh_light_including_pre_drain_edits() {
+    let palette: Vec<BlockState> = PALETTE.iter().map(|s| state(s)).collect();
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut blocks = Vec::new();
+    for x in -16..32 {
+        for z in -16..32 {
+            blocks.push((x, 0, z, state("stone")));
+        }
+    }
+    for _ in 0..3000 {
+        let (x, y, z) = (rng.next(48) - 16, rng.next(40) + 1, rng.next(48) - 16);
+        blocks.push((x, y, z, palette[rng.next(palette.len() as u32) as usize]));
+    }
+    // Isolated torch in an upper section that will be removed before the first drain.
+    blocks.push((8, 52, 8, state("torch")));
+
+    let mut prelit = build(&blocks);
+    let mut worker = glowberry_light::Relighter::new(prelit.height);
+    for pos in prelit.order.clone() {
+        let chunk = prelit.chunks.0.get_mut(&pos).unwrap();
+        worker.prelight(chunk);
+        assert!(!chunk.light.is_lit());
+    }
+
+    // Simulate finish_generated_shapes editing blocks right before drain().
+    let mut final_blocks = blocks;
+    let pre_edits = [
+        (8, 52, 8, state("air")),
+        (0, 20, 0, state("water")),
+        (15, 25, 15, state("glowstone")),
+        (16, 25, 15, state("stone")),
+        (-1, 10, 5, state("oak_slab[type=top]")),
+    ];
+    for &(x, y, z, st) in &pre_edits {
+        prelit.set_raw(x, y, z, st);
+        prelit.engine.block_changed(x, y, z);
+        final_blocks.push((x, y, z, st));
+    }
+    prelit.light_all();
+
+    let mut fresh = build(&final_blocks);
+    fresh.light_all();
+
+    for &(cx, cz) in &prelit.order {
+        for y in -16..80 {
+            for z in cz * 16..cz * 16 + 16 {
+                for x in cx * 16..cx * 16 + 16 {
+                    assert_eq!(
+                        prelit.level(x, y, z),
+                        fresh.level(x, y, z),
+                        "(block, sky) at {x} {y} {z}"
+                    );
+                }
+            }
+        }
+        let (ours, theirs) = (
+            &prelit.chunks.0[&(cx, cz)].light,
+            &fresh.chunks.0[&(cx, cz)].light,
+        );
+        assert!(ours.is_lit());
+        for index in 0..prelit.height.light_sections() {
+            assert_eq!(
+                ours.is_stored(index),
+                theirs.is_stored(index),
+                "is_stored section {index} of ({cx}, {cz})"
+            );
+            for channel in glowberry_light::Channel::BOTH {
+                assert_eq!(
+                    ours.saved_layer(channel, index).map(|l| l.to_nibbles()),
+                    theirs.saved_layer(channel, index).map(|l| l.to_nibbles()),
+                    "saved_layer {channel:?} section {index} of ({cx}, {cz})"
+                );
+            }
+        }
+    }
+}

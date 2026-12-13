@@ -154,6 +154,9 @@ pub enum Request {
     /// A chunk save finished serialising and compressing on a worker thread.
     #[cfg(not(target_arch = "wasm32"))]
     EncodedSave(EncodedSave),
+    /// A finished chunk completed interior pre-lighting on a worker thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    Prelit(ChunkPos, Box<Chunk>),
     /// A corridor reaches into an already finished or unborrowed chunk.
     #[cfg(not(target_arch = "wasm32"))]
     FindCaveSpider(Vec<[i32; 3]>, Option<[i32; 3]>, Sender<bool>),
@@ -579,6 +582,9 @@ struct Worker {
     /// Save jobs currently being serialised/compressed on worker threads.
     #[cfg(not(target_arch = "wasm32"))]
     in_flight_writes: usize,
+    /// Finished chunks currently being pre-lit on worker threads.
+    #[cfg(not(target_arch = "wasm32"))]
+    in_flight_prelights: usize,
     /// Requests received while waiting for in-flight saves during a flush.
     #[cfg(not(target_arch = "wasm32"))]
     deferred: VecDeque<Request>,
@@ -627,6 +633,8 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             in_flight_writes: 0,
             #[cfg(not(target_arch = "wasm32"))]
+            in_flight_prelights: 0,
+            #[cfg(not(target_arch = "wasm32"))]
             deferred: VecDeque::new(),
             #[cfg(not(target_arch = "wasm32"))]
             encode_buf: Vec::new(),
@@ -661,7 +669,7 @@ impl Worker {
                     }
                     Err(TryRecvError::Disconnected) => break,
                 }
-            } else if self.in_flight_writes > 0 {
+            } else if self.in_flight_writes > 0 || self.in_flight_prelights > 0 {
                 match requests.recv() {
                     Ok(request) => request,
                     Err(_) => break,
@@ -721,9 +729,13 @@ impl Worker {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn drain_in_flight(&mut self, requests: &Receiver<Request>) {
-        while self.in_flight_writes > 0 {
+        while self.in_flight_writes > 0 || self.in_flight_prelights > 0 {
             match requests.recv() {
                 Ok(Request::EncodedSave(done)) => self.finish_encoded(done),
+                Ok(Request::Prelit(pos, chunk)) => {
+                    self.in_flight_prelights -= 1;
+                    self.promote_chunk(pos, chunk);
+                }
                 Ok(Request::FindCaveSpider(spots, claim, reply)) => {
                     self.find_cave_spider(spots, claim, reply);
                 }
@@ -832,6 +844,10 @@ impl Worker {
     }
 
     fn is_generating(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.in_flight_prelights > 0 {
+            return true;
+        }
         matches!(&self.generation, Generation::Staged(pipeline) if pipeline.is_busy())
     }
 
@@ -931,6 +947,11 @@ impl Worker {
             Request::Generated(done) => self.generated(done),
             #[cfg(not(target_arch = "wasm32"))]
             Request::EncodedSave(done) => self.finish_encoded(done),
+            #[cfg(not(target_arch = "wasm32"))]
+            Request::Prelit(pos, chunk) => {
+                self.in_flight_prelights -= 1;
+                self.promote_chunk(pos, chunk);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Request::FindCaveSpider(spots, claim, reply) => {
                 self.find_cave_spider(spots, claim, reply)
@@ -1073,7 +1094,7 @@ impl Worker {
             });
             (finished, pipeline.sweep())
         });
-        for (pos, mut chunk) in finished {
+        for (pos, chunk) in finished {
             // A partial may still be queued from before generation resumed.
             if let Some(old) = self.pending.remove(&pos) {
                 timing::WRITES.leave();
@@ -1081,21 +1102,33 @@ impl Worker {
                     self.order.retain(|&queued| queued != pos);
                 }
             }
-            chunk.dirty = true;
-            let entities = timing::READS.measure(|| self.entities.load(pos));
-            self.failed |= entities.is_err();
-            let loaded = Loaded::Chunk {
-                pos,
-                chunk,
-                entities,
-                promote: true,
-            };
-            timing::PROMOTION.enter();
-            let _ = self.loaded.send(loaded);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Generation::Staged(pipeline) = &self.generation
+                && pipeline.max_threads() > 0
+            {
+                self.in_flight_prelights += 1;
+                pipeline.submit_prelight(pos, chunk);
+                continue;
+            }
+            self.promote_chunk(pos, chunk);
         }
         for (pos, chunk, stage) in partials {
             self.queue_write(pos, chunk, 0, Some(stage), None);
         }
+    }
+
+    fn promote_chunk(&mut self, pos: ChunkPos, mut chunk: Box<Chunk>) {
+        chunk.dirty = true;
+        let entities = timing::READS.measure(|| self.entities.load(pos));
+        self.failed |= entities.is_err();
+        let loaded = Loaded::Chunk {
+            pos,
+            chunk,
+            entities,
+            promote: true,
+        };
+        timing::PROMOTION.enter();
+        let _ = self.loaded.send(loaded);
     }
 
     /// Lets the jobs under way finish, then saves every partial chunk that
@@ -1120,6 +1153,10 @@ impl Worker {
                 match request {
                     Request::Generated(done) => self.generated(done),
                     Request::EncodedSave(done) => self.finish_encoded(done),
+                    Request::Prelit(pos, chunk) => {
+                        self.in_flight_prelights -= 1;
+                        self.promote_chunk(pos, chunk);
+                    }
                     Request::FindCaveSpider(spots, claim, reply) => {
                         self.find_cave_spider(spots, claim, reply)
                     }
@@ -1130,6 +1167,10 @@ impl Worker {
                 match requests.recv() {
                     Ok(Request::Generated(done)) => self.generated(done),
                     Ok(Request::EncodedSave(done)) => self.finish_encoded(done),
+                    Ok(Request::Prelit(pos, chunk)) => {
+                        self.in_flight_prelights -= 1;
+                        self.promote_chunk(pos, chunk);
+                    }
                     Ok(Request::FindCaveSpider(spots, claim, reply)) => {
                         self.find_cave_spider(spots, claim, reply)
                     }
@@ -1716,11 +1757,14 @@ mod tests {
             worker.handle(request);
             worker.advance();
         };
-        let (send, queued) = channel();
-        send.send(last).unwrap();
-        send.send(Request::Views(Vec::new())).unwrap();
-        drop(send);
-        worker.run(queued);
+        worker.handle(last);
+        worker.advance();
+        worker.handle(Request::Views(Vec::new()));
+        worker.advance();
+        let prelit = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(prelit, Request::Prelit(ORIGIN, _)));
+        worker.handle(prelit);
+        worker.advance();
         assert!(matches!(
             inbox.try_recv(),
             Ok(Loaded::Chunk {
@@ -1800,6 +1844,10 @@ mod tests {
             Request::Generated(Done::Decorated { centre: ORIGIN, .. })
         ));
         worker.handle(job);
+        worker.advance();
+        let prelit = requests.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(prelit, Request::Prelit(ORIGIN, _)));
+        worker.handle(prelit);
         worker.advance();
         assert!(!worker.is_generating());
         assert!(matches!(
