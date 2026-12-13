@@ -9,11 +9,13 @@ fn matches_vanilla_natural_trace_in_world() {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
+    let mut lines = trace.lines();
+    assert_eq!(lines.next_back(), Some("end"), "incomplete natural trace");
     let (_dir, mut game) = farm();
     let base = relative(P, Direction::Down);
     edit(&mut game, base, block::STONE);
     let item = ItemStack::new(ItemId::from_name("sea_pickle").unwrap(), 1, None);
-    for line in trace.lines() {
+    for line in lines {
         let mut parts = line.split_whitespace();
         match parts.next() {
             Some("pickle") => {
@@ -140,6 +142,40 @@ fn amethyst_grows_across_a_loaded_chunk_edge_and_leaves_its_water() {
 }
 
 #[test]
+fn chorus_waits_for_the_chunk_beyond_a_possible_branch() {
+    let (_dir, mut game) = farm();
+    game.enter(crate::world::Dimension::End);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let east = ChunkPos { x: 1, z: 0 };
+    // An age 4 flower dies if it cannot grow upwards. A younger one
+    // can check the next chunk even from one block further in.
+    let flowers = [
+        (
+            BlockPos::new(15, 80, 8),
+            block::CHORUS_FLOWER.with(AGE, 4).unwrap(),
+        ),
+        (BlockPos::new(14, 80, 12), block::CHORUS_FLOWER),
+    ];
+    for (pos, flower) in flowers {
+        edit(&mut game, relative(pos, Direction::Down), block::END_STONE);
+        edit(&mut game, pos, flower);
+        let revision = game.world.block_revision();
+        tick_plot(&mut game, pos);
+        assert_eq!(game.world.block(pos), flower);
+        assert_eq!(game.world.block_revision(), revision);
+    }
+    assert!(game.world.loaded(east).is_none());
+
+    load(&mut game, east);
+    edit(&mut game, BlockPos::new(16, 81, 8), block::VOID_AIR);
+    for (pos, flower) in flowers {
+        tick_plot(&mut game, pos);
+        assert_eq!(game.world.block(pos).block(), block::CHORUS_PLANT.block());
+        assert_eq!(game.world.block(relative(pos, Direction::Up)), flower);
+    }
+}
+
+#[test]
 fn chorus_in_the_end_branches_and_finishes_with_dead_flowers() {
     let (_dir, mut game) = farm();
     game.enter(crate::world::Dimension::End);
@@ -164,6 +200,21 @@ fn chorus_in_the_end_branches_and_finishes_with_dead_flowers() {
         }
     }
     assert!(flowers > 1);
+}
+
+#[test]
+fn losing_support_breaks_dry_coral_without_scheduling_death() {
+    let (_dir, mut game) = farm();
+    let below = relative(P, Direction::Down);
+    let fan = block::FIRE_CORAL_FAN
+        .with_str("waterlogged", "false")
+        .unwrap();
+    edit(&mut game, below, block::STONE);
+    // Bypass the placement tick to isolate the support update.
+    game.world.set_block(P, fan);
+    edit(&mut game, below, block::AIR);
+    assert_eq!(game.world.block(P), block::AIR);
+    assert!(!game.world.has_block_tick(P, fan.block()));
 }
 
 #[test]

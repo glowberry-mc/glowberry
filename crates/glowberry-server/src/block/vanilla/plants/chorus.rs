@@ -11,6 +11,7 @@ use super::{
     Behaviour, BlockWorld, HORIZONTAL, LIVE, NEIGHBOUR_ORDER, below, break_unsupported, face_name,
     flags, has, offset, relative, schedule_unsupported, set, survives,
 };
+use crate::world::chunk::ChunkPos;
 
 pub(super) static FLOWER: Behaviour = Behaviour {
     random_tick: |level, pos, state, rng| grow(level, pos, state, rng.next_u64() as i64),
@@ -95,15 +96,10 @@ fn stem(level: &BlockWorld<'_>, pos: BlockPos) -> BlockState {
         })
 }
 
-fn open(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
-    let state = level.block(pos);
-    state.data().is_air() && state != block::VOID_AIR
-}
-
 fn room(level: &BlockWorld<'_>, pos: BlockPos, parent: BlockPos) -> bool {
     HORIZONTAL.into_iter().all(|side| {
         let near = relative(pos, side);
-        near == parent || open(level, near)
+        near == parent || level.block(near).data().is_air()
     })
 }
 
@@ -115,8 +111,22 @@ fn bloom(level: &mut BlockWorld<'_>, pos: BlockPos, age: u8) {
 pub(super) fn grow(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, seed: i64) {
     let age = state.get(AGE).unwrap();
     let top = relative(pos, Direction::Up);
-    if age == 5 || top.y > level.max_y() || !open(level, top) {
+    if age == 5 || top.y > level.max_y() || !level.block(top).data().is_air() {
         return;
+    }
+
+    // A side branch checks one block beyond its tip. Wait for the whole
+    // area before placing any branches or deciding the flower is dead.
+    if let Some(world) = level.world() {
+        let min = ChunkPos::of_block(offset(pos, -2, 0, -2));
+        let max = ChunkPos::of_block(offset(pos, 2, 0, 2));
+        for x in min.x..=max.x {
+            for z in min.z..=max.z {
+                if world.loaded(ChunkPos { x, z }).is_none() {
+                    return;
+                }
+            }
+        }
     }
 
     // Only the first four segments can see the soil. Rooted shoots
@@ -145,7 +155,10 @@ pub(super) fn grow(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState,
         for _ in 0..random.below(4) + i32::from(rooted) {
             let face = super::COMPASS[random.below(4) as usize];
             let at = relative(pos, face);
-            if open(level, at) && below(level, at).data().is_air() && room(level, at, pos) {
+            if level.block(at).data().is_air()
+                && below(level, at).data().is_air()
+                && room(level, at, pos)
+            {
                 bloom(level, at, age + 1);
                 branched = true;
             }
