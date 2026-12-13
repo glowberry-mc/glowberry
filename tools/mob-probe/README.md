@@ -47,7 +47,7 @@ fields are available in the dump for repeat runs and distribution checks.
 In the seed 42 snapshot comparison over chunks `-5,-5` through `5,5`,
 Glowberry matched all 13 vanilla animals and placed eight extra animals in
 three dark forest chunks. The same three differences reproduced on
-`8426e06` before natural spawning. All four striped flat fixtures matched.
+`16433cc` before natural spawning. All four striped flat fixtures matched.
 
 ```sh
 GLOWBERRY_MOB_TRACE=/tmp/example/mobs.txt cargo test --release -p glowberry-server population_matches_vanilla_probe -- --nocapture

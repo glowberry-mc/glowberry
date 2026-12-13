@@ -278,7 +278,7 @@ successful spawn joins the existing entity pool and section index.
 
 On the shared test machine, the three-run `cargo xtask ram --glowberry-only --bots 1 --runs 3`
 workload loaded 385 flat chunks before and after adding natural spawning.
-The main baseline (`8426e06`) measured 17.5 MiB RSS, 17.5 MiB settled and
+The main baseline (`16433cc`) measured 17.5 MiB RSS, 17.5 MiB settled and
 17.7 MiB peak. With spawning it measured 17.1 MiB RSS, 17.1 MiB settled and
 17.1 MiB peak. These are medians on a shared machine.
 
@@ -290,7 +290,7 @@ unless it has extra chunk NBT to retain.
 
 The 1,000-pig benchmark on the shared test machine measures three interleaved release runs
 per build, with a preloaded flat world and no clients. The before column
-reruns `58ed78c` alongside the registry build. Heap includes pool capacity,
+reruns the build from before the registry alongside it. Heap includes pool capacity,
 the network id index and section lists. Tick timings include entity
 simulation and tracking bookkeeping. Idle pigs use `NoAI` and still run
 living physics. In every trial 959 pigs moved during the wandering phase.
@@ -361,7 +361,7 @@ tick was 20.38 ms. Run the benchmark with
 `CARGO_BUILD_JOBS=2 cargo test --release -p glowberry-server zombie_benchmark -- --ignored --nocapture`.
 
 The same session interleaved three runs of the farm benchmark with
-`13c0007` as the baseline. Median heap per pig stayed at 280.7 B idle and
+`36fda26` as the baseline. Median heap per pig stayed at 280.7 B idle and
 went from 364.3 to 364.5 B wandering. Median mean tick time went from
 0.320 to 0.327 ms idle and from 0.676 to 0.677 ms wandering. All six runs
 ended with 213 live routes.
@@ -385,7 +385,7 @@ ground power 6 blasts, the ray set held capacity for 1,792 positions and
 the shuffled positions held capacity for about 3,400 entries in the
 reused buffers.
 
-Compared with `ea5a5ae`, the 1,000-mob benchmarks still gave 966 wandering
+Compared with `8be8e30`, the 1,000-mob benchmarks still gave 966 wandering
 pigs, 213 live pig routes and 958 chasing zombie routes. Heap per mob
 varied by about 1 B or less. Pig idle and wandering mean CPU times were
 0.669 and 1.379 ms before, and 0.650 and 1.400 ms after. In four paired
@@ -416,7 +416,7 @@ Run the phases with `cargo test --release -p glowberry-server skeleton_benchmark
 -- --ignored --nocapture` and the same command with `arrow_benchmark`.
 
 Four further interleaved runs compared the pig and zombie benchmarks with
-`ea5a5ae`, using the same CPU clock after the other builds had finished.
+`8be8e30`, using the same CPU clock after the other builds had finished.
 Each pig run held 213 active routes and each zombie run held 958 during the
 chase. Heap differed by at most 240 B across the 1,000 entities in each
 phase. The first three runs had larger timing swings. In the quieter
@@ -540,7 +540,7 @@ added.
 
 | | RSS (MiB) | Settled RSS (MiB) | Peak RSS (MiB) |
 | --- | ---: | ---: | ---: |
-| Before (`8426e06`) | 16.6 | 16.5 | 17.1 |
+| Before (`16433cc`) | 16.6 | 16.5 | 17.1 |
 | After | 17.4 | 17.3 | 17.7 |
 
 The heap didn't grow: anonymous memory read 2,284 kB before and 2,272 kB
@@ -563,7 +563,7 @@ overworld (14.3 s of CPU, 50 MiB peak) and 9.4 s for the Nether (11.0 s of
 CPU, 40.5 MiB peak), about 54 and 66 chunks a second.
 
 The Nether's structures left the heap alone. The same benchmark read 16.7,
-16.8 and 17.0 MiB before them (`9696576`) and 17.4, 17.4 and 17.5 MiB after.
+16.8 and 17.0 MiB before them (`1dc41f0`) and 17.4, 17.4 and 17.5 MiB after.
 At idle the binary's own mappings hold 9,828 kB against 9,308 kB: 96 kB of
 pool and template tables that the loader relocates at startup, and file
 pages of a binary whose static data grew by 2.0 MiB, nearly all of it bastion
@@ -658,7 +658,7 @@ dependency rings. Linux accounts for CPU time across the server's threads,
 including lighting, original mobs, and region writes. Wall-clock throughput
 includes startup and the final save.
 
-Medians on a shared i7-6700K Linux machine, compared with `1f31475`.
+Medians on a shared i7-6700K Linux machine, compared with `fa008db`.
 
 | Seed | Workers | CPU ms/chunk before | CPU ms/chunk after | Chunks/s before | Chunks/s after |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -751,7 +751,7 @@ Checkpoints: empty server after startup, one player idle, five players idle, fiv
 
 ### Comparing with vanilla
 
-Not run yet: it needs the EULA accepted by the owner. When it is:
+A fair comparison with vanilla follows these rules:
 
 - Same world copy, same `server.properties` distances, same bot script, same machine.
 - Report vanilla twice. Once with a typical configuration (`-Xmx4G`, G1), since that is what people run. Once with the smallest `-Xmx` that completes the script without tick time degrading, found by bisection, since that is vanilla's honest floor.

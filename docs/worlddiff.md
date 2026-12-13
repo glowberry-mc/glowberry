@@ -272,10 +272,10 @@ the upper half of a large fern at `(-423,66,1372)` that vanilla doesn't have.
 
 All of these samples use radius 8 and compare 28,409,856 block states each.
 The baseline uses the same vanilla decoration order, replayed on Glowberry
-before the generation fixes. The second comparison uses `860fc3d`, the
+before the generation fixes. The second comparison uses `45c13fa`, the
 starting point for the underground work.
 
-| Seed | Centre | Area | Baseline differences | Differences at `860fc3d` | Current differences |
+| Seed | Centre | Area | Baseline differences | Differences at `45c13fa` | Current differences |
 | ---: | --- | --- | ---: | ---: | ---: |
 | 42 | 0,0 | Dark forest and lush caves | 195,363 | 10,751 | 0 |
 | 4 | 0,-112 | Ice spikes and frozen river | 828 | 0 | 0 |
@@ -385,7 +385,7 @@ needs comparison against vanilla.
 
 Three paired 11 by 11 chunk runs of the ticket pipeline on the shared test machine used two
 workers and the default structure settings. The benchmark alternated
-`860fc3d` and the current build. The figures are medians, and other jobs
+`45c13fa` and the current build. The figures are medians, and other jobs
 shared the machine.
 
 | Seed | CPU ms per chunk before | CPU ms per chunk after | Peak RSS before (MiB) | Peak RSS after (MiB) |
@@ -461,7 +461,7 @@ every light value and still had the one vine difference.
 Both servers used the same decoration order, with structures disabled.
 Each radius 4 sample compares 7,962,624 block states. Before and after
 are exact counts from the per-seed reports. The first sweep compares
-`eb42c42` with the completed fixes. The second sweep's before column
+`e62227c` with the completed fixes. The second sweep's before column
 includes the initial dripstone, terrain and fluid fixes. The fresh
 sweep uses the completed fixes on eight new seeds and centres.
 
@@ -549,7 +549,7 @@ differences.
 
 ### Generation cost
 
-The ticket-based benchmark alternated `eb42c42` and the completed fixes
+The ticket-based benchmark alternated `e62227c` and the completed fixes
 on fresh 11 by 11 chunk worlds with the default structure settings.
 Each row shows the median CPU time and peak RSS across paired runs.
 The pinned run used two different physical cores on the shared test machine.
