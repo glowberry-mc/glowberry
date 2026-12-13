@@ -61,14 +61,12 @@ pub(super) async fn handle(bot: Client, event: Event, role: Role) -> eyre::Resul
                     HOOKED.store(data.id.0, Relaxed);
                 }
             }
-            ClientboundGamePacket::RemoveEntities(gone)
-                if gone
-                    .entity_ids
-                    .iter()
-                    .any(|id| id.0 == HOOKED.load(Relaxed)) =>
-            {
-                println!("Saw the other player's line hook the pig and disappear");
-                std::process::exit(0);
+            ClientboundGamePacket::RemoveEntities(gone) => {
+                let hooked = HOOKED.load(Relaxed);
+                if hooked != 0 && gone.entity_ids.iter().any(|id| id.0 == hooked) {
+                    println!("Saw the other player's line hook the pig and disappear");
+                    std::process::exit(0);
+                }
             }
             _ => {}
         },

@@ -109,17 +109,20 @@ public class FishingProbe {
             out.printf("aim %d %s %s%n", pitch, sum.y / 512, sum.z / 512);
         }
         player.setXRot(22);
-        for (String shape : List.of("open", "rain", "shallow", "wall", "lily", "flow", "weeds", "lure")) {
+        for (String shape : List.of("open", "rain", "shallow", "grounded", "wall", "lily", "flow", "weeds", "lure")) {
             for (var pos : BlockPos.betweenClosed(0, 98, 0, 15, 103, 15)) {
                 world.setBlock(pos, (pos.getY() <= 99 ? Blocks.WATER : Blocks.AIR).defaultBlockState(), 2);
             }
             switch (shape) {
                 case "rain" -> world.setRainLevel(1);
-                case "shallow" -> world.setBlock(new BlockPos(8, 98, 9), Blocks.STONE.defaultBlockState(), 2);
+                case "shallow", "grounded" -> world.setBlock(new BlockPos(8, 98, 9), Blocks.STONE.defaultBlockState(), 2);
                 case "wall" -> world.setBlock(new BlockPos(10, 101, 10), Blocks.STONE.defaultBlockState(), 2);
                 case "lily" -> world.setBlock(new BlockPos(9, 100, 10), Blocks.LILY_PAD.defaultBlockState(), 2);
-                case "flow" -> world.setBlock(new BlockPos(6, 99, 11), Blocks.WATER.defaultBlockState()
-                    .setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 2), 2);
+                case "flow" -> {
+                    // Ripples cross the current, but the hook itself stays in still water.
+                    var flow = Blocks.WATER.defaultBlockState().setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, 2);
+                    for (var pos : BlockPos.betweenClosed(10, 99, 0, 15, 99, 15)) world.setBlock(pos, flow, 2);
+                }
                 case "weeds" -> world.setBlock(new BlockPos(6, 99, 11), Blocks.SEAGRASS.defaultBlockState(), 2);
                 case "lure" -> rod.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT)
                     .getOrThrow(Enchantments.LURE), 3);
@@ -140,13 +143,15 @@ public class FishingProbe {
                 var changes = hook.getEntityData().getNonDefaultValues();
                 boolean bite = changes != null && changes.stream().anyMatch(e -> e.id() == 9 && e.value().equals(true));
                 var v = hook.getDeltaMovement();
-                out.printf("tick %s %d %s %s %s %s %s %s %s %s%n", shape, tick, hook.getX(), hook.getY(),
-                    hook.getZ(), v.x, v.y, v.z, hook.isOpenWaterFishing(), bite);
+                out.printf("tick %s %d %s %s %s %s %s %s %s %s %s%n", shape, tick, hook.getX(), hook.getY(),
+                    hook.getZ(), v.x, v.y, v.z, hook.isOpenWaterFishing(), bite, hook.onGround());
                 if (bite && !previous) bites++;
                 previous = bite;
-                if (bites == (shape.equals("lure") ? 2 : 1)) break;
+                if (shape.equals("grounded") && !hook.onGround()) continue;
+                if (bite && bites == (shape.equals("lure") ? 2 : 1)) break;
             }
             if (bites != (shape.equals("lure") ? 2 : 1)) throw new AssertionError("no catch");
+            if (shape.equals("grounded") && !(previous && hook.onGround())) throw new AssertionError("missed bottom");
             if (shape.equals("open") || shape.equals("shallow")) {
                 loot(world, hook, rod, out);
                 world.getChunk(0, 0).fillBiomes((x, y, z) -> jungle);
@@ -166,7 +171,8 @@ public class FishingProbe {
         for (String target : List.of("item", "pig")) {
             var server = world.getServer();
             if (target.equals("item")) {
-                world.addFreshEntity(new ItemEntity(world, 8.5, 101, 7.5, new ItemStack(Items.STICK), 0, 0, 0));
+                // Just inside the hook's expanding reach on the third tick.
+                world.addFreshEntity(new ItemEntity(world, 8.66, 101, 7.5, new ItemStack(Items.STICK), 0, 0, 0));
             } else {
                 server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "summon pig 8.5 101 7.5 {NoAI:1b}");
             }
@@ -190,13 +196,25 @@ public class FishingProbe {
             out.printf("distance %s %s%n", distance, hook.isRemoved());
             hook.discard();
         }
-        for (int ticks : new int[]{1, 20}) {
+        for (int ticks : new int[]{1, 7, 20}) {
             var hook = cast(world, player, rod);
             world.setBlock(new BlockPos(8, 99, 4), Blocks.STONE.defaultBlockState(), 2);
             hook.setDeltaMovement(0, -0.4, 0);
             for (int t = 0; t < ticks; t++) world.tickNonPassenger(hook);
             out.printf("dry %d %d%n", ticks, hook.retrieve(rod));
         }
+        // Without a downward push a resting hook loses contact every other tick.
+        world.setBlock(new BlockPos(11, 99, 6), Blocks.STONE.defaultBlockState(), 2);
+        var hook = cast(world, player, rod);
+        hook.setPos(11.5, 100, 6.5);
+        int age = 0;
+        while (!hook.isRemoved() && age < 1300) {
+            hook.setDeltaMovement(0, -0.1, 0);
+            world.tickNonPassenger(hook);
+            age++;
+        }
+        if (!hook.isRemoved()) throw new AssertionError("grounded hook did not expire");
+        out.printf("expire %d%n", age);
     }
 
     static FishingHook cast(ServerLevel world, ServerPlayer player, ItemStack rod) {
