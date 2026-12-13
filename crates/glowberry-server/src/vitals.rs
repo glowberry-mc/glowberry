@@ -29,6 +29,7 @@ pub enum DamageKind {
     MobAttack,
     Explosion,
     SourcedExplosion,
+    BadRespawn,
     Arrow,
     Thrown,
     Freeze,
@@ -59,6 +60,7 @@ impl DamageKind {
             DamageKind::OutOfWorld => "minecraft:out_of_world",
             DamageKind::Starve => "minecraft:starve",
             DamageKind::MobAttack => "minecraft:mob_attack",
+            DamageKind::BadRespawn => "minecraft:bad_respawn_point",
             DamageKind::Explosion => "minecraft:explosion",
             DamageKind::SourcedExplosion => "minecraft:player_explosion",
             DamageKind::Arrow => "minecraft:arrow",
@@ -83,7 +85,10 @@ impl DamageKind {
     }
 
     pub fn is_explosion(self) -> bool {
-        matches!(self, Self::Explosion | Self::SourcedExplosion)
+        matches!(
+            self,
+            Self::Explosion | Self::SourcedExplosion | Self::BadRespawn
+        )
     }
 
     /// Whether ordinary armour reduces this damage.
@@ -311,6 +316,7 @@ pub fn death_message_key(kind: DamageKind, fall_distance: f64) -> &'static str {
         DamageKind::OutOfWorld => "death.attack.outOfWorld",
         DamageKind::Starve => "death.attack.starve",
         DamageKind::MobAttack => "death.attack.mob",
+        DamageKind::BadRespawn => "death.attack.badRespawnPoint.message",
         DamageKind::Explosion => "death.attack.explosion",
         DamageKind::SourcedExplosion => "death.attack.explosion.player",
         DamageKind::Arrow => "death.attack.arrow",

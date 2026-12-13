@@ -2,6 +2,7 @@
 //! working copy. The host can export a checkpoint or take the final save.
 
 use super::*;
+use crate::player_data::Rest;
 use glowberry_anvil::region::MemoryRegion;
 use glowberry_nbt::{Compound, Limits, Tag};
 use std::sync::{Mutex, MutexGuard};
@@ -162,8 +163,25 @@ impl Files {
             .map(|data| PlayerData { data }))
     }
 
-    pub(super) fn save_player(&self, uuid: u128, player: PlayerData) {
+    pub(super) fn rest(&self, uuid: u128) -> Rest {
+        Rest::decode(Ok(self
+            .store()
+            .files
+            .get(&Rest::path(uuid))
+            .map(Vec::as_slice)))
+    }
+
+    pub(super) fn save_player(&self, uuid: u128, player: PlayerData, rest: Rest) {
         self.write(player_path(uuid), player.data);
+        let mut store = self.store();
+        let path = Rest::path(uuid);
+        match rest.merge(store.files.get(&path).map(Vec::as_slice)) {
+            Ok(Some(bytes)) => {
+                store.files.insert(path, bytes);
+            }
+            Ok(None) => {}
+            Err(e) => store.error = Some(format!("saving {path}: {e}")),
+        }
     }
 
     pub(super) fn read_chunk(

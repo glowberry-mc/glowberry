@@ -263,6 +263,9 @@ impl Game {
         for dimension in Dimension::ALL {
             if self.is_open(dimension) {
                 self.enter(dimension);
+                for index in 0..self.players.len() {
+                    self.wake_player(index);
+                }
                 self.save_players();
                 self.shutdown_entities();
             }
@@ -365,6 +368,7 @@ impl Game {
     /// where the caller adds them.
     pub(super) fn take_player(&mut self, index: usize, dimension: Dimension) -> Player {
         debug_assert_ne!(dimension, self.dimension());
+        self.leave_bed(index);
         self.close_open_container(index, false);
         self.cancel_bow(index);
         let player = self.players.remove(index);

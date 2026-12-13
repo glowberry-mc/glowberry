@@ -64,5 +64,25 @@ The replay checks how many of 256 attempts passed each case and the next
 random draw. For population counts on a real flat world use the
 [mob probe's day sample](../mob-probe/README.md#natural-spawning).
 
+## Sleep and personal spawn
+
+Use a fresh directory outside the repository. The probe starts a game test
+server without a network listener and uses server players in survival mode.
+
+```sh
+work="$(mktemp -d)"
+tools/spawn-probe/run.sh respawn "$work"
+GLOWBERRY_RESPAWN_TRACE="$work" cargo test -p glowberry-server game::sleep
+```
+
+`bind.txt` records the saved rotation and forced flag on use. `respawn.txt`
+records positions, rotation, missing block flags and remaining charges on
+death and End return, including obstructed and missing blocks. `radius.txt`
+puts the only dry column at the edge of the spawn square and then floods it.
+`sleep.txt` covers the daylight boundaries, rest counters and waking from
+ordinary and straw beds. `group.txt` records a thunderstorm with one sleeper,
+one other player, a spectator and a player in the Nether. The level ticks
+without advancing the server clock so the jump to dawn is visible on its own.
+
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
 `GLOWBERRY_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.

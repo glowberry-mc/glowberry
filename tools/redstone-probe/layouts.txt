@@ -801,3 +801,17 @@ case hopper_composter 256 82 -1 2
 41 items 6 2 6 0 cake 1
 49 items 6 2 6 0 cake 1
 75 6 0 5 air
+
+case anchor_charges 264 26 -1 1
+0 0 -1 0 15 -1 15 stone
+0 4 0 4 respawn_anchor
+0 5 0 4 comparator[facing=west]
+0 place 6 0 4 redstone_wire
+2 4 0 4 respawn_anchor[charges=1]
+5 4 0 4 respawn_anchor[charges=2]
+8 4 0 4 respawn_anchor[charges=3]
+11 4 0 4 respawn_anchor[charges=4]
+14 4 0 4 respawn_anchor[charges=3]
+17 4 0 4 respawn_anchor[charges=2]
+20 4 0 4 respawn_anchor[charges=1]
+23 4 0 4 respawn_anchor[charges=0]

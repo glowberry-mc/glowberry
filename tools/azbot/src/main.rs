@@ -29,6 +29,7 @@
 //! With `--enchant` it checks enchanting, anvil repair, effects and mining speed.
 //! With `--redstone` it checks a lever circuit, a repeater clock, a sticky
 //! piston and TNT set off by a button.
+//! With `--sleep` it skips the night and respawns beside a bed and a Nether anchor.
 //! With `--nether` it lights a portal, goes to the Nether and comes back.
 //! With `--end` it fills an End portal, travels and tests the credits and exit.
 //! Use `run-end.sh` to start a local Glowberry server with the End enabled.
@@ -76,6 +77,7 @@ mod recipe;
 mod timber;
 mod redstone;
 mod skeleton;
+mod sleep;
 mod slime;
 mod spawning;
 mod spider;
@@ -135,6 +137,7 @@ async fn main() -> AppExit {
             "--creeper" => state.creeper = true,
             "--skeleton" => state.skeleton = true,
             "--enchant" => state.enchant = true,
+            "--sleep" => state.sleep = true,
             "--nether" => state.nether = true,
             "--end" => state.end = true,
             "--end-eye" => {
@@ -201,6 +204,7 @@ pub struct State {
     skeleton: bool,
     enchant: bool,
     enchant_wire: enchant::Wire,
+    sleep: bool,
     nether: bool,
     end: bool,
     end_eye: bool,
@@ -298,6 +302,9 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     }
     if state.enderman {
         return enderman::handle(bot, event).await;
+    }
+    if state.sleep {
+        return sleep::handle(bot, event).await;
     }
     if state.villager {
         return villager::handle(bot, event, state.villager_wire).await;

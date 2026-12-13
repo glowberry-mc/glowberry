@@ -29,10 +29,10 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // Shared with future block, TNT and non-griefing blast sources.
+#[allow(dead_code)] // Shared with future non-griefing blast sources.
 pub(super) enum Interaction {
     Keep,
-    Block,
+    RespawnBlock { water: bool },
     Mob,
     Tnt,
 }
@@ -53,6 +53,35 @@ pub(super) struct Explosion {
 }
 
 impl Explosion {
+    pub(super) fn respawn_block(
+        level: &dyn Blocks,
+        pos: BlockPos,
+        state: glowberry_data::BlockState,
+    ) -> Option<Self> {
+        use crate::block::{HORIZONTAL, relative};
+        use glowberry_data::property::Direction;
+        if state.block() == block::STRAW_BED.block() {
+            return None;
+        }
+        let fluid = |at| level.block(at).data().fluid;
+        let water = state.block() == block::RESPAWN_ANCHOR.block()
+            && (fluid(relative(pos, Direction::Up)).is_water()
+                || HORIZONTAL.into_iter().any(|dir| {
+                    let side = relative(pos, dir);
+                    let neighbour = fluid(side);
+                    neighbour.is_water()
+                        && (neighbour.is_source()
+                            || fluid(relative(side, Direction::Down)).is_water())
+                }));
+        Some(Self {
+            centre: [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5),
+            power: 5.0,
+            fire: true,
+            interaction: Interaction::RespawnBlock { water },
+            source: None,
+        })
+    }
+
     pub fn mob(mob: &Mob, power: f32) -> Self {
         Self {
             centre: mob.pos,
@@ -92,7 +121,7 @@ impl Game {
         let griefing = rules.get_bool("minecraft:mob_griefing", true);
         let decay = match blast.interaction {
             Interaction::Keep => None,
-            Interaction::Block => {
+            Interaction::RespawnBlock { .. } => {
                 Some(rules.get_bool("minecraft:block_explosion_drop_decay", true))
             }
             Interaction::Mob if griefing => {
@@ -103,13 +132,7 @@ impl Game {
         };
         let drops_enabled = rules.get_bool("minecraft:block_drops", true);
         let mut scratch = std::mem::take(&mut self.explosion);
-        trace(
-            &self.world,
-            blast.centre,
-            blast.power,
-            || self.rng.next_f32(),
-            &mut scratch.reached,
-        );
+        blast.trace_blocks(&self.world, || self.rng.next_f32(), &mut scratch.reached);
         let block_count = scratch.reached.len() as i32;
         self.blast_entities(&blast, griefing || decay.is_some(), &mut scratch.victims);
 
@@ -151,7 +174,9 @@ impl Game {
             return;
         }
         let cause = blast.source.and_then(|source| source.cause_id);
-        let kind = if cause.is_some() {
+        let kind = if matches!(blast.interaction, Interaction::RespawnBlock { .. }) {
+            DamageKind::BadRespawn
+        } else if cause.is_some() {
             DamageKind::SourcedExplosion
         } else {
             DamageKind::Explosion
@@ -518,6 +543,19 @@ struct Impact {
 }
 
 impl Explosion {
+    fn trace_blocks(
+        &self,
+        world: &dyn Blocks,
+        random: impl FnMut() -> f32,
+        reached: &mut HashSet<BlockPos>,
+    ) {
+        // Water flowing into an anchor stops every ray at its origin.
+        // The blast still strikes entities and sends its packet.
+        if !matches!(self.interaction, Interaction::RespawnBlock { water: true }) {
+            trace(world, self.centre, self.power, random, reached);
+        }
+    }
+
     fn distance(&self, pos: [f64; 3]) -> f64 {
         distance_squared(pos, self.centre).sqrt() / f64::from(self.power * 2.0)
     }
@@ -601,6 +639,65 @@ mod tests {
 
         fn set_block(&mut self, _: BlockPos, _: BlockState) -> Option<BlockState> {
             unreachable!("the fixture only supplies terrain to the blast rays")
+        }
+    }
+
+    #[test]
+    fn respawn_blasts_match_vanilla() {
+        let Some(path) = std::env::var_os("GLOWBERRY_BLAST_TRACE") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        let site = BlockPos::new(8, 160, 8);
+        let ground = TerrainFixture(|pos| {
+            if pos.y == 159 {
+                block::DIRT
+            } else {
+                block::AIR
+            }
+        });
+        let wet = TerrainFixture(|pos| {
+            if pos == BlockPos::new(9, 160, 8) {
+                block::WATER
+            } else if pos.y == 159 {
+                block::DIRT
+            } else {
+                block::AIR
+            }
+        });
+        for line in trace.lines() {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let state = match fields[1] {
+                "block.minecraft.red_bed" => block::RED_BED,
+                "block.minecraft.straw_bed" => block::STRAW_BED,
+                "block.minecraft.respawn_anchor" => block::RESPAWN_ANCHOR,
+                other => panic!("unexpected block {other}"),
+            };
+            let world = if fields[2] == "true" { &wet } else { &ground };
+            let Some(blast) = Explosion::respawn_block(world, site, state) else {
+                assert_eq!(fields[4], "none");
+                continue;
+            };
+            let [x, dy, z] = [4, 5, 6].map(|i| fields[i].parse::<f64>().unwrap());
+            assert_eq!(blast.centre, [x, 160.0 + dy, z]);
+            assert_eq!(blast.power, fields[7].parse::<f32>().unwrap());
+            let mut reached = HashSet::new();
+            let mut rng = CarverRandom::new(42);
+            blast.trace_blocks(world, || rng.next_f32(), &mut reached);
+            assert_eq!(reached.len(), fields[8].parse::<usize>().unwrap(), "{line}");
+            let mut crater: Vec<_> = reached
+                .iter()
+                .filter(|pos| pos.y == 159)
+                .map(|pos| (pos.z, pos.x))
+                .collect();
+            crater.sort_unstable();
+            assert_eq!(
+                crater
+                    .iter()
+                    .map(|(z, x)| format!("{x},{z}"))
+                    .collect::<Vec<_>>(),
+                fields[9..]
+            );
         }
     }
 

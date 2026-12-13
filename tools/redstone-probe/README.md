@@ -27,6 +27,20 @@ trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
 scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
 
+## Respawn anchors
+
+The `anchor_charges` layout takes an anchor from zero charges to four and
+back to zero. The wire beyond its comparator records each signal change.
+To record and replay just this circuit, run the following from the root.
+
+```sh
+work="$(mktemp -d)"
+awk '/^case / {keep = $2 == "anchor_charges"} keep' tools/redstone-probe/layouts.txt > "$work/anchor.txt"
+tools/redstone-probe/run.sh "$work" "$work/anchor.txt"
+GLOWBERRY_REDSTONE_LAYOUTS="$work/anchor.txt" GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
+  cargo test -p glowberry-server matches_vanilla_redstone_traces
+```
+
 ## Trace lines
 
 Each line starts with the case name and the tick.

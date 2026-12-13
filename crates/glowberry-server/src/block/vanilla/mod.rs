@@ -222,6 +222,7 @@ pub fn family(name: &str, block: BlockId) -> Option<&'static Behaviour> {
         _ if ends("_amethyst_bud") => &AMETHYST,
         "podzol" => &SNOWY,
         "lever" => &LEVER,
+        "respawn_anchor" => &usable::ANCHOR,
         "grindstone" => &GRINDSTONE,
         "iron_bars" => &PANE,
         "dispenser" | "dropper" | "piston" | "sticky_piston" | "barrel" => &LOOKING_AWAY,

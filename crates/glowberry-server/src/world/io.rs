@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::player_data::Rest;
 use glowberry_anvil::{ChunkData, GameRules, LevelData, PlayerData, WeatherData, WorldClocks};
 #[cfg(not(target_arch = "wasm32"))]
 use glowberry_anvil::{Compression, Compressor};
@@ -148,6 +149,7 @@ pub enum Request {
     SavePlayer {
         uuid: u128,
         data: Box<PlayerData>,
+        rest: Rest,
     },
     /// A worldgen job finished.
     Generated(Done),
@@ -354,6 +356,7 @@ pub enum Loaded {
 /// A player's file as read for a joining connection.
 pub struct PlayerRead {
     pub conn: u64,
+    pub rest: Rest,
     /// `None` for a player with no file. An error means the file is there
     /// but can't be read, so it must not be overwritten.
     pub data: Result<Option<PlayerData>, String>,
@@ -928,10 +931,17 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             Request::LoadPlayer { conn, uuid } => {
                 let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
-                let _ = self.loaded.send(Loaded::Player(PlayerRead { conn, data }));
+                let rest = Rest::read(&self.world, uuid);
+                let _ = self
+                    .loaded
+                    .send(Loaded::Player(PlayerRead { conn, data, rest }));
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Request::SavePlayer { uuid, data } => {
+            Request::SavePlayer { uuid, data, rest } => {
+                if let Err(e) = rest.write(&self.world, uuid) {
+                    self.failed = true;
+                    error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player statistics: {e}");
+                }
                 if let Err(e) = data.write(&self.world, uuid) {
                     self.failed = true;
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");

@@ -3,6 +3,9 @@
 //! abilities, health, hunger, experience, the selected slot and the inventory.
 //! Everything else in the file is carried along untouched.
 
+mod rest;
+pub use rest::Rest;
+
 use glowberry_anvil::{
     PlayerData,
     player::{Abilities, SavedRecipeBook, Survival},

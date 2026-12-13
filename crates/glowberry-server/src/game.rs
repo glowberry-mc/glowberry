@@ -97,6 +97,7 @@ mod ray;
 mod recipes;
 mod redstone;
 mod respawn;
+mod sleep;
 mod spawners;
 mod spawning;
 mod stats;
@@ -302,6 +303,8 @@ struct Player {
     portal_cooldown: u32,
     seen_credits: bool,
     credits_pending: bool,
+    sleep: sleep::Sleep,
+    rest: player_data::Rest,
     keep_alive_sent: Instant,
     keep_alive_pending: Option<i64>,
     command_spam: u16,
@@ -399,6 +402,13 @@ impl Player {
     }
 
     fn hitbox(&self) -> Aabb {
+        if self.sleep.bed.is_some() {
+            let [x, y, z] = self.position;
+            return Aabb {
+                min: [x - 0.1, y, z - 0.1],
+                max: [x + 0.1, y + 0.2, z + 0.1],
+            };
+        }
         let height = if self.crouching() { 1.5 } else { 1.8 };
         block::bounding_box(self.position, height)
     }
@@ -445,6 +455,9 @@ impl Player {
     /// The entity data an observer needs when this player comes into view.
     fn pairing_data(&self) -> Option<Bytes> {
         let mut values = Vec::from(self.hands_metadata());
+        if self.sleep.bed.is_some() {
+            values.extend(self.sleep.metadata());
+        }
         let particles = self.effects.particles();
         if !particles.is_empty() {
             values.push((
@@ -714,7 +727,7 @@ impl Game {
         for read in self.world.players_read() {
             if let Some(index) = self.joining.iter().position(|j| j.conn == read.conn) {
                 let joining = self.joining.swap_remove(index);
-                self.join(joining, read.data);
+                self.join_with_stats(joining, read.data, read.rest);
             }
         }
     }
@@ -751,7 +764,17 @@ impl Game {
         }
     }
 
+    #[cfg(test)]
     fn join(&mut self, joining: Joining, read: Result<Option<PlayerData>, String>) {
+        self.join_with_stats(joining, read, Default::default());
+    }
+
+    fn join_with_stats(
+        &mut self,
+        joining: Joining,
+        read: Result<Option<PlayerData>, String>,
+        rest: player_data::Rest,
+    ) {
         // Several logins may have passed the early check before any finished.
         if self.online() >= self.shared.config.max_players
             && !self
@@ -852,6 +875,8 @@ impl Game {
             portal_cooldown: 0,
             seen_credits: data.as_ref().is_some_and(PlayerData::seen_credits),
             credits_pending: false,
+            sleep: sleep::Sleep::default(),
+            rest,
             keep_alive_sent: Instant::now(),
             keep_alive_pending: None,
             command_spam: 0,
@@ -1412,6 +1437,7 @@ impl Game {
         let Some(index) = self.locate(conn) else {
             return;
         };
+        self.wake_player(index);
         // The cursor, open container and crafting grid go back in, or on the floor.
         self.close_open_container(index, false);
         self.players[index].inventory.close();
@@ -1469,7 +1495,8 @@ impl Game {
             data.data.remove("TicksFrozen");
         }
         player.effects.save(&mut data.data);
-        self.world.save_player(player.uuid.as_u128(), data.clone());
+        self.world
+            .save_player(player.uuid.as_u128(), data.clone(), player.rest);
     }
 
     /// Saves every player in this dimension, as vanilla's autosave and
@@ -1819,11 +1846,15 @@ impl Game {
                 player.flying = flying && player.may_fly();
             }
             play::Serverbound::PlayerCommand(command) => match command {
+                play::PlayerCommand::LeaveBed => self.wake_player(index),
                 play::PlayerCommand::StartSprinting => player.sprinting = true,
                 play::PlayerCommand::StopSprinting => player.sprinting = false,
                 _ => {}
             },
             play::Serverbound::ClientCommand(play::ClientCommand::Respawn) => self.respawn(index),
+            play::Serverbound::ClientCommand(play::ClientCommand::RequestStats) => {
+                player.send(&play::CustomStats(&player.rest.entries()));
+            }
             play::Serverbound::ClientCommand(_) => {}
             play::Serverbound::CustomPayload { channel, data } => {
                 let conn = player.conn;
@@ -1841,6 +1872,7 @@ impl Game {
         rotation: [f32; 2],
         relative: [bool; 5],
     ) {
+        self.leave_bed(index);
         let player = &mut self.players[index];
         let previous = [player.yaw, player.pitch];
         let delta = std::array::from_fn(|i| {
@@ -2156,7 +2188,7 @@ impl Game {
 
     fn move_player(&mut self, index: usize, movement: MovePlayer) {
         let player = &mut self.players[index];
-        if player.awaiting_teleport.is_some() {
+        if player.awaiting_teleport.is_some() || player.sleep.bed.is_some() {
             return;
         }
         let (from, was_on_ground) = (player.position, player.on_ground);
@@ -2299,6 +2331,7 @@ impl Game {
     fn tick_dimension(&mut self) {
         self.install_entities();
         if self.dimension() == Dimension::Overworld {
+            self.skip_night();
             let step = self.world.step_time_and_weather();
             self.apply_time_weather(step);
             self.finish_joins();
@@ -2314,6 +2347,7 @@ impl Game {
             if self.players[i].credits_pending {
                 continue;
             }
+            self.tick_sleep(i);
             self.tick_digging(i);
             self.tick_player_suffocation(i);
             self.tick_player_effects(i);
@@ -2574,6 +2608,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::PrimeTnt { .. }
             | Effect::Dispense { .. }
             | Effect::OpenMenu { .. }
+            | Effect::UseRespawnBlock { .. }
             | Effect::ChangeHeldItem { .. } => {
                 continue;
             }

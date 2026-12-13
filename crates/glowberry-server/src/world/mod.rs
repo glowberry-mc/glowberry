@@ -678,6 +678,11 @@ impl World {
         self.dimension == Dimension::Overworld && self.state().weather.raining
     }
 
+    #[cfg(test)]
+    pub fn is_thundering(&self) -> bool {
+        self.dimension == Dimension::Overworld && self.state().weather.thundering
+    }
+
     pub fn packs(&self) -> &crate::packs::Packs {
         &self.state().packs
     }
@@ -1115,9 +1120,10 @@ impl World {
     }
 
     /// Queues a player's file to be written on the IO thread.
-    pub fn save_player(&self, uuid: u128, data: PlayerData) {
+    pub fn save_player(&self, uuid: u128, data: PlayerData, rest: crate::player_data::Rest) {
         self.send_file_request(Request::SavePlayer {
             uuid,
+            rest,
             data: Box::new(data),
         });
     }

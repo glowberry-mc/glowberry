@@ -3,7 +3,7 @@
 use glowberry_anvil::player::RespawnPoint;
 use glowberry_data::{
     BlockState, block,
-    property::{Direction, FACING, LIT, OPEN},
+    property::{CHARGES, Direction, FACING, LIT, OPEN},
     tags,
 };
 use glowberry_protocol::packets::block::BlockPos;
@@ -11,8 +11,86 @@ use glowberry_protocol::packets::block::BlockPos;
 use crate::{
     block::{DirectionExt, bounding_box, relative},
     entity::physics::{self, Terrain},
-    world::Dimension,
+    rng::Rng,
+    world::{Dimension, World, chunk::ChunkPos},
 };
+
+/// Walk the spawn square from a random column. A step of width + 2 visits
+/// every cell once since the width is odd. Wait for just one chunk at a time.
+pub(super) struct Search {
+    width: i64,
+    cursor: i64,
+    left: i64,
+}
+
+impl Search {
+    pub(super) fn new(world: &World, rng: &mut Rng) -> Self {
+        let [x, _, z] = world.spawn().pos;
+        let border = super::WORLD_BORDER as i64 - 1 - i64::from(x).abs().max(i64::from(z).abs());
+        let radius = i64::from(world.game_rules().get_int("minecraft:respawn_radius", 10))
+            .min(border)
+            .max(0);
+        let width = 2 * radius + 1;
+        let cells = width * width;
+        Self {
+            width,
+            cursor: (rng.next_u64() % cells as u64) as i64,
+            left: cells,
+        }
+    }
+
+    pub(super) fn next_position(
+        &mut self,
+        world: &mut World,
+        held: &mut [ChunkPos; 2],
+    ) -> Option<[f64; 3]> {
+        let [cx, cy, cz] = world.spawn().pos;
+        // Bound the work for a large radius over an ocean.
+        for _ in 0..64 {
+            let (x, z) = if self.left == 0 {
+                (cx, cz)
+            } else {
+                (
+                    cx + (self.cursor % self.width - self.width / 2) as i32,
+                    cz + (self.cursor / self.width - self.width / 2) as i32,
+                )
+            };
+            let chunk = ChunkPos {
+                x: x >> 4,
+                z: z >> 4,
+            };
+            *held = [chunk; 2];
+            let column = world.chunk(chunk)?;
+            let surface = column.height(2, (x & 15) as usize, (z & 15) as usize);
+            if self.left == 0 {
+                // With no dry column, vanilla uses the surface above the centre,
+                // even when the configured spawn is well above the water.
+                let y = if surface > world.min_y() { surface } else { cy };
+                let mut pos = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+                while pos[1] <= f64::from(world.max_y())
+                    && physics::is_stuck(world, &bounding_box(pos, 1.8))
+                {
+                    pos[1] += 1.0;
+                }
+                return Some(pos);
+            }
+            let pos = [f64::from(x) + 0.5, f64::from(surface), f64::from(z) + 0.5];
+            if surface > world.min_y()
+                && world
+                    .block(BlockPos::new(x, surface - 1, z))
+                    .data()
+                    .fluid
+                    .is_empty()
+                && !physics::is_stuck(world, &bounding_box(pos, 1.8))
+            {
+                return Some(pos);
+            }
+            self.left -= 1;
+            self.cursor = (self.cursor + self.width + 2) % (self.width * self.width);
+        }
+        None
+    }
+}
 
 pub(super) fn respawn_at(
     terrain: &dyn Terrain,
@@ -27,60 +105,10 @@ pub(super) fn respawn_at(
         .filter(|_| dimension == Dimension::Overworld && bed(at));
     let anchor = dimension == Dimension::Nether
         && state.block() == block::RESPAWN_ANCHOR.block()
-        && (point.forced || state.get_str("charges") != Some("0"));
+        && (point.forced || state.get(CHARGES) != Some(0));
     let [x, y, z] = [at.x, at.y, at.z].map(f64::from);
-    let from_spawn_block = |pos: [f64; 3]| {
-        let yaw = (z + 0.5 - pos[2]).atan2(x + 0.5 - pos[0]).to_degrees() as f32 - 90.0;
-        let yaw = super::commands::wrap_degrees(yaw);
-        (pos, [yaw, 0.0])
-    };
     if let Some(forward) = bed_direction {
-        let right = forward.clockwise();
-        let look = f64::from(point.yaw).to_radians();
-        let [rx, _, rz] = right.step().map(f64::from);
-        let side = if -look.sin() * rx + look.cos() * rz > 0.0 {
-            right.opposite()
-        } else {
-            right
-        };
-        let [fx, _, fz] = forward.step();
-        let [sx, _, sz] = side.step();
-        let surround = [
-            (1, 0),
-            (1, -1),
-            (1, -2),
-            (0, -2),
-            (-1, -2),
-            (-1, -1),
-            (-1, 0),
-            (-1, 1),
-            (0, 1),
-            (1, 1),
-        ];
-        let lower = relative(at, Direction::Down);
-        let bunk = bed(lower) || terrain.block(lower).block() == block::STRAW_BED.block();
-        for safe in [true, false] {
-            for dy in [0, -1] {
-                if dy == -1 && !bunk {
-                    break;
-                }
-                for (side, forward) in surround {
-                    let pos = BlockPos::new(
-                        at.x + sx * side + fx * forward,
-                        at.y + dy,
-                        at.z + sz * side + fz * forward,
-                    );
-                    if let Some(pos) = stand_near(terrain, pos, safe) {
-                        return Some(from_spawn_block(pos));
-                    }
-                }
-            }
-            for pos in [at, relative(at, forward.opposite())] {
-                if let Some(pos) = stand_near(terrain, pos, safe) {
-                    return Some(from_spawn_block(pos));
-                }
-            }
-        }
+        return bed_exit(terrain, at, forward, point.yaw);
     } else if anchor {
         let around = [
             (0, -1),
@@ -100,12 +128,12 @@ pub(super) fn respawn_at(
                         BlockPos::new(at.x + dx, at.y + dy, at.z + dz),
                         safe,
                     ) {
-                        return Some(from_spawn_block(pos));
+                        return Some(face_block(at, pos));
                     }
                 }
             }
             if let Some(pos) = stand_near(terrain, relative(at, Direction::Up), safe) {
-                return Some(from_spawn_block(pos));
+                return Some(face_block(at, pos));
             }
         }
     } else if point.forced
@@ -116,6 +144,69 @@ pub(super) fn respawn_at(
         })
     {
         return Some(([x + 0.5, y + 0.1, z + 0.5], [point.yaw, point.pitch]));
+    }
+    None
+}
+
+fn face_block(at: BlockPos, pos: [f64; 3]) -> ([f64; 3], [f32; 2]) {
+    let dx = f64::from(at.x) + 0.5 - pos[0];
+    let dz = f64::from(at.z) + 0.5 - pos[2];
+    let yaw = super::commands::wrap_degrees(dz.atan2(dx).to_degrees() as f32 - 90.0);
+    (pos, [yaw, 0.0])
+}
+
+pub(super) fn bed_exit(
+    terrain: &dyn Terrain,
+    at: BlockPos,
+    forward: Direction,
+    yaw: f32,
+) -> Option<([f64; 3], [f32; 2])> {
+    let right = forward.clockwise();
+    let look = f64::from(yaw).to_radians();
+    let [rx, _, rz] = right.step().map(f64::from);
+    let side = if -look.sin() * rx + look.cos() * rz > 0.0 {
+        right.opposite()
+    } else {
+        right
+    };
+    let [fx, _, fz] = forward.step();
+    let [sx, _, sz] = side.step();
+    let surround = [
+        (1, 0),
+        (1, -1),
+        (1, -2),
+        (0, -2),
+        (-1, -2),
+        (-1, -1),
+        (-1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ];
+    let lower = relative(at, Direction::Down);
+    let bunk = tags::block::BEDS.contains(terrain.block(lower).block().0)
+        || terrain.block(lower).block() == block::STRAW_BED.block();
+    for safe in [true, false] {
+        for dy in [0, -1] {
+            if dy == -1 && !bunk {
+                break;
+            }
+            for (side, forward) in surround {
+                let pos = BlockPos::new(
+                    at.x + sx * side + fx * forward,
+                    at.y + dy,
+                    at.z + sz * side + fz * forward,
+                );
+                if let Some(pos) = stand_near(terrain, pos, safe) {
+                    return Some(face_block(at, pos));
+                }
+            }
+        }
+        for pos in [at, relative(at, forward.opposite())] {
+            if let Some(pos) = stand_near(terrain, pos, safe) {
+                return Some(face_block(at, pos));
+            }
+        }
     }
     None
 }
