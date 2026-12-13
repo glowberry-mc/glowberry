@@ -14,7 +14,9 @@ use crate::{
         AXIS_Y, Axis, Binary, Builder, Gradient, Graph, LatticePlan, Lattices, Memo, Mode, Node,
         NodeId, Unary,
     },
-    material::{BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands},
+    material::{
+        BandKind, BandRule, BiomeSet, Column, Here, Rule, RuleBuilder, State, World, clay_bands,
+    },
     pillars::{ColumnBlocks, PillarBlocks, PillarNoises},
     random::{PositionSeeder, Rng, WorldRandom, Xoroshiro, XoroshiroSeeder},
     temperature::Temperature,
@@ -1187,25 +1189,41 @@ impl Generator {
                         density.add_column(x, z, MIN_Y, &mut densities);
                     }
                 }
-                let mut blocks = SectionColumn::new(sections, lx, lz, 0);
+                let default_block = self.blocks.default_block;
+                let default_fluid = self.blocks.default_fluid;
+                let lava = self.blocks.lava;
+                let lava_floor = aquifer.lava_floor();
                 let mut lookup = aquifer.column(x, z);
                 let mut top = MIN_Y;
                 for (y, &density) in (MIN_Y..y_sky).zip(densities[..fill_len].iter()).rev() {
-                    let (substance, update) = lookup(y, density);
-                    let state = match substance {
-                        Substance::Solid => self.blocks.default_block,
-                        Substance::Air => 0,
-                        Substance::Fluid => self.blocks.default_fluid,
-                        Substance::Lava => self.blocks.lava,
-                    };
-                    if state != 0 {
+                    let idx = (y - MIN_Y) as usize;
+                    if density > 0.0 {
                         if top == MIN_Y {
                             top = y + 1;
                         }
-                        blocks.set(y, state);
-                        if update && matches!(substance, Substance::Fluid | Substance::Lava) {
-                            fluid_updates.push(((y - MIN_Y) as u32) << 8 | column as u32);
+                        sections[idx >> 4].blocks[((idx & 15) << 8) | column] = default_block;
+                        continue;
+                    }
+                    if y < lava_floor {
+                        if top == MIN_Y {
+                            top = y + 1;
                         }
+                        sections[idx >> 4].blocks[((idx & 15) << 8) | column] = lava;
+                        continue;
+                    }
+                    let (substance, update) = lookup(y, density);
+                    let state = match substance {
+                        Substance::Solid => default_block,
+                        Substance::Air => continue,
+                        Substance::Fluid => default_fluid,
+                        Substance::Lava => lava,
+                    };
+                    if top == MIN_Y {
+                        top = y + 1;
+                    }
+                    sections[idx >> 4].blocks[((idx & 15) << 8) | column] = state;
+                    if update && matches!(substance, Substance::Fluid | Substance::Lava) {
+                        fluid_updates.push(((idx as u32) << 8) | column as u32);
                     }
                 }
                 heights[column] = top;
@@ -1235,11 +1253,20 @@ impl Generator {
         let above_rule = self
             .material
             .specialise(chunk_biomes, Some(true))
+            .and_then(|r| r.prune_ore_veins(&self.graph, lattices))
             .and_then(|r| r.strip_default_fallback(default_block));
         let below_rule = self
             .material
             .specialise(chunk_biomes, Some(false))
+            .and_then(|r| r.prune_ore_veins(&self.graph, lattices))
             .and_then(|r| r.strip_default_fallback(default_block));
+        let below_bands = match &below_rule {
+            None => Some(Vec::new()),
+            Some(r) if !r.uses_column_context() => {
+                Some(r.compile_y_bands(MIN_Y, MIN_Y + HEIGHT, default_block))
+            }
+            Some(_) => None,
+        };
         let blocks = RuleBlocks {
             default_block,
             fluids: [self.blocks.default_fluid, self.blocks.lava],
@@ -1279,6 +1306,7 @@ impl Generator {
                     run_rules_split(
                         above_rule.as_ref(),
                         below_rule.as_ref(),
+                        below_bands.as_deref(),
                         &mut world,
                         &mut column,
                         &info,
@@ -1352,6 +1380,7 @@ pub(crate) fn run_rules(
     run_rules_split(
         Some(material),
         Some(material),
+        None,
         world,
         column,
         info,
@@ -1361,19 +1390,113 @@ pub(crate) fn run_rules(
 }
 
 /// Runs material rules down the `heights` of one column, selecting `above` for
-/// heights at or above `info.min_surface` and `below` underneath.
+/// heights at or above `info.min_surface` and `below` underneath. When
+/// `below_bands` is provided, the underground rule does not depend on
+/// `stone_above`, `stone_below` or `water` and runs directly per compiled band.
+#[allow(clippy::too_many_arguments)]
 fn run_rules_split(
     above: Option<&Rule>,
     below: Option<&Rule>,
+    below_bands: Option<&[BandRule]>,
     world: &mut impl World,
     column: &mut impl ColumnBlocks,
     info: &Column,
     heights: std::ops::Range<i32>,
     blocks: &RuleBlocks,
 ) {
-    let below_max_y = below.and_then(Rule::max_y_exclusive);
-    let fluid = |b: u16| blocks.fluids.contains(&b);
     let min_y = heights.start;
+    let fluid = |b: u16| blocks.fluids.contains(&b);
+    if let Some(bands) = below_bands {
+        let above_start = info.min_surface.clamp(heights.start, heights.end);
+        if let Some(above_rule) = above
+            && above_start < heights.end
+        {
+            let max_sb = above_rule.max_stone_below();
+            let mut stone_above = 0;
+            let mut water = None;
+            let mut stone_below = None;
+            for y in (above_start..heights.end).rev() {
+                let block = column.get(y);
+                if block == 0 {
+                    stone_above = 0;
+                    water = None;
+                    stone_below = None;
+                    continue;
+                }
+                if fluid(block) {
+                    if water.is_none() {
+                        water = Some(y + 1);
+                    }
+                    stone_below = None;
+                    continue;
+                }
+                stone_above += 1;
+                let sb = match max_sb {
+                    Some(0) => i32::MAX,
+                    Some(1) => {
+                        if y > min_y && matches!(column.get(y - 1), b if b == 0 || fluid(b)) {
+                            1
+                        } else {
+                            2
+                        }
+                    }
+                    _ => {
+                        let bottom = *stone_below.get_or_insert_with(|| {
+                            let mut bottom = y;
+                            while bottom > min_y
+                                && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b))
+                            {
+                                bottom -= 1;
+                            }
+                            bottom
+                        });
+                        if y == bottom {
+                            stone_below = None;
+                        }
+                        if bottom == min_y {
+                            i32::MAX
+                        } else {
+                            y - bottom + 1
+                        }
+                    }
+                };
+                if block != blocks.default_block {
+                    continue;
+                }
+                let here = Here {
+                    y,
+                    stone_above,
+                    stone_below: sb,
+                    water,
+                };
+                if let Some(state) = above_rule.apply(world, info, &here)
+                    && state != blocks.default_block
+                {
+                    column.set(y, state);
+                }
+            }
+        }
+        if heights.start < above_start {
+            run_below_bands(
+                bands,
+                world,
+                column,
+                info,
+                heights.start..above_start,
+                blocks.default_block,
+            );
+        }
+        return;
+    }
+
+    let below_max_y = below.and_then(Rule::max_y_exclusive);
+    let max_sb = match (
+        above.map_or(Some(0), Rule::max_stone_below),
+        below.map_or(Some(0), Rule::max_stone_below),
+    ) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        _ => None,
+    };
     let mut stone_above = 0;
     let mut water = None;
     let mut stone_below = None;
@@ -1382,26 +1505,47 @@ fn run_rules_split(
         if block == 0 {
             stone_above = 0;
             water = None;
+            stone_below = None;
             continue;
         }
         if fluid(block) {
             if water.is_none() {
                 water = Some(y + 1);
             }
+            stone_below = None;
             continue;
         }
         stone_above += 1;
-        let bottom = *stone_below.get_or_insert_with(|| {
-            // The bottom of this run of solid blocks.
-            let mut bottom = y;
-            while bottom > min_y && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b)) {
-                bottom -= 1;
+        let sb = match max_sb {
+            Some(0) => i32::MAX,
+            Some(1) => {
+                if y > min_y && matches!(column.get(y - 1), b if b == 0 || fluid(b)) {
+                    1
+                } else {
+                    2
+                }
             }
-            bottom
-        });
-        if y == bottom {
-            stone_below = None;
-        }
+            _ => {
+                let bottom = *stone_below.get_or_insert_with(|| {
+                    // The bottom of this run of solid blocks.
+                    let mut bottom = y;
+                    while bottom > min_y
+                        && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b))
+                    {
+                        bottom -= 1;
+                    }
+                    bottom
+                });
+                if y == bottom {
+                    stone_below = None;
+                }
+                if bottom == min_y {
+                    i32::MAX
+                } else {
+                    y - bottom + 1
+                }
+            }
+        };
         if block != blocks.default_block {
             continue;
         }
@@ -1417,17 +1561,112 @@ fn run_rules_split(
         let here = Here {
             y,
             stone_above,
-            stone_below: if bottom == min_y {
-                i32::MAX
-            } else {
-                y - bottom + 1
-            },
+            stone_below: sb,
             water,
         };
         if let Some(state) = rule.apply(world, info, &here)
             && state != blocks.default_block
         {
             column.set(y, state);
+        }
+    }
+}
+
+/// Applies compiled context-free underground bands across `below_range`.
+fn run_below_bands(
+    bands: &[BandRule],
+    world: &mut impl World,
+    column: &mut impl ColumnBlocks,
+    info: &Column,
+    below_range: std::ops::Range<i32>,
+    default_block: State,
+) {
+    for band in bands {
+        let lo = band.range.start.max(below_range.start);
+        let hi = band.range.end.min(below_range.end);
+        if lo >= hi {
+            continue;
+        }
+        match &band.kind {
+            BandKind::Block(state) => {
+                let state = *state;
+                if state != default_block {
+                    for y in lo..hi {
+                        if column.get(y) == default_block {
+                            column.set(y, state);
+                        }
+                    }
+                }
+            }
+            BandKind::GradientBlock {
+                random,
+                true_at,
+                false_at,
+                state,
+                fallback,
+            } => {
+                let state = *state;
+                let fallback = *fallback;
+                let true_at = *true_at;
+                let false_at = *false_at;
+                let span = f64::from(false_at - true_at);
+                if lo > true_at && hi <= false_at {
+                    for y in lo..hi {
+                        if column.get(y) != default_block {
+                            continue;
+                        }
+                        let chance = f64::from(false_at - y) / span;
+                        let target = if f64::from(random.float_at(info.x, y, info.z)) < chance {
+                            Some(state)
+                        } else {
+                            fallback
+                        };
+                        if let Some(s) = target
+                            && s != default_block
+                        {
+                            column.set(y, s);
+                        }
+                    }
+                } else {
+                    for y in lo..hi {
+                        if column.get(y) != default_block {
+                            continue;
+                        }
+                        let hit = if y <= true_at {
+                            true
+                        } else if y >= false_at {
+                            false
+                        } else {
+                            let chance = f64::from(false_at - y) / span;
+                            f64::from(random.float_at(info.x, y, info.z)) < chance
+                        };
+                        let target = if hit { Some(state) } else { fallback };
+                        if let Some(s) = target
+                            && s != default_block
+                        {
+                            column.set(y, s);
+                        }
+                    }
+                }
+            }
+            BandKind::General(rule) => {
+                for y in (lo..hi).rev() {
+                    if column.get(y) != default_block {
+                        continue;
+                    }
+                    let here = Here {
+                        y,
+                        stone_above: 0,
+                        stone_below: i32::MAX,
+                        water: None,
+                    };
+                    if let Some(state) = rule.apply(world, info, &here)
+                        && state != default_block
+                    {
+                        column.set(y, state);
+                    }
+                }
+            }
         }
     }
 }
@@ -2283,5 +2522,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn overworld_prunes_ore_veins_and_compiles_below_bands() {
+        let generator = Generator::new(42);
+        let mut biomes = BiomeSet::default();
+        let plains = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome")
+            .unwrap()
+            .id_of("minecraft:plains")
+            .unwrap() as u16;
+        biomes.insert(plains);
+
+        let above = generator
+            .material
+            .specialise(&biomes, Some(true))
+            .expect("overworld above rule");
+        assert!(matches!(above.max_stone_below(), Some(0 | 1)));
+
+        let below = generator
+            .material
+            .specialise(&biomes, Some(false))
+            .expect("overworld below rule");
+        assert!(!below.uses_column_context());
+
+        let mut pruned_any = false;
+        let mut scratch = Scratch::default();
+        for cx in 0..16 {
+            let (lattices, _) = Scratch::density_for(
+                &mut scratch.density,
+                &generator.graph,
+                &generator.lattice_plan,
+                cx * 16,
+                0,
+            );
+            let pruned = below
+                .prune_ore_veins(&generator.graph, lattices)
+                .and_then(|r| r.strip_default_fallback(generator.blocks.default_block))
+                .expect("bedrock and deepslate remain");
+            let bands =
+                pruned.compile_y_bands(MIN_Y, MIN_Y + HEIGHT, generator.blocks.default_block);
+            if bands
+                .iter()
+                .all(|b| !matches!(b.kind, BandKind::General(_)))
+            {
+                pruned_any = true;
+                assert!(bands.iter().any(|b| matches!(b.kind, BandKind::Block(_))));
+                assert!(
+                    bands
+                        .iter()
+                        .any(|b| matches!(b.kind, BandKind::GradientBlock { .. }))
+                );
+                break;
+            }
+        }
+        assert!(
+            pruned_any,
+            "expected at least one chunk in 0..16 to prune both ore veins"
+        );
     }
 }

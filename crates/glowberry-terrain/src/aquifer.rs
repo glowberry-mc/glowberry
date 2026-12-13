@@ -203,6 +203,12 @@ impl<'a> AquiferSampler<'a> {
         }
     }
 
+    /// Highest y below which open blocks outside aquifers are always lava.
+    #[inline(always)]
+    pub(crate) fn lava_floor(&self) -> i32 {
+        LAVA_LEVEL.min(self.sea_level)
+    }
+
     /// As [`Self::substance`] for one column. The fill pass's aquifer cells
     /// change only once per vertical slab, so look them up once per slab.
     pub fn column(&mut self, x: i32, z: i32) -> impl FnMut(i32, f32) -> (Substance, bool) + '_ {
@@ -384,35 +390,37 @@ impl<'a> AquiferSampler<'a> {
         cells: &[(i32, i32, Fluid); 12],
     ) -> (Substance, bool) {
         let y = p[1];
-        // The four nearest of the twelve centres around the block. On a
-        // tie the later cell, in x then y then z order, counts as nearer.
-        let mut nearest = [(i32::MAX, 0usize); 4];
+        // Pack `(distance, 15 - i)` into a unique u64 key so a later cell in
+        // x, y, z order has a strictly smaller key on distance ties. Find the
+        // two nearest cells branchlessly first; only scan for the 3rd and 4th
+        // when wall pressure can actually activate (`d2 - d1 < 25`).
+        let mut keys = [0u64; 12];
+        let mut k0 = u64::MAX;
+        let mut k1 = u64::MAX;
         for (i, &(horiz, cy, _)) in cells.iter().enumerate() {
             let dy = cy - y;
-            let distance = horiz + dy * dy;
-            if distance <= nearest[3].0 {
-                let candidate = (distance, i);
-                let [n0, n1, n2, _] = nearest;
-                if distance <= n0.0 {
-                    nearest = [candidate, n0, n1, n2];
-                } else if distance <= n1.0 {
-                    nearest = [n0, candidate, n1, n2];
-                } else if distance <= n2.0 {
-                    nearest = [n0, n1, candidate, n2];
-                } else {
-                    nearest[3] = candidate;
-                }
+            let distance = (horiz + dy * dy) as u64;
+            let key = (distance << 4) | (15 - i as u64);
+            keys[i] = key;
+            if key < k0 {
+                k1 = k0;
+                k0 = key;
+            } else if key < k1 {
+                k1 = key;
             }
         }
-        let [(d1, c1), (d2, c2), (d3, c3), (d4, c4)] = nearest;
+        let d1 = (k0 >> 4) as i32;
+        let c1 = (15 - (k0 & 15)) as usize;
+        let d2 = (k1 >> 4) as i32;
+        let c2 = (15 - (k1 & 15)) as usize;
         let first = cells[c1].2;
         let substance = first.at(y);
-        let similar12 = similarity(d1, d2);
         const UPDATE_DISTANCE: i32 = 44;
-        if similar12 <= 0.0 {
+        if d2 - d1 >= 25 {
             let update = d2 - d1 <= UPDATE_DISTANCE && first != cells[c2].2;
             return (substance, update);
         }
+        let similar12 = similarity(d1, d2);
         if self.meets_lava_floor(y, substance) {
             return (Substance::Fluid, true);
         }
@@ -426,6 +434,22 @@ impl<'a> AquiferSampler<'a> {
         if walled(first, second, similar12) {
             return (Substance::Solid, false);
         }
+        let mut k2 = u64::MAX;
+        let mut k3 = u64::MAX;
+        for &key in &keys {
+            if key > k1 {
+                if key < k2 {
+                    k3 = k2;
+                    k2 = key;
+                } else if key < k3 {
+                    k3 = key;
+                }
+            }
+        }
+        let d3 = (k2 >> 4) as i32;
+        let c3 = (15 - (k2 & 15)) as usize;
+        let d4 = (k3 >> 4) as i32;
+        let c4 = (15 - (k3 & 15)) as usize;
         let third = cells[c3].2;
         let similar13 = similarity(d1, d3);
         if similar13 > 0.0 && walled(first, third, similar12 * similar13) {
