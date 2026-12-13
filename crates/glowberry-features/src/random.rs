@@ -197,9 +197,26 @@ impl<B: Bits> Random<B> {
     /// Seeds the source for something that starts in a chunk and reaches
     /// others, such as a carver.
     pub fn chunk_seed(&mut self, world_seed: i64, chunk_x: i32, chunk_z: i32) {
+        let mults = self.chunk_seed_multipliers(world_seed);
+        self.chunk_seed_with(world_seed, mults, chunk_x, chunk_z);
+    }
+
+    /// Precomputes the `(a, b)` multipliers used by [`Self::chunk_seed`] for a
+    /// fixed `world_seed` so a neighbourhood scan doesn't reseed for every chunk.
+    pub fn chunk_seed_multipliers(&mut self, world_seed: i64) -> (i64, i64) {
         self.reseed(world_seed);
-        let a = self.next_i64();
-        let b = self.next_i64();
+        (self.next_i64(), self.next_i64())
+    }
+
+    /// Seeds the source using multipliers from [`Self::chunk_seed_multipliers`].
+    #[inline]
+    pub fn chunk_seed_with(
+        &mut self,
+        world_seed: i64,
+        (a, b): (i64, i64),
+        chunk_x: i32,
+        chunk_z: i32,
+    ) {
         self.reseed(
             i64::from(chunk_x).wrapping_mul(a) ^ i64::from(chunk_z).wrapping_mul(b) ^ world_seed,
         );

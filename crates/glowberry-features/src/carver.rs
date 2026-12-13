@@ -193,6 +193,20 @@ impl<F> Target<'_, F> {
         let girth = f64::from(thickness + 2.0 + 16.0);
         east * east + south * south <= travel * travel + girth * girth
     }
+
+    /// Conservative bound checked before starting a walk or tunnel: if false,
+    /// `within_reach` cannot become true at any remaining step (including any
+    /// forked branch of thickness `<= max_thickness`).
+    #[inline]
+    fn can_ever_reach(&self, x: f64, z: f64, steps: i32, max_thickness: f32) -> bool {
+        if steps <= 0 {
+            return false;
+        }
+        let east = x - f64::from(self.chunk.0 * 16 + 8);
+        let south = z - f64::from(self.chunk.1 * 16 + 8);
+        let bound = f64::from(steps) * 1.001 + f64::from(max_thickness + 2.0 + 16.0) + 2.0;
+        east * east + south * south <= bound * bound
+    }
 }
 
 /// Hands out the cells of an ellipsoid inside the target chunk, column by
@@ -215,6 +229,14 @@ pub fn ellipsoid<F: FnMut(i32, i32, i32)>(
 ) {
     let [x, y, z] = centre;
     let (west, north) = (target.chunk.0 * 16, target.chunk.1 * 16);
+    if horizontal > 0.0
+        && (x + horizontal < f64::from(west)
+            || x - horizontal > f64::from(west + 16)
+            || z + horizontal < f64::from(north)
+            || z - horizontal > f64::from(north + 16))
+    {
+        return;
+    }
     // Columns of the chunk that the ellipse's bounding square touches. With
     // a zero radius, the one before them too: where the centre sits mid
     // column on the other axis, the offset there is 0/0, which no test
@@ -335,6 +357,9 @@ impl CaveWalk {
         squash: f64,
         target: &mut Target<'_, F>,
     ) {
+        if !target.can_ever_reach(at.x, at.z, self.length - first, thickness.max(1.0)) {
+            return;
+        }
         let random = &mut CarverRandom::new(seed);
         let fork = random.below(self.length / 2) + self.length / 4;
         let sheer = random.below(6) == 0;
@@ -419,10 +444,21 @@ impl Canyon {
         y_scale: f64,
         target: &mut Target<'_, F>,
     ) {
+        if !target.can_ever_reach(at.x, at.z, length, thickness) {
+            return;
+        }
         let random = &mut CarverRandom::new(seed);
         // How much wider the canyon is at each y, changing every few blocks.
         let height = (target.bounds.max_y - target.bounds.min_y + 1) as usize;
-        let mut widths = vec![0.0_f32; height];
+        const STACK_HEIGHT: usize = 384;
+        let mut stack_widths = [0.0_f32; STACK_HEIGHT];
+        let mut heap_widths = Vec::new();
+        let widths: &mut [f32] = if height <= STACK_HEIGHT {
+            &mut stack_widths[..height]
+        } else {
+            heap_widths.resize(height, 0.0);
+            &mut heap_widths
+        };
         let mut width = 0.0;
         for (y, slot) in widths.iter_mut().enumerate() {
             if y == 0 || random.below(self.width_smoothness) == 0 {

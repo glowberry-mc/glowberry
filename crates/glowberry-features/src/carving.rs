@@ -118,10 +118,22 @@ impl Carvers {
             carve: &mut mark,
         };
         let mut random = CarverRandom::default();
+        let mut stack_seeders = [(0i64, (0i64, 0i64)); 8];
+        let mut heap_seeders = Vec::new();
+        let seeders: &mut [(i64, (i64, i64))] = if self.carvers.len() <= stack_seeders.len() {
+            &mut stack_seeders[..self.carvers.len()]
+        } else {
+            heap_seeders.resize(self.carvers.len(), (0, (0, 0)));
+            &mut heap_seeders
+        };
+        for (index, slot) in seeders.iter_mut().enumerate() {
+            let carver_seed = seed.wrapping_add(index as i64);
+            *slot = (carver_seed, random.chunk_seed_multipliers(carver_seed));
+        }
         for origin_x in chunk.0 - REACH..=chunk.0 + REACH {
             for origin_z in chunk.1 - REACH..=chunk.1 + REACH {
-                for (index, carver) in self.carvers.iter().enumerate() {
-                    random.chunk_seed(seed.wrapping_add(index as i64), origin_x, origin_z);
+                for (carver, &(carver_seed, mults)) in self.carvers.iter().zip(seeders.iter()) {
+                    random.chunk_seed_with(carver_seed, mults, origin_x, origin_z);
                     if carver.starts(&mut random) {
                         carver.carve(&mut random, (origin_x, origin_z), &mut target);
                     }
