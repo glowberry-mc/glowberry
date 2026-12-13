@@ -469,27 +469,24 @@ impl Chunk {
         }
     }
 
-    pub(super) fn bubble_bases<'a>(
-        &'a self,
-        rules: &'a crate::block::Rules,
-    ) -> impl Iterator<Item = (usize, i32, usize)> + 'a {
-        self.sections
-            .iter()
-            .enumerate()
-            .filter(|(_, section)| {
-                section
-                    .blocks
-                    .any_state(|state| rules.bubble_base(state).is_some())
-            })
-            .flat_map(move |(section, _)| {
-                let bottom = self.min_y() + (section as i32) * 16;
-                (0..4096).filter_map(move |index| {
+    pub(super) fn for_each_bubble_base(
+        &self,
+        rules: &crate::block::Rules,
+        mut visit: impl FnMut(usize, i32, usize),
+    ) {
+        let min_y = self.min_y();
+        for (section_idx, section) in self.sections.iter().enumerate() {
+            let bottom = min_y + (section_idx as i32) * 16;
+            section.blocks.for_each_nonzero(
+                |state| u8::from(rules.bubble_base(state).is_some()),
+                |index, _| {
                     let (x, y, z) = (index & 15, bottom + (index >> 8) as i32, (index >> 4) & 15);
-                    (rules.bubble_base(self.block(x, y, z)).is_some()
-                        && self.block(x, y + 1, z) == block::WATER)
-                        .then_some((x, y, z))
-                })
-            })
+                    if self.block(x, y + 1, z) == block::WATER {
+                        visit(x, y, z);
+                    }
+                },
+            );
+        }
     }
 
     pub fn random_block_sections(&self) -> u32 {

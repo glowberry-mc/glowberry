@@ -364,7 +364,7 @@ impl Relighter {
         }
 
         let light = chunk.light_mut();
-        light.collapse_touched();
+        light.compact_prelit();
         light.set_prelit();
     }
 
@@ -553,9 +553,13 @@ impl Relighter {
             let Some(chunk) = world.chunk(x, z) else {
                 continue;
             };
-            self.report_status(world, x, z, chunk.light().non_empty);
-            for (nx, nz) in neighbours(x, z) {
-                self.store_required(world, nx, nz);
+            let non_empty = chunk.light().non_empty;
+            self.report_status(world, x, z, non_empty);
+            let added = (non_empty | non_empty << 1 | non_empty >> 1) & self.height.light_mask();
+            if added != 0 {
+                for (nx, nz) in neighbours(x, z) {
+                    self.store_required_mask(world, nx, nz, added);
+                }
             }
         }
         for i in 0..self.fresh.len() {
@@ -743,33 +747,191 @@ impl Relighter {
         light: &ChunkLight,
         other: &ChunkLight,
     ) {
+        let opp = direction.opposite();
+        let dir_bit = direction.bit();
+        let opp_bit = opp.bit();
+        let [nx, _, nz] = direction.step([x, 0, z]);
+        let ns_face = matches!(direction, Direction::North | Direction::South);
+        let (a_z_face, b_z_face) = if direction == Direction::North {
+            (0usize, 15usize)
+        } else {
+            (15usize, 0usize)
+        };
+        let (ax_base, az_base) = (x * 16, z * 16);
+        let (bx_base, bz_base) = (nx * 16, nz * 16);
+
         for channel in Channel::BOTH {
+            let ch = channel as usize;
             for index in 0..self.height.light_sections() {
-                if let (SectionLight::Uniform(a), SectionLight::Uniform(b)) =
-                    (light.layer(channel, index), other.layer(channel, index))
+                let layer_a = light.layer(channel, index);
+                let layer_b = other.layer(channel, index);
+                if let (SectionLight::Uniform(a), SectionLight::Uniform(b)) = (layer_a, layer_b)
                     && a.abs_diff(*b) <= 1
                 {
                     continue;
                 }
                 let bottom = self.height.min_light_y() + index as i32 * 16;
+
+                // When either layer is sparse, check 4x4 face patches via their
+                // cube table so uniform boundary cubes skip all 16 voxels at once.
+                if matches!(layer_a, SectionLight::Sparse(_))
+                    || matches!(layer_b, SectionLight::Sparse(_))
+                {
+                    for cy in 0..4 {
+                        for c_along in 0..4 {
+                            let (cx_a, cz_a, cx_b, cz_b) = match direction {
+                                Direction::North => (c_along, 0, c_along, 3),
+                                Direction::South => (c_along, 3, c_along, 0),
+                                Direction::West => (0, c_along, 3, c_along),
+                                Direction::East => (3, c_along, 0, c_along),
+                                _ => unreachable!(),
+                            };
+                            if let (Some(ua), Some(ub)) = (
+                                layer_a.cube_uniform(cy, cz_a, cx_a),
+                                layer_b.cube_uniform(cy, cz_b, cx_b),
+                            ) {
+                                if ua.abs_diff(ub) <= 1 {
+                                    continue;
+                                }
+                                let a_wins = ua > ub + 1;
+                                let level = if a_wins { ua } else { ub };
+                                let bit = if a_wins { dir_bit } else { opp_bit };
+                                let bucket = &mut self.spreads[ch][usize::from(level)];
+                                for along in c_along * 4..c_along * 4 + 4 {
+                                    let (lx, lz) = if a_wins {
+                                        direction.face_column(along)
+                                    } else {
+                                        opp.face_column(along)
+                                    };
+                                    let (wx, wz) = if a_wins {
+                                        (ax_base + lx as i32, az_base + lz as i32)
+                                    } else {
+                                        (bx_base + lx as i32, bz_base + lz as i32)
+                                    };
+                                    for ly in cy * 4..cy * 4 + 4 {
+                                        bucket.push(Entry::towards(
+                                            [wx, bottom + ly as i32, wz],
+                                            level,
+                                            bit,
+                                        ));
+                                    }
+                                }
+                                continue;
+                            }
+                            for along in c_along * 4..c_along * 4 + 4 {
+                                let (lx, lz) = direction.face_column(along);
+                                let (olx, olz) = opp.face_column(along);
+                                let (wx, wz) = (ax_base + lx as i32, az_base + lz as i32);
+                                let (owx, owz) = (bx_base + olx as i32, bz_base + olz as i32);
+                                let xz_a = (lz << 4) | lx;
+                                let xz_b = (olz << 4) | olx;
+                                for ly in cy * 4..cy * 4 + 4 {
+                                    let a = layer_a.get((ly << 8) | xz_a).unwrap_or_else(|| {
+                                        light.get(channel, index, (ly << 8) | xz_a)
+                                    });
+                                    let b = layer_b.get((ly << 8) | xz_b).unwrap_or_else(|| {
+                                        other.get(channel, index, (ly << 8) | xz_b)
+                                    });
+                                    if a > b + 1 {
+                                        self.spreads[ch][usize::from(a)].push(Entry::towards(
+                                            [wx, bottom + ly as i32, wz],
+                                            a,
+                                            dir_bit,
+                                        ));
+                                    } else if b > a + 1 {
+                                        self.spreads[ch][usize::from(b)].push(Entry::towards(
+                                            [owx, bottom + ly as i32, owz],
+                                            b,
+                                            opp_bit,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                // North/South faces lay all 16 x voxels contiguously in 8 bytes.
+                if ns_face {
+                    let wz = az_base + a_z_face as i32;
+                    let owz = bz_base + b_z_face as i32;
+                    for ly in 0..16 {
+                        if let (Some(ra), Some(rb)) = (
+                            layer_a.z_row_u64(ly, a_z_face),
+                            layer_b.z_row_u64(ly, b_z_face),
+                        ) {
+                            if ra == rb {
+                                continue;
+                            }
+                            let y = bottom + ly as i32;
+                            for lx in 0..16 {
+                                let shift = lx * 4;
+                                let a = ((ra >> shift) & 0xF) as u8;
+                                let b = ((rb >> shift) & 0xF) as u8;
+                                if a > b + 1 {
+                                    self.spreads[ch][usize::from(a)].push(Entry::towards(
+                                        [ax_base + lx, y, wz],
+                                        a,
+                                        dir_bit,
+                                    ));
+                                } else if b > a + 1 {
+                                    self.spreads[ch][usize::from(b)].push(Entry::towards(
+                                        [bx_base + lx, y, owz],
+                                        b,
+                                        opp_bit,
+                                    ));
+                                }
+                            }
+                            continue;
+                        }
+                        let y = bottom + ly as i32;
+                        for lx in 0..16 {
+                            let a = light.get(channel, index, (ly << 8) | (a_z_face << 4) | lx);
+                            let b = other.get(channel, index, (ly << 8) | (b_z_face << 4) | lx);
+                            if a > b + 1 {
+                                self.spreads[ch][usize::from(a)].push(Entry::towards(
+                                    [ax_base + lx as i32, y, wz],
+                                    a,
+                                    dir_bit,
+                                ));
+                            } else if b > a + 1 {
+                                self.spreads[ch][usize::from(b)].push(Entry::towards(
+                                    [bx_base + lx as i32, y, owz],
+                                    b,
+                                    opp_bit,
+                                ));
+                            }
+                        }
+                    }
+                    continue;
+                }
+
                 for along in 0..16 {
                     let (lx, lz) = direction.face_column(along);
-                    for y in bottom..bottom + 16 {
-                        let pos = [x * 16 + lx as i32, y, z * 16 + lz as i32];
-                        let across = direction.step(pos);
-                        let a = light.get(channel, index, local_index(lx, y, lz));
-                        let b = other.get(channel, index, local_at(across));
+                    let (olx, olz) = opp.face_column(along);
+                    let (wx, wz) = (ax_base + lx as i32, az_base + lz as i32);
+                    let (owx, owz) = (bx_base + olx as i32, bz_base + olz as i32);
+                    let xz_a = (lz << 4) | lx;
+                    let xz_b = (olz << 4) | olx;
+                    for ly in 0..16 {
+                        let a = layer_a
+                            .get((ly << 8) | xz_a)
+                            .unwrap_or_else(|| light.get(channel, index, (ly << 8) | xz_a));
+                        let b = layer_b
+                            .get((ly << 8) | xz_b)
+                            .unwrap_or_else(|| other.get(channel, index, (ly << 8) | xz_b));
                         if a > b + 1 {
-                            self.spreads[channel as usize][usize::from(a)].push(Entry::towards(
-                                pos,
+                            self.spreads[ch][usize::from(a)].push(Entry::towards(
+                                [wx, bottom + ly as i32, wz],
                                 a,
-                                direction.bit(),
+                                dir_bit,
                             ));
                         } else if b > a + 1 {
-                            self.spreads[channel as usize][usize::from(b)].push(Entry::towards(
-                                across,
+                            self.spreads[ch][usize::from(b)].push(Entry::towards(
+                                [owx, bottom + ly as i32, owz],
                                 b,
-                                direction.opposite().bit(),
+                                opp_bit,
                             ));
                         }
                     }
@@ -810,9 +972,11 @@ impl Relighter {
                 }
             } else {
                 self.report_status(world, cx, cz, 1 << index);
+                let added =
+                    mask_range(index.saturating_sub(1), index + 2) & self.height.light_mask();
                 for dz in -1..=1 {
                     for dx in -1..=1 {
-                        self.store_required(world, cx + dx, cz + dz);
+                        self.store_required_mask(world, cx + dx, cz + dz, added);
                     }
                 }
             }
@@ -1232,14 +1396,16 @@ impl Relighter {
         self.edited_prelit.clear();
     }
 
-    /// Stores every section the rule now asks for in one chunk. A newly
-    /// stored layer holds data if it has any light.
-    fn store_required<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32) {
-        let required = required_sections(world, x, z, self.height);
+    /// Stores any newly required sections in one chunk without rescanning all
+    /// nine of its neighbours.
+    fn store_required_mask<W: LightWorld>(&mut self, world: &mut W, x: i32, z: i32, required: u64) {
         let Some(light) = world.light_scratch(x, z) else {
             return;
         };
         let added = required & !light.stored;
+        if added == 0 {
+            return;
+        }
         light.stored |= added;
         for index in bits(added) {
             for channel in Channel::BOTH {

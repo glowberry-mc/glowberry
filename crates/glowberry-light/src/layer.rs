@@ -170,6 +170,36 @@ impl SectionLight {
         }
     }
 
+    /// If the 4x4x4 cube `(cy, cz, cx)` has a uniform level without scanning
+    /// its voxels, returns that level.
+    #[inline]
+    pub(crate) fn cube_uniform(&self, cy: usize, cz: usize, cx: usize) -> Option<u8> {
+        match self {
+            SectionLight::Uniform(level) => Some(*level),
+            SectionLight::Sparse(packed) => {
+                let entry = packed[(cy << 4) | (cz << 2) | cx];
+                (entry < STORED).then_some(entry)
+            }
+            SectionLight::Nibbles(_) | SectionLight::Implied => None,
+        }
+    }
+
+    /// The 16 packed 4-bit light levels along `x = 0..16` for fixed `(ly, lz)`,
+    /// when cheap to read as one `u64`.
+    #[inline]
+    pub(crate) fn z_row_u64(&self, ly: usize, lz: usize) -> Option<u64> {
+        match self {
+            SectionLight::Uniform(level) => Some(u64::from_ne_bytes([level * 0x11; 8])),
+            SectionLight::Nibbles(nibbles) => {
+                let off = (ly << 7) | (lz << 3);
+                Some(u64::from_ne_bytes(
+                    nibbles[off..off + 8].try_into().unwrap(),
+                ))
+            }
+            SectionLight::Sparse(_) | SectionLight::Implied => None,
+        }
+    }
+
     /// Sets one level on a concrete layer, returning whether it changed.
     pub(crate) fn set(&mut self, index: usize, level: u8) -> bool {
         let nibbles = match self {
