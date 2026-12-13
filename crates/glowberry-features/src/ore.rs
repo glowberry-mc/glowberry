@@ -229,11 +229,13 @@ impl Blob {
         let xs = squares[0].as_slice();
         let ys = squares[1].as_slice();
         let zs = squares[2].as_slice();
-        for (x, &dx) in (lows[0]..).zip(xs) {
-            let lx = (x - low[0]) as usize;
-            let row = lx * width;
+        let lz0 = (lows[2] - low[2]) as usize;
+        for (ix, &dx) in xs.iter().enumerate() {
+            let lx = (lows[0] - low[0]) as usize + ix;
+            let row_cols = &mut cols[lx * width..(lx + 1) * width];
             let mut row_hit = false;
-            for (y, &dy) in (lows[1]..).zip(ys) {
+            for (iy, &dy) in ys.iter().enumerate() {
+                let y = lows[1] + iy as i32;
                 if y < min_y || y > max_y {
                     continue;
                 }
@@ -241,26 +243,28 @@ impl Blob {
                 if flat >= 1.0 {
                     continue;
                 }
+                // `zs` is unimodal (convex squared distance along z), so the
+                // matching entries form one contiguous range `start..end`.
+                let mut start = 0;
+                while start < zs.len() && flat + zs[start] >= 1.0 {
+                    start += 1;
+                }
+                if start == zs.len() {
+                    continue;
+                }
+                let mut end = start + 1;
+                while end < zs.len() && flat + zs[end] < 1.0 {
+                    end += 1;
+                }
                 let y_bit = 1u16 << (y - low[1]);
-                let mut first_z = usize::MAX;
-                let mut last_z = 0usize;
-                for (z, &dz) in (lows[2]..).zip(zs) {
-                    if flat + dz < 1.0 {
-                        let lz = (z - low[2]) as usize;
-                        cols[row + lz] |= y_bit;
-                        if first_z == usize::MAX {
-                            first_z = lz;
-                        }
-                        last_z = lz;
-                    } else if first_z != usize::MAX {
-                        break;
-                    }
+                let first_z = lz0 + start;
+                let last_z = lz0 + end - 1;
+                for cell in &mut row_cols[first_z..lz0 + end] {
+                    *cell |= y_bit;
                 }
-                if first_z != usize::MAX {
-                    row_hit = true;
-                    z_bounds.0 = z_bounds.0.min(first_z);
-                    z_bounds.1 = z_bounds.1.max(last_z);
-                }
+                row_hit = true;
+                z_bounds.0 = z_bounds.0.min(first_z);
+                z_bounds.1 = z_bounds.1.max(last_z);
             }
             if row_hit {
                 x_bounds.0 = x_bounds.0.min(lx);

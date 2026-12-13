@@ -430,10 +430,12 @@ fn simple_block(
     if !crate::predicate::survives(state, level, [x, y, z]) {
         return false;
     }
-    if state.block() == SMALL_DRIPLEAF.block() && state.get_str("half") == Some("lower") {
+    let is_lower = state.get(glowberry_data::property::DOUBLE_BLOCK_HALF)
+        == Some(glowberry_data::property::TallHalf::Lower);
+    if state.block() == SMALL_DRIPLEAF.block() && is_lower {
         return crate::cave::place_small_dripleaf(level, [x, y, z], state);
     }
-    if state.get_str("half") == Some("lower") {
+    if is_lower {
         let above = level.block(x, y + 1, z);
         if !(above.data().is_replaceable() && above.data().fluid.is_empty()
             || state == TALL_SEAGRASS && above == WATER)
@@ -442,7 +444,10 @@ fn simple_block(
         }
         level.set_block(x, y, z, state);
         let upper = state
-            .with_str("half", "upper")
+            .with(
+                glowberry_data::property::DOUBLE_BLOCK_HALF,
+                glowberry_data::property::TallHalf::Upper,
+            )
             .expect("a two-block plant has an upper half");
         level.set_block(x, y + 1, z, upper);
     } else {

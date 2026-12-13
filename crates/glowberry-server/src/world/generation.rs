@@ -329,6 +329,7 @@ impl<'a> Estimated<'a> {
 }
 
 impl glowberry_structures::Terrain for Estimated<'_> {
+    #[inline]
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         self.with_buf(|scratch| {
             self.generator
@@ -362,6 +363,7 @@ impl glowberry_structures::Terrain for Estimated<'_> {
 struct EstimatedNether<'a>(&'a glowberry_terrain::Nether);
 
 impl glowberry_structures::Terrain for EstimatedNether<'_> {
+    #[inline]
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         self.0
             .base_height(x, z, heightmap == Heightmap::WorldSurfaceWg)
@@ -1539,16 +1541,15 @@ struct Region<'a> {
 
 impl Region<'_> {
     /// The slot and chunk-local x and z of a block, if it is in the region.
+    #[inline]
     fn locate(&self, x: i32, z: i32) -> Option<(usize, usize, usize)> {
-        let dx = (x >> 4) - self.centre.x;
-        let dz = (z >> 4) - self.centre.z;
-        ((-1..=1).contains(&dx) && (-1..=1).contains(&dz)).then(|| {
-            (
-                ((dz + 1) * 3 + dx + 1) as usize,
-                (x & 15) as usize,
-                (z & 15) as usize,
-            )
-        })
+        let ux = ((x >> 4) - self.centre.x + 1) as u32;
+        let uz = ((z >> 4) - self.centre.z + 1) as u32;
+        if ux < 3 && uz < 3 {
+            Some(((uz * 3 + ux) as usize, (x & 15) as usize, (z & 15) as usize))
+        } else {
+            None
+        }
     }
 
     /// The slot of a chunk, if it is in the region.
@@ -1683,6 +1684,7 @@ impl glowberry_structures::World for Region<'_> {
 }
 
 impl FeatureWorld for Region<'_> {
+    #[inline]
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         if !self.bounds.contains(y) {
             return BlockState::AIR;
@@ -1692,6 +1694,7 @@ impl FeatureWorld for Region<'_> {
             .unwrap_or(BlockState::AIR)
     }
 
+    #[inline]
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) {
         if !self.bounds.contains(y) {
             return;
@@ -1702,11 +1705,12 @@ impl FeatureWorld for Region<'_> {
             let old = chunk.set_block(local_x, y, local_z, state);
             self.written[slot] = true;
             if old.block() != state.block() {
-                let pos = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
                 if let Some((id, data)) = default_data(state) {
+                    let pos = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
                     let nbt = with_metadata([x, y, z], id, data).with("keepPacked", 0i8);
                     chunk.set_block_entity(pos, BlockEntityData::from_nbt(Box::new(nbt)));
                 } else if !chunk.block_entities.is_empty() {
+                    let pos = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
                     chunk.remove_block_entity(pos);
                 }
             }
@@ -1746,6 +1750,7 @@ impl FeatureWorld for Region<'_> {
         }
     }
 
+    #[inline]
     fn height(&self, heightmap: Heightmap, x: i32, z: i32) -> i32 {
         let Some((slot, x, z)) = self.locate(x, z) else {
             return self.bounds.min_y;
