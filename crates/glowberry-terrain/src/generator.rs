@@ -111,6 +111,16 @@ fn steep(heights: &[i32; 256], x: i32, z: i32) -> bool {
     height(x, z + 1) - height(x, z - 1) >= 4 || height(x - 1, z) - height(x + 1, z) >= 4
 }
 
+/// Recognised `right = RangeChoice { input: Upscale, min, max, inside: Constant(c) }`
+/// where `c >= max(left)`, so a 4x8x4 cell whose 8 corners lie strictly inside
+/// `[min, max)` guarantees `min(left, right) == left` across all 16 columns.
+#[derive(Clone, Copy)]
+struct NoodleGate {
+    input: NodeId,
+    min: f32,
+    max: f32,
+}
+
 /// Recognised `final_density = min(left, right)` shape (ignoring `+ 0.0`
 /// beardifier) so open-sky and uniform-aquifer passes can skip `right`
 /// (`caves/noodle`) and sky layers above ground without changing a single block.
@@ -118,6 +128,7 @@ struct FinalDensityPlan {
     left: NodeId,
     right: NodeId,
     sky: Option<SkyPlan>,
+    noodle_gate: Option<NoodleGate>,
 }
 
 /// Recognised `left = squeeze(upscale(scale * lerp(bot, _, lerp(top, <=0, rc))))`
@@ -157,7 +168,32 @@ impl FinalDensityPlan {
             return None;
         };
         let sky = Self::detect_sky(graph, left);
-        Some(Self { left, right, sky })
+        let noodle_gate = match graph.nodes[right as usize] {
+            Node::RangeChoice {
+                input,
+                min,
+                max,
+                inside,
+                ..
+            } if matches!(graph.nodes[inside as usize], Node::Constant(c) if c >= graph.bounds[left as usize].1)
+                && matches!(
+                    graph.nodes[input as usize],
+                    Node::Upscale {
+                        cells: [4, 8, 4],
+                        ..
+                    }
+                ) =>
+            {
+                Some(NoodleGate { input, min, max })
+            }
+            _ => None,
+        };
+        Some(Self {
+            left,
+            right,
+            sky,
+            noodle_gate,
+        })
     }
 
     fn detect_sky(graph: &Graph, left: NodeId) -> Option<SkyPlan> {
@@ -1165,23 +1201,31 @@ impl Generator {
         // Marked fluids run in terrain order: X, then Z, then down the column.
         // A flow can create a source for the next marked block.
         let mut densities = [0.0; column::LEN];
+        let mut beard = [0.0; column::LEN];
         let mut fluid_updates = Vec::new();
         let mut heights = [MIN_Y; 256];
-        let fast_plan = if density.is_none() {
-            self.router.final_plan.as_ref()
-        } else {
-            None
-        };
+        let fast_plan = self.router.final_plan.as_ref();
         let y_sky = match fast_plan.and_then(|p| p.sky.as_ref()) {
             Some(sky) => {
-                let clear = self.find_chunk_clear_y(sky, chunk_x, chunk_z, lattices);
+                let mut clear = self.find_chunk_clear_y(sky, chunk_x, chunk_z, lattices);
+                if let Some(d) = density {
+                    clear = clear.max(d.max_y().saturating_add(1));
+                }
                 aquifer.chunk_sky_y(clear)
             }
             None => MIN_Y + HEIGHT,
         };
         let fill_len = (y_sky - MIN_Y) as usize;
+        let fill_cells = fill_len.div_ceil(8);
         let memo = lattices.memo();
+        let mut noodle_checked = [0u64; 16];
+        let mut noodle_active = [0u64; 16];
+        let default_block = self.blocks.default_block;
+        let default_fluid = self.blocks.default_fluid;
+        let lava = self.blocks.lava;
+        let lava_floor = aquifer.lava_floor();
         for lx in 0..16 {
+            let cx = lx >> 2;
             for lz in 0..16 {
                 let column = (lz << 4) | lx;
                 let (x, z) = (chunk_x * 16 + lx as i32, chunk_z * 16 + lz as i32);
@@ -1194,16 +1238,112 @@ impl Generator {
                 };
                 if let Some(plan) = fast_plan {
                     if fill_len > 0 {
-                        self.eval_column_for_aquifer(
-                            plan,
-                            &pass,
-                            aquifer,
-                            x,
-                            z,
-                            MIN_Y,
-                            &mut densities[..fill_len],
-                            buffers,
-                        );
+                        pass.eval_from(plan.left, MIN_Y, &mut densities[..fill_len], buffers);
+                        let beard_span = density.and_then(|d| {
+                            d.sample_column_into(x, z, MIN_Y, &mut beard[..fill_len])
+                        });
+                        if let Some(gate) = plan.noodle_gate {
+                            let sub = ((lz >> 2) << 2) | cx;
+                            let skip_cells = noodle_checked[sub] & !noodle_active[sub];
+                            let mut need_cells = 0u64;
+                            let mut check_neg = aquifer.needs_negative_density(x, z);
+                            for cell in 0..fill_cells {
+                                if (skip_cells >> cell) & 1 != 0 {
+                                    continue;
+                                }
+                                let lo = cell * 8;
+                                let hi = (lo + 8).min(fill_len);
+                                let beard_hits =
+                                    beard_span.is_some_and(|(bl, bh)| bl < hi && bh >= lo);
+                                let mut needed = beard_hits;
+                                if !needed {
+                                    for (i, &v) in densities[lo..hi].iter().enumerate() {
+                                        if v > 0.0 || check_neg(MIN_Y + (lo + i) as i32) {
+                                            needed = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if needed {
+                                    need_cells |= 1u64 << cell;
+                                }
+                            }
+                            drop(check_neg);
+                            let unchecked = need_cells & !noodle_checked[sub];
+                            if unchecked != 0
+                                && let Some(found) = lattices.active_range_choice_cells(
+                                    &self.graph,
+                                    gate.input,
+                                    cx,
+                                    lz >> 2,
+                                    unchecked,
+                                    gate.min,
+                                    gate.max,
+                                )
+                            {
+                                noodle_checked[sub] |= unchecked;
+                                noodle_active[sub] |= found;
+                            }
+                            let active_need = need_cells & noodle_active[sub];
+                            if active_need != 0 {
+                                let mut mask = [false; column::LEN];
+                                let mask = &mut mask[..fill_len];
+                                let mut check_neg = aquifer.needs_negative_density(x, z);
+                                let mut rem = active_need;
+                                while rem != 0 {
+                                    let cell = rem.trailing_zeros() as usize;
+                                    rem &= rem - 1;
+                                    let lo = cell * 8;
+                                    let hi = (lo + 8).min(fill_len);
+                                    for i in lo..hi {
+                                        let v = densities[i];
+                                        let has_beard = beard_span
+                                            .is_some_and(|(bl, bh)| i >= bl && i <= bh)
+                                            && beard[i] != 0.0;
+                                        mask[i] =
+                                            v > 0.0 || has_beard || check_neg(MIN_Y + i as i32);
+                                    }
+                                }
+                                drop(check_neg);
+                                pass.eval_min_right(
+                                    plan.left,
+                                    plan.right,
+                                    MIN_Y,
+                                    &mut densities[..fill_len],
+                                    mask,
+                                    buffers,
+                                );
+                            }
+                        } else {
+                            let mut mask = [false; column::LEN];
+                            let mask = &mut mask[..fill_len];
+                            let mut check_neg = aquifer.needs_negative_density(x, z);
+                            for (i, (m, &v)) in mask
+                                .iter_mut()
+                                .zip(densities[..fill_len].iter())
+                                .enumerate()
+                            {
+                                let has_beard = beard_span
+                                    .is_some_and(|(bl, bh)| i >= bl && i <= bh)
+                                    && beard[i] != 0.0;
+                                *m = v > 0.0 || has_beard || check_neg(MIN_Y + i as i32);
+                            }
+                            drop(check_neg);
+                            pass.eval_min_right(
+                                plan.left,
+                                plan.right,
+                                MIN_Y,
+                                &mut densities[..fill_len],
+                                mask,
+                                buffers,
+                            );
+                        }
+                        if let Some((lo, hi)) = beard_span {
+                            for (d, b) in densities[lo..=hi].iter_mut().zip(&mut beard[lo..=hi]) {
+                                *d += *b;
+                                *b = 0.0;
+                            }
+                        }
                     }
                 } else {
                     pass.eval(self.router.final_density, &mut densities, buffers);
@@ -1211,41 +1351,47 @@ impl Generator {
                         density.add_column(x, z, MIN_Y, &mut densities);
                     }
                 }
-                let default_block = self.blocks.default_block;
-                let default_fluid = self.blocks.default_fluid;
-                let lava = self.blocks.lava;
-                let lava_floor = aquifer.lava_floor();
                 let mut lookup = aquifer.column(x, z);
                 let mut top = MIN_Y;
-                for (y, &density) in (MIN_Y..y_sky).zip(densities[..fill_len].iter()).rev() {
-                    let idx = (y - MIN_Y) as usize;
-                    if density > 0.0 {
-                        if top == MIN_Y {
-                            top = y + 1;
+                if fill_len > 0 {
+                    let top_section = (fill_len - 1) >> 4;
+                    for s in (0..=top_section).rev() {
+                        let base_idx = s << 4;
+                        let count = (fill_len - base_idx).min(16);
+                        let sec_blocks = &mut sections[s].blocks;
+                        for ly in (0..count).rev() {
+                            let idx = base_idx | ly;
+                            let y = MIN_Y + idx as i32;
+                            let d = densities[idx];
+                            if d > 0.0 {
+                                if top == MIN_Y {
+                                    top = y + 1;
+                                }
+                                sec_blocks[(ly << 8) | column] = default_block;
+                                continue;
+                            }
+                            if y < lava_floor {
+                                if top == MIN_Y {
+                                    top = y + 1;
+                                }
+                                sec_blocks[(ly << 8) | column] = lava;
+                                continue;
+                            }
+                            let (substance, update) = lookup(y, d);
+                            let state = match substance {
+                                Substance::Solid => default_block,
+                                Substance::Air => continue,
+                                Substance::Fluid => default_fluid,
+                                Substance::Lava => lava,
+                            };
+                            if top == MIN_Y {
+                                top = y + 1;
+                            }
+                            sec_blocks[(ly << 8) | column] = state;
+                            if update && matches!(substance, Substance::Fluid | Substance::Lava) {
+                                fluid_updates.push(((idx as u32) << 8) | column as u32);
+                            }
                         }
-                        sections[idx >> 4].blocks[((idx & 15) << 8) | column] = default_block;
-                        continue;
-                    }
-                    if y < lava_floor {
-                        if top == MIN_Y {
-                            top = y + 1;
-                        }
-                        sections[idx >> 4].blocks[((idx & 15) << 8) | column] = lava;
-                        continue;
-                    }
-                    let (substance, update) = lookup(y, density);
-                    let state = match substance {
-                        Substance::Solid => default_block,
-                        Substance::Air => continue,
-                        Substance::Fluid => default_fluid,
-                        Substance::Lava => lava,
-                    };
-                    if top == MIN_Y {
-                        top = y + 1;
-                    }
-                    sections[idx >> 4].blocks[((idx & 15) << 8) | column] = state;
-                    if update && matches!(substance, Substance::Fluid | Substance::Lava) {
-                        fluid_updates.push(((idx as u32) << 8) | column as u32);
                     }
                 }
                 heights[column] = top;
@@ -1280,6 +1426,14 @@ impl Generator {
             .specialise(chunk_biomes, Some(false))
             .and_then(|r| r.prune_ore_veins(&self.graph, lattices))
             .and_then(|r| r.strip_default_fallback(default_block));
+        let above_deep = above_rule.as_ref().and_then(|r| {
+            let bound = r.floor_depth_bound()?;
+            let deep = r
+                .specialise_deep()
+                .and_then(|d| d.strip_default_fallback(default_block));
+            let deep_max_y = deep.as_ref().and_then(Rule::max_y_exclusive);
+            Some((bound, deep, deep_max_y))
+        });
         let below_bands = match &below_rule {
             None => Some(Vec::new()),
             Some(r) if !r.uses_column_context() => {
@@ -1379,6 +1533,7 @@ impl Generator {
                     let range = MIN_Y..height.min(MIN_Y + HEIGHT);
                     run_rules_split(
                         above_rule.as_ref(),
+                        above_deep.as_ref().map(|(b, r, m)| (*b, r.as_ref(), *m)),
                         below_rule.as_ref(),
                         below_bands.as_deref(),
                         &mut world,
@@ -1477,6 +1632,7 @@ pub(crate) fn run_rules(
 ) {
     run_rules_split(
         Some(material),
+        None,
         Some(material),
         None,
         world,
@@ -1494,6 +1650,7 @@ pub(crate) fn run_rules(
 #[allow(clippy::too_many_arguments)]
 fn run_rules_split(
     above: Option<&Rule>,
+    above_deep: Option<(crate::material::FloorDepthBound, Option<&Rule>, Option<i32>)>,
     below: Option<&Rule>,
     below_bands: Option<&[BandRule]>,
     world: &mut impl World,
@@ -1510,6 +1667,7 @@ fn run_rules_split(
             && above_start < heights.end
         {
             let max_sb = above_rule.max_stone_below();
+            let deep_info = above_deep.map(|(b, r, my)| (b.threshold(info), r, my));
             let mut stone_above = 0;
             let mut water = None;
             let mut stone_below = None;
@@ -1529,6 +1687,26 @@ fn run_rules_split(
                     continue;
                 }
                 stone_above += 1;
+                if block != blocks.default_block {
+                    if stone_below.is_some_and(|b| b == y) {
+                        stone_below = None;
+                    }
+                    continue;
+                }
+                let active_rule = match deep_info {
+                    Some((thresh, deep_rule, deep_max_y)) if stone_above > thresh => {
+                        match deep_rule {
+                            Some(rule) if !deep_max_y.is_some_and(|my| y >= my) => rule,
+                            _ => {
+                                if stone_below.is_some_and(|b| b == y) {
+                                    stone_below = None;
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    _ => above_rule,
+                };
                 let sb = match max_sb {
                     Some(0) => i32::MAX,
                     Some(1) => {
@@ -1558,16 +1736,13 @@ fn run_rules_split(
                         }
                     }
                 };
-                if block != blocks.default_block {
-                    continue;
-                }
                 let here = Here {
                     y,
                     stone_above,
                     stone_below: sb,
                     water,
                 };
-                if let Some(state) = above_rule.apply(world, info, &here)
+                if let Some(state) = active_rule.apply(world, info, &here)
                     && state != blocks.default_block
                 {
                     column.set(y, state);

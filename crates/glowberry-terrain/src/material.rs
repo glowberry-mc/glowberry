@@ -117,6 +117,47 @@ pub struct OreVein {
     raw_ore_chance: f32,
 }
 
+/// Conservative column-level upper bound on `stone_above` across all floor
+/// `Condition::StoneDepth` checks in a specialised rule. For any block with
+/// `stone_above > bound.threshold(info)`, every floor `StoneDepth` check in the
+/// rule is guaranteed false, so `Rule::specialise_deep` gives the exact result.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FloorDepthBound {
+    max_offset: i32,
+    uses_surface_depth: bool,
+    max_secondary_range: i32,
+    has_any: bool,
+}
+
+impl FloorDepthBound {
+    fn empty() -> Self {
+        Self {
+            max_offset: i32::MIN,
+            uses_surface_depth: false,
+            max_secondary_range: 0,
+            has_any: false,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn threshold(self, info: &Column) -> i32 {
+        if !self.has_any {
+            return 0;
+        }
+        let surface = if self.uses_surface_depth {
+            info.surface_depth.max(0)
+        } else {
+            0
+        };
+        let secondary = if self.max_secondary_range == 0 {
+            0
+        } else {
+            (((info.secondary + 1.0) / 2.0 * f64::from(self.max_secondary_range)) as i32).max(0)
+        };
+        1 + self.max_offset + surface + secondary
+    }
+}
+
 /// One vertical band of a context-free underground rule, compiled once per chunk.
 pub(crate) struct BandRule {
     pub range: std::ops::Range<i32>,
@@ -634,6 +675,71 @@ impl Rule {
         }
     }
 
+    /// Computes a conservative upper bound on `stone_above` for all floor
+    /// `StoneDepth` conditions in this rule, or `None` if a negative
+    /// `secondary_range` is present.
+    pub(crate) fn floor_depth_bound(&self) -> Option<FloorDepthBound> {
+        let mut bound = FloorDepthBound::empty();
+        self.collect_floor_depth_bound(&mut bound)?;
+        Some(bound)
+    }
+
+    fn collect_floor_depth_bound(&self, bound: &mut FloorDepthBound) -> Option<()> {
+        match self {
+            Rule::Block(_) | Rule::Bandlands | Rule::OreVein(_) => Some(()),
+            Rule::Sequence(rules) => {
+                for r in rules {
+                    r.collect_floor_depth_bound(bound)?;
+                }
+                Some(())
+            }
+            Rule::If(cond, inner) => {
+                cond.collect_floor_depth_bound(bound)?;
+                inner.collect_floor_depth_bound(bound)
+            }
+        }
+    }
+
+    /// Specialises this rule assuming every floor `Condition::StoneDepth`
+    /// (`ceiling: false`) evaluates to `false`. Valid whenever
+    /// `stone_above > self.floor_depth_bound()?.threshold(info)`.
+    pub(crate) fn specialise_deep(&self) -> Option<Rule> {
+        match self {
+            Rule::Block(s) => Some(Rule::Block(*s)),
+            Rule::Bandlands => Some(Rule::Bandlands),
+            Rule::OreVein(v) => Some(Rule::OreVein(v.clone())),
+            Rule::Sequence(rules) => {
+                let mut out = Vec::new();
+                for r in rules {
+                    let Some(spec) = r.specialise_deep() else {
+                        continue;
+                    };
+                    let unconditional = matches!(spec, Rule::Block(_) | Rule::Bandlands);
+                    match spec {
+                        Rule::Sequence(nested) => out.extend(nested),
+                        other => out.push(other),
+                    }
+                    if unconditional {
+                        break;
+                    }
+                }
+                match out.len() {
+                    0 => None,
+                    1 => out.pop(),
+                    _ => Some(Rule::Sequence(out.into_boxed_slice())),
+                }
+            }
+            Rule::If(cond, rule) => match cond.specialise_deep() {
+                SpecCond::Never => None,
+                SpecCond::Always => rule.specialise_deep(),
+                SpecCond::Test(c) => {
+                    let inner = rule.specialise_deep()?;
+                    Some(Rule::If(Box::new(c), Box::new(inner)))
+                }
+            },
+        }
+    }
+
     /// Compiles a context-free rule into non-overlapping vertical bands so
     /// uniform bands (such as deepslate) and single-gradient bands run without
     /// recursive rule dispatch, and empty bands are skipped entirely.
@@ -1061,6 +1167,40 @@ impl Condition {
             } => (*offset == 0 && !add_surface_depth && *secondary_range == 0).then_some(1),
             Condition::Not(inner) => inner.max_stone_below(),
             _ => Some(0),
+        }
+    }
+
+    fn collect_floor_depth_bound(&self, bound: &mut FloorDepthBound) -> Option<()> {
+        match self {
+            Condition::StoneDepth {
+                offset,
+                add_surface_depth,
+                secondary_range,
+                ceiling: false,
+            } => {
+                if *secondary_range < 0 {
+                    return None;
+                }
+                bound.has_any = true;
+                bound.max_offset = bound.max_offset.max(*offset);
+                bound.uses_surface_depth |= *add_surface_depth;
+                bound.max_secondary_range = bound.max_secondary_range.max(*secondary_range);
+                Some(())
+            }
+            Condition::Not(inner) => inner.collect_floor_depth_bound(bound),
+            _ => Some(()),
+        }
+    }
+
+    fn specialise_deep(&self) -> SpecCond {
+        match self {
+            Condition::StoneDepth { ceiling: false, .. } => SpecCond::Never,
+            Condition::Not(inner) => match inner.specialise_deep() {
+                SpecCond::Always => SpecCond::Never,
+                SpecCond::Never => SpecCond::Always,
+                SpecCond::Test(c) => SpecCond::Test(Condition::Not(Box::new(c))),
+            },
+            other => SpecCond::Test(other.clone()),
         }
     }
 
